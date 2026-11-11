@@ -220,6 +220,8 @@ HANDOFF_HARNESS=codex node lite/client/src/handoff.ts agents add
 
 The app has two modes for checking it without a person at the window. `Handoff --do <action>` does what a button does and prints what the app then knows, and `Handoff --picture <file>` saves the window. [test/app.test.ts](test/app.test.ts) uses both on macOS once the app is built, and skips itself otherwise. The tests stand in for Clerk with a signing key of their own ([test/fake-clerk.ts](test/fake-clerk.ts)), and `node lite/test/app-fixture.ts` starts a relay with a small example to look at the app with.
 
+Clerk's kit keeps the sign-in state in the macOS keychain, which ties an entry to the program that made it. The app is signed locally, not with a certificate, so each new build is a new program to the keychain, and macOS asks for permission again after a rebuild or an update. For a development build, `HANDOFF_KEYCHAIN_SERVICE=<any name>` makes the app use a fresh entry instead. A release signed with one certificate would not have this.
+
 The app's package pins Clerk's kit at 1.5.8, the newest release that Xcode 26.0 compiles. The icons come from the design system's icon file through [app/scripts/import-icons.py](app/scripts/import-icons.py).
 
 ## Run a relay

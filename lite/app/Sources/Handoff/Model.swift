@@ -337,7 +337,14 @@ final class AppModel: ObservableObject {
       let fetched: RelayConfig = try await get("/v1/config", person: false)
       config = fetched
       if !(session is GivenSession), let key = fetched.clerk?.publishableKey {
-        Clerk.configure(publishableKey: key)
+        // Clerk keeps its sign-in state in the keychain, under the app's name. The keychain ties
+        // an entry to the program that made it, and a locally signed build is a new program
+        // each time, so macOS would ask for permission on every build. A developer can name
+        // another entry for a build with HANDOFF_KEYCHAIN_SERVICE.
+        let service = ProcessInfo.processInfo.environment["HANDOFF_KEYCHAIN_SERVICE"]
+        let keychain = service.flatMap { $0.isEmpty ? nil : Clerk.Options.KeychainConfig(service: $0) } ?? .init()
+        // The app sends Clerk nothing beyond what signing in needs.
+        Clerk.configure(publishableKey: key, options: .init(telemetryEnabled: false, keychainConfig: keychain))
         session = ClerkSession()
         signedIn = session.isSignedIn
       }
