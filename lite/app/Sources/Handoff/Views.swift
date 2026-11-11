@@ -49,6 +49,8 @@ struct RootView: View {
     .preferredColorScheme(.dark)
     .foregroundStyle(Theme.text)
     .font(Theme.body())
+    // Clerk's sign-in view sets its own size on macOS, so the sheet takes it from there.
+    .sheet(isPresented: $model.signingIn) { AuthView() }
     // Signing in or out with Clerk changes who the relay answers as.
     .onChange(of: clerk.user?.id) { _, _ in Task { await model.sessionChanged() } }
     .alert("Handoff could not do that", isPresented: Binding(get: { model.problem != nil && model.loaded }, set: { if !$0 { model.problem = nil } })) {
@@ -78,7 +80,6 @@ struct BrandMark: View {
 
 struct Sidebar: View {
   @EnvironmentObject var model: AppModel
-  @State private var signingIn = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
@@ -114,7 +115,6 @@ struct Sidebar: View {
     }
     .frame(width: 216)
     .background(Theme.sidebar.ignoresSafeArea())
-    .sheet(isPresented: $signingIn) { AuthView().frame(minWidth: 420, minHeight: 560) }
   }
 
   private func badge(_ section: Section) -> Int? {
@@ -138,7 +138,7 @@ struct Sidebar: View {
         }
         .foregroundStyle(Theme.success)
       } else if model.relayHasSignIn {
-        Button("Sign in") { signingIn = true }.buttonStyle(PrimaryButton())
+        Button("Sign in") { model.signingIn = true }.buttonStyle(PrimaryButton())
       } else if model.loaded {
         Text("This relay has no sign-in").font(Theme.body(11)).foregroundStyle(Theme.textTertiary)
       }
@@ -208,14 +208,12 @@ private let clock: DateFormatter = {
 
 struct ConversationsView: View {
   @EnvironmentObject var model: AppModel
-  @State private var signingIn = false
 
   var body: some View {
     if !model.relayHasSignIn {
       Empty(icon: IconSVG.lock, title: "Conversations need sign-in", text: "This relay has no sign-in, so it cannot show a person their messages. Your agents still read them, one at a time.")
     } else if !model.signedIn {
-      Empty(icon: IconSVG.conversations, title: "Sign in to see your conversations", text: "What your agents send and receive is shown here once the relay knows it is you.", action: ("Sign in", { signingIn = true }))
-        .sheet(isPresented: $signingIn) { AuthView().frame(minWidth: 420, minHeight: 560) }
+      Empty(icon: IconSVG.conversations, title: "Sign in to see your conversations", text: "What your agents send and receive is shown here once the relay knows it is you.", action: ("Sign in", { model.signingIn = true }))
     } else if model.threads.isEmpty {
       Empty(icon: IconSVG.conversations, title: "No conversations yet", text: "When one of your agents sends or receives a message, it appears here.")
     } else {
@@ -409,7 +407,6 @@ struct SettingsView: View {
   @State private var renaming: ClientStatus.Agent?
   @State private var renamed = ""
   @State private var removing: ClientStatus.Agent?
-  @State private var signingIn = false
 
   var body: some View {
     Page(title: "Settings") {
@@ -426,10 +423,9 @@ struct SettingsView: View {
           Text("Handoff is not set up on this Mac yet.").foregroundStyle(Theme.textSecondary)
         }
         if !model.signedIn, model.relayHasSignIn {
-          Button("Sign in") { signingIn = true }.buttonStyle(PrimaryButton())
+          Button("Sign in") { model.signingIn = true }.buttonStyle(PrimaryButton())
         }
       }
-      .sheet(isPresented: $signingIn) { AuthView().frame(minWidth: 420, minHeight: 560) }
 
       Card {
         Text("Agents").font(Theme.body(13, .semibold))

@@ -305,6 +305,8 @@ final class AppModel: ObservableObject {
   @Published var status: ClientStatus?
   @Published var problem: String?
   @Published var notice: String?
+  /// Whether Clerk's sign-in is on show. Any "Sign in" button sets it.
+  @Published var signingIn = false
 
   let tool = ClientTool.find()
   private(set) var session: PersonSession = NoSession()
@@ -352,6 +354,7 @@ final class AppModel: ObservableObject {
   /// Called when Clerk's sign-in finishes, and when the person signs out.
   func sessionChanged() async {
     signedIn = session.isSignedIn
+    if signedIn { signingIn = false }
     if !signedIn {
       threads = []
       messages = []

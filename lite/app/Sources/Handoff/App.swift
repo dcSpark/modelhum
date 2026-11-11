@@ -2,9 +2,10 @@
 //
 //   Handoff                      opens with its window
 //   Handoff --background         starts in the menu bar only, as it does at login
-//   Handoff --picture <file.png> [--section conversations|connections|settings|install]
+//   Handoff --picture <file.png> [--section conversations|connections|settings|install] [--sign-in]
 //                                saves a picture of the window, drawn from the app's own
-//                                views, and exits. This is how the screens are checked.
+//                                views, and exits. This is how the screens are checked. With
+//                                --sign-in the picture is of the sign-in sheet.
 //   Handoff --do <action> [<value>...]
 //                                does what a button in the window does, prints what the app
 //                                then knows as JSON, and exits. This is how the buttons are
@@ -80,9 +81,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         exit(await perform(arguments[index + 1], Array(arguments[(index + 2)...])))
       }
       if let index = arguments.firstIndex(of: "--picture"), index + 1 < arguments.count {
-        // Give the views a moment to lay out what was just loaded.
-        try? await Task.sleep(nanoseconds: 900_000_000)
-        exit(savePicture(to: arguments[index + 1]) ? 0 : 2)
+        let signIn = arguments.contains("--sign-in")
+        if signIn { AppDelegate.model.signingIn = true }
+        // Give the views a moment to lay out what was just loaded. The sign-in sheet asks
+        // the sign-in service what it offers first, which takes longer.
+        try? await Task.sleep(nanoseconds: signIn ? 4_000_000_000 : 900_000_000)
+        exit(savePicture(to: arguments[index + 1], sheet: signIn) ? 0 : 2)
       }
     }
   }
@@ -139,8 +143,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
   /// Draws the app's own window into a file. Nothing else on the screen is captured.
-  @MainActor private func savePicture(to path: String) -> Bool {
-    guard let window = NSApp.windows.filter({ $0.isVisible && $0.frame.height > 300 }).max(by: { $0.frame.width < $1.frame.width }),
+  @MainActor private func savePicture(to path: String, sheet: Bool = false) -> Bool {
+    let windows = NSApp.windows.filter { $0.isVisible && $0.frame.height > 300 && (!sheet || $0.isSheet) }
+    guard let window = windows.max(by: { $0.frame.width < $1.frame.width }),
           let view = window.contentView,
           let image = view.bitmapImageRepForCachingDisplay(in: view.bounds)
     else { return false }
