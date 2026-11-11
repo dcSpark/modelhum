@@ -95,3 +95,4 @@ else
 fi
 echo "Next: $DIR/bin/handoff setup --email <your email>"
 echo "Then: $DIR/bin/handoff connect <colleague's email>"
+echo "Optional, to hear about new messages without asking: $DIR/bin/handoff hooks install, and $DIR/bin/handoff watch install"

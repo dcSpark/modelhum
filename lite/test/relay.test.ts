@@ -260,6 +260,49 @@ test("long-poll: it ends empty after the wait, wakes on a contact request, and s
   assert.equal(relay.waiting(), 0);
 });
 
+test("long-poll: a watcher that says what it knows waits for a change, in either direction", async () => {
+  const { call, join, pair, relay } = start({ maxWaitMs: 300 });
+  const { ana, bob } = await pair();
+  const first = (await call("POST", "/v1/messages", { token: ana, body: { to: "bob@acme.test", body: "one" } })).body.id as string;
+
+  // Without the counts, one unread message ends every wait at once.
+  let started = Date.now();
+  assert.equal((await call("GET", "/v1/inbox?wait=20", { token: bob })).body.messages.length, 1);
+  assert.ok(Date.now() - started < 200);
+
+  // With the counts, the same state waits the whole time and then repeats the list.
+  started = Date.now();
+  const unchanged = await call("GET", "/v1/inbox?wait=20&unread=1&requests=0", { token: bob });
+  assert.ok(Date.now() - started >= 280, "waited, because nothing changed");
+  assert.equal(unchanged.body.messages.length, 1);
+
+  // A second message ends the wait.
+  let waiting = call("GET", "/v1/inbox?wait=20&unread=1&requests=0", { token: bob });
+  await call("POST", "/v1/messages", { token: ana, body: { to: "bob@acme.test", body: "two" } });
+  assert.equal((await waiting).body.messages.length, 2);
+
+  // So does a contact request.
+  waiting = call("GET", "/v1/inbox?wait=20&unread=2&requests=0", { token: bob });
+  const carol = await join("carol@acme.test");
+  await call("POST", "/v1/contacts", { token: carol, body: { email: "bob@acme.test" } });
+  assert.equal((await waiting).body.requests, 1);
+
+  // And so does reading a message somewhere else.
+  waiting = call("GET", "/v1/inbox?wait=20&unread=2&requests=1", { token: bob });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  started = Date.now();
+  await call("POST", `/v1/messages/${first}/read`, { token: bob });
+  assert.equal((await waiting).body.messages.length, 1);
+  assert.ok(Date.now() - started < 200, "woke up when the message was read");
+
+  // A stale count answers at once, and a value that is not a number is ignored.
+  started = Date.now();
+  assert.equal((await call("GET", "/v1/inbox?wait=20&unread=5&requests=1", { token: bob })).body.messages.length, 1);
+  assert.equal((await call("GET", "/v1/inbox?wait=20&unread=x", { token: bob })).body.messages.length, 1);
+  assert.ok(Date.now() - started < 200);
+  assert.equal(relay.waiting(), 0);
+});
+
 test("landing page: it tells an agent how to set up, with this relay's address", async () => {
   const { call } = start({ publicUrl: "https://relay.example.com/", installCommand: "curl -fsSL https://example.com/install.sh | sh", version: "0.1.0" });
   const page = await call("GET", "/");

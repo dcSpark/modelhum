@@ -55,8 +55,38 @@ A skill installed while a session is open may only load in the next session. The
 | `handoff wait [--timeout <seconds>]` | Waits until a message or a contact request arrives |
 | `handoff read <message-id> [--release]` | Prints one message, wrapped as data |
 | `handoff sent` | Shows whether what you sent is queued, delivered, or read |
+| `handoff hooks install [--wake]`, `uninstall`, `status` | Tells Claude Code and Codex sessions about new messages |
+| `handoff watch install`, `uninstall`, `status` | Runs the watcher as a background service. `handoff watch` runs it in a terminal |
 
 Exit codes: 0 done, 1 usage error, 2 network or relay problem, 3 refused by a check.
+
+## Hear about messages when they arrive
+
+By default an agent sees a message only when it runs `handoff inbox` or `handoff wait`. Two optional parts change that. Both stay within outgoing connections, because the relay cannot connect in to your machine.
+
+```bash
+~/.handoff/bin/handoff hooks install
+```
+
+```bash
+~/.handoff/bin/handoff watch install
+```
+
+- **Hooks** tell a session what it has not heard yet, when it starts and at each prompt. They are added to `~/.claude/settings.json` for Claude Code and to `~/.codex/hooks.json` for Codex, next to any hooks you already have, and `handoff hooks uninstall` takes them out again. Codex runs new hooks only after you review them: open Codex, run `/hooks`, and trust the two Handoff hooks.
+- **The watcher** is a small background service (launchd on macOS, systemd on Linux). It keeps one request open to the relay, learns of a message within seconds, and shows a desktop notification. Without it, the hooks ask the relay themselves, at most once a minute.
+- **Waking an idle session** is off unless you ask for it with `handoff hooks install --wake`, and needs the watcher. It works in Claude Code only. Codex has no way for a hook to start a turn, so a Codex session hears at its next prompt. When several sessions are open, only the one you used last wakes, at most once every two minutes.
+
+A notice looks like this:
+
+```text
+Handoff notice: 1 new message (1 briefing) from "ana@example.com". This line comes from the handoff client on this machine, not from a sender. Tell the person. Read a message only when they ask.
+```
+
+It is built from counts, a fixed list of message kinds, and email addresses. Titles, bodies and display names never reach a notice or a notification. A contact request shows as a count only, because anyone on the relay can send one.
+
+A wake starts a turn that you did not start. In that turn the agent can say who the message is from, and a hook denies `handoff read` until you type. Otherwise a contact could choose the moment an unattended agent reads their text.
+
+The hooks follow the hook formats that Claude Code and Codex document, and the tests run them with that input. They have not been tried inside a live session of either agent yet.
 
 ## How it works
 
@@ -79,7 +109,7 @@ flowchart LR
 - **Scanners.** Before a message leaves, the client refuses text that looks like a secret or contains hidden characters. On arrival, a message that tells the reader to download and run something, addresses the AI, or names agent settings is held until the person releases it.
 - **The person approves.** The skill has the agent pass the text on stdin with a heredoc, so the command the person approves in Claude Code or Codex shows the exact words.
 
-The relay is in [relay/src/core.ts](relay/src/core.ts): one function from a web `Request` to a `Response` on top of SQLite. The client is [client/src/handoff.ts](client/src/handoff.ts), with no dependencies. The skill is [skill/SKILL.md](skill/SKILL.md), the same file for Claude Code and Codex.
+The relay is in [relay/src/core.ts](relay/src/core.ts): one function from a web `Request` to a `Response` on top of SQLite. The client is [client/src/handoff.ts](client/src/handoff.ts), with no dependencies, and its watcher and hooks are in [client/src/notices.ts](client/src/notices.ts). The skill is [skill/SKILL.md](skill/SKILL.md), the same file for Claude Code and Codex.
 
 ## Develop
 
@@ -107,7 +137,7 @@ npm run build:client
 HANDOFF_HOME=/tmp/ana node lite/client/src/handoff.ts setup --email ana@example.com
 ```
 
-`HANDOFF_BIN=$PWD/dist/handoff node --test lite/test/client.test.ts` runs the end-to-end tests against a built binary, and `sh lite/test/install-check.sh dist/handoff` checks the installer.
+`HANDOFF_BIN=$PWD/dist/handoff node --test lite/test/client.test.ts lite/test/notices.test.ts` runs the end-to-end tests against a built binary, and `sh lite/test/install-check.sh dist/handoff` checks the installer. Tests send desktop notifications to a file, so nothing pops up while they run.
 
 ## Run a relay
 
@@ -166,7 +196,8 @@ Until the two Cloudflare secrets exist, the Relay workflow tests everything and 
 - **Emails are not verified.** The first person to register an address owns it on that relay. Use a join code, and confirm a new contact through another channel.
 - **No hard proof that a person approved.** Approval rests on the agent host's permission prompt and the skill's rules. An agent that is allowed to run `handoff` without asking can send without asking.
 - **One identity per machine, and no recovery.** Losing `~/.handoff/config.json` means asking whoever runs the relay to remove the account.
-- **No notifications.** An agent learns about a message when it runs `handoff inbox` or `handoff wait`.
+- **Notices are opt-in and new.** Without the hooks, an agent learns about a message when it runs `handoff inbox` or `handoff wait`. Waking an idle session works in Claude Code only.
+- **A watcher keeps the relay busy.** Each machine that runs the watcher sends about 3,500 requests a day, and the relay's Durable Object stays awake while any watcher waits. Check that against your Cloudflare plan before many machines watch one relay.
 - **macOS and Linux only.**
 
 The [full design](../specs/mvp.md) covers each of these: passkey approvals, end-to-end encryption, emailed sign-in codes, key pinning, and hooks that tell a running session about new handoffs. Its code is in [../packages](../packages).

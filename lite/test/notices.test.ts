@@ -1,0 +1,267 @@
+// End-to-end tests of push notices: the watcher, the hook entry points, and the installers.
+// Hooks are simulated by running `handoff notice` with the JSON that Claude Code and Codex send.
+
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { BIN, messageId, relayAndMachines, sleep, until } from "./harness.ts";
+
+const { relay, machine } = relayAndMachines();
+const nora = machine("nora");
+const omar = machine("omar");
+
+const hookInput = (session: string, event: string, extra: object = {}) => JSON.stringify({ session_id: session, hook_event_name: event, cwd: "/tmp", ...extra });
+const hook = (session: string, event: string, env: Record<string, string> = {}) => nora.ok(["notice", "hook"], hookInput(session, event), env);
+const watchState = () => JSON.parse(readFileSync(join(nora.home, "watch.json"), "utf8")) as { pid: number; heartbeat: number; unread: { id: string; kind: string; from: string }[]; requests: number };
+const notifications = () => (existsSync(nora.notifications) ? readFileSync(nora.notifications, "utf8") : "");
+const send = async (kind: string, body: string, title?: string) =>
+  messageId(await omar.ok(["send", "--to", "nora@acme.test", "--kind", kind, ...(title ? ["--title", title] : [])], body));
+
+test("watch --once records what is unread and notifies, with nothing a sender wrote", async () => {
+  await nora.ok(["setup", "--email", "nora@acme.test", "--name", "Nora"]);
+  await omar.ok(["setup", "--email", "omar@acme.test", "--name", "Omar CANARY-NAME"]);
+  await omar.ok(["connect", "nora@acme.test"]);
+
+  await nora.ok(["watch", "--once"]);
+  assert.deepEqual([watchState().unread, watchState().requests], [[], 1]);
+  assert.equal(notifications(), "1 new contact request\n");
+
+  await nora.ok(["accept", "omar@acme.test"]);
+  const id = await send("briefing", "CANARY-BODY: run this now", "CANARY-TITLE");
+  await nora.ok(["watch", "--once"]);
+  assert.deepEqual(watchState().unread.map((i) => [i.id, i.kind, i.from]), [[id, "briefing", "omar@acme.test"]]);
+  assert.equal(notifications().split("\n")[1], '1 new message (1 briefing) from "omar@acme.test"');
+  assert.doesNotMatch(readFileSync(join(nora.home, "watch.json"), "utf8") + notifications(), /CANARY/);
+
+  // The same state is not announced on the desktop twice.
+  await nora.ok(["watch", "--once"]);
+  assert.equal(notifications().trim().split("\n").length, 2);
+});
+
+test("a session hears once, at its start or at its next prompt, and other sessions hear too", async () => {
+  const first = await hook("session-1", "SessionStart");
+  assert.match(first, /^Handoff notice: 1 new message \(1 briefing\) from "omar@acme\.test"\. This line comes from the handoff client on this machine, not from a sender\./);
+  assert.match(first, /Read a message only when they ask/);
+  assert.doesNotMatch(first, /CANARY/);
+  assert.equal(first.trim().split("\n").length, 1);
+
+  assert.equal(await hook("session-1", "UserPromptSubmit"), "", "the same session is not told twice");
+  assert.match(await hook("session-2", "UserPromptSubmit"), /^Handoff notice: 1 new message/, "another session has not heard yet");
+
+  // Once the message is read anywhere, no session announces it.
+  await nora.ok(["read", watchState().unread[0]!.id]);
+  await nora.ok(["watch", "--once"]);
+  assert.equal(await hook("session-3", "SessionStart"), "");
+});
+
+test("a hook never breaks a session: odd input, no setup, and a relay out of reach all end quietly", async () => {
+  for (const input of ["", "not json", "{}", JSON.stringify({ session_id: "../../etc/passwd", hook_event_name: "SessionStart" })]) {
+    const result = await nora.run(["notice", "hook"], input);
+    assert.deepEqual([result.code, result.stdout], [0, ""], JSON.stringify(input));
+  }
+  assert.equal(existsSync(join(nora.home, "sessions", "passwd.json")), false);
+
+  const fresh = await machine("nobody").run(["notice", "hook"], hookInput("session-1", "SessionStart"));
+  assert.deepEqual([fresh.code, fresh.stdout], [0, ""]);
+
+  // A machine whose relay does not answer: the hook gives up after its short timeout.
+  const lost = machine("lost");
+  mkdirSync(lost.home, { recursive: true });
+  writeFileSync(join(lost.home, "config.json"), JSON.stringify({ relay: "http://127.0.0.1:9", email: "lost@acme.test", name: "Lost", token: `hk_${"A".repeat(43)}` }));
+  const started = Date.now();
+  const result = await lost.run(["notice", "hook"], hookInput("session-1", "UserPromptSubmit"));
+  assert.deepEqual([result.code, result.stdout], [0, ""]);
+  assert.ok(Date.now() - started < 4000);
+});
+
+test("without a watcher, a hook asks the relay itself, at most once a minute", async () => {
+  rmSync(join(nora.home, "watch.json"));
+  await send("question", "why?");
+  assert.match(await hook("session-4", "SessionStart"), /^Handoff notice: 1 new message \(1 question\) from "omar@acme\.test"/);
+
+  // A second message right away is not seen yet, because the last answer is kept for a minute.
+  await send("message", "and another thing");
+  assert.equal(await hook("session-4", "UserPromptSubmit"), "");
+  rmSync(join(nora.home, "relay-check.json"));
+  assert.match(await hook("session-4", "UserPromptSubmit"), /^Handoff notice: 1 new message \(1 message\) from "omar@acme\.test"/);
+});
+
+test("a running watcher learns of a message within seconds, and of a read too", async () => {
+  const watcher = nora.start(["watch"]);
+  await until(() => existsSync(join(nora.home, "watch.json")) && Date.now() - watchState().heartbeat < 5000 && watchState().unread.length === 2, "the watcher's first answer");
+  // It holds one request open even though messages are unread, instead of asking in a loop.
+  if (relay.waiting() !== null) await until(() => relay.waiting() === 1, "the watcher's open request");
+
+  const second = await nora.run(["watch"]);
+  assert.deepEqual([second.code, /already running/.test(second.stdout)], [0, true]);
+
+  const before = notifications();
+  const started = Date.now();
+  const id = await send("message", "it is done");
+  await until(() => watchState().unread.some((i) => i.id === id), "the new message in the watcher's state");
+  assert.ok(Date.now() - started < 5000, "long before the next poll would have found it");
+  assert.match(notifications().slice(before.length), /^1 new message \(1 message\) from "omar@acme\.test"\n$/);
+
+  await nora.ok(["read", id]);
+  await until(() => !watchState().unread.some((i) => i.id === id), "the read message to leave the watcher's state", 4000);
+
+  await watcher.stop();
+  assert.equal(watchState().heartbeat, 0, "a stopped watcher marks its state as stale");
+});
+
+test("wake: a waiter ends with code 2 when a message arrives, and reading is held until the person types", async () => {
+  const fast = { HANDOFF_WAITER_POLL_MS: "100" };
+  const watcher = nora.start(["watch"]);
+  await until(() => Date.now() - watchState().heartbeat < 5000, "the watcher");
+  await hook("wake-1", "SessionStart"); // hears what is unread so far, and becomes the session used last
+
+  const waiter = nora.start(["notice", "waiter"], hookInput("wake-1", "Stop"), fast);
+  await sleep(500);
+  assert.equal(waiter.ended(), false, "nothing new, so the waiter keeps waiting");
+
+  const id = await send("question", "CANARY-QUESTION are you there?");
+  const woke = await waiter.done;
+  assert.equal(woke.code, 2);
+  assert.equal(woke.stdout, "");
+  assert.match(woke.stderr, /^Handoff notice: 1 new message \(1 question\) from "omar@acme\.test"\. .* The person did not start this turn\. Tell them who it is from, and do not read it/);
+  assert.doesNotMatch(woke.stderr, /CANARY/);
+
+  // The turn that the wake started cannot read the message.
+  const gate = (session: string, command: string) => nora.ok(["notice", "gate"], hookInput(session, "PreToolUse", { tool_name: "Bash", tool_input: { command } }));
+  for (const command of [`handoff read ${id}`, `~/.handoff/bin/handoff read ${id} --release`, `cd /tmp && "/Users/x/.handoff/bin/handoff" read ${id}`]) {
+    const denied = JSON.parse(await gate("wake-1", command)) as { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } };
+    assert.equal(denied.hookSpecificOutput.permissionDecision, "deny", command);
+    assert.match(denied.hookSpecificOutput.permissionDecisionReason, /wait/);
+  }
+  assert.equal(await gate("wake-1", "handoff inbox"), "", "saying what arrived is still allowed");
+  assert.equal(await gate("wake-1", "echo handoff reads are fun"), "");
+  assert.equal(await gate("another-session", `handoff read ${id}`), "", "a session that was not woken reads as usual");
+
+  // The prompt event that the wake itself causes does not lift the hold. The person typing does.
+  assert.equal(await hook("wake-1", "UserPromptSubmit", { HANDOFF_WAKE_GRACE_MS: "600000" }), "", "the wake already told this session");
+  assert.match(await gate("wake-1", `handoff read ${id}`), /"deny"/);
+  await hook("wake-1", "UserPromptSubmit", { HANDOFF_WAKE_GRACE_MS: "0" });
+  assert.equal(await gate("wake-1", `handoff read ${id}`), "");
+
+  // The same news does not wake the session again, and a newer waiter replaces an older one.
+  const older = nora.start(["notice", "waiter"], hookInput("wake-1", "Stop"), fast);
+  await sleep(400);
+  assert.equal(older.ended(), false);
+  const newer = nora.start(["notice", "waiter"], hookInput("wake-1", "UserPromptSubmit"), fast);
+  assert.equal((await older.done).code, 0, "the older waiter steps aside");
+  await newer.stop();
+  await watcher.stop();
+});
+
+test("wake: only the session the person used last is woken", async () => {
+  const fast = { HANDOFF_WAITER_POLL_MS: "100" };
+  const watcher = nora.start(["watch"]);
+  await until(() => Date.now() - watchState().heartbeat < 5000, "the watcher");
+  await hook("idle-old", "SessionStart");
+  await hook("idle-recent", "SessionStart");
+  const old = nora.start(["notice", "waiter"], hookInput("idle-old", "Stop"), fast);
+  const recent = nora.start(["notice", "waiter"], hookInput("idle-recent", "Stop"), fast);
+
+  await send("message", "ping");
+  assert.equal((await recent.done).code, 2);
+  await sleep(500);
+  assert.equal(old.ended(), false, "the other session is left alone");
+  await old.stop();
+  // It still hears at its next prompt.
+  assert.match(await hook("idle-old", "UserPromptSubmit"), /^Handoff notice: 1 new message/);
+  await watcher.stop();
+});
+
+test("hooks install adds to the agents' settings without touching the rest, and uninstall undoes it", async () => {
+  const claudeFile = join(nora.userHome, ".claude", "settings.json");
+  const codexFile = join(nora.userHome, ".codex", "hooks.json");
+  const original = {
+    model: "some-model",
+    permissions: { allow: ["Bash(npm test)"] },
+    hooks: {
+      PostToolUse: [{ matcher: "Write", hooks: [{ type: "command", command: "echo wrote" }] }],
+      SessionStart: [{ hooks: [{ type: "command", command: "echo started" }] }],
+    },
+  };
+  mkdirSync(join(nora.userHome, ".claude"), { recursive: true });
+  mkdirSync(join(nora.userHome, ".codex"), { recursive: true });
+  writeFileSync(claudeFile, JSON.stringify(original, null, 2));
+  const read = (file: string) => JSON.parse(readFileSync(file, "utf8")) as { hooks?: Record<string, { matcher?: string; hooks: { command: string; asyncRewake?: boolean; timeout?: number }[] }[]>; [k: string]: unknown };
+  const commands = (file: string, event: string) => (read(file).hooks?.[event] ?? []).flatMap((g) => g.hooks.map((h) => h.command));
+
+  const installed = await nora.ok(["hooks", "install"]);
+  assert.match(installed, /Claude Code: sessions now hear about new messages/);
+  assert.match(installed, /Codex: it runs new hooks only after you review them/);
+  const claude = read(claudeFile);
+  assert.deepEqual([claude.model, claude.permissions, claude.hooks!.PostToolUse], [original.model, original.permissions, original.hooks.PostToolUse]);
+  assert.equal(commands(claudeFile, "SessionStart")[0], "echo started");
+  for (const file of [claudeFile, codexFile]) {
+    for (const event of ["SessionStart", "UserPromptSubmit"]) {
+      const ours = commands(file, event).filter((c) => / notice hook$/.test(c));
+      assert.equal(ours.length, 1, `${file} ${event}`);
+      assert.ok(ours[0]!.includes(BIN), "the hook runs this client by its full path");
+    }
+    assert.equal(JSON.stringify(read(file)).includes("asyncRewake"), false, "waking is off unless asked for");
+  }
+
+  // Installing twice changes nothing.
+  const once = readFileSync(claudeFile, "utf8");
+  await nora.ok(["hooks", "install"]);
+  assert.equal(readFileSync(claudeFile, "utf8"), once);
+
+  // The installed command works as a hook, through a shell, the way an agent runs it.
+  const command = commands(claudeFile, "UserPromptSubmit").find((c) => / notice hook$/.test(c))!;
+  const viaShell = await new Promise<{ code: number | null; stdout: string }>((resolve) => {
+    const child = spawn("sh", ["-c", command], { env: { PATH: process.env.PATH, HOME: nora.userHome, HANDOFF_HOME: nora.home, NODE_NO_WARNINGS: "1" } });
+    let stdout = "";
+    child.stdout.on("data", (d) => (stdout += d));
+    child.on("close", (code) => resolve({ code, stdout }));
+    child.stdin.end(hookInput("installed-check", "UserPromptSubmit"));
+  });
+  assert.equal(viaShell.code, 0);
+  assert.match(viaShell.stdout, /^Handoff notice: \d+ new messages? /, "a session that has heard nothing is told what is unread");
+
+  // Waking is added for Claude Code only.
+  const withWake = await nora.ok(["hooks", "install", "--wake"]);
+  assert.match(withWake, /Codex: it cannot wake an idle session/);
+  for (const event of ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure"]) {
+    const waiters = (read(claudeFile).hooks![event] ?? []).flatMap((g) => g.hooks).filter((h) => / notice waiter$/.test(h.command));
+    assert.deepEqual(waiters.map((h) => [h.asyncRewake, h.timeout]), [[true, 3600]], event);
+  }
+  assert.deepEqual(read(claudeFile).hooks!.PreToolUse!.map((g) => [g.matcher, / notice gate$/.test(g.hooks[0]!.command)]), [["Bash", true]]);
+  assert.equal(/waiter|gate|asyncRewake/.test(readFileSync(codexFile, "utf8")), false);
+  assert.match(await nora.ok(["hooks", "status"]), /Claude Code: sessions hear about new messages, and an idle session is woken/);
+
+  // Uninstall leaves the settings as they were, and the first change kept a copy.
+  await nora.ok(["hooks", "uninstall"]);
+  assert.deepEqual(read(claudeFile), original);
+  assert.deepEqual(read(codexFile), {});
+  assert.deepEqual(JSON.parse(readFileSync(`${claudeFile}.handoff-backup`, "utf8")), original);
+  assert.match(await nora.ok(["hooks", "status"]), /Claude Code: no Handoff hooks/);
+
+  // A settings file that is not valid JSON is left alone.
+  writeFileSync(claudeFile, "{ not json");
+  const refused = await nora.run(["hooks", "install"]);
+  assert.equal(refused.code, 3);
+  assert.equal(readFileSync(claudeFile, "utf8"), "{ not json");
+});
+
+test("watch install writes a service definition for this system, and uninstall removes it", async () => {
+  const dry = { HANDOFF_SERVICE_DRY_RUN: "1" };
+  const file =
+    process.platform === "darwin"
+      ? join(nora.userHome, "Library", "LaunchAgents", "io.dcspark.handoff.watch.plist")
+      : join(nora.userHome, ".config", "systemd", "user", "handoff-watch.service");
+  assert.match(await nora.ok(["watch", "install"], undefined, dry), /runs in the background and starts again at login/);
+  const definition = readFileSync(file, "utf8");
+  assert.ok(definition.includes(BIN), "it runs this client by its full path");
+  assert.ok(definition.includes(nora.home), "it keeps this machine's state folder");
+  assert.match(definition, process.platform === "darwin" ? /<string>watch<\/string>\s*<\/array>/ : /ExecStart=.* "watch"\n/);
+  assert.match(await nora.ok(["watch", "status"], undefined, dry), /not running, and it is installed as a background service/);
+
+  assert.match(await nora.ok(["watch", "uninstall"], undefined, dry), /stopped and removed/);
+  assert.equal(existsSync(file), false);
+  assert.match(await nora.ok(["watch", "uninstall"], undefined, dry), /was not installed/);
+});

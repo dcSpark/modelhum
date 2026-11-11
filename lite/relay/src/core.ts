@@ -407,15 +407,26 @@ export function createRelay(opts: RelayOptions): Relay {
         `SELECT * FROM messages WHERE to_account = ? ${all ? "" : "AND read_at IS NULL"} ORDER BY created_at DESC LIMIT ${LIMITS.listed}`,
         me.id,
       );
+    const pending = () => sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM contact_requests WHERE to_email = ? AND state = 'pending'", me.email)[0]?.n ?? 0;
     let rows = list();
-    // Answer at once when something is unread. Otherwise hold the request open until a message
-    // or a contact request arrives, or the wait runs out.
-    if (!all && rows.length === 0 && wait > 0) {
+    let requests = pending();
+    // A caller that says what it already knows (how many unread messages and how many contact
+    // requests) waits until that changes. This is what a watcher uses, so unread messages that
+    // it has already seen do not end every wait at once. A caller that says nothing gets an
+    // answer at once when something is unread.
+    const count = (name: string) => {
+      const raw = url.searchParams.get(name);
+      return raw !== null && /^\d{1,6}$/.test(raw) ? Number(raw) : null;
+    };
+    const knownUnread = count("unread");
+    const knownRequests = count("requests");
+    const nothingNew = knownUnread !== null ? rows.length === knownUnread && requests === (knownRequests ?? requests) : rows.length === 0;
+    if (!all && nothingNew && wait > 0) {
       await waitFor(me.id, Math.min(wait, maxWaitMs), request.signal);
       rows = list();
+      requests = pending();
     }
     sql.run("UPDATE messages SET delivered_at = ? WHERE to_account = ? AND delivered_at IS NULL", now(), me.id);
-    const requests = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM contact_requests WHERE to_email = ? AND state = 'pending'", me.email)[0]?.n ?? 0;
     // Listings carry no title and no body. Text a sender wrote is only served by readMessage.
     return json(200, { messages: rows.reverse().map((row) => describe(row, me.id)), requests });
   }
@@ -437,6 +448,8 @@ export function createRelay(opts: RelayOptions): Relay {
     const row = messageFor(me, id);
     if (row.to_account !== me.id) throw new HttpError(403, "not_yours");
     sql.run("UPDATE messages SET read_at = COALESCE(read_at, ?), delivered_at = COALESCE(delivered_at, ?) WHERE id = ?", now(), now(), row.id);
+    // Wake this account's own waiting requests, so a watcher learns that the message was read.
+    notify(me.id);
     return json(200, { state: "read" });
   }
 

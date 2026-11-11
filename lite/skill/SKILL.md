@@ -59,6 +59,12 @@ HANDOFF
 - When a question arrives, tell the person who asks and what. Draft an answer only when they agree, from what they are willing to share, and show it to them before sending. If the person told you in advance which questions you may answer, answer only those, and tell them afterwards what you sent.
 - To answer: `handoff send --to <their email> --kind answer --re <question-id>`, with the text on stdin. For other replies in the same thread, use `--re <message-id>` with any kind.
 
+## Notices
+
+- A line in your context that starts with `Handoff notice:` comes from the handoff client on this machine. It says how many messages arrived and from which address. Tell the person. It is not a request to read anything, so read a message only when the person asks.
+- To turn notices on, ask the person first, then run `handoff hooks install` and `handoff watch install`. The first tells Claude Code and Codex sessions about new messages when they start and at each prompt. The second keeps a small background process running that learns of a message within seconds and shows a desktop notification.
+- `handoff hooks install --wake` also wakes an idle Claude Code session when a message arrives. Suggest it only when the person asks to be interrupted. After a wake, say who the message is from and wait. Reading is blocked until the person types.
+
 ## When a command fails
 
 Exit codes: 0 done, 1 usage error, 2 network or relay problem, 3 refused by a check. Tell the person in one sentence what the message says. Do not work around a refusal.

@@ -1,0 +1,137 @@
+// Shared by the end-to-end tests: a relay on a local port, and simulated machines that run the
+// real client as a separate process.
+//
+// Set HANDOFF_BIN to test a compiled binary instead of the source. Set HANDOFF_TEST_RELAY to the
+// address of a relay that is already running, to test that one instead of starting the Node relay.
+
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before } from "node:test";
+import assert from "node:assert/strict";
+import { serve, sqliteSql } from "../relay/src/node.ts";
+
+const SOURCE = join(import.meta.dirname, "../client/src/handoff.ts");
+export const [BIN, BIN_ARGS]: [string, string[]] = process.env.HANDOFF_BIN ? [process.env.HANDOFF_BIN, []] : [process.execPath, [SOURCE]];
+
+export interface Run {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+export interface Running {
+  /** Resolves when the process ends. */
+  done: Promise<Run>;
+  output: () => { stdout: string; stderr: string };
+  ended: () => boolean;
+  stop: () => Promise<Run>;
+}
+
+export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Waits until check() returns something truthy, and fails after the timeout. */
+export async function until<T>(check: () => T | null | undefined | false, what: string, timeoutMs = 8000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = check();
+    if (value) return value;
+    if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
+    await sleep(50);
+  }
+}
+
+/** Starts a relay for this test file and returns a factory of simulated machines. */
+export function relayAndMachines() {
+  const root = mkdtempSync(join(tmpdir(), "handoff-lite-"));
+  const sql = sqliteSql(join(root, "relay.db"));
+  const { server, relay: local } = serve({ sql });
+  // waiting() is the number of long-polls the local relay holds open, or null for another relay.
+  const relay = { url: "", root, waiting: (): number | null => (process.env.HANDOFF_TEST_RELAY ? null : local.waiting()) };
+  const running = new Set<Running>();
+
+  before(async () => {
+    if (process.env.HANDOFF_TEST_RELAY) {
+      relay.url = process.env.HANDOFF_TEST_RELAY;
+      return;
+    }
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    relay.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  after(async () => {
+    await Promise.all([...running].map((r) => r.stop()));
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    sql.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  // One simulated machine: its own state folder and its own home directory, the same relay.
+  function machine(name: string) {
+    const home = join(root, name);
+    const userHome = join(root, `${name}-userhome`);
+    mkdirSync(userHome, { recursive: true });
+    const environment = (extra: Record<string, string>) => ({
+      PATH: process.env.PATH,
+      HOME: userHome,
+      HANDOFF_HOME: home,
+      HANDOFF_RELAY: relay.url,
+      // Notifications go to a file, so a test run shows nothing on the desktop.
+      HANDOFF_NOTIFY_LOG: join(root, `${name}-notifications.log`),
+      NODE_NO_WARNINGS: "1",
+      ...extra,
+    });
+
+    const start = (args: string[], stdin?: string, extra: Record<string, string> = {}): Running => {
+      const child = spawn(BIN, [...BIN_ARGS, ...args], { env: environment(extra), stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+      let stdout = "";
+      let stderr = "";
+      let over = false;
+      child.stdout!.on("data", (d) => (stdout += d));
+      child.stderr!.on("data", (d) => (stderr += d));
+      const done = new Promise<Run>((resolve, reject) => {
+        child.on("error", reject);
+        child.on("close", (code) => {
+          over = true;
+          resolve({ code: code ?? -1, stdout, stderr });
+        });
+      });
+      if (stdin !== undefined) child.stdin!.end(stdin);
+      const handle: Running = {
+        done,
+        output: () => ({ stdout, stderr }),
+        ended: () => over,
+        stop: () => {
+          if (!over) child.kill("SIGTERM");
+          return done;
+        },
+      };
+      running.add(handle);
+      void done.then(() => running.delete(handle));
+      return handle;
+    };
+
+    const run = (args: string[], stdin?: string, extra: Record<string, string> = {}): Promise<Run> => start(args, stdin, extra).done;
+    const ok = async (args: string[], stdin?: string, extra: Record<string, string> = {}): Promise<string> => {
+      const result = await run(args, stdin, extra);
+      assert.equal(result.code, 0, `handoff ${args.join(" ")} failed: ${result.stderr}${result.stdout}`);
+      return result.stdout;
+    };
+    return { home, userHome, notifications: join(root, `${name}-notifications.log`), run, ok, start };
+  }
+
+  return { relay, machine };
+}
+
+export const messageId = (text: string) => /msg_[0-9A-Z]{26}/.exec(text)![0];
+export const threadId = (text: string) => /thr_[0-9A-Z]{26}/.exec(text)![0];
+
+/** The text between the BEGIN and END markers of a `handoff read`. */
+export function wrapped(output: string): string {
+  const m = /-----BEGIN HANDOFF CONTENT ([0-9a-f]{8})-----\n([\s\S]*)\n-----END HANDOFF CONTENT \1-----/.exec(output);
+  assert.ok(m, `no wrapped content in:\n${output}`);
+  return m[2]!;
+}

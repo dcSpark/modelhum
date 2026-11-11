@@ -47,7 +47,7 @@ jobs:
             cat "$RUNNER_TEMP/wrangler.log"
             exit 1
           fi
-          HANDOFF_TEST_RELAY=http://127.0.0.1:8788 node --test --test-reporter=spec lite/test/client.test.ts
+          HANDOFF_TEST_RELAY=http://127.0.0.1:8788 node --test --test-reporter=spec lite/test/client.test.ts lite/test/notices.test.ts
       - name: Deploy to Cloudflare Workers
         if: github.ref == 'refs/heads/main'
         working-directory: lite/relay
