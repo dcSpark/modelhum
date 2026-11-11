@@ -26,6 +26,8 @@ case "$arch" in
   *) echo "usage: sh lite/build-app.sh [arm64|x64] [outdir]" >&2; exit 1 ;;
 esac
 
+# Resources from an earlier build of a package the app no longer uses would be copied below.
+rm -rf lite/app/.xcbuild/Build/Products/Release/*.bundle
 (cd lite/app && xcodebuild -scheme Handoff -destination "platform=macOS,arch=$machine" -configuration Release -derivedDataPath .xcbuild build -quiet)
 products="lite/app/.xcbuild/Build/Products/Release"
 

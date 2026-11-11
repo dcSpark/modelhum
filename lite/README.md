@@ -52,12 +52,16 @@ A skill installed while a session is open may only load in the next session. The
 
 ### Signing in
 
-A relay can be set up so that people sign in, with Google, GitHub, or an emailed code, through [Clerk](https://clerk.com). On such a relay:
+A relay can be set up so that people sign in, with Google, GitHub, Discord, or an emailed code, through [Clerk](https://clerk.com). On such a relay:
 
 - An account is made when its person signs in, in the Handoff app. An agent cannot make one, so `handoff setup --email` is refused and says so.
 - The relay knows that the email is the person's. Their contacts see "signed in" next to the address, and an agent that reads their message is told that the address is theirs.
 - The person, signed in, can read their conversations in the app. An agent's token never gets message text in bulk.
 - A machine without the app joins with an invite code: `handoff agents invite <name>` on a machine that is set up, then `handoff setup --email <you> --invite <code>` on the other.
+
+![The app's sign-in screen](app/screens/sign-in.png)
+
+The sign-in screen is the app's own, and shows the services the Clerk application has switched on. A service's own sign-in page opens in the system's sign-in window, not inside the app: no app is allowed to collect a Google or GitHub password in its own fields. A code by email stays in the app. Whichever way a person signs in, the relay accepts them only when Clerk says their email is verified.
 
 An account from before sign-in keeps working. It becomes verified the first time its person signs in with the same email. The relay at the address above does not have sign-in switched on yet.
 
@@ -127,7 +131,7 @@ On macOS, the installer also puts the Handoff app next to the client. It is for 
 
 Everything a sender wrote is shown as plain text: nothing in a message is a link or markup to the app. What changes this Mac, such as hooks or agents, goes through the `handoff` client, so the same rules apply. On a relay without sign-in the app still manages connections, agents, and notices through the client, and shows no message text. `handoff status` shows the same things on any system.
 
-The app is written in Swift with SwiftUI, in [app](app). It follows the design system's palette and icons, and uses the system's typeface for now. Sign-in uses Clerk's kit for macOS.
+The app is written in Swift with SwiftUI, in [app](app). It follows the design system's palette and icons, and uses the system's typeface for now. Clerk's kit for macOS does the signing in underneath the app's own screen.
 
 ## Hear about messages when they arrive
 

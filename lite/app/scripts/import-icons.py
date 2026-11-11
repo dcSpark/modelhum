@@ -32,6 +32,10 @@ WANTED = {
     "more": "MoreHorizontalIcon",
     "sparkles": "SparklesIcon",
     "history": "HistoryIcon",
+    # The marks of the services a person can sign in with.
+    "google": "LogoGoogle",
+    "github": "GitIcon",
+    "discord": "DiscordOutlineIcon",
 }
 KEBAB = ["strokeLinejoin", "strokeLinecap", "strokeWidth", "strokeMiterlimit", "strokeOpacity", "strokeDasharray", "clipRule", "fillRule", "clipPath", "fillOpacity"]
 
@@ -61,8 +65,9 @@ def main() -> None:
     ]
     for name, component in WANTED.items():
         svg = svg_of(source, component)
-        assert '"""' not in svg and "\\" not in svg
-        lines.append(f'  static let {name} = #"{svg}"#')
+        # A colour such as fill="#4285F4" would end a string written as #"..."#, so two marks are used.
+        assert '"##' not in svg and "\\" not in svg
+        lines.append(f'  static let {name} = ##"{svg}"##')
     lines += ["}", ""]
     out = pathlib.Path(__file__).resolve().parent.parent / "Sources" / "Handoff" / "Icons.swift"
     out.write_text("\n".join(lines))

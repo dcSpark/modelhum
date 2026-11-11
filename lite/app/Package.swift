@@ -17,9 +17,9 @@ let package = Package(
   targets: [
     .executableTarget(
       name: "Handoff",
+      // Only the part of Clerk's kit that signs people in. The sign-in screen is the app's own.
       dependencies: [
         .product(name: "ClerkKit", package: "clerk-ios"),
-        .product(name: "ClerkKitUI", package: "clerk-ios"),
       ],
       path: "Sources/Handoff",
       swiftSettings: [.swiftLanguageMode(.v5)]

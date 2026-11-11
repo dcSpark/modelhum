@@ -5,7 +5,6 @@
 // or markup to this app.
 
 import ClerkKit
-import ClerkKitUI
 import SwiftUI
 
 /// The programs Handoff installs its skill for, and what people call them.
@@ -49,8 +48,7 @@ struct RootView: View {
     .preferredColorScheme(.dark)
     .foregroundStyle(Theme.text)
     .font(Theme.body())
-    // Clerk's sign-in view sets its own size on macOS, so the sheet takes it from there.
-    .sheet(isPresented: $model.signingIn) { AuthView() }
+    .sheet(isPresented: $model.signingIn) { SignInView().environmentObject(model).environment(clerk) }
     // Signing in or out with Clerk changes who the relay answers as.
     .onChange(of: clerk.user?.id) { _, _ in Task { await model.sessionChanged() } }
     .alert("Handoff could not do that", isPresented: Binding(get: { model.problem != nil && model.loaded }, set: { if !$0 { model.problem = nil } })) {
