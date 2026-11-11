@@ -2,9 +2,9 @@
 # Installs the handoff client and the Handoff skill for the agent programs on this machine:
 # Claude Code, Codex, Grok, Muse, OpenClaw, and Hermes.
 #
-# It downloads the client for this machine from the project's GitHub release, checks it against
-# the release's checksums, and puts it at ~/.handoff/bin/handoff. It copies the skill to where
-# each program that is present reads skills:
+# It downloads the client for this machine from a release, checks it against the release's
+# checksums, and puts it at ~/.handoff/bin/handoff. It copies the skill to where each program
+# that is present reads skills:
 #
 #   ~/.claude/skills/handoff   Claude Code
 #   ~/.agents/skills/handoff   Codex, Grok, Muse, and OpenClaw, which all read this shared folder
@@ -13,16 +13,28 @@
 # On macOS it also installs the Handoff app, at ~/.handoff/Handoff.app, when the release has
 # one. The app lives in the menu bar and shows conversations, connections, and settings.
 #
+# The release's files come from the first of these that has them:
+#
+#   1. The downloads address, which holds every release as <address>/<release>/<file>. A relay
+#      that serves this script and has the files puts its own address in, so installing needs no
+#      access to the repository.
+#   2. The project's GitHub release.
+#   3. The same release through the GitHub CLI, signed in, for a repository that is not public.
+#
 # Settings, all optional:
+#   HANDOFF_DOWNLOADS      the downloads address
 #   HANDOFF_REPO           the GitHub repository to install from
 #   HANDOFF_VERSION        a release tag such as v0.1.0 (default: the latest release)
 #   HANDOFF_HOME           where the client keeps its state (default: ~/.handoff)
-#   HANDOFF_DOWNLOAD_BASE  a directory address that holds the release files, for testing
+#   HANDOFF_DOWNLOAD_BASE  a directory address that holds one release's files, for testing.
+#                          When set, nothing else is tried.
 set -eu
 
 REPO="${HANDOFF_REPO:-dcSpark/handoff}"
 VERSION="${HANDOFF_VERSION:-latest}"
 DIR="${HANDOFF_HOME:-$HOME/.handoff}"
+# A relay that serves this script and has the release files rewrites the next line.
+DOWNLOADS="${HANDOFF_DOWNLOADS:-}"
 
 case "$(uname -s)" in
   Darwin) os=darwin ;;
@@ -36,29 +48,71 @@ case "$(uname -m)" in
 esac
 asset="handoff-$os-$arch"
 
-if [ -n "${HANDOFF_DOWNLOAD_BASE:-}" ]; then
-  base="$HANDOFF_DOWNLOAD_BASE"
-elif [ "$VERSION" = latest ]; then
-  base="https://github.com/$REPO/releases/latest/download"
-else
-  base="https://github.com/$REPO/releases/download/$VERSION"
-fi
-
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-fetch() {
-  if curl -fsSL "$base/$1" -o "$tmp/$1" 2>/dev/null; then return 0; fi
-  # A private repository needs the GitHub CLI, signed in.
-  if [ -z "${HANDOFF_DOWNLOAD_BASE:-}" ] && command -v gh >/dev/null 2>&1; then
+from_address() {
+  curl -fsSL "$base/$1" -o "$tmp/$1" 2>/dev/null
+}
+from_github_cli() {
+  if [ "$VERSION" = latest ]; then
+    gh release download --repo "$REPO" --pattern "$1" --dir "$tmp" --clobber 2>/dev/null
+  else
+    gh release download "$VERSION" --repo "$REPO" --pattern "$1" --dir "$tmp" --clobber 2>/dev/null
+  fi
+}
+
+# Every file has to come from the same release, so the place that has the release's checksums
+# is the place the other files come from too.
+source=""
+base=""
+if [ -n "${HANDOFF_DOWNLOAD_BASE:-}" ]; then
+  base="$HANDOFF_DOWNLOAD_BASE"
+  if from_address checksums.txt; then source=address; fi
+else
+  if [ -n "$DOWNLOADS" ]; then
+    release="$VERSION"
+    # "latest" is settled once, here, in case a new release is published during this install.
+    if [ "$release" = latest ]; then release=$(curl -fsSL "$DOWNLOADS/latest" 2>/dev/null | tr -d '[:space:]'); fi
+    case "$release" in
+      *[!A-Za-z0-9.-]*) ;;
+      v[0-9]*)
+        base="$DOWNLOADS/$release"
+        if from_address checksums.txt; then source=address; fi
+        ;;
+    esac
+  fi
+  if [ -z "$source" ]; then
     if [ "$VERSION" = latest ]; then
-      gh release download --repo "$REPO" --pattern "$1" --dir "$tmp" --clobber && return 0
+      base="https://github.com/$REPO/releases/latest/download"
     else
-      gh release download "$VERSION" --repo "$REPO" --pattern "$1" --dir "$tmp" --clobber && return 0
+      base="https://github.com/$REPO/releases/download/$VERSION"
+    fi
+    if from_address checksums.txt; then
+      source=address
+    elif command -v gh >/dev/null 2>&1 && from_github_cli checksums.txt; then
+      source=github-cli
     fi
   fi
-  echo "handoff: could not download $1 from $base" >&2
-  echo "handoff: if the repository is private, install the GitHub CLI and run: gh auth login" >&2
+fi
+if [ -z "$source" ]; then
+  echo "handoff: could not find the release's files." >&2
+  if [ -n "${HANDOFF_DOWNLOAD_BASE:-}" ]; then
+    echo "handoff: looked at $HANDOFF_DOWNLOAD_BASE" >&2
+  else
+    if [ -n "$DOWNLOADS" ]; then echo "handoff: looked at $DOWNLOADS" >&2; fi
+    echo "handoff: looked at the GitHub repository $REPO. If it is not public, install the GitHub CLI and run: gh auth login" >&2
+  fi
+  exit 1
+fi
+
+fetch() {
+  if [ "$source" = github-cli ]; then
+    from_github_cli "$1" && return 0
+  else
+    from_address "$1" && return 0
+  fi
+  echo "handoff: could not download $1" >&2
   exit 1
 }
 
@@ -74,7 +128,6 @@ verify() {
   fi
 }
 
-fetch checksums.txt
 fetch "$asset"
 fetch SKILL.md
 verify "$asset"

@@ -1,8 +1,12 @@
 // Runs the lite relay on node:http with a node:sqlite database.
 
+import { openAsBlob } from "node:fs";
+import { stat } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
+import { join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { createRelay, LIMITS, type Relay, type RelayOptions, type Sql, type SqlValue } from "./core.ts";
+import { serveDownload, type FileStore } from "./downloads.ts";
 
 export function sqliteSql(path: string): Sql & { close(): void } {
   const db = new DatabaseSync(path);
@@ -36,8 +40,28 @@ export function sqliteSql(path: string): Sql & { close(): void } {
   };
 }
 
-export function serve(options: RelayOptions): { server: Server; relay: Relay } {
-  const relay = createRelay(options);
+/**
+ * The release files, read from a folder laid out as <folder>/<tag>/<file>, with the newest
+ * release's tag in <folder>/latest. The keys it is asked for are checked before they get here.
+ */
+export function folderStore(folder: string): FileStore {
+  return {
+    async get(key, withBody) {
+      const path = join(folder, key);
+      try {
+        const facts = await stat(path);
+        if (!facts.isFile()) return null;
+        return { body: withBody ? (await openAsBlob(path)).stream() : null, size: facts.size };
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+
+/** Serves the relay. With `files`, it also serves the release files at /download. */
+export function serve(options: RelayOptions, files?: FileStore): { server: Server; relay: Relay } {
+  const relay = createRelay({ ...options, downloads: options.downloads ?? files !== undefined });
   const server = createServer(async (req, res) => {
     // A long-poll ends when the client goes away.
     const gone = new AbortController();
@@ -60,6 +84,16 @@ export function serve(options: RelayOptions): { server: Server; relay: Relay } {
         if (typeof value === "string") headers.set(name, value);
       }
       const hasBody = req.method !== "GET" && req.method !== "HEAD";
+      if (files) {
+        const download = await serveDownload(new Request(url, { method: req.method, headers }), files);
+        if (download) {
+          res.writeHead(download.status, Object.fromEntries(download.headers));
+          // A release's file can be large, so it is passed on piece by piece.
+          if (download.body) for await (const piece of download.body) res.write(piece);
+          res.end();
+          return;
+        }
+      }
       const response = await relay.handle(
         new Request(url, { method: req.method, headers, body: hasBody ? Buffer.concat(chunks) : undefined, signal: gone.signal }),
       );

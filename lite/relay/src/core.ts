@@ -14,6 +14,7 @@
 // SQLite interface, so the same code runs under node:http (node.ts) or any other host.
 
 import { createVerifier, looksLikeJwt, TokenError, type ClerkOptions, type Person } from "./clerk.ts";
+import { DOWNLOAD_PREFIX } from "./downloads.ts";
 import { installPrompts, landingHtml, landingText, type PageFacts } from "./page.ts";
 
 export type SqlValue = string | number | null;
@@ -40,6 +41,12 @@ export interface RelayOptions {
   installCommand?: string;
   /** The installer itself. When set, the relay serves it at /install.sh, and the install command defaults to fetching it from there. */
   installScript?: string;
+  /**
+   * Whether the release files are served next to this relay, at /download (see downloads.ts).
+   * The installer this relay serves then fetches them from there, so installing needs no
+   * access to the repository.
+   */
+  downloads?: boolean;
   version?: string;
   now?: () => number;
   /** Upper bound for one long-poll, in milliseconds. */
@@ -105,6 +112,9 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS messages_to ON messages (to_account, read_at, created_at)`,
   `CREATE INDEX IF NOT EXISTS messages_from ON messages (from_account, created_at)`,
 ];
+
+/** The line of install.sh that a relay with the release files rewrites. A test checks that the installer has it. */
+export const INSTALLER_DOWNLOADS_LINE = 'DOWNLOADS="${HANDOFF_DOWNLOADS:-}"';
 
 export class HttpError extends Error {
   readonly status: number;
@@ -819,12 +829,14 @@ export function createRelay(opts: RelayOptions): Relay {
 
   /** What a client needs to know before anyone is signed in: how this relay makes accounts, and how to install. */
   function config(url: URL): Response {
-    const { install } = facts(url);
+    const { base, install } = facts(url);
     return json(200, {
       version,
       signUp: opts.clerk ? "sign-in" : opts.joinCode ? "join-code" : "open",
       clerk: opts.clerk ? { publishableKey: opts.clerk.publishableKey ?? null, issuer: opts.clerk.issuer.replace(/\/+$/, "") } : null,
       install: { command: install, prompts: installPrompts(install) },
+      // Where the release files are, when this relay has them.
+      downloads: opts.downloads ? `${base}${DOWNLOAD_PREFIX}` : null,
     });
   }
 
@@ -850,9 +862,17 @@ export function createRelay(opts: RelayOptions): Relay {
     });
   }
 
-  function installer(): Response {
+  function installer(url: URL): Response {
     if (opts.installScript === undefined) throw new HttpError(404, "not_found");
-    return new Response(opts.installScript, {
+    let script = opts.installScript;
+    // The installer has one line for where the release files are. A relay that has them puts
+    // its own address there. The address goes into a shell script, so one that holds anything
+    // but the characters of a plain web address is left out.
+    const { base } = facts(url);
+    if (opts.downloads && /^https?:\/\/[A-Za-z0-9._~:/[\]-]+$/.test(base)) {
+      script = script.replace(INSTALLER_DOWNLOADS_LINE, () => `DOWNLOADS="\${HANDOFF_DOWNLOADS:-${base}${DOWNLOAD_PREFIX}}"`);
+    }
+    return new Response(script, {
       status: 200,
       headers: { "content-type": "text/x-shellscript; charset=utf-8", "content-disposition": 'attachment; filename="install.sh"', "cache-control": "no-store", "x-content-type-options": "nosniff" },
     });
@@ -867,7 +887,7 @@ export function createRelay(opts: RelayOptions): Relay {
 
     if (method === "GET" && path === "/") return landing(request, url);
     if (method === "GET" && path === "/healthz") return json(200, { ok: true, version });
-    if (method === "GET" && path === "/install.sh") return installer();
+    if (method === "GET" && path === "/install.sh") return installer(url);
     if (method === "GET" && path === "/v1/config") return config(url);
     if (method === "GET" && path === "/v1/person") return personProfile(request);
     if (method === "GET" && path === "/v1/person/threads") return personThreads(request);

@@ -4,14 +4,17 @@
 // A single object serves every account. That is enough for a pilot, and it is the first thing
 // to split, by account, if the relay ever carries real traffic.
 
-import { DurableObject, type DurableObjectNamespace, type DurableObjectState } from "cloudflare:workers";
+import { DurableObject, type DurableObjectNamespace, type DurableObjectState, type R2Bucket } from "cloudflare:workers";
 // The installer, as text, so that the relay can serve it. Wrangler bundles it (see wrangler.jsonc).
 import installScript from "../../install.sh";
 import { clerkFromPublishableKey } from "./clerk.ts";
 import { createRelay, type Relay, type SqlValue } from "./core.ts";
+import { serveDownload, type FileStore } from "./downloads.ts";
 
 interface Env {
   RELAY: DurableObjectNamespace;
+  /** The R2 bucket that holds the release files. When bound, the relay serves them at /download. */
+  DOWNLOADS?: R2Bucket;
   HANDOFF_JOIN_CODE?: string;
   HANDOFF_PUBLIC_URL?: string;
   HANDOFF_INSTALL_COMMAND?: string;
@@ -42,6 +45,7 @@ export class RelayObject extends DurableObject<Env> {
       publicUrl: set(env.HANDOFF_PUBLIC_URL),
       installCommand: set(env.HANDOFF_INSTALL_COMMAND),
       installScript,
+      downloads: env.DOWNLOADS !== undefined,
       version: set(env.HANDOFF_RELAY_VERSION),
       clerk: set(env.HANDOFF_CLERK_PUBLISHABLE_KEY) ? clerkFromPublishableKey(env.HANDOFF_CLERK_PUBLISHABLE_KEY!, set(env.HANDOFF_CLERK_AUDIENCE)) : undefined,
     });
@@ -52,8 +56,27 @@ export class RelayObject extends DurableObject<Env> {
   }
 }
 
+/** The release files, read from the R2 bucket. */
+function bucketStore(bucket: R2Bucket): FileStore {
+  return {
+    async get(key, withBody) {
+      if (withBody) {
+        const found = await bucket.get(key);
+        return found && { body: found.body, size: found.size, etag: found.httpEtag };
+      }
+      const found = await bucket.head(key);
+      return found && { body: null, size: found.size, etag: found.httpEtag };
+    },
+  };
+}
+
 export default {
-  fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    // A release's file is answered here, so a large download does not pass through the object.
+    if (env.DOWNLOADS) {
+      const download = await serveDownload(request, bucketStore(env.DOWNLOADS));
+      if (download) return download;
+    }
     return env.RELAY.get(env.RELAY.idFromName("relay")).fetch(request);
   },
 };

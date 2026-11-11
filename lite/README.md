@@ -20,7 +20,7 @@ The agent shows you the install command and runs it after you agree:
 curl -fsSL https://handoff-relay.shinkai-testnet.workers.dev/install.sh | sh
 ```
 
-The installer puts the `handoff` client at `~/.handoff/bin/handoff`, the skill where each program on the machine reads skills, and on macOS the Handoff app at `~/.handoff/Handoff.app`. The repository is internal to dcSpark, so the installer fetches these files with the [GitHub CLI](https://cli.github.com), signed in to an account with access.
+The installer puts the `handoff` client at `~/.handoff/bin/handoff`, the skill where each program on the machine reads skills, and on macOS the Handoff app at `~/.handoff/Handoff.app`. The relay has each release's files and the installer fetches them from it, so installing needs no access to this repository, which is internal to dcSpark. `HANDOFF_VERSION=v0.4.0` in front of `sh` installs that release instead of the newest. If the relay does not have the files, the installer falls back to the GitHub release, through the [GitHub CLI](https://cli.github.com) when that is signed in.
 
 | Program | Where the skill goes | Its agent is picked |
 | --- | --- | --- |
@@ -244,6 +244,8 @@ npx wrangler secret put HANDOFF_JOIN_CODE
 
 `npx wrangler dev` runs it on your machine on Cloudflare's local runtime.
 
+The release files are in a Cloudflare R2 bucket, `handoff-downloads`, that the relay is bound to. The Downloads workflow makes the bucket and puts each release in it, as `<tag>/<file>`, with the newest release's tag in `latest`. That workflow has to run once before a deploy, because a deploy fails when the bucket is missing. R2 is switched on for a Cloudflare account once, in the dashboard.
+
 **A container** runs it anywhere else. It has no dependencies beyond Node, and needs a volume for its SQLite file and HTTPS in front of it.
 
 ```bash
@@ -257,10 +259,13 @@ docker run -d -p 8080:8080 -v handoff-data:/data -e HANDOFF_JOIN_CODE=choose-a-c
 | `HANDOFF_INSTALL_COMMAND` | The install command shown on the front page. Without it, the command fetches the installer from the relay itself |
 | `HANDOFF_CLERK_PUBLISHABLE_KEY` | A Clerk application's publishable key, which is public. When set, people sign in with that application, and accounts are only made by signing in |
 | `HANDOFF_CLERK_AUDIENCE` | When set, a sign-in token must name this audience |
+| `HANDOFF_DOWNLOADS_DIR` | Container only. A folder with the release files, as `<folder>/<tag>/<file>` and the newest tag in `<folder>/latest`. When set, the relay serves them. On Cloudflare the R2 bucket does this |
 | `PORT` | Container only. Port to listen on. The image uses 8080 |
 | `HANDOFF_DB` | Container only. Path of the SQLite file. The image uses `/data/relay.db` |
 
 `GET /` on the relay returns a page for people when a browser asks, and the same steps as plain text to anything else, such as an agent. `GET /install.sh` serves the installer, `GET /v1/config` says how the relay makes accounts, and `GET /healthz` reports the version.
+
+A relay that has the release files serves them too, and the installer it serves fetches them from it: `GET /download/latest` gives the newest release's tag, `GET /download/latest/<file>` a file of that release, and `GET /download/<tag>/<file>` a file of a named one, such as `/download/v0.4.0/checksums.txt`. The installer checks every file against the release's checksums before it installs anything.
 
 For sign-in, the Clerk application has to put the person's email into its session tokens. In the Clerk Dashboard, under Sessions, customize the session token with:
 
@@ -272,17 +277,18 @@ The app also needs Clerk's Native API switched on for the application, under Nat
 
 ## CI/CD
 
-Three GitHub Actions workflows live in [.github/workflows](../.github/workflows):
+Four GitHub Actions workflows live in [.github/workflows](../.github/workflows):
 
 - **CI** runs on every push and pull request: typecheck, all tests, a build of the client binary, the end-to-end tests against that binary, and the installer check. A macOS job builds the app and runs its tests.
 - **Relay** runs when the relay or the client changes on `main`. It runs the end-to-end tests against the relay on Cloudflare's local Workers runtime and deploys the relay to Cloudflare Workers. It also builds the container image, checks that it answers, and publishes it to `ghcr.io/dcspark/handoff-relay`.
 - **Release** runs on a tag such as `v0.1.0`: it builds the client for macOS and Linux, on arm64 and x64, and the app for macOS, and publishes a GitHub release with the binaries, the app, the skill, the installer, and their checksums. If a tag's run does not start, the same workflow can be started by hand for that tag: `gh workflow run Release --ref main -f tag=v0.3.0`.
+- **Downloads** puts a published release's files on Cloudflare R2, where the relay serves them. Release runs it after publishing. It can be started by hand for a release that already exists: `gh workflow run Downloads --ref main -f tag=v0.4.0`.
 
 Repository settings the workflows read:
 
 | Setting | Kind | Used for |
 | --- | --- | --- |
-| `CLOUDFLARE_API_TOKEN` | Secret | Deploying the relay. A token with the "Edit Cloudflare Workers" template is enough |
+| `CLOUDFLARE_API_TOKEN` | Secret | Deploying the relay and putting releases on R2. A token with the "Edit Cloudflare Workers" template is enough, because it includes "Workers R2 Storage: Edit" |
 | `CLOUDFLARE_ACCOUNT_ID` | Secret | The Cloudflare account to deploy to |
 | `HANDOFF_JOIN_CODE` | Secret, optional | The code people need at `handoff setup` |
 | `HANDOFF_RELAY_URL` | Variable | The relay's public address. A release builds it into the binaries as the default relay, so set it before tagging |

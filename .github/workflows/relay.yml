@@ -5,7 +5,8 @@ name: Relay
 # - workers: runs the end-to-end tests against the relay on Cloudflare's local Workers runtime,
 #   then deploys it to Cloudflare Workers. The deploy needs the repository secrets
 #   CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. With the secret HANDOFF_JOIN_CODE set, the
-#   relay asks for that code at sign-up.
+#   relay asks for that code at sign-up. The relay serves the release files from the R2 bucket
+#   that the Downloads workflow makes and fills, so that workflow has to have run once first.
 # - image: builds the same relay as a container image, for running it anywhere else, and
 #   publishes it to the GitHub Container Registry as ghcr.io/<owner>/<repository>-relay.
 
@@ -16,6 +17,8 @@ on:
       - lite/relay/**
       - lite/client/**
       - lite/test/**
+      # The relay serves the installer, so a change to it is a change to the relay.
+      - lite/install.sh
       - .github/workflows/relay.yml
   workflow_dispatch:
 
@@ -39,14 +42,23 @@ jobs:
         with:
           node-version: 26
       - name: Run the relay tests
-        run: node --test --test-reporter=spec lite/test/relay.test.ts
+        run: node --test --test-reporter=spec lite/test/relay.test.ts lite/test/downloads.test.ts
       - name: Run the end-to-end tests against the relay on the local Workers runtime
         run: |
+          # A release in the local stand-in for the R2 bucket, to check that the relay serves it.
+          printf 'v9.9.9\n' > "$RUNNER_TEMP/latest"
+          printf 'checksums of v9.9.9\n' > "$RUNNER_TEMP/checksums.txt"
+          (cd lite/relay && npx --yes "wrangler@$WRANGLER_VERSION" r2 object put handoff-downloads/latest --file "$RUNNER_TEMP/latest" --local)
+          (cd lite/relay && npx --yes "wrangler@$WRANGLER_VERSION" r2 object put handoff-downloads/v9.9.9/checksums.txt --file "$RUNNER_TEMP/checksums.txt" --local)
           (cd lite/relay && npx --yes "wrangler@$WRANGLER_VERSION" dev --port 8788 --ip 127.0.0.1 --show-interactive-dev-session=false > "$RUNNER_TEMP/wrangler.log" 2>&1 &)
           if ! curl --fail --silent --retry 90 --retry-delay 1 --retry-connrefused http://127.0.0.1:8788/healthz; then
             cat "$RUNNER_TEMP/wrangler.log"
             exit 1
           fi
+          test "$(curl --fail --silent http://127.0.0.1:8788/download/latest)" = v9.9.9
+          test "$(curl --fail --silent http://127.0.0.1:8788/download/latest/checksums.txt)" = "checksums of v9.9.9"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8788/download/v9.9.9/missing)" = 404
+          curl --fail --silent http://127.0.0.1:8788/install.sh | grep --quiet --fixed-strings 'HANDOFF_DOWNLOADS:-http://127.0.0.1:8788/download}'
           HANDOFF_TEST_RELAY=http://127.0.0.1:8788 node --test --test-reporter=spec lite/test/client.test.ts lite/test/notices.test.ts
       - name: Deploy to Cloudflare Workers
         if: github.ref == 'refs/heads/main'

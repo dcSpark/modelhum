@@ -9,6 +9,10 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RelayObject"] }],
   "observability": { "enabled": true },
+  // The release files: the client for each platform, the app, the skill and their checksums.
+  // The relay serves them at /download, so installing needs no access to the repository. The
+  // Downloads workflow makes the bucket and puts each release in it.
+  "r2_buckets": [{ "binding": "DOWNLOADS", "bucket_name": "handoff-downloads" }],
   // The relay serves the installer at /install.sh, so the script is bundled as text.
   "rules": [{ "type": "Text", "globs": ["**/*.sh"], "fallthrough": true }],
   // The install command on the front page fetches the installer from this relay:

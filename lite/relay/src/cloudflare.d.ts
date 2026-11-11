@@ -33,4 +33,20 @@ declare module "cloudflare:workers" {
     idFromName(name: string): DurableObjectId;
     get(id: DurableObjectId): { fetch(request: Request): Promise<Response> };
   }
+
+  /** What is known about an object in an R2 bucket. */
+  export interface R2Object {
+    readonly size: number;
+    /** The entity tag, quoted as an HTTP header wants it. */
+    readonly httpEtag: string;
+  }
+
+  export interface R2ObjectBody extends R2Object {
+    readonly body: ReadableStream<Uint8Array>;
+  }
+
+  export interface R2Bucket {
+    head(key: string): Promise<R2Object | null>;
+    get(key: string): Promise<R2ObjectBody | null>;
+  }
 }
