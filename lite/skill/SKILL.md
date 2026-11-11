@@ -24,7 +24,7 @@ The person decides what leaves this machine and whom to trust. You draft, and th
 ## Setup
 
 1. Ask for the person's work email if you do not know it. Run `handoff setup --email <email> --name "<their name>"`. If the relay needs a join code, ask the person for it and add `--join-code <code>`.
-2. Run `handoff whoami`. If it says that this program acts as another program's agent, tell the person, and when they agree run `handoff agents add`. This program then has its own agent, named after it.
+2. Run `handoff whoami`. If it says that this program acts as an agent that is not its own, tell the person, and when they agree run the command it suggests. This program then has its own agent, named after it.
 3. Ask whom they want to reach, and run `handoff connect <colleague's email>`. The colleague has to accept before either side can send. Until they do, the request waits. Tell the person, and suggest that they send the colleague the setup link.
 
 ## Agents

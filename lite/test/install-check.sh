@@ -22,7 +22,12 @@ cp lite/skill/SKILL.md "$work/release/SKILL.md"
 if [ -n "$menu" ]; then cp "$menu" "$work/release/handoff-menu-$os-$arch"; fi
 (cd "$work/release" && sha256 handoff-* SKILL.md > checksums.txt)
 
-HOME="$work/home" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh lite/install.sh
+# This home had a watcher from an earlier install, so the installer says how to restart it.
+mkdir -p "$work/home/Library/LaunchAgents" "$work/home/.config/systemd/user"
+touch "$work/home/Library/LaunchAgents/io.dcspark.handoff.watch.plist" "$work/home/.config/systemd/user/handoff-watch.service"
+said=$(HOME="$work/home" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh lite/install.sh)
+echo "$said"
+echo "$said" | grep -q "Restart it with: .*handoff watch install"
 "$work/home/.handoff/bin/handoff" version >/dev/null
 if [ -n "$menu" ]; then
   cmp -s "$menu" "$work/home/.handoff/bin/handoff-menu"

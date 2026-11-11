@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { api, Exit, EXIT, flag, home, loadStored, only, out, pickAgent, plural, RelayError, VERSION, who, writeAtomic, type Args, type Party } from "./lib.ts";
-import { hooksState, run, selfCommand, watcherState, xml } from "./notices.ts";
+import { hooksState, launchdStart, run, selfCommand, watcherState, xml } from "./notices.ts";
 
 const MENU_LABEL = "io.dcspark.handoff.menu";
 const menuPlist = () => join(homedir(), "Library", "LaunchAgents", `${MENU_LABEL}.plist`);
@@ -72,7 +72,11 @@ async function gather(): Promise<Status> {
     for (const agent of status.agents) if (agent.here) agent.unread = ids.get(agent.name)?.length ?? null;
     status.unread = new Set([...ids.values()].flat()).size;
   };
-  status.agents = Object.keys(stored.agents).map((name) => ({ name, here: true, program: stored.agents[name]!.for ?? null, unread: null }));
+  // The program whose commands act as an agent: the one it is bound to, or the one it is named
+  // after when no other agent here is bound to that program. This is how a command picks too.
+  const bound = new Set(Object.values(stored.agents).map((entry) => entry.for));
+  const programOf = (name: string) => stored.agents[name]!.for ?? ((name === "claude" || name === "codex") && !bound.has(name) ? name : null);
+  status.agents = Object.keys(stored.agents).map((name) => ({ name, here: true, program: programOf(name), unread: null }));
   count();
   try {
     const [list, contacts] = await Promise.all([
@@ -160,8 +164,7 @@ export async function menu(args: Args): Promise<void> {
   if (action === "install") {
     mkdirSync(dirname(menuPlist()), { recursive: true });
     writeAtomic(menuPlist(), menuDefinition(program), 0o644);
-    run("launchctl", ["bootout", `gui/${uid}/${MENU_LABEL}`]);
-    if (run("launchctl", ["bootstrap", `gui/${uid}`, menuPlist()]) !== 0) {
+    if (!(await launchdStart(MENU_LABEL, menuPlist()))) {
       throw new Exit(EXIT.refused, `wrote ${menuPlist()}, but launchctl could not start it. Try: launchctl bootstrap gui/${uid} ${menuPlist()}`);
     }
     return out(`The menu bar item is open and opens again at login (${menuPlist()}). Remove it with: handoff menu uninstall`);

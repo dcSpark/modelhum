@@ -362,7 +362,22 @@ export function run(command: string, args: string[]): number {
   return spawnSync(command, args, { stdio: "ignore" }).status ?? 1;
 }
 
-function serviceInstall(): void {
+/**
+ * Starts a launchd service from its definition, in place of one that is loaded. launchd takes a
+ * moment to let go of a service that is stopping and refuses to load it until then, so this
+ * keeps trying for a few seconds.
+ */
+export async function launchdStart(label: string, file: string): Promise<boolean> {
+  const uid = process.getuid?.() ?? userInfo().uid;
+  run("launchctl", ["bootout", `gui/${uid}/${label}`]);
+  for (let attempt = 0; attempt < 40; attempt++) {
+    if (run("launchctl", ["bootstrap", `gui/${uid}`, file]) === 0) return true;
+    await sleep(250);
+  }
+  return false;
+}
+
+async function serviceInstall(): Promise<void> {
   requireConfig();
   const { kind, file } = serviceFile();
   const log = join(home(), "watch.log");
@@ -370,14 +385,14 @@ function serviceInstall(): void {
   mkdirSync(dirname(file), { recursive: true });
   if (kind === "launchd") {
     writeAtomic(file, launchdPlist(selfCommand(), log), 0o644);
-    run("launchctl", ["bootout", `gui/${uid}/${LABEL}`]);
-    if (run("launchctl", ["bootstrap", `gui/${uid}`, file]) !== 0) {
+    if (!(await launchdStart(LABEL, file))) {
       throw new Exit(EXIT.refused, `wrote ${file}, but launchctl could not start it. Try: launchctl bootstrap gui/${uid} ${file}`);
     }
   } else {
     writeAtomic(file, systemdUnit(selfCommand()), 0o644);
     run("systemctl", ["--user", "daemon-reload"]);
-    if (run("systemctl", ["--user", "enable", "--now", UNIT]) !== 0) {
+    // restart also starts a watcher that is not running, and replaces one that runs an older client.
+    if (run("systemctl", ["--user", "enable", UNIT]) !== 0 || run("systemctl", ["--user", "restart", UNIT]) !== 0) {
       throw new Exit(EXIT.refused, `wrote ${file}, but systemctl could not start it. Try: systemctl --user enable --now ${UNIT}`);
     }
   }

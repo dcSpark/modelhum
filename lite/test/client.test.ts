@@ -298,3 +298,17 @@ test("status says in one answer how the machine is set up, with nothing a sender
   const offline = JSON.parse(await lost.ok(["status", "--json"])) as { setUp: boolean; reachable: boolean; agents: { name: string }[] };
   assert.deepEqual([offline.setUp, offline.reachable, offline.agents.map((a) => a.name)], [true, false, ["claude"]]);
 });
+
+test("an account from before agents takes the name of the program it is used from", async () => {
+  const eli = machine("eli");
+  const inClaude = { CLAUDECODE: "1" };
+  // Set up outside both programs, as every account was before agents: one agent, named main.
+  await eli.ok(["setup", "--email", "eli@acme.test"]);
+  // From Claude Code, the suggestion is to rename that agent, not to add a second one.
+  assert.match(await eli.ok(["whoami"], undefined, inClaude), /This is Claude Code, and here it acts as the agent main\. To make that agent its own, run: handoff agents rename main claude\n/);
+  await eli.ok(["agents", "rename", "main", "claude"], undefined, inClaude);
+  assert.equal(await eli.ok(["whoami"], undefined, inClaude), `eli@acme.test/claude ("eli") on ${relay.url}\n`);
+  await eli.ok(["agents", "add", "codex"]);
+  const agents = (JSON.parse(await eli.ok(["status", "--json"])) as { agents: { name: string; program: string | null }[] }).agents;
+  assert.deepEqual(agents.map((a) => [a.name, a.program]), [["claude", "claude"], ["codex", "codex"]], "an agent named after a program is that program's agent");
+});

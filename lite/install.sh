@@ -112,3 +112,7 @@ echo "Optional, to hear about new messages without asking: $DIR/bin/handoff hook
 if [ -n "$menu" ]; then
   echo "Optional, a menu bar item for your agents, contact requests, and notices: $DIR/bin/handoff menu install"
 fi
+# A watcher that was running before this install still runs the old client.
+if [ -e "$HOME/Library/LaunchAgents/io.dcspark.handoff.watch.plist" ] || [ -e "$HOME/.config/systemd/user/handoff-watch.service" ]; then
+  echo "The background watcher still runs the version from before. Restart it with: $DIR/bin/handoff watch install"
+fi

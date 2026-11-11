@@ -76,7 +76,10 @@ const PROGRAMS: Record<string, string> = { claude: "Claude Code", codex: "Codex"
 function hintOwnAgent(stored: Stored, agent: string): void {
   const program = harness();
   if (!program || agent === program || stored.agents[agent]?.for === program) return;
-  out(`This is ${PROGRAMS[program] ?? program}, and here it acts as the agent ${agent}. To give it its own agent, run: handoff agents add`);
+  const here = `This is ${PROGRAMS[program] ?? program}, and here it acts as the agent ${agent}.`;
+  // An account from before agents has one agent, named main. It can simply take the program's name.
+  if (agent === FIRST_AGENT && Object.keys(stored.agents).length === 1) out(`${here} To make that agent its own, run: handoff agents rename ${agent} ${program}`);
+  else out(`${here} To give it its own agent, run: handoff agents add`);
 }
 
 async function setup(args: Args): Promise<void> {
