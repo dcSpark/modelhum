@@ -2,7 +2,8 @@ name: Release
 
 # On a tag such as v0.1.0, builds the handoff client for each platform and the Handoff app for
 # macOS, and publishes a GitHub release with the binaries, the app, the skill, the installer, and
-# their checksums.
+# their checksums. It then puts the same files on Cloudflare R2 (the Downloads workflow), where
+# the relay serves them, so that installing needs no access to this repository.
 #
 # The repository variable HANDOFF_RELAY_URL is built into the binaries as the default relay.
 #
@@ -125,3 +126,11 @@ jobs:
           gh release create "$TAG" dist/* --title "Handoff $TAG" --generate-notes --verify-tag
         env:
           GH_TOKEN: ${{ github.token }}
+
+  downloads:
+    name: Put the release on R2
+    needs: release
+    uses: ./.github/workflows/downloads.yml
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+    secrets: inherit

@@ -1,0 +1,83 @@
+name: Downloads
+
+# Puts a published release's files on Cloudflare R2, where the relay serves them at /download,
+# so that installing needs no access to this repository.
+#
+# The Release workflow runs this after it publishes a release. It can also be started by hand
+# for a release that already exists: gh workflow run Downloads --ref main -f tag=v0.4.0
+#
+# The files are the ones the GitHub release holds, checked against its checksums, and they go to
+# <bucket>/<tag>/<file>. The entry "latest" holds the newest release's tag, and is written last.
+#
+# It needs the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. The token needs
+# the permission "Workers R2 Storage: Edit", and R2 has to be switched on for the account, which
+# is done once in the Cloudflare dashboard.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: A published release's tag, such as v0.4.0
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: downloads
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    name: Put the release files on R2
+    runs-on: ubuntu-latest
+    env:
+      WRANGLER_VERSION: 4.160.0
+      # The relay's wrangler.jsonc binds the bucket of this name.
+      BUCKET: handoff-downloads
+      TAG: ${{ inputs.tag }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Download the release's files and check them
+        run: |
+          case "$TAG" in
+            v[0-9]*) ;;
+            *) echo "::error::$TAG is not a release tag. Release tags start with v."; exit 1 ;;
+          esac
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir files
+          cd files
+          sha256sum --check checksums.txt
+      - name: Make the bucket if it is not there
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Add the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, then run this workflow again."
+            exit 1
+          fi
+          if ! npx --yes "wrangler@$WRANGLER_VERSION" r2 bucket info "$BUCKET" > /dev/null 2>&1; then
+            npx --yes "wrangler@$WRANGLER_VERSION" r2 bucket create "$BUCKET"
+          fi
+      - name: Upload the files
+        run: |
+          for file in files/*; do
+            npx --yes "wrangler@$WRANGLER_VERSION" r2 object put "$BUCKET/$TAG/$(basename "$file")" --file "$file" --remote
+          done
+      - name: Point "latest" at this release when it is the newest
+        run: |
+          newest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          if [ "$newest" != "$TAG" ]; then
+            echo "::notice::$TAG is on R2. The newest release is $newest, so \"latest\" was left as it is."
+            exit 0
+          fi
+          printf '%s\n' "$TAG" > latest
+          npx --yes "wrangler@$WRANGLER_VERSION" r2 object put "$BUCKET/latest" --file latest --remote
+          echo "::notice::$TAG is on R2, and \"latest\" points to it."
