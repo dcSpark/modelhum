@@ -74,7 +74,11 @@ jobs:
         run: |
           docker build -t handoff-relay:candidate lite/relay
           docker run -d --name relay -p 8080:8080 handoff-relay:candidate
-          curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-connrefused http://127.0.0.1:8080/healthz
+          # The port accepts connections before the relay listens, so retry every kind of failure.
+          if ! curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/healthz; then
+            docker logs relay
+            exit 1
+          fi
           docker rm -f relay
 
       - uses: docker/login-action@v4
