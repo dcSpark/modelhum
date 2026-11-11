@@ -46,7 +46,8 @@ export function writeConfig(c: Config) {
   atomicWrite(path("config.json"), JSON.stringify(c, null, 2) + "\n");
 }
 
-function atomicWrite(file: string, data: string | Uint8Array) {
+// Readers in other processes see the old file or the new one, never a half-written one.
+export function atomicWrite(file: string, data: string | Uint8Array) {
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, data, { mode: 0o600 });
   renameSync(tmp, file);

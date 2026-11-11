@@ -34,7 +34,7 @@ import {
   type RequestId,
   type SubmitMessageResponse,
 } from "@handoff/protocol";
-import { audit, ensureHome, keyBackend, newStoreKey, path, readConfig, withLock, writeConfig, writeKeys, writeStore } from "./home.ts";
+import { atomicWrite, audit, ensureHome, keyBackend, newStoreKey, path, readConfig, withLock, writeConfig, writeKeys, writeStore } from "./home.ts";
 import { emptyStore, moveOutbound, type OutboundMessage } from "./model.ts";
 import { pageParts, servePage, type PageSpec, type PostHandler } from "./pages.ts";
 import { scanHidden, scanSecrets } from "./scan.ts";
@@ -64,7 +64,7 @@ export function jobState(id: string): JobState | null {
 }
 
 function setState(id: string, st: JobState) {
-  writeFileSync(stateFile(id), JSON.stringify({ ...st, pid: process.pid }), { mode: 0o600 });
+  atomicWrite(stateFile(id), JSON.stringify({ ...st, pid: process.pid }));
 }
 
 function alive(pid: number) {
@@ -100,7 +100,7 @@ export function cancelApproval(): boolean {
 }
 
 function setStateExternal(id: string, st: JobState) {
-  writeFileSync(stateFile(id), JSON.stringify(st), { mode: 0o600 });
+  atomicWrite(stateFile(id), JSON.stringify(st));
 }
 
 // Starts the detached page process and waits until its page is open or it has failed.
@@ -116,7 +116,7 @@ export async function startJob(job: Job, id: string = newId("drf").replace("drf_
     });
     if (busy) throw new Exit(EXIT.person, "approval_pending: another approval page is open. Approve or refuse it, or run handoff cancel");
   }
-  writeFileSync(jobFile(id), JSON.stringify({ ...job, startedBy: `handoff ${process.argv.slice(2).join(" ")}`, startedAt: new Date().toISOString() }), { mode: 0o600 });
+  atomicWrite(jobFile(id), JSON.stringify({ ...job, startedBy: `handoff ${process.argv.slice(2).join(" ")}`, startedAt: new Date().toISOString() }));
   setStateExternal(id, { state: "starting" });
   const child = spawn(process.execPath, [process.argv[1]!, "_page", id], { detached: true, stdio: "ignore" });
   child.unref();
