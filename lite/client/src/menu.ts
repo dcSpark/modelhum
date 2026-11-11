@@ -1,23 +1,31 @@
 // `handoff status` says in one answer how this machine is set up: the person, their agents,
 // contacts and waiting requests, and whether sessions hear notices. With --json it is what the
-// menu bar item shows. It carries counts, names, and addresses, and no message text.
+// Handoff app reads about this machine. It carries counts, names, and addresses, and no message text.
 //
-// `handoff menu` starts the menu bar item on macOS, or makes it open at login.
+// `handoff menu` opens the Handoff app on macOS, which lives in the menu bar, or makes it open
+// at login.
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { api, Exit, EXIT, flag, home, loadStored, only, out, pickAgent, plural, RelayError, VERSION, who, writeAtomic, type Args, type Party } from "./lib.ts";
-import { hooksState, launchdStart, run, selfCommand, watcherState, xml } from "./notices.ts";
+import { api, Exit, EXIT, flag, home, loadStored, only, out, pickAgent, plural, PROGRAMS, RelayError, VERSION, who, writeAtomic, type Args, type Party } from "./lib.ts";
+import { hooksState, launchdStart, run, watcherState, xml } from "./notices.ts";
 
 const MENU_LABEL = "io.dcspark.handoff.menu";
 const menuPlist = () => join(homedir(), "Library", "LaunchAgents", `${MENU_LABEL}.plist`);
 
-/** The menu bar program: next to this client, or where the installer puts it. */
+/** The Handoff app's program: where the installer puts the app, or where a person moved it. */
 function menuProgram(): string | null {
-  const candidates = [process.env.HANDOFF_MENU_BIN, join(dirname(process.execPath), "handoff-menu"), join(home(), "bin", "handoff-menu"), join(homedir(), ".handoff", "bin", "handoff-menu")];
-  return candidates.find((file): file is string => typeof file === "string" && file !== "" && existsSync(file)) ?? null;
+  const inside = (app: string) => join(app, "Contents", "MacOS", "Handoff");
+  const candidates = [
+    process.env.HANDOFF_APP ? inside(process.env.HANDOFF_APP) : undefined,
+    inside(join(home(), "Handoff.app")),
+    inside(join(homedir(), ".handoff", "Handoff.app")),
+    inside(join(homedir(), "Applications", "Handoff.app")),
+    inside("/Applications/Handoff.app"),
+  ];
+  return candidates.find((file): file is string => typeof file === "string" && existsSync(file)) ?? null;
 }
 
 interface Status {
@@ -75,7 +83,7 @@ async function gather(): Promise<Status> {
   // The program whose commands act as an agent: the one it is bound to, or the one it is named
   // after when no other agent here is bound to that program. This is how a command picks too.
   const bound = new Set(Object.values(stored.agents).map((entry) => entry.for));
-  const programOf = (name: string) => stored.agents[name]!.for ?? ((name === "claude" || name === "codex") && !bound.has(name) ? name : null);
+  const programOf = (name: string) => stored.agents[name]!.for ?? (name in PROGRAMS && !bound.has(name) ? name : null);
   status.agents = Object.keys(stored.agents).map((name) => ({ name, here: true, program: programOf(name), unread: null }));
   count();
   try {
@@ -123,8 +131,6 @@ export async function status(args: Args): Promise<void> {
 }
 
 function menuDefinition(program: string): string {
-  // The menu bar item changes things by running this client, so it is told where the client is.
-  const client = selfCommand();
   const env = process.env.HANDOFF_HOME ? `  <key>EnvironmentVariables</key>\n  <dict>\n    <key>HANDOFF_HOME</key>\n    <string>${xml(process.env.HANDOFF_HOME)}</string>\n  </dict>\n` : "";
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -134,7 +140,7 @@ function menuDefinition(program: string): string {
   <string>${MENU_LABEL}</string>
   <key>ProgramArguments</key>
   <array>
-${[program, "--handoff", ...client].map((part) => `    <string>${xml(part)}</string>`).join("\n")}
+${[program, "--background"].map((part) => `    <string>${xml(part)}</string>`).join("\n")}
   </array>
   <key>RunAtLoad</key>
   <true/>
@@ -151,28 +157,28 @@ export async function menu(args: Args): Promise<void> {
   if (extra.length > 0 || (action !== undefined && !["install", "uninstall"].includes(action))) {
     throw new Exit(EXIT.usage, "usage: handoff menu, or handoff menu install|uninstall");
   }
-  if (platform() !== "darwin") throw new Exit(EXIT.refused, "the menu bar item is for macOS. On other systems, handoff status shows the same things.");
+  if (platform() !== "darwin") throw new Exit(EXIT.refused, "the Handoff app is for macOS. On other systems, handoff status shows the same things.");
   const uid = process.getuid?.() ?? userInfo().uid;
   if (action === "uninstall") {
     run("launchctl", ["bootout", `gui/${uid}/${MENU_LABEL}`]);
     const existed = existsSync(menuPlist());
     rmSync(menuPlist(), { force: true });
-    return out(existed ? "The menu bar item is closed and no longer opens at login." : "The menu bar item was not set to open at login.");
+    return out(existed ? "The Handoff app is closed and no longer opens at login." : "The Handoff app was not set to open at login.");
   }
   const program = menuProgram();
-  if (!program) throw new Exit(EXIT.refused, "the menu bar item is not installed on this machine. Run the Handoff install command again to get it.");
+  if (!program) throw new Exit(EXIT.refused, "the Handoff app is not installed on this machine. Run the Handoff install command again to get it.");
   if (action === "install") {
     mkdirSync(dirname(menuPlist()), { recursive: true });
     writeAtomic(menuPlist(), menuDefinition(program), 0o644);
     if (!(await launchdStart(MENU_LABEL, menuPlist()))) {
       throw new Exit(EXIT.refused, `wrote ${menuPlist()}, but launchctl could not start it. Try: launchctl bootstrap gui/${uid} ${menuPlist()}`);
     }
-    return out(`The menu bar item is open and opens again at login (${menuPlist()}). Remove it with: handoff menu uninstall`);
+    return out(`The Handoff app is in the menu bar and opens again at login (${menuPlist()}). Remove it with: handoff menu uninstall`);
   }
   if (!process.env.HANDOFF_SERVICE_DRY_RUN) {
-    const child = spawn(program, ["--handoff", ...selfCommand()], { stdio: "ignore", detached: true });
+    const child = spawn(program, [], { stdio: "ignore", detached: true });
     child.on("error", () => {});
     child.unref();
   }
-  out("The menu bar item is open. To open it at every login, run: handoff menu install");
+  out("The Handoff app is open. To open it at every login, run: handoff menu install");
 }

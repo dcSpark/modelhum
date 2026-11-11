@@ -9,9 +9,13 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RelayObject"] }],
   "observability": { "enabled": true },
-  "vars": {
-    // Shown on the relay's landing page, which tells an agent how to set up.
-    "HANDOFF_INSTALL_COMMAND": "gh release download --repo dcSpark/handoff --pattern install.sh --output - | sh"
-  }
+  // The relay serves the installer at /install.sh, so the script is bundled as text.
+  "rules": [{ "type": "Text", "globs": ["**/*.sh"], "fallthrough": true }],
+  // The install command on the front page fetches the installer from this relay:
+  //   curl -fsSL <relay address>/install.sh | sh
+  // Set HANDOFF_INSTALL_COMMAND under "vars" to show another command instead.
+  "vars": {}
   // HANDOFF_JOIN_CODE is a secret: npx wrangler secret put HANDOFF_JOIN_CODE
+  // HANDOFF_CLERK_PUBLISHABLE_KEY turns on sign-in with Clerk. It is public, and the Relay
+  // workflow passes it from the repository variable of the same name when that is set.
 }

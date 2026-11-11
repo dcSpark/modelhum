@@ -1,11 +1,17 @@
 #!/bin/sh
-# Installs the handoff client and the Handoff skill for Claude Code and Codex.
+# Installs the handoff client and the Handoff skill for the agent programs on this machine:
+# Claude Code, Codex, Grok, Muse, OpenClaw, and Hermes.
 #
 # It downloads the client for this machine from the project's GitHub release, checks it against
-# the release's checksums, and puts it at ~/.handoff/bin/handoff. It copies the skill into
-# ~/.claude/skills/handoff when Claude Code is present, and into ~/.agents/skills/handoff, the
-# folder Codex reads, when Codex is present. On macOS it also installs the menu bar item, at
-# ~/.handoff/bin/handoff-menu, when the release has one.
+# the release's checksums, and puts it at ~/.handoff/bin/handoff. It copies the skill to where
+# each program that is present reads skills:
+#
+#   ~/.claude/skills/handoff   Claude Code
+#   ~/.agents/skills/handoff   Codex, Grok, Muse, and OpenClaw, which all read this shared folder
+#   ~/.hermes/skills/handoff   Hermes
+#
+# On macOS it also installs the Handoff app, at ~/.handoff/Handoff.app, when the release has
+# one. The app lives in the menu bar and shows conversations, connections, and settings.
 #
 # Settings, all optional:
 #   HANDOFF_REPO           the GitHub repository to install from
@@ -74,21 +80,24 @@ fetch SKILL.md
 verify "$asset"
 verify SKILL.md
 
-# The menu bar item is in the release's checksums when the release has one for this machine.
-menu=""
-if [ "$os" = darwin ] && awk -v name="handoff-menu-$os-$arch" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' "$tmp/checksums.txt"; then
-  menu="handoff-menu-$os-$arch"
-  fetch "$menu"
-  verify "$menu"
+# The Handoff app is in the release's checksums when the release has one for this machine.
+app=""
+if [ "$os" = darwin ] && awk -v name="Handoff-$os-$arch.zip" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' "$tmp/checksums.txt"; then
+  app="Handoff-$os-$arch.zip"
+  fetch "$app"
+  verify "$app"
 fi
 
 mkdir -p "$DIR/bin"
 chmod 700 "$DIR"
 chmod 755 "$tmp/$asset"
 mv -f "$tmp/$asset" "$DIR/bin/handoff"
-if [ -n "$menu" ]; then
-  chmod 755 "$tmp/$menu"
-  mv -f "$tmp/$menu" "$DIR/bin/handoff-menu"
+if [ -n "$app" ]; then
+  # The archive holds Handoff.app. An older copy is replaced, and so is the menu bar program
+  # that came before the app.
+  rm -rf "${DIR:?}/Handoff.app"
+  rm -f "${DIR:?}/bin/handoff-menu"
+  ditto -x -k "$tmp/$app" "$DIR"
 fi
 
 skills=""
@@ -97,20 +106,28 @@ install_skill() {
   cp "$tmp/SKILL.md" "$HOME/$1/handoff/SKILL.md"
   skills="$skills ~/$1/handoff"
 }
-if [ -d "$HOME/.claude" ]; then install_skill .claude/skills; fi
-if [ -d "$HOME/.codex" ] || [ -d "$HOME/.agents" ]; then install_skill .agents/skills; fi
+# A program is present when its settings folder exists.
+present() {
+  for folder in "$@"; do
+    if [ -d "$folder" ]; then return 0; fi
+  done
+  return 1
+}
+if present "$HOME/.claude"; then install_skill .claude/skills; fi
+if present "$HOME/.codex" "$HOME/.agents" "$HOME/.grok" "${XDG_CONFIG_HOME:-$HOME/.config}/muse" "$HOME/.openclaw"; then install_skill .agents/skills; fi
+if present "$HOME/.hermes"; then install_skill .hermes/skills; fi
 
 echo "Installed handoff $("$DIR/bin/handoff" version) at $DIR/bin/handoff"
 if [ -n "$skills" ]; then
   echo "Installed the skill at:$skills"
 else
-  echo "Found neither Claude Code nor Codex, so no skill was installed."
+  echo "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, or Hermes, so no skill was installed."
 fi
 echo "Next: $DIR/bin/handoff setup --email <your email>"
 echo "Then: $DIR/bin/handoff connect <colleague's email>"
 echo "Optional, to hear about new messages without asking: $DIR/bin/handoff hooks install, and $DIR/bin/handoff watch install"
-if [ -n "$menu" ]; then
-  echo "Optional, a menu bar item for your agents, contact requests, and notices: $DIR/bin/handoff menu install"
+if [ -n "$app" ]; then
+  echo "Installed the Handoff app at $DIR/Handoff.app. Open it with: $DIR/bin/handoff menu"
 fi
 # A watcher that was running before this install still runs the old client.
 if [ -e "$HOME/Library/LaunchAgents/io.dcspark.handoff.watch.plist" ] || [ -e "$HOME/.config/systemd/user/handoff-watch.service" ]; then

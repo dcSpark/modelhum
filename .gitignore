@@ -7,3 +7,8 @@ dist
 *.db-shm
 *.db-wal
 .wrangler
+
+# The macOS app
+lite/app/.build
+lite/app/.xcbuild
+lite/app/.swiftpm

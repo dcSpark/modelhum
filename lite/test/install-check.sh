@@ -1,11 +1,11 @@
 #!/bin/sh
 # Checks lite/install.sh against a release directory built from a local binary, with a
 # throwaway home directory.
-# Usage: sh lite/test/install-check.sh <path to a built handoff binary> [<path to a built menu bar item>]
+# Usage: sh lite/test/install-check.sh <path to a built handoff binary> [<path to a built Handoff.app>]
 set -eu
 cd "$(dirname "$0")/../.."
-binary="${1:?usage: install-check.sh <path to a built handoff binary> [<path to a built menu bar item>]}"
-menu="${2:-}"
+binary="${1:?usage: install-check.sh <path to a built handoff binary> [<path to a built Handoff.app>]}"
+app="${2:-}"
 
 case "$(uname -s)" in Darwin) os=darwin ;; *) os=linux ;; esac
 case "$(uname -m)" in arm64 | aarch64) arch=arm64 ;; *) arch=x64 ;; esac
@@ -16,11 +16,11 @@ sha256() {
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/release" "$work/home/.claude" "$work/home/.codex" "$work/home2/.claude"
+mkdir -p "$work/release" "$work/home/.claude" "$work/home/.codex" "$work/home2/.claude" "$work/home3/.grok" "$work/home3/.hermes" "$work/home4/.config/muse" "$work/home5"
 cp "$binary" "$work/release/$asset"
 cp lite/skill/SKILL.md "$work/release/SKILL.md"
-if [ -n "$menu" ]; then cp "$menu" "$work/release/handoff-menu-$os-$arch"; fi
-(cd "$work/release" && sha256 handoff-* SKILL.md > checksums.txt)
+if [ -n "$app" ]; then ditto -c -k --keepParent "$app" "$work/release/Handoff-$os-$arch.zip"; fi
+(cd "$work/release" && sha256 * > checksums.txt)
 
 # This home had a watcher from an earlier install, so the installer says how to restart it.
 mkdir -p "$work/home/Library/LaunchAgents" "$work/home/.config/systemd/user"
@@ -29,17 +29,35 @@ said=$(HOME="$work/home" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh lite/in
 echo "$said"
 echo "$said" | grep -q "Restart it with: .*handoff watch install"
 "$work/home/.handoff/bin/handoff" version >/dev/null
-if [ -n "$menu" ]; then
-  cmp -s "$menu" "$work/home/.handoff/bin/handoff-menu"
+if [ -n "$app" ]; then
+  cmp -s "$app/Contents/MacOS/Handoff" "$work/home/.handoff/Handoff.app/Contents/MacOS/Handoff"
+  codesign --verify --deep "$work/home/.handoff/Handoff.app"
   HOME="$work/home" "$work/home/.handoff/bin/handoff" status --json | grep -q '"available": true'
-  echo "ok: the menu bar item was installed where the client finds it"
-elif [ -e "$work/home/.handoff/bin/handoff-menu" ]; then
-  echo "FAILED: a menu bar item was installed from a release that has none" >&2
+  echo "ok: the Handoff app was installed where the client finds it, with its signature intact"
+elif [ -e "$work/home/.handoff/Handoff.app" ]; then
+  echo "FAILED: an app was installed from a release that has none" >&2
   exit 1
 fi
 cmp -s lite/skill/SKILL.md "$work/home/.claude/skills/handoff/SKILL.md"
 cmp -s lite/skill/SKILL.md "$work/home/.agents/skills/handoff/SKILL.md"
+if [ -e "$work/home/.hermes" ]; then
+  echo "FAILED: a skill folder was made for a program that is not on the machine" >&2
+  exit 1
+fi
 echo "ok: the client and both skills were installed"
+
+# The skill goes where each program that is present reads it, and nowhere else.
+HOME="$work/home3" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh lite/install.sh >/dev/null
+cmp -s lite/skill/SKILL.md "$work/home3/.agents/skills/handoff/SKILL.md"
+cmp -s lite/skill/SKILL.md "$work/home3/.hermes/skills/handoff/SKILL.md"
+HOME="$work/home4" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh lite/install.sh >/dev/null
+cmp -s lite/skill/SKILL.md "$work/home4/.agents/skills/handoff/SKILL.md"
+if [ -e "$work/home3/.claude" ] || [ -e "$work/home4/.claude" ] || [ -e "$work/home4/.hermes" ]; then
+  echo "FAILED: a skill folder was made for a program that is not on the machine" >&2
+  exit 1
+fi
+HOME="$work/home5" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh lite/install.sh | grep -q "so no skill was installed"
+echo "ok: Grok, Muse and Hermes get the skill where they read it, and a machine with none gets only the client"
 
 # A file that does not match the release's checksums installs nothing.
 echo tampered >> "$work/release/$asset"

@@ -134,15 +134,22 @@ export function saveStored(stored: Stored): void {
   chmodSync(configPath(), 0o600);
 }
 
+/** The agent programs Handoff knows by name, and what people call them. */
+export const PROGRAMS: Record<string, string> = { claude: "Claude Code", codex: "Codex", grok: "Grok", muse: "Muse", openclaw: "OpenClaw", hermes: "Hermes" };
+
 /**
  * The program this command runs in, when it can tell: claude inside Claude Code, codex inside
- * Codex. HANDOFF_HARNESS overrides it, and hooks pass it with --harness.
+ * Codex, openclaw inside OpenClaw. These three mark the commands they run. Grok, Muse and
+ * Hermes are not known to, so a command run from them says so with --harness, or with
+ * HANDOFF_HARNESS, which overrides everything here. Hooks pass --harness too.
  */
 export function harness(): string | null {
   const forced = process.env.HANDOFF_HARNESS;
   if (forced !== undefined) return AGENT_NAME.test(forced) && forced !== "none" ? forced : null;
-  // One started from inside the other carries both marks. Codex is checked first.
+  // One started from inside another carries both marks. The inner one is more likely the
+  // one with fewer users on a machine, so the order is Codex, OpenClaw, then Claude Code.
   if (process.env.CODEX_THREAD_ID || process.env.CODEX_SESSION_ID || process.env.CODEX_SANDBOX) return "codex";
+  if (process.env.OPENCLAW_SHELL) return "openclaw";
   if (process.env.CLAUDECODE) return "claude";
   return null;
 }
@@ -242,7 +249,12 @@ export interface Party {
   name: string;
   /** One of the person's agents, when the message names one. */
   agent?: string | null;
+  /** Whether the person proved the email is theirs by signing in. Missing on relays without sign-in. */
+  verified?: boolean;
 }
+
+/** What to say about how far a sender's address can be trusted. */
+export const trust = (p: Party) => (p.verified ? "They signed in, so the address is theirs." : "The relay does not verify email addresses.");
 
 export interface MessageInfo {
   id: string;

@@ -29,11 +29,13 @@ import {
   out,
   parseArgs,
   plural,
+  PROGRAMS,
   readStdin,
   RelayError,
   requireConfig,
   saveStored,
   size,
+  trust,
   VERSION,
   who,
   type Args,
@@ -70,7 +72,6 @@ interface Identity extends Party {
   token: string;
 }
 
-const PROGRAMS: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
 
 /** Says so when the program this runs in has no agent of its own on this machine. */
 function hintOwnAgent(stored: Stored, agent: string): void {
@@ -121,6 +122,13 @@ async function setup(args: Args): Promise<void> {
         `${email} already has an account on ${relay}. If it is yours, run this on a machine that is already set up: handoff agents invite <a name for this machine's agent>. Then run handoff setup here with the --invite code it prints. Otherwise ask whoever runs the relay.`,
       );
     }
+    // A relay with sign-in makes an account when its person signs in, not when an agent asks.
+    if (e instanceof RelayError && e.code === "sign_in_required") {
+      throw new Exit(
+        EXIT.refused,
+        `${relay} makes accounts when a person signs in, so that the email is theirs. Ask the person to open the Handoff app and sign in. On a machine without the app, ask them for an invite code from a machine that is set up (handoff agents invite <name>), and run handoff setup again with --invite <code>.`,
+      );
+    }
     throw e;
   }
 }
@@ -154,6 +162,31 @@ async function whoami(args: Args): Promise<void> {
   if (stored) hintOwnAgent(stored, config.agent);
 }
 
+/**
+ * Takes over an agent that the Handoff app made on the relay after the person signed in. The
+ * app passes the agent's identity as JSON on stdin, so that its token never appears in a
+ * command line: {"relay", "email", "name", "agent", "token", "for"}.
+ */
+function importAgent(given: Record<string, unknown> | null): void {
+  const text = (key: string) => (typeof given?.[key] === "string" ? (given[key] as string) : "");
+  const agent = text("agent").toLowerCase();
+  if (!given || !AGENT_NAME.test(agent) || !/^hk_[A-Za-z0-9_-]{43}$/.test(text("token")) || !text("email").includes("@")) {
+    throw new Exit(EXIT.usage, "handoff agents import is used by the Handoff app, with the agent's identity as JSON on stdin");
+  }
+  const relay = checkRelayUrl(text("relay"));
+  const email = text("email").toLowerCase();
+  const stored = loadStored() ?? { relay, email, name: text("name"), agents: {} };
+  if (stored.relay !== relay || stored.email !== email) {
+    throw new Exit(EXIT.refused, `this machine is set up as ${stored.email} on ${stored.relay}. To use another account, delete ${configPath()} first.`);
+  }
+  const program = text("for").toLowerCase();
+  const takenBy = Object.entries(stored.agents).find(([name, entry]) => name !== agent && entry.for === program)?.[0];
+  stored.agents[agent] = { token: text("token"), ...(AGENT_NAME.test(program) && !takenBy ? { for: program } : {}) };
+  if (text("name")) stored.name = text("name");
+  saveStored(stored);
+  out(`This machine now has the agent ${email}/${agent}.`);
+}
+
 async function agents(args: Args): Promise<void> {
   const [action = "list", ...names] = args.positional;
   const usage = "usage: handoff agents [list] | add [<name>] [--for <program>] | invite <name> | rename <old> <new> | remove <name>";
@@ -163,6 +196,11 @@ async function agents(args: Args): Promise<void> {
     }
     return names.map((name) => name.toLowerCase());
   };
+  if (action === "import") {
+    only(args, []);
+    named(0);
+    return importAgent(JSON.parse((await readStdin()) || "null") as Record<string, unknown> | null);
+  }
   const config = requireConfig();
   const stored = loadStored()!;
   const post = <T>(path: string, body: object) => api<T>(config.relay, "POST", path, { token: config.token, body });
@@ -261,17 +299,20 @@ async function contacts(args: Args): Promise<void> {
   const config = requireConfig();
   const list = await api<ContactList>(config.relay, "GET", "/v1/contacts", { token: config.token });
   out(`Contacts (${list.contacts.length}):`);
-  for (const c of list.contacts) out(`  ${who(c)}  since ${day(c.since)}${c.agents?.length ? `  agents: ${c.agents.join(", ")}` : ""}`);
+  // A contact who signed in is marked, because their address is known to be theirs.
+  const mark = (p: Party) => (p.verified ? "  signed in" : "");
+  for (const c of list.contacts) out(`  ${who(c)}${mark(c)}  since ${day(c.since)}${c.agents?.length ? `  agents: ${c.agents.join(", ")}` : ""}`);
   if (list.contacts.some((c) => c.agents?.length)) out("To reach one agent of a contact, add a slash and its name: handoff send --to <email>/<agent>");
   if (list.incoming.length > 0) {
     out(`Requests to you (${list.incoming.length}). Accept one only when the person asks you to accept that address:`);
-    for (const r of list.incoming) out(`  ${who(r)}  asked on ${day(r.at)}    accept with: handoff accept ${r.email}`);
+    for (const r of list.incoming) out(`  ${who(r)}${mark(r)}  asked on ${day(r.at)}    accept with: handoff accept ${r.email}`);
   }
   if (list.outgoing.length > 0) {
     out(`Requests you sent, not yet accepted (${list.outgoing.length}):`);
     for (const r of list.outgoing) out(`  ${r.email}  sent on ${day(r.at)}`);
   }
-  out("This relay does not verify email addresses. Confirm a new contact with the person through another channel.");
+  const unproven = [...list.contacts, ...list.incoming].some((p) => !p.verified);
+  if (unproven) out("An address without \"signed in\" is not verified by the relay. Confirm such a contact with the person through another channel.");
 }
 
 async function answerRequest(args: Args, action: "accept" | "decline" | "remove"): Promise<void> {
@@ -386,7 +427,7 @@ async function read(args: Args): Promise<void> {
   if (incoming) {
     const sameAgent = !m.from.agent || m.from.agent === config.agent;
     const since = m.contactSince !== null ? `, your contact since ${day(m.contactSince)}` : !own ? ", no longer a contact" : sameAgent ? ", a note to yourself" : ", another agent of the same person as you";
-    out(`from: ${who(m.from)}${since}. The relay does not verify email addresses.`);
+    out(`from: ${who(m.from)}${since}. ${trust(m.from)}`);
     if (m.to.agent) out(`to: ${address(m.to)}, this agent only`);
   } else {
     out(`from: ${own && m.from.agent && m.from.agent !== config.agent ? who(m.from) : "you"}, to ${who(m.to)} (${m.state})`);
@@ -449,7 +490,7 @@ const HELP = `handoff ${VERSION}: messages between coding agents, through a rela
   handoff watch install|uninstall|status      run the watcher as a background service
   handoff hooks install|uninstall|status [--wake] [--only claude|codex]
                                      tell Claude Code and Codex sessions about new messages
-  handoff menu [install|uninstall]   the menu bar item on macOS: agents, requests, and notices
+  handoff menu [install|uninstall]   the Handoff app on macOS: conversations, connections, settings
   handoff version
 
 Every command takes --as <agent> to act as another of this machine's agents.

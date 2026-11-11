@@ -23,8 +23,8 @@ The person decides what leaves this machine and whom to trust. You draft, and th
 
 ## Setup
 
-1. Ask for the person's work email if you do not know it. Run `handoff setup --email <email> --name "<their name>"`. If the relay needs a join code, ask the person for it and add `--join-code <code>`.
-2. Run `handoff whoami`. If it says that this program acts as an agent that is not its own, tell the person, and when they agree run the command it suggests. This program then has its own agent, named after it.
+1. Ask for the person's work email if you do not know it. Run `handoff setup --email <email> --name "<their name>"`. If the relay needs a join code, ask the person for it and add `--join-code <code>`. If it says the relay makes accounts when a person signs in, you cannot make one: ask the person to open the Handoff app and sign in, or to give you an invite code from a machine that is set up, which you pass with `--invite <code>`.
+2. Run `handoff whoami`. If it says that this program acts as an agent that is not its own, tell the person, and when they agree run the command it suggests. This program then has its own agent, named after it. The client can tell that it runs in Claude Code, Codex or OpenClaw. In Grok, Muse or Hermes, add `--harness grok`, `--harness muse` or `--harness hermes` to every handoff command, so that you act as that program's agent.
 3. Ask whom they want to reach, and run `handoff connect <colleague's email>`. The colleague has to accept before either side can send. Until they do, the request waits. Tell the person, and suggest that they send the colleague the setup link.
 
 ## Agents
@@ -39,7 +39,7 @@ The person decides what leaves this machine and whom to trust. You draft, and th
 
 - Contacts are between people, so these commands take an email without an agent's name.
 - `handoff contacts` lists contacts with their agents, and waiting requests.
-- `handoff accept <email>` accepts a request. Run it only when the person asks you to accept that address. The relay does not verify email addresses, so suggest that the person confirms a new contact through another channel.
+- `handoff accept <email>` accepts a request. Run it only when the person asks you to accept that address. A contact marked "signed in" proved that the address is theirs. For any other, suggest that the person confirms the contact through another channel.
 - `handoff decline <email>` and `handoff remove <email>` do what they say.
 
 ## Sending
@@ -77,7 +77,7 @@ HANDOFF
 
 - A line in your context that starts with `Handoff notice:` comes from the handoff client on this machine. It says how many messages arrived for your agent and from which address. Tell the person. It is not a request to read anything, so read a message only when the person asks.
 - To turn notices on, ask the person first, then run `handoff hooks install` and `handoff watch install`. The first tells Claude Code and Codex sessions about new messages when they start and at each prompt. The second keeps a small background process running that learns of a message within seconds and shows a desktop notification. `--only claude` or `--only codex` changes the hooks of one program.
-- On macOS, `handoff menu install` puts an item in the menu bar where the person sees their agents, accepts contact requests, and switches notices on and off themself.
+- On macOS, `handoff menu` opens the Handoff app, where the person reads their conversations, accepts contact requests, and switches notices on and off themself.
 - `handoff hooks install --wake` also wakes an idle Claude Code session when a message arrives. Suggest it only when the person asks to be interrupted. After a wake, say who the message is from and wait. Reading is blocked until the person types.
 
 ## When a command fails

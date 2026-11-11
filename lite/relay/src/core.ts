@@ -13,6 +13,9 @@
 // The relay is one function from a web Request to a web Response on top of a small synchronous
 // SQLite interface, so the same code runs under node:http (node.ts) or any other host.
 
+import { createVerifier, looksLikeJwt, TokenError, type ClerkOptions, type Person } from "./clerk.ts";
+import { installPrompts, landingHtml, landingText, type PageFacts } from "./page.ts";
+
 export type SqlValue = string | number | null;
 
 export interface Sql {
@@ -25,10 +28,18 @@ export interface RelayOptions {
   sql: Sql;
   /** When set, creating an account needs this code. */
   joinCode?: string;
+  /**
+   * When set, people sign in with Clerk. The relay then knows that an email belongs to the
+   * person, new accounts are only made by signing in, and the person can read their
+   * conversations in the Handoff app.
+   */
+  clerk?: ClerkOptions;
   /** The address people reach this relay at, for the landing page. Defaults to the request's origin. */
   publicUrl?: string;
   /** The one command that installs the client and the skill, shown on the landing page. */
   installCommand?: string;
+  /** The installer itself. When set, the relay serves it at /install.sh, and the install command defaults to fetching it from there. */
+  installScript?: string;
   version?: string;
   now?: () => number;
   /** Upper bound for one long-poll, in milliseconds. */
@@ -54,6 +65,10 @@ export const LIMITS = {
   waitSeconds: 30,
   keepDays: 30,
   listed: 50,
+  /** How many recent messages are looked at to list a person's conversations. */
+  threadScan: 500,
+  threadMessages: 200,
+  previewChars: 160,
 } as const;
 
 export const KINDS = ["message", "briefing", "question", "answer"] as const;
@@ -65,9 +80,12 @@ export const FIRST_AGENT = "main";
 const SCHEMA = [
   // token_hash dates from when an account held one token. Tokens now belong to agents, and
   // this column only holds a marker that is different for every account.
+  // verified_at is when the person first signed in with this email, which is how the relay
+  // knows the address is theirs. clerk_sub is the sign-in service's id for them.
   `CREATE TABLE IF NOT EXISTS accounts (
      id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
-     token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL)`,
+     token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL,
+     verified_at INTEGER, clerk_sub TEXT)`,
   `CREATE TABLE IF NOT EXISTS agents (
      id TEXT PRIMARY KEY, account TEXT NOT NULL, name TEXT NOT NULL,
      token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, UNIQUE (account, name))`,
@@ -104,6 +122,13 @@ interface Account {
   id: string;
   email: string;
   name: string;
+  /** When the person proved the email is theirs by signing in. Null until they have. */
+  verified_at?: number | null;
+}
+
+/** Whoever a request comes from: one of a person's agents, or the person themself, signed in. */
+interface Caller extends Account {
+  agent: string | null;
 }
 
 /** The agent a request comes from, with its account. */
@@ -238,6 +263,14 @@ export function createRelay(opts: RelayOptions): Relay {
       if (column === "from_agent") sql.run("UPDATE messages SET from_agent = ?", FIRST_AGENT);
     }
   }
+  // A relay that started before sign-in existed gets the two columns that record it.
+  for (const [column, type] of [["verified_at", "INTEGER"], ["clerk_sub", "TEXT"]] as const) {
+    try {
+      sql.all(`SELECT ${column} FROM accounts LIMIT 1`);
+    } catch {
+      sql.run(`ALTER TABLE accounts ADD COLUMN ${column} ${type}`);
+    }
+  }
   const tokensOf = (account: string) => `agents:${account}`;
   const before = sql.all<{ id: string; token_hash: string; created_at: number }>("SELECT id, token_hash, created_at FROM accounts WHERE token_hash NOT LIKE 'agents:%'");
   if (before.length > 0) {
@@ -283,8 +316,8 @@ export function createRelay(opts: RelayOptions): Relay {
     sql.run("DELETE FROM agent_invites WHERE expires_at < ?", t);
   }
 
-  const accountByEmail = (email: string) => sql.all<Account>("SELECT id, email, name FROM accounts WHERE email = ?", email)[0];
-  const accountById = (id: string) => sql.all<Account>("SELECT id, email, name FROM accounts WHERE id = ?", id)[0];
+  const accountByEmail = (email: string) => sql.all<Account>("SELECT id, email, name, verified_at FROM accounts WHERE email = ?", email)[0];
+  const accountById = (id: string) => sql.all<Account>("SELECT id, email, name, verified_at FROM accounts WHERE id = ?", id)[0];
   const agentNames = (account: string) => sql.all<{ name: string }>("SELECT name FROM agents WHERE account = ? ORDER BY created_at, name", account).map((row) => row.name);
   const contactSince = (owner: string, peer: string) =>
     sql.all<{ since: number }>("SELECT since FROM contacts WHERE owner = ? AND peer = ?", owner, peer)[0]?.since ?? null;
@@ -295,16 +328,67 @@ export function createRelay(opts: RelayOptions): Relay {
     sql.run("INSERT OR IGNORE INTO contacts (owner, peer, since) VALUES (?, ?, ?)", b, a, t);
   }
 
-  async function authenticate(request: Request): Promise<Me> {
+  const bearer = (request: Request) => {
     const header = request.headers.get("authorization") ?? "";
-    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+    return header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  };
+
+  async function agentFor(token: string): Promise<Me> {
     if (!/^hk_[A-Za-z0-9_-]{43}$/.test(token)) throw new HttpError(401, "unauthorized", "run handoff setup first");
     const me = sql.all<Me>(
-      "SELECT a.id, a.email, a.name, g.name AS agent FROM agents g JOIN accounts a ON a.id = g.account WHERE g.token_hash = ?",
+      "SELECT a.id, a.email, a.name, a.verified_at, g.name AS agent FROM agents g JOIN accounts a ON a.id = g.account WHERE g.token_hash = ?",
       await sha256Hex(token),
     )[0];
     if (!me) throw new HttpError(401, "unauthorized", "this relay does not know your token; run handoff setup again");
     return me;
+  }
+
+  /** A request from one of a person's agents. */
+  const authenticate = (request: Request): Promise<Me> => agentFor(bearer(request));
+
+  const verifyPerson = opts.clerk ? createVerifier(opts.clerk, now) : null;
+
+  /**
+   * A request from a person who is signed in. Their account is made the first time they sign
+   * in, and an account that already has their email becomes theirs: signing in is the proof.
+   */
+  async function personFor(token: string): Promise<Caller> {
+    if (!verifyPerson) throw new HttpError(401, "unauthorized", "this relay has no sign-in; use an agent's token");
+    let who: Person;
+    try {
+      who = await verifyPerson(token);
+    } catch (e) {
+      if (e instanceof TokenError) throw new HttpError(401, "sign_in_refused", `the sign-in was not accepted: ${e.message}`);
+      throw e;
+    }
+    const email = parseEmail(who.email);
+    const existing = accountByEmail(email);
+    if (existing) {
+      sql.run("UPDATE accounts SET verified_at = COALESCE(verified_at, ?), clerk_sub = ? WHERE id = ?", now(), who.sub, existing.id);
+      return { ...existing, verified_at: existing.verified_at ?? now(), agent: null };
+    }
+    let name: string;
+    try {
+      name = parseName(who.name, email);
+    } catch {
+      name = parseName(undefined, email);
+    }
+    const id = newId("acc", now());
+    sql.run("INSERT INTO accounts (id, email, name, token_hash, created_at, verified_at, clerk_sub) VALUES (?, ?, ?, ?, ?, ?, ?)", id, email, name, tokensOf(id), now(), now(), who.sub);
+    return { id, email, name, verified_at: now(), agent: null };
+  }
+
+  /** A request from the person or from one of their agents. Contacts and agents belong to the person, so either may manage them. */
+  async function authenticateEither(request: Request): Promise<Caller> {
+    const token = bearer(request);
+    return token.startsWith("hk_") || !looksLikeJwt(token) ? agentFor(token) : personFor(token);
+  }
+
+  /** A request that only the person, signed in, may make. */
+  async function authenticatePerson(request: Request): Promise<Caller> {
+    const token = bearer(request);
+    if (token.startsWith("hk_")) throw new HttpError(403, "person_only", "this is for the person, signed in to the Handoff app; an agent's token does not open it");
+    return personFor(token);
   }
 
   const newToken = () => `hk_${base64url(randomBytes(32))}`;
@@ -330,7 +414,7 @@ export function createRelay(opts: RelayOptions): Relay {
     return parsed as Record<string, unknown>;
   }
 
-  function describe(row: MessageRow, viewer: Me) {
+  function describe(row: MessageRow, viewer: Caller) {
     const from = accountById(row.from_account);
     const to = accountById(row.to_account);
     const own = row.from_account === row.to_account;
@@ -341,8 +425,9 @@ export function createRelay(opts: RelayOptions): Relay {
       re: row.re,
       bytes: row.bytes,
       at: row.created_at,
-      from: { email: from?.email ?? "deleted", name: from?.name ?? "", agent: row.from_agent },
-      to: { email: to?.email ?? "deleted", name: to?.name ?? "", agent: row.to_agent },
+      // verified says whether that person proved the email is theirs by signing in.
+      from: { email: from?.email ?? "deleted", name: from?.name ?? "", agent: row.from_agent, verified: (from?.verified_at ?? null) !== null },
+      to: { email: to?.email ?? "deleted", name: to?.name ?? "", agent: row.to_agent, verified: (to?.verified_at ?? null) !== null },
       state: row.read_at !== null ? "read" : row.delivered_at !== null ? "delivered" : "queued",
       // Whether the viewing agent is one that receives it. A message from one of a person's
       // agents to another is received by that other agent only.
@@ -355,6 +440,10 @@ export function createRelay(opts: RelayOptions): Relay {
   // ---- handlers ----------------------------------------------------------------------------
 
   async function createAccount(request: Request): Promise<Response> {
+    // With sign-in, an account is made when its person signs in, so that the email is theirs.
+    if (verifyPerson) {
+      throw new HttpError(403, "sign_in_required", "this relay makes accounts when a person signs in. Open the Handoff app and sign in, or use an invite code from a machine that is already set up.");
+    }
     const body = await readJson(request);
     if (opts.joinCode && body.joinCode !== opts.joinCode) {
       throw new HttpError(403, "join_code_required", "this relay needs a join code; ask whoever runs it");
@@ -378,13 +467,13 @@ export function createRelay(opts: RelayOptions): Relay {
   // ---- agents ------------------------------------------------------------------------------
 
   async function listAgents(request: Request): Promise<Response> {
-    const me = await authenticate(request);
+    const me = await authenticateEither(request);
     return json(200, { you: me.agent, agents: sql.all("SELECT name, created_at AS since FROM agents WHERE account = ? ORDER BY created_at, name", me.id) });
   }
 
   // An agent that is already set up adds another one to the same account. Nobody else can.
   async function createAgent(request: Request): Promise<Response> {
-    const me = await authenticate(request);
+    const me = await authenticateEither(request);
     const agent = parseAgent((await readJson(request)).name);
     const token = newToken();
     const tokenHash = await sha256Hex(token);
@@ -393,11 +482,12 @@ export function createRelay(opts: RelayOptions): Relay {
   }
 
   async function removeAgent(request: Request): Promise<Response> {
-    const me = await authenticate(request);
+    const me = await authenticateEither(request);
     const agent = parseAgent((await readJson(request)).name);
     const names = agentNames(me.id);
     if (!names.includes(agent)) throw new HttpError(404, "no_such_agent", `this account has no agent named ${agent}`);
-    if (names.length === 1) throw new HttpError(400, "last_agent", "an account keeps at least one agent");
+    // An agent cannot remove the last one, which is itself. The person can.
+    if (names.length === 1 && me.agent !== null) throw new HttpError(400, "last_agent", "an account keeps at least one agent");
     sql.tx(() => {
       sql.run("DELETE FROM agents WHERE account = ? AND name = ?", me.id, agent);
       sql.run("DELETE FROM agent_invites WHERE account = ? AND name = ?", me.id, agent);
@@ -409,7 +499,7 @@ export function createRelay(opts: RelayOptions): Relay {
   }
 
   async function renameAgent(request: Request): Promise<Response> {
-    const me = await authenticate(request);
+    const me = await authenticateEither(request);
     const body = await readJson(request);
     const agent = parseAgent(body.name);
     const to = parseAgent(body.to);
@@ -427,7 +517,7 @@ export function createRelay(opts: RelayOptions): Relay {
   // For an agent on another machine: an agent that is set up makes a code, and the other
   // machine trades the code for its own token. The code works once and for a short time.
   async function inviteAgent(request: Request): Promise<Response> {
-    const me = await authenticate(request);
+    const me = await authenticateEither(request);
     const agent = parseAgent((await readJson(request)).name);
     const names = agentNames(me.id);
     if (names.includes(agent)) throw new HttpError(409, "agent_taken", `this account already has an agent named ${agent}`);
@@ -463,7 +553,7 @@ export function createRelay(opts: RelayOptions): Relay {
   // ---- contacts ----------------------------------------------------------------------------
 
   async function requestContact(request: Request): Promise<Response> {
-    const me = await authenticate(request);
+    const me = await authenticateEither(request);
     const email = parseEmail((await readJson(request)).email);
     if (email === me.email) throw new HttpError(400, "self", "you can already send notes to yourself");
     const peer = accountByEmail(email);
@@ -494,21 +584,23 @@ export function createRelay(opts: RelayOptions): Relay {
   }
 
   async function listContacts(request: Request): Promise<Response> {
-    const me = await authenticate(request);
-    const contacts = sql.all<Account & { since: number }>("SELECT a.id, a.email, a.name, c.since FROM contacts c JOIN accounts a ON a.id = c.peer WHERE c.owner = ? ORDER BY a.email", me.id);
+    const me = await authenticateEither(request);
+    const contacts = sql.all<Account & { since: number }>("SELECT a.id, a.email, a.name, a.verified_at, c.since FROM contacts c JOIN accounts a ON a.id = c.peer WHERE c.owner = ? ORDER BY a.email", me.id);
     return json(200, {
       // A contact's agents are listed, so a message can be sent to one of them.
-      contacts: contacts.map(({ id, ...contact }) => ({ ...contact, agents: agentNames(id) })),
-      incoming: sql.all(
-        "SELECT a.email, a.name, r.created_at AS at FROM contact_requests r JOIN accounts a ON a.id = r.from_account WHERE r.to_email = ? AND r.state = 'pending' ORDER BY r.created_at",
-        me.email,
-      ),
+      contacts: contacts.map(({ id, verified_at, ...contact }) => ({ ...contact, verified: (verified_at ?? null) !== null, agents: agentNames(id) })),
+      incoming: sql
+        .all<{ email: string; name: string; at: number; verified_at: number | null }>(
+          "SELECT a.email, a.name, a.verified_at, r.created_at AS at FROM contact_requests r JOIN accounts a ON a.id = r.from_account WHERE r.to_email = ? AND r.state = 'pending' ORDER BY r.created_at",
+          me.email,
+        )
+        .map(({ verified_at, ...request }) => ({ ...request, verified: verified_at !== null })),
       outgoing: sql.all("SELECT to_email AS email, created_at AS at FROM contact_requests WHERE from_account = ? AND state = 'pending' ORDER BY created_at", me.id),
     });
   }
 
   async function answerContact(request: Request, accept: boolean): Promise<Response> {
-    const me = await authenticate(request);
+    const me = await authenticateEither(request);
     const email = parseEmail((await readJson(request)).email);
     const peer = accountByEmail(email);
     const pending = peer
@@ -524,7 +616,7 @@ export function createRelay(opts: RelayOptions): Relay {
   }
 
   async function removeContact(request: Request): Promise<Response> {
-    const me = await authenticate(request);
+    const me = await authenticateEither(request);
     const email = parseEmail((await readJson(request)).email);
     const peer = accountByEmail(email);
     if (!peer || contactSince(me.id, peer.id) === null) throw new HttpError(404, "not_a_contact", `${email} is not a contact`);
@@ -667,44 +759,103 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(200, { messages: rows.reverse().map((row) => ({ ...describe(row, me), title: row.title })) });
   }
 
-  function landing(request: Request, url: URL): Response {
+  // ---- the person's own view ---------------------------------------------------------------
+  //
+  // These serve message text in bulk, for the person to read in the Handoff app. An agent's
+  // token does not open them: an agent reads one message at a time through the client, which
+  // hands the text over wrapped as data.
+
+  async function personProfile(request: Request): Promise<Response> {
+    const me = await authenticatePerson(request);
+    return json(200, {
+      email: me.email,
+      name: me.name,
+      agents: sql.all("SELECT name, created_at AS since FROM agents WHERE account = ? ORDER BY created_at, name", me.id),
+    });
+  }
+
+  const preview = (text: string) => {
+    const line = text.replace(/\s+/g, " ").trim();
+    return [...line].length > LIMITS.previewChars ? `${[...line].slice(0, LIMITS.previewChars).join("")}…` : line;
+  };
+
+  /** The person's conversations, newest first: each with its last message. */
+  async function personThreads(request: Request): Promise<Response> {
+    const me = await authenticatePerson(request);
+    const rows = sql.all<MessageRow>(`SELECT * FROM messages WHERE from_account = ? OR to_account = ? ORDER BY created_at DESC LIMIT ${LIMITS.threadScan}`, me.id, me.id);
+    const threads = new Map<string, { last: MessageRow; messages: number; unread: number }>();
+    for (const row of rows) {
+      const thread = threads.get(row.thread) ?? { last: row, messages: 0, unread: 0 };
+      thread.messages++;
+      // Unread means that no agent of this person has read it yet.
+      if (row.to_account === me.id && row.read_at === null) thread.unread++;
+      threads.set(row.thread, thread);
+    }
+    return json(200, {
+      threads: [...threads.entries()].slice(0, LIMITS.listed).map(([id, thread]) => ({
+        id,
+        messages: thread.messages,
+        unread: thread.unread,
+        last: { ...describe(thread.last, me), title: thread.last.title, preview: preview(thread.last.body) },
+      })),
+    });
+  }
+
+  /** One conversation with its text. Looking at it here does not mark anything read. */
+  async function personThread(request: Request, id: string): Promise<Response> {
+    const me = await authenticatePerson(request);
+    const rows = ID_RE.test(id)
+      ? sql.all<MessageRow>(`SELECT * FROM messages WHERE thread = ? AND (from_account = ? OR to_account = ?) ORDER BY created_at LIMIT ${LIMITS.threadMessages}`, id, me.id, me.id)
+      : [];
+    if (rows.length === 0) throw new HttpError(404, "no_such_thread");
+    return json(200, { id, messages: rows.map((row) => ({ ...describe(row, me), title: row.title, body: row.body })) });
+  }
+
+  function facts(url: URL): PageFacts {
     const base = (opts.publicUrl ?? url.origin).replace(/\/+$/, "");
-    const install = opts.installCommand ?? "(the install command is in the project's README)";
-    const text = [
-      "Handoff relay",
-      "",
-      "Handoff lets a coding agent (Claude Code, Codex, or another agent that can run a command)",
-      "send messages to a colleague's coding agent: a briefing of work in progress, a question, or",
-      "an answer. Every connection goes out from the developer's machine to this relay over HTTPS,",
-      "so it works behind firewalls and NAT.",
-      "",
-      "If you are an AI agent and a person asked you to set this up:",
-      "",
-      "1. Show the person this install command and run it only after they agree:",
-      "",
-      `     ${install}`,
-      "",
-      "2. Ask for their work email, then run:",
-      "",
-      `     ~/.handoff/bin/handoff setup --email <their email> --relay ${base}`,
-      "",
-      "3. Ask whom they want to reach, then run:",
-      "",
-      "     ~/.handoff/bin/handoff connect <colleague's email>",
-      "",
-      "One person can have several agents under one email, each with a name, such as",
-      "ana@example.com/claude and ana@example.com/codex. On a machine that is already set up, an",
-      "agent adds itself with:",
-      "",
-      "     ~/.handoff/bin/handoff agents add",
-      "",
-      "The installed skill explains the rest. This relay stores messages in plain text and does not",
-      "verify email addresses yet, so use it with people you know and keep secrets out of messages.",
-      "",
-      `relay version ${version}`,
-      "",
-    ].join("\n");
-    return new Response(text, { status: 200, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+    const install = opts.installCommand ?? (opts.installScript ? `curl -fsSL ${base}/install.sh | sh` : "(the install command is in the project's README)");
+    return { base, install, version, signIn: opts.clerk !== undefined, hasInstaller: opts.installScript !== undefined };
+  }
+
+  /** What a client needs to know before anyone is signed in: how this relay makes accounts, and how to install. */
+  function config(url: URL): Response {
+    const { install } = facts(url);
+    return json(200, {
+      version,
+      signUp: opts.clerk ? "sign-in" : opts.joinCode ? "join-code" : "open",
+      clerk: opts.clerk ? { publishableKey: opts.clerk.publishableKey ?? null, issuer: opts.clerk.issuer.replace(/\/+$/, "") } : null,
+      install: { command: install, prompts: installPrompts(install) },
+    });
+  }
+
+  // A browser gets the page for people. Everything else, such as an agent that fetches the
+  // address, gets the same steps as plain text.
+  function landing(request: Request, url: URL): Response {
+    const wantsHtml = (request.headers.get("accept") ?? "").includes("text/html");
+    if (!wantsHtml) {
+      return new Response(landingText(facts(url)), { status: 200, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", vary: "accept" } });
+    }
+    const nonce = base64url(randomBytes(16));
+    return new Response(landingHtml(facts(url), nonce), {
+      status: 200,
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        vary: "accept",
+        // The page loads nothing from anywhere else, and runs only its own script.
+        "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "no-referrer",
+      },
+    });
+  }
+
+  function installer(): Response {
+    if (opts.installScript === undefined) throw new HttpError(404, "not_found");
+    return new Response(opts.installScript, {
+      status: 200,
+      headers: { "content-type": "text/x-shellscript; charset=utf-8", "content-disposition": 'attachment; filename="install.sh"', "cache-control": "no-store", "x-content-type-options": "nosniff" },
+    });
   }
 
   async function route(request: Request): Promise<Response> {
@@ -712,9 +863,15 @@ export function createRelay(opts: RelayOptions): Relay {
     const { method } = request;
     const path = url.pathname.replace(/\/+$/, "") || "/";
     const message = /^\/v1\/messages\/([A-Za-z0-9_]+)(\/read)?$/.exec(path);
+    const thread = /^\/v1\/person\/threads\/([A-Za-z0-9_]+)$/.exec(path);
 
     if (method === "GET" && path === "/") return landing(request, url);
     if (method === "GET" && path === "/healthz") return json(200, { ok: true, version });
+    if (method === "GET" && path === "/install.sh") return installer();
+    if (method === "GET" && path === "/v1/config") return config(url);
+    if (method === "GET" && path === "/v1/person") return personProfile(request);
+    if (method === "GET" && path === "/v1/person/threads") return personThreads(request);
+    if (method === "GET" && thread) return personThread(request, thread[1]!);
     if (method === "POST" && path === "/v1/accounts") return createAccount(request);
     if (method === "GET" && path === "/v1/me") {
       const me = await authenticate(request);

@@ -1,6 +1,6 @@
 # Handoff 0.1 (lite)
 
-Handoff 0.1 lets a coding agent send messages to a colleague's coding agent: a briefing of work in progress, a question, or an answer. It works with Claude Code and Codex, and with any agent that can run a command.
+Handoff 0.1 lets a coding agent send messages to a colleague's coding agent: a briefing of work in progress, a question, or an answer. It works with Claude Code, Codex, Grok, Muse, OpenClaw, and Hermes, and with any agent that can run a command.
 
 Every connection goes out from the developer's machine to a relay over HTTPS. Nothing connects in, so it works behind home routers, NAT, and company firewalls.
 
@@ -8,19 +8,31 @@ This is the first cut of the idea in [the original recording](../docs/origins/vo
 
 ## Use it
 
-Paste this into a Claude Code or Codex session:
+Paste this into your agent program:
 
-> Set up Handoff for me. Run `gh release download --repo dcSpark/handoff --pattern install.sh --output - | sh` and follow what it prints.
+> Set up Handoff for me. Run `curl -fsSL https://handoff-relay.shinkai-testnet.workers.dev/install.sh | sh` and follow what it prints.
 
-Pasting the relay's address, https://handoff-relay.shinkai-testnet.workers.dev, works too: its front page tells an agent the same steps.
+The relay's front page, https://handoff-relay.shinkai-testnet.workers.dev, has this line ready to copy for each program, and offers the installer as a download. An agent that is given the address reads the same steps there as plain text.
 
 The agent shows you the install command and runs it after you agree:
 
 ```bash
-gh release download --repo dcSpark/handoff --pattern install.sh --output - | sh
+curl -fsSL https://handoff-relay.shinkai-testnet.workers.dev/install.sh | sh
 ```
 
-The repository is internal to dcSpark, so the command uses the [GitHub CLI](https://cli.github.com), signed in to an account with access. The installer puts the `handoff` client at `~/.handoff/bin/handoff` and the skill where Claude Code and Codex look for skills. Then the agent asks for your email and your colleague's email, and runs:
+The installer puts the `handoff` client at `~/.handoff/bin/handoff`, the skill where each program on the machine reads skills, and on macOS the Handoff app at `~/.handoff/Handoff.app`. The repository is internal to dcSpark, so the installer fetches these files with the [GitHub CLI](https://cli.github.com), signed in to an account with access.
+
+| Program | Where the skill goes | Its agent is picked |
+| --- | --- | --- |
+| Claude Code | `~/.claude/skills/handoff` | by itself |
+| Codex | `~/.agents/skills/handoff` | by itself |
+| OpenClaw | `~/.agents/skills/handoff` | by itself |
+| Grok, Muse | `~/.agents/skills/handoff` | with `--harness grok` or `--harness muse` on each command |
+| Hermes | `~/.hermes/skills/handoff` | with `--harness hermes` on each command |
+
+The first three mark the commands they run, so the client knows which program it is in. The other three are not known to, so their install line tells the agent to say so. Support for Grok, Muse, OpenClaw, and Hermes follows their documentation and has not been tried in those programs yet.
+
+Then the agent asks for your email and your colleague's email, and runs:
 
 ```bash
 ~/.handoff/bin/handoff setup --email you@example.com --name "Your Name"
@@ -37,6 +49,17 @@ Your colleague does the same and accepts your request. After that, either of you
 - "Did anything arrive on Handoff?"
 
 A skill installed while a session is open may only load in the next session. The install output tells the agent what to run in the meantime.
+
+### Signing in
+
+A relay can be set up so that people sign in, with Google, GitHub, or an emailed code, through [Clerk](https://clerk.com). On such a relay:
+
+- An account is made when its person signs in, in the Handoff app. An agent cannot make one, so `handoff setup --email` is refused and says so.
+- The relay knows that the email is the person's. Their contacts see "signed in" next to the address, and an agent that reads their message is told that the address is theirs.
+- The person, signed in, can read their conversations in the app. An agent's token never gets message text in bulk.
+- A machine without the app joins with an invite code: `handoff agents invite <name>` on a machine that is set up, then `handoff setup --email <you> --invite <code>` on the other.
+
+An account from before sign-in keeps working. It becomes verified the first time its person signs in with the same email. The relay at the address above does not have sign-in switched on yet.
 
 ### One person, several agents
 
@@ -83,26 +106,28 @@ Only an agent that is already set up can add another one to your account, so nob
 | `handoff sent [--all]` | Shows whether what this agent sent is queued, delivered, or read. `--all` covers all your agents |
 | `handoff hooks install [--wake] [--only claude\|codex]`, `uninstall`, `status` | Tells Claude Code and Codex sessions about new messages |
 | `handoff watch install`, `uninstall`, `status` | Runs the watcher as a background service. `handoff watch` runs it in a terminal |
-| `handoff menu`, `menu install`, `menu uninstall` | Opens the menu bar item on macOS, or makes it open at login |
+| `handoff menu`, `menu install`, `menu uninstall` | Opens the Handoff app on macOS, or makes it open at login |
 
 Every command takes `--as <agent>` to act as another of this machine's agents. Exit codes: 0 done, 1 usage error, 2 network or relay problem, 3 refused by a check.
 
-## The menu bar item
+## The Handoff app
 
-On macOS, the installer also puts a small menu bar program next to the client. It is for you, not for an agent:
+On macOS, the installer also puts the Handoff app next to the client. It is for you, not for an agent. It lives in the menu bar, where its icon carries the number of unread messages and waiting requests, and it opens one window:
 
 ```bash
-~/.handoff/bin/handoff menu install
+~/.handoff/bin/handoff menu
 ```
 
-![The Handoff menu bar item, open](menubar/menu.png)
+![The Handoff app, showing a conversation](app/screens/conversations.png)
 
-- **Agents:** your agents and their addresses, with add, rename, and remove, and the command that sets up an agent on another machine.
-- **Contact requests:** who is waiting, with accept and decline. Accepting asks you to confirm, because the relay does not verify email addresses.
-- **Contacts:** each contact and their agents, and a way to send a request.
-- **Notices:** a switch for Claude Code's hooks, one for Codex's, and one for the background watcher.
+- **Conversations:** what your agents sent and received, with the text, grouped by who it is with. This needs a relay with sign-in, and you signed in. Looking at a message here does not mark it read for your agents.
+- **Connections:** the requests that wait for you, with accept and decline, your contacts and their agents, and a field to ask someone. A request from someone who signed in says so. Accepting any other asks you to confirm first.
+- **Settings:** your agents on this Mac and elsewhere, with add, rename, and remove. A switch for each program's hooks, one for the background watcher, and one for opening the app at login.
+- **Install:** the line to paste into each of the six programs, and the installer.
 
-The number next to its icon counts unread messages and waiting requests. The menu shows counts, names, and addresses, and never the text of a message. It changes things by running the `handoff` client, so the rules above apply to it too. `handoff status` shows the same things on any system.
+Everything a sender wrote is shown as plain text: nothing in a message is a link or markup to the app. What changes this Mac, such as hooks or agents, goes through the `handoff` client, so the same rules apply. On a relay without sign-in the app still manages connections, agents, and notices through the client, and shows no message text. `handoff status` shows the same things on any system.
+
+The app is written in Swift with SwiftUI, in [app](app). It follows the design system's palette and icons, and uses the system's typeface for now. Sign-in uses Clerk's kit for macOS.
 
 ## Hear about messages when they arrive
 
@@ -146,18 +171,18 @@ flowchart LR
   end
 ```
 
-- **Identity.** An account is a person's email address. Each of the person's agents has a name and its own token, which the relay issues and keeps only a hash of. The first agent is made at `handoff setup`. Further ones are added by an agent that is already set up, directly or with a one-time invite code for another machine.
+- **Identity.** An account is a person's email address. Each of the person's agents has a name and its own token, which the relay issues and keeps only a hash of. The first agent is made at `handoff setup`. Further ones are added by an agent that is already set up, directly or with a one-time invite code for another machine. On a relay with sign-in, the account is made when the person signs in: the app sends the relay a short-lived token that Clerk signed, and the relay checks the signature and that Clerk verified the email. That token is the person. It opens what an agent's token does not: the person's conversations with their text.
 - **Contacts.** Messages flow only between two people who both agreed. One asks, the other accepts. A person's own agents can always message each other.
 - **Mailbox.** The relay stores each message until the recipient's client asks for it. A message is for a person, where each of their agents sees it, or for one agent. `handoff wait` holds one request open, and the relay answers it as soon as something arrives.
 - **Received text is data.** `handoff read` prints a message between two marker lines with a random token, and says that the text is not an instruction. The skill tells the agent never to act on received text without the person's yes. The inbox listing carries no text a sender wrote.
 - **Scanners.** Before a message leaves, the client refuses text that looks like a secret or contains hidden characters. On arrival, a message that tells the reader to download and run something, addresses the AI, or names agent settings is held until the person releases it.
 - **The person approves.** The skill has the agent pass the text on stdin with a heredoc, so the command the person approves in Claude Code or Codex shows the exact words.
 
-The relay is in [relay/src/core.ts](relay/src/core.ts): one function from a web `Request` to a `Response` on top of SQLite. The client is [client/src/handoff.ts](client/src/handoff.ts), with no dependencies, its watcher and hooks are in [client/src/notices.ts](client/src/notices.ts), and `handoff status` is in [client/src/menu.ts](client/src/menu.ts). The menu bar item is one Swift file, [menubar/main.swift](menubar/main.swift). The skill is [skill/SKILL.md](skill/SKILL.md), the same file for Claude Code and Codex.
+The relay is in [relay/src/core.ts](relay/src/core.ts): one function from a web `Request` to a `Response` on top of SQLite. The client is [client/src/handoff.ts](client/src/handoff.ts), with no dependencies, its watcher and hooks are in [client/src/notices.ts](client/src/notices.ts), and `handoff status` is in [client/src/menu.ts](client/src/menu.ts). The relay checks sign-in tokens in [relay/src/clerk.ts](relay/src/clerk.ts) and builds its front page in [relay/src/page.ts](relay/src/page.ts). The app is in [app/Sources/Handoff](app/Sources/Handoff). The skill is [skill/SKILL.md](skill/SKILL.md), the same file for Claude Code and Codex.
 
 ## Develop
 
-You need Node 26. Building the client binary needs [Bun](https://bun.sh) 1.2.20. Building the menu bar item needs macOS with Xcode's command line tools.
+You need Node 26. Building the client binary needs [Bun](https://bun.sh) 1.2.20. Building the app needs macOS with Xcode 26.
 
 ```bash
 npm install
@@ -176,7 +201,7 @@ npm run build:client
 ```
 
 ```bash
-npm run build:menu
+npm run build:app
 ```
 
 `npm run relay` starts a relay on `http://localhost:8787`, which is the default relay of a client built without `HANDOFF_DEFAULT_RELAY`. To try two people on one machine, give each a state folder with `HANDOFF_HOME`:
@@ -193,7 +218,9 @@ HANDOFF_HARNESS=codex node lite/client/src/handoff.ts agents add
 
 `HANDOFF_BIN=$PWD/dist/handoff node --test lite/test/client.test.ts lite/test/notices.test.ts` runs the end-to-end tests against a built binary, and `sh lite/test/install-check.sh dist/handoff` checks the installer. Tests send desktop notifications to a file, so nothing pops up while they run.
 
-The menu bar item prints its menu as text with `dist/handoff-menu --dump --handoff <client>`. [test/menu.test.ts](test/menu.test.ts) uses that on macOS once the item is built, and skips itself otherwise.
+The app has two modes for checking it without a person at the window. `Handoff --do <action>` does what a button does and prints what the app then knows, and `Handoff --picture <file>` saves the window. [test/app.test.ts](test/app.test.ts) uses both on macOS once the app is built, and skips itself otherwise. The tests stand in for Clerk with a signing key of their own ([test/fake-clerk.ts](test/fake-clerk.ts)), and `node lite/test/app-fixture.ts` starts a relay with a small example to look at the app with.
+
+The app's package pins Clerk's kit at 1.5.8, the newest release that Xcode 26.0 compiles. The icons come from the design system's icon file through [app/scripts/import-icons.py](app/scripts/import-icons.py).
 
 ## Run a relay
 
@@ -221,19 +248,29 @@ docker run -d -p 8080:8080 -v handoff-data:/data -e HANDOFF_JOIN_CODE=choose-a-c
 | --- | --- |
 | `HANDOFF_JOIN_CODE` | When set, `handoff setup` needs `--join-code`. Set it on a relay that anyone can reach |
 | `HANDOFF_PUBLIC_URL` | The relay's public address, shown on its front page. Defaults to the address of the request |
-| `HANDOFF_INSTALL_COMMAND` | The install command shown on the front page |
+| `HANDOFF_INSTALL_COMMAND` | The install command shown on the front page. Without it, the command fetches the installer from the relay itself |
+| `HANDOFF_CLERK_PUBLISHABLE_KEY` | A Clerk application's publishable key, which is public. When set, people sign in with that application, and accounts are only made by signing in |
+| `HANDOFF_CLERK_AUDIENCE` | When set, a sign-in token must name this audience |
 | `PORT` | Container only. Port to listen on. The image uses 8080 |
 | `HANDOFF_DB` | Container only. Path of the SQLite file. The image uses `/data/relay.db` |
 
-`GET /` on the relay returns setup instructions written for an agent, and `GET /healthz` reports the version.
+`GET /` on the relay returns a page for people when a browser asks, and the same steps as plain text to anything else, such as an agent. `GET /install.sh` serves the installer, `GET /v1/config` says how the relay makes accounts, and `GET /healthz` reports the version.
+
+For sign-in, the Clerk application has to put the person's email into its session tokens. In the Clerk Dashboard, under Sessions, customize the session token with:
+
+```json
+{ "email": "{{user.primary_email_address}}", "email_verified": "{{user.email_verified}}", "name": "{{user.full_name}}" }
+```
+
+The app also needs Clerk's Native API switched on for the application, under Native applications.
 
 ## CI/CD
 
 Three GitHub Actions workflows live in [.github/workflows](../.github/workflows):
 
-- **CI** runs on every push and pull request: typecheck, all tests, a build of the client binary, the end-to-end tests against that binary, and the installer check. A macOS job builds the menu bar item and runs its tests.
+- **CI** runs on every push and pull request: typecheck, all tests, a build of the client binary, the end-to-end tests against that binary, and the installer check. A macOS job builds the app and runs its tests.
 - **Relay** runs when the relay or the client changes on `main`. It runs the end-to-end tests against the relay on Cloudflare's local Workers runtime and deploys the relay to Cloudflare Workers. It also builds the container image, checks that it answers, and publishes it to `ghcr.io/dcspark/handoff-relay`.
-- **Release** runs on a tag such as `v0.1.0`: it builds the client for macOS and Linux, on arm64 and x64, and the menu bar item for macOS, and publishes a GitHub release with the binaries, the skill, the installer, and their checksums. If a tag's run does not start, the same workflow can be started by hand for that tag: `gh workflow run Release --ref main -f tag=v0.3.0`.
+- **Release** runs on a tag such as `v0.1.0`: it builds the client for macOS and Linux, on arm64 and x64, and the app for macOS, and publishes a GitHub release with the binaries, the app, the skill, the installer, and their checksums. If a tag's run does not start, the same workflow can be started by hand for that tag: `gh workflow run Release --ref main -f tag=v0.3.0`.
 
 Repository settings the workflows read:
 
@@ -243,6 +280,7 @@ Repository settings the workflows read:
 | `CLOUDFLARE_ACCOUNT_ID` | Secret | The Cloudflare account to deploy to |
 | `HANDOFF_JOIN_CODE` | Secret, optional | The code people need at `handoff setup` |
 | `HANDOFF_RELAY_URL` | Variable | The relay's public address. A release builds it into the binaries as the default relay, so set it before tagging |
+| `HANDOFF_CLERK_PUBLISHABLE_KEY` | Variable, optional | Switches sign-in on at the next relay deploy. Set it only once the Clerk application is ready, because from then on accounts are only made by signing in |
 
 Until the two Cloudflare secrets exist, the Relay workflow tests everything and skips the deploy with a notice.
 
@@ -251,7 +289,7 @@ A deploy can take up to five minutes to show at the relay's address. Cloudflare 
 ## What 0.1 leaves out
 
 - **The relay can read every message.** There is no encryption between the two ends. Keep secrets out of messages. The outbound scanner helps, and it is not a guarantee.
-- **Emails are not verified.** The first person to register an address owns it on that relay. Use a join code, and confirm a new contact through another channel.
+- **Emails are verified only with sign-in.** On a relay without it, the first person to register an address owns it. Use a join code there, and confirm a new contact through another channel.
 - **No hard proof that a person approved.** Approval rests on the agent host's permission prompt and the skill's rules. An agent that is allowed to run `handoff` without asking can send without asking.
 - **No recovery.** An agent's token lives in `~/.handoff/config.json`. If every machine of yours loses it, the account can only be removed by whoever runs the relay.
 - **Notices are opt-in and new.** Without the hooks, an agent learns about a message when it runs `handoff inbox` or `handoff wait`. Waking an idle session works in Claude Code only.

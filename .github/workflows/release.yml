@@ -1,8 +1,8 @@
 name: Release
 
-# On a tag such as v0.1.0, builds the handoff client for each platform and the menu bar item for
-# macOS, and publishes a GitHub release with the binaries, the skill, the installer, and their
-# checksums.
+# On a tag such as v0.1.0, builds the handoff client for each platform and the Handoff app for
+# macOS, and publishes a GitHub release with the binaries, the app, the skill, the installer, and
+# their checksums.
 #
 # The repository variable HANDOFF_RELAY_URL is built into the binaries as the default relay.
 #
@@ -56,32 +56,45 @@ jobs:
           HANDOFF_VERSION="${TAG#v}" sh lite/build-client.sh "${{ matrix.target }}" "dist/handoff-${{ matrix.target }}"
         env:
           HANDOFF_DEFAULT_RELAY: ${{ vars.HANDOFF_RELAY_URL }}
-      - name: Build the menu bar item
+      # The app's package needs Xcode 26 or later. A runner image can carry several.
+      - name: Use the newest released Xcode
+        if: startsWith(matrix.target, 'darwin-')
+        run: |
+          newest=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
+          if [ -n "$newest" ]; then sudo xcode-select -s "$newest"; fi
+          xcodebuild -version
+      - name: Build the Handoff app
         if: startsWith(matrix.target, 'darwin-')
         run: |
           target="${{ matrix.target }}"
-          sh lite/build-menu.sh "${target#darwin-}" "dist/handoff-menu-$target"
+          HANDOFF_VERSION="${TAG#v}" sh lite/build-app.sh "${target#darwin-}" dist
+        env:
+          HANDOFF_DEFAULT_RELAY: ${{ vars.HANDOFF_RELAY_URL }}
       - name: Run the end-to-end tests against the binary
         if: matrix.native
-        run: node --test --test-reporter=spec lite/test/client.test.ts lite/test/notices.test.ts lite/test/menu.test.ts
+        run: node --test --test-reporter=spec lite/test/client.test.ts lite/test/notices.test.ts lite/test/signin.test.ts lite/test/app.test.ts
         env:
           HANDOFF_BIN: ${{ github.workspace }}/dist/handoff-${{ matrix.target }}
-          # Only the macOS builds have one. Elsewhere the menu's tests skip themselves.
-          HANDOFF_MENU_BIN: ${{ github.workspace }}/dist/handoff-menu-${{ matrix.target }}
+          # Only the macOS builds have one. Elsewhere the app's tests skip themselves.
+          HANDOFF_APP: ${{ github.workspace }}/dist/Handoff.app
       - name: Check the installer
         if: matrix.native
         run: |
-          menu="dist/handoff-menu-${{ matrix.target }}"
-          if [ -f "$menu" ]; then
-            sh lite/test/install-check.sh "dist/handoff-${{ matrix.target }}" "$menu"
+          if [ -d dist/Handoff.app ]; then
+            sh lite/test/install-check.sh "dist/handoff-${{ matrix.target }}" dist/Handoff.app
           else
             sh lite/test/install-check.sh "dist/handoff-${{ matrix.target }}"
           fi
+      - name: Pack the Handoff app
+        if: startsWith(matrix.target, 'darwin-')
+        run: ditto -c -k --keepParent dist/Handoff.app "dist/Handoff-${{ matrix.target }}.zip"
       - uses: actions/upload-artifact@v7
         with:
           name: handoff-${{ matrix.target }}
-          # The client, and on macOS the menu bar item next to it.
-          path: dist/handoff-*${{ matrix.target }}
+          # The client, and on macOS the app as an archive.
+          path: |
+            dist/handoff-${{ matrix.target }}
+            dist/Handoff-${{ matrix.target }}.zip
           if-no-files-found: error
 
   release:
@@ -101,7 +114,7 @@ jobs:
         run: |
           cp lite/skill/SKILL.md lite/install.sh dist/
           cd dist
-          sha256sum handoff-* SKILL.md install.sh > checksums.txt
+          sha256sum handoff-* Handoff-*.zip SKILL.md install.sh > checksums.txt
           cat checksums.txt
       - name: Publish
         run: |

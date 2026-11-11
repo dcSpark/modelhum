@@ -1,0 +1,81 @@
+#!/bin/sh
+# Builds the Handoff app for macOS and puts it together as Handoff.app.
+#
+#   sh lite/build-app.sh [arch] [outdir]
+#
+# arch is arm64 or x64, or empty for this machine. The app lands in outdir (default dist).
+# HANDOFF_VERSION and HANDOFF_DEFAULT_RELAY are built into the app when set.
+#
+# It uses Xcode's build system rather than `swift build`, because only that compiles the colours,
+# images and translations that Clerk's kit ships as resources.
+set -eu
+cd "$(dirname "$0")/.."
+
+arch="${1:-}"
+out="${2:-dist}"
+version="${HANDOFF_VERSION:-dev}"
+relay="${HANDOFF_DEFAULT_RELAY:-}"
+if [ "$(uname -s)" != Darwin ]; then
+  echo "the app is for macOS and is built on macOS" >&2
+  exit 1
+fi
+case "$arch" in
+  "") machine=$(uname -m) ;;
+  arm64) machine=arm64 ;;
+  x64) machine=x86_64 ;;
+  *) echo "usage: sh lite/build-app.sh [arm64|x64] [outdir]" >&2; exit 1 ;;
+esac
+
+(cd lite/app && xcodebuild -scheme Handoff -destination "platform=macOS,arch=$machine" -configuration Release -derivedDataPath .xcbuild build -quiet)
+products="lite/app/.xcbuild/Build/Products/Release"
+
+app="$out/Handoff.app"
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp "$products/Handoff" "$app/Contents/MacOS/Handoff"
+# The resources of the packages the app uses, where a bundled app looks for them.
+cp -R "$products"/*.bundle "$app/Contents/Resources/"
+
+# A bundle version is numbers and dots, so a development build is 0.0.0.
+case "$version" in
+  [0-9]*.[0-9]*) short=$(printf '%s' "$version" | sed 's/[^0-9.].*$//') ;;
+  *) short=0.0.0 ;;
+esac
+cat > "$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>io.dcspark.handoff</string>
+  <key>CFBundleName</key><string>Handoff</string>
+  <key>CFBundleDisplayName</key><string>Handoff</string>
+  <key>CFBundleExecutable</key><string>Handoff</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$short</string>
+  <key>CFBundleVersion</key><string>$short</string>
+  <key>HandoffVersion</key><string>$version</string>
+  <key>HandoffRelay</key><string>$relay</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>io.dcspark.handoff.callback</string>
+      <key>CFBundleURLSchemes</key><array><string>io.dcspark.handoff</string></array>
+    </dict>
+  </array>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key><true/>
+  </dict>
+</dict>
+</plist>
+PLIST
+
+# Without a signature the app does not run on Apple silicon. This is a local signature, not
+# Apple's notarization, which a download through a browser would need.
+codesign --force --deep --sign - "$app" 2>/dev/null
+codesign --verify --deep "$app"
+echo "built $app (version $version, default relay ${relay:-the one built into the source})"

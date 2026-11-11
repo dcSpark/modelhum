@@ -5,6 +5,9 @@
 // to split, by account, if the relay ever carries real traffic.
 
 import { DurableObject, type DurableObjectNamespace, type DurableObjectState } from "cloudflare:workers";
+// The installer, as text, so that the relay can serve it. Wrangler bundles it (see wrangler.jsonc).
+import installScript from "../../install.sh";
+import { clerkFromPublishableKey } from "./clerk.ts";
 import { createRelay, type Relay, type SqlValue } from "./core.ts";
 
 interface Env {
@@ -13,6 +16,9 @@ interface Env {
   HANDOFF_PUBLIC_URL?: string;
   HANDOFF_INSTALL_COMMAND?: string;
   HANDOFF_RELAY_VERSION?: string;
+  /** The Clerk application's publishable key. When set, people sign in with Clerk. It is public. */
+  HANDOFF_CLERK_PUBLISHABLE_KEY?: string;
+  HANDOFF_CLERK_AUDIENCE?: string;
 }
 
 const set = (value: string | undefined) => (value === undefined || value === "" ? undefined : value);
@@ -35,7 +41,9 @@ export class RelayObject extends DurableObject<Env> {
       joinCode: set(env.HANDOFF_JOIN_CODE),
       publicUrl: set(env.HANDOFF_PUBLIC_URL),
       installCommand: set(env.HANDOFF_INSTALL_COMMAND),
+      installScript,
       version: set(env.HANDOFF_RELAY_VERSION),
+      clerk: set(env.HANDOFF_CLERK_PUBLISHABLE_KEY) ? clerkFromPublishableKey(env.HANDOFF_CLERK_PUBLISHABLE_KEY!, set(env.HANDOFF_CLERK_AUDIENCE)) : undefined,
     });
   }
 

@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before } from "node:test";
 import assert from "node:assert/strict";
+import type { RelayOptions } from "../relay/src/core.ts";
 import { serve, sqliteSql } from "../relay/src/node.ts";
 
 const SOURCE = join(import.meta.dirname, "../client/src/handoff.ts");
@@ -44,10 +45,10 @@ export async function until<T>(check: () => T | null | undefined | false, what: 
 }
 
 /** Starts a relay for this test file and returns a factory of simulated machines. */
-export function relayAndMachines() {
+export function relayAndMachines(options: Partial<RelayOptions> = {}) {
   const root = mkdtempSync(join(tmpdir(), "handoff-lite-"));
   const sql = sqliteSql(join(root, "relay.db"));
-  const { server, relay: local } = serve({ sql });
+  const { server, relay: local } = serve({ sql, ...options });
   // waiting() is the number of long-polls the local relay holds open, or null for another relay.
   const relay = { url: "", root, waiting: (): number | null => (process.env.HANDOFF_TEST_RELAY ? null : local.waiting()) };
   const running = new Set<Running>();

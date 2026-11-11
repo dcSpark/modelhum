@@ -11,7 +11,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "relay": "node lite/relay/src/main.ts",
     "build:client": "sh lite/build-client.sh",
-    "build:menu": "sh lite/build-menu.sh",
+    "build:app": "sh lite/build-app.sh",
     "proof": "node harness/run.ts --agent scripted",
     "proof:claude": "node harness/run.ts --agent claude"
   },

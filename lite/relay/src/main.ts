@@ -6,13 +6,28 @@
 //   HANDOFF_PUBLIC_URL       the address people reach the relay at, for the landing page
 //   HANDOFF_INSTALL_COMMAND  the install command shown on the landing page
 //   HANDOFF_RELAY_VERSION    version string reported by /healthz
+//   HANDOFF_CLERK_PUBLISHABLE_KEY  when set, people sign in with this Clerk application, and
+//                                  accounts are only made by signing in
+//   HANDOFF_CLERK_AUDIENCE   when set, a sign-in token must name this audience
 
+import { readFileSync } from "node:fs";
+import { clerkFromPublishableKey } from "./clerk.ts";
 import { serve, sqliteSql } from "./node.ts";
 
 const env = (name: string) => {
   const value = process.env[name];
   return value === undefined || value === "" ? undefined : value;
 };
+
+// The installer sits next to the relay in the repository. A relay that runs without it, such
+// as the container image, serves no installer.
+function installScript(): string | undefined {
+  try {
+    return readFileSync(new URL("../../install.sh", import.meta.url), "utf8");
+  } catch {
+    return undefined;
+  }
+}
 
 const port = Number(env("PORT") ?? 8787);
 const dbPath = env("HANDOFF_DB") ?? "./handoff-relay.db";
@@ -22,11 +37,14 @@ const { server } = serve({
   joinCode: env("HANDOFF_JOIN_CODE"),
   publicUrl: env("HANDOFF_PUBLIC_URL"),
   installCommand: env("HANDOFF_INSTALL_COMMAND"),
+  installScript: installScript(),
   version: env("HANDOFF_RELAY_VERSION"),
+  clerk: env("HANDOFF_CLERK_PUBLISHABLE_KEY") ? clerkFromPublishableKey(env("HANDOFF_CLERK_PUBLISHABLE_KEY")!, env("HANDOFF_CLERK_AUDIENCE")) : undefined,
 });
 
 server.listen(port, () => {
-  console.log(`handoff relay listening on port ${port}, database ${dbPath}, join code ${env("HANDOFF_JOIN_CODE") ? "required" : "not required"}`);
+  const signUp = env("HANDOFF_CLERK_PUBLISHABLE_KEY") ? "accounts by sign-in" : `join code ${env("HANDOFF_JOIN_CODE") ? "required" : "not required"}`;
+  console.log(`handoff relay listening on port ${port}, database ${dbPath}, ${signUp}`);
 });
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
