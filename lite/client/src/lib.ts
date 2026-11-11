@@ -34,7 +34,9 @@ export interface Args {
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(["all", "release", "help", "once", "wake"]);
+const BOOLEAN_FLAGS = new Set(["all", "release", "help", "once", "wake", "json"]);
+/** Options every command takes. main() applies them and removes them before the command sees its own. */
+export const GLOBAL_FLAGS = { as: "HANDOFF_AGENT", harness: "HANDOFF_HARNESS" } as const;
 
 export function parseArgs(argv: string[]): Args {
   const positional: string[] = [];
@@ -70,22 +72,55 @@ export const flag = (args: Args, name: string) => args.flags.get(name)?.at(-1);
 
 // ---- local state ---------------------------------------------------------------------------
 
+// A person is known by an email. Each of their agents (one in Claude Code, one in Codex, and so
+// on) has a name and its own token, and its address is the email, a slash, and the name.
+
+/** One of the person's agents that is set up on this machine. */
+export interface LocalAgent {
+  token: string;
+  /** The program this agent runs in, such as claude or codex. Commands run from that program act as it. */
+  for?: string;
+}
+
+/** What config.json holds: the person, and their agents on this machine. The first is the default. */
+export interface Stored {
+  relay: string;
+  email: string;
+  name: string;
+  agents: Record<string, LocalAgent>;
+}
+
+/** The identity one command acts as: the person and one of their agents. */
 export interface Config {
   relay: string;
   email: string;
   name: string;
+  agent: string;
   token: string;
 }
+
+/** What the relay calls an account's first agent when nobody names it. */
+export const FIRST_AGENT = "main";
+export const AGENT_NAME = /^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/;
 
 export const home = () => process.env.HANDOFF_HOME || join(homedir(), ".handoff");
 export const configPath = () => join(home(), "config.json");
 
-export function loadConfig(): Config | null {
+export function loadStored(): Stored | null {
   if (!existsSync(configPath())) return null;
   try {
-    const raw = JSON.parse(readFileSync(configPath(), "utf8")) as Partial<Config>;
-    if (typeof raw.relay === "string" && typeof raw.email === "string" && typeof raw.token === "string") {
-      return { relay: raw.relay, email: raw.email, name: typeof raw.name === "string" ? raw.name : "", token: raw.token };
+    const raw = JSON.parse(readFileSync(configPath(), "utf8")) as Record<string, unknown>;
+    if (typeof raw.relay === "string" && typeof raw.email === "string") {
+      const person = { relay: raw.relay, email: raw.email, name: typeof raw.name === "string" ? raw.name : "" };
+      // Before agents, the file held one token. That token is the account's first agent.
+      if (typeof raw.token === "string") return { ...person, agents: { [FIRST_AGENT]: { token: raw.token } } };
+      const agents: Record<string, LocalAgent> = {};
+      for (const [name, value] of Object.entries((raw.agents ?? {}) as Record<string, Partial<LocalAgent> | null>)) {
+        if (AGENT_NAME.test(name) && value && typeof value.token === "string") {
+          agents[name] = { token: value.token, ...(typeof value.for === "string" ? { for: value.for } : {}) };
+        }
+      }
+      if (Object.keys(agents).length > 0) return { ...person, agents };
     }
   } catch {
     // fall through
@@ -93,10 +128,47 @@ export function loadConfig(): Config | null {
   throw new Exit(EXIT.refused, `${configPath()} is not readable; delete it and run handoff setup again`);
 }
 
-export function saveConfig(config: Config): void {
+export function saveStored(stored: Stored): void {
   mkdirSync(home(), { recursive: true, mode: 0o700 });
-  writeFileSync(configPath(), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+  writeAtomic(configPath(), `${JSON.stringify(stored, null, 2)}\n`);
   chmodSync(configPath(), 0o600);
+}
+
+/**
+ * The program this command runs in, when it can tell: claude inside Claude Code, codex inside
+ * Codex. HANDOFF_HARNESS overrides it, and hooks pass it with --harness.
+ */
+export function harness(): string | null {
+  const forced = process.env.HANDOFF_HARNESS;
+  if (forced !== undefined) return AGENT_NAME.test(forced) && forced !== "none" ? forced : null;
+  // One started from inside the other carries both marks. Codex is checked first.
+  if (process.env.CODEX_THREAD_ID || process.env.CODEX_SESSION_ID || process.env.CODEX_SANDBOX) return "codex";
+  if (process.env.CLAUDECODE) return "claude";
+  return null;
+}
+
+/**
+ * Which of this machine's agents a command acts as: the one named with --as or HANDOFF_AGENT,
+ * else the one that belongs to the program the command runs in, else the first one.
+ */
+export function pickAgent(stored: Stored): string {
+  const names = Object.keys(stored.agents);
+  const asked = process.env.HANDOFF_AGENT?.trim().toLowerCase();
+  if (asked) {
+    if (!stored.agents[asked]) {
+      throw new Exit(EXIT.refused, `this machine has no agent named ${asked} for ${stored.email}. It has: ${names.join(", ")}. Add one with: handoff agents add ${asked}`);
+    }
+    return asked;
+  }
+  const program = harness();
+  return (program && (names.find((name) => stored.agents[name]!.for === program) ?? names.find((name) => name === program))) || names[0]!;
+}
+
+export function loadConfig(): Config | null {
+  const stored = loadStored();
+  if (!stored) return null;
+  const agent = pickAgent(stored);
+  return { relay: stored.relay, email: stored.email, name: stored.name, agent, token: stored.agents[agent]!.token };
 }
 
 export function requireConfig(): Config {
@@ -168,6 +240,8 @@ export async function api<T>(relay: string, method: string, path: string, opts: 
 export interface Party {
   email: string;
   name: string;
+  /** One of the person's agents, when the message names one. */
+  agent?: string | null;
 }
 
 export interface MessageInfo {
@@ -181,6 +255,8 @@ export interface MessageInfo {
   to: Party;
   state: string;
   contactSince: number | null;
+  /** Whether the agent that asked is one that receives it. Missing on relays from before agents. */
+  toYou?: boolean;
 }
 
 export interface FullMessage extends MessageInfo {
@@ -192,7 +268,8 @@ export const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$
 export const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 export const size = (bytes: number) => (bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KiB`);
 // Emails cannot carry free text. Names can hold a few words, so they are always shown in quotes.
-export const who = (p: Party) => (p.name ? `${p.email} ("${p.name}")` : p.email);
+export const address = (p: { email: string; agent?: string | null }) => (p.agent ? `${p.email}/${p.agent}` : p.email);
+export const who = (p: Party) => (p.name ? `${address(p)} ("${p.name}")` : address(p));
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Writes a file so that another process sees the old content or the new, never half of it. */

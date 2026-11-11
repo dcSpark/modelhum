@@ -4,7 +4,8 @@
 # It downloads the client for this machine from the project's GitHub release, checks it against
 # the release's checksums, and puts it at ~/.handoff/bin/handoff. It copies the skill into
 # ~/.claude/skills/handoff when Claude Code is present, and into ~/.agents/skills/handoff, the
-# folder Codex reads, when Codex is present.
+# folder Codex reads, when Codex is present. On macOS it also installs the menu bar item, at
+# ~/.handoff/bin/handoff-menu, when the release has one.
 #
 # Settings, all optional:
 #   HANDOFF_REPO           the GitHub repository to install from
@@ -73,10 +74,22 @@ fetch SKILL.md
 verify "$asset"
 verify SKILL.md
 
+# The menu bar item is in the release's checksums when the release has one for this machine.
+menu=""
+if [ "$os" = darwin ] && awk -v name="handoff-menu-$os-$arch" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' "$tmp/checksums.txt"; then
+  menu="handoff-menu-$os-$arch"
+  fetch "$menu"
+  verify "$menu"
+fi
+
 mkdir -p "$DIR/bin"
 chmod 700 "$DIR"
 chmod 755 "$tmp/$asset"
 mv -f "$tmp/$asset" "$DIR/bin/handoff"
+if [ -n "$menu" ]; then
+  chmod 755 "$tmp/$menu"
+  mv -f "$tmp/$menu" "$DIR/bin/handoff-menu"
+fi
 
 skills=""
 install_skill() {
@@ -96,3 +109,6 @@ fi
 echo "Next: $DIR/bin/handoff setup --email <your email>"
 echo "Then: $DIR/bin/handoff connect <colleague's email>"
 echo "Optional, to hear about new messages without asking: $DIR/bin/handoff hooks install, and $DIR/bin/handoff watch install"
+if [ -n "$menu" ]; then
+  echo "Optional, a menu bar item for your agents, contact requests, and notices: $DIR/bin/handoff menu install"
+fi

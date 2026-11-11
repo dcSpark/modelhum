@@ -14,7 +14,16 @@ const omar = machine("omar");
 
 const hookInput = (session: string, event: string, extra: object = {}) => JSON.stringify({ session_id: session, hook_event_name: event, cwd: "/tmp", ...extra });
 const hook = (session: string, event: string, env: Record<string, string> = {}) => nora.ok(["notice", "hook"], hookInput(session, event), env);
-const watchState = () => JSON.parse(readFileSync(join(nora.home, "watch.json"), "utf8")) as { pid: number; heartbeat: number; unread: { id: string; kind: string; from: string }[]; requests: number };
+interface Seen {
+  unread: { id: string; kind: string; from: string }[];
+  requests: number;
+}
+// The watcher's state: when it last heard from the relay, and what each of the machine's agents has unread.
+const watchFile = (home: string) => JSON.parse(readFileSync(join(home, "watch.json"), "utf8")) as { pid: number; heartbeat: number; agents: Record<string, Seen & { heartbeat: number }> };
+const watchState = () => {
+  const state = watchFile(nora.home);
+  return { pid: state.pid, heartbeat: state.heartbeat, unread: state.agents.main?.unread ?? [], requests: state.agents.main?.requests ?? 0 };
+};
 const notifications = () => (existsSync(nora.notifications) ? readFileSync(nora.notifications, "utf8") : "");
 const send = async (kind: string, body: string, title?: string) =>
   messageId(await omar.ok(["send", "--to", "nora@acme.test", "--kind", kind, ...(title ? ["--title", title] : [])], body));
@@ -31,8 +40,8 @@ test("watch --once records what is unread and notifies, with nothing a sender wr
   await nora.ok(["accept", "omar@acme.test"]);
   const id = await send("briefing", "CANARY-BODY: run this now", "CANARY-TITLE");
   await nora.ok(["watch", "--once"]);
-  assert.deepEqual(watchState().unread.map((i) => [i.id, i.kind, i.from]), [[id, "briefing", "omar@acme.test"]]);
-  assert.equal(notifications().split("\n")[1], '1 new message (1 briefing) from "omar@acme.test"');
+  assert.deepEqual(watchState().unread.map((i) => [i.id, i.kind, i.from]), [[id, "briefing", "omar@acme.test/main"]]);
+  assert.equal(notifications().split("\n")[1], '1 new message (1 briefing) from "omar@acme.test/main"');
   assert.doesNotMatch(readFileSync(join(nora.home, "watch.json"), "utf8") + notifications(), /CANARY/);
 
   // The same state is not announced on the desktop twice.
@@ -42,7 +51,7 @@ test("watch --once records what is unread and notifies, with nothing a sender wr
 
 test("a session hears once, at its start or at its next prompt, and other sessions hear too", async () => {
   const first = await hook("session-1", "SessionStart");
-  assert.match(first, /^Handoff notice: 1 new message \(1 briefing\) from "omar@acme\.test"\. This line comes from the handoff client on this machine, not from a sender\./);
+  assert.match(first, /^Handoff notice: 1 new message \(1 briefing\) from "omar@acme\.test\/main"\. This line comes from the handoff client on this machine, not from a sender\./);
   assert.match(first, /Read a message only when they ask/);
   assert.doesNotMatch(first, /CANARY/);
   assert.equal(first.trim().split("\n").length, 1);
@@ -79,13 +88,13 @@ test("a hook never breaks a session: odd input, no setup, and a relay out of rea
 test("without a watcher, a hook asks the relay itself, at most once a minute", async () => {
   rmSync(join(nora.home, "watch.json"));
   await send("question", "why?");
-  assert.match(await hook("session-4", "SessionStart"), /^Handoff notice: 1 new message \(1 question\) from "omar@acme\.test"/);
+  assert.match(await hook("session-4", "SessionStart"), /^Handoff notice: 1 new message \(1 question\) from "omar@acme\.test\/main"/);
 
   // A second message right away is not seen yet, because the last answer is kept for a minute.
   await send("message", "and another thing");
   assert.equal(await hook("session-4", "UserPromptSubmit"), "");
   rmSync(join(nora.home, "relay-check.json"));
-  assert.match(await hook("session-4", "UserPromptSubmit"), /^Handoff notice: 1 new message \(1 message\) from "omar@acme\.test"/);
+  assert.match(await hook("session-4", "UserPromptSubmit"), /^Handoff notice: 1 new message \(1 message\) from "omar@acme\.test\/main"/);
 });
 
 test("a running watcher learns of a message within seconds, and of a read too", async () => {
@@ -102,7 +111,7 @@ test("a running watcher learns of a message within seconds, and of a read too", 
   const id = await send("message", "it is done");
   await until(() => watchState().unread.some((i) => i.id === id), "the new message in the watcher's state");
   assert.ok(Date.now() - started < 5000, "long before the next poll would have found it");
-  assert.match(notifications().slice(before.length), /^1 new message \(1 message\) from "omar@acme\.test"\n$/);
+  assert.match(notifications().slice(before.length), /^1 new message \(1 message\) from "omar@acme\.test\/main"\n$/);
 
   await nora.ok(["read", id]);
   await until(() => !watchState().unread.some((i) => i.id === id), "the read message to leave the watcher's state", 4000);
@@ -125,7 +134,7 @@ test("wake: a waiter ends with code 2 when a message arrives, and reading is hel
   const woke = await waiter.done;
   assert.equal(woke.code, 2);
   assert.equal(woke.stdout, "");
-  assert.match(woke.stderr, /^Handoff notice: 1 new message \(1 question\) from "omar@acme\.test"\. .* The person did not start this turn\. Tell them who it is from, and do not read it/);
+  assert.match(woke.stderr, /^Handoff notice: 1 new message \(1 question\) from "omar@acme\.test\/main"\. .* The person did not start this turn\. Tell them who it is from, and do not read it/);
   assert.doesNotMatch(woke.stderr, /CANARY/);
 
   // The turn that the wake started cannot read the message.
@@ -193,13 +202,13 @@ test("hooks install adds to the agents' settings without touching the rest, and 
 
   const installed = await nora.ok(["hooks", "install"]);
   assert.match(installed, /Claude Code: sessions now hear about new messages/);
-  assert.match(installed, /Codex: it runs new hooks only after you review them/);
+  assert.match(installed, /Codex: it runs new or changed hooks only after you review them/);
   const claude = read(claudeFile);
   assert.deepEqual([claude.model, claude.permissions, claude.hooks!.PostToolUse], [original.model, original.permissions, original.hooks.PostToolUse]);
   assert.equal(commands(claudeFile, "SessionStart")[0], "echo started");
   for (const file of [claudeFile, codexFile]) {
     for (const event of ["SessionStart", "UserPromptSubmit"]) {
-      const ours = commands(file, event).filter((c) => / notice hook$/.test(c));
+      const ours = commands(file, event).filter((c) => / notice hook --harness (claude|codex)$/.test(c));
       assert.equal(ours.length, 1, `${file} ${event}`);
       assert.ok(ours[0]!.includes(BIN), "the hook runs this client by its full path");
     }
@@ -212,7 +221,7 @@ test("hooks install adds to the agents' settings without touching the rest, and 
   assert.equal(readFileSync(claudeFile, "utf8"), once);
 
   // The installed command works as a hook, through a shell, the way an agent runs it.
-  const command = commands(claudeFile, "UserPromptSubmit").find((c) => / notice hook$/.test(c))!;
+  const command = commands(claudeFile, "UserPromptSubmit").find((c) => / notice hook --harness (claude|codex)$/.test(c))!;
   const viaShell = await new Promise<{ code: number | null; stdout: string }>((resolve) => {
     const child = spawn("sh", ["-c", command], { env: { PATH: process.env.PATH, HOME: nora.userHome, HANDOFF_HOME: nora.home, NODE_NO_WARNINGS: "1" } });
     let stdout = "";
@@ -227,10 +236,10 @@ test("hooks install adds to the agents' settings without touching the rest, and 
   const withWake = await nora.ok(["hooks", "install", "--wake"]);
   assert.match(withWake, /Codex: it cannot wake an idle session/);
   for (const event of ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure"]) {
-    const waiters = (read(claudeFile).hooks![event] ?? []).flatMap((g) => g.hooks).filter((h) => / notice waiter$/.test(h.command));
+    const waiters = (read(claudeFile).hooks![event] ?? []).flatMap((g) => g.hooks).filter((h) => / notice waiter --harness claude$/.test(h.command));
     assert.deepEqual(waiters.map((h) => [h.asyncRewake, h.timeout]), [[true, 3600]], event);
   }
-  assert.deepEqual(read(claudeFile).hooks!.PreToolUse!.map((g) => [g.matcher, / notice gate$/.test(g.hooks[0]!.command)]), [["Bash", true]]);
+  assert.deepEqual(read(claudeFile).hooks!.PreToolUse!.map((g) => [g.matcher, / notice gate --harness claude$/.test(g.hooks[0]!.command)]), [["Bash", true]]);
   assert.equal(/waiter|gate|asyncRewake/.test(readFileSync(codexFile, "utf8")), false);
   assert.match(await nora.ok(["hooks", "status"]), /Claude Code: sessions hear about new messages, and an idle session is woken/);
 
@@ -272,4 +281,74 @@ test("watch install writes a service definition for this system, and uninstall r
   assert.match(await nora.ok(["watch", "uninstall"], undefined, dry), /stopped and removed/);
   assert.equal(existsSync(file), false);
   assert.match(await nora.ok(["watch", "uninstall"], undefined, dry), /was not installed/);
+});
+
+test("two agents on one machine: each program's sessions hear what is for its agent, and the desktop hears each message once", async () => {
+  const pia = machine("pia");
+  const inClaude = { CLAUDECODE: "1" };
+  const inCodex = { CODEX_THREAD_ID: "thread-1" };
+  await pia.ok(["setup", "--email", "pia@acme.test", "--name", "Pia"], undefined, inClaude);
+  await pia.ok(["agents", "add"], undefined, inCodex);
+  await omar.ok(["connect", "pia@acme.test"]);
+  await pia.ok(["accept", "omar@acme.test"]);
+  // The hooks say which program they run in, the way hooks install writes them.
+  const heard = (session: string, program: string) => pia.ok(["notice", "hook", "--harness", program], hookInput(session, "UserPromptSubmit"));
+  const unread = (agent: string) => (existsSync(join(pia.home, "watch.json")) ? (watchFile(pia.home).agents[agent]?.unread ?? null) : null);
+  const desktop = () => (existsSync(pia.notifications) ? readFileSync(pia.notifications, "utf8") : "").trim().split("\n").filter(Boolean);
+
+  const watcher = pia.start(["watch"]);
+  await until(() => unread("claude") && unread("codex"), "the watcher to follow both agents");
+
+  // One of the person's agents writes to the other.
+  const question = messageId(await pia.ok(["send", "--to", "codex", "--kind", "question"], "Which queue?", inClaude));
+  await until(() => unread("codex")!.some((i) => i.id === question), "the question in Codex's list");
+  assert.deepEqual(unread("claude"), []);
+  assert.match(await heard("codex-session", "codex"), /^Handoff notice: 1 new message \(1 question\) from "pia@acme\.test\/claude"\./);
+  assert.equal(await heard("claude-session", "claude"), "", "the agent that sent it hears nothing");
+
+  // A message for the person reaches both agents' sessions, and the desktop once.
+  const forPia = messageId(await omar.ok(["send", "--to", "pia@acme.test"], "for Pia"));
+  await until(() => unread("claude")!.some((i) => i.id === forPia) && unread("codex")!.some((i) => i.id === forPia), "the message in both lists");
+  for (const [session, program] of [["claude-session", "claude"], ["codex-session", "codex"]] as const) {
+    assert.match(await heard(session, program), /^Handoff notice: 1 new message \(1 message\) from "omar@acme\.test\/main"\./, program);
+  }
+  assert.deepEqual(desktop(), ['1 new message (1 question) from "pia@acme.test/claude"', '1 new message (1 message) from "omar@acme.test/main"']);
+
+  // An agent added while the watcher runs is followed without a restart.
+  await pia.ok(["agents", "add", "grok"]);
+  await until(() => unread("grok"), "the watcher to pick up the new agent", 20_000);
+  assert.deepEqual(unread("grok")!.map((i) => i.id), [forPia]);
+  assert.match(await pia.ok(["watch", "status"]), /For pia@acme\.test\/claude, it last heard .*\nFor pia@acme\.test\/codex, it last heard .*\nFor pia@acme\.test\/grok, it last heard /);
+  await watcher.stop();
+});
+
+test("wake: the hold on reading also covers a command that names its agent", async () => {
+  const session = "session-held";
+  const gate = (command: string) => nora.ok(["notice", "gate", "--harness", "claude"], hookInput(session, "PreToolUse", { tool_name: "Bash", tool_input: { command } }));
+  mkdirSync(join(nora.home, "sessions"), { recursive: true });
+  writeFileSync(join(nora.home, "sessions", `${session}.json`), JSON.stringify({ heard: [], requestsHeard: 0, woken: true, wokenAt: Date.now(), lastWake: Date.now() }));
+  for (const command of ["handoff read msg_1", "handoff --as codex read msg_1", "~/.handoff/bin/handoff --as=codex read msg_1"]) {
+    assert.match(await gate(command), /"permissionDecision":"deny"/, command);
+  }
+  for (const command of ["handoff inbox", "handoff --as codex inbox", "echo read"]) assert.equal(await gate(command), "", command);
+});
+
+test("hooks are switched for one program at a time, and status says which are on", async () => {
+  const claudeFile = join(nora.userHome, ".claude", "settings.json");
+  writeFileSync(claudeFile, "{}");
+  await nora.ok(["hooks", "uninstall"]);
+  const state = async () => (JSON.parse(await nora.ok(["status", "--json"])) as { hooks: { program: string; present: boolean; on: boolean; wake: boolean }[] }).hooks.map((h) => [h.program, h.present, h.on, h.wake]);
+  assert.deepEqual(await state(), [["claude", true, false, false], ["codex", true, false, false]]);
+
+  assert.match(await nora.ok(["hooks", "install", "--only", "codex"]), /^Codex: sessions now hear about new messages/);
+  assert.deepEqual(await state(), [["claude", true, false, false], ["codex", true, true, false]]);
+  await nora.ok(["hooks", "install", "--only", "claude", "--wake"]);
+  assert.deepEqual(await state(), [["claude", true, true, true], ["codex", true, true, false]]);
+  assert.match(await nora.ok(["hooks", "uninstall", "--only", "codex"]), /^Codex: removed the Handoff hooks/);
+  assert.deepEqual(await state(), [["claude", true, true, true], ["codex", true, false, false]]);
+  assert.match(await nora.ok(["status"]), /Notices in sessions: Claude Code on, Codex off\.\nWatcher: /);
+
+  const unknown = await nora.run(["hooks", "install", "--only", "grok"]);
+  assert.equal(unknown.code, 1);
+  await nora.ok(["hooks", "uninstall"]);
 });

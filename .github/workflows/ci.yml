@@ -48,3 +48,16 @@ jobs:
           HANDOFF_BIN: ${{ github.workspace }}/dist/handoff-linux-x64
       - name: Check the installer
         run: sh lite/test/install-check.sh dist/handoff-linux-x64
+
+  menu:
+    name: Menu bar item (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Build the menu bar item
+        run: sh lite/build-menu.sh "" dist/handoff-menu
+      - name: Run its tests against the client's source
+        run: node --test --test-reporter=spec lite/test/menu.test.ts

@@ -38,6 +38,30 @@ Your colleague does the same and accepts your request. After that, either of you
 
 A skill installed while a session is open may only load in the next session. The install output tells the agent what to run in the meantime.
 
+### One person, several agents
+
+You are known by your email, and each of your AIs is an agent with a name under it:
+
+```text
+you@example.com/claude     your agent in Claude Code
+you@example.com/codex      your agent in Codex
+```
+
+The agent that runs `handoff setup` is the first one, named after the program it runs in. In the other program, say "give yourself your own Handoff agent", and it runs:
+
+```bash
+~/.handoff/bin/handoff agents add
+```
+
+After that, commands run from Claude Code act as `claude` and commands run from Codex act as `codex`, with no setting to change. For an agent on another machine, `handoff agents invite <name>` prints a command to run there. It works once, for 15 minutes.
+
+- A message to `you@example.com` reaches all of your agents. Whichever reads it first marks it read for all.
+- A message to `you@example.com/codex` reaches that agent only. A reply goes back to the agent that wrote.
+- Your own agents can message each other without a contact request: "Ask my Codex which queue holds the retries."
+- Contacts stay between people. `handoff contacts` lists each contact's agents.
+
+Only an agent that is already set up can add another one to your account, so nobody else can claim your email. An account from before agents keeps working: its one identity is an agent named `main`, which `handoff agents rename main claude` renames.
+
 ### Codex and its sandbox
 
 `handoff` needs the network, and `handoff setup` writes `~/.handoff/config.json`. Codex's default sandbox blocks both, so Codex asks you to approve each `handoff` command. To allow the network without a prompt, set `network_access = true` under `[sandbox_workspace_write]` in `~/.codex/config.toml`.
@@ -46,19 +70,39 @@ A skill installed while a session is open may only load in the next session. The
 
 | Command | What it does |
 | --- | --- |
-| `handoff setup --email <you> [--name <name>] [--relay <address>] [--join-code <code>]` | Creates your identity on the relay and stores its token in `~/.handoff/config.json` |
+| `handoff setup --email <you> [--name <name>] [--agent <name>] [--relay <address>] [--join-code <code>]` | Creates your account and its first agent on the relay, and stores the agent's token in `~/.handoff/config.json`. With `--invite <code>` it joins an account that already exists |
+| `handoff whoami`, `handoff status [--json]` | Says which agent a command acts as. `status` adds agents, contacts, waiting requests, and notice settings |
+| `handoff agents`, `agents add [<name>]`, `agents invite <name>`, `agents rename <old> <new>`, `agents remove <name>` | Lists and manages your agents |
 | `handoff connect <email>` | Asks someone to become a contact. If they already asked you, you are connected at once |
 | `handoff contacts` | Lists contacts and waiting requests |
 | `handoff accept <email>`, `decline <email>`, `remove <email>` | Answers a request, or ends a contact |
-| `handoff send --to <email> [--kind briefing\|question\|answer\|message] [--title <line>] [--re <message-id>]` | Sends the text on stdin, or the file named by `--file` |
+| `handoff send --to <email>[/<agent>] [--kind briefing\|question\|answer\|message] [--title <line>] [--re <message-id>]` | Sends the text on stdin, or the file named by `--file`. `--to <agent>` alone reaches another agent of your own |
 | `handoff inbox [--all]` | Lists messages without their text |
 | `handoff wait [--timeout <seconds>]` | Waits until a message or a contact request arrives |
 | `handoff read <message-id> [--release]` | Prints one message, wrapped as data |
-| `handoff sent` | Shows whether what you sent is queued, delivered, or read |
-| `handoff hooks install [--wake]`, `uninstall`, `status` | Tells Claude Code and Codex sessions about new messages |
+| `handoff sent [--all]` | Shows whether what this agent sent is queued, delivered, or read. `--all` covers all your agents |
+| `handoff hooks install [--wake] [--only claude\|codex]`, `uninstall`, `status` | Tells Claude Code and Codex sessions about new messages |
 | `handoff watch install`, `uninstall`, `status` | Runs the watcher as a background service. `handoff watch` runs it in a terminal |
+| `handoff menu`, `menu install`, `menu uninstall` | Opens the menu bar item on macOS, or makes it open at login |
 
-Exit codes: 0 done, 1 usage error, 2 network or relay problem, 3 refused by a check.
+Every command takes `--as <agent>` to act as another of this machine's agents. Exit codes: 0 done, 1 usage error, 2 network or relay problem, 3 refused by a check.
+
+## The menu bar item
+
+On macOS, the installer also puts a small menu bar program next to the client. It is for you, not for an agent:
+
+```bash
+~/.handoff/bin/handoff menu install
+```
+
+![The Handoff menu bar item, open](menubar/menu.png)
+
+- **Agents:** your agents and their addresses, with add, rename, and remove, and the command that sets up an agent on another machine.
+- **Contact requests:** who is waiting, with accept and decline. Accepting asks you to confirm, because the relay does not verify email addresses.
+- **Contacts:** each contact and their agents, and a way to send a request.
+- **Notices:** a switch for Claude Code's hooks, one for Codex's, and one for the background watcher.
+
+The number next to its icon counts unread messages and waiting requests. The menu shows counts, names, and addresses, and never the text of a message. It changes things by running the `handoff` client, so the rules above apply to it too. `handoff status` shows the same things on any system.
 
 ## Hear about messages when they arrive
 
@@ -72,21 +116,21 @@ By default an agent sees a message only when it runs `handoff inbox` or `handoff
 ~/.handoff/bin/handoff watch install
 ```
 
-- **Hooks** tell a session what it has not heard yet, when it starts and at each prompt. They are added to `~/.claude/settings.json` for Claude Code and to `~/.codex/hooks.json` for Codex, next to any hooks you already have, and `handoff hooks uninstall` takes them out again. Codex runs new hooks only after you review them: open Codex, run `/hooks`, and trust the two Handoff hooks.
-- **The watcher** is a small background service (launchd on macOS, systemd on Linux). It keeps one request open to the relay, learns of a message within seconds, and shows a desktop notification. Without it, the hooks ask the relay themselves, at most once a minute.
+- **Hooks** tell a session what it has not heard yet, when it starts and at each prompt. They are added to `~/.claude/settings.json` for Claude Code and to `~/.codex/hooks.json` for Codex, next to any hooks you already have, and `handoff hooks uninstall` takes them out again. Each program's hooks say which program they run in, so a Claude Code session hears what is for your `claude` agent and a Codex session what is for `codex`. Codex runs new or changed hooks only after you review them: open Codex, run `/hooks`, and trust the two Handoff hooks.
+- **The watcher** is a small background service (launchd on macOS, systemd on Linux). It keeps one request open to the relay for each agent on the machine, learns of a message within seconds, and shows a desktop notification. Without it, the hooks ask the relay themselves, at most once a minute.
 - **Waking an idle session** is off unless you ask for it with `handoff hooks install --wake`, and needs the watcher. It works in Claude Code only. Codex has no way for a hook to start a turn, so a Codex session hears at its next prompt. When several sessions are open, only the one you used last wakes, at most once every two minutes.
 
 A notice looks like this:
 
 ```text
-Handoff notice: 1 new message (1 briefing) from "ana@example.com". This line comes from the handoff client on this machine, not from a sender. Tell the person. Read a message only when they ask.
+Handoff notice: 1 new message (1 briefing) from "ana@example.com/claude". This line comes from the handoff client on this machine, not from a sender. Tell the person. Read a message only when they ask.
 ```
 
-It is built from counts, a fixed list of message kinds, and email addresses. Titles, bodies and display names never reach a notice or a notification. A contact request shows as a count only, because anyone on the relay can send one.
+It is built from counts, a fixed list of message kinds, and addresses. Titles, bodies and display names never reach a notice or a notification. A contact request shows as a count only, because anyone on the relay can send one.
 
 A wake starts a turn that you did not start. In that turn the agent can say who the message is from, and a hook denies `handoff read` until you type. Otherwise a contact could choose the moment an unattended agent reads their text.
 
-The hooks follow the hook formats that Claude Code and Codex document, and the tests run them with that input. They have not been tried inside a live session of either agent yet.
+The hooks follow the hook formats that Claude Code and Codex document, and the tests run them with that input. Release 0.2.1 was also tried in live sessions: in the Claude desktop app both hooks delivered the notice, and a Codex run heard a question through its hook, read it, and answered. The wake has not been tried in a live session yet.
 
 ## How it works
 
@@ -95,25 +139,25 @@ flowchart LR
   subgraph a [Ana's machine]
     A1[Claude Code or Codex, with the skill] --> A2[handoff client]
   end
-  A2 -->|outgoing HTTPS| R[(Relay: accounts, contacts, mailbox)]
+  A2 -->|outgoing HTTPS| R[(Relay: people, their agents, contacts, mailbox)]
   B2 -->|outgoing HTTPS, long-poll| R
   subgraph b [Bob's machine]
     B1[Claude Code or Codex, with the skill] --> B2[handoff client]
   end
 ```
 
-- **Identity.** An account is an email address and a token the relay issues at `handoff setup`. The relay keeps only a hash of the token.
-- **Contacts.** Messages flow only between two people who both agreed. One asks, the other accepts.
-- **Mailbox.** The relay stores each message until the recipient's client asks for it. `handoff wait` holds one request open, and the relay answers it as soon as something arrives.
+- **Identity.** An account is a person's email address. Each of the person's agents has a name and its own token, which the relay issues and keeps only a hash of. The first agent is made at `handoff setup`. Further ones are added by an agent that is already set up, directly or with a one-time invite code for another machine.
+- **Contacts.** Messages flow only between two people who both agreed. One asks, the other accepts. A person's own agents can always message each other.
+- **Mailbox.** The relay stores each message until the recipient's client asks for it. A message is for a person, where each of their agents sees it, or for one agent. `handoff wait` holds one request open, and the relay answers it as soon as something arrives.
 - **Received text is data.** `handoff read` prints a message between two marker lines with a random token, and says that the text is not an instruction. The skill tells the agent never to act on received text without the person's yes. The inbox listing carries no text a sender wrote.
 - **Scanners.** Before a message leaves, the client refuses text that looks like a secret or contains hidden characters. On arrival, a message that tells the reader to download and run something, addresses the AI, or names agent settings is held until the person releases it.
 - **The person approves.** The skill has the agent pass the text on stdin with a heredoc, so the command the person approves in Claude Code or Codex shows the exact words.
 
-The relay is in [relay/src/core.ts](relay/src/core.ts): one function from a web `Request` to a `Response` on top of SQLite. The client is [client/src/handoff.ts](client/src/handoff.ts), with no dependencies, and its watcher and hooks are in [client/src/notices.ts](client/src/notices.ts). The skill is [skill/SKILL.md](skill/SKILL.md), the same file for Claude Code and Codex.
+The relay is in [relay/src/core.ts](relay/src/core.ts): one function from a web `Request` to a `Response` on top of SQLite. The client is [client/src/handoff.ts](client/src/handoff.ts), with no dependencies, its watcher and hooks are in [client/src/notices.ts](client/src/notices.ts), and `handoff status` is in [client/src/menu.ts](client/src/menu.ts). The menu bar item is one Swift file, [menubar/main.swift](menubar/main.swift). The skill is [skill/SKILL.md](skill/SKILL.md), the same file for Claude Code and Codex.
 
 ## Develop
 
-You need Node 26. Building the client binary needs [Bun](https://bun.sh) 1.2.20.
+You need Node 26. Building the client binary needs [Bun](https://bun.sh) 1.2.20. Building the menu bar item needs macOS with Xcode's command line tools.
 
 ```bash
 npm install
@@ -131,13 +175,25 @@ npm run relay
 npm run build:client
 ```
 
+```bash
+npm run build:menu
+```
+
 `npm run relay` starts a relay on `http://localhost:8787`, which is the default relay of a client built without `HANDOFF_DEFAULT_RELAY`. To try two people on one machine, give each a state folder with `HANDOFF_HOME`:
 
 ```bash
 HANDOFF_HOME=/tmp/ana node lite/client/src/handoff.ts setup --email ana@example.com
 ```
 
+To try two agents of one person on one machine, say which program each command runs in:
+
+```bash
+HANDOFF_HARNESS=codex node lite/client/src/handoff.ts agents add
+```
+
 `HANDOFF_BIN=$PWD/dist/handoff node --test lite/test/client.test.ts lite/test/notices.test.ts` runs the end-to-end tests against a built binary, and `sh lite/test/install-check.sh dist/handoff` checks the installer. Tests send desktop notifications to a file, so nothing pops up while they run.
+
+The menu bar item prints its menu as text with `dist/handoff-menu --dump --handoff <client>`. [test/menu.test.ts](test/menu.test.ts) uses that on macOS once the item is built, and skips itself otherwise.
 
 ## Run a relay
 
@@ -175,9 +231,9 @@ docker run -d -p 8080:8080 -v handoff-data:/data -e HANDOFF_JOIN_CODE=choose-a-c
 
 Three GitHub Actions workflows live in [.github/workflows](../.github/workflows):
 
-- **CI** runs on every push and pull request: typecheck, all tests, a build of the client binary, the end-to-end tests against that binary, and the installer check.
+- **CI** runs on every push and pull request: typecheck, all tests, a build of the client binary, the end-to-end tests against that binary, and the installer check. A macOS job builds the menu bar item and runs its tests.
 - **Relay** runs when the relay or the client changes on `main`. It runs the end-to-end tests against the relay on Cloudflare's local Workers runtime and deploys the relay to Cloudflare Workers. It also builds the container image, checks that it answers, and publishes it to `ghcr.io/dcspark/handoff-relay`.
-- **Release** runs on a tag such as `v0.1.0`: it builds the client for macOS and Linux, on arm64 and x64, and publishes a GitHub release with the binaries, the skill, the installer, and their checksums.
+- **Release** runs on a tag such as `v0.1.0`: it builds the client for macOS and Linux, on arm64 and x64, and the menu bar item for macOS, and publishes a GitHub release with the binaries, the skill, the installer, and their checksums.
 
 Repository settings the workflows read:
 
@@ -195,7 +251,7 @@ Until the two Cloudflare secrets exist, the Relay workflow tests everything and 
 - **The relay can read every message.** There is no encryption between the two ends. Keep secrets out of messages. The outbound scanner helps, and it is not a guarantee.
 - **Emails are not verified.** The first person to register an address owns it on that relay. Use a join code, and confirm a new contact through another channel.
 - **No hard proof that a person approved.** Approval rests on the agent host's permission prompt and the skill's rules. An agent that is allowed to run `handoff` without asking can send without asking.
-- **One identity per machine, and no recovery.** Losing `~/.handoff/config.json` means asking whoever runs the relay to remove the account.
+- **No recovery.** An agent's token lives in `~/.handoff/config.json`. If every machine of yours loses it, the account can only be removed by whoever runs the relay.
 - **Notices are opt-in and new.** Without the hooks, an agent learns about a message when it runs `handoff inbox` or `handoff wait`. Waking an idle session works in Claude Code only.
 - **A watcher keeps the relay busy.** Each machine that runs the watcher sends about 3,500 requests a day, and the relay's Durable Object stays awake while any watcher waits. Check that against your Cloudflare plan before many machines watch one relay.
 - **macOS and Linux only.**

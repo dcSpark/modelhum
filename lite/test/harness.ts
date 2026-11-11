@@ -120,7 +120,7 @@ export function relayAndMachines() {
       assert.equal(result.code, 0, `handoff ${args.join(" ")} failed: ${result.stderr}${result.stdout}`);
       return result.stdout;
     };
-    return { home, userHome, notifications: join(root, `${name}-notifications.log`), run, ok, start };
+    return { home, userHome, notifications: join(root, `${name}-notifications.log`), env: environment, run, ok, start };
   }
 
   return { relay, machine };
