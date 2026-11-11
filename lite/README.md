@@ -233,7 +233,7 @@ Three GitHub Actions workflows live in [.github/workflows](../.github/workflows)
 
 - **CI** runs on every push and pull request: typecheck, all tests, a build of the client binary, the end-to-end tests against that binary, and the installer check. A macOS job builds the menu bar item and runs its tests.
 - **Relay** runs when the relay or the client changes on `main`. It runs the end-to-end tests against the relay on Cloudflare's local Workers runtime and deploys the relay to Cloudflare Workers. It also builds the container image, checks that it answers, and publishes it to `ghcr.io/dcspark/handoff-relay`.
-- **Release** runs on a tag such as `v0.1.0`: it builds the client for macOS and Linux, on arm64 and x64, and the menu bar item for macOS, and publishes a GitHub release with the binaries, the skill, the installer, and their checksums.
+- **Release** runs on a tag such as `v0.1.0`: it builds the client for macOS and Linux, on arm64 and x64, and the menu bar item for macOS, and publishes a GitHub release with the binaries, the skill, the installer, and their checksums. If a tag's run does not start, the same workflow can be started by hand for that tag: `gh workflow run Release --ref main -f tag=v0.3.0`.
 
 Repository settings the workflows read:
 
@@ -245,6 +245,8 @@ Repository settings the workflows read:
 | `HANDOFF_RELAY_URL` | Variable | The relay's public address. A release builds it into the binaries as the default relay, so set it before tagging |
 
 Until the two Cloudflare secrets exist, the Relay workflow tests everything and skips the deploy with a notice.
+
+A deploy can take up to five minutes to show at the relay's address. Cloudflare lets an active Durable Object keep its code that long after a deploy, and the relay's object is active whenever a watcher is connected. `curl <relay address>/healthz` shows which commit is running.
 
 ## What 0.1 leaves out
 

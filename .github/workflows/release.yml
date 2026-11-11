@@ -5,13 +5,25 @@ name: Release
 # checksums.
 #
 # The repository variable HANDOFF_RELAY_URL is built into the binaries as the default relay.
+#
+# It can also be started by hand for a tag that already exists, for when the run that the tag
+# should have started did not happen: gh workflow run Release --ref main -f tag=v0.3.0
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing tag to build and publish, such as v0.3.0
+        required: true
 
 permissions:
   contents: write
+
+env:
+  # The tag being released: the one that was pushed, or the one named by hand.
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   binaries:
@@ -28,6 +40,8 @@ jobs:
           - { target: linux-arm64, runner: ubuntu-latest, native: false }
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
       - uses: actions/setup-node@v7
         with:
           node-version: 26
@@ -39,7 +53,7 @@ jobs:
           if [ -z "$HANDOFF_DEFAULT_RELAY" ]; then
             echo "::warning::The repository variable HANDOFF_RELAY_URL is not set, so this client has no default relay."
           fi
-          HANDOFF_VERSION="${GITHUB_REF_NAME#v}" sh lite/build-client.sh "${{ matrix.target }}" "dist/handoff-${{ matrix.target }}"
+          HANDOFF_VERSION="${TAG#v}" sh lite/build-client.sh "${{ matrix.target }}" "dist/handoff-${{ matrix.target }}"
         env:
           HANDOFF_DEFAULT_RELAY: ${{ vars.HANDOFF_RELAY_URL }}
       - name: Build the menu bar item
@@ -76,6 +90,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
       - uses: actions/download-artifact@v8
         with:
           path: dist
@@ -88,6 +104,11 @@ jobs:
           sha256sum handoff-* SKILL.md install.sh > checksums.txt
           cat checksums.txt
       - name: Publish
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Handoff $GITHUB_REF_NAME" --generate-notes --verify-tag
+        run: |
+          case "$TAG" in
+            v*) ;;
+            *) echo "::error::$TAG is not a release tag. Release tags start with v."; exit 1 ;;
+          esac
+          gh release create "$TAG" dist/* --title "Handoff $TAG" --generate-notes --verify-tag
         env:
           GH_TOKEN: ${{ github.token }}
