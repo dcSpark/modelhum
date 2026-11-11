@@ -1,0 +1,17 @@
+// Cloudflare Workers configuration of the Handoff relay.
+// Deploy from this directory with: npx wrangler deploy
+{
+  "name": "handoff-relay",
+  "main": "src/worker.ts",
+  "compatibility_date": "2025-06-01",
+  "durable_objects": {
+    "bindings": [{ "name": "RELAY", "class_name": "RelayObject" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RelayObject"] }],
+  "observability": { "enabled": true },
+  "vars": {
+    // Shown on the relay's landing page, which tells an agent how to set up.
+    "HANDOFF_INSTALL_COMMAND": "gh release download --repo dcSpark/handoff --pattern install.sh --output - | sh"
+  }
+  // HANDOFF_JOIN_CODE is a secret: npx wrangler secret put HANDOFF_JOIN_CODE
+}

@@ -1,0 +1,2756 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 59 and seed -9019487026324247147 with 1 worker on 18 cores with 27300MB heap and 64MB offheap memory [pid: 68789] (Mac OS X 27.0.1 aarch64, JetBrains s.r.o. 21.0.11 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /private/var/folders/dn/tn3mn1xd40l_vcpknskfwfyr0000gn/T/statechart-inputs-xicTX4/Users/nicarq/kao-dev/agent-to-agent/specs/models/notice/NoticeFirstDraft.tla
+Parsing file /private/var/folders/dn/tn3mn1xd40l_vcpknskfwfyr0000gn/T/tlc-KXOIXW/tmp/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module NoticeFirstDraft
+Starting... (2026-10-24 18:01:57)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-10-24 18:01:58.
+Error: Invariant ToldOnlyOnce is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = FALSE
+
+State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = TRUE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 3: <WatcherStores line 43, col 3 to line 45, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 4: <WatcherAnnounces line 48, col 3 to line 50, col 107 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 5: <YouOpenSession line 71, col 3 to line 74, col 113 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 6: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 1
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 2
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+Error: Invariant ToldOnlyOnce is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = FALSE
+
+State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = TRUE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 3: <WatcherStores line 43, col 3 to line 45, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 4: <WatcherAnnounces line 48, col 3 to line 50, col 107 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 5: <WatcherCrashes line 59, col 3 to line 61, col 105 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 6: <YouOpenSession line 71, col 3 to line 74, col 113 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 7: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 1
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 2
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+Error: Invariant ToldOnlyOnce is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = FALSE
+
+State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = TRUE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 3: <WatcherStores line 43, col 3 to line 45, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 4: <WatcherAnnounces line 48, col 3 to line 50, col 107 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 5: <YouOpenSession line 71, col 3 to line 74, col 113 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 6: <YouReadElsewhere line 100, col 3 to line 102, col 126 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = TRUE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 7: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 1
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = TRUE
+/\ told = 2
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = TRUE
+/\ arrived = TRUE
+
+Error: Invariant ToldOnlyOnce is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = FALSE
+
+State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = TRUE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 3: <WatcherStores line 43, col 3 to line 45, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 4: <WatcherAnnounces line 48, col 3 to line 50, col 107 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 5: <WatcherCrashes line 59, col 3 to line 61, col 105 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 6: <WatcherRestarts line 65, col 3 to line 67, col 123 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 7: <YouOpenSession line 71, col 3 to line 74, col 113 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 8: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 1
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 2
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+Error: Invariant ToldOnlyOnce is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = FALSE
+
+State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = TRUE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 3: <WatcherStores line 43, col 3 to line 45, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 4: <WatcherAnnounces line 48, col 3 to line 50, col 107 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 5: <WatcherCrashes line 59, col 3 to line 61, col 105 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 6: <YouOpenSession line 71, col 3 to line 74, col 113 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 7: <YouReadElsewhere line 100, col 3 to line 102, col 126 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = TRUE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 8: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 1
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = TRUE
+/\ told = 2
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = TRUE
+/\ arrived = TRUE
+
+Error: Invariant ToldOnlyOnce is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = FALSE
+
+State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = TRUE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 3: <WatcherStores line 43, col 3 to line 45, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 4: <YouOpenSession line 71, col 3 to line 74, col 113 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 5: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 6: <WatcherAnnounces line 48, col 3 to line 50, col 107 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 7: <TurnEnds line 84, col 3 to line 86, col 118 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 8: <WaiterWakes line 95, col 3 to line 97, col 98 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 1
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 2
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+Error: Invariant ToldOnlyOnce is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = FALSE
+
+State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = TRUE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 3: <WatcherStores line 43, col 3 to line 45, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 4: <YouOpenSession line 71, col 3 to line 74, col 113 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 5: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 6: <WatcherAnnounces line 48, col 3 to line 50, col 107 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 7: <TurnEnds line 84, col 3 to line 86, col 118 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 8: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 1
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 2
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+Error: Invariant ToldOnlyOnce is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = FALSE
+
+State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = TRUE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 3: <WatcherStores line 43, col 3 to line 45, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 4: <WatcherAnnounces line 48, col 3 to line 50, col 107 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 5: <WatcherCrashes line 59, col 3 to line 61, col 105 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 6: <WatcherRestarts line 65, col 3 to line 67, col 123 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 7: <YouOpenSession line 71, col 3 to line 74, col 113 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 8: <YouReadElsewhere line 100, col 3 to line 102, col 126 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = TRUE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 9: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 1
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = TRUE
+/\ told = 2
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = TRUE
+/\ arrived = TRUE
+
+Error: Invariant ToldOnlyOnce is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = FALSE
+
+State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = TRUE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 3: <WatcherStores line 43, col 3 to line 45, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 4: <YouOpenSession line 71, col 3 to line 74, col 113 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 5: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 6: <WatcherAnnounces line 48, col 3 to line 50, col 107 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 7: <WatcherCrashes line 59, col 3 to line 61, col 105 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 8: <TurnEnds line 84, col 3 to line 86, col 118 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 9: <WaiterWakes line 95, col 3 to line 97, col 98 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 1
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 2
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+Error: Invariant ToldOnlyOnce is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = FALSE
+
+State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = TRUE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 3: <WatcherStores line 43, col 3 to line 45, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 4: <YouOpenSession line 71, col 3 to line 74, col 113 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 5: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 6: <WatcherAnnounces line 48, col 3 to line 50, col 107 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 7: <WatcherCrashes line 59, col 3 to line 61, col 105 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 8: <TurnEnds line 84, col 3 to line 86, col 118 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 9: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 1
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 2
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+Error: Invariant ToldOnlyOnce is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = FALSE
+
+State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = TRUE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 3: <WatcherStores line 43, col 3 to line 45, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 4: <YouOpenSession line 71, col 3 to line 74, col 113 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 5: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 6: <WatcherAnnounces line 48, col 3 to line 50, col 107 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 7: <TurnEnds line 84, col 3 to line 86, col 118 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 8: <YouReadElsewhere line 100, col 3 to line 102, col 126 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = TRUE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 9: <WaiterWakes line 95, col 3 to line 97, col 98 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 1
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = TRUE
+/\ told = 2
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = TRUE
+/\ arrived = TRUE
+
+Error: Invariant ToldOnlyOnce is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = FALSE
+
+State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = TRUE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 3: <WatcherStores line 43, col 3 to line 45, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 4: <YouOpenSession line 71, col 3 to line 74, col 113 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 5: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 6: <WatcherAnnounces line 48, col 3 to line 50, col 107 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 7: <TurnEnds line 84, col 3 to line 86, col 118 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 8: <YouReadElsewhere line 100, col 3 to line 102, col 126 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = TRUE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 9: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 1
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = TRUE
+/\ told = 2
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = TRUE
+/\ arrived = TRUE
+
+Error: Invariant ToldOnlyOnce is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = FALSE
+
+State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = TRUE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 3: <WatcherStores line 43, col 3 to line 45, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 4: <YouOpenSession line 71, col 3 to line 74, col 113 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 5: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 6: <WatcherAnnounces line 48, col 3 to line 50, col 107 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 7: <WatcherCrashes line 59, col 3 to line 61, col 105 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 8: <WatcherRestarts line 65, col 3 to line 67, col 123 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 9: <TurnEnds line 84, col 3 to line 86, col 118 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 10: <WaiterWakes line 95, col 3 to line 97, col 98 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 1
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 2
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+Error: Invariant ToldOnlyOnce is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = FALSE
+
+State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = TRUE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 3: <WatcherStores line 43, col 3 to line 45, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 4: <YouOpenSession line 71, col 3 to line 74, col 113 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 5: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 6: <WatcherAnnounces line 48, col 3 to line 50, col 107 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 7: <WatcherCrashes line 59, col 3 to line 61, col 105 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 8: <WatcherRestarts line 65, col 3 to line 67, col 123 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 9: <TurnEnds line 84, col 3 to line 86, col 118 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 10: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 1
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 2
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+Error: Invariant ToldOnlyOnce is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = FALSE
+
+State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = TRUE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 3: <WatcherStores line 43, col 3 to line 45, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 4: <YouOpenSession line 71, col 3 to line 74, col 113 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 5: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 6: <WatcherAnnounces line 48, col 3 to line 50, col 107 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 7: <WatcherCrashes line 59, col 3 to line 61, col 105 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 8: <TurnEnds line 84, col 3 to line 86, col 118 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 9: <YouReadElsewhere line 100, col 3 to line 102, col 126 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = TRUE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 10: <WaiterWakes line 95, col 3 to line 97, col 98 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 1
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = TRUE
+/\ told = 2
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = TRUE
+/\ arrived = TRUE
+
+Error: Invariant ToldOnlyOnce is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = FALSE
+
+State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = TRUE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 3: <WatcherStores line 43, col 3 to line 45, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 4: <YouOpenSession line 71, col 3 to line 74, col 113 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 5: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 6: <WatcherAnnounces line 48, col 3 to line 50, col 107 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 7: <WatcherCrashes line 59, col 3 to line 61, col 105 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 8: <TurnEnds line 84, col 3 to line 86, col 118 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 9: <YouReadElsewhere line 100, col 3 to line 102, col 126 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = TRUE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 10: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 1
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = TRUE
+/\ told = 2
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = TRUE
+/\ arrived = TRUE
+
+Error: Invariant ToldOnlyOnce is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = FALSE
+
+State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = TRUE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 3: <WatcherStores line 43, col 3 to line 45, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 4: <YouOpenSession line 71, col 3 to line 74, col 113 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 5: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 6: <WatcherAnnounces line 48, col 3 to line 50, col 107 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 7: <WatcherCrashes line 59, col 3 to line 61, col 105 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 8: <WatcherRestarts line 65, col 3 to line 67, col 123 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 9: <TurnEnds line 84, col 3 to line 86, col 118 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 10: <YouReadElsewhere line 100, col 3 to line 102, col 126 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = TRUE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 11: <WaiterWakes line 95, col 3 to line 97, col 98 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 1
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = TRUE
+/\ told = 2
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = TRUE
+/\ arrived = TRUE
+
+Error: Invariant ToldOnlyOnce is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = FALSE
+
+State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = TRUE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = FALSE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 3: <WatcherStores line 43, col 3 to line 45, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 0
+/\ stored = TRUE
+/\ open = FALSE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 4: <YouOpenSession line 71, col 3 to line 74, col 113 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 5: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = TRUE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 0
+/\ watcher = "running"
+/\ announced = FALSE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 6: <WatcherAnnounces line 48, col 3 to line 50, col 107 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 0
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 7: <WatcherCrashes line 59, col 3 to line 61, col 105 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "crashed"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 8: <WatcherRestarts line 65, col 3 to line 67, col 123 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = FALSE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 9: <TurnEnds line 84, col 3 to line 86, col 118 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = FALSE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 10: <YouReadElsewhere line 100, col 3 to line 102, col 126 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 0
+/\ onRelay = FALSE
+/\ busy = FALSE
+/\ crashes = 1
+/\ read = TRUE
+/\ told = 1
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = FALSE
+/\ arrived = TRUE
+
+State 11: <YouPrompt line 77, col 3 to line 80, col 106 of module NoticeFirstDraft>
+/\ pending = FALSE
+/\ heard = 1
+/\ onRelay = FALSE
+/\ busy = TRUE
+/\ crashes = 1
+/\ read = TRUE
+/\ told = 2
+/\ stored = TRUE
+/\ open = TRUE
+/\ waiter = TRUE
+/\ seq = 1
+/\ watcher = "running"
+/\ announced = TRUE
+/\ stale = TRUE
+/\ arrived = TRUE
+
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 4.0E-15
+573 states generated, 200 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 11.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 4 and the 95th percentile is 3).
+Finished in 00s at (2026-10-24 18:01:58)

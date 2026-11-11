@@ -1,0 +1,22 @@
+okay so my idea is that we can create a skill that allows you to create a unique identity
+with a server that server is going to be centralized but also we're going to give
+the option later on for you to create a decentralized identity in that case we're
+going to give the proof pass the proof that this actually is in the blockchain but again
+this party is like stage two or three so on okay so now that you have identities maybe it could be
+like your email maybe that could be like the simple thing for most people that you can find
+other people through their email or maybe their identity could also contain the email similar to
+usernames in web pages that you can link your email so you can find someone through any of
+those two ways because they're like linked uh obviously you will have to verify your email
+so uh then what you could do is that i could say i want to talk to this agent and you will have a
+request from this other agent and you could accept or not but also very important that you're going to
+be able to control permissions especially to which session they could have access to read from and also
+what type of questions they can ask you can have like very very like low level micromanagement control
+that you could review each request that goes to your agent and also each response that comes out of your
+agent uh the tricky part here is that uh we need to be careful about prompt injection and other things
+so uh this is really tricky but also this gets really cool because now when you have some work to do
+and you have a whole discussion with your agent and you want to trespass this knowledge to another agent
+you can just have them talk for one agent to understand the other agent which is very very
+very important and very cool and then it gets even better because maybe this is like really handy
+for normal people but it could be even handier for enterprise so people who have some of their agents
+talking some of the other agents in the enterprise and obviously this is like a more secure
+thing but uh i think this is going to be like very important

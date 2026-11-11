@@ -1,0 +1,50 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 87 and seed 6105840533340544186 with 1 worker on 18 cores with 27300MB heap and 64MB offheap memory [pid: 46344] (Mac OS X 27.0.1 aarch64, JetBrains s.r.o. 21.0.11 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /private/var/folders/dn/tn3mn1xd40l_vcpknskfwfyr0000gn/T/statechart-inputs-yTnKfL/Users/nicarq/kao-dev/agent-to-agent/specs/models/receive/ReceiveFirstDraft.tla
+Semantic processing of module ReceiveFirstDraft
+Starting... (2026-10-24 18:00:51)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-10-24 18:00:51.
+Error: Invariant SenderToldWhy is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ sawHeld = FALSE
+/\ sawRaw = FALSE
+/\ verdict = "none"
+/\ device = "old"
+/\ sender = "queued"
+/\ falseReject = FALSE
+/\ relay = "queued"
+/\ local = "none"
+/\ released = "no"
+
+State 2: <NewDevice line 54, col 3 to line 56, col 88 of module ReceiveFirstDraft>
+/\ sawHeld = FALSE
+/\ sawRaw = FALSE
+/\ verdict = "none"
+/\ device = "new"
+/\ sender = "queued"
+/\ falseReject = FALSE
+/\ relay = "queued"
+/\ local = "none"
+/\ released = "no"
+
+State 3: <RelayExpires line 48, col 3 to line 50, col 81 of module ReceiveFirstDraft>
+/\ sawHeld = FALSE
+/\ sawRaw = FALSE
+/\ verdict = "none"
+/\ device = "new"
+/\ sender = "expired"
+/\ falseReject = FALSE
+/\ relay = "gone"
+/\ local = "none"
+/\ released = "no"
+
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 1.5E-18
+16 states generated, 14 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 5.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 5 and the 95th percentile is 5).
+Finished in 00s at (2026-10-24 18:00:51)

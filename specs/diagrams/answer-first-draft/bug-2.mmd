@@ -1,0 +1,52 @@
+---
+title: "Answering from a pack while you are away (v1), first draft, bug 2"
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  classDef plainWrong fill:#f4f6f7,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  classDef group0 fill:#d1f2eb,stroke:#697976,color:#1b2631
+  classDef group0Path fill:#d1f2eb,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group1 fill:#d6eaf8,stroke:#6b757c,color:#1b2631
+  classDef group1Path fill:#d6eaf8,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group3 fill:#fdebd0,stroke:#7f7668,color:#1b2631
+  classDef group3Wrong fill:#fdebd0,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  state "Legend" as legend {
+    state "Setting up" as legendGroup0
+    state "Answering" as legendGroup1
+    state "Answer sent" as legendGroup3
+    state "Breaks a rule" as legendWrong
+  }
+  class legendGroup0 group0
+  class legendGroup1 group1
+  class legendGroup3 group3
+  class legendWrong plainWrong
+  state "Auto grant, Bob trusted,<br/>section removed" as g0 {
+    state "Answer sent with a removed<br/>section" as s0
+    state "Answering from the section" as s1
+  }
+  state "Auto grant" as g1 {
+    state "Answering from the section" as s2
+    state "Question waiting" as s3
+  }
+  state "No grant" as g2 {
+    state "No question" as s4
+    state "Question waiting" as s5
+  }
+  state "Auto grant, Bob trusted:<br/>Answering from the section" as s6
+  [*] --> s4
+  s4 --> s5 : 1. Bob's question arrives
+  s5 --> s3 : 2. you grant Bob auto answers
+  s3 --> s2 : 3. code checks the grant, the<br/>answerer reads the pack
+  s2 --> s6 : 4. you mark Bob trusted
+  s6 --> s1 : 5. you remove a sensitive<br/>section
+  s1 --> s0 : 6. the answer passes the send<br/>checks
+  class s0 group3Wrong
+  class s1 group1Path
+  class s6 group1Path
+  class s2 group1Path
+  class s3 group1Path
+  class s4 group0Path
+  class s5 group1Path

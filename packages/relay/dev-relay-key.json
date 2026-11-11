@@ -1,0 +1,5 @@
+{
+  "note": "Development relay key. Trusted by the CLI only for http:// relay URLs on localhost, 127.0.0.1, or relay:8080. Never use in production.",
+  "publicKey": "osTSX34mvATIamTtR3+2RlnVx/DxpeyVgJMSXw1rdr0=",
+  "secretKey": "f3DZDVNco+MChWTnNKbk8ofXqwLkfxMg0LWajN1Z0CqixNJffia8BMhqZO1Hf7ZGWdXH8PGl7JWAkxJfDWt2vQ=="
+}

@@ -1,0 +1,35 @@
+---
+title: "Hearing about a handoff, first draft, bug 1"
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  classDef plainMixed fill:#f4f6f7,stroke:#d35400,stroke-width:4px,color:#7e5109
+  classDef group0 fill:#e5e7e9,stroke:#737475,color:#1b2631
+  classDef group0Path fill:#e5e7e9,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group1 fill:#d6eaf8,stroke:#6b757c,color:#1b2631
+  classDef group1Mixed fill:#d6eaf8,stroke:#d35400,stroke-width:4px,color:#7e5109
+  classDef group1Path fill:#d6eaf8,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  state "Legend" as legend {
+    state "Nothing yet" as legendGroup0
+    state "Not told yet" as legendGroup1
+    state "Breaks a rule in some cases" as legendMixed
+  }
+  class legendGroup0 group0
+  class legendGroup1 group1
+  class legendMixed plainMixed
+  state "No handoff yet: No session<br/>open" as s0
+  state "On the relay: No session<br/>open" as s1
+  state "Stored, not announced,<br/>watcher crashed: No<br/>session open" as s2
+  state "Stored, not announced: No<br/>session open" as s3
+  [*] --> s0
+  s0 --> s1 : 1. a colleague sends you a<br/>handoff
+  s1 --> s3 : 2. the watcher stores it
+  s3 --> s2 : 3. the watcher crashes
+  s2 --> s3 : 4. the watcher restarts
+  class s0 group0Path
+  class s1 group1Path
+  class s2 group1Path
+  class s3 group1Mixed

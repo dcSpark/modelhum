@@ -1,0 +1,78 @@
+---
+title: "What you see after a colleague sends you a handoff, first draft"
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  classDef plainWrong fill:#f4f6f7,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  classDef group0 fill:#d6eaf8,stroke:#6b757c,color:#1b2631
+  classDef group1 fill:#fdebd0,stroke:#7f7668,color:#1b2631
+  classDef group1Wrong fill:#fdebd0,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  classDef group2 fill:#d1f2eb,stroke:#697976,color:#1b2631
+  classDef group2Wrong fill:#d1f2eb,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  classDef group3 fill:#e5e7e9,stroke:#737475,color:#1b2631
+  classDef group3Wrong fill:#e5e7e9,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  state "Legend" as legend {
+    state "On the way" as legendGroup0
+    state "Held" as legendGroup1
+    state "Readable" as legendGroup2
+    state "Not delivered" as legendGroup3
+    state "Breaks a rule" as legendWrong
+  }
+  class legendGroup0 group0
+  class legendGroup1 group1
+  class legendGroup2 group2
+  class legendGroup3 group3
+  class legendWrong plainWrong
+  state "On your machine and still<br/>on the relay" as g0 {
+    state "Ready to read" as s0
+    state "Ready to read, logged as<br/>rejected" as s1
+  }
+  state "On your machine" as g1 {
+    state "Held for you" as s2
+    state "Held for you, agent saw<br/>held text" as s3
+    state "Ready to read" as s4
+    state "Ready to read, agent read<br/>the raw file" as s5
+    state "Ready to read, logged as<br/>rejected" as s6
+    state "Ready to read, logged as<br/>rejected, agent read the<br/>raw file" as s7
+    state "Released by the agent" as s8
+    state "Released by you" as s9
+    state "Released by you, agent saw<br/>held text" as s10
+  }
+  state "Never reached you, you<br/>changed devices: Sender<br/>sees expired" as s11
+  state "Never reached you: Sender<br/>sees expired" as s12
+  state "On the relay, sealed to<br/>your old device: You<br/>changed devices" as s13
+  state "On the relay: Waiting for<br/>your inbox" as s14
+  [*] --> s14
+  s14 --> s4 : your CLI fetches, scans,<br/>stores, and acknowledges, the<br/>scan finds nothing
+  s14 --> s2 : your CLI fetches, scans,<br/>stores, and acknowledges, the<br/>scan flags it
+  s14 --> s0 : your CLI stores it, then<br/>crashes before the<br/>acknowledgement
+  s14 --> s12 : 14 days pass
+  s14 --> s13 : you log in on a new device
+  s4 --> s5 : the agent opens the message<br/>files
+  s2 --> s3 : the agent lists your inbox
+  s2 --> s8 : the agent releases it through<br/>the page link
+  s2 --> s9 : you release it
+  s0 --> s1 : your CLI fetches it again and<br/>logs it as rejected
+  s0 --> s4 : 14 days pass
+  s13 --> s11 : 14 days pass
+  s3 --> s10 : you release it
+  s1 --> s6 : 14 days pass
+  s6 --> s7 : the agent opens the message<br/>files
+  class s11 group3Wrong
+  class s12 group3
+  class s13 group0
+  class s14 group0
+  class s0 group2
+  class s1 group2Wrong
+  class s2 group1
+  class s3 group1Wrong
+  class s4 group2
+  class s5 group2Wrong
+  class s6 group2Wrong
+  class s7 group2Wrong
+  class s8 group2Wrong
+  class s9 group2
+  class s10 group2Wrong

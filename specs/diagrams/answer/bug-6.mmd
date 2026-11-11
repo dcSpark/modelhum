@@ -1,0 +1,63 @@
+---
+title: "Answering from a pack while you are away (v1), bug 6"
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  %% second model (fix): draft 2
+  classDef plainFixed fill:#f4f6f7,stroke:#1e8449,stroke-width:4px,color:#145a32
+  classDef group0 fill:#d1f2eb,stroke:#697976,color:#1b2631
+  classDef group0Path fill:#d1f2eb,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group1 fill:#d6eaf8,stroke:#6b757c,color:#1b2631
+  classDef group1Path fill:#d6eaf8,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group2 fill:#e8daef,stroke:#746d78,color:#1b2631
+  classDef group2Path fill:#e8daef,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group3 fill:#fdebd0,stroke:#7f7668,color:#1b2631
+  classDef group3Fixed fill:#fdebd0,stroke:#1e8449,stroke-width:4px,color:#145a32
+  state "Legend" as legend {
+    state "Setting up" as legendGroup0
+    state "Answering" as legendGroup1
+    state "Waits for you" as legendGroup2
+    state "Answer sent" as legendGroup3
+    state "Fixed in draft 2" as legendFixed
+  }
+  class legendGroup0 group0
+  class legendGroup1 group1
+  class legendGroup2 group2
+  class legendGroup3 group3
+  class legendFixed plainFixed
+  state "Auto grant, revoked, Bob<br/>trusted, section removed" as g0 {
+    state "Answer sent after you<br/>revoked, with a removed<br/>section" as s0
+    state "Answer waits for your<br/>review" as s1
+    state "Answering from the section" as s2
+  }
+  state "Auto grant" as g1 {
+    state "Answering from the section" as s3
+    state "Question waiting" as s4
+  }
+  state "No grant" as g2 {
+    state "No question" as s5
+    state "Question waiting" as s6
+  }
+  state "Auto grant, Bob trusted:<br/>Answering from the section" as s7
+  state "Auto grant, revoked, Bob<br/>trusted: Answering from<br/>the section" as s8
+  [*] --> s5
+  s5 --> s6 : 1. Bob's question arrives
+  s6 --> s4 : 2. you grant Bob auto answers
+  s4 --> s3 : 3. code checks the grant, the<br/>answerer reads the pack
+  s3 --> s7 : 4. you mark Bob trusted
+  s7 --> s8 : 5. you revoke the grant
+  s8 --> s2 : 6. you remove a sensitive<br/>section
+  s2 --> s0 : 7. the answer passes the send<br/>checks
+  s2 --> s1 : with draft 2, the answer<br/>passes the send checks
+  class s7 group1Path
+  class s0 group3Fixed
+  class s1 group2Path
+  class s2 group1Path
+  class s8 group1Path
+  class s3 group1Path
+  class s4 group1Path
+  class s5 group0Path
+  class s6 group1Path

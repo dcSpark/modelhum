@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Typecheck and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Check the specs' cross-references
+        run: python3 -I specs/check.py
+
+  client:
+    name: Client binary
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.2.20
+      - name: Build the client for this runner
+        run: sh lite/build-client.sh "" dist/handoff
+      - name: Run the end-to-end tests against the binary
+        run: node --test --test-reporter=spec lite/test/client.test.ts
+        env:
+          HANDOFF_BIN: ${{ github.workspace }}/dist/handoff
+      - name: Check the installer
+        run: sh lite/test/install-check.sh dist/handoff

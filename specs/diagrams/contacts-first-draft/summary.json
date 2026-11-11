@@ -1,0 +1,131 @@
+{
+  "view": "customer",
+  "modelStates": 15,
+  "modelTransitions": 15,
+  "chartStates": 13,
+  "chartTransitions": 14,
+  "chartStatus": {
+    "works": 8,
+    "wrong": 5,
+    "fixed": 0,
+    "mixed": 0,
+    "after": 0
+  },
+  "mixedStatus": [],
+  "chartGroups": [
+    {
+      "name": "Connecting",
+      "color": "#d6eaf8",
+      "states": 3
+    },
+    {
+      "name": "Contacts",
+      "color": "#d1f2eb",
+      "states": 5
+    },
+    {
+      "name": "Key changed",
+      "color": "#fdebd0",
+      "states": 5
+    }
+  ],
+  "mixedGroups": [],
+  "regions": {
+    "drawn": false,
+    "why": "15 region states are not fewer than the 13 flat states"
+  },
+  "classes": [
+    {
+      "n": 1,
+      "end": "Keys pinned: A contact you never asked for",
+      "invariant": "ContactNeedsYou",
+      "rule": "No one becomes your contact unless you asked for it in person.",
+      "cause": null,
+      "readerSteps": 2,
+      "modelSteps": 3,
+      "counterexamples": 1,
+      "lastSteps": [
+        "Bob accepts"
+      ],
+      "startsHere": false,
+      "fix": null
+    },
+    {
+      "n": 2,
+      "end": "Keys pinned: You sent a handoff the relay can read",
+      "invariant": "OnlyBobReads",
+      "rule": "What you send to Bob can be read only by Bob's own devices.",
+      "cause": null,
+      "readerSteps": 3,
+      "modelSteps": 4,
+      "counterexamples": 1,
+      "lastSteps": [
+        "you send Bob a handoff"
+      ],
+      "startsHere": false,
+      "fix": null
+    },
+    {
+      "n": 3,
+      "end": "Bob changed devices: You sent to a device you never confirmed",
+      "invariant": "NoUnconfirmedDevice",
+      "rule": "You never seal a handoff to a device of Bob's that you have not confirmed.",
+      "cause": null,
+      "readerSteps": 4,
+      "modelSteps": 5,
+      "counterexamples": 1,
+      "lastSteps": [
+        "you send Bob a handoff"
+      ],
+      "startsHere": false,
+      "fix": null
+    },
+    {
+      "n": 4,
+      "end": "Bob changed devices: Bob's handoff was dropped",
+      "invariant": "NothingDropped",
+      "rule": "A handoff from Bob is never dropped because he changed devices. It waits for you.",
+      "cause": null,
+      "readerSteps": 4,
+      "modelSteps": 5,
+      "counterexamples": 2,
+      "lastSteps": [
+        "Bob sends you a handoff"
+      ],
+      "startsHere": false,
+      "fix": null
+    },
+    {
+      "n": 5,
+      "end": "Bob changed devices: You sent to a device you never confirmed, and Bob's handoff was dropped",
+      "invariant": "NoUnconfirmedDevice",
+      "rule": "You never seal a handoff to a device of Bob's that you have not confirmed.",
+      "cause": null,
+      "readerSteps": 5,
+      "modelSteps": 6,
+      "counterexamples": 1,
+      "lastSteps": [
+        "you send Bob a handoff"
+      ],
+      "startsHere": false,
+      "fix": null
+    },
+    {
+      "n": 6,
+      "end": "Bob changed devices: You sent to a device you never confirmed, and Bob's handoff was dropped",
+      "invariant": "NothingDropped",
+      "rule": "A handoff from Bob is never dropped because he changed devices. It waits for you.",
+      "cause": null,
+      "readerSteps": 5,
+      "modelSteps": 6,
+      "counterexamples": 1,
+      "lastSteps": [
+        "Bob sends you a handoff"
+      ],
+      "startsHere": false,
+      "fix": null
+    }
+  ],
+  "codeLike": [],
+  "brokenProperties": []
+}

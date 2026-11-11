@@ -1,0 +1,75 @@
+// Runs the lite relay on node:http with a node:sqlite database.
+
+import { createServer, type Server } from "node:http";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { createRelay, LIMITS, type Relay, type RelayOptions, type Sql, type SqlValue } from "./core.ts";
+
+export function sqliteSql(path: string): Sql & { close(): void } {
+  const db = new DatabaseSync(path);
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+  const statements = new Map<string, StatementSync>();
+  const prepare = (sql: string): StatementSync => {
+    let statement = statements.get(sql);
+    if (!statement) {
+      statement = db.prepare(sql);
+      statements.set(sql, statement);
+    }
+    return statement;
+  };
+  return {
+    all: <T>(sql: string, ...params: SqlValue[]) => prepare(sql).all(...params) as T[],
+    run: (sql: string, ...params: SqlValue[]) => {
+      prepare(sql).run(...params);
+    },
+    tx<T>(fn: () => T): T {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const out = fn();
+        db.exec("COMMIT");
+        return out;
+      } catch (e) {
+        db.exec("ROLLBACK");
+        throw e;
+      }
+    },
+    close: () => db.close(),
+  };
+}
+
+export function serve(options: RelayOptions): { server: Server; relay: Relay } {
+  const relay = createRelay(options);
+  const server = createServer(async (req, res) => {
+    // A long-poll ends when the client goes away.
+    const gone = new AbortController();
+    res.on("close", () => gone.abort());
+    try {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += (chunk as Buffer).length;
+        if (size > LIMITS.requestBytes) {
+          res.writeHead(413, { "content-type": "application/json" }).end(JSON.stringify({ error: "too_large" }));
+          return;
+        }
+        chunks.push(chunk as Buffer);
+      }
+      const proto = req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
+      const url = new URL(req.url ?? "/", `${proto}://${req.headers.host ?? "relay"}`);
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(req.headers)) {
+        if (typeof value === "string") headers.set(name, value);
+      }
+      const hasBody = req.method !== "GET" && req.method !== "HEAD";
+      const response = await relay.handle(
+        new Request(url, { method: req.method, headers, body: hasBody ? Buffer.concat(chunks) : undefined, signal: gone.signal }),
+      );
+      res.writeHead(response.status, Object.fromEntries(response.headers));
+      res.end(Buffer.from(await response.arrayBuffer()));
+    } catch (e) {
+      console.error("relay: request failed:", e instanceof Error ? e.message : e);
+      if (!res.headersSent) res.writeHead(500, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "internal" }));
+    }
+  });
+  return { server, relay };
+}

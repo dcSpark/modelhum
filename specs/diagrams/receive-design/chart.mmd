@@ -1,0 +1,46 @@
+---
+title: "What you see after a colleague sends you a handoff, draft 2"
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  classDef group0 fill:#d6eaf8,stroke:#6b757c,color:#1b2631
+  classDef group1 fill:#fdebd0,stroke:#7f7668,color:#1b2631
+  classDef group2 fill:#d1f2eb,stroke:#697976,color:#1b2631
+  classDef group3 fill:#e5e7e9,stroke:#737475,color:#1b2631
+  state "Legend" as legend {
+    state "On the way" as legendGroup0
+    state "Held" as legendGroup1
+    state "Readable" as legendGroup2
+    state "Not delivered" as legendGroup3
+  }
+  class legendGroup0 group0
+  class legendGroup1 group1
+  class legendGroup2 group2
+  class legendGroup3 group3
+  state "On your machine" as g0 {
+    state "Held for you" as s0
+    state "Ready to read" as s1
+    state "Released by you" as s2
+  }
+  state "Never reached you, you<br/>changed devices: Sender<br/>sees undeliverable" as s3
+  state "Never reached you: Sender<br/>sees expired" as s4
+  state "On the relay: Waiting for<br/>your inbox" as s5
+  state "On your machine and still<br/>on the relay: Ready to<br/>read" as s6
+  [*] --> s5
+  s5 --> s1 : your CLI fetches, scans,<br/>stores, and acknowledges, the<br/>scan finds nothing
+  s5 --> s0 : your CLI fetches, scans,<br/>stores, and acknowledges, the<br/>scan flags it
+  s5 --> s6 : your CLI stores it, then<br/>crashes before the<br/>acknowledgement
+  s5 --> s4 : 14 days pass
+  s5 --> s3 : you log in on a new device
+  s0 --> s2 : you release it
+  s6 --> s1 : your CLI fetches it again and<br/>acknowledges it or 14 days<br/>pass
+  class s3 group3
+  class s4 group3
+  class s5 group0
+  class s6 group2
+  class s0 group1
+  class s1 group2
+  class s2 group2

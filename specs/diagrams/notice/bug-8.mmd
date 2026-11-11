@@ -1,0 +1,52 @@
+---
+title: "Hearing about a handoff, bug 8"
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  %% second model (fix): draft 2
+  classDef plainFixed fill:#f4f6f7,stroke:#1e8449,stroke-width:4px,color:#145a32
+  classDef group0 fill:#e5e7e9,stroke:#737475,color:#1b2631
+  classDef group0Path fill:#e5e7e9,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group1 fill:#d6eaf8,stroke:#6b757c,color:#1b2631
+  classDef group1Fixed fill:#d6eaf8,stroke:#1e8449,stroke-width:4px,color:#145a32
+  classDef group1Path fill:#d6eaf8,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  state "Legend" as legend {
+    state "Nothing yet" as legendGroup0
+    state "Not told yet" as legendGroup1
+    state "Fixed in draft 2" as legendFixed
+  }
+  class legendGroup0 group0
+  class legendGroup1 group1
+  class legendFixed plainFixed
+  state "On the relay" as g0 {
+    state "No session open" as s0
+    state "Session busy" as s1
+    state "Session idle, no waiter" as s2
+    state "Session idle, waiter armed" as s3
+  }
+  state "Stored, not announced" as g1 {
+    state "Session busy" as s4
+    state "Session idle, waiter armed" as s5
+  }
+  state "No handoff yet: No session<br/>open" as s6
+  state "On the relay, watcher<br/>crashed: No session open" as s7
+  [*] --> s6
+  s6 --> s0 : 1. a colleague sends you a<br/>handoff
+  s0 --> s7 : 2. the watcher crashes
+  s0 --> s2 : 4. you open a session
+  s7 --> s0 : 3. the watcher restarts
+  s2 --> s1 : 5. you send a prompt
+  s1 --> s4 : 6. the agent runs handoff<br/>inbox first
+  s4 --> s5 : 7. the agent finishes its turn
+  s0 --> s3 : with draft 2, you open a<br/>session
+  class s6 group0Path
+  class s7 group1Path
+  class s0 group1Path
+  class s1 group1Path
+  class s2 group1Path
+  class s3 group1Path
+  class s4 group1Path
+  class s5 group1Fixed

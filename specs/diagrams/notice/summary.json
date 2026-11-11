@@ -1,0 +1,419 @@
+{
+  "view": "customer",
+  "second": {
+    "role": "fix",
+    "label": "draft 2",
+    "lacks": []
+  },
+  "modelStates": 236,
+  "modelTransitions": 662,
+  "chartStates": 34,
+  "chartTransitions": 39,
+  "chartStatus": {
+    "works": 40,
+    "wrong": 0,
+    "fixed": 13,
+    "mixed": 0,
+    "after": 0,
+    "worse": 0
+  },
+  "mixedStatus": [],
+  "cover": {
+    "drawn": true,
+    "states": 53,
+    "transitions": 158,
+    "leftOutStates": [
+      "No handoff yet, watcher crashed: No session open",
+      "No handoff yet, watcher crashed: Session busy",
+      "No handoff yet, watcher crashed: Session idle, no waiter",
+      "No handoff yet, watcher crashed: Session idle, waiter armed",
+      "No handoff yet: Session busy",
+      "No handoff yet: Session idle, no waiter",
+      "No handoff yet: Session idle, waiter armed",
+      "On the relay, watcher crashed: Session busy",
+      "On the relay, watcher crashed: Session idle, no waiter",
+      "On the relay, watcher crashed: Session idle, waiter armed",
+      "Read: Session busy, told",
+      "Read: Session busy, told twice",
+      "Stored and announced: Session busy",
+      "Stored and announced: Session idle, waiter armed",
+      "Stored, not announced, watcher crashed: Session busy",
+      "Stored, not announced, watcher crashed: Session busy, told",
+      "Stored, not announced, watcher crashed: Session idle, no waiter, told",
+      "Stored, not announced, watcher crashed: Session idle, waiter armed",
+      "Stored, not announced, watcher crashed: Session idle, waiter armed, told"
+    ],
+    "leftOutTransitions": [
+      "No handoff yet, watcher crashed: No session open --> No handoff yet, watcher crashed: Session idle, no waiter: you open a session",
+      "No handoff yet, watcher crashed: No session open --> No handoff yet, watcher crashed: Session idle, waiter armed: with draft 2, you open a session",
+      "No handoff yet, watcher crashed: No session open --> No handoff yet: No session open: the watcher restarts",
+      "No handoff yet, watcher crashed: No session open --> On the relay, watcher crashed: No session open: a colleague sends you a handoff",
+      "No handoff yet, watcher crashed: Session busy --> No handoff yet, watcher crashed: Session idle, no waiter: you press Esc",
+      "No handoff yet, watcher crashed: Session busy --> No handoff yet, watcher crashed: Session idle, waiter armed: the agent finishes its turn or you press Esc",
+      "No handoff yet, watcher crashed: Session busy --> No handoff yet: Session busy: the watcher restarts",
+      "No handoff yet, watcher crashed: Session busy --> On the relay, watcher crashed: Session busy: a colleague sends you a handoff",
+      "No handoff yet, watcher crashed: Session idle, no waiter --> No handoff yet, watcher crashed: Session busy: you send a prompt",
+      "No handoff yet, watcher crashed: Session idle, no waiter --> No handoff yet: Session idle, no waiter: the watcher restarts",
+      "No handoff yet, watcher crashed: Session idle, no waiter --> On the relay, watcher crashed: Session idle, no waiter: a colleague sends you a handoff",
+      "No handoff yet, watcher crashed: Session idle, waiter armed --> No handoff yet, watcher crashed: Session busy: you send a prompt",
+      "No handoff yet, watcher crashed: Session idle, waiter armed --> No handoff yet: Session idle, waiter armed: the watcher restarts",
+      "No handoff yet, watcher crashed: Session idle, waiter armed --> On the relay, watcher crashed: Session idle, waiter armed: a colleague sends you a handoff",
+      "No handoff yet: No session open --> No handoff yet, watcher crashed: No session open: the watcher crashes",
+      "No handoff yet: No session open --> No handoff yet: Session idle, no waiter: you open a session",
+      "No handoff yet: No session open --> No handoff yet: Session idle, waiter armed: with draft 2, you open a session",
+      "No handoff yet: Session busy --> No handoff yet, watcher crashed: Session busy: the watcher crashes",
+      "No handoff yet: Session busy --> No handoff yet: Session idle, no waiter: you press Esc",
+      "No handoff yet: Session busy --> No handoff yet: Session idle, waiter armed: the agent finishes its turn or you press Esc",
+      "No handoff yet: Session busy --> On the relay: Session busy: a colleague sends you a handoff",
+      "No handoff yet: Session idle, no waiter --> No handoff yet, watcher crashed: Session idle, no waiter: the watcher crashes",
+      "No handoff yet: Session idle, no waiter --> No handoff yet: Session busy: you send a prompt",
+      "No handoff yet: Session idle, no waiter --> On the relay: Session idle, no waiter: a colleague sends you a handoff",
+      "No handoff yet: Session idle, waiter armed --> No handoff yet, watcher crashed: Session idle, waiter armed: the watcher crashes",
+      "No handoff yet: Session idle, waiter armed --> No handoff yet: Session busy: you send a prompt",
+      "No handoff yet: Session idle, waiter armed --> On the relay: Session idle, waiter armed: a colleague sends you a handoff",
+      "On the relay, watcher crashed: No session open --> On the relay, watcher crashed: Session idle, no waiter: you open a session",
+      "On the relay, watcher crashed: No session open --> On the relay, watcher crashed: Session idle, waiter armed: with draft 2, you open a session",
+      "On the relay, watcher crashed: Session busy --> On the relay, watcher crashed: Session idle, no waiter: you press Esc",
+      "On the relay, watcher crashed: Session busy --> On the relay, watcher crashed: Session idle, waiter armed: the agent finishes its turn or you press Esc",
+      "On the relay, watcher crashed: Session busy --> On the relay: Session busy: the watcher restarts",
+      "On the relay, watcher crashed: Session busy --> Stored and announced: Session busy: with draft 2, the agent runs handoff inbox, which stores and announces it",
+      "On the relay, watcher crashed: Session busy --> Stored, not announced, watcher crashed: Session busy: the agent runs handoff inbox first",
+      "On the relay, watcher crashed: Session idle, no waiter --> On the relay, watcher crashed: Session busy: you send a prompt",
+      "On the relay, watcher crashed: Session idle, no waiter --> On the relay: Session idle, no waiter: the watcher restarts",
+      "On the relay, watcher crashed: Session idle, waiter armed --> On the relay, watcher crashed: Session busy: you send a prompt",
+      "On the relay, watcher crashed: Session idle, waiter armed --> On the relay: Session idle, waiter armed: the watcher restarts",
+      "On the relay: Session busy --> On the relay, watcher crashed: Session busy: the watcher crashes",
+      "On the relay: Session busy --> On the relay: Session idle, no waiter: you press Esc",
+      "On the relay: Session busy --> On the relay: Session idle, waiter armed: the agent finishes its turn or you press Esc",
+      "On the relay: Session busy --> Stored and announced: Session busy: with draft 2, the watcher stores and announces it or the agent runs handoff inbox, which stores and announces it",
+      "On the relay: Session idle, no waiter --> On the relay, watcher crashed: Session idle, no waiter: the watcher crashes",
+      "On the relay: Session idle, waiter armed --> On the relay, watcher crashed: Session idle, waiter armed: the watcher crashes",
+      "On the relay: Session idle, waiter armed --> On the relay: Session busy: you send a prompt",
+      "On the relay: Session idle, waiter armed --> Stored and announced: Session idle, waiter armed: with draft 2, the watcher stores and announces it",
+      "On the relay: Session idle, waiter armed --> Stored, not announced: Session idle, waiter armed: the watcher stores it",
+      "Read: No session open --> Read: Session idle, waiter armed: with draft 2, you open a session",
+      "Read: Session busy --> Read: Session idle, no waiter: you press Esc",
+      "Read: Session busy, told --> Read: Session idle, no waiter, told: you press Esc",
+      "Read: Session busy, told --> Read: Session idle, waiter armed, told: the agent finishes its turn or you press Esc",
+      "Read: Session busy, told twice --> Read: Session idle, no waiter, told twice: you press Esc",
+      "Read: Session busy, told twice --> Read: Session idle, waiter armed, told twice: the agent finishes its turn or you press Esc",
+      "Read: Session idle, no waiter --> Read: Session busy, told about a handoff you read: you send a prompt",
+      "Read: Session idle, no waiter, told --> Read: Session busy, told: you send a prompt",
+      "Read: Session idle, no waiter, told about a handoff you read --> Read: Session busy, told about a handoff you read: you send a prompt",
+      "Read: Session idle, no waiter, told twice --> Read: Session busy, told twice: you send a prompt",
+      "Read: Session idle, waiter armed --> Read: Session busy, told about a handoff you read: the waiter wakes the session or you send a prompt",
+      "Read: Session idle, waiter armed --> Read: Session busy: you send a prompt",
+      "Read: Session idle, waiter armed, told --> Read: Session busy, told about a handoff you read: the waiter wakes the session or you send a prompt",
+      "Read: Session idle, waiter armed, told --> Read: Session busy, told: you send a prompt",
+      "Read: Session idle, waiter armed, told about a handoff you read --> Read: Session busy, told about a handoff you read: you send a prompt",
+      "Read: Session idle, waiter armed, told twice --> Read: Session busy, told twice: you send a prompt",
+      "Stored and announced: No session open --> Read: No session open: you read it in another session",
+      "Stored and announced: No session open --> Stored and announced: Session idle, waiter armed, told: with draft 2, you open a session",
+      "Stored and announced: Session busy --> Read: Session busy: you read it in another session",
+      "Stored and announced: Session busy --> Stored and announced: Session idle, no waiter: you press Esc",
+      "Stored and announced: Session busy --> Stored and announced: Session idle, waiter armed: the agent finishes its turn or you press Esc",
+      "Stored and announced: Session busy, told --> Read: Session busy, told: you read it in another session",
+      "Stored and announced: Session busy, told --> Stored and announced: Session idle, no waiter, told: you press Esc",
+      "Stored and announced: Session busy, told twice --> Read: Session busy, told twice: you read it in another session",
+      "Stored and announced: Session idle, no waiter --> Read: Session idle, no waiter: you read it in another session",
+      "Stored and announced: Session idle, no waiter --> Stored and announced: Session busy, told: you send a prompt",
+      "Stored and announced: Session idle, no waiter, told twice --> Stored and announced: Session busy, told twice: you send a prompt",
+      "Stored and announced: Session idle, waiter armed --> Read: Session idle, waiter armed: you read it in another session",
+      "Stored and announced: Session idle, waiter armed --> Stored and announced: Session busy, told: the waiter wakes the session or you send a prompt",
+      "Stored and announced: Session idle, waiter armed, told --> Read: Session idle, waiter armed, told: you read it in another session",
+      "Stored and announced: Session idle, waiter armed, told --> Stored and announced: Session busy, told twice: the waiter wakes the session or you send a prompt",
+      "Stored and announced: Session idle, waiter armed, told --> Stored and announced: Session busy, told: you send a prompt",
+      "Stored and announced: Session idle, waiter armed, told twice --> Stored and announced: Session busy, told twice: you send a prompt",
+      "Stored, not announced, watcher crashed: No session open --> Read: No session open: you read it in another session",
+      "Stored, not announced, watcher crashed: No session open --> Stored, not announced, watcher crashed: Session idle, no waiter, told: you open a session",
+      "Stored, not announced, watcher crashed: Session busy --> Read: Session busy: you read it in another session",
+      "Stored, not announced, watcher crashed: Session busy --> Stored, not announced, watcher crashed: Session idle, no waiter: you press Esc",
+      "Stored, not announced, watcher crashed: Session busy --> Stored, not announced, watcher crashed: Session idle, waiter armed: the agent finishes its turn or you press Esc",
+      "Stored, not announced, watcher crashed: Session busy --> Stored, not announced: Session busy: the watcher restarts",
+      "Stored, not announced, watcher crashed: Session busy, told --> Read: Session busy, told: you read it in another session",
+      "Stored, not announced, watcher crashed: Session busy, told --> Stored, not announced, watcher crashed: Session idle, no waiter, told: you press Esc",
+      "Stored, not announced, watcher crashed: Session busy, told --> Stored, not announced, watcher crashed: Session idle, waiter armed, told: the agent finishes its turn or you press Esc",
+      "Stored, not announced, watcher crashed: Session busy, told --> Stored, not announced: Session busy, told: the watcher restarts",
+      "Stored, not announced, watcher crashed: Session idle, no waiter --> Read: Session idle, no waiter: you read it in another session",
+      "Stored, not announced, watcher crashed: Session idle, no waiter --> Stored, not announced, watcher crashed: Session busy: you send a prompt",
+      "Stored, not announced, watcher crashed: Session idle, no waiter, told --> Read: Session idle, no waiter, told: you read it in another session",
+      "Stored, not announced, watcher crashed: Session idle, no waiter, told --> Stored, not announced, watcher crashed: Session busy, told: you send a prompt",
+      "Stored, not announced, watcher crashed: Session idle, no waiter, told --> Stored, not announced: Session idle, no waiter, told: the watcher restarts",
+      "Stored, not announced, watcher crashed: Session idle, waiter armed --> Read: Session idle, waiter armed: you read it in another session",
+      "Stored, not announced, watcher crashed: Session idle, waiter armed --> Stored, not announced, watcher crashed: Session busy: you send a prompt",
+      "Stored, not announced, watcher crashed: Session idle, waiter armed --> Stored, not announced: Session idle, waiter armed: the watcher restarts",
+      "Stored, not announced, watcher crashed: Session idle, waiter armed, told --> Read: Session idle, waiter armed, told: you read it in another session",
+      "Stored, not announced, watcher crashed: Session idle, waiter armed, told --> Stored, not announced, watcher crashed: Session busy, told: you send a prompt",
+      "Stored, not announced, watcher crashed: Session idle, waiter armed, told --> Stored, not announced: Session idle, waiter armed, told: the watcher restarts",
+      "Stored, not announced: Session busy --> Read: Session busy: you read it in another session",
+      "Stored, not announced: Session busy --> Stored and announced: Session busy: the watcher announces it",
+      "Stored, not announced: Session busy --> Stored, not announced, watcher crashed: Session busy: the watcher crashes",
+      "Stored, not announced: Session busy --> Stored, not announced: Session idle, no waiter: you press Esc",
+      "Stored, not announced: Session busy, told --> Read: Session busy, told: you read it in another session",
+      "Stored, not announced: Session busy, told --> Stored and announced: Session busy, told: the watcher announces it",
+      "Stored, not announced: Session busy, told --> Stored, not announced, watcher crashed: Session busy, told: the watcher crashes",
+      "Stored, not announced: Session busy, told --> Stored, not announced: Session idle, no waiter, told: you press Esc",
+      "Stored, not announced: Session idle, no waiter --> Read: Session idle, no waiter: you read it in another session",
+      "Stored, not announced: Session idle, no waiter, told --> Stored and announced: Session idle, no waiter, told: the watcher announces it",
+      "Stored, not announced: Session idle, no waiter, told --> Stored, not announced, watcher crashed: Session idle, no waiter, told: the watcher crashes",
+      "Stored, not announced: Session idle, waiter armed --> Read: Session idle, waiter armed: you read it in another session",
+      "Stored, not announced: Session idle, waiter armed --> Stored and announced: Session idle, waiter armed: the watcher announces it",
+      "Stored, not announced: Session idle, waiter armed --> Stored, not announced, watcher crashed: Session idle, waiter armed: the watcher crashes",
+      "Stored, not announced: Session idle, waiter armed --> Stored, not announced: Session busy: you send a prompt",
+      "Stored, not announced: Session idle, waiter armed, told --> Stored and announced: Session idle, waiter armed, told: the watcher announces it",
+      "Stored, not announced: Session idle, waiter armed, told --> Stored, not announced, watcher crashed: Session idle, waiter armed, told: the watcher crashes",
+      "Stored, not announced: Session idle, waiter armed, told --> Stored, not announced: Session busy, told: you send a prompt"
+    ]
+  },
+  "chartGroups": [
+    {
+      "name": "Nothing yet",
+      "color": "#e5e7e9",
+      "states": 1
+    },
+    {
+      "name": "Not told yet",
+      "color": "#d6eaf8",
+      "states": 11
+    },
+    {
+      "name": "You were told",
+      "color": "#fdebd0",
+      "states": 11
+    },
+    {
+      "name": "Read",
+      "color": "#d1f2eb",
+      "states": 11
+    }
+  ],
+  "mixedGroups": [],
+  "regions": {
+    "drawn": false,
+    "why": "\"Stored and announced: Session idle, no waiter\" is \"Fixed in draft 2\", and its two region states would show \"Works\""
+  },
+  "classes": [
+    {
+      "n": 1,
+      "end": "Stored, not announced: No session open",
+      "invariant": "YouHearAboutIt",
+      "rule": "Once things settle, you have heard about every handoff that reached your machine: a desktop notification or your session told you, unless you already read it.",
+      "cause": null,
+      "readerSteps": 4,
+      "modelSteps": 5,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the watcher restarts"
+      ],
+      "startsHere": false,
+      "fix": "Stored and announced: No session open"
+    },
+    {
+      "n": 2,
+      "end": "Stored, not announced: Session idle, no waiter",
+      "invariant": "IdleSessionCanWake",
+      "rule": "Once things settle, an idle open session that has not heard about an unread handoff has a waiter ready to wake it.",
+      "cause": null,
+      "readerSteps": 5,
+      "modelSteps": 6,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the watcher restarts",
+        "you press Esc"
+      ],
+      "startsHere": false,
+      "fix": "On the relay: Session idle, waiter armed"
+    },
+    {
+      "n": 3,
+      "end": "Stored and announced: Session busy, told twice",
+      "invariant": "ToldOnlyOnce",
+      "rule": "Your session hears about each handoff only once.",
+      "cause": null,
+      "readerSteps": 5,
+      "modelSteps": 6,
+      "counterexamples": 6,
+      "lastSteps": [
+        "you send a prompt",
+        "the waiter wakes the session"
+      ],
+      "startsHere": false,
+      "fix": "Stored and announced: No session open"
+    },
+    {
+      "n": 4,
+      "end": "Stored, not announced: Session idle, no waiter",
+      "invariant": "YouHearAboutIt",
+      "rule": "Once things settle, you have heard about every handoff that reached your machine: a desktop notification or your session told you, unless you already read it.",
+      "cause": null,
+      "readerSteps": 5,
+      "modelSteps": 6,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the watcher restarts",
+        "you press Esc"
+      ],
+      "startsHere": false,
+      "fix": "On the relay: Session idle, waiter armed"
+    },
+    {
+      "n": 5,
+      "end": "Stored and announced: Session idle, no waiter",
+      "invariant": "IdleSessionCanWake",
+      "rule": "Once things settle, an idle open session that has not heard about an unread handoff has a waiter ready to wake it.",
+      "cause": null,
+      "readerSteps": 6,
+      "modelSteps": 7,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the watcher announces it",
+        "the watcher restarts",
+        "you press Esc"
+      ],
+      "startsHere": false,
+      "fix": "On the relay: Session idle, waiter armed"
+    },
+    {
+      "n": 6,
+      "end": "Read: Session busy, told about a handoff you read",
+      "invariant": "NoStaleNotice",
+      "rule": "Your session is never told about a handoff you already read.",
+      "cause": null,
+      "readerSteps": 6,
+      "modelSteps": 7,
+      "counterexamples": 12,
+      "lastSteps": [
+        "you send a prompt",
+        "the waiter wakes the session"
+      ],
+      "startsHere": false,
+      "fix": "Stored and announced: No session open"
+    },
+    {
+      "n": 7,
+      "end": "Read: Session busy, told about a handoff you read",
+      "invariant": "ToldOnlyOnce",
+      "rule": "Your session hears about each handoff only once.",
+      "cause": null,
+      "readerSteps": 6,
+      "modelSteps": 7,
+      "counterexamples": 6,
+      "lastSteps": [
+        "you send a prompt",
+        "the waiter wakes the session"
+      ],
+      "startsHere": false,
+      "fix": "Stored and announced: No session open"
+    },
+    {
+      "n": 8,
+      "end": "Stored, not announced: Session idle, waiter armed",
+      "invariant": "YouHearAboutIt",
+      "rule": "Once things settle, you have heard about every handoff that reached your machine: a desktop notification or your session told you, unless you already read it.",
+      "cause": null,
+      "readerSteps": 7,
+      "modelSteps": 8,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the agent finishes its turn",
+        "the watcher restarts",
+        "you press Esc"
+      ],
+      "startsHere": false,
+      "fix": "On the relay: Session idle, waiter armed"
+    }
+  ],
+  "codeLike": [],
+  "uncited": {
+    "specs/models/notice/NoticeFirstDraft.tla": [
+      {
+        "line": 43,
+        "action": "WatcherStores",
+        "condition": "watcher = \"running\""
+      },
+      {
+        "line": 48,
+        "action": "WatcherAnnounces",
+        "condition": "watcher = \"running\""
+      },
+      {
+        "line": 54,
+        "action": "AgentFetches",
+        "condition": "open"
+      },
+      {
+        "line": 54,
+        "action": "AgentFetches",
+        "condition": "busy"
+      },
+      {
+        "line": 77,
+        "action": "YouPrompt",
+        "condition": "open"
+      },
+      {
+        "line": 95,
+        "action": "WaiterWakes",
+        "condition": "open"
+      },
+      {
+        "line": 95,
+        "action": "WaiterWakes",
+        "condition": "heard < seq"
+      },
+      {
+        "line": 100,
+        "action": "YouReadElsewhere",
+        "condition": "stored"
+      }
+    ],
+    "specs/models/notice/Notice.tla": [
+      {
+        "line": 28,
+        "action": "WatcherStores",
+        "condition": "watcher = \"running\""
+      },
+      {
+        "line": 34,
+        "action": "WatcherAnnounces",
+        "condition": "watcher = \"running\""
+      },
+      {
+        "line": 40,
+        "action": "AgentFetches",
+        "condition": "open"
+      },
+      {
+        "line": 40,
+        "action": "AgentFetches",
+        "condition": "busy"
+      },
+      {
+        "line": 63,
+        "action": "YouPrompt",
+        "condition": "open"
+      },
+      {
+        "line": 81,
+        "action": "WaiterWakes",
+        "condition": "open"
+      },
+      {
+        "line": 81,
+        "action": "WaiterWakes",
+        "condition": "heard < seq"
+      },
+      {
+        "line": 81,
+        "action": "WaiterWakes",
+        "condition": "~read"
+      },
+      {
+        "line": 86,
+        "action": "YouReadElsewhere",
+        "condition": "stored"
+      }
+    ]
+  },
+  "brokenProperties": []
+}

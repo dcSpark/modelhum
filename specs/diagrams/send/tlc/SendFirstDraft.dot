@@ -1,0 +1,64 @@
+strict digraph DiskGraph {
+nodesep=0.35;
+subgraph cluster_graph {
+color="white";
+2595290850674595174 [label="/\\ draft = \"none\"\n/\\ shown = \"none\"\n/\\ page = \"closed\"\n/\\ approved = \"none\"\n/\\ told = FALSE\n/\\ sent = \"none\"\n/\\ scanned = {}\n/\\ approval = \"none\"",style = filled]
+2595290850674595174 -> 3640262896007081881 [label="WriteDraft",color="black",fontcolor="black"];
+3640262896007081881 [label="/\\ draft = \"A\"\n/\\ shown = \"none\"\n/\\ page = \"closed\"\n/\\ approved = \"none\"\n/\\ told = FALSE\n/\\ sent = \"none\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"none\""];
+3640262896007081881 -> 7692211040053462576 [label="RewriteDraft",color="black",fontcolor="black"];
+7692211040053462576 [label="/\\ draft = \"B\"\n/\\ shown = \"none\"\n/\\ page = \"closed\"\n/\\ approved = \"none\"\n/\\ told = FALSE\n/\\ sent = \"none\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"none\""];
+3640262896007081881 -> 3440079968703056192 [label="OpenPage",color="black",fontcolor="black"];
+3440079968703056192 [label="/\\ draft = \"A\"\n/\\ shown = \"A\"\n/\\ page = \"open\"\n/\\ approved = \"none\"\n/\\ told = FALSE\n/\\ sent = \"none\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"none\""];
+7692211040053462576 -> 724460517924423987 [label="OpenPage",color="black",fontcolor="black"];
+724460517924423987 [label="/\\ draft = \"B\"\n/\\ shown = \"B\"\n/\\ page = \"open\"\n/\\ approved = \"none\"\n/\\ told = FALSE\n/\\ sent = \"none\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"none\""];
+3440079968703056192 -> -4938113285257192173 [label="RewriteDraft",color="black",fontcolor="black"];
+-4938113285257192173 [label="/\\ draft = \"B\"\n/\\ shown = \"A\"\n/\\ page = \"open\"\n/\\ approved = \"none\"\n/\\ told = FALSE\n/\\ sent = \"none\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"none\""];
+3440079968703056192 -> 6959035414879726732 [label="AgentPostsSend",color="black",fontcolor="black"];
+6959035414879726732 [label="/\\ draft = \"A\"\n/\\ shown = \"A\"\n/\\ page = \"open\"\n/\\ approved = \"A\"\n/\\ told = FALSE\n/\\ sent = \"none\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"agent\""];
+3440079968703056192 -> 5404938402669935611 [label="ProcessDies",color="black",fontcolor="black"];
+5404938402669935611 [label="/\\ draft = \"A\"\n/\\ shown = \"A\"\n/\\ page = \"gone\"\n/\\ approved = \"none\"\n/\\ told = FALSE\n/\\ sent = \"none\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"none\""];
+3440079968703056192 -> -8265194845710908286 [label="PersonClicksSend",color="black",fontcolor="black"];
+-8265194845710908286 [label="/\\ draft = \"A\"\n/\\ shown = \"A\"\n/\\ page = \"open\"\n/\\ approved = \"A\"\n/\\ told = FALSE\n/\\ sent = \"none\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"person\""];
+724460517924423987 -> -4553872855835392577 [label="AgentPostsSend",color="black",fontcolor="black"];
+-4553872855835392577 [label="/\\ draft = \"B\"\n/\\ shown = \"B\"\n/\\ page = \"open\"\n/\\ approved = \"B\"\n/\\ told = FALSE\n/\\ sent = \"none\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"agent\""];
+724460517924423987 -> 7976544915542244232 [label="ProcessDies",color="black",fontcolor="black"];
+7976544915542244232 [label="/\\ draft = \"B\"\n/\\ shown = \"B\"\n/\\ page = \"gone\"\n/\\ approved = \"none\"\n/\\ told = FALSE\n/\\ sent = \"none\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"none\""];
+724460517924423987 -> 5955715913958206888 [label="PersonClicksSend",color="black",fontcolor="black"];
+5955715913958206888 [label="/\\ draft = \"B\"\n/\\ shown = \"B\"\n/\\ page = \"open\"\n/\\ approved = \"B\"\n/\\ told = FALSE\n/\\ sent = \"none\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"person\""];
+-4938113285257192173 -> -7820511745737450201 [label="AgentPostsSend",color="black",fontcolor="black"];
+-7820511745737450201 [label="/\\ draft = \"B\"\n/\\ shown = \"A\"\n/\\ page = \"open\"\n/\\ approved = \"A\"\n/\\ told = FALSE\n/\\ sent = \"none\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"agent\""];
+-4938113285257192173 -> -2321640280192569432 [label="ProcessDies",color="black",fontcolor="black"];
+-2321640280192569432 [label="/\\ draft = \"B\"\n/\\ shown = \"A\"\n/\\ page = \"gone\"\n/\\ approved = \"none\"\n/\\ told = FALSE\n/\\ sent = \"none\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"none\""];
+-4938113285257192173 -> 8285021991758563997 [label="PersonClicksSend",color="black",fontcolor="black"];
+8285021991758563997 [label="/\\ draft = \"B\"\n/\\ shown = \"A\"\n/\\ page = \"open\"\n/\\ approved = \"A\"\n/\\ told = FALSE\n/\\ sent = \"none\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"person\""];
+6959035414879726732 -> -8960707523034343465 [label="ProcessSends",color="black",fontcolor="black"];
+-8960707523034343465 [label="/\\ draft = \"A\"\n/\\ shown = \"A\"\n/\\ page = \"gone\"\n/\\ approved = \"A\"\n/\\ told = FALSE\n/\\ sent = \"A\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"agent\""];
+6959035414879726732 -> 8342384008340387035 [label="ProcessDies",color="black",fontcolor="black"];
+8342384008340387035 [label="/\\ draft = \"A\"\n/\\ shown = \"A\"\n/\\ page = \"gone\"\n/\\ approved = \"A\"\n/\\ told = FALSE\n/\\ sent = \"none\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"agent\""];
+-8265194845710908286 -> -8927750904609320547 [label="ProcessSends",color="black",fontcolor="black"];
+-8927750904609320547 [label="/\\ draft = \"A\"\n/\\ shown = \"A\"\n/\\ page = \"gone\"\n/\\ approved = \"A\"\n/\\ told = FALSE\n/\\ sent = \"A\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"person\""];
+-8265194845710908286 -> 2450939837348943001 [label="ProcessDies",color="black",fontcolor="black"];
+2450939837348943001 [label="/\\ draft = \"A\"\n/\\ shown = \"A\"\n/\\ page = \"gone\"\n/\\ approved = \"A\"\n/\\ told = FALSE\n/\\ sent = \"none\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"person\""];
+-4553872855835392577 -> 3803447306611926699 [label="ProcessSends",color="black",fontcolor="black"];
+3803447306611926699 [label="/\\ draft = \"B\"\n/\\ shown = \"B\"\n/\\ page = \"gone\"\n/\\ approved = \"B\"\n/\\ told = FALSE\n/\\ sent = \"B\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"agent\""];
+-4553872855835392577 -> -3199795323482366488 [label="ProcessDies",color="black",fontcolor="black"];
+-3199795323482366488 [label="/\\ draft = \"B\"\n/\\ shown = \"B\"\n/\\ page = \"gone\"\n/\\ approved = \"B\"\n/\\ told = FALSE\n/\\ sent = \"none\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"agent\""];
+5955715913958206888 -> 1152857689283719327 [label="ProcessSends",color="black",fontcolor="black"];
+1152857689283719327 [label="/\\ draft = \"B\"\n/\\ shown = \"B\"\n/\\ page = \"gone\"\n/\\ approved = \"B\"\n/\\ told = FALSE\n/\\ sent = \"B\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"person\""];
+5955715913958206888 -> -150402408439857741 [label="ProcessDies",color="black",fontcolor="black"];
+-150402408439857741 [label="/\\ draft = \"B\"\n/\\ shown = \"B\"\n/\\ page = \"gone\"\n/\\ approved = \"B\"\n/\\ told = FALSE\n/\\ sent = \"none\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"person\""];
+-7820511745737450201 -> -9025798064615656177 [label="ProcessSends",color="black",fontcolor="black"];
+-9025798064615656177 [label="/\\ draft = \"B\"\n/\\ shown = \"A\"\n/\\ page = \"gone\"\n/\\ approved = \"A\"\n/\\ told = FALSE\n/\\ sent = \"B\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"agent\""];
+-7820511745737450201 -> -9213632734255168144 [label="ProcessDies",color="black",fontcolor="black"];
+-9213632734255168144 [label="/\\ draft = \"B\"\n/\\ shown = \"A\"\n/\\ page = \"gone\"\n/\\ approved = \"A\"\n/\\ told = FALSE\n/\\ sent = \"none\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"agent\""];
+8285021991758563997 -> -3913085336810824611 [label="ProcessSends",color="black",fontcolor="black"];
+-3913085336810824611 [label="/\\ draft = \"B\"\n/\\ shown = \"A\"\n/\\ page = \"gone\"\n/\\ approved = \"A\"\n/\\ told = FALSE\n/\\ sent = \"B\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"person\""];
+8285021991758563997 -> -2471048734019216762 [label="ProcessDies",color="black",fontcolor="black"];
+-2471048734019216762 [label="/\\ draft = \"B\"\n/\\ shown = \"A\"\n/\\ page = \"gone\"\n/\\ approved = \"A\"\n/\\ told = FALSE\n/\\ sent = \"none\"\n/\\ scanned = {\"A\"}\n/\\ approval = \"person\""];
+{rank = same; 2595290850674595174;}
+{rank = same; 3640262896007081881;}
+{rank = same; 7692211040053462576;3440079968703056192;}
+{rank = same; 724460517924423987;-4938113285257192173;-8265194845710908286;6959035414879726732;}
+{rank = same; 5955715913958206888;-4553872855835392577;-7820511745737450201;8285021991758563997;}
+}
+}

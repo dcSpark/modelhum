@@ -1,0 +1,136 @@
+{
+  "view": "customer",
+  "modelStates": 15,
+  "modelTransitions": 15,
+  "chartStates": 15,
+  "chartTransitions": 15,
+  "chartStatus": {
+    "works": 7,
+    "wrong": 8,
+    "fixed": 0,
+    "mixed": 0,
+    "after": 0
+  },
+  "mixedStatus": [],
+  "chartGroups": [
+    {
+      "name": "On the way",
+      "color": "#d6eaf8",
+      "states": 2
+    },
+    {
+      "name": "Held",
+      "color": "#fdebd0",
+      "states": 2
+    },
+    {
+      "name": "Readable",
+      "color": "#d1f2eb",
+      "states": 9
+    },
+    {
+      "name": "Not delivered",
+      "color": "#e5e7e9",
+      "states": 2
+    }
+  ],
+  "mixedGroups": [],
+  "regions": {
+    "drawn": false,
+    "why": "18 region states are not fewer than the 15 flat states"
+  },
+  "classes": [
+    {
+      "n": 1,
+      "end": "On your machine: Held for you, agent saw held text",
+      "invariant": "HeldStaysHidden",
+      "rule": "Your agent sees nothing that a held message says until you release it.",
+      "cause": null,
+      "readerSteps": 2,
+      "modelSteps": 3,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the agent lists your inbox"
+      ],
+      "startsHere": false,
+      "fix": null
+    },
+    {
+      "n": 2,
+      "end": "On your machine and still on the relay: Ready to read, logged as rejected",
+      "invariant": "NoFalseReject",
+      "rule": "A handoff you already have is never logged as rejected.",
+      "cause": null,
+      "readerSteps": 2,
+      "modelSteps": 3,
+      "counterexamples": 1,
+      "lastSteps": [
+        "your CLI fetches it again and logs it as rejected"
+      ],
+      "startsHere": false,
+      "fix": null
+    },
+    {
+      "n": 3,
+      "end": "On your machine: Released by the agent",
+      "invariant": "OnlyYouRelease",
+      "rule": "Only you can release a held message.",
+      "cause": null,
+      "readerSteps": 2,
+      "modelSteps": 3,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the agent releases it through the page link"
+      ],
+      "startsHere": false,
+      "fix": null
+    },
+    {
+      "n": 4,
+      "end": "Never reached you, you changed devices: Sender sees expired",
+      "invariant": "SenderToldWhy",
+      "rule": "If you change devices before a message reaches you, its sender is told it could not be delivered.",
+      "cause": null,
+      "readerSteps": 2,
+      "modelSteps": 3,
+      "counterexamples": 1,
+      "lastSteps": [
+        "14 days pass"
+      ],
+      "startsHere": false,
+      "fix": null
+    },
+    {
+      "n": 5,
+      "end": "On your machine: Ready to read, agent read the raw file",
+      "invariant": "WrapperOnly",
+      "rule": "Your agent sees message text only inside the handoff wrapper.",
+      "cause": null,
+      "readerSteps": 2,
+      "modelSteps": 3,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the agent opens the message files"
+      ],
+      "startsHere": false,
+      "fix": null
+    },
+    {
+      "n": 6,
+      "end": "On your machine: Ready to read, logged as rejected, agent read the raw file",
+      "invariant": "WrapperOnly",
+      "rule": "Your agent sees message text only inside the handoff wrapper.",
+      "cause": null,
+      "readerSteps": 4,
+      "modelSteps": 5,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the agent opens the message files"
+      ],
+      "startsHere": false,
+      "fix": null
+    }
+  ],
+  "codeLike": [],
+  "brokenProperties": []
+}

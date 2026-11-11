@@ -1,0 +1,55 @@
+---
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  %% self-loops left out
+  state "Before the draft | Nothing drafted" as p0
+  state "Draft as scanned | Drafted" as p1
+  state "Draft as scanned | Page closed, nothing sent" as p2
+  state "Draft as scanned | Send failed, you were told" as p3
+  state "Draft as scanned | Sent what you approved" as p4
+  state "Draft as scanned | Sent without your approval" as p5
+  state "Draft as scanned | The agent approved" as p6
+  state "Draft as scanned | Waiting for your approval" as p7
+  state "Draft as scanned | You approved" as p8
+  state "Draft as scanned | You approved, nothing went out" as p9
+  state "Draft rewritten after the scan | Drafted" as p10
+  state "Draft rewritten after the scan | Page closed, nothing sent" as p11
+  state "Draft rewritten after the scan | Send failed, you were told" as p12
+  state "Draft rewritten after the scan | Sent text that was never scanned" as p13
+  state "Draft rewritten after the scan | Sent text you never saw" as p14
+  state "Draft rewritten after the scan | Sent what you approved" as p15
+  state "Draft rewritten after the scan | Sent without your approval" as p16
+  state "Draft rewritten after the scan | The agent approved" as p17
+  state "Draft rewritten after the scan | Waiting for your approval" as p18
+  state "Draft rewritten after the scan | You approved" as p19
+  state "Draft rewritten after the scan | You approved, nothing went out" as p20
+  [*] --> p0
+  p0 --> p1 : the agent writes the draft
+  p1 --> p10 : the draft and its hash are rewritten
+  p1 --> p7 : the agent runs handoff send
+  p10 --> p18 : the agent runs handoff send
+  p7 --> p18 : the draft and its hash are rewritten
+  p7 --> p6 : the agent approves through the page link or a fake terminal
+  p7 --> p2 : the confirmation process dies
+  p7 --> p8 : you approve the send
+  p18 --> p17 : the agent approves through the page link or a fake terminal
+  p18 --> p11 : the confirmation process dies
+  p18 --> p19 : you approve the send
+  p6 --> p5 : the CLI sends
+  p6 --> p2 : the confirmation process dies
+  p8 --> p4 : the CLI sends
+  p8 --> p9 : the confirmation process dies
+  p17 --> p16 : the CLI sends
+  p17 --> p11 : the confirmation process dies
+  p19 --> p13 : the CLI sends
+  p19 --> p20 : the confirmation process dies
+  p19 --> p14 : the CLI sends
+  p19 --> p15 : with draft 2, the CLI sends
+  p9 --> p3 : with draft 2, handoff status reports the failed send
+  p20 --> p12 : with draft 2, handoff status reports the failed send
+  p7 --> p7 : with draft 2, the agent approves through the page link or a fake terminal cannot happen at step 3 of bug 1
+  p18 --> p18 : with draft 2, the agent approves through the page link or a fake terminal cannot happen at step 4 of bug 3

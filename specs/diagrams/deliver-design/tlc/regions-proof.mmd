@@ -1,0 +1,24 @@
+---
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  %% self-loops left out
+  state "Not on the relay | Sending" as p0
+  state "Not on the relay | Sending, the CLI stopped" as p1
+  state "Not on the relay | Status says failed" as p2
+  state "On the relay once | Sending" as p3
+  state "On the relay once | Sending, the CLI stopped" as p4
+  state "On the relay once | Status says sent" as p5
+  [*] --> p0
+  p0 --> p5 : the relay stores it and answers
+  p0 --> p3 : the relay stores it, the answer is lost
+  p0 --> p2 : the relay cannot be reached
+  p0 --> p1 : the CLI process dies
+  p3 --> p5 : the retry reaches the relay
+  p3 --> p4 : the CLI process dies
+  p2 --> p0 : you approve the draft again
+  p1 --> p0 : handoff status resumes the send
+  p4 --> p3 : handoff status resumes the send

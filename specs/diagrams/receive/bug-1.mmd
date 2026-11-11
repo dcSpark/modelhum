@@ -1,0 +1,35 @@
+---
+title: "What you see after a colleague sends you a handoff, bug 1"
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  %% second model (fix): draft 2
+  classDef plainFixed fill:#f4f6f7,stroke:#1e8449,stroke-width:4px,color:#145a32
+  classDef group0 fill:#d6eaf8,stroke:#6b757c,color:#1b2631
+  classDef group0Path fill:#d6eaf8,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group1 fill:#fdebd0,stroke:#7f7668,color:#1b2631
+  classDef group1Fixed fill:#fdebd0,stroke:#1e8449,stroke-width:4px,color:#145a32
+  classDef group1Path fill:#fdebd0,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  state "Legend" as legend {
+    state "On the way" as legendGroup0
+    state "Held" as legendGroup1
+    state "Fixed in draft 2" as legendFixed
+  }
+  class legendGroup0 group0
+  class legendGroup1 group1
+  class legendFixed plainFixed
+  state "On your machine" as g0 {
+    state "Held for you" as s0
+    state "Held for you, agent saw<br/>held text" as s1
+  }
+  state "On the relay: Waiting for<br/>your inbox" as s2
+  [*] --> s2
+  s2 --> s0 : 1. your CLI fetches, scans,<br/>stores, and acknowledges, the<br/>scan flags it
+  s0 --> s1 : 2. the agent lists your inbox
+  s0 --> s0 : with draft 2, the agent lists<br/>your inbox cannot happen at<br/>step 2
+  class s2 group0Path
+  class s0 group1Path
+  class s1 group1Fixed

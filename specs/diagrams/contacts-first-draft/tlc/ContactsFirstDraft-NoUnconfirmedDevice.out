@@ -1,0 +1,118 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 70 and seed 3791727388113539598 with 1 worker on 18 cores with 27300MB heap and 64MB offheap memory [pid: 50647] (Mac OS X 27.0.1 aarch64, JetBrains s.r.o. 21.0.11 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /private/var/folders/dn/tn3mn1xd40l_vcpknskfwfyr0000gn/T/statechart-inputs-CjEo1d/Users/nicarq/kao-dev/agent-to-agent/specs/models/contacts/ContactsFirstDraft.tla
+Semantic processing of module ContactsFirstDraft
+Starting... (2026-10-24 18:01:12)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-10-24 18:01:12.
+Error: Invariant NoUnconfirmedDevice is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ bobDevice = "first"
+/\ pinnedBox = "none"
+/\ fromBob = "none"
+/\ sealedTo = "none"
+/\ pinnedDev = "none"
+/\ contact = FALSE
+/\ requested = "no"
+
+State 2: <YouRequest line 24, col 3 to line 26, col 78 of module ContactsFirstDraft>
+/\ bobDevice = "first"
+/\ pinnedBox = "none"
+/\ fromBob = "none"
+/\ sealedTo = "none"
+/\ pinnedDev = "none"
+/\ contact = FALSE
+/\ requested = "you"
+
+State 3: <BobAccepts line 35, col 3 to line 37, col 58 of module ContactsFirstDraft>
+/\ bobDevice = "first"
+/\ pinnedBox = "real"
+/\ fromBob = "none"
+/\ sealedTo = "none"
+/\ pinnedDev = "first"
+/\ contact = TRUE
+/\ requested = "you"
+
+State 4: <BobChangesDevice line 48, col 3 to line 50, col 78 of module ContactsFirstDraft>
+/\ bobDevice = "second"
+/\ pinnedBox = "real"
+/\ fromBob = "none"
+/\ sealedTo = "none"
+/\ pinnedDev = "first"
+/\ contact = TRUE
+/\ requested = "you"
+
+State 5: <YouSend line 54, col 3 to line 56, col 79 of module ContactsFirstDraft>
+/\ bobDevice = "second"
+/\ pinnedBox = "real"
+/\ fromBob = "none"
+/\ sealedTo = "unconfirmed"
+/\ pinnedDev = "first"
+/\ contact = TRUE
+/\ requested = "you"
+
+Error: Invariant NoUnconfirmedDevice is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ bobDevice = "first"
+/\ pinnedBox = "none"
+/\ fromBob = "none"
+/\ sealedTo = "none"
+/\ pinnedDev = "none"
+/\ contact = FALSE
+/\ requested = "no"
+
+State 2: <YouRequest line 24, col 3 to line 26, col 78 of module ContactsFirstDraft>
+/\ bobDevice = "first"
+/\ pinnedBox = "none"
+/\ fromBob = "none"
+/\ sealedTo = "none"
+/\ pinnedDev = "none"
+/\ contact = FALSE
+/\ requested = "you"
+
+State 3: <BobAccepts line 35, col 3 to line 37, col 58 of module ContactsFirstDraft>
+/\ bobDevice = "first"
+/\ pinnedBox = "real"
+/\ fromBob = "none"
+/\ sealedTo = "none"
+/\ pinnedDev = "first"
+/\ contact = TRUE
+/\ requested = "you"
+
+State 4: <BobChangesDevice line 48, col 3 to line 50, col 78 of module ContactsFirstDraft>
+/\ bobDevice = "second"
+/\ pinnedBox = "real"
+/\ fromBob = "none"
+/\ sealedTo = "none"
+/\ pinnedDev = "first"
+/\ contact = TRUE
+/\ requested = "you"
+
+State 5: <BobSends line 60, col 3 to line 62, col 80 of module ContactsFirstDraft>
+/\ bobDevice = "second"
+/\ pinnedBox = "real"
+/\ fromBob = "rejected"
+/\ sealedTo = "none"
+/\ pinnedDev = "first"
+/\ contact = TRUE
+/\ requested = "you"
+
+State 6: <YouSend line 54, col 3 to line 56, col 79 of module ContactsFirstDraft>
+/\ bobDevice = "second"
+/\ pinnedBox = "real"
+/\ fromBob = "rejected"
+/\ sealedTo = "unconfirmed"
+/\ pinnedDev = "first"
+/\ contact = TRUE
+/\ requested = "you"
+
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 1.4E-18
+15 states generated, 13 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 6.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 2 and the 95th percentile is 2).
+Finished in 00s at (2026-10-24 18:01:12)

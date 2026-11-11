@@ -1,0 +1,45 @@
+{
+  "view": "customer",
+  "modelStates": 7,
+  "modelTransitions": 8,
+  "chartStates": 7,
+  "chartTransitions": 7,
+  "chartStatus": {
+    "works": 7,
+    "wrong": 0,
+    "fixed": 0,
+    "mixed": 0,
+    "after": 0
+  },
+  "mixedStatus": [],
+  "chartGroups": [
+    {
+      "name": "On the way",
+      "color": "#d6eaf8",
+      "states": 1
+    },
+    {
+      "name": "Held",
+      "color": "#fdebd0",
+      "states": 1
+    },
+    {
+      "name": "Readable",
+      "color": "#d1f2eb",
+      "states": 3
+    },
+    {
+      "name": "Not delivered",
+      "color": "#e5e7e9",
+      "states": 2
+    }
+  ],
+  "mixedGroups": [],
+  "regions": {
+    "drawn": false,
+    "why": "11 region states are not fewer than the 7 flat states"
+  },
+  "classes": [],
+  "codeLike": [],
+  "brokenProperties": []
+}

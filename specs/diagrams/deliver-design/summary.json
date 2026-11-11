@@ -1,0 +1,40 @@
+{
+  "view": "customer",
+  "modelStates": 12,
+  "modelTransitions": 17,
+  "chartStates": 6,
+  "chartTransitions": 9,
+  "chartStatus": {
+    "works": 6,
+    "wrong": 0,
+    "fixed": 0,
+    "mixed": 0,
+    "after": 0
+  },
+  "mixedStatus": [],
+  "chartGroups": [
+    {
+      "name": "Sending",
+      "color": "#d6eaf8",
+      "states": 4
+    },
+    {
+      "name": "Sent",
+      "color": "#fdebd0",
+      "states": 1
+    },
+    {
+      "name": "Not sent",
+      "color": "#e5e7e9",
+      "states": 1
+    }
+  ],
+  "mixedGroups": [],
+  "regions": {
+    "drawn": false,
+    "why": "6 region states are not fewer than the 6 flat states"
+  },
+  "classes": [],
+  "codeLike": [],
+  "brokenProperties": []
+}

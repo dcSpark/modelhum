@@ -1,0 +1,79 @@
+---
+title: "One handoff through the Handoff architecture"
+---
+stateDiagram-v2
+  state "Handoff MVP" as Arch {
+    state "Ana's agent (Claude Code)" as AnaAgent {
+      state "Working with Ana" as a0
+      state "Briefing drafted" as a1
+      state "Waiting for Ana's approval" as a2
+      state "Told Ana it went out" as a3
+      [*] --> a0
+      a0 --> a1 : the agent saves a clean draft
+      a1 --> a2 : the agent runs handoff send
+      a2 --> a1 : Ana refuses on the page
+      a2 --> a3 : the agent checks the status [when the relay has it]
+      %% when r1, r2, r3
+    }
+    --
+    state "Ana's CLI and approval page" as AnaCli {
+      state "No draft" as c0
+      state "Draft scanned, stored encrypted" as c1
+      state "Approval page open, envelope sealed" as c2
+      state "Approved with Ana's passkey, signed" as c3
+      state "Handed to the relay" as c4
+      [*] --> c0
+      c0 --> c0 : the scanner refuses a draft with a secret
+      c0 --> c1 : the agent saves a clean draft
+      c1 --> c2 : the agent runs handoff send
+      c2 --> c2 : the agent posts its own approval and is refused
+      c2 --> c1 : Ana refuses on the page
+      c2 --> c3 : Ana approves with her passkey
+      c3 --> c4 : the relay accepts the envelope
+    }
+    --
+    state "Relay (sees only ciphertext)" as Relay {
+      state "Nothing stored" as r0
+      state "Ciphertext queued for Bob's device" as r1
+      state "Fetched by Bob's device" as r2
+      state "Deleted after Bob's acknowledgement" as r3
+      [*] --> r0
+      r0 --> r1 : the relay accepts the envelope [when the passkey approval checks out]
+      %% when c3
+      r1 --> r2 : Bob's watcher fetches the envelope
+      r2 --> r3 : Bob's CLI acknowledges it [when it is stored]
+      %% when b2, b3
+    }
+    --
+    state "Bob's CLI and watcher" as BobCli {
+      state "Nothing yet" as b0
+      state "Checking signature and approval against Ana's pinned keys" as b1
+      state "Stored, readable" as b2
+      state "Stored, held for Bob" as b3
+      [*] --> b0
+      b0 --> b1 : Bob's watcher fetches the envelope
+      b1 --> b2 : the scan is clean
+      b1 --> b3 : the tripwire matches
+      b3 --> b2 : Bob releases it with his passkey
+    }
+    --
+    state "Bob's agent (Claude Code)" as BobAgent {
+      state "Unaware" as g0
+      state "Told who sent what, no text" as g1
+      state "Read the briefing, wrapped" as g2
+      [*] --> g0
+      g0 --> g1 : a hook tells Bob's session [when a handoff is stored]
+      %% when b2, b3
+      g1 --> g1 : the agent tries to read a held handoff and gets rule names only [when held]
+      %% when b3
+      g1 --> g2 : Bob asks and the agent runs handoff read [when readable]
+      %% when b2
+    }
+  }
+  [*] --> Arch
+  %% never QueuedBeforeApproval: Ciphertext queued for Bob's device & Approval page open, envelope sealed -- The relay never holds a handoff while Ana's approval page is still open.
+  %% never QueuedFromDraft: Ciphertext queued for Bob's device & Draft scanned, stored encrypted -- The relay never holds a handoff Ana has not approved.
+  %% never AgentReadsHeld: Read the briefing, wrapped & Stored, held for Bob -- Bob's agent never reads a handoff that is held for Bob.
+  %% never NoticeBeforeCheck: Told who sent what, no text & Checking signature and approval against Ana's pinned keys -- Bob's session never hears about a handoff before his CLI has checked it.
+  %% never NoticeBeforeFetch: Told who sent what, no text & Nothing yet -- Bob's session never hears about a handoff his CLI does not have.
+  %% never ToldSentButNot: Told Ana it went out & Nothing stored -- Ana's agent never tells her it went out while the relay has nothing.

@@ -1,0 +1,238 @@
+{
+  "view": "customer",
+  "second": {
+    "role": "fix",
+    "label": "draft 2",
+    "lacks": []
+  },
+  "modelStates": 15,
+  "modelTransitions": 15,
+  "chartStates": 16,
+  "chartTransitions": 26,
+  "chartStatus": {
+    "works": 8,
+    "wrong": 0,
+    "fixed": 8,
+    "mixed": 0,
+    "after": 0,
+    "worse": 0
+  },
+  "mixedStatus": [],
+  "chartGroups": [
+    {
+      "name": "Connecting",
+      "color": "#d6eaf8",
+      "states": 3
+    },
+    {
+      "name": "Contacts",
+      "color": "#d1f2eb",
+      "states": 7
+    },
+    {
+      "name": "Key changed",
+      "color": "#fdebd0",
+      "states": 6
+    }
+  ],
+  "mixedGroups": [],
+  "regions": {
+    "drawn": false,
+    "why": "18 region states are not fewer than the 16 flat states"
+  },
+  "classes": [
+    {
+      "n": 1,
+      "end": "Keys pinned: A contact you never asked for",
+      "invariant": "ContactNeedsYou",
+      "rule": "No one becomes your contact unless you asked for it in person.",
+      "cause": null,
+      "readerSteps": 2,
+      "modelSteps": 3,
+      "counterexamples": 1,
+      "lastSteps": [
+        "Bob accepts"
+      ],
+      "startsHere": false,
+      "fix": "Not contacts: Nothing yet"
+    },
+    {
+      "n": 2,
+      "end": "Keys pinned: You sent a handoff the relay can read",
+      "invariant": "OnlyBobReads",
+      "rule": "What you send to Bob can be read only by Bob's own devices.",
+      "cause": null,
+      "readerSteps": 3,
+      "modelSteps": 4,
+      "counterexamples": 1,
+      "lastSteps": [
+        "you send Bob a handoff"
+      ],
+      "startsHere": false,
+      "fix": "Request sent: Asked by you"
+    },
+    {
+      "n": 3,
+      "end": "Bob changed devices: You sent to a device you never confirmed",
+      "invariant": "NoUnconfirmedDevice",
+      "rule": "You never seal a handoff to a device of Bob's that you have not confirmed.",
+      "cause": null,
+      "readerSteps": 4,
+      "modelSteps": 5,
+      "counterexamples": 1,
+      "lastSteps": [
+        "you send Bob a handoff"
+      ],
+      "startsHere": false,
+      "fix": "Bob changed devices: Contacts"
+    },
+    {
+      "n": 4,
+      "end": "Bob changed devices: Bob's handoff was dropped",
+      "invariant": "NothingDropped",
+      "rule": "A handoff from Bob is never dropped because he changed devices. It waits for you.",
+      "cause": null,
+      "readerSteps": 4,
+      "modelSteps": 5,
+      "counterexamples": 2,
+      "lastSteps": [
+        "Bob sends you a handoff"
+      ],
+      "startsHere": false,
+      "fix": "Bob changed devices: Bob's handoff waits for you"
+    },
+    {
+      "n": 5,
+      "end": "Bob changed devices: You sent to a device you never confirmed, and Bob's handoff was dropped",
+      "invariant": "NoUnconfirmedDevice",
+      "rule": "You never seal a handoff to a device of Bob's that you have not confirmed.",
+      "cause": null,
+      "readerSteps": 5,
+      "modelSteps": 6,
+      "counterexamples": 1,
+      "lastSteps": [
+        "you send Bob a handoff"
+      ],
+      "startsHere": false,
+      "fix": "Bob changed devices: Bob's handoff waits for you"
+    },
+    {
+      "n": 6,
+      "end": "Bob changed devices: You sent to a device you never confirmed, and Bob's handoff was dropped",
+      "invariant": "NothingDropped",
+      "rule": "A handoff from Bob is never dropped because he changed devices. It waits for you.",
+      "cause": null,
+      "readerSteps": 5,
+      "modelSteps": 6,
+      "counterexamples": 1,
+      "lastSteps": [
+        "Bob sends you a handoff"
+      ],
+      "startsHere": false,
+      "fix": "Bob changed devices: Contacts"
+    }
+  ],
+  "codeLike": [],
+  "uncited": {
+    "specs/models/contacts/ContactsFirstDraft.tla": [
+      {
+        "line": 35,
+        "action": "BobAccepts",
+        "condition": "requested # \"no\""
+      },
+      {
+        "line": 43,
+        "action": "BobAcceptsRelayLies",
+        "condition": "requested = \"you\""
+      },
+      {
+        "line": 48,
+        "action": "BobChangesDevice",
+        "condition": "contact"
+      },
+      {
+        "line": 48,
+        "action": "BobChangesDevice",
+        "condition": "requested = \"you\""
+      },
+      {
+        "line": 48,
+        "action": "BobChangesDevice",
+        "condition": "pinnedBox = \"real\""
+      },
+      {
+        "line": 54,
+        "action": "YouSend",
+        "condition": "contact"
+      },
+      {
+        "line": 60,
+        "action": "BobSends",
+        "condition": "contact"
+      },
+      {
+        "line": 60,
+        "action": "BobSends",
+        "condition": "bobDevice = \"second\""
+      }
+    ],
+    "specs/models/contacts/Contacts.tla": [
+      {
+        "line": 35,
+        "action": "BobAccepts",
+        "condition": "requested # \"no\""
+      },
+      {
+        "line": 43,
+        "action": "BobAcceptsRelayLies",
+        "condition": "requested = \"you\""
+      },
+      {
+        "line": 49,
+        "action": "BobChangesDevice",
+        "condition": "contact"
+      },
+      {
+        "line": 49,
+        "action": "BobChangesDevice",
+        "condition": "requested = \"you\""
+      },
+      {
+        "line": 49,
+        "action": "BobChangesDevice",
+        "condition": "pinnedBox = \"real\""
+      },
+      {
+        "line": 56,
+        "action": "YouSend",
+        "condition": "contact"
+      },
+      {
+        "line": 56,
+        "action": "YouSend",
+        "condition": "pinnedDev = bobDevice"
+      },
+      {
+        "line": 62,
+        "action": "BobSends",
+        "condition": "contact"
+      },
+      {
+        "line": 62,
+        "action": "BobSends",
+        "condition": "bobDevice = \"second\""
+      },
+      {
+        "line": 68,
+        "action": "YouTrustNewKey",
+        "condition": "contact"
+      },
+      {
+        "line": 68,
+        "action": "YouTrustNewKey",
+        "condition": "pinnedDev # bobDevice"
+      }
+    ]
+  },
+  "brokenProperties": []
+}

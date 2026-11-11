@@ -1,0 +1,35 @@
+---
+title: "What you see after a colleague sends you a handoff, bug 2"
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  %% second model (fix): draft 2
+  classDef plainFixed fill:#f4f6f7,stroke:#1e8449,stroke-width:4px,color:#145a32
+  classDef group0 fill:#d6eaf8,stroke:#6b757c,color:#1b2631
+  classDef group0Path fill:#d6eaf8,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group2 fill:#d1f2eb,stroke:#697976,color:#1b2631
+  classDef group2Fixed fill:#d1f2eb,stroke:#1e8449,stroke-width:4px,color:#145a32
+  classDef group2Path fill:#d1f2eb,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  state "Legend" as legend {
+    state "On the way" as legendGroup0
+    state "Readable" as legendGroup2
+    state "Fixed in draft 2" as legendFixed
+  }
+  class legendGroup0 group0
+  class legendGroup2 group2
+  class legendFixed plainFixed
+  state "On your machine and still<br/>on the relay" as g0 {
+    state "Ready to read" as s0
+    state "Ready to read, logged as<br/>rejected" as s1
+  }
+  state "On the relay: Waiting for<br/>your inbox" as s2
+  [*] --> s2
+  s2 --> s0 : 1. your CLI stores it, then<br/>crashes before the<br/>acknowledgement
+  s0 --> s1 : 2. your CLI fetches it again<br/>and logs it as rejected
+  s0 --> s0 : with draft 2, your CLI fetches<br/>it again and logs it as<br/>rejected cannot happen at step<br/>2
+  class s2 group0Path
+  class s0 group2Path
+  class s1 group2Fixed

@@ -1,0 +1,56 @@
+---
+title: "Becoming contacts and trusting keys, draft 2"
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  classDef group0 fill:#d6eaf8,stroke:#6b757c,color:#1b2631
+  classDef group1 fill:#d1f2eb,stroke:#697976,color:#1b2631
+  classDef group2 fill:#fdebd0,stroke:#7f7668,color:#1b2631
+  state "Legend" as legend {
+    state "Connecting" as legendGroup0
+    state "Contacts" as legendGroup1
+    state "Key changed" as legendGroup2
+  }
+  class legendGroup0 group0
+  class legendGroup1 group1
+  class legendGroup2 group2
+  state "Bob changed devices" as g0 {
+    state "Bob's handoff waits for<br/>you" as s0
+    state "Contacts" as s1
+    state "You sent a handoff" as s2
+  }
+  state "Keys pinned" as g1 {
+    state "Bob's handoff arrived" as s3
+    state "Contacts" as s4
+    state "Handoffs flow both ways" as s5
+    state "You sent a handoff" as s6
+  }
+  state "Not contacts: Nothing yet" as s7
+  state "Request sent: Asked by you" as s8
+  [*] --> s7
+  s7 --> s8 : you ask to connect with Bob
+  s8 --> s4 : Bob accepts
+  s4 --> s1 : Bob logs in on a new device
+  s4 --> s6 : you send Bob a handoff
+  s1 --> s0 : Bob sends you a handoff
+  s1 --> s4 : you confirm Bob's new device
+  s6 --> s2 : Bob logs in on a new device
+  s0 --> s3 : you confirm Bob's new device
+  s4 --> s3 : Bob sends you a handoff
+  s2 --> s0 : Bob sends you a handoff
+  s2 --> s6 : you confirm Bob's new device
+  s3 --> s5 : you send Bob a handoff
+  s6 --> s5 : Bob sends you a handoff
+  s0 --> s5 : you confirm Bob's new device
+  class s0 group2
+  class s1 group2
+  class s2 group2
+  class s3 group1
+  class s4 group1
+  class s5 group1
+  class s6 group1
+  class s7 group0
+  class s8 group0

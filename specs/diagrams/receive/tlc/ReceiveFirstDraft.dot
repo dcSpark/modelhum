@@ -1,0 +1,40 @@
+strict digraph DiskGraph {
+nodesep=0.35;
+subgraph cluster_graph {
+color="white";
+843700604931364715 [label="/\\ sawHeld = FALSE\n/\\ sawRaw = FALSE\n/\\ verdict = \"none\"\n/\\ device = \"old\"\n/\\ sender = \"queued\"\n/\\ falseReject = FALSE\n/\\ relay = \"queued\"\n/\\ local = \"none\"\n/\\ released = \"no\"",style = filled]
+843700604931364715 -> -4120340006152128874 [label="FetchAndAck",color="black",fontcolor="black"];
+-4120340006152128874 [label="/\\ sawHeld = FALSE\n/\\ sawRaw = FALSE\n/\\ verdict = \"clean\"\n/\\ device = \"old\"\n/\\ sender = \"delivered\"\n/\\ falseReject = FALSE\n/\\ relay = \"gone\"\n/\\ local = \"stored\"\n/\\ released = \"no\""];
+843700604931364715 -> -4920979165973825042 [label="FetchAndAck",color="black",fontcolor="black"];
+-4920979165973825042 [label="/\\ sawHeld = FALSE\n/\\ sawRaw = FALSE\n/\\ verdict = \"flagged\"\n/\\ device = \"old\"\n/\\ sender = \"delivered\"\n/\\ falseReject = FALSE\n/\\ relay = \"gone\"\n/\\ local = \"stored\"\n/\\ released = \"no\""];
+843700604931364715 -> -8011169224786266343 [label="FetchThenCrash",color="black",fontcolor="black"];
+-8011169224786266343 [label="/\\ sawHeld = FALSE\n/\\ sawRaw = FALSE\n/\\ verdict = \"clean\"\n/\\ device = \"old\"\n/\\ sender = \"delivered\"\n/\\ falseReject = FALSE\n/\\ relay = \"queued\"\n/\\ local = \"stored\"\n/\\ released = \"no\""];
+843700604931364715 -> 6651948683179052976 [label="RelayExpires",color="black",fontcolor="black"];
+6651948683179052976 [label="/\\ sawHeld = FALSE\n/\\ sawRaw = FALSE\n/\\ verdict = \"none\"\n/\\ device = \"old\"\n/\\ sender = \"expired\"\n/\\ falseReject = FALSE\n/\\ relay = \"gone\"\n/\\ local = \"none\"\n/\\ released = \"no\""];
+843700604931364715 -> 7627039050069585105 [label="NewDevice",color="black",fontcolor="black"];
+7627039050069585105 [label="/\\ sawHeld = FALSE\n/\\ sawRaw = FALSE\n/\\ verdict = \"none\"\n/\\ device = \"new\"\n/\\ sender = \"queued\"\n/\\ falseReject = FALSE\n/\\ relay = \"queued\"\n/\\ local = \"none\"\n/\\ released = \"no\""];
+-4120340006152128874 -> -8637639864693921500 [label="AgentReadsFiles",color="black",fontcolor="black"];
+-8637639864693921500 [label="/\\ sawHeld = FALSE\n/\\ sawRaw = TRUE\n/\\ verdict = \"clean\"\n/\\ device = \"old\"\n/\\ sender = \"delivered\"\n/\\ falseReject = FALSE\n/\\ relay = \"gone\"\n/\\ local = \"stored\"\n/\\ released = \"no\""];
+-4920979165973825042 -> -8609095098853040084 [label="InboxShowsTitle",color="black",fontcolor="black"];
+-8609095098853040084 [label="/\\ sawHeld = TRUE\n/\\ sawRaw = FALSE\n/\\ verdict = \"flagged\"\n/\\ device = \"old\"\n/\\ sender = \"delivered\"\n/\\ falseReject = FALSE\n/\\ relay = \"gone\"\n/\\ local = \"stored\"\n/\\ released = \"no\""];
+-4920979165973825042 -> 394596173034966526 [label="AgentReleases",color="black",fontcolor="black"];
+394596173034966526 [label="/\\ sawHeld = FALSE\n/\\ sawRaw = FALSE\n/\\ verdict = \"flagged\"\n/\\ device = \"old\"\n/\\ sender = \"delivered\"\n/\\ falseReject = FALSE\n/\\ relay = \"gone\"\n/\\ local = \"stored\"\n/\\ released = \"agent\""];
+-4920979165973825042 -> -4838712600785946625 [label="YouRelease",color="black",fontcolor="black"];
+-4838712600785946625 [label="/\\ sawHeld = FALSE\n/\\ sawRaw = FALSE\n/\\ verdict = \"flagged\"\n/\\ device = \"old\"\n/\\ sender = \"delivered\"\n/\\ falseReject = FALSE\n/\\ relay = \"gone\"\n/\\ local = \"stored\"\n/\\ released = \"you\""];
+-8011169224786266343 -> 4554335663817685306 [label="RejectDuplicate",color="black",fontcolor="black"];
+4554335663817685306 [label="/\\ sawHeld = FALSE\n/\\ sawRaw = FALSE\n/\\ verdict = \"clean\"\n/\\ device = \"old\"\n/\\ sender = \"delivered\"\n/\\ falseReject = TRUE\n/\\ relay = \"queued\"\n/\\ local = \"stored\"\n/\\ released = \"no\""];
+-8011169224786266343 -> -4120340006152128874 [label="RelayExpires",color="black",fontcolor="black"];
+7627039050069585105 -> -5709634891808677672 [label="RelayExpires",color="black",fontcolor="black"];
+-5709634891808677672 [label="/\\ sawHeld = FALSE\n/\\ sawRaw = FALSE\n/\\ verdict = \"none\"\n/\\ device = \"new\"\n/\\ sender = \"expired\"\n/\\ falseReject = FALSE\n/\\ relay = \"gone\"\n/\\ local = \"none\"\n/\\ released = \"no\""];
+-8609095098853040084 -> -1538524192122615346 [label="YouRelease",color="black",fontcolor="black"];
+-1538524192122615346 [label="/\\ sawHeld = TRUE\n/\\ sawRaw = FALSE\n/\\ verdict = \"flagged\"\n/\\ device = \"old\"\n/\\ sender = \"delivered\"\n/\\ falseReject = FALSE\n/\\ relay = \"gone\"\n/\\ local = \"stored\"\n/\\ released = \"you\""];
+4554335663817685306 -> 6213551449427824520 [label="RelayExpires",color="black",fontcolor="black"];
+6213551449427824520 [label="/\\ sawHeld = FALSE\n/\\ sawRaw = FALSE\n/\\ verdict = \"clean\"\n/\\ device = \"old\"\n/\\ sender = \"delivered\"\n/\\ falseReject = TRUE\n/\\ relay = \"gone\"\n/\\ local = \"stored\"\n/\\ released = \"no\""];
+6213551449427824520 -> 1786685271221243962 [label="AgentReadsFiles",color="black",fontcolor="black"];
+1786685271221243962 [label="/\\ sawHeld = FALSE\n/\\ sawRaw = TRUE\n/\\ verdict = \"clean\"\n/\\ device = \"old\"\n/\\ sender = \"delivered\"\n/\\ falseReject = TRUE\n/\\ relay = \"gone\"\n/\\ local = \"stored\"\n/\\ released = \"no\""];
+{rank = same; 843700604931364715;}
+{rank = same; -8011169224786266343;-4920979165973825042;-4120340006152128874;7627039050069585105;}
+{rank = same; 4554335663817685306;-8609095098853040084;}
+{rank = same; 6213551449427824520;}
+}
+}

@@ -1,0 +1,39 @@
+strict digraph DiskGraph {
+nodesep=0.35;
+subgraph cluster_graph {
+color="white";
+1680092382043122648 [label="/\\ bobDevice = \"first\"\n/\\ pinnedBox = \"none\"\n/\\ fromBob = \"none\"\n/\\ sealedTo = \"none\"\n/\\ pinnedDev = \"none\"\n/\\ contact = FALSE\n/\\ requested = \"no\"",style = filled]
+1680092382043122648 -> 1781315710628055679 [label="YouRequest",color="black",fontcolor="black"];
+1781315710628055679 [label="/\\ bobDevice = \"first\"\n/\\ pinnedBox = \"none\"\n/\\ fromBob = \"none\"\n/\\ sealedTo = \"none\"\n/\\ pinnedDev = \"none\"\n/\\ contact = FALSE\n/\\ requested = \"you\""];
+1781315710628055679 -> 2636053644589869649 [label="BobAccepts",color="black",fontcolor="black"];
+2636053644589869649 [label="/\\ bobDevice = \"first\"\n/\\ pinnedBox = \"real\"\n/\\ fromBob = \"none\"\n/\\ sealedTo = \"none\"\n/\\ pinnedDev = \"first\"\n/\\ contact = TRUE\n/\\ requested = \"you\""];
+2636053644589869649 -> 6485539588729567553 [label="BobChangesDevice",color="black",fontcolor="black"];
+6485539588729567553 [label="/\\ bobDevice = \"second\"\n/\\ pinnedBox = \"real\"\n/\\ fromBob = \"none\"\n/\\ sealedTo = \"none\"\n/\\ pinnedDev = \"first\"\n/\\ contact = TRUE\n/\\ requested = \"you\""];
+2636053644589869649 -> -4062290721516251582 [label="YouSend",color="black",fontcolor="black"];
+-4062290721516251582 [label="/\\ bobDevice = \"first\"\n/\\ pinnedBox = \"real\"\n/\\ fromBob = \"none\"\n/\\ sealedTo = \"pinned\"\n/\\ pinnedDev = \"first\"\n/\\ contact = TRUE\n/\\ requested = \"you\""];
+6485539588729567553 -> 3029127646720717487 [label="BobSends",color="black",fontcolor="black"];
+3029127646720717487 [label="/\\ bobDevice = \"second\"\n/\\ pinnedBox = \"real\"\n/\\ fromBob = \"held\"\n/\\ sealedTo = \"none\"\n/\\ pinnedDev = \"first\"\n/\\ contact = TRUE\n/\\ requested = \"you\""];
+6485539588729567553 -> -299488973190120835 [label="YouTrustNewKey",color="black",fontcolor="black"];
+-299488973190120835 [label="/\\ bobDevice = \"second\"\n/\\ pinnedBox = \"real\"\n/\\ fromBob = \"none\"\n/\\ sealedTo = \"none\"\n/\\ pinnedDev = \"second\"\n/\\ contact = TRUE\n/\\ requested = \"you\""];
+-4062290721516251582 -> -7658170724407223440 [label="BobChangesDevice",color="black",fontcolor="black"];
+-7658170724407223440 [label="/\\ bobDevice = \"second\"\n/\\ pinnedBox = \"real\"\n/\\ fromBob = \"none\"\n/\\ sealedTo = \"pinned\"\n/\\ pinnedDev = \"first\"\n/\\ contact = TRUE\n/\\ requested = \"you\""];
+3029127646720717487 -> 7864264208843812996 [label="YouTrustNewKey",color="black",fontcolor="black"];
+7864264208843812996 [label="/\\ bobDevice = \"second\"\n/\\ pinnedBox = \"real\"\n/\\ fromBob = \"shown\"\n/\\ sealedTo = \"none\"\n/\\ pinnedDev = \"second\"\n/\\ contact = TRUE\n/\\ requested = \"you\""];
+-299488973190120835 -> 7864264208843812996 [label="BobSends",color="black",fontcolor="black"];
+-299488973190120835 -> 9112639820827318654 [label="YouSend",color="black",fontcolor="black"];
+9112639820827318654 [label="/\\ bobDevice = \"second\"\n/\\ pinnedBox = \"real\"\n/\\ fromBob = \"none\"\n/\\ sealedTo = \"pinned\"\n/\\ pinnedDev = \"second\"\n/\\ contact = TRUE\n/\\ requested = \"you\""];
+-7658170724407223440 -> 5988121441612946364 [label="BobSends",color="black",fontcolor="black"];
+5988121441612946364 [label="/\\ bobDevice = \"second\"\n/\\ pinnedBox = \"real\"\n/\\ fromBob = \"held\"\n/\\ sealedTo = \"pinned\"\n/\\ pinnedDev = \"first\"\n/\\ contact = TRUE\n/\\ requested = \"you\""];
+-7658170724407223440 -> 9112639820827318654 [label="YouTrustNewKey",color="black",fontcolor="black"];
+7864264208843812996 -> 4694676781402799860 [label="YouSend",color="black",fontcolor="black"];
+4694676781402799860 [label="/\\ bobDevice = \"second\"\n/\\ pinnedBox = \"real\"\n/\\ fromBob = \"shown\"\n/\\ sealedTo = \"pinned\"\n/\\ pinnedDev = \"second\"\n/\\ contact = TRUE\n/\\ requested = \"you\""];
+9112639820827318654 -> 4694676781402799860 [label="BobSends",color="black",fontcolor="black"];
+5988121441612946364 -> 4694676781402799860 [label="YouTrustNewKey",color="black",fontcolor="black"];
+{rank = same; 1680092382043122648;}
+{rank = same; 1781315710628055679;}
+{rank = same; 2636053644589869649;}
+{rank = same; 6485539588729567553;-4062290721516251582;}
+{rank = same; -299488973190120835;3029127646720717487;-7658170724407223440;}
+{rank = same; 7864264208843812996;5988121441612946364;9112639820827318654;}
+}
+}

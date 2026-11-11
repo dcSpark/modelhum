@@ -1,0 +1,36 @@
+---
+title: "What you see after a colleague sends you a handoff, first draft, bug 3"
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  classDef plainWrong fill:#f4f6f7,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  classDef group0 fill:#d6eaf8,stroke:#6b757c,color:#1b2631
+  classDef group0Path fill:#d6eaf8,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group1 fill:#fdebd0,stroke:#7f7668,color:#1b2631
+  classDef group1Path fill:#fdebd0,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group2 fill:#d1f2eb,stroke:#697976,color:#1b2631
+  classDef group2Wrong fill:#d1f2eb,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  state "Legend" as legend {
+    state "On the way" as legendGroup0
+    state "Held" as legendGroup1
+    state "Readable" as legendGroup2
+    state "Breaks a rule" as legendWrong
+  }
+  class legendGroup0 group0
+  class legendGroup1 group1
+  class legendGroup2 group2
+  class legendWrong plainWrong
+  state "On your machine" as g0 {
+    state "Held for you" as s0
+    state "Released by the agent" as s1
+  }
+  state "On the relay: Waiting for<br/>your inbox" as s2
+  [*] --> s2
+  s2 --> s0 : 1. your CLI fetches, scans,<br/>stores, and acknowledges, the<br/>scan flags it
+  s0 --> s1 : 2. the agent releases it<br/>through the page link
+  class s2 group0Path
+  class s0 group1Path
+  class s1 group2Wrong

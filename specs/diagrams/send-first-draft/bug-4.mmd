@@ -1,0 +1,49 @@
+---
+title: "Sending a handoff, first draft, bug 4"
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  classDef plainWrong fill:#f4f6f7,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  classDef group0 fill:#d1f2eb,stroke:#697976,color:#1b2631
+  classDef group0Path fill:#d1f2eb,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group1 fill:#d6eaf8,stroke:#6b757c,color:#1b2631
+  classDef group1Path fill:#d6eaf8,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group2 fill:#e8daef,stroke:#746d78,color:#1b2631
+  classDef group2Path fill:#e8daef,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group3 fill:#fdebd0,stroke:#7f7668,color:#1b2631
+  classDef group3Wrong fill:#fdebd0,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  state "Legend" as legend {
+    state "Drafting" as legendGroup0
+    state "Waiting for you" as legendGroup1
+    state "Approved" as legendGroup2
+    state "Sent" as legendGroup3
+    state "Breaks a rule" as legendWrong
+  }
+  class legendGroup0 group0
+  class legendGroup1 group1
+  class legendGroup2 group2
+  class legendGroup3 group3
+  class legendWrong plainWrong
+  state "Draft rewritten after the<br/>scan" as g0 {
+    state "Drafted" as s0
+    state "Sent text that was never<br/>scanned" as s1
+    state "Waiting for your approval" as s2
+    state "You approved" as s3
+  }
+  state "Before the draft: Nothing<br/>drafted" as s4
+  state "Draft as scanned: Drafted" as s5
+  [*] --> s4
+  s4 --> s5 : 1. the agent writes the draft
+  s5 --> s0 : 2. the draft and its hash are<br/>rewritten
+  s0 --> s2 : 3. the agent runs handoff send
+  s2 --> s3 : 4. you approve the send
+  s3 --> s1 : 5. the CLI sends
+  class s4 group0Path
+  class s5 group0Path
+  class s0 group0Path
+  class s1 group3Wrong
+  class s2 group1Path
+  class s3 group2Path

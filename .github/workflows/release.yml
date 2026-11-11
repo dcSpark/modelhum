@@ -1,0 +1,78 @@
+name: Release
+
+# On a tag such as v0.1.0, builds the handoff client for each platform and publishes a GitHub
+# release with the binaries, the skill, the installer, and their checksums.
+#
+# The repository variable HANDOFF_RELAY_URL is built into the binaries as the default relay.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  binaries:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macOS binaries are built on macOS so that they can be signed.
+          - { target: darwin-arm64, runner: macos-latest, native: true }
+          - { target: darwin-x64, runner: macos-latest, native: false }
+          - { target: linux-x64, runner: ubuntu-latest, native: true }
+          - { target: linux-arm64, runner: ubuntu-latest, native: false }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.2.20
+      - name: Build
+        run: |
+          if [ -z "$HANDOFF_DEFAULT_RELAY" ]; then
+            echo "::warning::The repository variable HANDOFF_RELAY_URL is not set, so this client has no default relay."
+          fi
+          HANDOFF_VERSION="${GITHUB_REF_NAME#v}" sh lite/build-client.sh "${{ matrix.target }}" "dist/handoff-${{ matrix.target }}"
+        env:
+          HANDOFF_DEFAULT_RELAY: ${{ vars.HANDOFF_RELAY_URL }}
+      - name: Run the end-to-end tests against the binary
+        if: matrix.native
+        run: node --test --test-reporter=spec lite/test/client.test.ts
+        env:
+          HANDOFF_BIN: ${{ github.workspace }}/dist/handoff-${{ matrix.target }}
+      - name: Check the installer
+        if: matrix.native
+        run: sh lite/test/install-check.sh "dist/handoff-${{ matrix.target }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: handoff-${{ matrix.target }}
+          path: dist/handoff-${{ matrix.target }}
+          if-no-files-found: error
+
+  release:
+    name: Publish the release
+    needs: binaries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: handoff-*
+          merge-multiple: true
+      - name: Add the skill, the installer, and checksums
+        run: |
+          cp lite/skill/SKILL.md lite/install.sh dist/
+          cd dist
+          sha256sum handoff-* SKILL.md install.sh > checksums.txt
+          cat checksums.txt
+      - name: Publish
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Handoff $GITHUB_REF_NAME" --generate-notes --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}

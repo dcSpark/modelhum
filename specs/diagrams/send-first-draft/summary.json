@@ -1,0 +1,150 @@
+{
+  "view": "customer",
+  "modelStates": 27,
+  "modelTransitions": 26,
+  "chartStates": 14,
+  "chartTransitions": 12,
+  "chartStatus": {
+    "works": 10,
+    "fixed": 0,
+    "after": 0,
+    "mixed": 0,
+    "wrong": 4
+  },
+  "mixedStatus": [],
+  "chartGroups": [
+    {
+      "name": "Drafting",
+      "color": "#d1f2eb",
+      "states": 3
+    },
+    {
+      "name": "Waiting for you",
+      "color": "#d6eaf8",
+      "states": 1
+    },
+    {
+      "name": "Approved",
+      "color": "#e8daef",
+      "states": 2
+    },
+    {
+      "name": "Sent",
+      "color": "#fdebd0",
+      "states": 4
+    },
+    {
+      "name": "Not sent",
+      "color": "#e5e7e9",
+      "states": 2
+    }
+  ],
+  "mixedGroups": [],
+  "regions": {
+    "drawn": true,
+    "states": [
+      3,
+      11
+    ],
+    "transitions": 12,
+    "all": 13,
+    "flat": {
+      "states": 18,
+      "transitions": 20
+    }
+  },
+  "classes": [
+    {
+      "n": 1,
+      "end": "Draft as scanned: Sent without your approval",
+      "invariant": "OnlyYouApprove",
+      "rule": "Nothing leaves your machine unless you approved it in person.",
+      "cause": null,
+      "readerSteps": 4,
+      "modelSteps": 5,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the CLI sends"
+      ],
+      "startsHere": false,
+      "fix": null
+    },
+    {
+      "n": 2,
+      "end": "Draft as scanned: You approved, nothing went out",
+      "invariant": "ToldWhenSendFails",
+      "rule": "If you approved a send and nothing went out, you are told so.",
+      "cause": null,
+      "readerSteps": 4,
+      "modelSteps": 5,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the confirmation process dies"
+      ],
+      "startsHere": false,
+      "fix": null
+    },
+    {
+      "n": 3,
+      "end": "Draft rewritten after the scan: Sent without your approval",
+      "invariant": "OnlyYouApprove",
+      "rule": "Nothing leaves your machine unless you approved it in person.",
+      "cause": null,
+      "readerSteps": 5,
+      "modelSteps": 6,
+      "counterexamples": 2,
+      "lastSteps": [
+        "the CLI sends"
+      ],
+      "startsHere": false,
+      "fix": null
+    },
+    {
+      "n": 4,
+      "end": "Draft rewritten after the scan: Sent text that was never scanned",
+      "invariant": "SentWhatYouSaw",
+      "rule": "When you approve, what leaves your machine is exactly what the page showed you, and the CLI scanned that text for secrets.",
+      "cause": null,
+      "readerSteps": 5,
+      "modelSteps": 6,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the CLI sends"
+      ],
+      "startsHere": false,
+      "fix": null
+    },
+    {
+      "n": 5,
+      "end": "Draft rewritten after the scan: Sent text you never saw",
+      "invariant": "SentWhatYouSaw",
+      "rule": "When you approve, what leaves your machine is exactly what the page showed you, and the CLI scanned that text for secrets.",
+      "cause": null,
+      "readerSteps": 5,
+      "modelSteps": 6,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the CLI sends"
+      ],
+      "startsHere": false,
+      "fix": null
+    },
+    {
+      "n": 6,
+      "end": "Draft rewritten after the scan: You approved, nothing went out",
+      "invariant": "ToldWhenSendFails",
+      "rule": "If you approved a send and nothing went out, you are told so.",
+      "cause": null,
+      "readerSteps": 5,
+      "modelSteps": 6,
+      "counterexamples": 2,
+      "lastSteps": [
+        "the confirmation process dies"
+      ],
+      "startsHere": false,
+      "fix": null
+    }
+  ],
+  "codeLike": [],
+  "brokenProperties": []
+}

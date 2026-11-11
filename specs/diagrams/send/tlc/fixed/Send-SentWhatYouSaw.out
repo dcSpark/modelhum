@@ -1,0 +1,15 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 111 and seed -2220600174967113157 with 18 workers on 18 cores with 27300MB heap and 64MB offheap memory [pid: 43988] (Mac OS X 27.0.1 aarch64, JetBrains s.r.o. 21.0.11 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /private/var/folders/dn/tn3mn1xd40l_vcpknskfwfyr0000gn/T/statechart-inputs-IW3bI2/Users/nicarq/kao-dev/agent-to-agent/specs/models/send/Send.tla
+Semantic processing of module Send
+Starting... (2026-10-24 18:00:09)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-10-24 18:00:09.
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 0.0
+21 states generated, 21 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 7.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 3 and the 95th percentile is 2).
+Finished in 00s at (2026-10-24 18:00:09)

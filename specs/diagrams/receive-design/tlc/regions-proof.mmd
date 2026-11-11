@@ -1,0 +1,24 @@
+---
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  %% self-loops left out
+  state "Never reached you, you changed devices | Sender sees undeliverable" as p0
+  state "Never reached you | Sender sees expired" as p1
+  state "On the relay | Waiting for your inbox" as p2
+  state "On your machine and still on the relay | Ready to read" as p3
+  state "On your machine | Held for you" as p4
+  state "On your machine | Ready to read" as p5
+  state "On your machine | Released by you" as p6
+  [*] --> p2
+  p2 --> p5 : your CLI fetches, scans, stores, and acknowledges, the scan finds nothing
+  p2 --> p4 : your CLI fetches, scans, stores, and acknowledges, the scan flags it
+  p2 --> p3 : your CLI stores it, then crashes before the acknowledgement
+  p2 --> p1 : 14 days pass
+  p2 --> p0 : you log in on a new device
+  p4 --> p6 : you release it
+  p3 --> p5 : your CLI fetches it again and acknowledges it
+  p3 --> p5 : 14 days pass

@@ -1,0 +1,59 @@
+{
+  "view": "customer",
+  "modelStates": 21,
+  "modelTransitions": 20,
+  "chartStates": 11,
+  "chartTransitions": 9,
+  "chartStatus": {
+    "works": 11,
+    "fixed": 0,
+    "after": 0,
+    "mixed": 0,
+    "wrong": 0
+  },
+  "mixedStatus": [],
+  "chartGroups": [
+    {
+      "name": "Drafting",
+      "color": "#d1f2eb",
+      "states": 3
+    },
+    {
+      "name": "Waiting for you",
+      "color": "#d6eaf8",
+      "states": 1
+    },
+    {
+      "name": "Approved",
+      "color": "#e8daef",
+      "states": 1
+    },
+    {
+      "name": "Sent",
+      "color": "#fdebd0",
+      "states": 1
+    },
+    {
+      "name": "Not sent",
+      "color": "#e5e7e9",
+      "states": 3
+    }
+  ],
+  "mixedGroups": [],
+  "regions": {
+    "drawn": true,
+    "states": [
+      3,
+      8
+    ],
+    "transitions": 9,
+    "all": 9,
+    "flat": {
+      "states": 15,
+      "transitions": 15
+    }
+  },
+  "classes": [],
+  "codeLike": [],
+  "brokenProperties": []
+}

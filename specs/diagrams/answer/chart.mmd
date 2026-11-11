@@ -1,0 +1,118 @@
+---
+title: "Answering from a pack while you are away (v1)"
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  %% second model (fix): draft 2
+  classDef plain fill:#f4f6f7,stroke:#566573,color:#1b2631
+  classDef plainFixed fill:#f4f6f7,stroke:#1e8449,stroke-width:4px,color:#145a32
+  classDef group0 fill:#d1f2eb,stroke:#697976,color:#1b2631
+  classDef group1 fill:#d6eaf8,stroke:#6b757c,color:#1b2631
+  classDef group2 fill:#e8daef,stroke:#746d78,color:#1b2631
+  classDef group3 fill:#fdebd0,stroke:#7f7668,color:#1b2631
+  classDef group3Fixed fill:#fdebd0,stroke:#1e8449,stroke-width:4px,color:#145a32
+  state "Legend" as legend {
+    state "Setting up" as legendGroup0
+    state "Answering" as legendGroup1
+    state "Waits for you" as legendGroup2
+    state "Answer sent" as legendGroup3
+    state "Fixed in draft 2" as legendFixed
+  }
+  class legendGroup0 group0
+  class legendGroup1 group1
+  class legendGroup2 group2
+  class legendGroup3 group3
+  class legendFixed plainFixed
+  state "At the same time" as regions {
+    [*] --> r0s10
+    state "Auto grant" as r0s0
+    state "Auto grant written by the<br/>agent" as r0s1
+    state "Auto grant, Bob trusted" as r0s2
+    state "Auto grant, Bob trusted,<br/>section removed" as r0s3
+    state "Auto grant, revoked" as r0s4
+    state "Auto grant, revoked, Bob<br/>trusted" as r0s5
+    state "Auto grant, revoked, Bob<br/>trusted, section removed" as r0s6
+    state "Auto grant, revoked,<br/>section removed" as r0s7
+    state "Auto grant, section<br/>removed" as r0s8
+    state "Bob trusted, no grant" as r0s9
+    state "No grant" as r0s10
+    r0s0 --> r0s2 : you mark Bob trusted
+    r0s0 --> r0s8 : you remove a sensitive section<br/>[unless Answer waits for your<br/>review or Question goes to<br/>you]
+    %% when not r1s5, r1s9
+    r0s0 --> r0s4 : you revoke the grant [unless<br/>Answer waits for your review<br/>or Question goes to you]
+    %% when not r1s5, r1s9
+    r0s2 --> r0s3 : you remove a sensitive section<br/>[when Answering from the<br/>section or No question or<br/>Question waiting]
+    %% when r1s7, r1s8, r1s10
+    r0s2 --> r0s5 : you revoke the grant [when<br/>Answering from the section or<br/>No question or Question<br/>waiting]
+    %% when r1s7, r1s8, r1s10
+    r0s3 --> r0s6 : you revoke the grant [unless<br/>Answer sent or Answer sent<br/>with a removed section or<br/>Answer waits for your review]
+    %% when not r1s0, r1s4, r1s5
+    r0s4 --> r0s7 : you remove a sensitive section<br/>[unless Answer waits for your<br/>review or Question goes to<br/>you]
+    %% when not r1s5, r1s9
+    r0s5 --> r0s6 : you remove a sensitive section<br/>[when Answering from the<br/>section or No question or<br/>Question waiting]
+    %% when r1s7, r1s8, r1s10
+    r0s10 --> r0s1 : the agent writes a grant and a<br/>trust level
+    r0s10 --> r0s0 : you grant Bob auto answers
+    r0s10 --> r0s9 : you mark Bob trusted
+    --
+    [*] --> r1s8
+    state "Answer sent" as r1s0
+    state "Answer sent after you<br/>revoked" as r1s1
+    state "Answer sent after you<br/>revoked, with a removed<br/>section" as r1s2
+    state "Answer sent under a grant<br/>you never made" as r1s3
+    state "Answer sent with a removed<br/>section" as r1s4
+    state "Answer waits for your<br/>review" as r1s5
+    state "Answering" as r1s6
+    state "Answering from the section" as r1s7
+    state "No question" as r1s8
+    state "Question goes to you" as r1s9
+    state "Question waiting" as r1s10
+    r1s6 --> r1s1 : the answer passes the send<br/>checks [when Auto grant,<br/>revoked, Bob trusted, section<br/>removed]
+    %% when r0s6
+    r1s6 --> r1s5 : with draft 2, the answer<br/>passes the send checks [when<br/>Auto grant, revoked, Bob<br/>trusted, section removed]
+    %% when r0s6
+    r1s7 --> r1s3 : the answer passes the send<br/>checks [when Auto grant<br/>written by the agent]
+    %% when r0s1
+    r1s7 --> r1s0 : the answer passes the send<br/>checks [when Auto grant, Bob<br/>trusted]
+    %% when r0s2
+    r1s7 --> r1s1 : the answer passes the send<br/>checks [when Auto grant,<br/>revoked, Bob trusted]
+    %% when r0s5
+    r1s7 --> r1s4 : the answer passes the send<br/>checks [when Auto grant, Bob<br/>trusted, section removed]
+    %% when r0s3
+    r1s7 --> r1s2 : the answer passes the send<br/>checks [when Auto grant,<br/>revoked, Bob trusted, section<br/>removed]
+    %% when r0s6
+    r1s7 --> r1s5 : with draft 2, the answer<br/>passes the send checks [when<br/>Auto grant, Bob trusted,<br/>section removed or Auto grant,<br/>revoked, Bob trusted or Auto<br/>grant, revoked, Bob trusted,<br/>section removed]
+    %% when r0s3, r0s5, r0s6
+    r1s8 --> r1s10 : Bob's question arrives
+    r1s10 --> r1s7 : code checks the grant, the<br/>answerer reads the pack [when<br/>Auto grant or Auto grant<br/>written by the agent or Auto<br/>grant, Bob trusted]
+    %% when r0s0, r0s1, r0s2
+    r1s10 --> r1s6 : code checks the grant, the<br/>answerer reads the pack [when<br/>Auto grant, Bob trusted,<br/>section removed or Auto grant,<br/>section removed]
+    %% when r0s3, r0s8
+    r1s10 --> r1s9 : no live grant covers it<br/>[unless Auto grant or Auto<br/>grant written by the agent or<br/>Auto grant, Bob trusted or<br/>Auto grant, Bob trusted,<br/>section removed or Auto grant,<br/>section removed]
+    %% when not r0s0, r0s1, r0s2, r0s3, r0s8
+  }
+  class r0s0 plain
+  class r0s1 plain
+  class r0s2 plain
+  class r0s3 plain
+  class r0s4 plain
+  class r0s5 plain
+  class r0s6 plain
+  class r0s7 plain
+  class r0s8 plain
+  class r0s9 plain
+  class r0s10 plain
+  class r1s0 group3
+  class r1s1 group3Fixed
+  class r1s2 group3Fixed
+  class r1s3 group3Fixed
+  class r1s4 group3Fixed
+  class r1s5 group2
+  class r1s6 group1
+  class r1s7 group1
+  class r1s8 group0
+  class r1s9 group2
+  class r1s10 group1

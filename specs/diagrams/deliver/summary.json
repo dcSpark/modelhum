@@ -1,0 +1,203 @@
+{
+  "view": "customer",
+  "second": {
+    "role": "fix",
+    "label": "draft 2",
+    "lacks": []
+  },
+  "modelStates": 27,
+  "modelTransitions": 28,
+  "chartStates": 14,
+  "chartTransitions": 21,
+  "chartStatus": {
+    "works": 7,
+    "wrong": 0,
+    "fixed": 7,
+    "mixed": 0,
+    "after": 0,
+    "worse": 0
+  },
+  "mixedStatus": [],
+  "chartGroups": [
+    {
+      "name": "Sending",
+      "color": "#d6eaf8",
+      "states": 6
+    },
+    {
+      "name": "Sent",
+      "color": "#fdebd0",
+      "states": 2
+    },
+    {
+      "name": "Not sent",
+      "color": "#e5e7e9",
+      "states": 6
+    }
+  ],
+  "mixedGroups": [],
+  "regions": {
+    "drawn": false,
+    "why": "\"On the relay once: Status says failed\" is \"Fixed in draft 2\", and its two region states would show \"Works\""
+  },
+  "classes": [
+    {
+      "n": 1,
+      "end": "On the relay once: Status says failed",
+      "invariant": "StatusTellsTheTruth",
+      "rule": "handoff status never says a send failed while the relay holds that message.",
+      "cause": null,
+      "readerSteps": 2,
+      "modelSteps": 3,
+      "counterexamples": 2,
+      "lastSteps": [
+        "the retry reaches the relay"
+      ],
+      "startsHere": false,
+      "fix": "On the relay once: Status says sent"
+    },
+    {
+      "n": 2,
+      "end": "On the relay once: Status says not sent",
+      "invariant": "StatusTellsTheTruth",
+      "rule": "handoff status never says a send failed while the relay holds that message.",
+      "cause": null,
+      "readerSteps": 3,
+      "modelSteps": 4,
+      "counterexamples": 2,
+      "lastSteps": [
+        "10 minutes pass"
+      ],
+      "startsHere": false,
+      "fix": "On the relay once: Sending, the CLI stopped"
+    },
+    {
+      "n": 3,
+      "end": "On the relay twice: Sending",
+      "invariant": "DeliveredOnce",
+      "rule": "Your colleague gets each handoff once, however often the CLI retries.",
+      "cause": null,
+      "readerSteps": 4,
+      "modelSteps": 5,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the relay stores it, the answer is lost"
+      ],
+      "startsHere": false,
+      "fix": "On the relay once: Status says sent"
+    },
+    {
+      "n": 4,
+      "end": "On the relay twice: Status says sent",
+      "invariant": "DeliveredOnce",
+      "rule": "Your colleague gets each handoff once, however often the CLI retries.",
+      "cause": null,
+      "readerSteps": 4,
+      "modelSteps": 5,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the relay stores it and answers"
+      ],
+      "startsHere": false,
+      "fix": "On the relay once: Status says sent"
+    }
+  ],
+  "codeLike": [],
+  "uncited": {
+    "specs/models/deliver/DeliverFirstDraft.tla": [
+      {
+        "line": 26,
+        "action": "StoredAndAnswered",
+        "condition": "proc = \"alive\""
+      },
+      {
+        "line": 32,
+        "action": "StoredAnswerLost",
+        "condition": "status = \"sending\""
+      },
+      {
+        "line": 32,
+        "action": "StoredAnswerLost",
+        "condition": "proc = \"alive\""
+      },
+      {
+        "line": 38,
+        "action": "RetryArrives",
+        "condition": "proc = \"alive\""
+      },
+      {
+        "line": 38,
+        "action": "RetryArrives",
+        "condition": "relay = \"stored\""
+      },
+      {
+        "line": 44,
+        "action": "RelayUnreachable",
+        "condition": "proc = \"alive\""
+      },
+      {
+        "line": 44,
+        "action": "RelayUnreachable",
+        "condition": "relay = \"empty\""
+      },
+      {
+        "line": 50,
+        "action": "ProcessDies",
+        "condition": "status = \"sending\""
+      },
+      {
+        "line": 56,
+        "action": "StatusFallsBack",
+        "condition": "proc = \"dead\""
+      }
+    ],
+    "specs/models/deliver/Deliver.tla": [
+      {
+        "line": 17,
+        "action": "StoredAndAnswered",
+        "condition": "proc = \"alive\""
+      },
+      {
+        "line": 23,
+        "action": "StoredAnswerLost",
+        "condition": "status = \"sending\""
+      },
+      {
+        "line": 23,
+        "action": "StoredAnswerLost",
+        "condition": "proc = \"alive\""
+      },
+      {
+        "line": 28,
+        "action": "RetryArrives",
+        "condition": "proc = \"alive\""
+      },
+      {
+        "line": 28,
+        "action": "RetryArrives",
+        "condition": "relay = \"stored\""
+      },
+      {
+        "line": 34,
+        "action": "RelayUnreachable",
+        "condition": "proc = \"alive\""
+      },
+      {
+        "line": 34,
+        "action": "RelayUnreachable",
+        "condition": "relay = \"empty\""
+      },
+      {
+        "line": 39,
+        "action": "ProcessDies",
+        "condition": "status = \"sending\""
+      },
+      {
+        "line": 45,
+        "action": "ResumeFromRecord",
+        "condition": "status = \"sending\""
+      }
+    ]
+  },
+  "brokenProperties": []
+}

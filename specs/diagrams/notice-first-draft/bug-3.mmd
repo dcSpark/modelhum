@@ -1,0 +1,50 @@
+---
+title: "Hearing about a handoff, first draft, bug 3"
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  classDef plainWrong fill:#f4f6f7,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  classDef plainMixed fill:#f4f6f7,stroke:#d35400,stroke-width:4px,color:#7e5109
+  classDef group0 fill:#e5e7e9,stroke:#737475,color:#1b2631
+  classDef group0Path fill:#e5e7e9,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group1 fill:#d6eaf8,stroke:#6b757c,color:#1b2631
+  classDef group1Mixed fill:#d6eaf8,stroke:#d35400,stroke-width:4px,color:#7e5109
+  classDef group1Path fill:#d6eaf8,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group2 fill:#fdebd0,stroke:#7f7668,color:#1b2631
+  classDef group2Wrong fill:#fdebd0,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  classDef group2Path fill:#fdebd0,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  state "Legend" as legend {
+    state "Nothing yet" as legendGroup0
+    state "Not told yet" as legendGroup1
+    state "You were told" as legendGroup2
+    state "Breaks a rule" as legendWrong
+    state "Breaks a rule in some cases" as legendMixed
+  }
+  class legendGroup0 group0
+  class legendGroup1 group1
+  class legendGroup2 group2
+  class legendWrong plainWrong
+  class legendMixed plainMixed
+  state "Stored and announced" as g0 {
+    state "No session open" as s0
+    state "Session busy, told twice" as s1
+    state "Session idle, no waiter,<br/>told" as s2
+  }
+  state "No handoff yet: No session<br/>open" as s3
+  state "On the relay: No session<br/>open" as s4
+  state "Stored, not announced: No<br/>session open" as s5
+  [*] --> s3
+  s3 --> s4 : 1. a colleague sends you a<br/>handoff
+  s4 --> s5 : 2. the watcher stores it
+  s5 --> s0 : 3. the watcher announces it
+  s0 --> s2 : 4. you open a session
+  s2 --> s1 : 5. you send a prompt
+  class s3 group0Path
+  class s4 group1Path
+  class s0 group2Path
+  class s1 group2Wrong
+  class s2 group2Path
+  class s5 group1Mixed

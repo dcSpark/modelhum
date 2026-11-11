@@ -1,0 +1,9 @@
+node_modules
+.DS_Store
+harness/.env
+harness/out
+dist
+*.db
+*.db-shm
+*.db-wal
+.wrangler

@@ -1,0 +1,97 @@
+---
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  %% self-loops left out
+  state "No handoff yet, watcher crashed | No session open" as p0
+  state "No handoff yet, watcher crashed | Session busy" as p1
+  state "No handoff yet, watcher crashed | Session idle, waiter armed" as p2
+  state "No handoff yet | No session open" as p3
+  state "No handoff yet | Session busy" as p4
+  state "No handoff yet | Session idle, waiter armed" as p5
+  state "On the relay, watcher crashed | No session open" as p6
+  state "On the relay, watcher crashed | Session busy" as p7
+  state "On the relay, watcher crashed | Session idle, waiter armed" as p8
+  state "On the relay | No session open" as p9
+  state "On the relay | Session busy" as p10
+  state "On the relay | Session idle, waiter armed" as p11
+  state "Read | No session open" as p12
+  state "Read | Session busy" as p13
+  state "Read | Session busy, told" as p14
+  state "Read | Session idle, no waiter, told" as p15
+  state "Read | Session idle, waiter armed" as p16
+  state "Read | Session idle, waiter armed, told" as p17
+  state "Stored and announced | No session open" as p18
+  state "Stored and announced | Session busy" as p19
+  state "Stored and announced | Session busy, told" as p20
+  state "Stored and announced | Session idle, no waiter, told" as p21
+  state "Stored and announced | Session idle, waiter armed" as p22
+  state "Stored and announced | Session idle, waiter armed, told" as p23
+  [*] --> p3
+  p3 --> p9 : a colleague sends you a handoff
+  p3 --> p0 : the watcher crashes
+  p3 --> p5 : you open a session
+  p9 --> p18 : the watcher stores and announces it
+  p9 --> p6 : the watcher crashes
+  p9 --> p11 : you open a session
+  p0 --> p6 : a colleague sends you a handoff
+  p0 --> p3 : the watcher restarts
+  p0 --> p2 : you open a session
+  p5 --> p11 : a colleague sends you a handoff
+  p5 --> p2 : the watcher crashes
+  p5 --> p4 : you send a prompt
+  p18 --> p23 : you open a session
+  p18 --> p12 : you read it in another session
+  p6 --> p9 : the watcher restarts
+  p6 --> p8 : you open a session
+  p11 --> p22 : the watcher stores and announces it
+  p11 --> p8 : the watcher crashes
+  p11 --> p10 : you send a prompt
+  p2 --> p8 : a colleague sends you a handoff
+  p2 --> p5 : the watcher restarts
+  p2 --> p1 : you send a prompt
+  p4 --> p10 : a colleague sends you a handoff
+  p4 --> p1 : the watcher crashes
+  p4 --> p5 : the agent finishes its turn
+  p4 --> p5 : you press Esc
+  p23 --> p20 : you send a prompt
+  p23 --> p17 : you read it in another session
+  p12 --> p16 : you open a session
+  p8 --> p11 : the watcher restarts
+  p8 --> p7 : you send a prompt
+  p22 --> p20 : the waiter wakes the session
+  p22 --> p20 : you send a prompt
+  p22 --> p16 : you read it in another session
+  p10 --> p19 : the watcher stores and announces it
+  p10 --> p19 : the agent runs handoff inbox, which stores and announces it
+  p10 --> p7 : the watcher crashes
+  p10 --> p11 : the agent finishes its turn
+  p10 --> p11 : you press Esc
+  p1 --> p7 : a colleague sends you a handoff
+  p1 --> p4 : the watcher restarts
+  p1 --> p2 : the agent finishes its turn
+  p1 --> p2 : you press Esc
+  p20 --> p23 : the agent finishes its turn
+  p20 --> p23 : you press Esc
+  p20 --> p14 : you read it in another session
+  p17 --> p14 : you send a prompt
+  p16 --> p13 : you send a prompt
+  p7 --> p19 : the agent runs handoff inbox, which stores and announces it
+  p7 --> p10 : the watcher restarts
+  p7 --> p8 : the agent finishes its turn
+  p7 --> p8 : you press Esc
+  p20 --> p21 : you press Esc
+  p19 --> p22 : the agent finishes its turn
+  p19 --> p22 : you press Esc
+  p19 --> p13 : you read it in another session
+  p14 --> p17 : the agent finishes its turn
+  p14 --> p17 : you press Esc
+  p13 --> p16 : the agent finishes its turn
+  p13 --> p16 : you press Esc
+  p21 --> p20 : you send a prompt
+  p21 --> p15 : you read it in another session
+  p14 --> p15 : you press Esc
+  p15 --> p14 : you send a prompt

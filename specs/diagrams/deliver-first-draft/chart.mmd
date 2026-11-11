@@ -1,0 +1,77 @@
+---
+title: "Getting a handoff to the relay, first draft"
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  classDef plainWrong fill:#f4f6f7,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  classDef group0 fill:#d6eaf8,stroke:#6b757c,color:#1b2631
+  classDef group0Wrong fill:#d6eaf8,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  classDef group1 fill:#fdebd0,stroke:#7f7668,color:#1b2631
+  classDef group1Wrong fill:#fdebd0,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  classDef group2 fill:#e5e7e9,stroke:#737475,color:#1b2631
+  classDef group2Wrong fill:#e5e7e9,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  state "Legend" as legend {
+    state "Sending" as legendGroup0
+    state "Sent" as legendGroup1
+    state "Not sent" as legendGroup2
+    state "Breaks a rule" as legendWrong
+  }
+  class legendGroup0 group0
+  class legendGroup1 group1
+  class legendGroup2 group2
+  class legendWrong plainWrong
+  state "Not on the relay" as g0 {
+    state "Sending" as s0
+    state "Sending, the CLI stopped" as s1
+    state "Status says failed" as s2
+    state "Status says not sent" as s3
+  }
+  state "On the relay once" as g1 {
+    state "Sending" as s4
+    state "Sending, the CLI stopped" as s5
+    state "Status says failed" as s6
+    state "Status says not sent" as s7
+    state "Status says sent" as s8
+  }
+  state "On the relay twice" as g2 {
+    state "Sending" as s9
+    state "Sending, the CLI stopped" as s10
+    state "Status says failed" as s11
+    state "Status says not sent" as s12
+    state "Status says sent" as s13
+  }
+  [*] --> s0
+  s0 --> s8 : the relay stores it and<br/>answers
+  s0 --> s4 : the relay stores it, the<br/>answer is lost
+  s0 --> s2 : the relay cannot be reached
+  s0 --> s1 : the CLI process dies
+  s4 --> s6 : the retry reaches the relay or<br/>the relay cannot be reached
+  s4 --> s5 : the CLI process dies
+  s2 --> s0 : you approve the draft again
+  s1 --> s3 : 10 minutes pass
+  s6 --> s4 : you approve the draft again
+  s5 --> s7 : 10 minutes pass
+  s3 --> s0 : you approve the draft again
+  s4 --> s13 : the relay stores it and<br/>answers
+  s4 --> s9 : the relay stores it, the<br/>answer is lost
+  s7 --> s4 : you approve the draft again
+  s9 --> s11 : the retry reaches the relay
+  s9 --> s10 : the CLI process dies
+  s10 --> s12 : 10 minutes pass
+  class s0 group0
+  class s1 group0
+  class s2 group2
+  class s3 group2
+  class s4 group0
+  class s5 group0
+  class s6 group2Wrong
+  class s7 group2Wrong
+  class s8 group1
+  class s9 group0Wrong
+  class s10 group0Wrong
+  class s11 group2Wrong
+  class s12 group2Wrong
+  class s13 group1Wrong

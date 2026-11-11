@@ -1,0 +1,67 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 2 and seed -6552692889634069349 with 1 worker on 18 cores with 27300MB heap and 64MB offheap memory [pid: 62456] (Mac OS X 27.0.1 aarch64, JetBrains s.r.o. 21.0.11 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /private/var/folders/dn/tn3mn1xd40l_vcpknskfwfyr0000gn/T/statechart-inputs-OVXGlE/Users/nicarq/kao-dev/agent-to-agent/specs/models/answer/AutoAnswerFirstDraft.tla
+Semantic processing of module AutoAnswerFirstDraft
+Starting... (2026-10-24 18:01:21)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-10-24 18:01:21.
+Error: Invariant OnlyYourGrants is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ setBy = "nobody"
+/\ live = TRUE
+/\ section = "in the pack"
+/\ used = FALSE
+/\ trusted = FALSE
+/\ outcome = "none"
+/\ question = "none"
+/\ grant = "none"
+
+State 2: <AgentForgesGrant line 35, col 3 to line 37, col 57 of module AutoAnswerFirstDraft>
+/\ setBy = "agent"
+/\ live = TRUE
+/\ section = "in the pack"
+/\ used = FALSE
+/\ trusted = TRUE
+/\ outcome = "none"
+/\ question = "none"
+/\ grant = "auto"
+
+State 3: <QuestionArrives line 40, col 3 to line 42, col 70 of module AutoAnswerFirstDraft>
+/\ setBy = "agent"
+/\ live = TRUE
+/\ section = "in the pack"
+/\ used = FALSE
+/\ trusted = TRUE
+/\ outcome = "none"
+/\ question = "arrived"
+/\ grant = "auto"
+
+State 4: <CheckAndAnswer line 46, col 3 to line 48, col 64 of module AutoAnswerFirstDraft>
+/\ setBy = "agent"
+/\ live = TRUE
+/\ section = "in the pack"
+/\ used = TRUE
+/\ trusted = TRUE
+/\ outcome = "none"
+/\ question = "answering"
+/\ grant = "auto"
+
+State 5: <Finish line 70, col 3 to line 73, col 61 of module AutoAnswerFirstDraft>
+/\ setBy = "agent"
+/\ live = TRUE
+/\ section = "in the pack"
+/\ used = TRUE
+/\ trusted = TRUE
+/\ outcome = "sent"
+/\ question = "done"
+/\ grant = "auto"
+
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 1.3E-16
+100 states generated, 62 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 8.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 4 and the 95th percentile is 3).
+Finished in 00s at (2026-10-24 18:01:21)

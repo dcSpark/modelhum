@@ -1,0 +1,37 @@
+---
+title: "Getting a handoff to the relay, first draft, bug 3"
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  classDef plainWrong fill:#f4f6f7,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  classDef group0 fill:#d6eaf8,stroke:#6b757c,color:#1b2631
+  classDef group0Wrong fill:#d6eaf8,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  classDef group0Path fill:#d6eaf8,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group2 fill:#e5e7e9,stroke:#737475,color:#1b2631
+  classDef group2Wrong fill:#e5e7e9,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  state "Legend" as legend {
+    state "Sending" as legendGroup0
+    state "Not sent" as legendGroup2
+    state "Breaks a rule" as legendWrong
+  }
+  class legendGroup0 group0
+  class legendGroup2 group2
+  class legendWrong plainWrong
+  state "On the relay once" as g0 {
+    state "Sending" as s0
+    state "Status says failed" as s1
+  }
+  state "Not on the relay: Sending" as s2
+  state "On the relay twice:<br/>Sending" as s3
+  [*] --> s2
+  s2 --> s0 : 1. the relay stores it, the<br/>answer is lost
+  s0 --> s1 : 2. the retry reaches the relay
+  s1 --> s0 : 3. you approve the draft again
+  s0 --> s3 : 4. the relay stores it, the<br/>answer is lost
+  class s2 group0Path
+  class s0 group0Path
+  class s1 group2Wrong
+  class s3 group0Wrong

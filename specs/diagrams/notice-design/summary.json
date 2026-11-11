@@ -1,0 +1,58 @@
+{
+  "view": "customer",
+  "modelStates": 66,
+  "modelTransitions": 179,
+  "chartStates": 12,
+  "chartTransitions": 15,
+  "chartStatus": {
+    "works": 12,
+    "fixed": 0,
+    "after": 0,
+    "mixed": 0,
+    "wrong": 0
+  },
+  "mixedStatus": [],
+  "cover": {
+    "drawn": false,
+    "why": "the overview has parallel regions"
+  },
+  "chartGroups": [
+    {
+      "name": "Nothing yet",
+      "color": "#e5e7e9",
+      "states": 2
+    },
+    {
+      "name": "Not told yet",
+      "color": "#d6eaf8",
+      "states": 2
+    },
+    {
+      "name": "You were told",
+      "color": "#fdebd0",
+      "states": 1
+    },
+    {
+      "name": "Read",
+      "color": "#d1f2eb",
+      "states": 1
+    }
+  ],
+  "mixedGroups": [],
+  "regions": {
+    "drawn": true,
+    "states": [
+      6,
+      6
+    ],
+    "transitions": 15,
+    "all": 22,
+    "flat": {
+      "states": 24,
+      "transitions": 64
+    }
+  },
+  "classes": [],
+  "codeLike": [],
+  "brokenProperties": []
+}

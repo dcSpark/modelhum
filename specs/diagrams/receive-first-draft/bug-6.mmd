@@ -1,0 +1,41 @@
+---
+title: "What you see after a colleague sends you a handoff, first draft, bug 6"
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  classDef plainWrong fill:#f4f6f7,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  classDef group0 fill:#d6eaf8,stroke:#6b757c,color:#1b2631
+  classDef group0Path fill:#d6eaf8,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group2 fill:#d1f2eb,stroke:#697976,color:#1b2631
+  classDef group2Wrong fill:#d1f2eb,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  classDef group2Path fill:#d1f2eb,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  state "Legend" as legend {
+    state "On the way" as legendGroup0
+    state "Readable" as legendGroup2
+    state "Breaks a rule" as legendWrong
+  }
+  class legendGroup0 group0
+  class legendGroup2 group2
+  class legendWrong plainWrong
+  state "On your machine and still<br/>on the relay" as g0 {
+    state "Ready to read" as s0
+    state "Ready to read, logged as<br/>rejected" as s1
+  }
+  state "On your machine" as g1 {
+    state "Ready to read, logged as<br/>rejected" as s2
+    state "Ready to read, logged as<br/>rejected, agent read the<br/>raw file" as s3
+  }
+  state "On the relay: Waiting for<br/>your inbox" as s4
+  [*] --> s4
+  s4 --> s0 : 1. your CLI stores it, then<br/>crashes before the<br/>acknowledgement
+  s0 --> s1 : 2. your CLI fetches it again<br/>and logs it as rejected
+  s1 --> s2 : 3. 14 days pass
+  s2 --> s3 : 4. the agent opens the message<br/>files
+  class s4 group0Path
+  class s0 group2Path
+  class s1 group2Wrong
+  class s2 group2Wrong
+  class s3 group2Wrong

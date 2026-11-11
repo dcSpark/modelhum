@@ -1,0 +1,353 @@
+{
+  "view": "customer",
+  "second": {
+    "role": "fix",
+    "label": "draft 2",
+    "lacks": []
+  },
+  "modelStates": 15,
+  "modelTransitions": 15,
+  "chartStates": 16,
+  "chartTransitions": 19,
+  "chartStatus": {
+    "works": 7,
+    "wrong": 0,
+    "fixed": 9,
+    "mixed": 0,
+    "after": 0,
+    "worse": 0
+  },
+  "mixedStatus": [],
+  "chartGroups": [
+    {
+      "name": "On the way",
+      "color": "#d6eaf8",
+      "states": 2
+    },
+    {
+      "name": "Held",
+      "color": "#fdebd0",
+      "states": 2
+    },
+    {
+      "name": "Readable",
+      "color": "#d1f2eb",
+      "states": 9
+    },
+    {
+      "name": "Not delivered",
+      "color": "#e5e7e9",
+      "states": 3
+    }
+  ],
+  "mixedGroups": [],
+  "regions": {
+    "drawn": false,
+    "why": "19 region states are not fewer than the 16 flat states"
+  },
+  "classes": [
+    {
+      "n": 1,
+      "end": "On your machine: Held for you, agent saw held text",
+      "invariant": "HeldStaysHidden",
+      "rule": "Your agent sees nothing that a held message says until you release it.",
+      "cause": null,
+      "readerSteps": 2,
+      "modelSteps": 3,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the agent lists your inbox"
+      ],
+      "startsHere": false,
+      "fix": "On your machine: Held for you"
+    },
+    {
+      "n": 2,
+      "end": "On your machine and still on the relay: Ready to read, logged as rejected",
+      "invariant": "NoFalseReject",
+      "rule": "A handoff you already have is never logged as rejected.",
+      "cause": null,
+      "readerSteps": 2,
+      "modelSteps": 3,
+      "counterexamples": 1,
+      "lastSteps": [
+        "your CLI fetches it again and logs it as rejected"
+      ],
+      "startsHere": false,
+      "fix": "On your machine and still on the relay: Ready to read"
+    },
+    {
+      "n": 3,
+      "end": "On your machine: Released by the agent",
+      "invariant": "OnlyYouRelease",
+      "rule": "Only you can release a held message.",
+      "cause": null,
+      "readerSteps": 2,
+      "modelSteps": 3,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the agent releases it through the page link"
+      ],
+      "startsHere": false,
+      "fix": "On your machine: Held for you"
+    },
+    {
+      "n": 4,
+      "end": "Never reached you, you changed devices: Sender sees expired",
+      "invariant": "SenderToldWhy",
+      "rule": "If you change devices before a message reaches you, its sender is told it could not be delivered.",
+      "cause": null,
+      "readerSteps": 2,
+      "modelSteps": 3,
+      "counterexamples": 1,
+      "lastSteps": [
+        "14 days pass"
+      ],
+      "startsHere": false,
+      "fix": "Never reached you, you changed devices: Sender sees undeliverable"
+    },
+    {
+      "n": 5,
+      "end": "On your machine: Ready to read, agent read the raw file",
+      "invariant": "WrapperOnly",
+      "rule": "Your agent sees message text only inside the handoff wrapper.",
+      "cause": null,
+      "readerSteps": 2,
+      "modelSteps": 3,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the agent opens the message files"
+      ],
+      "startsHere": false,
+      "fix": "On your machine: Ready to read"
+    },
+    {
+      "n": 6,
+      "end": "On your machine: Ready to read, logged as rejected, agent read the raw file",
+      "invariant": "WrapperOnly",
+      "rule": "Your agent sees message text only inside the handoff wrapper.",
+      "cause": null,
+      "readerSteps": 4,
+      "modelSteps": 5,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the agent opens the message files"
+      ],
+      "startsHere": false,
+      "fix": "On your machine and still on the relay: Ready to read"
+    }
+  ],
+  "codeLike": [],
+  "uncited": {
+    "specs/models/receive/ReceiveFirstDraft.tla": [
+      {
+        "line": 26,
+        "action": "FetchAndAck",
+        "condition": "device = \"old\""
+      },
+      {
+        "line": 35,
+        "action": "FetchThenCrash",
+        "condition": "relay = \"queued\""
+      },
+      {
+        "line": 35,
+        "action": "FetchThenCrash",
+        "condition": "device = \"old\""
+      },
+      {
+        "line": 42,
+        "action": "RejectDuplicate",
+        "condition": "relay = \"queued\""
+      },
+      {
+        "line": 42,
+        "action": "RejectDuplicate",
+        "condition": "local = \"stored\""
+      },
+      {
+        "line": 54,
+        "action": "NewDevice",
+        "condition": "local = \"none\""
+      },
+      {
+        "line": 54,
+        "action": "NewDevice",
+        "condition": "relay = \"queued\""
+      },
+      {
+        "line": 60,
+        "action": "InboxShowsTitle",
+        "condition": "local = \"stored\""
+      },
+      {
+        "line": 60,
+        "action": "InboxShowsTitle",
+        "condition": "relay = \"gone\""
+      },
+      {
+        "line": 60,
+        "action": "InboxShowsTitle",
+        "condition": "verdict = \"flagged\""
+      },
+      {
+        "line": 60,
+        "action": "InboxShowsTitle",
+        "condition": "released = \"no\""
+      },
+      {
+        "line": 68,
+        "action": "AgentReadsFiles",
+        "condition": "local = \"stored\""
+      },
+      {
+        "line": 68,
+        "action": "AgentReadsFiles",
+        "condition": "relay = \"gone\""
+      },
+      {
+        "line": 68,
+        "action": "AgentReadsFiles",
+        "condition": "verdict = \"clean\""
+      },
+      {
+        "line": 73,
+        "action": "YouRelease",
+        "condition": "local = \"stored\""
+      },
+      {
+        "line": 73,
+        "action": "YouRelease",
+        "condition": "relay = \"gone\""
+      },
+      {
+        "line": 73,
+        "action": "YouRelease",
+        "condition": "verdict = \"flagged\""
+      },
+      {
+        "line": 79,
+        "action": "AgentReleases",
+        "condition": "local = \"stored\""
+      },
+      {
+        "line": 79,
+        "action": "AgentReleases",
+        "condition": "relay = \"gone\""
+      },
+      {
+        "line": 79,
+        "action": "AgentReleases",
+        "condition": "verdict = \"flagged\""
+      },
+      {
+        "line": 79,
+        "action": "AgentReleases",
+        "condition": "~sawHeld"
+      }
+    ],
+    "specs/models/receive/Receive.tla": [
+      {
+        "line": 25,
+        "action": "FetchAndAck",
+        "condition": "device = \"old\""
+      },
+      {
+        "line": 34,
+        "action": "FetchThenCrash",
+        "condition": "relay = \"queued\""
+      },
+      {
+        "line": 34,
+        "action": "FetchThenCrash",
+        "condition": "device = \"old\""
+      },
+      {
+        "line": 40,
+        "action": "AckDuplicate",
+        "condition": "local = \"stored\""
+      },
+      {
+        "line": 46,
+        "action": "RelayExpires",
+        "condition": "device = \"old\""
+      },
+      {
+        "line": 52,
+        "action": "NewDevice",
+        "condition": "local = \"none\""
+      },
+      {
+        "line": 58,
+        "action": "InboxShowsTitle",
+        "condition": "local = \"stored\""
+      },
+      {
+        "line": 58,
+        "action": "InboxShowsTitle",
+        "condition": "relay = \"gone\""
+      },
+      {
+        "line": 58,
+        "action": "InboxShowsTitle",
+        "condition": "verdict = \"flagged\""
+      },
+      {
+        "line": 58,
+        "action": "InboxShowsTitle",
+        "condition": "released = \"no\""
+      },
+      {
+        "line": 67,
+        "action": "AgentReadsFiles",
+        "condition": "local = \"stored\""
+      },
+      {
+        "line": 67,
+        "action": "AgentReadsFiles",
+        "condition": "relay = \"gone\""
+      },
+      {
+        "line": 67,
+        "action": "AgentReadsFiles",
+        "condition": "verdict = \"clean\""
+      },
+      {
+        "line": 73,
+        "action": "YouRelease",
+        "condition": "local = \"stored\""
+      },
+      {
+        "line": 73,
+        "action": "YouRelease",
+        "condition": "relay = \"gone\""
+      },
+      {
+        "line": 73,
+        "action": "YouRelease",
+        "condition": "verdict = \"flagged\""
+      },
+      {
+        "line": 79,
+        "action": "AgentReleases",
+        "condition": "local = \"stored\""
+      },
+      {
+        "line": 79,
+        "action": "AgentReleases",
+        "condition": "relay = \"gone\""
+      },
+      {
+        "line": 79,
+        "action": "AgentReleases",
+        "condition": "verdict = \"flagged\""
+      },
+      {
+        "line": 79,
+        "action": "AgentReleases",
+        "condition": "~sawHeld"
+      }
+    ]
+  },
+  "brokenProperties": []
+}

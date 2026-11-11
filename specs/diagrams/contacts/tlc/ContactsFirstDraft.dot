@@ -1,0 +1,41 @@
+strict digraph DiskGraph {
+nodesep=0.35;
+subgraph cluster_graph {
+color="white";
+-2768889505448700140 [label="/\\ bobDevice = \"first\"\n/\\ pinnedBox = \"none\"\n/\\ fromBob = \"none\"\n/\\ sealedTo = \"none\"\n/\\ pinnedDev = \"none\"\n/\\ contact = FALSE\n/\\ requested = \"no\"",style = filled]
+-2768889505448700140 -> 4565756120531418940 [label="AgentRequests",color="black",fontcolor="black"];
+4565756120531418940 [label="/\\ bobDevice = \"first\"\n/\\ pinnedBox = \"none\"\n/\\ fromBob = \"none\"\n/\\ sealedTo = \"none\"\n/\\ pinnedDev = \"none\"\n/\\ contact = FALSE\n/\\ requested = \"agent\""];
+-2768889505448700140 -> 8469446864155269179 [label="YouRequest",color="black",fontcolor="black"];
+8469446864155269179 [label="/\\ bobDevice = \"first\"\n/\\ pinnedBox = \"none\"\n/\\ fromBob = \"none\"\n/\\ sealedTo = \"none\"\n/\\ pinnedDev = \"none\"\n/\\ contact = FALSE\n/\\ requested = \"you\""];
+4565756120531418940 -> -3359102892142728349 [label="BobAccepts",color="black",fontcolor="black"];
+-3359102892142728349 [label="/\\ bobDevice = \"first\"\n/\\ pinnedBox = \"real\"\n/\\ fromBob = \"none\"\n/\\ sealedTo = \"none\"\n/\\ pinnedDev = \"first\"\n/\\ contact = TRUE\n/\\ requested = \"agent\""];
+8469446864155269179 -> -490279576548808802 [label="BobAccepts",color="black",fontcolor="black"];
+-490279576548808802 [label="/\\ bobDevice = \"first\"\n/\\ pinnedBox = \"real\"\n/\\ fromBob = \"none\"\n/\\ sealedTo = \"none\"\n/\\ pinnedDev = \"first\"\n/\\ contact = TRUE\n/\\ requested = \"you\""];
+8469446864155269179 -> 4982194973801559361 [label="BobAcceptsRelayLies",color="black",fontcolor="black"];
+4982194973801559361 [label="/\\ bobDevice = \"first\"\n/\\ pinnedBox = \"relay's\"\n/\\ fromBob = \"none\"\n/\\ sealedTo = \"none\"\n/\\ pinnedDev = \"first\"\n/\\ contact = TRUE\n/\\ requested = \"you\""];
+-3359102892142728349 -> 5282089127025269253 [label="YouSend",color="black",fontcolor="black"];
+5282089127025269253 [label="/\\ bobDevice = \"first\"\n/\\ pinnedBox = \"real\"\n/\\ fromBob = \"none\"\n/\\ sealedTo = \"pinned\"\n/\\ pinnedDev = \"first\"\n/\\ contact = TRUE\n/\\ requested = \"agent\""];
+-490279576548808802 -> 7041437465919287762 [label="BobChangesDevice",color="black",fontcolor="black"];
+7041437465919287762 [label="/\\ bobDevice = \"second\"\n/\\ pinnedBox = \"real\"\n/\\ fromBob = \"none\"\n/\\ sealedTo = \"none\"\n/\\ pinnedDev = \"first\"\n/\\ contact = TRUE\n/\\ requested = \"you\""];
+-490279576548808802 -> -6968106559127549168 [label="YouSend",color="black",fontcolor="black"];
+-6968106559127549168 [label="/\\ bobDevice = \"first\"\n/\\ pinnedBox = \"real\"\n/\\ fromBob = \"none\"\n/\\ sealedTo = \"pinned\"\n/\\ pinnedDev = \"first\"\n/\\ contact = TRUE\n/\\ requested = \"you\""];
+4982194973801559361 -> 6253185626119690348 [label="YouSend",color="black",fontcolor="black"];
+6253185626119690348 [label="/\\ bobDevice = \"first\"\n/\\ pinnedBox = \"relay's\"\n/\\ fromBob = \"none\"\n/\\ sealedTo = \"pinned\"\n/\\ pinnedDev = \"first\"\n/\\ contact = TRUE\n/\\ requested = \"you\""];
+7041437465919287762 -> -5612710551824410800 [label="BobSends",color="black",fontcolor="black"];
+-5612710551824410800 [label="/\\ bobDevice = \"second\"\n/\\ pinnedBox = \"real\"\n/\\ fromBob = \"rejected\"\n/\\ sealedTo = \"none\"\n/\\ pinnedDev = \"first\"\n/\\ contact = TRUE\n/\\ requested = \"you\""];
+7041437465919287762 -> -8120421312653809013 [label="YouSend",color="black",fontcolor="black"];
+-8120421312653809013 [label="/\\ bobDevice = \"second\"\n/\\ pinnedBox = \"real\"\n/\\ fromBob = \"none\"\n/\\ sealedTo = \"unconfirmed\"\n/\\ pinnedDev = \"first\"\n/\\ contact = TRUE\n/\\ requested = \"you\""];
+-6968106559127549168 -> 2188603107838198619 [label="BobChangesDevice",color="black",fontcolor="black"];
+2188603107838198619 [label="/\\ bobDevice = \"second\"\n/\\ pinnedBox = \"real\"\n/\\ fromBob = \"none\"\n/\\ sealedTo = \"pinned\"\n/\\ pinnedDev = \"first\"\n/\\ contact = TRUE\n/\\ requested = \"you\""];
+-5612710551824410800 -> 4273933216884857146 [label="YouSend",color="black",fontcolor="black"];
+4273933216884857146 [label="/\\ bobDevice = \"second\"\n/\\ pinnedBox = \"real\"\n/\\ fromBob = \"rejected\"\n/\\ sealedTo = \"unconfirmed\"\n/\\ pinnedDev = \"first\"\n/\\ contact = TRUE\n/\\ requested = \"you\""];
+-8120421312653809013 -> 4273933216884857146 [label="BobSends",color="black",fontcolor="black"];
+2188603107838198619 -> -5448512847058223360 [label="BobSends",color="black",fontcolor="black"];
+-5448512847058223360 [label="/\\ bobDevice = \"second\"\n/\\ pinnedBox = \"real\"\n/\\ fromBob = \"rejected\"\n/\\ sealedTo = \"pinned\"\n/\\ pinnedDev = \"first\"\n/\\ contact = TRUE\n/\\ requested = \"you\""];
+{rank = same; -2768889505448700140;}
+{rank = same; 4565756120531418940;8469446864155269179;}
+{rank = same; -490279576548808802;4982194973801559361;-3359102892142728349;}
+{rank = same; 7041437465919287762;-6968106559127549168;}
+{rank = same; -8120421312653809013;2188603107838198619;-5612710551824410800;}
+}
+}

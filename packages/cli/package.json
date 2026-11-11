@@ -1,0 +1,8 @@
+{
+  "name": "@handoff/cli",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "bin": { "handoff": "./src/main.ts" },
+  "dependencies": { "@handoff/protocol": "0.0.1" }
+}

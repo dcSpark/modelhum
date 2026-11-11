@@ -1,0 +1,106 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 83 and seed 3130174698662882733 with 1 worker on 18 cores with 27300MB heap and 64MB offheap memory [pid: 44792] (Mac OS X 27.0.1 aarch64, JetBrains s.r.o. 21.0.11 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /private/var/folders/dn/tn3mn1xd40l_vcpknskfwfyr0000gn/T/statechart-gZV2hO/tlc/DeliverFirstDraft_rules.tla
+Parsing file /private/var/folders/dn/tn3mn1xd40l_vcpknskfwfyr0000gn/T/statechart-inputs-LPTWkC/Users/nicarq/kao-dev/agent-to-agent/specs/models/deliver/DeliverFirstDraft.tla
+Parsing file /private/var/folders/dn/tn3mn1xd40l_vcpknskfwfyr0000gn/T/tlc-cJq0Zo/tmp/Naturals.tla
+Parsing file /private/var/folders/dn/tn3mn1xd40l_vcpknskfwfyr0000gn/T/tlc-cJq0Zo/tmp/TLC.tla
+Parsing file /private/var/folders/dn/tn3mn1xd40l_vcpknskfwfyr0000gn/T/tlc-cJq0Zo/tmp/Sequences.tla
+Parsing file /private/var/folders/dn/tn3mn1xd40l_vcpknskfwfyr0000gn/T/tlc-cJq0Zo/tmp/FiniteSets.tla
+Semantic processing of module Naturals
+Semantic processing of module DeliverFirstDraft
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module DeliverFirstDraft_rules
+Starting... (2026-10-24 18:00:24)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-10-24 18:00:24.
+<< "statechart broken",
+   [ relay |-> "stored",
+     copies |-> 1,
+     stored |-> 1,
+     built |-> 2,
+     status |-> "failed",
+     proc |-> "alive",
+     sends |-> 1 ],
+   {"StatusTellsTheTruth"} >>
+<< "statechart broken",
+   [ relay |-> "stored",
+     copies |-> 1,
+     stored |-> 1,
+     built |-> 2,
+     status |-> "not sent",
+     proc |-> "dead",
+     sends |-> 1 ],
+   {"StatusTellsTheTruth"} >>
+<< "statechart broken",
+   [ relay |-> "stored",
+     copies |-> 2,
+     stored |-> 3,
+     built |-> 3,
+     status |-> "sent",
+     proc |-> "alive",
+     sends |-> 2 ],
+   {"DeliveredOnce"} >>
+<< "statechart broken",
+   [ relay |-> "stored",
+     copies |-> 2,
+     stored |-> 3,
+     built |-> 4,
+     status |-> "sending",
+     proc |-> "alive",
+     sends |-> 2 ],
+   {"DeliveredOnce"} >>
+<< "statechart broken",
+   [ relay |-> "stored",
+     copies |-> 1,
+     stored |-> 2,
+     built |-> 3,
+     status |-> "failed",
+     proc |-> "alive",
+     sends |-> 2 ],
+   {"StatusTellsTheTruth"} >>
+<< "statechart broken",
+   [ relay |-> "stored",
+     copies |-> 2,
+     stored |-> 3,
+     built |-> 4,
+     status |-> "failed",
+     proc |-> "alive",
+     sends |-> 2 ],
+   {"DeliveredOnce", "StatusTellsTheTruth"} >>
+<< "statechart broken",
+   [ relay |-> "stored",
+     copies |-> 2,
+     stored |-> 3,
+     built |-> 4,
+     status |-> "sending",
+     proc |-> "dead",
+     sends |-> 2 ],
+   {"DeliveredOnce"} >>
+<< "statechart broken",
+   [ relay |-> "stored",
+     copies |-> 1,
+     stored |-> 2,
+     built |-> 3,
+     status |-> "not sent",
+     proc |-> "dead",
+     sends |-> 2 ],
+   {"StatusTellsTheTruth"} >>
+<< "statechart broken",
+   [ relay |-> "stored",
+     copies |-> 2,
+     stored |-> 3,
+     built |-> 4,
+     status |-> "not sent",
+     proc |-> "dead",
+     sends |-> 2 ],
+   {"DeliveredOnce", "StatusTellsTheTruth"} >>
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 2.9E-18
+29 states generated, 27 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 7.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 4 and the 95th percentile is 4).
+Finished in 00s at (2026-10-24 18:00:24)

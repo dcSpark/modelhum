@@ -1,0 +1,52 @@
+---
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  %% self-loops left out
+  state "Bob changed devices | Bob's handoff waits for you" as p0
+  state "Bob changed devices | Bob's handoff was dropped" as p1
+  state "Bob changed devices | Contacts" as p2
+  state "Bob changed devices | You sent a handoff" as p3
+  state "Bob changed devices | You sent to a device you never confirmed" as p4
+  state "Bob changed devices | You sent to a device you never confirmed, and Bob's handoff was dropped" as p5
+  state "Keys pinned | A contact you never asked for" as p6
+  state "Keys pinned | Bob's handoff arrived" as p7
+  state "Keys pinned | Contacts" as p8
+  state "Keys pinned | Handoffs flow both ways" as p9
+  state "Keys pinned | Relay holds the key you use, safety numbers still match" as p10
+  state "Keys pinned | You sent a handoff" as p11
+  state "Keys pinned | You sent a handoff the relay can read" as p12
+  state "Not contacts | Nothing yet" as p13
+  state "Request sent | Asked by the agent" as p14
+  state "Request sent | Asked by you" as p15
+  [*] --> p13
+  p13 --> p14 : the agent asks to connect
+  p13 --> p15 : you ask to connect with Bob
+  p14 --> p6 : Bob accepts
+  p15 --> p8 : Bob accepts
+  p15 --> p10 : Bob accepts, the relay swaps his encryption key
+  p8 --> p2 : Bob logs in on a new device
+  p8 --> p11 : you send Bob a handoff
+  p10 --> p12 : you send Bob a handoff
+  p2 --> p1 : Bob sends you a handoff
+  p2 --> p4 : you send Bob a handoff
+  p11 --> p3 : Bob logs in on a new device
+  p1 --> p5 : you send Bob a handoff
+  p4 --> p5 : Bob sends you a handoff
+  p3 --> p1 : Bob sends you a handoff
+  p2 --> p0 : with draft 2, Bob sends you a handoff
+  p2 --> p8 : with draft 2, you confirm Bob's new device
+  p0 --> p7 : with draft 2, you confirm Bob's new device
+  p8 --> p7 : with draft 2, Bob sends you a handoff
+  p3 --> p0 : with draft 2, Bob sends you a handoff
+  p3 --> p11 : with draft 2, you confirm Bob's new device
+  p7 --> p9 : with draft 2, you send Bob a handoff
+  p11 --> p9 : with draft 2, Bob sends you a handoff
+  p0 --> p9 : with draft 2, you confirm Bob's new device
+  p13 --> p13 : with draft 2, the agent asks to connect cannot happen at step 1 of bug 1
+  p15 --> p15 : with draft 2, Bob accepts, the relay swaps his encryption key cannot happen at step 2 of bug 2
+  p2 --> p2 : with draft 2, you send Bob a handoff cannot happen at step 4 of bug 3
+  p2 --> p2 : with draft 2, you send Bob a handoff cannot happen at step 4 of bug 6

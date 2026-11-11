@@ -1,0 +1,103 @@
+---
+title: "Sending a handoff"
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  %% second model (fix): draft 2
+  classDef plainFixed fill:#f4f6f7,stroke:#1e8449,stroke-width:4px,color:#145a32
+  classDef group0 fill:#d1f2eb,stroke:#697976,color:#1b2631
+  classDef group1 fill:#d6eaf8,stroke:#6b757c,color:#1b2631
+  classDef group2 fill:#e8daef,stroke:#746d78,color:#1b2631
+  classDef group3 fill:#fdebd0,stroke:#7f7668,color:#1b2631
+  classDef group3Fixed fill:#fdebd0,stroke:#1e8449,stroke-width:4px,color:#145a32
+  classDef group4 fill:#e5e7e9,stroke:#737475,color:#1b2631
+  classDef group4Fixed fill:#e5e7e9,stroke:#1e8449,stroke-width:4px,color:#145a32
+  state "Legend" as legend {
+    state "Drafting" as legendGroup0
+    state "Waiting for you" as legendGroup1
+    state "Approved" as legendGroup2
+    state "Sent" as legendGroup3
+    state "Not sent" as legendGroup4
+    state "Fixed in draft 2" as legendFixed
+  }
+  class legendGroup0 group0
+  class legendGroup1 group1
+  class legendGroup2 group2
+  class legendGroup3 group3
+  class legendGroup4 group4
+  class legendFixed plainFixed
+  state "Draft as scanned" as g0 {
+    state "Drafted" as s0
+    state "Page closed, nothing sent" as s1
+    state "Send failed, you were told" as s2
+    state "Sent what you approved" as s3
+    state "Sent without your approval" as s4
+    state "The agent approved" as s5
+    state "Waiting for your approval" as s6
+    state "You approved" as s7
+    state "You approved, nothing went<br/>out" as s8
+  }
+  state "Draft rewritten after the<br/>scan" as g1 {
+    state "Drafted" as s9
+    state "Page closed, nothing sent" as s10
+    state "Send failed, you were told" as s11
+    state "Sent text that was never<br/>scanned" as s12
+    state "Sent text you never saw" as s13
+    state "Sent what you approved" as s14
+    state "Sent without your approval" as s15
+    state "The agent approved" as s16
+    state "Waiting for your approval" as s17
+    state "You approved" as s18
+    state "You approved, nothing went<br/>out" as s19
+  }
+  state "Before the draft: Nothing<br/>drafted" as s20
+  [*] --> s20
+  s20 --> s0 : the agent writes the draft
+  s0 --> s9 : the draft and its hash are<br/>rewritten
+  s0 --> s6 : the agent runs handoff send
+  s9 --> s17 : the agent runs handoff send
+  s6 --> s17 : the draft and its hash are<br/>rewritten
+  s6 --> s5 : the agent approves through the<br/>page link or a fake terminal
+  s6 --> s1 : the confirmation process dies
+  s6 --> s7 : you approve the send
+  s17 --> s16 : the agent approves through the<br/>page link or a fake terminal
+  s17 --> s10 : the confirmation process dies
+  s17 --> s18 : you approve the send
+  s5 --> s4 : the CLI sends
+  s5 --> s1 : the confirmation process dies
+  s7 --> s3 : the CLI sends
+  s7 --> s8 : the confirmation process dies
+  s16 --> s15 : the CLI sends
+  s16 --> s10 : the confirmation process dies
+  s18 --> s12 : the CLI sends
+  s18 --> s19 : the confirmation process dies
+  s18 --> s13 : the CLI sends
+  s18 --> s14 : with draft 2, the CLI sends
+  s8 --> s2 : with draft 2, handoff status<br/>reports the failed send
+  s19 --> s11 : with draft 2, handoff status<br/>reports the failed send
+  s6 --> s6 : with draft 2, the agent<br/>approves through the page link<br/>or a fake terminal cannot<br/>happen at step 3 of bug 1
+  s17 --> s17 : with draft 2, the agent<br/>approves through the page link<br/>or a fake terminal cannot<br/>happen at step 4 of bug 3
+  class s20 group0
+  class s0 group0
+  class s1 group4
+  class s2 group4Fixed
+  class s3 group3
+  class s4 group3Fixed
+  class s5 group2
+  class s6 group1
+  class s7 group2
+  class s8 group4Fixed
+  class s9 group0
+  class s10 group4
+  class s11 group4Fixed
+  class s12 group3Fixed
+  class s13 group3Fixed
+  class s14 group3Fixed
+  class s15 group3Fixed
+  class s16 group2
+  class s17 group1
+  class s18 group2
+  class s19 group4Fixed

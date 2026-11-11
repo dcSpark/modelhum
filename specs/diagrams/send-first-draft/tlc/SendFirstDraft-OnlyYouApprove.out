@@ -1,0 +1,191 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 124 and seed -8304020635378963644 with 1 worker on 18 cores with 27300MB heap and 64MB offheap memory [pid: 44236] (Mac OS X 27.0.1 aarch64, JetBrains s.r.o. 21.0.11 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /private/var/folders/dn/tn3mn1xd40l_vcpknskfwfyr0000gn/T/statechart-inputs-lJItXq/Users/nicarq/kao-dev/agent-to-agent/specs/models/send/SendFirstDraft.tla
+Semantic processing of module SendFirstDraft
+Starting... (2026-10-24 18:00:13)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-10-24 18:00:13.
+Error: Invariant OnlyYouApprove is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ draft = "none"
+/\ shown = "none"
+/\ page = "closed"
+/\ approved = "none"
+/\ told = FALSE
+/\ sent = "none"
+/\ scanned = {}
+/\ approval = "none"
+
+State 2: <WriteDraft line 27, col 3 to line 29, col 62 of module SendFirstDraft>
+/\ draft = "A"
+/\ shown = "none"
+/\ page = "closed"
+/\ approved = "none"
+/\ told = FALSE
+/\ sent = "none"
+/\ scanned = {"A"}
+/\ approval = "none"
+
+State 3: <OpenPage line 40, col 3 to line 42, col 65 of module SendFirstDraft>
+/\ draft = "A"
+/\ shown = "A"
+/\ page = "open"
+/\ approved = "none"
+/\ told = FALSE
+/\ sent = "none"
+/\ scanned = {"A"}
+/\ approval = "none"
+
+State 4: <AgentPostsSend line 52, col 3 to line 54, col 58 of module SendFirstDraft>
+/\ draft = "A"
+/\ shown = "A"
+/\ page = "open"
+/\ approved = "A"
+/\ told = FALSE
+/\ sent = "none"
+/\ scanned = {"A"}
+/\ approval = "agent"
+
+State 5: <ProcessSends line 58, col 3 to line 60, col 66 of module SendFirstDraft>
+/\ draft = "A"
+/\ shown = "A"
+/\ page = "gone"
+/\ approved = "A"
+/\ told = FALSE
+/\ sent = "A"
+/\ scanned = {"A"}
+/\ approval = "agent"
+
+Error: Invariant OnlyYouApprove is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ draft = "none"
+/\ shown = "none"
+/\ page = "closed"
+/\ approved = "none"
+/\ told = FALSE
+/\ sent = "none"
+/\ scanned = {}
+/\ approval = "none"
+
+State 2: <WriteDraft line 27, col 3 to line 29, col 62 of module SendFirstDraft>
+/\ draft = "A"
+/\ shown = "none"
+/\ page = "closed"
+/\ approved = "none"
+/\ told = FALSE
+/\ sent = "none"
+/\ scanned = {"A"}
+/\ approval = "none"
+
+State 3: <RewriteDraft line 34, col 3 to line 36, col 71 of module SendFirstDraft>
+/\ draft = "B"
+/\ shown = "none"
+/\ page = "closed"
+/\ approved = "none"
+/\ told = FALSE
+/\ sent = "none"
+/\ scanned = {"A"}
+/\ approval = "none"
+
+State 4: <OpenPage line 40, col 3 to line 42, col 65 of module SendFirstDraft>
+/\ draft = "B"
+/\ shown = "B"
+/\ page = "open"
+/\ approved = "none"
+/\ told = FALSE
+/\ sent = "none"
+/\ scanned = {"A"}
+/\ approval = "none"
+
+State 5: <AgentPostsSend line 52, col 3 to line 54, col 58 of module SendFirstDraft>
+/\ draft = "B"
+/\ shown = "B"
+/\ page = "open"
+/\ approved = "B"
+/\ told = FALSE
+/\ sent = "none"
+/\ scanned = {"A"}
+/\ approval = "agent"
+
+State 6: <ProcessSends line 58, col 3 to line 60, col 66 of module SendFirstDraft>
+/\ draft = "B"
+/\ shown = "B"
+/\ page = "gone"
+/\ approved = "B"
+/\ told = FALSE
+/\ sent = "B"
+/\ scanned = {"A"}
+/\ approval = "agent"
+
+Error: Invariant OnlyYouApprove is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ draft = "none"
+/\ shown = "none"
+/\ page = "closed"
+/\ approved = "none"
+/\ told = FALSE
+/\ sent = "none"
+/\ scanned = {}
+/\ approval = "none"
+
+State 2: <WriteDraft line 27, col 3 to line 29, col 62 of module SendFirstDraft>
+/\ draft = "A"
+/\ shown = "none"
+/\ page = "closed"
+/\ approved = "none"
+/\ told = FALSE
+/\ sent = "none"
+/\ scanned = {"A"}
+/\ approval = "none"
+
+State 3: <OpenPage line 40, col 3 to line 42, col 65 of module SendFirstDraft>
+/\ draft = "A"
+/\ shown = "A"
+/\ page = "open"
+/\ approved = "none"
+/\ told = FALSE
+/\ sent = "none"
+/\ scanned = {"A"}
+/\ approval = "none"
+
+State 4: <RewriteDraft line 34, col 3 to line 36, col 71 of module SendFirstDraft>
+/\ draft = "B"
+/\ shown = "A"
+/\ page = "open"
+/\ approved = "none"
+/\ told = FALSE
+/\ sent = "none"
+/\ scanned = {"A"}
+/\ approval = "none"
+
+State 5: <AgentPostsSend line 52, col 3 to line 54, col 58 of module SendFirstDraft>
+/\ draft = "B"
+/\ shown = "A"
+/\ page = "open"
+/\ approved = "A"
+/\ told = FALSE
+/\ sent = "none"
+/\ scanned = {"A"}
+/\ approval = "agent"
+
+State 6: <ProcessSends line 58, col 3 to line 60, col 66 of module SendFirstDraft>
+/\ draft = "B"
+/\ shown = "A"
+/\ page = "gone"
+/\ approved = "A"
+/\ told = FALSE
+/\ sent = "B"
+/\ scanned = {"A"}
+/\ approval = "agent"
+
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 3.9E-18
+27 states generated, 24 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 6.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 4 and the 95th percentile is 3).
+Finished in 00s at (2026-10-24 18:00:13)

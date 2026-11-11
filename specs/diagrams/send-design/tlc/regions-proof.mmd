@@ -1,0 +1,39 @@
+---
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  %% self-loops left out
+  state "Before the draft | Nothing drafted" as p0
+  state "Draft as scanned | Drafted" as p1
+  state "Draft as scanned | Page closed, nothing sent" as p2
+  state "Draft as scanned | Send failed, you were told" as p3
+  state "Draft as scanned | Sent what you approved" as p4
+  state "Draft as scanned | Waiting for your approval" as p5
+  state "Draft as scanned | You approved" as p6
+  state "Draft as scanned | You approved, nothing went out" as p7
+  state "Draft rewritten after the scan | Drafted" as p8
+  state "Draft rewritten after the scan | Page closed, nothing sent" as p9
+  state "Draft rewritten after the scan | Send failed, you were told" as p10
+  state "Draft rewritten after the scan | Sent what you approved" as p11
+  state "Draft rewritten after the scan | Waiting for your approval" as p12
+  state "Draft rewritten after the scan | You approved" as p13
+  state "Draft rewritten after the scan | You approved, nothing went out" as p14
+  [*] --> p0
+  p0 --> p1 : the agent writes the draft
+  p1 --> p8 : the draft and its hash are rewritten
+  p1 --> p5 : the agent runs handoff send
+  p8 --> p12 : the agent runs handoff send
+  p5 --> p12 : the draft and its hash are rewritten
+  p5 --> p2 : the confirmation process dies
+  p5 --> p6 : you approve the send
+  p12 --> p9 : the confirmation process dies
+  p12 --> p13 : you approve the send
+  p6 --> p4 : the CLI sends
+  p6 --> p7 : the confirmation process dies
+  p13 --> p11 : the CLI sends
+  p13 --> p14 : the confirmation process dies
+  p7 --> p3 : handoff status reports the failed send
+  p14 --> p10 : handoff status reports the failed send

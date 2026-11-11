@@ -1,0 +1,145 @@
+{
+  "view": "customer",
+  "modelStates": 63,
+  "modelTransitions": 99,
+  "chartStates": 22,
+  "chartTransitions": 22,
+  "chartStatus": {
+    "works": 18,
+    "fixed": 0,
+    "after": 0,
+    "mixed": 0,
+    "wrong": 4
+  },
+  "mixedStatus": [],
+  "chartGroups": [
+    {
+      "name": "Setting up",
+      "color": "#d1f2eb",
+      "states": 1
+    },
+    {
+      "name": "Answering",
+      "color": "#d6eaf8",
+      "states": 3
+    },
+    {
+      "name": "Waits for you",
+      "color": "#e8daef",
+      "states": 2
+    },
+    {
+      "name": "Answer sent",
+      "color": "#fdebd0",
+      "states": 5
+    }
+  ],
+  "mixedGroups": [],
+  "regions": {
+    "drawn": true,
+    "states": [
+      11,
+      11
+    ],
+    "transitions": 22,
+    "all": 30,
+    "flat": {
+      "states": 59,
+      "transitions": 97
+    }
+  },
+  "classes": [
+    {
+      "n": 1,
+      "end": "Auto grant written by the agent: Answer sent under a grant you never made",
+      "invariant": "OnlyYourGrants",
+      "rule": "An answer goes out without your review only under a grant you set in person.",
+      "cause": null,
+      "readerSteps": 4,
+      "modelSteps": 5,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the answer passes the send checks"
+      ],
+      "startsHere": false,
+      "fix": null
+    },
+    {
+      "n": 2,
+      "end": "Auto grant, Bob trusted, section removed: Answer sent with a removed section",
+      "invariant": "RemovedStaysOut",
+      "rule": "Once you remove a section from a pack, no answer carries it out without your review.",
+      "cause": null,
+      "readerSteps": 6,
+      "modelSteps": 7,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the answer passes the send checks"
+      ],
+      "startsHere": false,
+      "fix": null
+    },
+    {
+      "n": 3,
+      "end": "Auto grant, revoked, Bob trusted: Answer sent after you revoked",
+      "invariant": "RevokeStopsAnswers",
+      "rule": "No answer goes out under a grant you revoked.",
+      "cause": null,
+      "readerSteps": 6,
+      "modelSteps": 7,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the answer passes the send checks"
+      ],
+      "startsHere": false,
+      "fix": null
+    },
+    {
+      "n": 4,
+      "end": "Auto grant, revoked, Bob trusted, section removed: Answer sent after you revoked, with a removed section",
+      "invariant": "RemovedStaysOut",
+      "rule": "Once you remove a section from a pack, no answer carries it out without your review.",
+      "cause": null,
+      "readerSteps": 7,
+      "modelSteps": 8,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the answer passes the send checks"
+      ],
+      "startsHere": false,
+      "fix": null
+    },
+    {
+      "n": 5,
+      "end": "Auto grant, revoked, Bob trusted, section removed: Answer sent after you revoked",
+      "invariant": "RevokeStopsAnswers",
+      "rule": "No answer goes out under a grant you revoked.",
+      "cause": null,
+      "readerSteps": 7,
+      "modelSteps": 8,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the answer passes the send checks"
+      ],
+      "startsHere": false,
+      "fix": null
+    },
+    {
+      "n": 6,
+      "end": "Auto grant, revoked, Bob trusted, section removed: Answer sent after you revoked, with a removed section",
+      "invariant": "RevokeStopsAnswers",
+      "rule": "No answer goes out under a grant you revoked.",
+      "cause": null,
+      "readerSteps": 7,
+      "modelSteps": 8,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the answer passes the send checks"
+      ],
+      "startsHere": false,
+      "fix": null
+    }
+  ],
+  "codeLike": [],
+  "brokenProperties": []
+}

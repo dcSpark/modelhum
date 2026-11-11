@@ -1,0 +1,40 @@
+strict digraph DiskGraph {
+nodesep=0.35;
+subgraph cluster_graph {
+color="white";
+7318228148451515593 [label="/\\ proc = \"alive\"\n/\\ sends = 1\n/\\ stored = 0\n/\\ relay = \"empty\"\n/\\ status = \"sending\"\n/\\ built = 1\n/\\ copies = 0",style = filled]
+7318228148451515593 -> 181949565071209557 [label="StoredAndAnswered",color="black",fontcolor="black"];
+181949565071209557 [label="/\\ proc = \"alive\"\n/\\ sends = 1\n/\\ stored = 1\n/\\ relay = \"stored\"\n/\\ status = \"sent\"\n/\\ built = 1\n/\\ copies = 1"];
+7318228148451515593 -> 9188184443458627980 [label="StoredAnswerLost",color="black",fontcolor="black"];
+9188184443458627980 [label="/\\ proc = \"alive\"\n/\\ sends = 1\n/\\ stored = 1\n/\\ relay = \"stored\"\n/\\ status = \"sending\"\n/\\ built = 1\n/\\ copies = 1"];
+7318228148451515593 -> -4293045519303044555 [label="RelayUnreachable",color="black",fontcolor="black"];
+-4293045519303044555 [label="/\\ proc = \"alive\"\n/\\ sends = 1\n/\\ stored = 0\n/\\ relay = \"empty\"\n/\\ status = \"failed\"\n/\\ built = 1\n/\\ copies = 0"];
+7318228148451515593 -> -6130945627221982049 [label="ProcessDies",color="black",fontcolor="black"];
+-6130945627221982049 [label="/\\ proc = \"dead\"\n/\\ sends = 1\n/\\ stored = 0\n/\\ relay = \"empty\"\n/\\ status = \"sending\"\n/\\ built = 1\n/\\ copies = 0"];
+9188184443458627980 -> 181949565071209557 [label="RetryArrives",color="black",fontcolor="black"];
+9188184443458627980 -> 4059565878414568416 [label="ProcessDies",color="black",fontcolor="black"];
+4059565878414568416 [label="/\\ proc = \"dead\"\n/\\ sends = 1\n/\\ stored = 1\n/\\ relay = \"stored\"\n/\\ status = \"sending\"\n/\\ built = 1\n/\\ copies = 1"];
+-4293045519303044555 -> -4097654970908213335 [label="YouSendAgain",color="black",fontcolor="black"];
+-4097654970908213335 [label="/\\ proc = \"alive\"\n/\\ sends = 2\n/\\ stored = 0\n/\\ relay = \"empty\"\n/\\ status = \"sending\"\n/\\ built = 2\n/\\ copies = 0"];
+-6130945627221982049 -> 7318228148451515593 [label="ResumeFromRecord",color="black",fontcolor="black"];
+4059565878414568416 -> 9188184443458627980 [label="ResumeFromRecord",color="black",fontcolor="black"];
+-4097654970908213335 -> -801075363855111469 [label="StoredAndAnswered",color="black",fontcolor="black"];
+-801075363855111469 [label="/\\ proc = \"alive\"\n/\\ sends = 2\n/\\ stored = 2\n/\\ relay = \"stored\"\n/\\ status = \"sent\"\n/\\ built = 2\n/\\ copies = 1"];
+-4097654970908213335 -> -7130431746791877263 [label="StoredAnswerLost",color="black",fontcolor="black"];
+-7130431746791877263 [label="/\\ proc = \"alive\"\n/\\ sends = 2\n/\\ stored = 2\n/\\ relay = \"stored\"\n/\\ status = \"sending\"\n/\\ built = 2\n/\\ copies = 1"];
+-4097654970908213335 -> 4886091673954956072 [label="RelayUnreachable",color="black",fontcolor="black"];
+4886091673954956072 [label="/\\ proc = \"alive\"\n/\\ sends = 2\n/\\ stored = 0\n/\\ relay = \"empty\"\n/\\ status = \"failed\"\n/\\ built = 2\n/\\ copies = 0"];
+-4097654970908213335 -> 596485431653197823 [label="ProcessDies",color="black",fontcolor="black"];
+596485431653197823 [label="/\\ proc = \"dead\"\n/\\ sends = 2\n/\\ stored = 0\n/\\ relay = \"empty\"\n/\\ status = \"sending\"\n/\\ built = 2\n/\\ copies = 0"];
+-7130431746791877263 -> -801075363855111469 [label="RetryArrives",color="black",fontcolor="black"];
+-7130431746791877263 -> -2675390364988205283 [label="ProcessDies",color="black",fontcolor="black"];
+-2675390364988205283 [label="/\\ proc = \"dead\"\n/\\ sends = 2\n/\\ stored = 2\n/\\ relay = \"stored\"\n/\\ status = \"sending\"\n/\\ built = 2\n/\\ copies = 1"];
+596485431653197823 -> -4097654970908213335 [label="ResumeFromRecord",color="black",fontcolor="black"];
+-2675390364988205283 -> -7130431746791877263 [label="ResumeFromRecord",color="black",fontcolor="black"];
+{rank = same; 7318228148451515593;}
+{rank = same; 9188184443458627980;-6130945627221982049;-4293045519303044555;}
+{rank = same; 4059565878414568416;-4097654970908213335;}
+{rank = same; 596485431653197823;-7130431746791877263;}
+{rank = same; -2675390364988205283;}
+}
+}

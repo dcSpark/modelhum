@@ -1,0 +1,230 @@
+---
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  %% self-loops left out
+  state "No handoff yet, watcher crashed | No session open" as p0
+  state "No handoff yet, watcher crashed | Session busy" as p1
+  state "No handoff yet, watcher crashed | Session idle, no waiter" as p2
+  state "No handoff yet, watcher crashed | Session idle, waiter armed" as p3
+  state "No handoff yet | No session open" as p4
+  state "No handoff yet | Session busy" as p5
+  state "No handoff yet | Session idle, no waiter" as p6
+  state "No handoff yet | Session idle, waiter armed" as p7
+  state "On the relay, watcher crashed | No session open" as p8
+  state "On the relay, watcher crashed | Session busy" as p9
+  state "On the relay, watcher crashed | Session idle, no waiter" as p10
+  state "On the relay, watcher crashed | Session idle, waiter armed" as p11
+  state "On the relay | No session open" as p12
+  state "On the relay | Session busy" as p13
+  state "On the relay | Session idle, no waiter" as p14
+  state "On the relay | Session idle, waiter armed" as p15
+  state "Read | No session open" as p16
+  state "Read | Session busy" as p17
+  state "Read | Session busy, told" as p18
+  state "Read | Session busy, told about a handoff you read" as p19
+  state "Read | Session busy, told twice" as p20
+  state "Read | Session idle, no waiter" as p21
+  state "Read | Session idle, no waiter, told" as p22
+  state "Read | Session idle, no waiter, told about a handoff you read" as p23
+  state "Read | Session idle, no waiter, told twice" as p24
+  state "Read | Session idle, waiter armed" as p25
+  state "Read | Session idle, waiter armed, told" as p26
+  state "Read | Session idle, waiter armed, told about a handoff you read" as p27
+  state "Read | Session idle, waiter armed, told twice" as p28
+  state "Stored and announced | No session open" as p29
+  state "Stored and announced | Session busy" as p30
+  state "Stored and announced | Session busy, told" as p31
+  state "Stored and announced | Session busy, told twice" as p32
+  state "Stored and announced | Session idle, no waiter" as p33
+  state "Stored and announced | Session idle, no waiter, told" as p34
+  state "Stored and announced | Session idle, no waiter, told twice" as p35
+  state "Stored and announced | Session idle, waiter armed" as p36
+  state "Stored and announced | Session idle, waiter armed, told" as p37
+  state "Stored and announced | Session idle, waiter armed, told twice" as p38
+  state "Stored, not announced, watcher crashed | No session open" as p39
+  state "Stored, not announced, watcher crashed | Session busy" as p40
+  state "Stored, not announced, watcher crashed | Session busy, told" as p41
+  state "Stored, not announced, watcher crashed | Session idle, no waiter" as p42
+  state "Stored, not announced, watcher crashed | Session idle, no waiter, told" as p43
+  state "Stored, not announced, watcher crashed | Session idle, waiter armed" as p44
+  state "Stored, not announced, watcher crashed | Session idle, waiter armed, told" as p45
+  state "Stored, not announced | No session open" as p46
+  state "Stored, not announced | Session busy" as p47
+  state "Stored, not announced | Session busy, told" as p48
+  state "Stored, not announced | Session idle, no waiter" as p49
+  state "Stored, not announced | Session idle, no waiter, told" as p50
+  state "Stored, not announced | Session idle, waiter armed" as p51
+  state "Stored, not announced | Session idle, waiter armed, told" as p52
+  [*] --> p4
+  p4 --> p12 : a colleague sends you a handoff
+  p4 --> p0 : the watcher crashes
+  p4 --> p6 : you open a session
+  p12 --> p46 : the watcher stores it
+  p12 --> p8 : the watcher crashes
+  p12 --> p14 : you open a session
+  p0 --> p8 : a colleague sends you a handoff
+  p0 --> p4 : the watcher restarts
+  p0 --> p2 : you open a session
+  p6 --> p14 : a colleague sends you a handoff
+  p6 --> p2 : the watcher crashes
+  p6 --> p5 : you send a prompt
+  p46 --> p29 : the watcher announces it
+  p46 --> p39 : the watcher crashes
+  p46 --> p50 : you open a session
+  p46 --> p16 : you read it in another session
+  p8 --> p12 : the watcher restarts
+  p8 --> p10 : you open a session
+  p14 --> p49 : the watcher stores it
+  p14 --> p10 : the watcher crashes
+  p14 --> p13 : you send a prompt
+  p2 --> p10 : a colleague sends you a handoff
+  p2 --> p6 : the watcher restarts
+  p2 --> p1 : you send a prompt
+  p5 --> p13 : a colleague sends you a handoff
+  p5 --> p1 : the watcher crashes
+  p5 --> p7 : the agent finishes its turn
+  p5 --> p7 : you press Esc
+  p5 --> p6 : you press Esc
+  p29 --> p34 : you open a session
+  p29 --> p16 : you read it in another session
+  p39 --> p46 : the watcher restarts
+  p39 --> p43 : you open a session
+  p39 --> p16 : you read it in another session
+  p50 --> p34 : the watcher announces it
+  p50 --> p43 : the watcher crashes
+  p50 --> p48 : you send a prompt
+  p50 --> p22 : you read it in another session
+  p16 --> p21 : you open a session
+  p10 --> p14 : the watcher restarts
+  p10 --> p9 : you send a prompt
+  p49 --> p33 : the watcher announces it
+  p49 --> p42 : the watcher crashes
+  p49 --> p47 : you send a prompt
+  p49 --> p21 : you read it in another session
+  p13 --> p47 : the watcher stores it
+  p13 --> p47 : the agent runs handoff inbox first
+  p13 --> p9 : the watcher crashes
+  p13 --> p15 : the agent finishes its turn
+  p13 --> p15 : you press Esc
+  p13 --> p14 : you press Esc
+  p1 --> p9 : a colleague sends you a handoff
+  p1 --> p5 : the watcher restarts
+  p1 --> p3 : the agent finishes its turn
+  p1 --> p3 : you press Esc
+  p1 --> p2 : you press Esc
+  p7 --> p15 : a colleague sends you a handoff
+  p7 --> p3 : the watcher crashes
+  p7 --> p5 : you send a prompt
+  p34 --> p32 : you send a prompt
+  p34 --> p22 : you read it in another session
+  p43 --> p50 : the watcher restarts
+  p43 --> p41 : you send a prompt
+  p43 --> p22 : you read it in another session
+  p48 --> p31 : the watcher announces it
+  p48 --> p41 : the watcher crashes
+  p48 --> p52 : the agent finishes its turn
+  p48 --> p52 : you press Esc
+  p48 --> p50 : you press Esc
+  p48 --> p18 : you read it in another session
+  p22 --> p18 : you send a prompt
+  p21 --> p17 : you send a prompt
+  p9 --> p40 : the agent runs handoff inbox first
+  p9 --> p13 : the watcher restarts
+  p9 --> p11 : the agent finishes its turn
+  p9 --> p11 : you press Esc
+  p9 --> p10 : you press Esc
+  p33 --> p31 : you send a prompt
+  p33 --> p21 : you read it in another session
+  p42 --> p49 : the watcher restarts
+  p42 --> p40 : you send a prompt
+  p42 --> p21 : you read it in another session
+  p47 --> p30 : the watcher announces it
+  p47 --> p40 : the watcher crashes
+  p47 --> p51 : the agent finishes its turn
+  p47 --> p51 : you press Esc
+  p47 --> p49 : you press Esc
+  p47 --> p17 : you read it in another session
+  p15 --> p51 : the watcher stores it
+  p15 --> p11 : the watcher crashes
+  p15 --> p13 : you send a prompt
+  p3 --> p11 : a colleague sends you a handoff
+  p3 --> p7 : the watcher restarts
+  p3 --> p1 : you send a prompt
+  p32 --> p38 : the agent finishes its turn
+  p32 --> p38 : you press Esc
+  p32 --> p35 : you press Esc
+  p32 --> p20 : you read it in another session
+  p22 --> p19 : you send a prompt
+  p21 --> p19 : you send a prompt
+  p41 --> p48 : the watcher restarts
+  p41 --> p45 : the agent finishes its turn
+  p41 --> p45 : you press Esc
+  p41 --> p43 : you press Esc
+  p41 --> p18 : you read it in another session
+  p31 --> p37 : the agent finishes its turn
+  p31 --> p37 : you press Esc
+  p31 --> p34 : you press Esc
+  p31 --> p18 : you read it in another session
+  p52 --> p37 : the watcher announces it
+  p52 --> p45 : the watcher crashes
+  p52 --> p48 : you send a prompt
+  p52 --> p26 : you read it in another session
+  p18 --> p26 : the agent finishes its turn
+  p18 --> p26 : you press Esc
+  p18 --> p22 : you press Esc
+  p17 --> p25 : the agent finishes its turn
+  p17 --> p25 : you press Esc
+  p17 --> p21 : you press Esc
+  p40 --> p47 : the watcher restarts
+  p40 --> p44 : the agent finishes its turn
+  p40 --> p44 : you press Esc
+  p40 --> p42 : you press Esc
+  p40 --> p17 : you read it in another session
+  p11 --> p15 : the watcher restarts
+  p11 --> p9 : you send a prompt
+  p30 --> p36 : the agent finishes its turn
+  p30 --> p36 : you press Esc
+  p30 --> p33 : you press Esc
+  p30 --> p17 : you read it in another session
+  p51 --> p36 : the watcher announces it
+  p51 --> p44 : the watcher crashes
+  p51 --> p47 : you send a prompt
+  p51 --> p25 : you read it in another session
+  p38 --> p32 : you send a prompt
+  p38 --> p28 : you read it in another session
+  p35 --> p32 : you send a prompt
+  p35 --> p24 : you read it in another session
+  p20 --> p28 : the agent finishes its turn
+  p20 --> p28 : you press Esc
+  p20 --> p24 : you press Esc
+  p19 --> p27 : the agent finishes its turn
+  p19 --> p27 : you press Esc
+  p19 --> p23 : you press Esc
+  p45 --> p52 : the watcher restarts
+  p45 --> p41 : you send a prompt
+  p45 --> p26 : you read it in another session
+  p37 --> p32 : the waiter wakes the session
+  p37 --> p32 : you send a prompt
+  p37 --> p26 : you read it in another session
+  p26 --> p18 : you send a prompt
+  p25 --> p17 : you send a prompt
+  p44 --> p51 : the watcher restarts
+  p44 --> p40 : you send a prompt
+  p44 --> p25 : you read it in another session
+  p37 --> p31 : you send a prompt
+  p34 --> p31 : you send a prompt
+  p36 --> p31 : the waiter wakes the session
+  p36 --> p31 : you send a prompt
+  p36 --> p25 : you read it in another session
+  p28 --> p20 : you send a prompt
+  p24 --> p20 : you send a prompt
+  p27 --> p19 : you send a prompt
+  p23 --> p19 : you send a prompt
+  p26 --> p19 : the waiter wakes the session
+  p26 --> p19 : you send a prompt
+  p25 --> p19 : the waiter wakes the session
+  p25 --> p19 : you send a prompt

@@ -1,0 +1,19 @@
+# The Handoff lite relay. It has no npm dependencies: Node runs the TypeScript sources directly.
+# Build from this directory:  docker build -t handoff-relay lite/relay
+FROM node:26-bookworm-slim
+
+ENV NODE_ENV=production \
+    PORT=8080 \
+    HANDOFF_DB=/data/relay.db
+
+RUN install -d -o node -g node /data
+WORKDIR /opt/handoff
+COPY --chown=node:node src ./src
+
+USER node
+EXPOSE 8080
+VOLUME ["/data"]
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
+  CMD node -e "fetch('http://127.0.0.1:' + process.env.PORT + '/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+
+CMD ["node", "src/main.ts"]

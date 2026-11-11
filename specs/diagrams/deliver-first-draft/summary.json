@@ -1,0 +1,101 @@
+{
+  "view": "customer",
+  "modelStates": 27,
+  "modelTransitions": 28,
+  "chartStates": 14,
+  "chartTransitions": 17,
+  "chartStatus": {
+    "works": 7,
+    "wrong": 7,
+    "fixed": 0,
+    "mixed": 0,
+    "after": 0
+  },
+  "mixedStatus": [],
+  "chartGroups": [
+    {
+      "name": "Sending",
+      "color": "#d6eaf8",
+      "states": 6
+    },
+    {
+      "name": "Sent",
+      "color": "#fdebd0",
+      "states": 2
+    },
+    {
+      "name": "Not sent",
+      "color": "#e5e7e9",
+      "states": 6
+    }
+  ],
+  "mixedGroups": [],
+  "regions": {
+    "drawn": false,
+    "why": "\"On the relay once: Status says failed\" is \"Breaks a rule\", and its two region states would show \"Works\""
+  },
+  "classes": [
+    {
+      "n": 1,
+      "end": "On the relay once: Status says failed",
+      "invariant": "StatusTellsTheTruth",
+      "rule": "handoff status never says a send failed while the relay holds that message.",
+      "cause": null,
+      "readerSteps": 2,
+      "modelSteps": 3,
+      "counterexamples": 2,
+      "lastSteps": [
+        "the retry reaches the relay"
+      ],
+      "startsHere": false,
+      "fix": null
+    },
+    {
+      "n": 2,
+      "end": "On the relay once: Status says not sent",
+      "invariant": "StatusTellsTheTruth",
+      "rule": "handoff status never says a send failed while the relay holds that message.",
+      "cause": null,
+      "readerSteps": 3,
+      "modelSteps": 4,
+      "counterexamples": 2,
+      "lastSteps": [
+        "10 minutes pass"
+      ],
+      "startsHere": false,
+      "fix": null
+    },
+    {
+      "n": 3,
+      "end": "On the relay twice: Sending",
+      "invariant": "DeliveredOnce",
+      "rule": "Your colleague gets each handoff once, however often the CLI retries.",
+      "cause": null,
+      "readerSteps": 4,
+      "modelSteps": 5,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the relay stores it, the answer is lost"
+      ],
+      "startsHere": false,
+      "fix": null
+    },
+    {
+      "n": 4,
+      "end": "On the relay twice: Status says sent",
+      "invariant": "DeliveredOnce",
+      "rule": "Your colleague gets each handoff once, however often the CLI retries.",
+      "cause": null,
+      "readerSteps": 4,
+      "modelSteps": 5,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the relay stores it and answers"
+      ],
+      "startsHere": false,
+      "fix": null
+    }
+  ],
+  "codeLike": [],
+  "brokenProperties": []
+}

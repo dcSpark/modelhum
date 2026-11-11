@@ -1,0 +1,238 @@
+{
+  "view": "customer",
+  "second": {
+    "role": "fix",
+    "label": "draft 2",
+    "lacks": []
+  },
+  "modelStates": 27,
+  "modelTransitions": 26,
+  "chartStates": 21,
+  "chartTransitions": 25,
+  "chartStatus": {
+    "works": 12,
+    "wrong": 0,
+    "fixed": 9,
+    "mixed": 0,
+    "after": 0,
+    "worse": 0
+  },
+  "mixedStatus": [],
+  "chartGroups": [
+    {
+      "name": "Drafting",
+      "color": "#d1f2eb",
+      "states": 3
+    },
+    {
+      "name": "Waiting for you",
+      "color": "#d6eaf8",
+      "states": 2
+    },
+    {
+      "name": "Approved",
+      "color": "#e8daef",
+      "states": 4
+    },
+    {
+      "name": "Sent",
+      "color": "#fdebd0",
+      "states": 6
+    },
+    {
+      "name": "Not sent",
+      "color": "#e5e7e9",
+      "states": 6
+    }
+  ],
+  "mixedGroups": [],
+  "regions": {
+    "drawn": false,
+    "why": "\"Draft rewritten after the scan: Sent what you approved\" is \"Fixed in draft 2\", and its two region states would show \"Works\""
+  },
+  "classes": [
+    {
+      "n": 1,
+      "end": "Draft as scanned: Sent without your approval",
+      "invariant": "OnlyYouApprove",
+      "rule": "Nothing leaves your machine unless you approved it in person.",
+      "cause": null,
+      "readerSteps": 4,
+      "modelSteps": 5,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the CLI sends"
+      ],
+      "startsHere": false,
+      "fix": "Draft as scanned: Waiting for your approval"
+    },
+    {
+      "n": 2,
+      "end": "Draft as scanned: You approved, nothing went out",
+      "invariant": "ToldWhenSendFails",
+      "rule": "If you approved a send and nothing went out, you are told so.",
+      "cause": null,
+      "readerSteps": 4,
+      "modelSteps": 5,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the confirmation process dies"
+      ],
+      "startsHere": false,
+      "fix": "same states, but the rule holds"
+    },
+    {
+      "n": 3,
+      "end": "Draft rewritten after the scan: Sent without your approval",
+      "invariant": "OnlyYouApprove",
+      "rule": "Nothing leaves your machine unless you approved it in person.",
+      "cause": null,
+      "readerSteps": 5,
+      "modelSteps": 6,
+      "counterexamples": 2,
+      "lastSteps": [
+        "the CLI sends"
+      ],
+      "startsHere": false,
+      "fix": "Draft rewritten after the scan: Waiting for your approval"
+    },
+    {
+      "n": 4,
+      "end": "Draft rewritten after the scan: Sent text that was never scanned",
+      "invariant": "SentWhatYouSaw",
+      "rule": "When you approve, what leaves your machine is exactly what the page showed you, and the CLI scanned that text for secrets.",
+      "cause": null,
+      "readerSteps": 5,
+      "modelSteps": 6,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the CLI sends"
+      ],
+      "startsHere": false,
+      "fix": "Draft rewritten after the scan: Sent what you approved"
+    },
+    {
+      "n": 5,
+      "end": "Draft rewritten after the scan: Sent text you never saw",
+      "invariant": "SentWhatYouSaw",
+      "rule": "When you approve, what leaves your machine is exactly what the page showed you, and the CLI scanned that text for secrets.",
+      "cause": null,
+      "readerSteps": 5,
+      "modelSteps": 6,
+      "counterexamples": 1,
+      "lastSteps": [
+        "the CLI sends"
+      ],
+      "startsHere": false,
+      "fix": "Draft rewritten after the scan: Sent what you approved"
+    },
+    {
+      "n": 6,
+      "end": "Draft rewritten after the scan: You approved, nothing went out",
+      "invariant": "ToldWhenSendFails",
+      "rule": "If you approved a send and nothing went out, you are told so.",
+      "cause": null,
+      "readerSteps": 5,
+      "modelSteps": 6,
+      "counterexamples": 2,
+      "lastSteps": [
+        "the confirmation process dies"
+      ],
+      "startsHere": false,
+      "fix": "same states, but the rule holds"
+    }
+  ],
+  "codeLike": [],
+  "uncited": {
+    "specs/models/send/SendFirstDraft.tla": [
+      {
+        "line": 34,
+        "action": "RewriteDraft",
+        "condition": "approval = \"none\""
+      },
+      {
+        "line": 34,
+        "action": "RewriteDraft",
+        "condition": "page # \"gone\""
+      },
+      {
+        "line": 40,
+        "action": "OpenPage",
+        "condition": "draft # \"none\""
+      },
+      {
+        "line": 45,
+        "action": "PersonClicksSend",
+        "condition": "page = \"open\""
+      },
+      {
+        "line": 52,
+        "action": "AgentPostsSend",
+        "condition": "page = \"open\""
+      },
+      {
+        "line": 58,
+        "action": "ProcessSends",
+        "condition": "approval # \"none\""
+      },
+      {
+        "line": 64,
+        "action": "ProcessDies",
+        "condition": "sent = \"none\""
+      }
+    ],
+    "specs/models/send/Send.tla": [
+      {
+        "line": 34,
+        "action": "RewriteDraft",
+        "condition": "approval = \"none\""
+      },
+      {
+        "line": 34,
+        "action": "RewriteDraft",
+        "condition": "page # \"gone\""
+      },
+      {
+        "line": 41,
+        "action": "OpenPage",
+        "condition": "draft # \"none\""
+      },
+      {
+        "line": 46,
+        "action": "PersonClicksSend",
+        "condition": "page = \"open\""
+      },
+      {
+        "line": 54,
+        "action": "AgentPostsSend",
+        "condition": "page = \"open\""
+      },
+      {
+        "line": 61,
+        "action": "ProcessSends",
+        "condition": "approval # \"none\""
+      },
+      {
+        "line": 67,
+        "action": "ProcessDies",
+        "condition": "sent = \"none\""
+      },
+      {
+        "line": 73,
+        "action": "ReportFailure",
+        "condition": "page = \"gone\""
+      },
+      {
+        "line": 73,
+        "action": "ReportFailure",
+        "condition": "sent = \"none\""
+      },
+      {
+        "line": 73,
+        "action": "ReportFailure",
+        "condition": "approval = \"person\""
+      }
+    ]
+  },
+  "brokenProperties": []
+}

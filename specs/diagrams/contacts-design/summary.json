@@ -1,0 +1,40 @@
+{
+  "view": "customer",
+  "modelStates": 12,
+  "modelTransitions": 15,
+  "chartStates": 9,
+  "chartTransitions": 14,
+  "chartStatus": {
+    "works": 9,
+    "wrong": 0,
+    "fixed": 0,
+    "mixed": 0,
+    "after": 0
+  },
+  "mixedStatus": [],
+  "chartGroups": [
+    {
+      "name": "Connecting",
+      "color": "#d6eaf8",
+      "states": 2
+    },
+    {
+      "name": "Contacts",
+      "color": "#d1f2eb",
+      "states": 4
+    },
+    {
+      "name": "Key changed",
+      "color": "#fdebd0",
+      "states": 3
+    }
+  ],
+  "mixedGroups": [],
+  "regions": {
+    "drawn": false,
+    "why": "11 region states are not fewer than the 9 flat states"
+  },
+  "classes": [],
+  "codeLike": [],
+  "brokenProperties": []
+}

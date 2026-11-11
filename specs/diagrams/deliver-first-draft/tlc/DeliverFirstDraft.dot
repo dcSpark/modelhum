@@ -1,0 +1,67 @@
+strict digraph DiskGraph {
+nodesep=0.35;
+subgraph cluster_graph {
+color="white";
+-3191474978361024070 [label="/\\ proc = \"alive\"\n/\\ sends = 1\n/\\ stored = 0\n/\\ relay = \"empty\"\n/\\ status = \"sending\"\n/\\ built = 1\n/\\ copies = 0",style = filled]
+-3191474978361024070 -> 420485875971486821 [label="StoredAndAnswered",color="black",fontcolor="black"];
+420485875971486821 [label="/\\ proc = \"alive\"\n/\\ sends = 1\n/\\ stored = 1\n/\\ relay = \"stored\"\n/\\ status = \"sent\"\n/\\ built = 1\n/\\ copies = 1"];
+-3191474978361024070 -> 8772682512735015279 [label="StoredAnswerLost",color="black",fontcolor="black"];
+8772682512735015279 [label="/\\ proc = \"alive\"\n/\\ sends = 1\n/\\ stored = 1\n/\\ relay = \"stored\"\n/\\ status = \"sending\"\n/\\ built = 2\n/\\ copies = 1"];
+-3191474978361024070 -> -5716684918096382403 [label="RelayUnreachable",color="black",fontcolor="black"];
+-5716684918096382403 [label="/\\ proc = \"alive\"\n/\\ sends = 1\n/\\ stored = 0\n/\\ relay = \"empty\"\n/\\ status = \"failed\"\n/\\ built = 1\n/\\ copies = 0"];
+-3191474978361024070 -> 6973702056812744526 [label="ProcessDies",color="black",fontcolor="black"];
+6973702056812744526 [label="/\\ proc = \"dead\"\n/\\ sends = 1\n/\\ stored = 0\n/\\ relay = \"empty\"\n/\\ status = \"sending\"\n/\\ built = 1\n/\\ copies = 0"];
+8772682512735015279 -> -3154669678451873270 [label="RetryArrives",color="black",fontcolor="black"];
+-3154669678451873270 [label="/\\ proc = \"alive\"\n/\\ sends = 1\n/\\ stored = 1\n/\\ relay = \"stored\"\n/\\ status = \"failed\"\n/\\ built = 2\n/\\ copies = 1"];
+8772682512735015279 -> 1242628248471064417 [label="ProcessDies",color="black",fontcolor="black"];
+1242628248471064417 [label="/\\ proc = \"dead\"\n/\\ sends = 1\n/\\ stored = 1\n/\\ relay = \"stored\"\n/\\ status = \"sending\"\n/\\ built = 2\n/\\ copies = 1"];
+-5716684918096382403 -> 6375540714364785801 [label="YouSendAgain",color="black",fontcolor="black"];
+6375540714364785801 [label="/\\ proc = \"alive\"\n/\\ sends = 2\n/\\ stored = 0\n/\\ relay = \"empty\"\n/\\ status = \"sending\"\n/\\ built = 2\n/\\ copies = 0"];
+6973702056812744526 -> -3723634381395030160 [label="StatusFallsBack",color="black",fontcolor="black"];
+-3723634381395030160 [label="/\\ proc = \"dead\"\n/\\ sends = 1\n/\\ stored = 0\n/\\ relay = \"empty\"\n/\\ status = \"not sent\"\n/\\ built = 1\n/\\ copies = 0"];
+-3154669678451873270 -> 1688016744797352623 [label="YouSendAgain",color="black",fontcolor="black"];
+1688016744797352623 [label="/\\ proc = \"alive\"\n/\\ sends = 2\n/\\ stored = 0\n/\\ relay = \"empty\"\n/\\ status = \"sending\"\n/\\ built = 3\n/\\ copies = 1"];
+1242628248471064417 -> 8655601379565163438 [label="StatusFallsBack",color="black",fontcolor="black"];
+8655601379565163438 [label="/\\ proc = \"dead\"\n/\\ sends = 1\n/\\ stored = 1\n/\\ relay = \"stored\"\n/\\ status = \"not sent\"\n/\\ built = 2\n/\\ copies = 1"];
+6375540714364785801 -> -4490178366476139418 [label="StoredAndAnswered",color="black",fontcolor="black"];
+-4490178366476139418 [label="/\\ proc = \"alive\"\n/\\ sends = 2\n/\\ stored = 2\n/\\ relay = \"stored\"\n/\\ status = \"sent\"\n/\\ built = 2\n/\\ copies = 1"];
+6375540714364785801 -> -8545498993859770793 [label="StoredAnswerLost",color="black",fontcolor="black"];
+-8545498993859770793 [label="/\\ proc = \"alive\"\n/\\ sends = 2\n/\\ stored = 2\n/\\ relay = \"stored\"\n/\\ status = \"sending\"\n/\\ built = 3\n/\\ copies = 1"];
+6375540714364785801 -> -5887901117828007890 [label="RelayUnreachable",color="black",fontcolor="black"];
+-5887901117828007890 [label="/\\ proc = \"alive\"\n/\\ sends = 2\n/\\ stored = 0\n/\\ relay = \"empty\"\n/\\ status = \"failed\"\n/\\ built = 2\n/\\ copies = 0"];
+6375540714364785801 -> -1510830165083374979 [label="ProcessDies",color="black",fontcolor="black"];
+-1510830165083374979 [label="/\\ proc = \"dead\"\n/\\ sends = 2\n/\\ stored = 0\n/\\ relay = \"empty\"\n/\\ status = \"sending\"\n/\\ built = 2\n/\\ copies = 0"];
+-3723634381395030160 -> 6375540714364785801 [label="YouSendAgain",color="black",fontcolor="black"];
+1688016744797352623 -> -8491024261928298431 [label="StoredAndAnswered",color="black",fontcolor="black"];
+-8491024261928298431 [label="/\\ proc = \"alive\"\n/\\ sends = 2\n/\\ stored = 3\n/\\ relay = \"stored\"\n/\\ status = \"sent\"\n/\\ built = 3\n/\\ copies = 2"];
+1688016744797352623 -> -2274797704862517850 [label="StoredAnswerLost",color="black",fontcolor="black"];
+-2274797704862517850 [label="/\\ proc = \"alive\"\n/\\ sends = 2\n/\\ stored = 3\n/\\ relay = \"stored\"\n/\\ status = \"sending\"\n/\\ built = 4\n/\\ copies = 2"];
+1688016744797352623 -> -2207172930537644536 [label="RelayUnreachable",color="black",fontcolor="black"];
+-2207172930537644536 [label="/\\ proc = \"alive\"\n/\\ sends = 2\n/\\ stored = 0\n/\\ relay = \"empty\"\n/\\ status = \"failed\"\n/\\ built = 3\n/\\ copies = 1"];
+1688016744797352623 -> -6620571616507274149 [label="ProcessDies",color="black",fontcolor="black"];
+-6620571616507274149 [label="/\\ proc = \"dead\"\n/\\ sends = 2\n/\\ stored = 0\n/\\ relay = \"empty\"\n/\\ status = \"sending\"\n/\\ built = 3\n/\\ copies = 1"];
+8655601379565163438 -> 1688016744797352623 [label="YouSendAgain",color="black",fontcolor="black"];
+-8545498993859770793 -> 1868790589188665625 [label="RetryArrives",color="black",fontcolor="black"];
+1868790589188665625 [label="/\\ proc = \"alive\"\n/\\ sends = 2\n/\\ stored = 2\n/\\ relay = \"stored\"\n/\\ status = \"failed\"\n/\\ built = 3\n/\\ copies = 1"];
+-8545498993859770793 -> -2168432119030343591 [label="ProcessDies",color="black",fontcolor="black"];
+-2168432119030343591 [label="/\\ proc = \"dead\"\n/\\ sends = 2\n/\\ stored = 2\n/\\ relay = \"stored\"\n/\\ status = \"sending\"\n/\\ built = 3\n/\\ copies = 1"];
+-1510830165083374979 -> 8056871463009262988 [label="StatusFallsBack",color="black",fontcolor="black"];
+8056871463009262988 [label="/\\ proc = \"dead\"\n/\\ sends = 2\n/\\ stored = 0\n/\\ relay = \"empty\"\n/\\ status = \"not sent\"\n/\\ built = 2\n/\\ copies = 0"];
+-2274797704862517850 -> -4741458920791391445 [label="RetryArrives",color="black",fontcolor="black"];
+-4741458920791391445 [label="/\\ proc = \"alive\"\n/\\ sends = 2\n/\\ stored = 3\n/\\ relay = \"stored\"\n/\\ status = \"failed\"\n/\\ built = 4\n/\\ copies = 2"];
+-2274797704862517850 -> -8579871857909797976 [label="ProcessDies",color="black",fontcolor="black"];
+-8579871857909797976 [label="/\\ proc = \"dead\"\n/\\ sends = 2\n/\\ stored = 3\n/\\ relay = \"stored\"\n/\\ status = \"sending\"\n/\\ built = 4\n/\\ copies = 2"];
+-6620571616507274149 -> 2366838560845757354 [label="StatusFallsBack",color="black",fontcolor="black"];
+2366838560845757354 [label="/\\ proc = \"dead\"\n/\\ sends = 2\n/\\ stored = 0\n/\\ relay = \"empty\"\n/\\ status = \"not sent\"\n/\\ built = 3\n/\\ copies = 1"];
+-2168432119030343591 -> 8331335136873416149 [label="StatusFallsBack",color="black",fontcolor="black"];
+8331335136873416149 [label="/\\ proc = \"dead\"\n/\\ sends = 2\n/\\ stored = 2\n/\\ relay = \"stored\"\n/\\ status = \"not sent\"\n/\\ built = 3\n/\\ copies = 1"];
+-8579871857909797976 -> 3556631365990084459 [label="StatusFallsBack",color="black",fontcolor="black"];
+3556631365990084459 [label="/\\ proc = \"dead\"\n/\\ sends = 2\n/\\ stored = 3\n/\\ relay = \"stored\"\n/\\ status = \"not sent\"\n/\\ built = 4\n/\\ copies = 2"];
+{rank = same; -3191474978361024070;}
+{rank = same; -5716684918096382403;6973702056812744526;8772682512735015279;}
+{rank = same; 6375540714364785801;-3723634381395030160;-3154669678451873270;1242628248471064417;}
+{rank = same; 8655601379565163438;1688016744797352623;-8545498993859770793;-1510830165083374979;}
+{rank = same; -2274797704862517850;-6620571616507274149;-2168432119030343591;}
+{rank = same; -8579871857909797976;}
+}
+}

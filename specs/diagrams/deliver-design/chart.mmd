@@ -1,0 +1,45 @@
+---
+title: "Getting a handoff to the relay, draft 2"
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  classDef group0 fill:#d6eaf8,stroke:#6b757c,color:#1b2631
+  classDef group1 fill:#fdebd0,stroke:#7f7668,color:#1b2631
+  classDef group2 fill:#e5e7e9,stroke:#737475,color:#1b2631
+  state "Legend" as legend {
+    state "Sending" as legendGroup0
+    state "Sent" as legendGroup1
+    state "Not sent" as legendGroup2
+  }
+  class legendGroup0 group0
+  class legendGroup1 group1
+  class legendGroup2 group2
+  state "Not on the relay" as g0 {
+    state "Sending" as s0
+    state "Sending, the CLI stopped" as s1
+    state "Status says failed" as s2
+  }
+  state "On the relay once" as g1 {
+    state "Sending" as s3
+    state "Sending, the CLI stopped" as s4
+    state "Status says sent" as s5
+  }
+  [*] --> s0
+  s0 --> s5 : the relay stores it and<br/>answers
+  s0 --> s3 : the relay stores it, the<br/>answer is lost
+  s0 --> s2 : the relay cannot be reached
+  s0 --> s1 : the CLI process dies
+  s3 --> s5 : the retry reaches the relay
+  s3 --> s4 : the CLI process dies
+  s2 --> s0 : you approve the draft again
+  s1 --> s0 : handoff status resumes the<br/>send
+  s4 --> s3 : handoff status resumes the<br/>send
+  class s0 group0
+  class s1 group0
+  class s2 group2
+  class s3 group0
+  class s4 group0
+  class s5 group1

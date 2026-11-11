@@ -1,0 +1,88 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 34 and seed -689777695228327326 with 1 worker on 18 cores with 27300MB heap and 64MB offheap memory [pid: 53347] (Mac OS X 27.0.1 aarch64, JetBrains s.r.o. 21.0.11 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /private/var/folders/dn/tn3mn1xd40l_vcpknskfwfyr0000gn/T/statechart-BkTMob/tlc/ContactsFirstDraft_rules.tla
+Parsing file /private/var/folders/dn/tn3mn1xd40l_vcpknskfwfyr0000gn/T/statechart-inputs-CjEo1d/Users/nicarq/kao-dev/agent-to-agent/specs/models/contacts/ContactsFirstDraft.tla
+Parsing file /private/var/folders/dn/tn3mn1xd40l_vcpknskfwfyr0000gn/T/tlc-fsuOqV/tmp/TLC.tla
+Parsing file /private/var/folders/dn/tn3mn1xd40l_vcpknskfwfyr0000gn/T/tlc-fsuOqV/tmp/Naturals.tla
+Parsing file /private/var/folders/dn/tn3mn1xd40l_vcpknskfwfyr0000gn/T/tlc-fsuOqV/tmp/Sequences.tla
+Parsing file /private/var/folders/dn/tn3mn1xd40l_vcpknskfwfyr0000gn/T/tlc-fsuOqV/tmp/FiniteSets.tla
+Semantic processing of module ContactsFirstDraft
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module ContactsFirstDraft_rules
+Starting... (2026-10-24 18:01:14)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-10-24 18:01:14.
+<< "statechart broken",
+   [ requested |-> "agent",
+     contact |-> TRUE,
+     pinnedBox |-> "real",
+     bobDevice |-> "first",
+     pinnedDev |-> "first",
+     sealedTo |-> "none",
+     fromBob |-> "none" ],
+   {"ContactNeedsYou"} >>
+<< "statechart broken",
+   [ requested |-> "agent",
+     contact |-> TRUE,
+     pinnedBox |-> "real",
+     bobDevice |-> "first",
+     pinnedDev |-> "first",
+     sealedTo |-> "pinned",
+     fromBob |-> "none" ],
+   {"ContactNeedsYou"} >>
+<< "statechart broken",
+   [ requested |-> "you",
+     contact |-> TRUE,
+     pinnedBox |-> "relay's",
+     bobDevice |-> "first",
+     pinnedDev |-> "first",
+     sealedTo |-> "pinned",
+     fromBob |-> "none" ],
+   {"OnlyBobReads"} >>
+<< "statechart broken",
+   [ requested |-> "you",
+     contact |-> TRUE,
+     pinnedBox |-> "real",
+     bobDevice |-> "second",
+     pinnedDev |-> "first",
+     sealedTo |-> "none",
+     fromBob |-> "rejected" ],
+   {"NothingDropped"} >>
+<< "statechart broken",
+   [ requested |-> "you",
+     contact |-> TRUE,
+     pinnedBox |-> "real",
+     bobDevice |-> "second",
+     pinnedDev |-> "first",
+     sealedTo |-> "unconfirmed",
+     fromBob |-> "none" ],
+   {"NoUnconfirmedDevice"} >>
+<< "statechart broken",
+   [ requested |-> "you",
+     contact |-> TRUE,
+     pinnedBox |-> "real",
+     bobDevice |-> "second",
+     pinnedDev |-> "first",
+     sealedTo |-> "unconfirmed",
+     fromBob |-> "rejected" ],
+   {"NoUnconfirmedDevice", "NothingDropped"} >>
+<< "statechart broken",
+   [ requested |-> "you",
+     contact |-> TRUE,
+     pinnedBox |-> "real",
+     bobDevice |-> "second",
+     pinnedDev |-> "first",
+     sealedTo |-> "pinned",
+     fromBob |-> "rejected" ],
+   {"NothingDropped"} >>
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 8.1E-19
+16 states generated, 15 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 6.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 2 and the 95th percentile is 2).
+Finished in 00s at (2026-10-24 18:01:14)

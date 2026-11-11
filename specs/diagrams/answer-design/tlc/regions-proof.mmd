@@ -1,0 +1,147 @@
+---
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  %% self-loops left out
+  state "Auto grant, Bob trusted, section removed | Answer sent" as p0
+  state "Auto grant, Bob trusted, section removed | Answer waits for your review" as p1
+  state "Auto grant, Bob trusted, section removed | Answering" as p2
+  state "Auto grant, Bob trusted, section removed | Answering from the section" as p3
+  state "Auto grant, Bob trusted, section removed | No question" as p4
+  state "Auto grant, Bob trusted, section removed | Question waiting" as p5
+  state "Auto grant, Bob trusted | Answer sent" as p6
+  state "Auto grant, Bob trusted | Answer waits for your review" as p7
+  state "Auto grant, Bob trusted | Answering from the section" as p8
+  state "Auto grant, Bob trusted | No question" as p9
+  state "Auto grant, Bob trusted | Question goes to you" as p10
+  state "Auto grant, Bob trusted | Question waiting" as p11
+  state "Auto grant, revoked, Bob trusted, section removed | Answer waits for your review" as p12
+  state "Auto grant, revoked, Bob trusted, section removed | Answering" as p13
+  state "Auto grant, revoked, Bob trusted, section removed | Answering from the section" as p14
+  state "Auto grant, revoked, Bob trusted, section removed | No question" as p15
+  state "Auto grant, revoked, Bob trusted, section removed | Question goes to you" as p16
+  state "Auto grant, revoked, Bob trusted, section removed | Question waiting" as p17
+  state "Auto grant, revoked, Bob trusted | Answer waits for your review" as p18
+  state "Auto grant, revoked, Bob trusted | Answering from the section" as p19
+  state "Auto grant, revoked, Bob trusted | No question" as p20
+  state "Auto grant, revoked, Bob trusted | Question goes to you" as p21
+  state "Auto grant, revoked, Bob trusted | Question waiting" as p22
+  state "Auto grant, revoked, section removed | Answer waits for your review" as p23
+  state "Auto grant, revoked, section removed | Answering" as p24
+  state "Auto grant, revoked, section removed | Answering from the section" as p25
+  state "Auto grant, revoked, section removed | No question" as p26
+  state "Auto grant, revoked, section removed | Question goes to you" as p27
+  state "Auto grant, revoked, section removed | Question waiting" as p28
+  state "Auto grant, revoked | Answer waits for your review" as p29
+  state "Auto grant, revoked | Answering from the section" as p30
+  state "Auto grant, revoked | No question" as p31
+  state "Auto grant, revoked | Question goes to you" as p32
+  state "Auto grant, revoked | Question waiting" as p33
+  state "Auto grant, section removed | Answer waits for your review" as p34
+  state "Auto grant, section removed | Answering" as p35
+  state "Auto grant, section removed | Answering from the section" as p36
+  state "Auto grant, section removed | No question" as p37
+  state "Auto grant, section removed | Question waiting" as p38
+  state "Auto grant | Answer waits for your review" as p39
+  state "Auto grant | Answering from the section" as p40
+  state "Auto grant | No question" as p41
+  state "Auto grant | Question goes to you" as p42
+  state "Auto grant | Question waiting" as p43
+  state "Bob trusted, no grant | No question" as p44
+  state "Bob trusted, no grant | Question goes to you" as p45
+  state "Bob trusted, no grant | Question waiting" as p46
+  state "No grant | No question" as p47
+  state "No grant | Question goes to you" as p48
+  state "No grant | Question waiting" as p49
+  [*] --> p47
+  p47 --> p49 : Bob's question arrives
+  p47 --> p41 : you grant Bob auto answers
+  p47 --> p44 : you mark Bob trusted
+  p49 --> p48 : no live grant covers it
+  p49 --> p43 : you grant Bob auto answers
+  p49 --> p46 : you mark Bob trusted
+  p41 --> p43 : Bob's question arrives
+  p41 --> p9 : you mark Bob trusted
+  p41 --> p31 : you revoke the grant
+  p41 --> p37 : you remove a sensitive section
+  p44 --> p46 : Bob's question arrives
+  p44 --> p9 : you grant Bob auto answers
+  p48 --> p42 : you grant Bob auto answers
+  p48 --> p45 : you mark Bob trusted
+  p43 --> p40 : code checks the grant, the answerer reads the pack
+  p43 --> p11 : you mark Bob trusted
+  p43 --> p33 : you revoke the grant
+  p43 --> p38 : you remove a sensitive section
+  p46 --> p45 : no live grant covers it
+  p46 --> p11 : you grant Bob auto answers
+  p9 --> p11 : Bob's question arrives
+  p9 --> p20 : you revoke the grant
+  p9 --> p4 : you remove a sensitive section
+  p31 --> p33 : Bob's question arrives
+  p31 --> p20 : you mark Bob trusted
+  p31 --> p26 : you remove a sensitive section
+  p37 --> p38 : Bob's question arrives
+  p37 --> p4 : you mark Bob trusted
+  p37 --> p26 : you revoke the grant
+  p42 --> p10 : you mark Bob trusted
+  p45 --> p10 : you grant Bob auto answers
+  p40 --> p39 : the answer passes the send checks
+  p40 --> p8 : you mark Bob trusted
+  p40 --> p30 : you revoke the grant
+  p40 --> p36 : you remove a sensitive section
+  p11 --> p8 : code checks the grant, the answerer reads the pack
+  p11 --> p22 : you revoke the grant
+  p11 --> p5 : you remove a sensitive section
+  p33 --> p32 : no live grant covers it
+  p33 --> p22 : you mark Bob trusted
+  p33 --> p28 : you remove a sensitive section
+  p38 --> p35 : code checks the grant, the answerer reads the pack
+  p38 --> p5 : you mark Bob trusted
+  p38 --> p28 : you revoke the grant
+  p20 --> p22 : Bob's question arrives
+  p20 --> p15 : you remove a sensitive section
+  p4 --> p5 : Bob's question arrives
+  p4 --> p15 : you revoke the grant
+  p26 --> p28 : Bob's question arrives
+  p26 --> p15 : you mark Bob trusted
+  p39 --> p7 : you mark Bob trusted
+  p8 --> p6 : the answer passes the send checks
+  p8 --> p19 : you revoke the grant
+  p8 --> p3 : you remove a sensitive section
+  p30 --> p29 : the answer passes the send checks
+  p30 --> p19 : you mark Bob trusted
+  p30 --> p25 : you remove a sensitive section
+  p36 --> p34 : the answer passes the send checks
+  p36 --> p3 : you mark Bob trusted
+  p36 --> p25 : you revoke the grant
+  p22 --> p21 : no live grant covers it
+  p22 --> p17 : you remove a sensitive section
+  p5 --> p2 : code checks the grant, the answerer reads the pack
+  p5 --> p17 : you revoke the grant
+  p32 --> p21 : you mark Bob trusted
+  p28 --> p27 : no live grant covers it
+  p28 --> p17 : you mark Bob trusted
+  p35 --> p34 : the answer passes the send checks
+  p35 --> p2 : you mark Bob trusted
+  p35 --> p24 : you revoke the grant
+  p15 --> p17 : Bob's question arrives
+  p19 --> p18 : the answer passes the send checks
+  p19 --> p14 : you remove a sensitive section
+  p3 --> p1 : the answer passes the send checks
+  p3 --> p14 : you revoke the grant
+  p29 --> p18 : you mark Bob trusted
+  p25 --> p23 : the answer passes the send checks
+  p25 --> p14 : you mark Bob trusted
+  p34 --> p1 : you mark Bob trusted
+  p17 --> p16 : no live grant covers it
+  p2 --> p0 : the answer passes the send checks
+  p2 --> p13 : you revoke the grant
+  p27 --> p16 : you mark Bob trusted
+  p24 --> p23 : the answer passes the send checks
+  p24 --> p13 : you mark Bob trusted
+  p14 --> p12 : the answer passes the send checks
+  p23 --> p12 : you mark Bob trusted
+  p13 --> p12 : the answer passes the send checks

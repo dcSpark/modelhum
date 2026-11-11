@@ -1,0 +1,58 @@
+---
+title: "Hearing about a handoff, bug 7"
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  %% second model (fix): draft 2
+  classDef plainFixed fill:#f4f6f7,stroke:#1e8449,stroke-width:4px,color:#145a32
+  classDef group0 fill:#e5e7e9,stroke:#737475,color:#1b2631
+  classDef group0Path fill:#e5e7e9,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group1 fill:#d6eaf8,stroke:#6b757c,color:#1b2631
+  classDef group1Fixed fill:#d6eaf8,stroke:#1e8449,stroke-width:4px,color:#145a32
+  classDef group1Path fill:#d6eaf8,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group2 fill:#fdebd0,stroke:#7f7668,color:#1b2631
+  classDef group2Path fill:#fdebd0,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group3 fill:#d1f2eb,stroke:#697976,color:#1b2631
+  classDef group3Fixed fill:#d1f2eb,stroke:#1e8449,stroke-width:4px,color:#145a32
+  classDef group3Path fill:#d1f2eb,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  state "Legend" as legend {
+    state "Nothing yet" as legendGroup0
+    state "Not told yet" as legendGroup1
+    state "You were told" as legendGroup2
+    state "Read" as legendGroup3
+    state "Fixed in draft 2" as legendFixed
+  }
+  class legendGroup0 group0
+  class legendGroup1 group1
+  class legendGroup2 group2
+  class legendGroup3 group3
+  class legendFixed plainFixed
+  state "Read" as g0 {
+    state "Session busy, told about a<br/>handoff you read" as s0
+    state "Session idle, no waiter,<br/>told" as s1
+  }
+  state "Stored and announced" as g1 {
+    state "No session open" as s2
+    state "Session idle, no waiter,<br/>told" as s3
+  }
+  state "No handoff yet: No session<br/>open" as s4
+  state "On the relay: No session<br/>open" as s5
+  state "Stored, not announced: No<br/>session open" as s6
+  [*] --> s4
+  s4 --> s5 : 1. a colleague sends you a<br/>handoff
+  s5 --> s6 : 2. the watcher stores it
+  s6 --> s2 : 3. the watcher announces it
+  s2 --> s3 : 4. you open a session
+  s3 --> s1 : 5. you read it in another<br/>session
+  s1 --> s0 : 6. you send a prompt
+  s5 --> s2 : with draft 2, the watcher<br/>stores and announces it
+  class s4 group0Path
+  class s5 group1Path
+  class s0 group3Fixed
+  class s1 group3Path
+  class s2 group2Path
+  class s3 group2Path
+  class s6 group1Fixed

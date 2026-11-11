@@ -1,0 +1,50 @@
+---
+title: "Becoming contacts and trusting keys, bug 5"
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  %% second model (fix): draft 2
+  classDef plainFixed fill:#f4f6f7,stroke:#1e8449,stroke-width:4px,color:#145a32
+  classDef group0 fill:#d6eaf8,stroke:#6b757c,color:#1b2631
+  classDef group0Path fill:#d6eaf8,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group1 fill:#d1f2eb,stroke:#697976,color:#1b2631
+  classDef group1Path fill:#d1f2eb,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group2 fill:#fdebd0,stroke:#7f7668,color:#1b2631
+  classDef group2Fixed fill:#fdebd0,stroke:#1e8449,stroke-width:4px,color:#145a32
+  classDef group2Path fill:#fdebd0,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  state "Legend" as legend {
+    state "Connecting" as legendGroup0
+    state "Contacts" as legendGroup1
+    state "Key changed" as legendGroup2
+    state "Fixed in draft 2" as legendFixed
+  }
+  class legendGroup0 group0
+  class legendGroup1 group1
+  class legendGroup2 group2
+  class legendFixed plainFixed
+  state "Bob changed devices" as g0 {
+    state "Bob's handoff waits for<br/>you" as s0
+    state "Bob's handoff was dropped" as s1
+    state "Contacts" as s2
+    state "You sent to a device you<br/>never confirmed, and Bob's<br/>handoff was dropped" as s3
+  }
+  state "Keys pinned: Contacts" as s4
+  state "Not contacts: Nothing yet" as s5
+  state "Request sent: Asked by you" as s6
+  [*] --> s5
+  s5 --> s6 : 1. you ask to connect with Bob
+  s6 --> s4 : 2. Bob accepts
+  s4 --> s2 : 3. Bob logs in on a new device
+  s2 --> s1 : 4. Bob sends you a handoff
+  s1 --> s3 : 5. you send Bob a handoff
+  s2 --> s0 : with draft 2, Bob sends you a<br/>handoff
+  class s0 group2Fixed
+  class s1 group2Fixed
+  class s2 group2Path
+  class s3 group2Fixed
+  class s4 group1Path
+  class s5 group0Path
+  class s6 group0Path

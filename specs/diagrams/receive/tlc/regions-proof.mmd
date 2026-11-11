@@ -1,0 +1,46 @@
+---
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  %% self-loops left out
+  state "Never reached you, you changed devices | Sender sees expired" as p0
+  state "Never reached you, you changed devices | Sender sees undeliverable" as p1
+  state "Never reached you | Sender sees expired" as p2
+  state "On the relay, sealed to your old device | You changed devices" as p3
+  state "On the relay | Waiting for your inbox" as p4
+  state "On your machine and still on the relay | Ready to read" as p5
+  state "On your machine and still on the relay | Ready to read, logged as rejected" as p6
+  state "On your machine | Held for you" as p7
+  state "On your machine | Held for you, agent saw held text" as p8
+  state "On your machine | Ready to read" as p9
+  state "On your machine | Ready to read, agent read the raw file" as p10
+  state "On your machine | Ready to read, logged as rejected" as p11
+  state "On your machine | Ready to read, logged as rejected, agent read the raw file" as p12
+  state "On your machine | Released by the agent" as p13
+  state "On your machine | Released by you" as p14
+  state "On your machine | Released by you, agent saw held text" as p15
+  [*] --> p4
+  p4 --> p9 : your CLI fetches, scans, stores, and acknowledges, the scan finds nothing
+  p4 --> p7 : your CLI fetches, scans, stores, and acknowledges, the scan flags it
+  p4 --> p5 : your CLI stores it, then crashes before the acknowledgement
+  p4 --> p2 : 14 days pass
+  p4 --> p3 : you log in on a new device
+  p9 --> p10 : the agent opens the message files
+  p7 --> p8 : the agent lists your inbox
+  p7 --> p13 : the agent releases it through the page link
+  p7 --> p14 : you release it
+  p5 --> p6 : your CLI fetches it again and logs it as rejected
+  p5 --> p9 : 14 days pass
+  p3 --> p0 : 14 days pass
+  p8 --> p15 : you release it
+  p6 --> p11 : 14 days pass
+  p11 --> p12 : the agent opens the message files
+  p4 --> p1 : with draft 2, you log in on a new device
+  p7 --> p7 : with draft 2, the agent lists your inbox cannot happen at step 2 of bug 1
+  p7 --> p7 : with draft 2, the agent releases it through the page link cannot happen at step 2 of bug 3
+  p5 --> p5 : with draft 2, your CLI fetches it again and logs it as rejected cannot happen at step 2 of bug 2
+  p5 --> p5 : with draft 2, your CLI fetches it again and logs it as rejected cannot happen at step 2 of bug 6
+  p9 --> p9 : with draft 2, the agent opens the message files cannot happen at step 2 of bug 5

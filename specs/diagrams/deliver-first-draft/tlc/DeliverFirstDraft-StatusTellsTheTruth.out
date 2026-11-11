@@ -1,0 +1,187 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 42 and seed -916860533482906564 with 1 worker on 18 cores with 27300MB heap and 64MB offheap memory [pid: 45307] (Mac OS X 27.0.1 aarch64, JetBrains s.r.o. 21.0.11 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /private/var/folders/dn/tn3mn1xd40l_vcpknskfwfyr0000gn/T/statechart-inputs-K8kuvL/Users/nicarq/kao-dev/agent-to-agent/specs/models/deliver/DeliverFirstDraft.tla
+Parsing file /private/var/folders/dn/tn3mn1xd40l_vcpknskfwfyr0000gn/T/tlc-ryUOd6/tmp/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module DeliverFirstDraft
+Starting... (2026-10-24 18:00:30)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-10-24 18:00:30.
+Error: Invariant StatusTellsTheTruth is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ proc = "alive"
+/\ sends = 1
+/\ stored = 0
+/\ relay = "empty"
+/\ status = "sending"
+/\ built = 1
+/\ copies = 0
+
+State 2: <StoredAnswerLost line 32, col 3 to line 34, col 38 of module DeliverFirstDraft>
+/\ proc = "alive"
+/\ sends = 1
+/\ stored = 1
+/\ relay = "stored"
+/\ status = "sending"
+/\ built = 2
+/\ copies = 1
+
+State 3: <RetryArrives line 38, col 3 to line 40, col 60 of module DeliverFirstDraft>
+/\ proc = "alive"
+/\ sends = 1
+/\ stored = 1
+/\ relay = "stored"
+/\ status = "failed"
+/\ built = 2
+/\ copies = 1
+
+Error: Invariant StatusTellsTheTruth is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ proc = "alive"
+/\ sends = 1
+/\ stored = 0
+/\ relay = "empty"
+/\ status = "sending"
+/\ built = 1
+/\ copies = 0
+
+State 2: <StoredAnswerLost line 32, col 3 to line 34, col 38 of module DeliverFirstDraft>
+/\ proc = "alive"
+/\ sends = 1
+/\ stored = 1
+/\ relay = "stored"
+/\ status = "sending"
+/\ built = 2
+/\ copies = 1
+
+State 3: <ProcessDies line 50, col 3 to line 52, col 62 of module DeliverFirstDraft>
+/\ proc = "dead"
+/\ sends = 1
+/\ stored = 1
+/\ relay = "stored"
+/\ status = "sending"
+/\ built = 2
+/\ copies = 1
+
+State 4: <StatusFallsBack line 56, col 3 to line 58, col 60 of module DeliverFirstDraft>
+/\ proc = "dead"
+/\ sends = 1
+/\ stored = 1
+/\ relay = "stored"
+/\ status = "not sent"
+/\ built = 2
+/\ copies = 1
+
+Error: Invariant StatusTellsTheTruth is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ proc = "alive"
+/\ sends = 1
+/\ stored = 0
+/\ relay = "empty"
+/\ status = "sending"
+/\ built = 1
+/\ copies = 0
+
+State 2: <RelayUnreachable line 44, col 3 to line 46, col 60 of module DeliverFirstDraft>
+/\ proc = "alive"
+/\ sends = 1
+/\ stored = 0
+/\ relay = "empty"
+/\ status = "failed"
+/\ built = 1
+/\ copies = 0
+
+State 3: <YouSendAgain line 62, col 3 to line 65, col 21 of module DeliverFirstDraft>
+/\ proc = "alive"
+/\ sends = 2
+/\ stored = 0
+/\ relay = "empty"
+/\ status = "sending"
+/\ built = 2
+/\ copies = 0
+
+State 4: <StoredAnswerLost line 32, col 3 to line 34, col 38 of module DeliverFirstDraft>
+/\ proc = "alive"
+/\ sends = 2
+/\ stored = 2
+/\ relay = "stored"
+/\ status = "sending"
+/\ built = 3
+/\ copies = 1
+
+State 5: <RetryArrives line 38, col 3 to line 40, col 60 of module DeliverFirstDraft>
+/\ proc = "alive"
+/\ sends = 2
+/\ stored = 2
+/\ relay = "stored"
+/\ status = "failed"
+/\ built = 3
+/\ copies = 1
+
+Error: Invariant StatusTellsTheTruth is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ proc = "alive"
+/\ sends = 1
+/\ stored = 0
+/\ relay = "empty"
+/\ status = "sending"
+/\ built = 1
+/\ copies = 0
+
+State 2: <RelayUnreachable line 44, col 3 to line 46, col 60 of module DeliverFirstDraft>
+/\ proc = "alive"
+/\ sends = 1
+/\ stored = 0
+/\ relay = "empty"
+/\ status = "failed"
+/\ built = 1
+/\ copies = 0
+
+State 3: <YouSendAgain line 62, col 3 to line 65, col 21 of module DeliverFirstDraft>
+/\ proc = "alive"
+/\ sends = 2
+/\ stored = 0
+/\ relay = "empty"
+/\ status = "sending"
+/\ built = 2
+/\ copies = 0
+
+State 4: <StoredAnswerLost line 32, col 3 to line 34, col 38 of module DeliverFirstDraft>
+/\ proc = "alive"
+/\ sends = 2
+/\ stored = 2
+/\ relay = "stored"
+/\ status = "sending"
+/\ built = 3
+/\ copies = 1
+
+State 5: <ProcessDies line 50, col 3 to line 52, col 62 of module DeliverFirstDraft>
+/\ proc = "dead"
+/\ sends = 2
+/\ stored = 2
+/\ relay = "stored"
+/\ status = "sending"
+/\ built = 3
+/\ copies = 1
+
+State 6: <StatusFallsBack line 56, col 3 to line 58, col 60 of module DeliverFirstDraft>
+/\ proc = "dead"
+/\ sends = 2
+/\ stored = 2
+/\ relay = "stored"
+/\ status = "not sent"
+/\ built = 3
+/\ copies = 1
+
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 3.8E-18
+19 states generated, 14 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 5.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 4 and the 95th percentile is 4).
+Finished in 00s at (2026-10-24 18:00:30)

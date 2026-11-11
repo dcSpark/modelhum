@@ -1,0 +1,37 @@
+---
+title: "Getting a handoff to the relay, bug 2"
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  %% second model (fix): draft 2
+  classDef plainFixed fill:#f4f6f7,stroke:#1e8449,stroke-width:4px,color:#145a32
+  classDef group0 fill:#d6eaf8,stroke:#6b757c,color:#1b2631
+  classDef group0Path fill:#d6eaf8,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group2 fill:#e5e7e9,stroke:#737475,color:#1b2631
+  classDef group2Fixed fill:#e5e7e9,stroke:#1e8449,stroke-width:4px,color:#145a32
+  state "Legend" as legend {
+    state "Sending" as legendGroup0
+    state "Not sent" as legendGroup2
+    state "Fixed in draft 2" as legendFixed
+  }
+  class legendGroup0 group0
+  class legendGroup2 group2
+  class legendFixed plainFixed
+  state "On the relay once" as g0 {
+    state "Sending" as s0
+    state "Sending, the CLI stopped" as s1
+    state "Status says not sent" as s2
+  }
+  state "Not on the relay: Sending" as s3
+  [*] --> s3
+  s3 --> s0 : 1. the relay stores it, the<br/>answer is lost
+  s0 --> s1 : 2. the CLI process dies
+  s1 --> s2 : 3. 10 minutes pass
+  s1 --> s1 : with draft 2, 10 minutes pass<br/>cannot happen at step 3
+  class s3 group0Path
+  class s0 group0Path
+  class s1 group0Path
+  class s2 group2Fixed

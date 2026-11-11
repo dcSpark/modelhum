@@ -1,0 +1,36 @@
+---
+title: "What you see after a colleague sends you a handoff, bug 4"
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  %% second model (fix): draft 2
+  classDef plainFixed fill:#f4f6f7,stroke:#1e8449,stroke-width:4px,color:#145a32
+  classDef group0 fill:#d6eaf8,stroke:#6b757c,color:#1b2631
+  classDef group0Path fill:#d6eaf8,stroke:#1f3a93,stroke-width:4px,color:#1b2631
+  classDef group3 fill:#e5e7e9,stroke:#737475,color:#1b2631
+  classDef group3Fixed fill:#e5e7e9,stroke:#1e8449,stroke-width:4px,color:#145a32
+  state "Legend" as legend {
+    state "On the way" as legendGroup0
+    state "Not delivered" as legendGroup3
+    state "Fixed in draft 2" as legendFixed
+  }
+  class legendGroup0 group0
+  class legendGroup3 group3
+  class legendFixed plainFixed
+  state "Never reached you, you<br/>changed devices" as g0 {
+    state "Sender sees expired" as s0
+    state "Sender sees undeliverable" as s1
+  }
+  state "On the relay, sealed to<br/>your old device: You<br/>changed devices" as s2
+  state "On the relay: Waiting for<br/>your inbox" as s3
+  [*] --> s3
+  s3 --> s2 : 1. you log in on a new device
+  s2 --> s0 : 2. 14 days pass
+  s3 --> s1 : with draft 2, you log in on a<br/>new device
+  class s0 group3Fixed
+  class s1 group3Fixed
+  class s2 group0Path
+  class s3 group0Path

@@ -1,0 +1,45 @@
+---
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  %% self-loops left out
+  state "Not on the relay | Sending" as p0
+  state "Not on the relay | Sending, the CLI stopped" as p1
+  state "Not on the relay | Status says failed" as p2
+  state "Not on the relay | Status says not sent" as p3
+  state "On the relay once | Sending" as p4
+  state "On the relay once | Sending, the CLI stopped" as p5
+  state "On the relay once | Status says failed" as p6
+  state "On the relay once | Status says not sent" as p7
+  state "On the relay once | Status says sent" as p8
+  state "On the relay twice | Sending" as p9
+  state "On the relay twice | Sending, the CLI stopped" as p10
+  state "On the relay twice | Status says failed" as p11
+  state "On the relay twice | Status says not sent" as p12
+  state "On the relay twice | Status says sent" as p13
+  [*] --> p0
+  p0 --> p8 : the relay stores it and answers
+  p0 --> p4 : the relay stores it, the answer is lost
+  p0 --> p2 : the relay cannot be reached
+  p0 --> p1 : the CLI process dies
+  p4 --> p6 : the retry reaches the relay
+  p4 --> p6 : the relay cannot be reached
+  p4 --> p5 : the CLI process dies
+  p2 --> p0 : you approve the draft again
+  p1 --> p3 : 10 minutes pass
+  p6 --> p4 : you approve the draft again
+  p5 --> p7 : 10 minutes pass
+  p3 --> p0 : you approve the draft again
+  p4 --> p13 : the relay stores it and answers
+  p4 --> p9 : the relay stores it, the answer is lost
+  p7 --> p4 : you approve the draft again
+  p9 --> p11 : the retry reaches the relay
+  p9 --> p10 : the CLI process dies
+  p10 --> p12 : 10 minutes pass
+  p4 --> p8 : with draft 2, the retry reaches the relay
+  p1 --> p0 : with draft 2, handoff status resumes the send
+  p5 --> p4 : with draft 2, handoff status resumes the send
+  p5 --> p5 : with draft 2, 10 minutes pass cannot happen at step 3 of bug 2

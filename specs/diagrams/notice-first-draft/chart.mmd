@@ -1,0 +1,146 @@
+---
+title: "Hearing about a handoff, first draft"
+config:
+  markdownAutoWrap: false
+  state:
+    useMaxWidth: false
+---
+stateDiagram-v2
+  classDef plainWrong fill:#f4f6f7,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  classDef plainMixed fill:#f4f6f7,stroke:#d35400,stroke-width:4px,color:#7e5109
+  classDef group0 fill:#e5e7e9,stroke:#737475,color:#1b2631
+  classDef group1 fill:#d6eaf8,stroke:#6b757c,color:#1b2631
+  classDef group1Mixed fill:#d6eaf8,stroke:#d35400,stroke-width:4px,color:#7e5109
+  classDef group2 fill:#fdebd0,stroke:#7f7668,color:#1b2631
+  classDef group2Wrong fill:#fdebd0,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  classDef group2Mixed fill:#fdebd0,stroke:#d35400,stroke-width:4px,color:#7e5109
+  classDef group3 fill:#d1f2eb,stroke:#697976,color:#1b2631
+  classDef group3Wrong fill:#d1f2eb,stroke:#c0392b,stroke-width:4px,color:#7b241c
+  state "Legend" as legend {
+    state "Nothing yet" as legendGroup0
+    state "Not told yet" as legendGroup1
+    state "You were told" as legendGroup2
+    state "Read" as legendGroup3
+    state "Breaks a rule" as legendWrong
+    state "Breaks a rule in some cases" as legendMixed
+  }
+  class legendGroup0 group0
+  class legendGroup1 group1
+  class legendGroup2 group2
+  class legendGroup3 group3
+  class legendWrong plainWrong
+  class legendMixed plainMixed
+  state "On the relay" as g0 {
+    state "No session open" as s0
+    state "Session busy" as s1
+    state "Session idle, no waiter" as s2
+  }
+  state "Read" as g1 {
+    state "No session open" as s3
+    state "Session busy" as s4
+    state "Session busy, told about a<br/>handoff you read" as s5
+    state "Session idle, no waiter" as s6
+    state "Session idle, no waiter,<br/>told" as s7
+    state "Session idle, no waiter,<br/>told about a handoff you<br/>read" as s8
+    state "Session idle, no waiter,<br/>told twice" as s9
+    state "Session idle, waiter armed" as s10
+    state "Session idle, waiter<br/>armed, told" as s11
+    state "Session idle, waiter<br/>armed, told about a<br/>handoff you read" as s12
+    state "Session idle, waiter<br/>armed, told twice" as s13
+  }
+  state "Stored and announced" as g2 {
+    state "No session open" as s14
+    state "Session busy, told" as s15
+    state "Session busy, told twice" as s16
+    state "Session idle, no waiter" as s17
+    state "Session idle, no waiter,<br/>told" as s18
+    state "Session idle, no waiter,<br/>told twice" as s19
+    state "Session idle, waiter<br/>armed, told" as s20
+    state "Session idle, waiter<br/>armed, told twice" as s21
+  }
+  state "Stored, not announced,<br/>watcher crashed" as g3 {
+    state "No session open" as s22
+    state "Session idle, no waiter" as s23
+  }
+  state "Stored, not announced" as g4 {
+    state "No session open" as s24
+    state "Session busy" as s25
+    state "Session busy, told" as s26
+    state "Session idle, no waiter" as s27
+    state "Session idle, no waiter,<br/>told" as s28
+    state "Session idle, waiter armed" as s29
+    state "Session idle, waiter<br/>armed, told" as s30
+  }
+  state "No handoff yet: No session<br/>open" as s31
+  state "On the relay, watcher<br/>crashed: No session open" as s32
+  [*] --> s31
+  s31 --> s0 : a colleague sends you a<br/>handoff
+  s0 --> s24 : the watcher stores it
+  s0 --> s32 : the watcher crashes
+  s0 --> s2 : you open a session
+  s24 --> s14 : the watcher announces it
+  s24 --> s22 : the watcher crashes
+  s24 --> s28 : you open a session
+  s24 --> s3 : you read it in another session
+  s32 --> s0 : the watcher restarts
+  s2 --> s27 : the watcher stores it
+  s2 --> s1 : you send a prompt
+  s14 --> s18 : you open a session
+  s22 --> s24 : the watcher restarts
+  s28 --> s26 : you send a prompt
+  s28 --> s7 : you read it in another session
+  s3 --> s6 : you open a session
+  s27 --> s17 : the watcher announces it
+  s27 --> s23 : the watcher crashes
+  s27 --> s25 : you send a prompt
+  s1 --> s25 : the watcher stores it or the<br/>agent runs handoff inbox first
+  s18 --> s16 : you send a prompt
+  s18 --> s7 : you read it in another session
+  s26 --> s30 : the agent finishes its turn or<br/>you press Esc
+  s6 --> s4 : you send a prompt
+  s23 --> s27 : the watcher restarts
+  s25 --> s29 : the agent finishes its turn or<br/>you press Esc
+  s16 --> s21 : the agent finishes its turn or<br/>you press Esc
+  s16 --> s19 : you press Esc
+  s7 --> s5 : you send a prompt
+  s15 --> s20 : the agent finishes its turn or<br/>you press Esc
+  s30 --> s11 : you read it in another session
+  s4 --> s10 : the agent finishes its turn or<br/>you press Esc
+  s21 --> s13 : you read it in another session
+  s19 --> s9 : you read it in another session
+  s5 --> s12 : the agent finishes its turn or<br/>you press Esc
+  s5 --> s8 : you press Esc
+  s18 --> s15 : you send a prompt
+  class s31 group0
+  class s32 group1
+  class s0 group1
+  class s1 group1
+  class s2 group1
+  class s3 group3
+  class s4 group3
+  class s5 group3Wrong
+  class s6 group3
+  class s7 group3
+  class s8 group3Wrong
+  class s9 group3Wrong
+  class s10 group3
+  class s11 group3
+  class s12 group3Wrong
+  class s13 group3Wrong
+  class s14 group2
+  class s15 group2
+  class s16 group2Wrong
+  class s17 group2Mixed
+  class s18 group2
+  class s19 group2Wrong
+  class s20 group2
+  class s21 group2Wrong
+  class s22 group1
+  class s23 group1
+  class s24 group1Mixed
+  class s25 group1
+  class s26 group2
+  class s27 group1Mixed
+  class s28 group2
+  class s29 group1Mixed
+  class s30 group2
