@@ -12,7 +12,7 @@ Paste this into a Claude Code or Codex session:
 
 > Set up Handoff for me. Run `gh release download --repo dcSpark/handoff --pattern install.sh --output - | sh` and follow what it prints.
 
-Once a relay is deployed, pasting the relay's address works too: its front page tells an agent the same steps.
+Pasting the relay's address, https://handoff-relay.shinkai-testnet.workers.dev, works too: its front page tells an agent the same steps.
 
 The agent shows you the install command and runs it after you agree:
 
