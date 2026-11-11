@@ -478,7 +478,8 @@ async function hookWaiter(config: Config, session: string): Promise<void> {
   }
 }
 
-const READS_A_MESSAGE = /(?:^|[\s;&|(/])handoff(?:\.ts)?["']?\s+read\b/;
+// Any program whose file name contains "handoff", so a renamed client is covered too.
+const READS_A_MESSAGE = /(?:^|[\s;&|(/'"])[^\s/'"]*handoff[^\s/'"]*["']?\s+read\b/;
 
 /** PreToolUse: after a wake, deny `handoff read` until the person types. */
 function hookGate(session: string, input: HookInput): void {
@@ -532,10 +533,18 @@ interface Group {
 
 type HookMap = Record<string, Group[]>;
 
-const OURS = /handoff(?:\.ts)?["']?\s+notice\s+(?:hook|waiter|gate)\b/;
-const isOurs = (handler: Handler) => typeof handler?.command === "string" && OURS.test(handler.command);
-
 const shellQuote = (parts: string[]) => parts.map((p) => (/^[A-Za-z0-9_./-]+$/.test(p) ? p : `'${p.replaceAll("'", `'\\''`)}'`)).join(" ");
+
+// A hook is ours when it runs `notice hook`, `notice waiter`, or `notice gate` through this
+// client, or through any program whose file name contains "handoff". Release binaries have
+// names such as handoff-linux-x64, and a person may have moved or renamed theirs.
+const OURS = /(?:^|[\s/'"])[^\s/'"]*handoff[^\s/'"]*["']?\s+notice\s+(?:hook|waiter|gate)\s*$/;
+const isOurs = (handler: Handler) => {
+  if (typeof handler?.command !== "string") return false;
+  const self = shellQuote(selfCommand());
+  const throughThisClient = handler.command.startsWith(`${self} `) && /^notice (?:hook|waiter|gate)$/.test(handler.command.slice(self.length + 1));
+  return throughThisClient || OURS.test(handler.command);
+};
 
 function withoutOurs(map: HookMap): HookMap {
   const result: HookMap = {};

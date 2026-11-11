@@ -130,7 +130,7 @@ test("wake: a waiter ends with code 2 when a message arrives, and reading is hel
 
   // The turn that the wake started cannot read the message.
   const gate = (session: string, command: string) => nora.ok(["notice", "gate"], hookInput(session, "PreToolUse", { tool_name: "Bash", tool_input: { command } }));
-  for (const command of [`handoff read ${id}`, `~/.handoff/bin/handoff read ${id} --release`, `cd /tmp && "/Users/x/.handoff/bin/handoff" read ${id}`]) {
+  for (const command of [`handoff read ${id}`, `~/.handoff/bin/handoff read ${id} --release`, `cd /tmp && "/Users/x/.handoff/bin/handoff" read ${id}`, `./dist/handoff-linux-x64 read ${id}`]) {
     const denied = JSON.parse(await gate("wake-1", command)) as { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } };
     assert.equal(denied.hookSpecificOutput.permissionDecision, "deny", command);
     assert.match(denied.hookSpecificOutput.permissionDecisionReason, /wait/);
@@ -240,6 +240,14 @@ test("hooks install adds to the agents' settings without touching the rest, and 
   assert.deepEqual(read(codexFile), {});
   assert.deepEqual(JSON.parse(readFileSync(`${claudeFile}.handoff-backup`, "utf8")), original);
   assert.match(await nora.ok(["hooks", "status"]), /Claude Code: no Handoff hooks/);
+
+  // Hooks left by a client under another file name or in another place are recognized too.
+  const renamed = { type: "command", command: "'/opt/my tools/handoff-darwin-arm64' notice hook", timeout: 5 };
+  const unrelated = { type: "command", command: "/usr/local/bin/notice hook" };
+  writeFileSync(claudeFile, JSON.stringify({ hooks: { SessionStart: [{ hooks: [renamed, unrelated] }], UserPromptSubmit: [{ hooks: [renamed] }] } }));
+  assert.match(await nora.ok(["hooks", "status"]), /Claude Code: sessions hear about new messages/);
+  await nora.ok(["hooks", "uninstall"]);
+  assert.deepEqual(read(claudeFile), { hooks: { SessionStart: [{ hooks: [unrelated] }] } });
 
   // A settings file that is not valid JSON is left alone.
   writeFileSync(claudeFile, "{ not json");
