@@ -580,6 +580,18 @@ async function hookWaiter(config: Config, session: string): Promise<void> {
   }
 }
 
+const WAKE_HOLDS = "A Handoff message arrived while the person was away, and its arrival started this turn. Tell the person who it is from and wait. Reading works again once they type.";
+
+/**
+ * Whether a wake holds reading: the session the person used last was woken, and they have not
+ * typed since. `handoff read` asks this itself, because the hook below only sees the text of a
+ * command, and a command can be written in ways that no pattern covers.
+ */
+export function refuseReadAfterWake(): void {
+  const session = readText(activeFile());
+  if (/^[A-Za-z0-9_-]{1,80}$/.test(session) && loadSession(session).woken) throw new Exit(EXIT.refused, WAKE_HOLDS);
+}
+
 // Any program whose file name contains "handoff", so a renamed client is covered too. Options
 // such as --as codex can stand before the command.
 const READS_A_MESSAGE = /(?:^|[\s;&|(/'"])[^\s/'"]*handoff[^\s/'"]*["']?\s+(?:--[a-z-]+(?:=\S+|\s+\S+)\s+)*read\b/;
@@ -593,8 +605,7 @@ function hookGate(session: string, input: HookInput): void {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
         permissionDecision: "deny",
-        permissionDecisionReason:
-          "A Handoff message arrived while the person was away, and its arrival started this turn. Tell the person who it is from and wait. Reading works again once they type.",
+        permissionDecisionReason: WAKE_HOLDS,
       },
     }),
   );

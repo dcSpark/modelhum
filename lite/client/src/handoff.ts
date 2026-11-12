@@ -45,7 +45,7 @@ import {
   type Stored,
 } from "./lib.ts";
 import { menu, status } from "./menu.ts";
-import { hooks, notice, watch } from "./notices.ts";
+import { hooks, notice, refuseReadAfterWake, watch } from "./notices.ts";
 import { INVISIBLE, mask, scanHidden, scanInbound, scanSecrets, type Finding } from "./scan.ts";
 
 function printInbox(result: { messages: MessageInfo[]; requests: number }, all: boolean): void {
@@ -402,6 +402,7 @@ async function read(args: Args): Promise<void> {
   only(args, ["release"]);
   const id = args.positional[0];
   if (!id || args.positional.length !== 1) throw new Exit(EXIT.usage, "usage: handoff read <message-id> [--release]");
+  refuseReadAfterWake();
   const config = requireConfig();
   const m = await api<FullMessage>(config.relay, "GET", `/v1/messages/${encodeURIComponent(id)}`, { token: config.token });
   // On a relay from before agents, a message to this person's email is incoming.
