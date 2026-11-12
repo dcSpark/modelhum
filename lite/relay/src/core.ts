@@ -732,7 +732,9 @@ export function createRelay(opts: RelayOptions): Relay {
       rows = list();
       requests = pending();
     }
-    sql.run(`UPDATE messages SET delivered_at = ? WHERE ${mine} AND delivered_at IS NULL`, now(), me.id, me.agent);
+    // Only what this answer holds is delivered. A message beyond the listing's limit stays queued.
+    const fresh = rows.filter((row) => row.delivered_at === null).map((row) => row.id);
+    if (fresh.length > 0) sql.run(`UPDATE messages SET delivered_at = ? WHERE id IN (${fresh.map(() => "?").join(", ")})`, now(), ...fresh);
     // Listings carry no title and no body. Text a sender wrote is only served by readMessage.
     return json(200, { messages: rows.reverse().map((row) => describe(row, me)), requests });
   }
