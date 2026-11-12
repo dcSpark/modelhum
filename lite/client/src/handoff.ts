@@ -44,7 +44,7 @@ import {
   type Party,
   type Stored,
 } from "./lib.ts";
-import { menu, status } from "./menu.ts";
+import { askApp, menu, status } from "./menu.ts";
 import { hooks, notice, watch } from "./notices.ts";
 import { INVISIBLE, mask, scanHidden, scanInbound, scanSecrets, type Finding } from "./scan.ts";
 
@@ -83,8 +83,43 @@ function hintOwnAgent(stored: Stored, agent: string): void {
   else out(`${here} To give it its own agent, run: handoff agents add`);
 }
 
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Setup on a relay where people sign in. The Handoff app is asked to give this program an
+ * agent. The person sees the request there, signs in first if they have not, and agrees. The
+ * app then writes the agent to this machine, which is what this waits for.
+ */
+async function setupThroughApp(args: Args, relay: string, agent: string, program: string | null): Promise<void> {
+  const wait = Number(flag(args, "wait") ?? 60);
+  if (!Number.isInteger(wait) || wait < 0 || wait > 600) throw new Exit(EXIT.usage, "--wait takes a number of seconds from 0 to 600");
+  const request = `link?${new URLSearchParams({ agent, ...(program ? { for: program } : {}), relay })}`;
+  if (!askApp(request)) {
+    throw new Exit(
+      EXIT.refused,
+      `${relay} makes accounts when a person signs in, so that the email is theirs, and this machine has no Handoff app to sign in with. Ask the person for an invite code from a machine that is set up (handoff agents invite <name>), then run: handoff setup --email <their email> --invite <code>`,
+    );
+  }
+  const asked = program ? `${PROGRAMS[program] ?? program} on this machine` : "this machine";
+  for (const until = Date.now() + wait * 1000; ; ) {
+    const stored = loadStored();
+    if (stored && stored.relay === relay && Object.keys(stored.agents).length > 0) {
+      const config = requireConfig();
+      out(`Ready. You are ${who({ email: config.email, name: config.name, agent: config.agent })} on ${relay}.`);
+      out("Next: handoff connect <colleague's email>");
+      return;
+    }
+    if (Date.now() >= until) break;
+    await sleep(500);
+  }
+  throw new Exit(
+    EXIT.refused,
+    `The Handoff app is open and asks the person to add an agent for ${asked}. They sign in there first if they have not. Nothing was agreed to within ${wait} seconds. Ask the person to look at the Handoff app and agree, then run: handoff whoami`,
+  );
+}
+
 async function setup(args: Args): Promise<void> {
-  only(args, ["email", "name", "relay", "join-code", "agent", "invite"]);
+  only(args, ["email", "name", "relay", "join-code", "agent", "invite", "wait"]);
   const existing = loadStored();
   const email = flag(args, "email")?.toLowerCase();
   if (existing) {
@@ -98,14 +133,21 @@ async function setup(args: Args): Promise<void> {
     out("Next: handoff connect <colleague's email>");
     return;
   }
-  if (!email) {
-    throw new Exit(EXIT.usage, "usage: handoff setup --email <your email> [--name <display name>] [--agent <agent name>] [--relay <address>] [--join-code <code>] [--invite <code>]");
-  }
   const relay = checkRelayUrl(flag(args, "relay") ?? process.env.HANDOFF_RELAY ?? BUILT_IN_RELAY);
   const program = harness();
   const agent = flag(args, "agent")?.toLowerCase() ?? program ?? undefined;
   if (agent !== undefined && !AGENT_NAME.test(agent)) throw new Exit(EXIT.usage, "an agent's name is 1 to 24 lower-case letters, digits, or hyphens, such as claude or codex");
   const invite = flag(args, "invite");
+  // A relay with sign-in makes an account when its person signs in, and only the person can
+  // give a program an agent. Where the Handoff app is, it does both: it is asked here, and the
+  // person signs in and agrees there. An invite code is the other way in, and needs no app.
+  if (!invite) {
+    const config = await api<{ signUp?: string }>(relay, "GET", "/v1/config").catch(() => null);
+    if (config?.signUp === "sign-in") return setupThroughApp(args, relay, agent ?? FIRST_AGENT, program);
+  }
+  if (!email) {
+    throw new Exit(EXIT.usage, "usage: handoff setup --email <your email> [--name <display name>] [--agent <agent name>] [--relay <address>] [--join-code <code>] [--invite <code>]");
+  }
   try {
     // With an invite code from a machine that is already set up, this machine joins that account.
     const account = invite
@@ -126,7 +168,7 @@ async function setup(args: Args): Promise<void> {
     if (e instanceof RelayError && e.code === "sign_in_required") {
       throw new Exit(
         EXIT.refused,
-        `${relay} makes accounts when a person signs in, so that the email is theirs. Ask the person to open the Handoff app and sign in. On a machine without the app, ask them for an invite code from a machine that is set up (handoff agents invite <name>), and run handoff setup again with --invite <code>.`,
+        `${relay} makes accounts when a person signs in, so that the email is theirs. Run handoff setup without an email: it asks the Handoff app, where the person signs in and agrees. On a machine without the app, ask them for an invite code from a machine that is set up (handoff agents invite <name>), and run handoff setup again with --invite <code>.`,
       );
     }
     throw e;

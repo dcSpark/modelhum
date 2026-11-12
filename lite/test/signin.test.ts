@@ -3,11 +3,11 @@
 // plain requests with a token like the one Clerk gives the app.
 
 import assert from "node:assert/strict";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { clerk, signedIn } from "./fake-clerk.ts";
-import { messageId, relayAndMachines, wrapped } from "./harness.ts";
+import { messageId, relayAndMachines, until, wrapped } from "./harness.ts";
 
 // These need a relay that trusts the test's stand-in for Clerk, so they do not run against another relay.
 const skip = process.env.HANDOFF_TEST_RELAY ? "needs the test's own relay, with sign-in" : false;
@@ -26,10 +26,37 @@ async function appAddsAgent(who: ReturnType<typeof machine>, email: string, name
   return { output, token };
 }
 
-test("on a relay with sign-in, an agent cannot make an account by itself", { skip }, async () => {
-  const result = await machine("lone-agent").run(["setup", "--email", "sol@acme.test"]);
+test("on a relay with sign-in, setup asks the Handoff app, and the person agrees there", { skip }, async () => {
+  // Claude Code runs setup. The app is asked for an agent for that program, and setup waits.
+  const kim = machine("kim");
+  const asked = join(kim.userHome, "asked.log");
+  const waiting = kim.start(["setup", "--wait", "30"], undefined, { CLAUDECODE: "1", HANDOFF_OPEN_FILE: asked });
+  const request = await until(() => existsSync(asked) && readFileSync(asked, "utf8").trim(), "the request to the app");
+  assert.equal(request, `io.dcspark.handoff://link?agent=claude&for=claude&relay=${encodeURIComponent(relay.url)}`);
+  assert.equal(waiting.ended(), false, "it waits for the person");
+  // The person agrees in the app, which makes the agent and hands it to this machine.
+  await appAddsAgent(kim, "kim@acme.test", "Kim", "claude", "claude");
+  const done = await waiting.done;
+  assert.equal(done.code, 0, done.stderr);
+  assert.match(done.stdout, /^Ready\. You are kim@acme\.test\/claude \("Kim"\) on \S+\.\nNext: handoff connect /);
+  // An email given out of habit changes nothing: the account is the one the person signs in to.
+  assert.match(await kim.ok(["setup", "--email", "someone@else.test"], undefined, { CLAUDECODE: "1" }).catch((e: Error) => e.message), /already set up as kim@acme\.test/);
+
+  // Nobody agrees in time. The agent is told what the person has to do, and how to check.
+  const lee = machine("lee");
+  const unanswered = await lee.run(["setup", "--email", "lee@acme.test", "--wait", "1"], undefined, { CODEX_THREAD_ID: "t" });
+  assert.equal(unanswered.code, 3);
+  assert.match(unanswered.stderr, /asks the person to add an agent for Codex on this machine\..*Nothing was agreed to within 1 seconds\..*then run: handoff whoami/);
+  const still = await lee.run(["whoami"]);
+  assert.equal(still.code, 3);
+  assert.match(still.stderr, /not set up on this machine yet\. Run: handoff setup\n/);
+});
+
+test("on a relay with sign-in, a machine without the app is told about invite codes", { skip }, async () => {
+  const lone = machine("lone-agent");
+  const result = await lone.run(["setup", "--email", "sol@acme.test"], undefined, { HANDOFF_OPEN_FILE: "", HANDOFF_APP: join(lone.userHome, "no-such.app") });
   assert.equal(result.code, 3);
-  assert.match(result.stderr, /makes accounts when a person signs in.*open the Handoff app and sign in.*--invite <code>/);
+  assert.match(result.stderr, /makes accounts when a person signs in.*this machine has no Handoff app.*--invite <code>/);
 });
 
 test("the app signs the person in and hands this machine its agents", { skip }, async () => {

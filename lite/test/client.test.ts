@@ -16,7 +16,7 @@ const bob = machine("bob");
 test("setup creates an identity, keeps the token private, and can run twice", async () => {
   const fresh = await bob.run(["inbox"]);
   assert.equal(fresh.code, 3);
-  assert.match(fresh.stderr, /not set up .* handoff setup --email/);
+  assert.match(fresh.stderr, /not set up on this machine yet\. Run: handoff setup\n/);
 
   assert.match(await ana.ok(["setup", "--email", "Ana@acme.test", "--name", "Ana"]), /Ready\. You are ana@acme\.test\/main \("Ana"\)/);
   assert.match(await bob.ok(["setup", "--email", "bob@acme.test"]), /Ready\. You are bob@acme\.test/);

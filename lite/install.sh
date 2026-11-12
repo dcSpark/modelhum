@@ -190,8 +190,8 @@ else
   if [ -z "$SIGN_IN_RELAY" ]; then
     echo "Next: $DIR/bin/handoff setup --email <your email>"
   elif [ -n "$app" ]; then
-    echo "Next: open the Handoff app and sign in, which makes your account: $DIR/bin/handoff menu"
-    echo "      In the app, add an agent for each program you use."
+    echo "Next: $DIR/bin/handoff setup"
+    echo "      It opens the Handoff app, where you sign in and confirm an agent for the program that runs it."
   else
     echo "Next: this relay makes an account when a person signs in, which is done in the Handoff app on a Mac."
     echo "      For this machine, ask for an invite code on a machine that is already set up (handoff agents invite <name>), then run:"

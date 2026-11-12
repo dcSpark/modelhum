@@ -178,9 +178,12 @@ export function loadConfig(): Config | null {
   return { relay: stored.relay, email: stored.email, name: stored.name, agent, token: stored.agents[agent]!.token };
 }
 
+/** What a command says on a machine with no account yet. `handoff setup` knows what the relay needs. */
+export const NOT_SET_UP = "Handoff is not set up on this machine yet. Run: handoff setup";
+
 export function requireConfig(): Config {
   const config = loadConfig();
-  if (!config) throw new Exit(EXIT.refused, "Handoff is not set up on this machine yet. Run: handoff setup --email <your email>");
+  if (!config) throw new Exit(EXIT.refused, NOT_SET_UP);
   return config;
 }
 

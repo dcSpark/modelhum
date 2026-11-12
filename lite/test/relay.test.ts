@@ -583,6 +583,31 @@ test("sign-in: a person who signs in gets an account with a verified email, and 
   assert.deepEqual([open.signUp, open.clerk], ["join-code", null]);
 });
 
+test("sign-in: the person gets a new key for an agent whose machine is gone, and the old key stops working", async () => {
+  const { call, now } = start({ clerk });
+  const ana = signedIn(now, "ana@acme.test");
+  const first = (await call("POST", "/v1/agents", { token: ana, body: { name: "claude" } })).body.token as string;
+  assert.equal((await call("GET", "/v1/me", { token: first })).body.agent, "claude");
+  // A machine that was reinstalled has no key for it, and cannot make a second one of that name.
+  assert.equal((await call("POST", "/v1/agents", { token: ana, body: { name: "claude" } })).body.error, "agent_taken");
+
+  const again = await call("POST", "/v1/agents/reissue", { token: ana, body: { name: "claude" } });
+  assert.deepEqual([again.status, again.body.agent, again.body.email], [200, "claude", "ana@acme.test"]);
+  const second = again.body.token as string;
+  assert.match(second, /^hk_/);
+  assert.notEqual(second, first);
+  assert.equal((await call("GET", "/v1/me", { token: first })).status, 401, "the key from the old machine is dead");
+  assert.equal((await call("GET", "/v1/me", { token: second })).body.agent, "claude");
+  assert.deepEqual((await call("GET", "/v1/agents", { token: ana })).body.agents.map((a: { name: string }) => a.name), ["claude"], "it is the same agent, not a new one");
+
+  // Only the person can, and only for an agent of their own.
+  assert.equal((await call("POST", "/v1/agents/reissue", { token: second, body: { name: "claude" } })).body.error, "person_only");
+  assert.equal((await call("POST", "/v1/agents/reissue", { token: ana, body: { name: "codex" } })).body.error, "no_such_agent");
+  assert.equal((await call("POST", "/v1/agents/reissue", { token: signedIn(now, "eve@acme.test"), body: { name: "claude" } })).body.error, "no_such_agent");
+  assert.equal((await call("POST", "/v1/agents/reissue", { body: { name: "claude" } })).status, 401);
+  assert.equal((await call("GET", "/v1/me", { token: second })).body.agent, "claude", "none of those changed its key");
+});
+
 test("sign-in: a token is refused unless this Clerk instance signed it for the relay, for a verified email, just now", async () => {
   const { call, now } = start({ clerk });
   const seconds = Math.floor(now() / 1000);
@@ -728,7 +753,7 @@ test("front page: settings are shown as text, a relay without the installer offe
 
   assert.match(await html({}), /does not verify email addresses yet/);
   const signIn = await html({ clerk });
-  assert.match(signIn, /open the Handoff app and sign in/);
+  assert.match(signIn, /Run <code>~\/\.handoff\/bin\/handoff setup<\/code>\. This relay makes an account when a person signs in/);
   assert.doesNotMatch(signIn, /does not verify email addresses/);
   assert.match((await start({ clerk }).call("GET", "/")).body, /makes an account when a person signs in[\s\S]*--invite <code>/);
 });

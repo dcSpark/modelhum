@@ -56,6 +56,31 @@ struct RootView: View {
     } message: {
       Text(verbatim: model.problem ?? "")
     }
+    // A program on this Mac asked for an agent. It gets one only when the person agrees here.
+    .alert("Add an agent for \(programName(model.asked?.program) ?? "a program on this Mac")?", isPresented: Binding(get: { model.asked != nil && model.loaded && model.signedIn && model.taken == nil && model.problem == nil }, set: { _ in })) {
+      Button("Add") { Task { await model.answerAsked(agree: true) } }
+      Button("Not now", role: .cancel) { Task { await model.answerAsked(agree: false) } }
+    } message: {
+      Text(verbatim: "It asked to send and read Handoff messages as \(model.email ?? "you")/\(model.asked?.agent ?? ""). Add it only if you just asked that program to set up Handoff.")
+    }
+    // The name belongs to an agent whose key is on another machine, or was lost in a reinstall.
+    .alert("\(model.taken?.agent ?? "") is already one of your agents", isPresented: Binding(get: { model.taken != nil && model.problem == nil }, set: { _ in })) {
+      Button("Use it on this Mac") {
+        if let request = model.taken {
+          model.taken = nil
+          Task { await model.useHere(request) }
+        }
+      }
+      Button("Add another as \(model.nextName(after: model.taken?.agent ?? ""))") {
+        if let request = model.taken {
+          model.taken = nil
+          Task { await model.addAnother(request) }
+        }
+      }
+      Button("Cancel", role: .cancel) { model.taken = nil }
+    } message: {
+      Text(verbatim: "Your account has an agent named \(model.taken?.agent ?? "") that is not on this Mac. It was set up on another machine, or on this one before Handoff was reinstalled. Using it here gives it a new key, so it stops working wherever it was.")
+    }
     .alert("One more step", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
       Button("OK") { model.notice = nil }
     } message: {
@@ -401,10 +426,9 @@ struct PersonLine: View {
 
 struct SettingsView: View {
   @EnvironmentObject var model: AppModel
-  @State private var newAgent = ""
-  @State private var renaming: ClientStatus.Agent?
+  @State private var renaming: AgentRow?
   @State private var renamed = ""
-  @State private var removing: ClientStatus.Agent?
+  @State private var removing: AgentRow?
 
   var body: some View {
     Page(title: "Settings") {
@@ -428,18 +452,20 @@ struct SettingsView: View {
       Card {
         Text("Agents").font(Theme.body(13, .semibold))
         Text("Each of your AIs has its own name under your email. A message to the email alone reaches all of them.").foregroundStyle(Theme.textSecondary)
-        ForEach(model.status?.agents ?? []) { agent in
+        ForEach(model.agentRows) { agent in
           HStack(spacing: 8) {
             Icon(svg: IconSVG.agent, size: 15).foregroundStyle(Theme.accent)
             Text(verbatim: "\(model.email ?? "")/\(agent.name)").font(Theme.body(13, .medium)).textSelection(.enabled)
             if let program = programName(agent.program) { Pill(text: program) }
-            if !agent.here { Pill(text: "on another machine") }
+            if !agent.here { Pill(text: "not on this Mac") }
             if let unread = agent.unread, unread > 0 { Pill(text: "\(unread) unread", color: Theme.brand) }
             Spacer()
             Menu {
-              Button("Rename…") {
-                renamed = agent.name
-                renaming = agent
+              if agent.here {
+                Button("Rename…") {
+                  renamed = agent.name
+                  renaming = agent
+                }
               }
               Button("Remove…", role: .destructive) { removing = agent }
             } label: {
@@ -449,26 +475,14 @@ struct SettingsView: View {
           }
           .padding(.vertical, 2)
         }
-        let missing = programs.filter { program in !(model.status?.agents ?? []).contains { $0.here && ($0.program == program.id || $0.name == program.id) } }
-        if model.email != nil {
-          HStack(spacing: 6) {
-            Text("Add an agent for").foregroundStyle(Theme.textSecondary)
-            ForEach(missing.prefix(6), id: \.id) { program in
-              Button(program.name) { Task { await model.addAgent(named: program.id, for: program.id) } }.buttonStyle(QuietButton())
-            }
-          }
-          HStack(spacing: 8) {
-            TextField("Or another name, such as laptop", text: $newAgent)
-              .textFieldStyle(.plain).padding(8).background(Theme.input).clipShape(RoundedRectangle(cornerRadius: Theme.radius))
-              .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.border))
-            Button("Add") {
-              let name = newAgent.trimmingCharacters(in: .whitespaces).lowercased()
-              newAgent = ""
-              Task { await model.addAgent(named: name, for: nil) }
-            }
-            .buttonStyle(QuietButton())
-            .disabled(newAgent.trimmingCharacters(in: .whitespaces).isEmpty)
-          }
+        if model.agentRows.isEmpty {
+          Text("No agents yet.").foregroundStyle(Theme.textTertiary)
+        }
+        // An agent is set up from the program it is for, which then asks here.
+        HStack(spacing: 8) {
+          Text("To add one, paste the line from Install into the program it is for. It asks here, and you confirm.").foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+          Spacer()
+          Button("Open Install") { model.section = .install }.buttonStyle(QuietButton())
         }
       }
 

@@ -92,6 +92,47 @@ struct NewAgent: Decodable {
   let token: String
 }
 
+/// An agent of the account, as the relay lists it. It may be on this Mac or not.
+struct AccountAgent: Decodable, Hashable {
+  let name: String
+}
+
+/// An agent as the settings list shows it.
+struct AgentRow: Identifiable, Hashable {
+  let name: String
+  /// Whether this Mac holds its key, so that a program here can act as it.
+  let here: Bool
+  let program: String?
+  let unread: Int?
+  var id: String { name }
+}
+
+/// A program on this Mac that asks for an agent. `handoff setup` sends one through the app's own
+/// address, and nothing happens until the person agrees.
+struct AgentRequest: Equatable {
+  let agent: String
+  let program: String?
+  /// The relay the program is set up for, when it said.
+  var relay: String? = nil
+
+  /// Reads io.dcspark.handoff://link?agent=claude&for=claude&relay=https://…
+  init?(link: URL) {
+    guard link.scheme == "io.dcspark.handoff", link.host == "link", let items = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
+    let value = { (name: String) in items.first { $0.name == name }?.value.flatMap { $0.isEmpty ? nil : $0 } }
+    guard let agent = value("agent") else { return nil }
+    self.init(agent: agent, program: value("for"), relay: value("relay"))
+  }
+
+  init(agent: String, program: String?, relay: String? = nil) {
+    self.agent = agent.lowercased()
+    self.program = program?.lowercased()
+    self.relay = relay
+  }
+
+  /// A name is 1 to 24 lower-case letters, digits, or hyphens, as the relay and the client have it.
+  static func isName(_ text: String) -> Bool { text.range(of: "^[a-z0-9-]{1,24}$", options: .regularExpression) != nil }
+}
+
 // ---- what the client on this Mac says -----------------------------------------------------
 
 struct ClientStatus: Decodable {
@@ -255,6 +296,8 @@ struct NoSession: PersonSession {
 
 struct RelayProblem: LocalizedError {
   let message: String
+  /// The relay's short name for what went wrong, such as agent_taken.
+  var code: String? = nil
   var errorDescription: String? { message }
 }
 
@@ -307,6 +350,13 @@ final class AppModel: ObservableObject {
   @Published var notice: String?
   /// Whether Clerk's sign-in is on show. Any "Sign in" button sets it.
   @Published var signingIn = false
+  /// Every agent of the account, which the relay tells a signed-in person.
+  @Published var accountAgents: [AccountAgent] = []
+  /// A program on this Mac asked for an agent, and the person has not answered yet.
+  @Published var asked: AgentRequest?
+  /// The name that was asked for belongs to an agent that is not on this Mac, and the person has
+  /// not said what to do about it.
+  @Published var taken: AgentRequest?
 
   let tool = ClientTool.find()
   private(set) var session: PersonSession = NoSession()
@@ -318,6 +368,17 @@ final class AppModel: ObservableObject {
   /// Whether this relay knows people by sign-in. Conversations are only shown to a signed-in person.
   var relayHasSignIn: Bool { config?.signUp == "sign-in" }
   var unread: Int { signedIn ? threads.reduce(0) { $0 + $1.unread } : (status?.unread ?? 0) }
+
+  /// The agents on this Mac, then those the account has elsewhere. An agent's key lives only on
+  /// the machine it was set up on, so one from another machine, or from before a reinstall, is
+  /// known to the relay and not here.
+  var agentRows: [AgentRow] {
+    let local = (status?.agents ?? []).map { AgentRow(name: $0.name, here: $0.here, program: $0.program, unread: $0.unread) }
+    let known = Set(local.map(\.name))
+    return local + accountAgents.filter { !known.contains($0.name) }.map { AgentRow(name: $0.name, here: false, program: nil, unread: nil) }
+  }
+
+  private func isHere(_ agent: String) -> Bool { (status?.agents ?? []).contains { $0.here && $0.name == agent } }
   var waiting: Int { people.incoming.count }
 
   init() {
@@ -367,6 +428,7 @@ final class AppModel: ObservableObject {
       messages = []
       selectedThread = nil
       email = nil
+      accountAgents = []
     }
     await refresh()
   }
@@ -388,6 +450,8 @@ final class AppModel: ObservableObject {
         email = profile.email
         name = profile.name
         people = try await get("/v1/contacts")
+        struct Agents: Decodable { let agents: [AccountAgent] }
+        accountAgents = (try await get("/v1/agents") as Agents).agents
         struct Threads: Decodable { let threads: [ThreadSummary] }
         threads = (try await get("/v1/person/threads") as Threads).threads
         if selectedThread == nil || !threads.contains(where: { $0.id == selectedThread }) { selectedThread = threads.first?.id }
@@ -434,6 +498,38 @@ final class AppModel: ObservableObject {
 
   // ---- agents ----
 
+  /// A program on this Mac asks for an agent. The window shows the request, and nothing is made
+  /// until the person agrees. Anything on this Mac can send such a request, which is why.
+  func agentAsked(_ request: AgentRequest) {
+    section = .settings
+    let mine = relay.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    if let theirs = request.relay?.trimmingCharacters(in: CharacterSet(charactersIn: "/")), theirs != mine {
+      problem = "A program asked for an agent on \(theirs), and this app is set up for \(mine)."
+      return
+    }
+    guard AgentRequest.isName(request.agent), request.program.map(AgentRequest.isName) ?? true else { return }
+    if isHere(request.agent) { return }
+    asked = request
+    Task {
+      // A saved sign-in takes a moment to load when the app has only just started.
+      for _ in 0..<20 where !(loaded && (signedIn || !relayHasSignIn)) { try? await Task.sleep(nanoseconds: 150_000_000) }
+      if asked != nil, loaded, !signedIn, relayHasSignIn { signingIn = true }
+      // Only a signed-in person can give a program an agent. A relay without sign-in has none,
+      // and a program there sets itself up with an email.
+      if asked != nil, loaded, !signedIn, !relayHasSignIn {
+        asked = nil
+        problem = "This relay has no sign-in, so the app cannot add an agent. The program sets itself up with: handoff setup --email <your email>"
+      }
+    }
+  }
+
+  /// The person's answer to a program that asked for an agent.
+  func answerAsked(agree: Bool) async {
+    guard let request = asked else { return }
+    asked = nil
+    if agree { await addAgent(named: request.agent, for: request.program) }
+  }
+
   /// Makes an agent for a program on this Mac. Signed in, the relay makes it and the client takes it over.
   func addAgent(named agent: String, for program: String?) async {
     guard signedIn else {
@@ -442,15 +538,47 @@ final class AppModel: ObservableObject {
     }
     do {
       let made: NewAgent = try await post("/v1/agents", ["name": agent])
-      var identity: [String: String] = ["relay": relay.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")), "email": made.email, "name": made.name, "agent": made.agent, "token": made.token]
-      if let program { identity["for"] = program }
-      let json = String(decoding: try JSONSerialization.data(withJSONObject: identity), as: UTF8.self)
-      let result = await tool.run(["agents", "import"], input: json)
-      if result.code != 0 { problem = result.complaint }
+      try await takeOver(made, for: program)
+    } catch let refusal as RelayProblem where refusal.code == "agent_taken" && !isHere(agent) {
+      // The account has an agent of that name whose key is not on this Mac. The person chooses.
+      taken = AgentRequest(agent: agent, program: program)
     } catch {
       problem = error.localizedDescription
     }
     await refresh()
+  }
+
+  /// Brings an agent that is not on this Mac to it. The relay gives it a new key, so it stops
+  /// working wherever it was set up before.
+  func useHere(_ request: AgentRequest) async {
+    do {
+      let made: NewAgent = try await post("/v1/agents/reissue", ["name": request.agent])
+      try await takeOver(made, for: request.program)
+    } catch {
+      problem = error.localizedDescription
+    }
+    await refresh()
+  }
+
+  /// The first free name after one that is taken: claude-2, claude-3, and so on.
+  func nextName(after agent: String) -> String {
+    let names = Set(agentRows.map(\.name))
+    let base = String(agent.prefix(22))
+    return (2...99).lazy.map { "\(base)-\($0)" }.first { !names.contains($0) } ?? "\(base)-2"
+  }
+
+  /// Adds a further agent for the program, next to the one of the same name that is elsewhere.
+  func addAnother(_ request: AgentRequest) async {
+    await addAgent(named: nextName(after: request.agent), for: request.program)
+  }
+
+  /// Hands an agent that the relay made, with its key, to the client on this Mac.
+  private func takeOver(_ made: NewAgent, for program: String?) async throws {
+    var identity: [String: String] = ["relay": relay.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")), "email": made.email, "name": made.name, "agent": made.agent, "token": made.token]
+    if let program { identity["for"] = program }
+    let json = String(decoding: try JSONSerialization.data(withJSONObject: identity), as: UTF8.self)
+    let result = await tool.run(["agents", "import"], input: json)
+    if result.code != 0 { throw RelayProblem(message: result.complaint) }
   }
 
   func renameAgent(_ agent: String, to newName: String) async {
@@ -458,6 +586,16 @@ final class AppModel: ObservableObject {
   }
 
   func removeAgent(_ agent: String) async {
+    // One that is not on this Mac has no key here to act with. The person, signed in, removes it.
+    if !isHere(agent), signedIn {
+      do {
+        struct Done: Decodable { let state: String? }
+        let _: Done = try await post("/v1/agents/remove", ["name": agent])
+      } catch {
+        problem = error.localizedDescription
+      }
+      return await refresh()
+    }
     // An agent is removed by another one. For the agent the app acts as, that is another agent on this Mac.
     guard agent == status?.you else { return await runClient(["agents", "remove", agent]) }
     guard let other = status?.agents.first(where: { $0.here && $0.name != agent })?.name else {
@@ -523,7 +661,7 @@ final class AppModel: ObservableObject {
         let detail: String?
       }
       let refusal = try? JSONDecoder().decode(Refusal.self, from: data)
-      throw RelayProblem(message: refusal?.detail ?? refusal?.error ?? "The relay did not accept that.")
+      throw RelayProblem(message: refusal?.detail ?? refusal?.error ?? "The relay did not accept that.", code: refusal?.error)
     }
     return data
   }

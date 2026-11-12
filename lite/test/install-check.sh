@@ -46,7 +46,8 @@ fi
 mkdir -p "$work/home6/.claude"
 said=$(HOME="$work/home6" HANDOFF_SIGN_IN_RELAY="https://relay.example.com" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh lite/install.sh)
 if [ -n "$app" ]; then
-  echo "$said" | grep "Next: open the Handoff app and sign in" >/dev/null
+  echo "$said" | grep "Next: .*/handoff setup$" >/dev/null
+  echo "$said" | grep "It opens the Handoff app, where you sign in and confirm an agent" >/dev/null
 else
   echo "$said" | grep "setup --email <your email> --relay https://relay.example.com --invite <code>" >/dev/null
 fi

@@ -25,8 +25,9 @@ struct HandoffApp: App {
       RootView()
         .environmentObject(model)
         .environment(Clerk.shared)
-        // A social sign-in comes back to the app through its own address.
-        .onOpenURL { url in Task { _ = try? await Clerk.shared.handle(url) } }
+        // What comes to the app through its own address: a program on this Mac that asks for
+        // an agent, or a social sign-in on its way back.
+        .onOpenURL { url in AppDelegate.opened(url) }
     }
     .windowStyle(.hiddenTitleBar)
     .defaultSize(width: 1040, height: 680)
@@ -38,7 +39,18 @@ struct HandoffApp: App {
       let waiting = model.unread + model.waiting
       Image(systemName: "arrow.left.arrow.right")
       if waiting > 0 { Text("\(waiting)") }
+      WindowOpener()
     }
+  }
+}
+
+/// Keeps the way to open the window where the rest of the app can reach it. The menu bar item is
+/// there for as long as the app runs, also while the window is closed.
+struct WindowOpener: View {
+  @Environment(\.openWindow) private var openWindow
+
+  var body: some View {
+    Color.clear.frame(width: 0, height: 0).onAppear { AppDelegate.openMain = { openWindow(id: "main") } }
   }
 }
 
@@ -62,6 +74,55 @@ struct MenuContent: View {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
   @MainActor static let model = AppModel()
+  /// Opens the window from outside a view. Set once the menu bar item is drawn.
+  @MainActor static var openMain: (() -> Void)?
+
+  /// Brings the window to the front, opening it if it was closed.
+  @MainActor static func showWindow() {
+    NSApp.activate(ignoringOtherApps: true)
+    if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.contains("main") == true && $0.isVisible }) {
+      window.makeKeyAndOrderFront(nil)
+    } else {
+      openMain?()
+    }
+  }
+
+  /// Writes a line to the file a developer named with HANDOFF_TRACE_FILE. It is how a request
+  /// that reaches the running app is followed, since nothing else shows it outside the window.
+  static var traceFile: String? { ProcessInfo.processInfo.environment["HANDOFF_TRACE_FILE"].flatMap { $0.isEmpty ? nil : $0 } }
+
+  static func trace(_ line: String) {
+    guard let path = traceFile else { return }
+    let data = Data((line + "\n").utf8)
+    if let handle = FileHandle(forWritingAtPath: path) {
+      handle.seekToEndOfFile()
+      handle.write(data)
+      try? handle.close()
+    } else {
+      try? data.write(to: URL(fileURLWithPath: path))
+    }
+  }
+
+  /// Something came to the app through its own address.
+  static func opened(_ url: URL) {
+    Task { @MainActor in
+      if let request = AgentRequest(link: url) {
+        showWindow()
+        model.agentAsked(request)
+        guard traceFile != nil else { return }
+        trace("asked for \(request.agent); waiting for the person: \(model.asked != nil)")
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        let main = NSApp.windows.first { $0.identifier?.rawValue.contains("main") == true }
+        trace("window on show: \(main?.isVisible == true); dialog on show: \(main?.attachedSheet != nil || NSApp.modalWindow != nil)")
+      } else {
+        _ = try? await Clerk.shared.handle(url)
+      }
+    }
+  }
+
+  func application(_ application: NSApplication, open urls: [URL]) {
+    urls.forEach(AppDelegate.opened)
+  }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     let arguments = CommandLine.arguments
@@ -103,6 +164,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     case "connect": await model.connect(value(0))
     case "remove-contact": await model.remove(person(value(0)))
     case "add-agent": await model.addAgent(named: value(0), for: value(1).isEmpty ? nil : value(1))
+    // A program asked for an agent, the way handoff setup does, and the person agreed.
+    case "link":
+      guard let url = URL(string: value(0)), let request = AgentRequest(link: url) else { return 1 }
+      model.agentAsked(request)
+      await model.answerAsked(agree: true)
+    case "use-here": await model.useHere(AgentRequest(agent: value(0), program: value(1).isEmpty ? nil : value(1)))
+    case "add-another": await model.addAnother(AgentRequest(agent: value(0), program: value(1).isEmpty ? nil : value(1)))
     case "rename-agent": await model.renameAgent(value(0), to: value(1))
     case "remove-agent": await model.removeAgent(value(0))
     case "hook":
@@ -127,7 +195,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "contacts": model.people.contacts.map { ["email": $0.email, "verified": $0.verified ?? false, "agents": $0.agents ?? []] },
       "incoming": model.people.incoming.map { ["email": $0.email, "verified": $0.verified ?? false] },
       "outgoing": model.people.outgoing.map(\.email),
-      "agents": (model.status?.agents ?? []).map { ["name": $0.name, "here": $0.here, "program": $0.program ?? ""] },
+      "agents": model.agentRows.map { ["name": $0.name, "here": $0.here, "program": $0.program ?? ""] },
+      "asked": model.asked?.agent ?? "",
+      "taken": model.taken?.agent ?? "",
       "hooks": (model.status?.hooks ?? []).map { ["program": $0.program, "on": $0.on] },
       "watcher": model.status?.watcher.service ?? false,
       "openAtLogin": model.status?.menu.atLogin ?? false,

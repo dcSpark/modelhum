@@ -492,6 +492,20 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(201, { email: me.email, name: me.name, agent, token });
   }
 
+  // For an agent whose machine was reinstalled or replaced. Its token lived only on that
+  // machine, so the agent is still here and nothing can act as it. The person, signed in, gets
+  // a new token for it, and the old one stops working. An agent's token does not open this, so
+  // an agent cannot take over the person's other agents.
+  async function reissueAgent(request: Request): Promise<Response> {
+    const me = await authenticatePerson(request);
+    const agent = parseAgent((await readJson(request)).name);
+    if (!agentNames(me.id).includes(agent)) throw new HttpError(404, "no_such_agent", `this account has no agent named ${agent}`);
+    const token = newToken();
+    const tokenHash = await sha256Hex(token);
+    sql.run("UPDATE agents SET token_hash = ? WHERE account = ? AND name = ?", tokenHash, me.id, agent);
+    return json(200, { email: me.email, name: me.name, agent, token });
+  }
+
   async function removeAgent(request: Request): Promise<Response> {
     const me = await authenticateEither(request);
     const agent = parseAgent((await readJson(request)).name);
@@ -902,6 +916,7 @@ export function createRelay(opts: RelayOptions): Relay {
     }
     if (method === "GET" && path === "/v1/agents") return listAgents(request);
     if (method === "POST" && path === "/v1/agents") return createAgent(request);
+    if (method === "POST" && path === "/v1/agents/reissue") return reissueAgent(request);
     if (method === "POST" && path === "/v1/agents/remove") return removeAgent(request);
     if (method === "POST" && path === "/v1/agents/rename") return renameAgent(request);
     if (method === "POST" && path === "/v1/agents/invites") return inviteAgent(request);

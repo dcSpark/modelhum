@@ -6,10 +6,10 @@
 // at login.
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { api, Exit, EXIT, flag, home, loadStored, only, out, pickAgent, plural, PROGRAMS, RelayError, VERSION, who, writeAtomic, type Args, type Party } from "./lib.ts";
+import { api, Exit, EXIT, flag, home, loadStored, NOT_SET_UP, only, out, pickAgent, plural, PROGRAMS, RelayError, VERSION, who, writeAtomic, type Args, type Party } from "./lib.ts";
 import { hooksState, launchdStart, run, watcherState, xml } from "./notices.ts";
 
 const MENU_LABEL = "io.dcspark.handoff.menu";
@@ -18,14 +18,36 @@ const menuPlist = () => join(homedir(), "Library", "LaunchAgents", `${MENU_LABEL
 /** The Handoff app's program: where the installer puts the app, or where a person moved it. */
 function menuProgram(): string | null {
   const inside = (app: string) => join(app, "Contents", "MacOS", "Handoff");
+  // HANDOFF_APP names the app, and then nowhere else is looked at.
+  if (process.env.HANDOFF_APP) return existsSync(inside(process.env.HANDOFF_APP)) ? inside(process.env.HANDOFF_APP) : null;
   const candidates = [
-    process.env.HANDOFF_APP ? inside(process.env.HANDOFF_APP) : undefined,
     inside(join(home(), "Handoff.app")),
     inside(join(homedir(), ".handoff", "Handoff.app")),
     inside(join(homedir(), "Applications", "Handoff.app")),
     inside("/Applications/Handoff.app"),
   ];
   return candidates.find((file): file is string => typeof file === "string" && existsSync(file)) ?? null;
+}
+
+/**
+ * Asks the Handoff app on this Mac for something, through an address of its own that macOS
+ * hands to it, starting the app if it is not open. Returns false where there is no app.
+ * The app shows the person what was asked and does nothing until they agree.
+ */
+export function askApp(request: string): boolean {
+  const address = `io.dcspark.handoff://${request}`;
+  // Tests read what was asked from a file, which stands in for the app.
+  if (process.env.HANDOFF_OPEN_FILE) {
+    appendFileSync(process.env.HANDOFF_OPEN_FILE, `${address}\n`);
+    return true;
+  }
+  const program = platform() === "darwin" ? menuProgram() : null;
+  if (!program) return false;
+  const bundle = dirname(dirname(dirname(program)));
+  const child = spawn("open", ["-a", bundle, address], { stdio: "ignore", detached: true });
+  child.on("error", () => {});
+  child.unref();
+  return true;
 }
 
 interface Status {
@@ -118,7 +140,7 @@ export async function status(args: Args): Promise<void> {
   const s = await gather();
   if (flag(args, "json") === "true") return out(JSON.stringify(s, null, 2));
 
-  if (!s.setUp) out("Handoff is not set up on this machine yet. Run: handoff setup --email <your email>");
+  if (!s.setUp) out(NOT_SET_UP);
   else {
     out(`${who({ email: s.email!, name: s.name! })} on ${s.relay}`);
     if (s.problem) out(`The relay could not be asked: ${s.problem}`);

@@ -29,6 +29,10 @@ interface Seen {
   incoming: { email: string; verified: boolean }[];
   outgoing: string[];
   agents: { name: string; here: boolean; program: string }[];
+  /** The agent a program asked for, while the person has not answered. */
+  asked: string;
+  /** The agent that was asked for and exists already, away from this Mac, while the person has not chosen. */
+  taken: string;
   hooks: { program: string; on: boolean }[];
   watcher: boolean;
   openAtLogin: boolean;
@@ -78,6 +82,52 @@ test("signed in, the app sets up the person's agents on this Mac", { skip }, asy
   const refused = await run(ana, anaToken(), ["--do", "add-agent", "Not A Name"]);
   assert.equal(refused.code, 3);
   assert.match((JSON.parse(refused.out.trim().split("\n").at(-1)!) as Seen).problem, /an agent's name is/);
+});
+
+test("an agent that is not on this Mac: a program asks for it, and the person uses it here or adds another", { skip }, async () => {
+  const dan = machine("dan");
+  const token = () => person("dan@acme.test", "Dan Ruiz");
+  const byName = (seen: Seen) => seen.agents.map((a) => [a.name, a.here, a.program]).sort();
+  // The account has two agents from a machine that is gone. The relay knows them, and this Mac holds no key.
+  for (const name of ["claude", "codex"]) {
+    const made = await fetch(`${relay.url}/v1/agents`, { method: "POST", headers: { authorization: `Bearer ${token()}`, "content-type": "application/json" }, body: JSON.stringify({ name }) });
+    assert.equal(made.status, 201);
+  }
+  assert.deepEqual(byName(await press(dan, token(), "show")), [["claude", false, ""], ["codex", false, ""]], "the app lists them, marked as not here");
+
+  // Claude Code asks for its agent, as handoff setup does, and the person agrees. The name is
+  // taken, so nothing is made, and the app asks what to do.
+  const link = (agent: string, base = relay.url) => `io.dcspark.handoff://link?agent=${agent}&for=${agent}&relay=${encodeURIComponent(base)}`;
+  const asked = await press(dan, token(), "link", link("claude"));
+  assert.deepEqual([asked.taken, asked.asked, asked.problem], ["claude", "", ""]);
+  assert.deepEqual(byName(asked), [["claude", false, ""], ["codex", false, ""]]);
+
+  // "Use it on this Mac": the agent gets a new key, and this machine acts as it.
+  const used = await press(dan, token(), "use-here", "claude", "claude");
+  assert.deepEqual(byName(used), [["claude", true, "claude"], ["codex", false, ""]]);
+  assert.match(await dan.ok(["whoami"], undefined, { CLAUDECODE: "1" }), /^dan@acme\.test\/claude \("Dan Ruiz"\)/);
+
+  // "Add another": Codex gets a second agent, next to the one that is elsewhere.
+  const another = await press(dan, token(), "add-another", "codex", "codex");
+  assert.deepEqual(byName(another), [["claude", true, "claude"], ["codex", false, ""], ["codex-2", true, "codex"]]);
+  assert.match(await dan.ok(["whoami"], undefined, { CODEX_THREAD_ID: "t" }), /^dan@acme\.test\/codex-2 /);
+
+  // The one that is not here has no key on this Mac. The person, signed in, removes it.
+  assert.deepEqual(byName(await press(dan, token(), "remove-agent", "codex")), [["claude", true, "claude"], ["codex-2", true, "codex"]]);
+
+  // A program whose name is free gets its agent as soon as the person agrees.
+  const fresh = await press(dan, token(), "link", link("grok"));
+  assert.deepEqual([fresh.taken, fresh.problem], ["", ""]);
+  assert.ok(fresh.agents.some((a) => a.name === "grok" && a.here && a.program === "grok"));
+
+  // A request that names another relay, or something that is not a name, makes nothing.
+  const elsewhere = await run(dan, token(), ["--do", "link", link("muse", "https://other.example")]);
+  assert.equal(elsewhere.code, 3);
+  const after = JSON.parse(elsewhere.out.trim().split("\n").at(-1)!) as Seen;
+  assert.match(after.problem, /asked for an agent on https:\/\/other\.example/);
+  const odd = await press(dan, token(), "link", `io.dcspark.handoff://link?agent=${encodeURIComponent("Not A Name")}&relay=${encodeURIComponent(relay.url)}`);
+  assert.deepEqual(byName(odd), byName(fresh));
+  assert.ok(!after.agents.some((a) => a.name === "muse"));
 });
 
 test("connections: the person asks, accepts, declines, and removes in the app", { skip }, async () => {

@@ -47,10 +47,16 @@ export function installPrompts(install: string): InstallPrompt[] {
 export function landingText(facts: PageFacts): string {
   const account = facts.signIn
     ? [
-        "2. This relay makes an account when a person signs in, so that the email is theirs. Ask",
-        "   the person to open the Handoff app and sign in. On a machine without the app, ask them",
-        "   for an invite code from a machine that is already set up (handoff agents invite <name>),",
-        "   then run:",
+        "2. Run:",
+        "",
+        "     ~/.handoff/bin/handoff setup",
+        "",
+        "   This relay makes an account when a person signs in, so that the email is theirs. The",
+        "   command opens the Handoff app, where the person signs in and confirms an agent for the",
+        "   program you run in. Tell them to look at the app. If the command ends before they",
+        "   confirm, wait for them, then check with ~/.handoff/bin/handoff whoami. On a machine",
+        "   without the app, ask them for an invite code from a machine that is already set up",
+        "   (handoff agents invite <name>), then run:",
         "",
         `     ~/.handoff/bin/handoff setup --email <their email> --relay ${facts.base} --invite <code>`,
       ]
@@ -163,7 +169,7 @@ export function landingHtml(facts: PageFacts, nonce: string): string {
   const copyButton = (target: string, label: string) =>
     `<button class="icon-button" type="button" data-copy="${target}" aria-label="${escape(label)}">${ICON.copy}<span>Copy</span></button>`;
   const account = facts.signIn
-    ? `<li>This relay makes an account when a person signs in, so that the email is theirs. Ask the person to open the Handoff app and sign in. On a machine without the app, ask them for an invite code from a machine that is already set up (<code>handoff agents invite &lt;name&gt;</code>), then run <code>~/.handoff/bin/handoff setup --email &lt;their email&gt; --relay ${escape(facts.base)} --invite &lt;code&gt;</code></li>`
+    ? `<li>Run <code>~/.handoff/bin/handoff setup</code>. This relay makes an account when a person signs in, so that the email is theirs. The command opens the Handoff app, where the person signs in and confirms an agent for the program you run in. Tell them to look at the app. If the command ends before they confirm, wait for them, then check with <code>~/.handoff/bin/handoff whoami</code>. On a machine without the app, ask them for an invite code from a machine that is already set up (<code>handoff agents invite &lt;name&gt;</code>), then run <code>~/.handoff/bin/handoff setup --email &lt;their email&gt; --relay ${escape(facts.base)} --invite &lt;code&gt;</code></li>`
     : `<li>Ask for their work email, then run <code>~/.handoff/bin/handoff setup --email &lt;their email&gt; --relay ${escape(facts.base)}</code></li>`;
   return `<!doctype html>
 <html lang="en">

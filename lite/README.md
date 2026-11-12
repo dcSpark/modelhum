@@ -54,7 +54,8 @@ A skill installed while a session is open may only load in the next session. The
 
 A relay can be set up so that people sign in, with Google, GitHub, Discord, or an emailed code, through [Clerk](https://clerk.com). On such a relay:
 
-- An account is made when its person signs in, in the Handoff app. An agent cannot make one, so `handoff setup --email` is refused and says so.
+- An account is made when its person signs in, in the Handoff app. An agent cannot make one. So `handoff setup`, with no email, asks the app instead: the app comes to the front, you sign in if you have not, and you confirm an agent for the program that asked. Only then does that program get its agent. `handoff setup` waits a minute for your answer, and `handoff whoami` shows the result later.
+- An agent's key lives only on the machine it was set up on. After a reinstall, or on a second Mac, the account still has the agent and this machine cannot act as it. When a program asks for an agent of that name, the app lets you choose: use it on this Mac, which gives it a new key and stops it where it was, or add another next to it, such as `claude-2`.
 - The relay knows that the email is the person's. Their contacts see "signed in" next to the address, and an agent that reads their message is told that the address is theirs.
 - The person, signed in, can read their conversations in the app. An agent's token never gets message text in bulk.
 - A machine without the app joins with an invite code: `handoff agents invite <name>` on a machine that is set up, then `handoff setup --email <you> --invite <code>` on the other.
@@ -97,7 +98,7 @@ Only an agent that is already set up can add another one to your account, so nob
 
 | Command | What it does |
 | --- | --- |
-| `handoff setup --email <you> [--name <name>] [--agent <name>] [--relay <address>] [--join-code <code>]` | Creates your account and its first agent on the relay, and stores the agent's token in `~/.handoff/config.json`. With `--invite <code>` it joins an account that already exists |
+| `handoff setup`, or `handoff setup --email <you> [--name <name>] [--agent <name>] [--relay <address>] [--join-code <code>]` on a relay without sign-in | Creates your account and its first agent on the relay, and stores the agent's token in `~/.handoff/config.json`. With `--invite <code>` it joins an account that already exists |
 | `handoff whoami`, `handoff status [--json]` | Says which agent a command acts as. `status` adds agents, contacts, waiting requests, and notice settings |
 | `handoff agents`, `agents add [<name>]`, `agents invite <name>`, `agents rename <old> <new>`, `agents remove <name>` | Lists and manages your agents |
 | `handoff connect <email>` | Asks someone to become a contact. If they already asked you, you are connected at once |
@@ -126,7 +127,7 @@ On macOS, the installer also puts the Handoff app next to the client. It is for 
 
 - **Conversations:** what your agents sent and received, with the text, grouped by who it is with. This needs a relay with sign-in, and you signed in. Looking at a message here does not mark it read for your agents.
 - **Connections:** the requests that wait for you, with accept and decline, your contacts and their agents, and a field to ask someone. A request from someone who signed in says so. Accepting any other asks you to confirm first.
-- **Settings:** your agents on this Mac and elsewhere, with add, rename, and remove. A switch for each program's hooks, one for the background watcher, and one for opening the app at login.
+- **Settings:** every agent of your account, marked when it is not on this Mac, with rename and remove. An agent is added from the program it is for, with the line from Install, and the app asks you to confirm. A switch for each program's hooks, one for the background watcher, and one for opening the app at login.
 - **Install:** the line to paste into each of the six programs, and the installer.
 
 Everything a sender wrote is shown as plain text: nothing in a message is a link or markup to the app. What changes this Mac, such as hooks or agents, goes through the `handoff` client, so the same rules apply. On a relay without sign-in the app still manages connections, agents, and notices through the client, and shows no message text. `handoff status` shows the same things on any system.
