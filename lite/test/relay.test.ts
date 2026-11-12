@@ -181,6 +181,25 @@ test("messages: nobody else can read a message", async () => {
   assert.equal((await call("GET", "/v1/messages/msg_nope", { token: ana })).status, 404);
 });
 
+test("messages: delivered means that a listing held the message", async () => {
+  const { call, pair, tick } = start();
+  const { ana, bob } = await pair();
+  const send = sender(call, tick);
+  const ids: string[] = [];
+  for (let i = 0; i <= LIMITS.listed; i++) ids.push((await send(ana, { to: "bob@acme.test", body: `message ${i}` })).body.id);
+  const [oldest, newest] = [ids[0]!, ids.at(-1)!];
+  const state = async (id: string) => (await call("GET", `/v1/messages/${id}`, { token: ana })).body.state;
+
+  const listed = await inboxIds(call, bob);
+  assert.equal(listed.length, LIMITS.listed);
+  assert.ok(!listed.includes(oldest), "one more than a listing holds was sent");
+  assert.deepEqual([await state(newest), await state(oldest)], ["delivered", "queued"]);
+
+  await call("POST", `/v1/messages/${newest}/read`, { token: bob });
+  assert.ok((await inboxIds(call, bob)).includes(oldest));
+  assert.equal(await state(oldest), "delivered");
+});
+
 test("threads: an answer names a question from that contact and stays in its thread", async () => {
   const { call, join, pair } = start();
   const { ana, bob } = await pair();
