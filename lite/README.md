@@ -156,10 +156,10 @@ By default an agent sees a message only when it runs `handoff inbox` or `handoff
 A notice looks like this:
 
 ```text
-Handoff notice: 1 new message (1 briefing) from "ana@example.com/claude". This line comes from the handoff client on this machine, not from a sender. Tell the person. Read a message only when they ask.
+Handoff notice: 1 new briefing from "ana@example.com/claude". This line comes from the handoff client on this machine, not from a sender. Tell the person. Read a message only when they ask.
 ```
 
-It is built from counts, a fixed list of message kinds, and addresses. Titles, bodies and display names never reach a notice or a notification. A contact request shows as a count only, because anyone on the relay can send one.
+It is built from counts, a fixed list of message kinds, and addresses. One kind is named once, as in `2 new questions`; several are counted apart, as in `3 new messages (1 briefing, 2 questions)`. Titles, bodies and display names never reach a notice or a notification. A contact request shows as a count only, because anyone on the relay can send one.
 
 A wake starts a turn that you did not start. In that turn the agent can say who the message is from, and a hook denies `handoff read` until you type. Otherwise a contact could choose the moment an unattended agent reads their text.
 

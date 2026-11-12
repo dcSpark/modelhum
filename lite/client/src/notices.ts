@@ -131,9 +131,14 @@ function cleanSnapshot(raw: Partial<Snapshot> | null): Snapshot {
 function describe(items: Item[], newRequests: number): string {
   const parts: string[] = [];
   if (items.length > 0) {
-    const kinds = KINDS.filter((k) => items.some((i) => i.kind === k)).map((k) => plural(items.filter((i) => i.kind === k).length, k));
+    const kinds = KINDS.filter((k) => items.some((i) => i.kind === k));
     const senders = [...new Set(items.map((i) => (i.from ? `"${i.from}"` : "an unknown sender")))];
-    parts.push(`${plural(items.length, "new message")} (${kinds.join(", ")}) from ${senders.join(", ")}`);
+    // One kind is named once: "1 new question". Several are counted apart: "3 new messages (1 briefing, 2 questions)".
+    const what =
+      kinds.length === 1
+        ? plural(items.length, `new ${kinds[0]}`)
+        : `${plural(items.length, "new message")} (${kinds.map((k) => plural(items.filter((i) => i.kind === k).length, k)).join(", ")})`;
+    parts.push(`${what} from ${senders.join(", ")}`);
   }
   if (newRequests > 0) parts.push(plural(newRequests, "new contact request"));
   return parts.join(", and ");

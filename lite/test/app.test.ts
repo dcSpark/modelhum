@@ -175,6 +175,22 @@ test("conversations: the person reads what their agents exchanged, as plain text
   assert.deepEqual(removed.contacts, []);
 });
 
+test("the item in the menu bar carries the number of unread messages", { skip }, async () => {
+  // A picture of the item is wider when a number stands next to the arrows.
+  const width = async (who: ReturnType<typeof machine>, token: string) => {
+    mkdirSync(who.home, { recursive: true });
+    const file = join(who.home, "menu-bar.png");
+    const result = await run(who, token, ["--picture", file, "--menu-bar"]);
+    assert.equal(result.code, 0, `no picture of the item for ${who.home}: ${result.err}${result.out}`);
+    return readFileSync(file).readUInt32BE(16);
+  };
+  const quiet = await width(machine("zed"), person("zed@acme.test", "Zed"));
+  // Ana has two unread messages from the conversations above.
+  assert.equal((await press(ana, anaToken(), "show")).unread, 2);
+  const busy = await width(ana, anaToken());
+  assert.ok(busy > quiet, `the item with unread messages is ${busy} wide, and without ${quiet}`);
+});
+
 test("settings: the switches change this Mac through the client", { skip }, async () => {
   for (const folder of [".claude", ".codex"]) mkdirSync(join(ana.userHome, folder), { recursive: true });
   const on = await press(ana, anaToken(), "hook", "codex", "on");
