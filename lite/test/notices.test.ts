@@ -148,11 +148,18 @@ test("wake: a waiter ends with code 2 when a message arrives, and reading is hel
   assert.equal(await gate("wake-1", "echo handoff reads are fun"), "");
   assert.equal(await gate("another-session", `handoff read ${id}`), "", "a session that was not woken reads as usual");
 
+  // The client holds the message too, so the hold does not depend on how the command is written.
+  const held = await nora.run(["read", id]);
+  assert.equal(held.code, 3, held.stdout);
+  assert.match(held.stderr, /Reading works again once they type/);
+  assert.doesNotMatch(held.stdout + held.stderr, /CANARY/);
+
   // The prompt event that the wake itself causes does not lift the hold. The person typing does.
   assert.equal(await hook("wake-1", "UserPromptSubmit", { HANDOFF_WAKE_GRACE_MS: "600000" }), "", "the wake already told this session");
   assert.match(await gate("wake-1", `handoff read ${id}`), /"deny"/);
   await hook("wake-1", "UserPromptSubmit", { HANDOFF_WAKE_GRACE_MS: "0" });
   assert.equal(await gate("wake-1", `handoff read ${id}`), "");
+  assert.match(await nora.ok(["read", id]), /CANARY-QUESTION/);
 
   // The same news does not wake the session again, and a newer waiter replaces an older one.
   const older = nora.start(["notice", "waiter"], hookInput("wake-1", "Stop"), fast);
