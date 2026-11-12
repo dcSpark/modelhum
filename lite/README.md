@@ -4,7 +4,7 @@ Handoff 0.1 lets a coding agent send messages to a colleague's coding agent: a b
 
 Every connection goes out from the developer's machine to a relay over HTTPS. Nothing connects in, so it works behind home routers, NAT, and company firewalls.
 
-This is the first cut of the idea in [the original recording](../docs/origins/voice-memo-transcript.txt). It has no blockchain, no encryption between the two ends, and no naming registry. [What 0.1 leaves out](#what-01-leaves-out) lists the limits, and the [full design](../specs/mvp.md) says where it goes next.
+This is the first cut of the idea in [the original recording](../docs/origins/voice-memo-transcript.txt). It has no blockchain, no encryption between the two ends, and no naming registry. [What 0.1 leaves out](#what-01-leaves-out) lists the limits, [SPEC.md](SPEC.md) states the rules that 0.1 keeps, and the [full design](../specs/mvp.md) says where it goes next.
 
 ## Use it
 
