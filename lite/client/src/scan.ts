@@ -8,9 +8,15 @@ export interface Finding {
   match: string;
 }
 
-// Unicode tag characters, zero-width characters, bidirectional controls, the byte order mark,
-// and the soft hyphen.
-export const INVISIBLE = /[\u{E0000}-\u{E007F}​-‏‪-‮⁠-⁤⁦-⁩﻿­]/gu;
+// Characters that a person cannot see, or that change what a terminal shows:
+//   - control characters other than tab and line feed, which include the escape character
+//   - a carriage return that is not part of a line ending, which lets text overwrite its line
+//   - the soft hyphen, zero-width characters, bidirectional controls, and the byte order mark
+//   - the line and paragraph separators
+//   - variation selectors and Unicode tag characters, which can carry data that no one sees
+// U+FE0F stays allowed, because ordinary emoji use it.
+export const INVISIBLE =
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0E\uFEFF\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]|\r(?!\n|$)/gu;
 
 function scanLines(text: string, rules: { rule: string; re: RegExp }[]): Finding[] {
   const findings: Finding[] = [];
