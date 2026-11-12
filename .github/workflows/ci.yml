@@ -1,9 +1,14 @@
 name: CI
 
+# On main, and when started by hand, the macOS job also signs the app with the Developer ID and
+# has Apple notarize it, when the repository has the Apple secrets. That is how signing is
+# checked before a release needs it: gh workflow run CI --ref main
+
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -52,6 +57,9 @@ jobs:
   app:
     name: Handoff app (macOS)
     runs-on: macos-latest
+    env:
+      # "yes" when the repository has the Apple certificate, and this is not a pull request.
+      APPLE_SIGNING: ${{ secrets.APPLE_CERTIFICATE != '' && github.event_name != 'pull_request' && 'yes' || 'no' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -63,7 +71,31 @@ jobs:
           newest=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
           if [ -n "$newest" ]; then sudo xcode-select -s "$newest"; fi
           xcodebuild -version
+      # Sets HANDOFF_SIGNING_IDENTITY, which the app's build signs with.
+      - name: Put the Apple certificate in a keychain
+        if: env.APPLE_SIGNING == 'yes'
+        run: sh .github/scripts/import-apple-certificate.sh
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
       - name: Build the app
         run: sh lite/build-app.sh "" dist
       - name: Run its tests against the client's source
         run: node --test --test-reporter=spec lite/test/app.test.ts
+      - name: Have Apple notarize the app
+        if: env.APPLE_SIGNING == 'yes'
+        run: sh lite/notarize-app.sh dist/Handoff.app
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      # The app as a release would ship it, to download and open on another Mac.
+      - name: Pack the app
+        run: ditto -c -k --keepParent dist/Handoff.app dist/Handoff-darwin-arm64.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Handoff-darwin-arm64
+          path: dist/Handoff-darwin-arm64.zip
+          retention-days: 7
+          if-no-files-found: error

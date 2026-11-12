@@ -6,6 +6,11 @@
 # arch is arm64 or x64, or empty for this machine. The app lands in outdir (default dist).
 # HANDOFF_VERSION and HANDOFF_DEFAULT_RELAY are built into the app when set.
 #
+# HANDOFF_SIGNING_IDENTITY names a Developer ID Application certificate in the keychain, such as
+# "Developer ID Application: Example Inc (ABCDE12345)". With it the app is signed for
+# distribution, and lite/notarize-app.sh can then have Apple notarize it. Without it the app
+# gets a local signature, which is enough to run and test it on the machine that built it.
+#
 # It uses Xcode's build system rather than `swift build`, because only that compiles the colours,
 # images and translations that Clerk's kit ships as resources.
 set -eu
@@ -76,8 +81,17 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Without a signature the app does not run on Apple silicon. This is a local signature, not
-# Apple's notarization, which a download through a browser would need.
-codesign --force --deep --sign - "$app" 2>/dev/null
-codesign --verify --deep "$app"
-echo "built $app (version $version, default relay ${relay:-the one built into the source})"
+# The signature. Without one the app does not run on Apple silicon. Both kinds use the hardened
+# runtime, so that the app that is tested behaves like the one that is released. The app's only
+# code is its one program, and the rest of the bundle is sealed as its resources.
+identity="${HANDOFF_SIGNING_IDENTITY:-}"
+if [ -n "$identity" ]; then
+  # Apple notarizes only a signature that carries a secure timestamp.
+  codesign --force --options runtime --timestamp --sign "$identity" "$app"
+  signed="signed with the Developer ID"
+else
+  codesign --force --options runtime --sign - "$app" 2>/dev/null
+  signed="signed locally"
+fi
+codesign --verify --deep --strict "$app"
+echo "built $app (version $version, default relay ${relay:-the one built into the source}, $signed)"

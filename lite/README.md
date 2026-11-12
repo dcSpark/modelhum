@@ -224,7 +224,9 @@ HANDOFF_HARNESS=codex node lite/client/src/handoff.ts agents add
 
 The app has two modes for checking it without a person at the window. `Handoff --do <action>` does what a button does and prints what the app then knows, and `Handoff --picture <file>` saves the window. [test/app.test.ts](test/app.test.ts) uses both on macOS once the app is built, and skips itself otherwise. The tests stand in for Clerk with a signing key of their own ([test/fake-clerk.ts](test/fake-clerk.ts)), and `node lite/test/app-fixture.ts` starts a relay with a small example to look at the app with.
 
-Clerk's kit keeps the sign-in state in the macOS keychain, which ties an entry to the program that made it. The app is signed locally, not with a certificate, so each new build is a new program to the keychain, and macOS asks for permission again after a rebuild or an update. For a development build, `HANDOFF_KEYCHAIN_SERVICE=<any name>` makes the app use a fresh entry instead. A release signed with one certificate would not have this.
+The app's signature decides two things. Without `HANDOFF_SIGNING_IDENTITY`, [build-app.sh](build-app.sh) signs the app locally. That is enough to run and test it, but macOS warns about a locally signed app that came through a browser. With `HANDOFF_SIGNING_IDENTITY` set to a Developer ID Application certificate in the keychain, the app is signed for distribution, and [notarize-app.sh](notarize-app.sh) has Apple notarize it and attaches Apple's ticket. Both kinds of build use the hardened runtime, so the app that is tested behaves like the one that is released.
+
+Clerk's kit keeps the sign-in state in the macOS keychain, which ties an entry to the program that made it. Each locally signed build is a new program to the keychain, so macOS asks for permission again after a rebuild or an update. For a development build, `HANDOFF_KEYCHAIN_SERVICE=<any name>` makes the app use a fresh entry instead. Builds signed with the same Developer ID are the same program to the keychain, so an update does not ask.
 
 The app's package pins Clerk's kit at 1.5.8, the newest release that Xcode 26.0 compiles. The icons come from the design system's icon file through [app/scripts/import-icons.py](app/scripts/import-icons.py).
 
@@ -279,9 +281,9 @@ The app also needs Clerk's Native API switched on for the application, under Nat
 
 Four GitHub Actions workflows live in [.github/workflows](../.github/workflows):
 
-- **CI** runs on every push and pull request: typecheck, all tests, a build of the client binary, the end-to-end tests against that binary, and the installer check. A macOS job builds the app and runs its tests.
+- **CI** runs on every push and pull request: typecheck, all tests, a build of the client binary, the end-to-end tests against that binary, and the installer check. A macOS job builds the app, runs its tests, and keeps the packed app as a download of the run for a week. On `main`, and when started by hand with `gh workflow run CI --ref main`, that job also signs the app with the Developer ID and has Apple notarize it, when the Apple secrets below are set. That checks signing before a release needs it.
 - **Relay** runs when the relay or the client changes on `main`. It runs the end-to-end tests against the relay on Cloudflare's local Workers runtime and deploys the relay to Cloudflare Workers. It also builds the container image, checks that it answers, and publishes it to `ghcr.io/dcspark/handoff-relay`.
-- **Release** runs on a tag such as `v0.1.0`: it builds the client for macOS and Linux, on arm64 and x64, and the app for macOS, and publishes a GitHub release with the binaries, the app, the skill, the installer, and their checksums. If a tag's run does not start, the same workflow can be started by hand for that tag: `gh workflow run Release --ref main -f tag=v0.3.0`.
+- **Release** runs on a tag such as `v0.1.0`: it builds the client for macOS and Linux, on arm64 and x64, and the app for macOS, and publishes a GitHub release with the binaries, the app, the skill, the installer, and their checksums. With the Apple secrets set, the app is signed with the Developer ID and notarized. Without them it is signed locally and the run says so. If a tag's run does not start, the same workflow can be started by hand for that tag: `gh workflow run Release --ref main -f tag=v0.3.0`.
 - **Downloads** puts a published release's files on Cloudflare R2, where the relay serves them. Release runs it after publishing. It can be started by hand for a release that already exists: `gh workflow run Downloads --ref main -f tag=v0.4.0`.
 
 Repository settings the workflows read:
@@ -291,10 +293,18 @@ Repository settings the workflows read:
 | `CLOUDFLARE_API_TOKEN` | Secret | Deploying the relay and putting releases on R2. A token with the "Edit Cloudflare Workers" template is enough, because it includes "Workers R2 Storage: Edit" |
 | `CLOUDFLARE_ACCOUNT_ID` | Secret | The Cloudflare account to deploy to |
 | `HANDOFF_JOIN_CODE` | Secret, optional | The code people need at `handoff setup` |
+| `APPLE_CERTIFICATE` | Secret, optional | The Developer ID Application certificate with its private key, a `.p12` file, in base64. Setting it switches signing and notarization on |
+| `APPLE_CERTIFICATE_PASSWORD` | Secret, with the certificate | The password of the `.p12` file |
+| `APPLE_SIGNING_IDENTITY` | Secret, optional | The identity to sign with, such as `Developer ID Application: Example Inc (ABCDE12345)`. Without it, the Developer ID identity in the certificate is used |
+| `APPLE_ID` | Secret, with the certificate | The Apple ID that asks Apple to notarize |
+| `APPLE_PASSWORD` | Secret, with the certificate | An app-specific password of that Apple ID |
+| `APPLE_TEAM_ID` | Secret, with the certificate | The developer team's ID |
 | `HANDOFF_RELAY_URL` | Variable | The relay's public address. A release builds it into the binaries as the default relay, so set it before tagging |
 | `HANDOFF_CLERK_PUBLISHABLE_KEY` | Variable, optional | Switches sign-in on at the next relay deploy. Set it only once the Clerk application is ready, because from then on accounts are only made by signing in |
 
 Until the two Cloudflare secrets exist, the Relay workflow tests everything and skips the deploy with a notice.
+
+The Apple secrets have the names that dcSpark's other apps use, so the same values work here. The client program is not part of this: it is still signed locally, which is enough for a program that the installer downloads.
 
 A deploy can take up to five minutes to show at the relay's address. Cloudflare lets an active Durable Object keep its code that long after a deploy, and the relay's object is active whenever a watcher is connected. `curl <relay address>/healthz` shows which commit is running.
 
