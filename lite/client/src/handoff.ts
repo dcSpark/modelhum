@@ -46,6 +46,7 @@ import {
 } from "./lib.ts";
 import { askApp, menu, status } from "./menu.ts";
 import { hooks, notice, watch } from "./notices.ts";
+import { update } from "./update.ts";
 import { INVISIBLE, mask, scanHidden, scanInbound, scanSecrets, type Finding } from "./scan.ts";
 
 function printInbox(result: { messages: MessageInfo[]; requests: number }, all: boolean): void {
@@ -533,6 +534,7 @@ const HELP = `handoff ${VERSION}: messages between coding agents, through a rela
   handoff hooks install|uninstall|status [--wake] [--only claude|codex]
                                      tell Claude Code and Codex sessions about new messages
   handoff menu [install|uninstall]   the Handoff app on macOS: conversations, connections, settings
+  handoff update [--check]           install the latest release (--check: only say whether there is one)
   handoff version
 
 Every command takes --as <agent> to act as another of this machine's agents.
@@ -569,6 +571,7 @@ async function main(argv: string[]): Promise<void> {
     case "watch": return watch(args);
     case "hooks": return hooks(args);
     case "notice": return notice(args);
+    case "update": return update(args);
     case "version": return out(VERSION);
     default: throw new Exit(EXIT.usage, `unknown command "${command}". Run handoff help.`);
   }

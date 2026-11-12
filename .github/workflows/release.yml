@@ -91,7 +91,7 @@ jobs:
           HANDOFF_DEFAULT_RELAY: ${{ vars.HANDOFF_RELAY_URL }}
       - name: Run the end-to-end tests against the binary
         if: matrix.native
-        run: node --test --test-reporter=spec lite/test/client.test.ts lite/test/notices.test.ts lite/test/signin.test.ts lite/test/app.test.ts
+        run: node --test --test-reporter=spec lite/test/client.test.ts lite/test/notices.test.ts lite/test/signin.test.ts lite/test/update.test.ts lite/test/app.test.ts
         env:
           HANDOFF_BIN: ${{ github.workspace }}/dist/handoff-${{ matrix.target }}
           # Only the macOS builds have one. Elsewhere the app's tests skip themselves.

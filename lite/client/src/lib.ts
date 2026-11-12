@@ -34,7 +34,7 @@ export interface Args {
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(["all", "release", "help", "once", "wake", "json"]);
+const BOOLEAN_FLAGS = new Set(["all", "release", "help", "once", "wake", "json", "check"]);
 /** Options every command takes. main() applies them and removes them before the command sees its own. */
 export const GLOBAL_FLAGS = { as: "HANDOFF_AGENT", harness: "HANDOFF_HARNESS" } as const;
 
@@ -104,6 +104,20 @@ export const FIRST_AGENT = "main";
 export const AGENT_NAME = /^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/;
 
 export const home = () => process.env.HANDOFF_HOME || join(homedir(), ".handoff");
+
+/** The Handoff app's program on this Mac: where the installer puts the app, or where a person moved it. */
+export function appProgram(): string | null {
+  const inside = (app: string) => join(app, "Contents", "MacOS", "Handoff");
+  // HANDOFF_APP names the app, and then nowhere else is looked at.
+  if (process.env.HANDOFF_APP) return existsSync(inside(process.env.HANDOFF_APP)) ? inside(process.env.HANDOFF_APP) : null;
+  const candidates = [
+    inside(join(home(), "Handoff.app")),
+    inside(join(homedir(), ".handoff", "Handoff.app")),
+    inside(join(homedir(), "Applications", "Handoff.app")),
+    inside("/Applications/Handoff.app"),
+  ];
+  return candidates.find((file) => existsSync(file)) ?? null;
+}
 export const configPath = () => join(home(), "config.json");
 
 export function loadStored(): Stored | null {

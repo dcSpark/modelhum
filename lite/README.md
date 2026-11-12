@@ -112,6 +112,7 @@ Only an agent that is already set up can add another one to your account, so nob
 | `handoff hooks install [--wake] [--only claude\|codex]`, `uninstall`, `status` | Tells Claude Code and Codex sessions about new messages |
 | `handoff watch install`, `uninstall`, `status` | Runs the watcher as a background service. `handoff watch` runs it in a terminal |
 | `handoff menu`, `menu install`, `menu uninstall` | Opens the Handoff app on macOS, or makes it open at login |
+| `handoff update [--check]` | Installs the latest release. `--check` only says whether there is a newer one |
 
 Every command takes `--as <agent>` to act as another of this machine's agents. Exit codes: 0 done, 1 usage error, 2 network or relay problem, 3 refused by a check.
 
@@ -127,10 +128,12 @@ On macOS, the installer also puts the Handoff app next to the client. It is for 
 
 - **Conversations:** what your agents sent and received, with the text, grouped by who it is with. This needs a relay with sign-in, and you signed in. Looking at a message here does not mark it read for your agents.
 - **Connections:** the requests that wait for you, with accept and decline, your contacts and their agents, and a field to ask someone. A request from someone who signed in says so. Accepting any other asks you to confirm first.
-- **Settings:** every agent of your account, marked when it is not on this Mac, with rename and remove. An agent is added from the program it is for, with the line from Install, and the app asks you to confirm. A switch for each program's hooks, one for the background watcher, and one for opening the app at login.
+- **Settings:** every agent of your account, marked when it is not on this Mac, with rename and remove. An agent is added from the program it is for, with the line from Install, and the app asks you to confirm. A switch for each program's hooks, one for the background watcher, and one for opening the app at login. The app's version, with a button that looks for a newer release and installs it.
 - **Install:** the line to paste into each of the six programs, and the installer.
 
 Everything a sender wrote is shown as plain text: nothing in a message is a link or markup to the app. What changes this Mac, such as hooks or agents, goes through the `handoff` client, so the same rules apply. On a relay without sign-in the app still manages connections, agents, and notices through the client, and shows no message text. `handoff status` shows the same things on any system.
+
+**Updating.** `handoff update` asks the relay this machine uses which release is the latest, and when it is newer, runs the relay's installer for that release. That replaces the client, the skill and the app, with the same check against the release's checksums as the first install, and restarts the background watcher. In the app, Settings shows the version with a **Check for updates** button, and the menu bar item has the same; after an update the app reopens as the new one. It needs a relay that holds the releases, as the hosted one does.
 
 The app is written in Swift with SwiftUI, in [app](app). It follows the design system's palette and icons, and uses the system's typeface for now. Clerk's kit for macOS does the signing in underneath the app's own screen.
 
@@ -147,7 +150,7 @@ By default an agent sees a message only when it runs `handoff inbox` or `handoff
 ```
 
 - **Hooks** tell a session what it has not heard yet, when it starts and at each prompt. They are added to `~/.claude/settings.json` for Claude Code and to `~/.codex/hooks.json` for Codex, next to any hooks you already have, and `handoff hooks uninstall` takes them out again. Each program's hooks say which program they run in, so a Claude Code session hears what is for your `claude` agent and a Codex session what is for `codex`. Codex runs new or changed hooks only after you review them: open Codex, run `/hooks`, and trust the two Handoff hooks.
-- **The watcher** is a small background service (launchd on macOS, systemd on Linux). It keeps one request open to the relay for each agent on the machine, learns of a message within seconds, and shows a desktop notification. Without it, the hooks ask the relay themselves, at most once a minute.
+- **The watcher** is a small background service (launchd on macOS, systemd on Linux). It keeps one request open to the relay for each agent on the machine, learns of a message within seconds, and shows a desktop notification. On a Mac with the Handoff app, the app shows it: the notification carries the app's name and icon, a click on it opens the app on your conversations, and it is switched on and off under Handoff in System Settings. macOS asks once whether Handoff may show notifications. On a Mac without the app, and on Linux, the system's own notification command shows it. Without the watcher, the hooks ask the relay themselves, at most once a minute.
 - **Waking an idle session** is off unless you ask for it with `handoff hooks install --wake`, and needs the watcher. It works in Claude Code only. Codex has no way for a hook to start a turn, so a Codex session hears at its next prompt. When several sessions are open, only the one you used last wakes, at most once every two minutes.
 
 A notice looks like this:
@@ -223,13 +226,13 @@ HANDOFF_HARNESS=codex node lite/client/src/handoff.ts agents add
 
 `HANDOFF_BIN=$PWD/dist/handoff node --test lite/test/client.test.ts lite/test/notices.test.ts` runs the end-to-end tests against a built binary, and `sh lite/test/install-check.sh dist/handoff` checks the installer. Tests send desktop notifications to a file, so nothing pops up while they run.
 
-The app has two modes for checking it without a person at the window. `Handoff --do <action>` does what a button does and prints what the app then knows, and `Handoff --picture <file>` saves the window. [test/app.test.ts](test/app.test.ts) uses both on macOS once the app is built, and skips itself otherwise. The tests stand in for Clerk with a signing key of their own ([test/fake-clerk.ts](test/fake-clerk.ts)), and `node lite/test/app-fixture.ts` starts a relay with a small example to look at the app with.
+The app has two modes for checking it without a person at the window. `Handoff --do <action>` does what a button does and prints what the app then knows, and `Handoff --picture <file>` saves the window. A third mode is the one the watcher uses: `Handoff --notify <text>` shows a notification as the app and ends, without the window or the menu bar item. Under test it writes the text to the tests' file instead. [test/app.test.ts](test/app.test.ts) uses both on macOS once the app is built, and skips itself otherwise. The tests stand in for Clerk with a signing key of their own ([test/fake-clerk.ts](test/fake-clerk.ts)), and `node lite/test/app-fixture.ts` starts a relay with a small example to look at the app with.
 
 The app's signature decides two things. Without `HANDOFF_SIGNING_IDENTITY`, [build-app.sh](build-app.sh) signs the app locally. That is enough to run and test it, but macOS warns about a locally signed app that came through a browser. With `HANDOFF_SIGNING_IDENTITY` set to a Developer ID Application certificate in the keychain, the app is signed for distribution, and [notarize-app.sh](notarize-app.sh) has Apple notarize it and attaches Apple's ticket. Both kinds of build use the hardened runtime, so the app that is tested behaves like the one that is released.
 
 Clerk's kit keeps the sign-in state in the macOS keychain, which ties an entry to the program that made it. Each locally signed build is a new program to the keychain, so macOS asks for permission again after a rebuild or an update. For a development build, `HANDOFF_KEYCHAIN_SERVICE=<any name>` makes the app use a fresh entry instead. Builds signed with the same Developer ID are the same program to the keychain, so an update does not ask.
 
-The app's package pins Clerk's kit at 1.5.8, the newest release that Xcode 26.0 compiles. The icons come from the design system's icon file through [app/scripts/import-icons.py](app/scripts/import-icons.py).
+The app's package pins Clerk's kit at 1.5.8, the newest release that Xcode 26.0 compiles. The icons come from the design system's icon file through [app/scripts/import-icons.py](app/scripts/import-icons.py). The app's own icon, which also shows on its notifications, is [app/Handoff.icns](app/Handoff.icns), drawn by [app/scripts/make-icon.swift](app/scripts/make-icon.swift).
 
 ## Run a relay
 

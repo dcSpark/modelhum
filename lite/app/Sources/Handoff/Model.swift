@@ -326,8 +326,42 @@ enum Section: String, CaseIterable, Identifiable {
   }
 }
 
+/// Where the app stands with a newer release.
+enum UpdateState: Equatable {
+  /// Nobody has looked yet.
+  case unknown
+  case checking
+  /// This Mac has the latest release, whose version this is, or something newer.
+  case current(String)
+  /// A newer release is out.
+  case available(String)
+  case installing(String)
+  /// The app was updated, and reopens.
+  case installed(String)
+  case failed(String)
+
+  /// The state in a few words, for the tests.
+  var summary: String {
+    switch self {
+    case .unknown: return "unknown"
+    case .checking: return "checking"
+    case .current(let latest): return "current \(latest)"
+    case .available(let latest): return "available \(latest)"
+    case .installing(let latest): return "installing \(latest)"
+    case .installed(let latest): return "installed \(latest)"
+    case .failed(let why): return "failed: \(why)"
+    }
+  }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
+  /// The version of this app, which the build writes into the app's Info.plist.
+  static let version: String = {
+    let built = Bundle.main.object(forInfoDictionaryKey: "HandoffVersion") as? String
+    return built.flatMap { $0.isEmpty ? nil : $0 } ?? "dev"
+  }()
+
   /// The relay the app was built for, which the build writes into the app's Info.plist.
   static let builtInRelay: String = {
     let built = Bundle.main.object(forInfoDictionaryKey: "HandoffRelay") as? String
@@ -357,6 +391,10 @@ final class AppModel: ObservableObject {
   /// The name that was asked for belongs to an agent that is not on this Mac, and the person has
   /// not said what to do about it.
   @Published var taken: AgentRequest?
+  /// The person switched Handoff's notifications off in System Settings, so the watcher's news
+  /// about a message shows only as the number in the menu bar.
+  @Published var noticesOff = false
+  @Published var update: UpdateState = .unknown
 
   let tool = ClientTool.find()
   private(set) var session: PersonSession = NoSession()
@@ -440,6 +478,7 @@ final class AppModel: ObservableObject {
 
   func refresh() async {
     status = await tool.status()
+    noticesOff = await Notices.switchedOff()
     if signedIn {
       do {
         struct Profile: Decodable {
@@ -614,6 +653,51 @@ final class AppModel: ObservableObject {
 
   func setWatcher(on: Bool) async {
     await runClient(["watch", on ? "install" : "uninstall"])
+    // The watcher's notifications are shown as this app, which macOS asks the person about once.
+    if on {
+      await Notices.ask()
+      noticesOff = await Notices.switchedOff()
+    }
+  }
+
+  // ---- updates ----
+
+  /// Asks the client whether a newer release is out. The relay this Mac uses says which is the latest.
+  func checkForUpdates() async {
+    update = .checking
+    struct Found: Decodable {
+      let latest: String
+      let available: Bool
+    }
+    let result = await tool.run(["update", "--check", "--json"])
+    if result.code == 0, let found = try? JSONDecoder().decode(Found.self, from: Data(result.out.utf8)) {
+      update = found.available ? .available(found.latest) : .current(found.latest)
+    } else {
+      update = .failed(result.complaint)
+    }
+  }
+
+  /// Has the client install the release that was found: the client itself, the skill and this
+  /// app. The app that runs is the old one until it is opened again, so it reopens.
+  func installUpdate() async {
+    guard case .available(let latest) = update else { return }
+    update = .installing(latest)
+    let result = await tool.run(["update"])
+    guard result.code == 0 else {
+      update = .failed(result.complaint)
+      return
+    }
+    update = .installed(latest)
+    // A run for a test stops here.
+    guard !CommandLine.arguments.contains("--do") else { return }
+    let installed = (ProcessInfo.processInfo.environment["HANDOFF_HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory() + "/.handoff") + "/Handoff.app"
+    let reopen = Process()
+    reopen.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+    // -n, because macOS would otherwise only bring this old one to the front.
+    reopen.arguments = ["-n", FileManager.default.fileExists(atPath: installed) ? installed : Bundle.main.bundlePath]
+    try? reopen.run()
+    try? await Task.sleep(nanoseconds: 700_000_000)
+    NSApp.terminate(nil)
   }
 
   func setOpenAtLogin(on: Bool) async {

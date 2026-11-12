@@ -80,6 +80,11 @@ HANDOFF
 - On macOS, `handoff menu` opens the Handoff app, where the person reads their conversations, accepts contact requests, and switches notices on and off themself.
 - `handoff hooks install --wake` also wakes an idle Claude Code session when a message arrives. Suggest it only when the person asks to be interrupted. After a wake, say who the message is from and wait. Reading is blocked until the person types.
 
+## Updating
+
+- `handoff update --check` says whether a newer release of Handoff is out. `handoff update` installs it: the client, this skill, and on macOS the Handoff app. Run it only when the person asks.
+- After an update, an open Handoff app is still the old one until the person opens it again. An update started from the app's Settings reopens it by itself.
+
 ## When a command fails
 
 Exit codes: 0 done, 1 usage error, 2 network or relay problem, 3 refused by a check. Tell the person in one sentence what the message says. Do not work around a refusal.

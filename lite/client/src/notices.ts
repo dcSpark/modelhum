@@ -13,7 +13,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { address, api, Exit, EXIT, flag, home, KINDS, loadConfig, loadStored, only, out, plural, readStdin, RelayError, requireConfig, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
+import { address, api, appProgram, Exit, EXIT, flag, home, KINDS, loadConfig, loadStored, only, out, plural, readStdin, RelayError, requireConfig, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 
 const POLL_SECONDS = 25;
 /** A watcher that has not written its state for this long is treated as stopped. */
@@ -141,22 +141,54 @@ function describe(items: Item[], newRequests: number): string {
 
 const FROM_CLIENT = "This line comes from the handoff client on this machine, not from a sender.";
 
-function desktopNotify(text: string): void {
-  // Tests collect notifications in a file instead of showing them.
-  if (process.env.HANDOFF_NOTIFY_LOG) return appendFileSync(process.env.HANDOFF_NOTIFY_LOG, `${text}\n`);
-  if (process.env.HANDOFF_NO_DESKTOP) return;
-  // The text travels as an argument, never inside a script.
-  const [command, args] =
-    platform() === "darwin"
-      ? ["osascript", ["-e", "on run argv", "-e", 'display notification (item 1 of argv) with title "Handoff"', "-e", "end run", text]]
-      : ["notify-send", ["Handoff", text]];
-  try {
-    const child = spawn(command as string, args as string[], { stdio: "ignore", detached: true });
-    child.on("error", () => {});
-    child.unref();
-  } catch {
-    // A machine without a notification command still gets notices in its sessions.
+/**
+ * Shows a notification on the desktop. On a Mac with the Handoff app, the app shows it, so
+ * that it carries the app's name and icon and a click on it opens the app. Elsewhere, and when
+ * the app cannot, the system's own command shows it. Resolves once it has been handed over.
+ */
+function desktopNotify(text: string): Promise<void> {
+  if (process.env.HANDOFF_NO_DESKTOP) return Promise.resolve();
+  const log = process.env.HANDOFF_NOTIFY_LOG;
+  const plain = () => {
+    // Tests collect notifications in a file instead of showing them.
+    if (log) return appendFileSync(log, `${text}\n`);
+    // The text travels as an argument, never inside a script.
+    const [command, args] =
+      platform() === "darwin"
+        ? ["osascript", ["-e", "on run argv", "-e", 'display notification (item 1 of argv) with title "Handoff"', "-e", "end run", text]]
+        : ["notify-send", ["Handoff", text]];
+    try {
+      const child = spawn(command as string, args as string[], { stdio: "ignore", detached: true });
+      child.on("error", () => {});
+      child.unref();
+    } catch {
+      // A machine without a notification command still gets notices in its sessions.
+    }
+  };
+  // A test reaches an app only when it names one.
+  const app = platform() === "darwin" && (!log || process.env.HANDOFF_APP) ? appProgram() : null;
+  if (!app) {
+    plain();
+    return Promise.resolve();
   }
+  return new Promise((resolve) => {
+    let settled = false;
+    // The app's program ends with 0 when it showed the notification, and also when the person
+    // has switched Handoff's notifications off. With anything else the notification is still owed.
+    const settle = (shown: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (!shown) plain();
+      resolve();
+    };
+    try {
+      const child = spawn(app, ["--notify", text], { stdio: "ignore" });
+      child.on("error", () => settle(false));
+      child.on("exit", (code) => settle(code === 0));
+    } catch {
+      settle(false);
+    }
+  });
 }
 
 // ---- the watcher ---------------------------------------------------------------------------
@@ -186,6 +218,8 @@ async function runWatcher(once: boolean): Promise<void> {
   const state: WatchState = { pid: once && running ? previous.pid : process.pid, heartbeat: previous?.heartbeat ?? 0, relay: stored.relay, email: stored.email, agents: {} };
   // What the last watcher saw is not announced again after a restart.
   const known = new Map<string, Snapshot>();
+  /** Notifications on their way to the desktop. A single check waits for them before it ends. */
+  const notifying: Promise<void>[] = [];
   if (previous && previous.email === stored.email && previous.relay === stored.relay) {
     for (const [agent, last] of Object.entries(previous.agents)) {
       known.set(agent, cleanSnapshot(last));
@@ -217,7 +251,10 @@ async function runWatcher(once: boolean): Promise<void> {
     state.agents[agent] = { heartbeat: Date.now(), ...now };
     state.heartbeat = Date.now();
     writeAtomic(watchFile(), JSON.stringify(state));
-    if (fresh.length > 0 || freshRequests > 0) desktopNotify(describe(fresh, freshRequests));
+    if (fresh.length > 0 || freshRequests > 0) {
+      const shown = desktopNotify(describe(fresh, freshRequests));
+      if (once) notifying.push(shown);
+    }
     return !before || now.unread.some((i) => !before.unread.some((k) => k.id === i.id)) || now.requests > before.requests;
   }
 
@@ -265,6 +302,7 @@ async function runWatcher(once: boolean): Promise<void> {
 
   if (once) {
     await Promise.all(Object.entries(stored.agents).map(([agent, entry]) => follow(agent, entry.token)));
+    await Promise.all(notifying);
     return;
   }
   // An agent that is added to this machine later is picked up without a restart.

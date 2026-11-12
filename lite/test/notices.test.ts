@@ -322,6 +322,30 @@ test("two agents on one machine: each program's sessions hear what is for its ag
   await watcher.stop();
 });
 
+test("on a Mac with the Handoff app, the app shows the notification, and the watcher does when the app cannot", { skip: process.platform === "darwin" ? false : "the Handoff app is for macOS" }, async () => {
+  const rita = machine("rita");
+  await rita.ok(["setup", "--email", "rita@acme.test", "--name", "Rita"]);
+  await omar.ok(["connect", "rita@acme.test"]);
+  // A stand-in for the app: a program that records what it was run with, and ends as it is told to.
+  const app = join(relay.root, "Stand-in.app");
+  const asked = join(relay.root, "stand-in-asked.log");
+  mkdirSync(join(app, "Contents", "MacOS"), { recursive: true });
+  writeFileSync(join(app, "Contents", "MacOS", "Handoff"), '#!/bin/sh\nprintf \'%s\\n\' "$@" >> "$STAND_IN_LOG"\nexit "${STAND_IN_EXIT:-0}"\n', { mode: 0o755 });
+  const lines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "").split("\n").filter(Boolean);
+
+  await rita.ok(["watch", "--once"], undefined, { HANDOFF_APP: app, STAND_IN_LOG: asked });
+  assert.deepEqual(lines(asked), ["--notify", "1 new contact request"]);
+  assert.deepEqual(lines(rita.notifications), [], "the watcher shows nothing of its own");
+
+  // The app ends with an error, so the notification is still owed, and the watcher shows it.
+  await rita.ok(["accept", "omar@acme.test"]);
+  await omar.ok(["send", "--to", "rita@acme.test"], "hello");
+  const text = '1 new message (1 message) from "omar@acme.test/main"';
+  await rita.ok(["watch", "--once"], undefined, { HANDOFF_APP: app, STAND_IN_LOG: asked, STAND_IN_EXIT: "2" });
+  assert.deepEqual(lines(asked).slice(2), ["--notify", text]);
+  assert.deepEqual(lines(rita.notifications), [text]);
+});
+
 test("wake: the hold on reading also covers a command that names its agent", async () => {
   const session = "session-held";
   const gate = (command: string) => nora.ok(["notice", "gate", "--harness", "claude"], hookInput(session, "PreToolUse", { tool_name: "Bash", tool_input: { command } }));

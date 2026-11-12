@@ -4,10 +4,11 @@
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { clerk, signedIn } from "./fake-clerk.ts";
+import { memoryStore } from "../relay/src/downloads.ts";
 import { BIN, BIN_ARGS, messageId, relayAndMachines } from "./harness.ts";
 
 const APP = process.env.HANDOFF_APP ?? join(import.meta.dirname, "../../dist/Handoff.app");
@@ -17,6 +18,11 @@ const skip =
 
 const { relay, machine } = relayAndMachines({ clerk, installScript: "#!/bin/sh\n" });
 const plain = relayAndMachines();
+// A relay that holds a release newer than any client. Its installer only notes which release it was asked for.
+const updates = relayAndMachines(
+  { installScript: '#!/bin/sh\nprintf \'%s\' "$HANDOFF_VERSION" > "$HANDOFF_HOME/installed-release"\n' },
+  memoryStore({ latest: "v9.9.9\n" }),
+);
 
 interface Seen {
   signedIn: boolean;
@@ -36,6 +42,8 @@ interface Seen {
   hooks: { program: string; on: boolean }[];
   watcher: boolean;
   openAtLogin: boolean;
+  /** Where the app stands with a newer release: "unknown", "available 9.9.9", "installed 9.9.9", "failed: …". */
+  update: string;
   prompts: string[];
   problem: string;
   notice: string;
@@ -200,4 +208,38 @@ test("on a relay without sign-in, the app works through the client and shows no 
   const seen = await press(dan, "", "connect", "eve@acme.test", "--");
   assert.deepEqual([seen.signedIn, seen.relayHasSignIn, seen.email, seen.outgoing, seen.threads], [false, false, "dan@acme.test", ["eve@acme.test"], []]);
   assert.deepEqual((await press(dan, "", "add-agent", "codex", "codex")).agents.map((a) => [a.name, a.program]), [["main", ""], ["codex", "codex"]]);
+});
+
+test("the watcher's notification is shown by the app", { skip }, async () => {
+  const fay = plain.machine("fay");
+  const gus = plain.machine("gus");
+  await fay.ok(["setup", "--email", "fay@acme.test", "--name", "Fay"]);
+  await gus.ok(["setup", "--email", "gus@acme.test", "--name", "Gus"]);
+  await gus.ok(["connect", "fay@acme.test"]);
+  // Under test the app writes the notification to a file, as the client does, and its trace
+  // says that it was the app.
+  const trace = join(fay.home, "trace.log");
+  await fay.ok(["watch", "--once"], undefined, { HANDOFF_APP: APP, HANDOFF_TRACE_FILE: trace });
+  assert.equal(readFileSync(fay.notifications, "utf8"), "1 new contact request\n");
+  assert.match(readFileSync(trace, "utf8"), /^notify: written to /);
+
+  // Without a text it says how it is used, and ends without opening the app.
+  const bare = await run(fay, "", ["--notify"]);
+  assert.equal(bare.code, 1);
+  assert.match(bare.err, /usage: Handoff --notify <text>/);
+});
+
+test("updates: the app finds a newer release and has the client install it", { skip }, async () => {
+  const hal = updates.machine("hal");
+  await hal.ok(["setup", "--email", "hal@acme.test", "--name", "Hal"]);
+  assert.equal((await press(hal, "", "show")).update, "unknown");
+  assert.equal((await press(hal, "", "check-updates")).update, "available 9.9.9");
+  assert.equal(existsSync(join(hal.home, "installed-release")), false, "looking installs nothing");
+  assert.equal((await press(hal, "", "update")).update, "installed 9.9.9");
+  assert.equal(readFileSync(join(hal.home, "installed-release"), "utf8"), "v9.9.9");
+
+  // A relay that holds no releases cannot say which one is the latest.
+  const ivy = plain.machine("ivy");
+  await ivy.ok(["setup", "--email", "ivy@acme.test", "--name", "Ivy"]);
+  assert.match((await press(ivy, "", "check-updates")).update, /^failed: The relay at \S+ does not hold Handoff's releases/);
 });

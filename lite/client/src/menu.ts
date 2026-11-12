@@ -9,25 +9,11 @@ import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { api, Exit, EXIT, flag, home, loadStored, NOT_SET_UP, only, out, pickAgent, plural, PROGRAMS, RelayError, VERSION, who, writeAtomic, type Args, type Party } from "./lib.ts";
+import { api, appProgram, Exit, EXIT, flag, loadStored, NOT_SET_UP, only, out, pickAgent, plural, PROGRAMS, RelayError, VERSION, who, writeAtomic, type Args, type Party } from "./lib.ts";
 import { hooksState, launchdStart, run, watcherState, xml } from "./notices.ts";
 
 const MENU_LABEL = "io.dcspark.handoff.menu";
 const menuPlist = () => join(homedir(), "Library", "LaunchAgents", `${MENU_LABEL}.plist`);
-
-/** The Handoff app's program: where the installer puts the app, or where a person moved it. */
-function menuProgram(): string | null {
-  const inside = (app: string) => join(app, "Contents", "MacOS", "Handoff");
-  // HANDOFF_APP names the app, and then nowhere else is looked at.
-  if (process.env.HANDOFF_APP) return existsSync(inside(process.env.HANDOFF_APP)) ? inside(process.env.HANDOFF_APP) : null;
-  const candidates = [
-    inside(join(home(), "Handoff.app")),
-    inside(join(homedir(), ".handoff", "Handoff.app")),
-    inside(join(homedir(), "Applications", "Handoff.app")),
-    inside("/Applications/Handoff.app"),
-  ];
-  return candidates.find((file): file is string => typeof file === "string" && existsSync(file)) ?? null;
-}
 
 /**
  * Asks the Handoff app on this Mac for something, through an address of its own that macOS
@@ -41,7 +27,7 @@ export function askApp(request: string): boolean {
     appendFileSync(process.env.HANDOFF_OPEN_FILE, `${address}\n`);
     return true;
   }
-  const program = platform() === "darwin" ? menuProgram() : null;
+  const program = platform() === "darwin" ? appProgram() : null;
   if (!program) return false;
   const bundle = dirname(dirname(dirname(program)));
   const child = spawn("open", ["-a", bundle, address], { stdio: "ignore", detached: true });
@@ -90,7 +76,7 @@ async function gather(): Promise<Status> {
     outgoing: [],
     hooks: hooksState(),
     watcher: { running: watcher.running, service: watcher.service },
-    menu: { available: platform() === "darwin" && menuProgram() !== null, atLogin: platform() === "darwin" && existsSync(menuPlist()) },
+    menu: { available: platform() === "darwin" && appProgram() !== null, atLogin: platform() === "darwin" && existsSync(menuPlist()) },
   };
   const stored = loadStored();
   if (!stored) return status;
@@ -187,7 +173,7 @@ export async function menu(args: Args): Promise<void> {
     rmSync(menuPlist(), { force: true });
     return out(existed ? "The Handoff app is closed and no longer opens at login." : "The Handoff app was not set to open at login.");
   }
-  const program = menuProgram();
+  const program = appProgram();
   if (!program) throw new Exit(EXIT.refused, "the Handoff app is not installed on this machine. Run the Handoff install command again to get it.");
   if (action === "install") {
     mkdirSync(dirname(menuPlist()), { recursive: true });

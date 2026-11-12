@@ -10,12 +10,24 @@
 //                                does what a button in the window does, prints what the app
 //                                then knows as JSON, and exits. This is how the buttons are
 //                                checked. The actions are listed in `perform` below.
+//   Handoff --notify <text>      shows a notification as the Handoff app and exits, without a
+//                                window or a menu bar item. The watcher runs it. See Notices.swift.
 
 import AppKit
 import ClerkKit
 import SwiftUI
 
 @main
+enum Start {
+  static func main() {
+    let arguments = CommandLine.arguments
+    if let index = arguments.firstIndex(of: "--notify") {
+      Notices.show(index + 1 < arguments.count ? arguments[index + 1] : "")
+    }
+    HandoffApp.main()
+  }
+}
+
 struct HandoffApp: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
   @StateObject private var model = AppDelegate.model
@@ -68,6 +80,12 @@ struct MenuContent: View {
     Text(model.unread == 0 ? "No unread messages" : "\(model.unread) unread message\(model.unread == 1 ? "" : "s")")
     if model.waiting > 0 { Text("\(model.waiting) contact request\(model.waiting == 1 ? "" : "s") waiting") }
     Divider()
+    Button("Check for Updates…") {
+      model.section = .settings
+      openWindow(id: "main")
+      NSApp.activate(ignoringOtherApps: true)
+      Task { await model.checkForUpdates() }
+    }
     Button("Quit Handoff") { NSApp.terminate(nil) }
   }
 }
@@ -124,6 +142,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     urls.forEach(AppDelegate.opened)
   }
 
+  func applicationWillFinishLaunching(_ notification: Notification) {
+    Notices.listen()
+  }
+
   func applicationDidFinishLaunching(_ notification: Notification) {
     let arguments = CommandLine.arguments
     // At login the app lives in the menu bar until the person opens it. A run that only does
@@ -149,6 +171,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         try? await Task.sleep(nanoseconds: signIn ? 4_000_000_000 : 900_000_000)
         exit(savePicture(to: arguments[index + 1], sheet: signIn) ? 0 : 2)
       }
+      // With the watcher on, its notifications are shown as this app. macOS asks the person
+      // about that once.
+      if AppDelegate.model.status?.watcher.service == true { await Notices.ask() }
     }
   }
 
@@ -178,6 +203,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       await model.setHook(hook, on: value(1) == "on")
     case "watcher": await model.setWatcher(on: value(0) == "on")
     case "open-at-login": await model.setOpenAtLogin(on: value(0) == "on")
+    case "check-updates": await model.checkForUpdates()
+    // The person looks for a newer release and has it installed.
+    case "update":
+      await model.checkForUpdates()
+      await model.installUpdate()
     case "thread":
       model.selectedThread = value(0)
       await model.loadThread()
@@ -201,6 +231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "hooks": (model.status?.hooks ?? []).map { ["program": $0.program, "on": $0.on] },
       "watcher": model.status?.watcher.service ?? false,
       "openAtLogin": model.status?.menu.atLogin ?? false,
+      "update": model.update.summary,
       "prompts": (model.config?.install?.prompts ?? []).map(\.id),
       "problem": model.problem ?? "",
       "notice": model.notice ?? "",

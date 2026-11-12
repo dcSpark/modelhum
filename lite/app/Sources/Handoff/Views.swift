@@ -449,6 +449,23 @@ struct SettingsView: View {
         }
       }
 
+      // Second, so that what a check for updates finds is on show without scrolling.
+      Card {
+        Text("Version").font(Theme.body(13, .semibold))
+        HStack(spacing: 8) {
+          UpdateLine(state: model.update)
+          Spacer()
+          switch model.update {
+          case .checking, .installing, .installed:
+            ProgressView().controlSize(.small)
+          case .available(let latest):
+            Button("Update to \(latest)") { Task { await model.installUpdate() } }.buttonStyle(PrimaryButton())
+          default:
+            Button("Check for updates") { Task { await model.checkForUpdates() } }.buttonStyle(QuietButton())
+          }
+        }
+      }
+
       Card {
         Text("Agents").font(Theme.body(13, .semibold))
         Text("Each of your AIs has its own name under your email. A message to the email alone reaches all of them.").foregroundStyle(Theme.textSecondary)
@@ -493,6 +510,13 @@ struct SettingsView: View {
           Toggle("Tell \(hook.name) sessions about new messages", isOn: Binding(get: { hook.on }, set: { on in Task { await model.setHook(hook, on: on) } }))
         }
         Toggle("Watch for messages in the background", isOn: Binding(get: { model.status?.watcher.service ?? false }, set: { on in Task { await model.setWatcher(on: on) } }))
+        if model.noticesOff, model.status?.watcher.service == true {
+          HStack(spacing: 8) {
+            Text("Notifications for Handoff are switched off in System Settings, so a new message shows only as a number in the menu bar.").foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button("Open System Settings") { Notices.openSettings() }.buttonStyle(QuietButton())
+          }
+        }
         Toggle("Open Handoff at login", isOn: Binding(get: { model.status?.menu.atLogin ?? false }, set: { on in Task { await model.setOpenAtLogin(on: on) } }))
       }
       .toggleStyle(.switch)
@@ -566,6 +590,31 @@ struct InstallView: View {
       } else {
         Empty(icon: IconSVG.install, title: "The relay could not be reached", text: "The install prompts come from the relay. Check the connection and try again.")
       }
+    }
+  }
+}
+
+/// What the Version card says about this app and the latest release.
+struct UpdateLine: View {
+  let state: UpdateState
+
+  var body: some View {
+    let mine = AppModel.version
+    switch state {
+    case .unknown:
+      Text(verbatim: "Handoff \(mine)").foregroundStyle(Theme.textSecondary)
+    case .checking:
+      Text(verbatim: "Handoff \(mine). Looking for a newer release…").foregroundStyle(Theme.textSecondary)
+    case .current(let latest):
+      Text(verbatim: latest == mine ? "Handoff \(mine) is the latest release." : "Handoff \(mine). The latest release is \(latest), so there is nothing to update.").foregroundStyle(Theme.textSecondary)
+    case .available(let latest):
+      Text(verbatim: "Handoff \(latest) is out. This Mac has \(mine).")
+    case .installing(let latest):
+      Text(verbatim: "Installing Handoff \(latest). The app reopens when it is done.").foregroundStyle(Theme.textSecondary)
+    case .installed(let latest):
+      Text(verbatim: "Handoff \(latest) is installed. Reopening…").foregroundStyle(Theme.textSecondary)
+    case .failed(let why):
+      Text(verbatim: why).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
     }
   }
 }

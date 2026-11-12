@@ -42,6 +42,8 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$products/Handoff" "$app/Contents/MacOS/Handoff"
 # The resources of the packages the app uses, where a bundled app looks for them.
 cp -R "$products"/*.bundle "$app/Contents/Resources/"
+# The app's icon, which also shows on its notifications. lite/app/scripts/make-icon.swift draws it.
+cp lite/app/Handoff.icns "$app/Contents/Resources/Handoff.icns"
 
 # A bundle version is numbers and dots, so a development build is 0.0.0.
 case "$version" in
@@ -57,6 +59,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleName</key><string>Handoff</string>
   <key>CFBundleDisplayName</key><string>Handoff</string>
   <key>CFBundleExecutable</key><string>Handoff</string>
+  <key>CFBundleIconFile</key><string>Handoff</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$short</string>
   <key>CFBundleVersion</key><string>$short</string>
