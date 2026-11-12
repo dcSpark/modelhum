@@ -362,6 +362,7 @@ export function createRelay(opts: RelayOptions): Relay {
   /**
    * A request from a person who is signed in. Their account is made the first time they sign
    * in, and an account that already has their email becomes theirs: signing in is the proof.
+   * The agents that such an account had are not theirs by that proof, and are removed.
    */
   async function personFor(token: string): Promise<Caller> {
     if (!verifyPerson) throw new HttpError(401, "unauthorized", "this relay has no sign-in; use an agent's token");
@@ -375,7 +376,18 @@ export function createRelay(opts: RelayOptions): Relay {
     const email = parseEmail(who.email);
     const existing = accountByEmail(email);
     if (existing) {
-      sql.run("UPDATE accounts SET verified_at = COALESCE(verified_at, ?), clerk_sub = ? WHERE id = ?", now(), who.sub, existing.id);
+      const first = (existing.verified_at ?? null) === null;
+      sql.tx(() => {
+        sql.run("UPDATE accounts SET verified_at = COALESCE(verified_at, ?), clerk_sub = ? WHERE id = ?", now(), who.sub, existing.id);
+        if (first) {
+          // Whoever registered the address before sign-in was never checked, so the agents and
+          // invite codes from then end here. The person adds their agents again, signed in.
+          sql.run("DELETE FROM agents WHERE account = ?", existing.id);
+          sql.run("DELETE FROM agent_invites WHERE account = ?", existing.id);
+          sql.run("UPDATE messages SET to_agent = NULL WHERE to_account = ? AND read_at IS NULL", existing.id);
+        }
+      });
+      if (first) notify(existing.id);
       return { ...existing, verified_at: existing.verified_at ?? now(), agent: null };
     }
     let name: string;
@@ -436,8 +448,9 @@ export function createRelay(opts: RelayOptions): Relay {
       re: row.re,
       bytes: row.bytes,
       at: row.created_at,
-      // verified says whether that person proved the email is theirs by signing in.
-      from: { email: from?.email ?? "deleted", name: from?.name ?? "", agent: row.from_agent, verified: (from?.verified_at ?? null) !== null },
+      // verified says whether that person proved the email is theirs by signing in. For the
+      // sender it also needs the message to be from after that, when only their agents remain.
+      from: { email: from?.email ?? "deleted", name: from?.name ?? "", agent: row.from_agent, verified: (from?.verified_at ?? null) !== null && row.created_at >= from!.verified_at! },
       to: { email: to?.email ?? "deleted", name: to?.name ?? "", agent: row.to_agent, verified: (to?.verified_at ?? null) !== null },
       state: row.read_at !== null ? "read" : row.delivered_at !== null ? "delivered" : "queued",
       // Whether the viewing agent is one that receives it. A message from one of a person's
