@@ -42,6 +42,20 @@ elif [ -e "$work/home/.handoff/Handoff.app" ]; then
   echo "FAILED: an app was installed from a release that has none" >&2
   exit 1
 fi
+# On a relay that makes accounts by sign-in, the next step is the app when the release has one.
+mkdir -p "$work/home6/.claude"
+said=$(HOME="$work/home6" HANDOFF_SIGN_IN_RELAY="https://relay.example.com" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh lite/install.sh)
+if [ -n "$app" ]; then
+  echo "$said" | grep "Next: open the Handoff app and sign in" >/dev/null
+else
+  echo "$said" | grep "setup --email <your email> --relay https://relay.example.com --invite <code>" >/dev/null
+fi
+if echo "$said" | grep 'setup --email <your email>$' >/dev/null; then
+  echo "FAILED: the installer offered a step that a sign-in relay refuses" >&2
+  exit 1
+fi
+echo "ok: on a sign-in relay the installer ends with the step that works there"
+
 cmp -s lite/skill/SKILL.md "$work/home/.claude/skills/handoff/SKILL.md"
 cmp -s lite/skill/SKILL.md "$work/home/.agents/skills/handoff/SKILL.md"
 if [ -e "$work/home/.hermes" ]; then

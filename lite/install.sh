@@ -23,6 +23,8 @@
 #
 # Settings, all optional:
 #   HANDOFF_DOWNLOADS      the downloads address
+#   HANDOFF_SIGN_IN_RELAY  the address of a relay that makes accounts when a person signs in.
+#                          The steps printed at the end are then the ones that work there
 #   HANDOFF_REPO           the GitHub repository to install from
 #   HANDOFF_VERSION        a release tag such as v0.1.0 (default: the latest release)
 #   HANDOFF_HOME           where the client keeps its state (default: ~/.handoff)
@@ -35,6 +37,8 @@ VERSION="${HANDOFF_VERSION:-latest}"
 DIR="${HANDOFF_HOME:-$HOME/.handoff}"
 # A relay that serves this script and has the release files rewrites the next line.
 DOWNLOADS="${HANDOFF_DOWNLOADS:-}"
+# A relay that serves this script and makes accounts by sign-in rewrites the next line.
+SIGN_IN_RELAY="${HANDOFF_SIGN_IN_RELAY:-}"
 
 case "$(uname -s)" in
   Darwin) os=darwin ;;
@@ -176,11 +180,25 @@ if [ -n "$skills" ]; then
 else
   echo "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, or Hermes, so no skill was installed."
 fi
-echo "Next: $DIR/bin/handoff setup --email <your email>"
-echo "Then: $DIR/bin/handoff connect <colleague's email>"
-echo "Optional, to hear about new messages without asking: $DIR/bin/handoff hooks install, and $DIR/bin/handoff watch install"
 if [ -n "$app" ]; then
   echo "Installed the Handoff app at $DIR/Handoff.app. Open it with: $DIR/bin/handoff menu"
+fi
+if [ -e "$DIR/config.json" ]; then
+  # An update. The account and its agents are already here.
+  echo "This machine is already set up, so there is nothing else to do."
+else
+  if [ -z "$SIGN_IN_RELAY" ]; then
+    echo "Next: $DIR/bin/handoff setup --email <your email>"
+  elif [ -n "$app" ]; then
+    echo "Next: open the Handoff app and sign in, which makes your account: $DIR/bin/handoff menu"
+    echo "      In the app, add an agent for each program you use."
+  else
+    echo "Next: this relay makes an account when a person signs in, which is done in the Handoff app on a Mac."
+    echo "      For this machine, ask for an invite code on a machine that is already set up (handoff agents invite <name>), then run:"
+    echo "      $DIR/bin/handoff setup --email <your email> --relay $SIGN_IN_RELAY --invite <code>"
+  fi
+  echo "Then: $DIR/bin/handoff connect <colleague's email>"
+  echo "Optional, to hear about new messages without asking: $DIR/bin/handoff hooks install, and $DIR/bin/handoff watch install"
 fi
 # A watcher that was running before this install still runs the old client.
 if [ -e "$HOME/Library/LaunchAgents/io.dcspark.handoff.watch.plist" ] || [ -e "$HOME/.config/systemd/user/handoff-watch.service" ]; then

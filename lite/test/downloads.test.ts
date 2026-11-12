@@ -8,9 +8,10 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { createRelay, INSTALLER_DOWNLOADS_LINE, type RelayOptions } from "../relay/src/core.ts";
+import { createRelay, INSTALLER_DOWNLOADS_LINE, INSTALLER_SIGN_IN_LINE, type RelayOptions } from "../relay/src/core.ts";
 import { memoryStore, serveDownload } from "../relay/src/downloads.ts";
 import { folderStore, serve, sqliteSql } from "../relay/src/node.ts";
+import { clerk } from "./fake-clerk.ts";
 
 const INSTALLER = readFileSync(new URL("../install.sh", import.meta.url), "utf8");
 
@@ -107,9 +108,17 @@ test("downloads: a relay that has the release files points the installer it serv
   const without = await served({ publicUrl: "https://relay.example.com" });
   assert.deepEqual([without.script, without.config.downloads], [INSTALLER, null]);
 
+  // A relay that makes accounts by sign-in says so, so that the installer ends with steps that work there.
+  assert.equal(INSTALLER.split(INSTALLER_SIGN_IN_LINE).length, 2, "the installer has the line for a sign-in relay, once");
+  const signIn = await served({ clerk, publicUrl: "https://relay.example.com" });
+  assert.ok(signIn.script.includes('\nSIGN_IN_RELAY="${HANDOFF_SIGN_IN_RELAY:-https://relay.example.com}"\n'));
+  assert.ok(signIn.script.includes(`\n${INSTALLER_DOWNLOADS_LINE}\n`), "and it has no release files, so that line stays");
+  const both = await served({ clerk, downloads: true, publicUrl: "https://relay.example.com" });
+  assert.equal(both.script.length, INSTALLER.length + "https://relay.example.com/download".length + "https://relay.example.com".length);
+
   // The address goes into a shell script. One that could run something there is left out.
   for (const publicUrl of ["https://relay.example.com/$(touch /tmp/x)", 'https://relay.example.com/";id;"', "https://relay.example.com/`id`", "https://relay.example.com/a b"]) {
-    assert.equal((await served({ downloads: true, publicUrl })).script, INSTALLER, publicUrl);
+    assert.equal((await served({ clerk, downloads: true, publicUrl })).script, INSTALLER, publicUrl);
   }
 });
 
@@ -171,6 +180,24 @@ test("downloads: the relay's one line installs the newest release from the relay
   assert.match(done.out, /Installed handoff 9\.9\.9 at /);
   assert.equal(readFileSync(join(root, "home-latest", ".handoff", "bin", "handoff"), "utf8"), "#!/bin/sh\necho 9.9.9\n");
   assert.equal(readFileSync(join(root, "home-latest", ".claude", "skills", "handoff", "SKILL.md"), "utf8"), "# The skill of v9.9.9\n");
+  // This relay makes an account from an email, so that is the next step.
+  assert.match(done.out, /Next: \S+\/handoff setup --email <your email>\nThen: \S+\/handoff connect /);
+});
+
+test("downloads: the installer ends with the steps that work on the relay, and with none on a machine that is set up", async () => {
+  // A relay that makes accounts by sign-in. This release has no app, so the way in is an invite.
+  const signIn = await install("home-sign-in", { HANDOFF_SIGN_IN_RELAY: "https://relay.example.com" });
+  assert.equal(signIn.code, 0, signIn.out);
+  assert.match(signIn.out, /Next: this relay makes an account when a person signs in[\s\S]*handoff setup --email <your email> --relay https:\/\/relay\.example\.com --invite <code>\nThen: /);
+  assert.doesNotMatch(signIn.out, /setup --email <your email>\n/, "the step that this relay refuses is not offered");
+
+  // An update of a machine that already has its account.
+  mkdirSync(join(root, "home-update", ".handoff"), { recursive: true });
+  writeFileSync(join(root, "home-update", ".handoff", "config.json"), "{}");
+  const update = await install("home-update", { HANDOFF_SIGN_IN_RELAY: "https://relay.example.com" });
+  assert.equal(update.code, 0, update.out);
+  assert.match(update.out, /Installed handoff 9\.9\.9 at [\s\S]*This machine is already set up/);
+  assert.doesNotMatch(update.out, /Next:|Then:/);
 });
 
 test("downloads: a named release is installed, and one the relay does not have is not", async () => {

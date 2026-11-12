@@ -113,8 +113,9 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS messages_from ON messages (from_account, created_at)`,
 ];
 
-/** The line of install.sh that a relay with the release files rewrites. A test checks that the installer has it. */
+/** The lines of install.sh that a relay rewrites: where the release files are, and that it makes accounts by sign-in. A test checks that the installer has them. */
 export const INSTALLER_DOWNLOADS_LINE = 'DOWNLOADS="${HANDOFF_DOWNLOADS:-}"';
+export const INSTALLER_SIGN_IN_LINE = 'SIGN_IN_RELAY="${HANDOFF_SIGN_IN_RELAY:-}"';
 
 export class HttpError extends Error {
   readonly status: number;
@@ -865,12 +866,14 @@ export function createRelay(opts: RelayOptions): Relay {
   function installer(url: URL): Response {
     if (opts.installScript === undefined) throw new HttpError(404, "not_found");
     let script = opts.installScript;
-    // The installer has one line for where the release files are. A relay that has them puts
-    // its own address there. The address goes into a shell script, so one that holds anything
-    // but the characters of a plain web address is left out.
+    // The installer has a line for where the release files are, and a line for a relay that
+    // makes accounts by sign-in. A relay puts its own address in the ones that apply to it. The
+    // address goes into a shell script, so one that holds anything but the characters of a
+    // plain web address is left out.
     const { base } = facts(url);
-    if (opts.downloads && /^https?:\/\/[A-Za-z0-9._~:/[\]-]+$/.test(base)) {
-      script = script.replace(INSTALLER_DOWNLOADS_LINE, () => `DOWNLOADS="\${HANDOFF_DOWNLOADS:-${base}${DOWNLOAD_PREFIX}}"`);
+    if (/^https?:\/\/[A-Za-z0-9._~:/[\]-]+$/.test(base)) {
+      if (opts.downloads) script = script.replace(INSTALLER_DOWNLOADS_LINE, () => `DOWNLOADS="\${HANDOFF_DOWNLOADS:-${base}${DOWNLOAD_PREFIX}}"`);
+      if (opts.clerk) script = script.replace(INSTALLER_SIGN_IN_LINE, () => `SIGN_IN_RELAY="\${HANDOFF_SIGN_IN_RELAY:-${base}}"`);
     }
     return new Response(script, {
       status: 200,
