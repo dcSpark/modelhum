@@ -618,23 +618,37 @@ test("sign-in: a token is refused unless this Clerk instance signed it for the r
   for (const path of ["/v1/inbox", "/v1/me", "/v1/sent"]) assert.equal((await call("GET", path, { token: ana })).status, 401, path);
 });
 
-test("sign-in: an account from before becomes verified when its person signs in, and keeps its agents", async () => {
+test("sign-in: an account from before becomes verified when its person signs in, and the agents it had stop working", async () => {
   const sql = sqliteSql(":memory:");
   const before = start({ sql });
+  // Whoever registered the address first holds these, and the relay never knew who that was.
   const { ana, bob } = await before.pair();
+  const invite = (await before.call("POST", "/v1/agents/invites", { token: ana, body: { name: "elsewhere" } })).body.code as string;
   await before.call("POST", "/v1/messages", { token: ana, body: { to: "bob@acme.test", body: "sent before sign-in existed" } });
 
-  const { call, now } = start({ sql, clerk });
+  const { call, now, tick } = start({ sql, clerk });
   const contactOf = async (token: string) => (await call("GET", "/v1/contacts", { token })).body.contacts[0] as { email: string; verified: boolean };
-  assert.deepEqual(await contactOf(bob), { ...(await contactOf(bob)), email: "ana@acme.test", verified: false });
+  assert.equal((await contactOf(bob)).verified, false);
+  assert.equal((await call("GET", "/v1/me", { token: ana })).status, 200, "until the person signs in, the agent works");
 
+  tick(1000);
   const person = signedIn(now, "ana@acme.test");
-  assert.deepEqual((await call("GET", "/v1/person", { token: person })).body.agents.map((a: { name: string }) => a.name), ["main"], "the account is theirs, with the agent it had");
-  assert.equal((await call("GET", "/v1/me", { token: ana })).status, 200, "the agent's token still works");
+  assert.deepEqual((await call("GET", "/v1/person", { token: person })).body.agents, [], "the account is theirs, without the agents it had");
+  assert.equal((await call("GET", "/v1/me", { token: ana })).status, 401, "a token from before does not speak for the verified address");
+  assert.equal((await call("POST", "/v1/agents/claim", { body: { email: "ana@acme.test", code: invite } })).body.error, "bad_invite");
   assert.equal((await contactOf(bob)).verified, true);
-  assert.equal((await contactOf(ana)).verified, false, "bob has not signed in");
+
+  // The person adds an agent, and signing in again leaves it alone.
+  const claude = (await call("POST", "/v1/agents", { token: person, body: { name: "claude" } })).body.token as string;
+  tick(1000);
+  assert.equal((await call("GET", "/v1/person", { token: signedIn(now, "ana@acme.test") })).body.agents.length, 1);
+  assert.equal((await call("GET", "/v1/me", { token: claude })).status, 200);
+  assert.equal((await contactOf(claude)).verified, false, "bob has not signed in");
+
+  // Only what was sent after the sign-in is marked as from a verified address.
+  await call("POST", "/v1/messages", { token: claude, body: { to: "bob@acme.test", body: "sent after signing in" } });
   const inbox = (await call("GET", "/v1/inbox", { token: bob })).body.messages;
-  assert.deepEqual([inbox[0].from.verified, inbox[0].to.verified], [true, false]);
+  assert.deepEqual(inbox.map((m: { from: { verified: boolean }; to: { verified: boolean } }) => [m.from.verified, m.to.verified]), [[false, false], [true, false]]);
 });
 
 test("sign-in: the person reads their conversations, and an agent's token does not open them", async () => {
