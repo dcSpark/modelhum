@@ -47,6 +47,7 @@ interface Seen {
   prompts: string[];
   problem: string;
   notice: string;
+  signInRefused: string;
 }
 
 /** A person who is signed in, as the app sees one: a token from the sign-in service. */
@@ -216,6 +217,12 @@ test("the window draws each section", { skip }, async () => {
     assert.equal(result.code, 0, `${section}: ${result.err}`);
     assert.ok(statSync(file).size > 20_000, `${section} is more than an empty window`);
   }
+});
+
+test("the person's own sign-in is not used at a relay the app was not built for", { skip }, async () => {
+  const seen = await press(ana, "", "show");
+  assert.deepEqual([seen.signedIn, seen.relayHasSignIn], [false, true]);
+  assert.match(seen.signInRefused, /^This app signs people in only at /);
 });
 
 test("on a relay without sign-in, the app works through the client and shows no message text", { skip }, async () => {
