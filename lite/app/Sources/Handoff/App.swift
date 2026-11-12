@@ -13,6 +13,9 @@
 //                                checked. The actions are listed in `perform` below.
 //   Handoff --notify <text>      shows a notification as the Handoff app and exits, without a
 //                                window or a menu bar item. The watcher runs it. See Notices.swift.
+//
+// A run with --do, or with --picture of the window, never uses the person's own sign-in. The
+// tests give a token of their own instead.
 
 import AppKit
 import ClerkKit
@@ -236,6 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "prompts": (model.config?.install?.prompts ?? []).map(\.id),
       "problem": model.problem ?? "",
       "notice": model.notice ?? "",
+      "signInRefused": model.signInRefused ?? "",
     ]
     if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) { print(String(decoding: data, as: UTF8.self)) }
     return model.problem == nil ? 0 : 3
