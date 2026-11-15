@@ -370,7 +370,7 @@ $("code-form").addEventListener("submit", async (event) => {
   say("");
   try {
     const found = await ask("/v1/links/look", { code });
-    const program = found.program ? PROGRAMS[found.program] || found.program : "A program";
+    const program = found.program ? (Object.hasOwn(PROGRAMS, found.program) ? PROGRAMS[found.program] : found.program) : "A program";
     const renamed = found.device === found.asked ? "" : " It asked to be the device " + found.asked + ", which is another machine of yours, so it becomes " + found.device + ".";
     $("asks").textContent = program + " on a machine asks to be your agent " + found.address + "." + renamed;
     only("confirm");

@@ -1480,7 +1480,7 @@ function links(call: Call) {
 /** A code of the same form that is not this one. */
 const otherCode = (code: string) => `${code[0] === "B" ? "C" : "B"}${code.slice(1)}`;
 
-test("A-18: a machine gets an agent when the person approves its code, and only that machine collects it, once", async () => {
+test("A-18: a machine gets an agent when the person approves its code, and only that machine collects it, as one agent however often it asks", async () => {
   const { call, now } = start({ clerk });
   const { ask, poll, look, answer } = links(call);
   const asked = await ask("claude", "studio", machineOf("studio"), { for: "claude" });
@@ -1497,14 +1497,18 @@ test("A-18: a machine gets an agent when the person approves its code, and only 
   assert.deepEqual((await answer(ana, asked.code, true)).body, { state: "approved", address: "ana@acme.test/studio/claude" });
   assert.equal((await answer(ana, asked.code, true)).body.error, "answered", "a code answers once");
 
-  // Only the poll secret collects the agent, and only once.
+  // Only the poll secret collects the agent.
   for (const body of [{ poll: `hl_${"A".repeat(43)}` }, { code: asked.code }, {}]) {
     assert.equal((await call("POST", "/v1/links/poll", { body })).body.error, "no_such_link", JSON.stringify(body));
   }
+  const lost = await poll(asked.poll);
+  assert.deepEqual([lost.status, lost.body.state, lost.body.email, lost.body.address], [201, "approved", "ana@acme.test", "ana@acme.test/studio/claude"]);
+  assert.match(lost.body.token, /^hk_[A-Za-z0-9_-]{43}$/);
+  // The answer never reached the machine, so it asks again. It gets the same agent with a new token, and the first one stops working.
   const collected = await poll(asked.poll);
-  assert.deepEqual([collected.status, collected.body.state, collected.body.email, collected.body.address], [201, "approved", "ana@acme.test", "ana@acme.test/studio/claude"]);
-  assert.match(collected.body.token, /^hk_[A-Za-z0-9_-]{43}$/);
-  assert.equal((await poll(asked.poll)).body.error, "no_such_link");
+  assert.deepEqual([collected.status, collected.body.address], [201, "ana@acme.test/studio/claude"]);
+  assert.notEqual(collected.body.token, lost.body.token);
+  assert.equal((await call("GET", "/v1/me", { token: lost.body.token })).status, 401);
 
   // The agent is on the device of the machine that asked, which is that machine's.
   await enroll(call, collected.body.token);
@@ -1575,6 +1579,29 @@ test("A-18: a computer's own name that is another machine's device takes a numbe
   for (let i = 3; i <= LIMITS.agentsPerAccount; i++) await addAgent(call, ana(), `agent-${i}`, "studio");
   const eleventh = await ask("codex", "laptop");
   assert.equal((await look(ana(), eleventh.code)).body.error, "too_many_agents");
+});
+
+test("A-18: what the person approved holds its place until its machine collects it, so the machine gets what the page showed", async () => {
+  const { call, now } = start({ clerk });
+  const { ask, poll, look, answer } = links(call);
+  const ana = () => signedIn(now, "ana@acme.test");
+  // Two computers with one name ask at once, and the person approves both before either collects.
+  const first = await ask("main", "ubuntu", "machine-of-one-ubuntu");
+  const second = await ask("main", "ubuntu", "machine-of-another-ubuntu");
+  assert.equal((await answer(ana(), first.code, true)).body.address, "ana@acme.test/ubuntu/main");
+  assert.equal((await look(ana(), second.code)).body.address, "ana@acme.test/ubuntu-2/main");
+  assert.equal((await answer(ana(), second.code, true)).body.address, "ana@acme.test/ubuntu-2/main");
+  assert.equal((await poll(second.poll)).body.address, "ana@acme.test/ubuntu-2/main");
+  assert.equal((await poll(first.poll)).body.address, "ana@acme.test/ubuntu/main");
+
+  // Approved requests count toward the 10 agents of an identity.
+  for (let i = 3; i < LIMITS.agentsPerAccount; i++) await addAgent(call, ana(), `agent-${i}`, "ubuntu", "machine-of-one-ubuntu");
+  const ninth = await ask("codex", "laptop");
+  const tenth = await ask("codex", "desk");
+  assert.equal((await answer(ana(), ninth.code, true)).status, 200);
+  assert.equal((await look(ana(), tenth.code)).body.error, "too_many_agents");
+  assert.equal((await poll(ninth.poll)).status, 201);
+  assert.equal((await agentsOf(call, ana())).length, LIMITS.agentsPerAccount);
 });
 
 test("A-18: a person whose codes matched nothing 10 times in 15 minutes is refused, even with a right one", async () => {
