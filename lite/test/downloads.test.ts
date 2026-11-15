@@ -185,7 +185,7 @@ test("downloads: the relay's one line installs the newest release from the relay
 });
 
 test("downloads: the installer ends with the steps that work on the relay, and with none on a machine that is set up", async () => {
-  // A relay that makes accounts by sign-in. This release has no app, so the person approves the machine in a browser.
+  // This release has no app, so the person approves the machine in a browser.
   const signIn = await install("home-sign-in", { HANDOFF_SIGN_IN_RELAY: "https://relay.example.com" });
   assert.equal(signIn.code, 0, signIn.out);
   assert.match(signIn.out, /Next: \S+\/handoff setup\n {6}It shows an address and a code\. Open the address in a browser on any device, sign in, and enter the code\.\nThen: /);

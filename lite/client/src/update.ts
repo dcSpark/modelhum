@@ -85,8 +85,7 @@ export async function update(args: Args): Promise<void> {
   try {
     const file = join(folder, "install.sh");
     writeFileSync(file, script, { mode: 0o700 });
-    // The installer is told which release to install, so that it is the one that was found. A
-    // machine that has no Handoff app was installed without it, and stays so.
+    // The installer is told which release to install, so that it is the one that was found.
     const env = { ...process.env, HANDOFF_VERSION: `v${latest}`, HANDOFF_HOME: home(), ...(appProgram() === null ? { HANDOFF_NO_APP: "1" } : {}) };
     const ran = spawnSync("sh", [file], { env, encoding: "utf8", timeout: INSTALL_MINUTES * 60_000 });
     if (ran.status !== 0) {

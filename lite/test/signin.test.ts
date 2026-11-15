@@ -62,12 +62,10 @@ test("on a relay with sign-in, setup asks the Handoff app, and the person agrees
   assert.match(still.stderr, /not set up on this machine yet\. Run: handoff setup\n/);
 });
 
-/** A machine with no Handoff app, as on Linux or on a Mac that was installed without it. */
 const noApp = (who: ReturnType<typeof machine>) => ({ HANDOFF_OPEN_FILE: "", HANDOFF_APP: join(who.userHome, "no-such.app") });
 const CODE_SHOWN = /enter the code ([A-Z]{4}-[A-Z]{4})\n/;
 
-/** What the person does on the relay's page, signed in: they look at the code that setup showed, and answer. */
-async function inBrowser(email: string, code: string, approve = true): Promise<{ address: string; device: string }> {
+async function personAnswers(email: string, code: string, approve = true): Promise<{ address: string; device: string }> {
   const person = signedIn(Date.now, email, { name: email[0]!.toUpperCase() + email.slice(1, email.indexOf("@")) });
   const ask = async (path: string, body: object) => {
     const response = await fetch(`${relay.url}${path}`, { method: "POST", headers: { authorization: `Bearer ${person}`, "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -85,30 +83,27 @@ test("A-18: on a relay with sign-in, a machine without the app is set up when th
   const code = await until(() => CODE_SHOWN.exec(waiting.output().stdout)?.[1], "the code");
   assert.match(waiting.output().stdout, new RegExp(`^${relay.url} makes accounts when a person signs in, so that the email is theirs\\. To give Claude Code on this machine its agent:\\n  1\\. Open ${relay.url}/link in a browser, on this or any other device\\.\\n`));
   assert.equal(waiting.ended(), false, "it waits for the person");
-  assert.equal((await inBrowser("pat@acme.test", code)).address, "pat@acme.test/pat/claude");
+  assert.equal((await personAnswers("pat@acme.test", code)).address, "pat@acme.test/pat/claude");
   const done = await waiting.done;
   assert.equal(done.code, 0, done.stderr);
   assert.match(done.stdout, /\nReady\. You are pat@acme\.test\/pat\/claude \("Pat"\) on \S+\.\nNext: handoff connect /);
-  // The agent is this program's, its keys were made here, and nothing of the request is left.
   const { device, agents } = pat.config();
   assert.deepEqual([device, agents.claude!.for, agents.claude!.registered], ["pat", "claude", true]);
   assert.equal(existsSync(join(pat.home, "link.json")), false);
   assert.match(await pat.ok(["whoami"], undefined, { CLAUDECODE: "1" }), /^pat@acme\.test\/pat\/claude \("Pat"\) /);
 
-  // A setup that stopped waiting, as in an agent program, finishes when it runs again. The code stays the same.
   const quinn = machine("quinn");
   const first = await quinn.run(["setup", "--wait", "1"], undefined, { ...noApp(quinn), CODEX_THREAD_ID: "t" });
   assert.equal(first.code, 3);
   const kept = CODE_SHOWN.exec(first.stdout)![1]!;
   assert.match(first.stderr, new RegExp(`nobody approved within 1 seconds\\. The code ${kept} works until \\d\\d:\\d\\d UTC\\. When the person has approved it at ${relay.url}/link, run handoff setup again, which then finishes\\.`));
-  await inBrowser("quinn@acme.test", kept);
+  await personAnswers("quinn@acme.test", kept);
   const second = await quinn.ok(["setup"], undefined, { ...noApp(quinn), CODEX_THREAD_ID: "t" });
   assert.match(second, /^Ready\. You are quinn@acme\.test\/quinn\/codex /, "no second code");
 
-  // Another computer with the same name becomes a device of its own, and is told how to take the name.
   const twin = machine("pat-twin");
   const again = twin.start(["setup"], undefined, { ...noApp(twin), HANDOFF_DEVICE: "pat", CLAUDECODE: "1" });
-  assert.equal((await inBrowser("pat@acme.test", await until(() => CODE_SHOWN.exec(again.output().stdout)?.[1], "the code"))).device, "pat-2");
+  assert.equal((await personAnswers("pat@acme.test", await until(() => CODE_SHOWN.exec(again.output().stdout)?.[1], "the code"))).device, "pat-2");
   const twinDone = await again.done;
   assert.match(twinDone.stdout, /You are pat@acme\.test\/pat-2\/claude .*\nThis machine is the device pat-2, because pat is another machine of yours\. If pat was this machine before it was set up again, remove it with handoff devices remove pat, then take its name with handoff devices rename pat\n/);
 });
@@ -119,13 +114,12 @@ test("A-18: --browser leaves the app out, and a request that the person declined
   const first = await rae.run(["setup", "--browser", "--wait", "0"], undefined, { HANDOFF_OPEN_FILE: asked });
   assert.equal(first.code, 3);
   assert.equal(existsSync(asked), false, "the app was not asked");
-  await inBrowser("rae@acme.test", CODE_SHOWN.exec(first.stdout)![1]!, false);
+  await personAnswers("rae@acme.test", CODE_SHOWN.exec(first.stdout)![1]!, false);
   const declined = await rae.run(["setup", "--browser"], undefined, { HANDOFF_OPEN_FILE: asked });
   assert.equal(declined.code, 3);
   assert.match(declined.stderr, /the person declined this machine's request in the browser, so nothing was set up\. To ask again, run: handoff setup\n/);
   assert.deepEqual([existsSync(join(rae.home, "config.json")), existsSync(join(rae.home, "link.json"))], [false, false]);
 
-  // A relay without sign-in has nothing to sign in to.
   const refused = await withoutSignIn.machine("plain").run(["setup", "--browser"]);
   assert.equal(refused.code, 1);
   assert.match(refused.stderr, /has no sign-in, so there is nothing to sign in to in a browser\. Run: handoff setup --email <your email>/);

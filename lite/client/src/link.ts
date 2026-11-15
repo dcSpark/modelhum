@@ -11,27 +11,23 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { api, enroll, Exit, EXIT, home, newMachineId, out, PROGRAMS, RelayError, who, writeAtomic } from "./lib.ts";
 
-/** What a machine asks for: an agent's name, a device's name and whether the person chose it, and the program the agent is for. */
 export interface Asked {
   agent: string;
   device: string;
+  /** Whether the person named the device with --device. A name that the computer gave can take a number instead (rule A-15). */
   chosen: boolean;
   program: string | null;
 }
 
-/** A request that waits for the person, as link.json holds it. */
 interface Link extends Asked {
   relay: string;
-  /** The id this machine made for itself. The relay keeps it for the agent's device. */
   machine: string;
-  /** The secret that collects the agent. Only this machine has it. */
   poll: string;
   code: string;
   page: string;
   expires: number;
 }
 
-/** What the relay answers when the machine asks whether the person approved. */
 type Answer = { state: "waiting"; expires: number } | Approved;
 type Approved = { state: "approved"; email: string; name: string; device: string; agent: string; address: string; token: string };
 
@@ -46,18 +42,17 @@ function keptLink(): Link | null {
       return link as Link;
     }
   } catch {
-    // None, or one that cannot be read, which a new request replaces.
+    // No request, or one that cannot be read, which a new request replaces.
   }
   return null;
 }
 
-/** Drops a request that is answered, gone, or no longer needed. */
 export const forgetLink = (): void => rmSync(linkPath(), { force: true });
 
 const sameAsk = (link: Link, relay: string, asked: Asked) =>
   link.relay === relay && link.agent === asked.agent && link.device === asked.device && link.chosen === asked.chosen && link.program === asked.program;
 
-/** What the relay says of a request now, or null when it has none because it expired. */
+/** What the relay says of a request now, or null once it expired. */
 async function poll(link: Link): Promise<Answer | null> {
   try {
     return await api<Answer>(link.relay, "POST", "/v1/links/poll", { body: { poll: link.poll } });
@@ -96,7 +91,6 @@ export async function setupInBrowser(relay: string, asked: Asked, wait: number |
   const kept = keptLink();
   const resumed = kept && sameAsk(kept, relay, asked) ? kept : null;
   const answer = resumed ? await poll(resumed) : null;
-  // A kept request that the relay no longer has expired, so a new one takes its place.
   const link = resumed && answer ? resumed : await ask(relay, asked);
   const made = answer?.state === "approved" ? answer : await approval(link, answer?.expires ?? link.expires, wait);
 
@@ -111,7 +105,6 @@ export async function setupInBrowser(relay: string, asked: Asked, wait: number |
   out("Next: handoff connect <colleague's email>");
 }
 
-/** Shows the person what to do, and waits until they approved, the wait is over, or the code expired. */
 async function approval(link: Link, expires: number, wait: number | undefined): Promise<Approved> {
   const program = link.program ? `${Object.hasOwn(PROGRAMS, link.program) ? PROGRAMS[link.program] : link.program} on this machine` : "this machine";
   out(`${link.relay} makes accounts when a person signs in, so that the email is theirs. To give ${program} its agent:`);

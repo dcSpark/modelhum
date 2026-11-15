@@ -45,8 +45,7 @@
 // is data. So they refuse to run inside an agent program, whatever --harness and
 // HANDOFF_HARNESS say. The app runs them with none of the variables that such a program sets.
 // The text form also refuses when its input is not a terminal, which is how agent programs run
-// commands. It shows what a sender wrote with every character that changes what a terminal
-// shows taken out, as handoff read does.
+// commands.
 
 import { openAs, whyHeld, type FullMessage, type Opened } from "./keys.ts";
 import { api, Exit, EXIT, flag, harness, identities, iso, KINDS, markedBy, NOT_SET_UP, only, out, plural, settle, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
@@ -151,7 +150,6 @@ function preview(text: string): string {
 }
 
 type Described = ReturnType<typeof described>;
-/** A conversation as the list shows it, and a message as one conversation shows it. */
 type Listed = { id: string; messages: number; unread: number; last: Described & { preview: string | null } };
 type Shown = Described & { body: string | null };
 

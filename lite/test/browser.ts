@@ -24,7 +24,6 @@ export function findChrome(): string | null {
   return candidates.find((file) => existsSync(file)) ?? null;
 }
 
-/** Waits until check() resolves to something truthy. */
 export async function eventually<T>(check: () => Promise<T>, what: string, timeoutMs = 10_000): Promise<T> {
   for (const deadline = Date.now() + timeoutMs; ; await sleep(50)) {
     const value = await check();
@@ -33,14 +32,12 @@ export async function eventually<T>(check: () => Promise<T>, what: string, timeo
   }
 }
 
-/** Expressions for Page.run: whether an element is on show, and its text. */
 export const shown = (selector: string) => `(() => { const node = document.querySelector(${JSON.stringify(selector)}); return node !== null && !node.hidden && node.offsetParent !== null; })()`;
 export const text = (selector: string) => `document.querySelector(${JSON.stringify(selector)}).textContent`;
 
 export interface Page {
   run<T>(expression: string): Promise<T>;
   picture(name: string): Promise<void>;
-  /** Errors that the page threw or logged, and what the browser refused to load for it. */
   problems: string[];
 }
 
@@ -63,7 +60,6 @@ export async function launch(program: string): Promise<Browser> {
     socket.onopen = resolve;
     socket.onerror = reject;
   });
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   type Message = { id?: number; method?: string; sessionId?: string; params?: Record<string, any>; result?: Record<string, any>; error?: { message: string } };
   let next = 1;
   const answers = new Map<number, (message: Message) => void>();
@@ -74,7 +70,6 @@ export async function launch(program: string): Promise<Browser> {
     else for (const listen of events) listen(message);
   };
   const send = (method: string, params: object = {}, sessionId?: string) =>
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     new Promise<Record<string, any>>((resolve, reject) => {
       const id = next++;
       answers.set(id, (message) => (message.error ? reject(new Error(`${method}: ${message.error.message}`)) : resolve(message.result ?? {})));
@@ -120,8 +115,7 @@ export async function launch(program: string): Promise<Browser> {
   };
 }
 
-// What the stand-in for Clerk's script gives a page: window.Clerk with the parts that the
-// relay's page uses. Signing in is one button, and the session's token comes from the stand-in.
+// The stand-in for Clerk's script has only the parts of window.Clerk that the relay's page uses.
 const STAND_IN = `(() => {
   const listeners = new Set();
   const at = new URL(document.currentScript.src).origin;
@@ -149,7 +143,7 @@ const STAND_IN = `(() => {
 
 /**
  * Serves the stand-in at the address that the relay takes as its Clerk instance's, where the
- * relay's page loads Clerk's script from. The person who signs in is whoever `as` names last.
+ * relay's page loads Clerk's script from.
  */
 export async function standInClerk(port = 0): Promise<{ url: string; as(email: string, name: string): void; close(): Promise<void> }> {
   let person = { email: "", name: "" };

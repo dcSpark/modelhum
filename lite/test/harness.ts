@@ -21,7 +21,6 @@ export const PROTOCOL_HEADER = { "handoff-protocol": "2" };
 
 const SOURCE = join(import.meta.dirname, "../client/src/handoff.ts");
 export const [BIN, BIN_ARGS]: [string, string[]] = process.env.HANDOFF_BIN ? [process.env.HANDOFF_BIN, []] : [process.execPath, [SOURCE]];
-/** Runs the command after it with a terminal for its input and output, as a person's shell gives it, and ends with its exit code. */
 const IN_A_TERMINAL = ["-I", "-c", "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))"];
 
 export interface Run {
@@ -128,7 +127,7 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
     };
 
     const run = (args: string[], stdin?: string, extra: Record<string, string> = {}): Promise<Run> => start(args, stdin, extra).done;
-    /** Runs a command as a person types it in a terminal. The terminal carries both streams, so all of it is in stdout, with line ends as a program writes them. */
+    /** The terminal carries both streams, so all of it is in stdout, with line ends as a program writes them. */
     const tty = async (args: string[], extra: Record<string, string> = {}): Promise<Run> => {
       const result = await start(args, undefined, extra, true).done;
       return { ...result, stdout: result.stdout.replace(/\r\n/g, "\n") };

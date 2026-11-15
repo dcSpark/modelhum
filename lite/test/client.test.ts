@@ -645,7 +645,6 @@ test("P-13: a person at a terminal reads this machine's conversations as plain t
   for (const output of [list.stdout, one.stdout]) assert.doesNotMatch(output, /[\u001b\u0007]/, "nothing reaches the terminal that changes what it shows");
   assert.match(await ana.ok(["inbox"]), new RegExp(id), "looking marks nothing read");
 
-  // An agent program is refused in a terminal too, and the text form is refused without one.
   for (const program of [{ CLAUDECODE: "1" }, { HANDOFF_HARNESS: "hermes" }] as Record<string, string>[]) {
     const refused = await ana.tty(["conversations"], program);
     assert.equal(refused.code, 3);

@@ -127,7 +127,6 @@ function hintOwnAgent(stored: Stored, agent: string): void {
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** --wait: how many seconds setup waits for the person on a relay where people sign in. */
 function waitFlag(args: Args): number | undefined {
   const raw = flag(args, "wait");
   if (raw === undefined) return undefined;
@@ -137,7 +136,7 @@ function waitFlag(args: Args): number | undefined {
 }
 
 /**
- * Setup on a relay where people sign in, through the Handoff app, which `request` was sent to.
+ * Setup on a relay where people sign in, once askApp has sent the Handoff app the request.
  * The person sees the request there, signs in first if they have not, and agrees. The app then
  * makes the agent on this machine's device and hands it to `handoff agents import`, which is
  * what this waits for. The device is the one `handoff status --json` names, or the one that the
@@ -178,7 +177,6 @@ async function setup(args: Args): Promise<void> {
     if (device && existing.device && device !== existing.device) {
       throw new Exit(EXIT.refused, `this machine is already set up as the device ${existing.device}. Rename it with: handoff devices rename ${device}`);
     }
-    // A request for an agent that is still kept is for a machine that is set up by now.
     forgetLink();
     // A machine from before devices takes its name here, and --device chooses it.
     const machine = (await settle(device))!;
@@ -194,9 +192,7 @@ async function setup(args: Args): Promise<void> {
   const invite = flag(args, "invite");
   if (invite && device) throw new Exit(EXIT.usage, "an invite code is for one device, which was named when the code was made. Leave out --device.");
   // A relay with sign-in makes an account when its person signs in, and only the person can
-  // give a program an agent (rule A-18). Where the Handoff app is, it does both: it is asked
-  // here, and the person signs in and agrees there. Elsewhere, and with --browser, the person
-  // does it in a browser on any device. An invite code is the other way in.
+  // give a program an agent (rule A-18).
   if (!invite) {
     const browser = flag(args, "browser") === "true";
     const config = await api<{ signUp?: string }>(relay, "GET", "/v1/config").catch((e: unknown) => {

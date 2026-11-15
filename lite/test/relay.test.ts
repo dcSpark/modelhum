@@ -1461,9 +1461,8 @@ test("A-13: an invite makes another machine a device of its own, so it names a d
   assert.deepEqual((await agentsOf(call, ana)).map((a) => `${a.device}/${a.agent}`), ["studio/main", "laptop/claude", "desk/claude"]);
 });
 
-// ---- A-18: a machine without an agent asks, and the person approves in a browser ----------------
+// A-18: a machine without an agent asks, and the person approves in a browser.
 
-/** What a machine without an agent asks for, and a person's look at a code and answer to it. */
 function links(call: Call) {
   return {
     ask: async (agent: string, device: string, machine = machineOf(device), more: object = {}) => {
@@ -1477,7 +1476,6 @@ function links(call: Call) {
   };
 }
 
-/** A code of the same form that is not this one. */
 const otherCode = (code: string) => `${code[0] === "B" ? "C" : "B"}${code.slice(1)}`;
 
 test("A-18: a machine gets an agent when the person approves its code, and only that machine collects it, as one agent however often it asks", async () => {
@@ -1489,7 +1487,6 @@ test("A-18: a machine gets an agent when the person approves its code, and only 
   assert.equal(asked.page, "https://relay.test/link");
   assert.equal((await poll(asked.poll)).body.state, "waiting");
 
-  // The person sees what they would approve. The code may be typed in lower case and without the dash.
   const ana = signedIn(now, "ana@acme.test");
   const seen = await look(ana, ` ${asked.code.toLowerCase().replace("-", "")} `);
   assert.deepEqual(seen.body, { address: "ana@acme.test/studio/claude", device: "studio", asked: "studio", agent: "claude", program: "claude", expires: asked.expires });
@@ -1497,20 +1494,17 @@ test("A-18: a machine gets an agent when the person approves its code, and only 
   assert.deepEqual((await answer(ana, asked.code, true)).body, { state: "approved", address: "ana@acme.test/studio/claude" });
   assert.equal((await answer(ana, asked.code, true)).body.error, "answered", "a code answers once");
 
-  // Only the poll secret collects the agent.
   for (const body of [{ poll: `hl_${"A".repeat(43)}` }, { code: asked.code }, {}]) {
     assert.equal((await call("POST", "/v1/links/poll", { body })).body.error, "no_such_link", JSON.stringify(body));
   }
   const lost = await poll(asked.poll);
   assert.deepEqual([lost.status, lost.body.state, lost.body.email, lost.body.address], [201, "approved", "ana@acme.test", "ana@acme.test/studio/claude"]);
   assert.match(lost.body.token, /^hk_[A-Za-z0-9_-]{43}$/);
-  // The answer never reached the machine, so it asks again. It gets the same agent with a new token, and the first one stops working.
   const collected = await poll(asked.poll);
   assert.deepEqual([collected.status, collected.body.address], [201, "ana@acme.test/studio/claude"]);
   assert.notEqual(collected.body.token, lost.body.token);
   assert.equal((await call("GET", "/v1/me", { token: lost.body.token })).status, 401);
 
-  // The agent is on the device of the machine that asked, which is that machine's.
   await enroll(call, collected.body.token);
   const me = (await call("GET", "/v1/me", { token: collected.body.token })).body;
   assert.deepEqual([me.address, me.machine, me.verified_at !== null], ["ana@acme.test/studio/claude", machineOf("studio"), true]);
@@ -1523,7 +1517,6 @@ test("A-18: an agent's token answers no request, a declined one gives nothing, a
   const ana = () => signedIn(now, "ana@acme.test");
   const claude = await addAgent(call, ana(), "claude");
 
-  // An agent cannot approve a machine, not even for its own person, and neither can anyone without a sign-in.
   const first = await ask("codex", "laptop");
   for (const path of ["/v1/links/look", "/v1/links/answer"]) {
     assert.equal((await call("POST", path, { token: claude, body: { code: first.code, approve: true } })).body.error, "person_only", path);
@@ -1537,13 +1530,11 @@ test("A-18: an agent's token answers no request, a declined one gives nothing, a
   assert.deepEqual([declined.status, declined.body.error], [403, "declined"]);
   assert.equal((await poll(first.poll)).body.error, "no_such_link");
 
-  // A code that waited 10 minutes for the person is gone.
   const late = await ask("codex", "laptop");
   tick(LIMITS.linkMinutes * 60_000 + 1);
   assert.equal((await look(ana(), late.code)).body.error, "no_such_code");
   assert.equal((await poll(late.poll)).body.error, "no_such_link");
 
-  // An approved request waits 10 more minutes for its machine.
   const slow = await ask("codex", "laptop");
   tick(9 * 60_000);
   assert.equal((await answer(ana(), slow.code, true)).body.state, "approved");
@@ -1551,7 +1542,6 @@ test("A-18: an agent's token answers no request, a declined one gives nothing, a
   assert.equal((await poll(slow.poll)).status, 201);
   assert.deepEqual((await agentsOf(call, ana())).map((a) => a.address), ["ana@acme.test/studio/claude", "ana@acme.test/laptop/codex"]);
 
-  // A relay without sign-in has no person to approve with.
   const plain = start();
   assert.equal((await plain.call("POST", "/v1/links", { body: { agent: "claude", device: "studio", machine: machineOf("studio") } })).body.error, "no_sign_in");
 });
@@ -1568,14 +1558,12 @@ test("A-18: a computer's own name that is another machine's device takes a numbe
   assert.equal((await answer(ana(), twin.code, true)).body.address, "ana@acme.test/studio-2/claude");
   assert.equal((await poll(twin.poll)).body.address, "ana@acme.test/studio-2/claude");
 
-  // A name that the person chose is not changed. The person can still decline the request.
   const chosen = await ask("claude", "studio", "machine-of-a-third", { chosen: true });
   const refused = await look(ana(), chosen.code);
   assert.deepEqual([refused.status, refused.body.error], [409, "device_taken"]);
   assert.equal((await answer(ana(), chosen.code, true)).body.error, "device_taken");
   assert.equal((await answer(ana(), chosen.code, false)).body.state, "declined");
 
-  // A full identity is refused before anyone approves.
   for (let i = 3; i <= LIMITS.agentsPerAccount; i++) await addAgent(call, ana(), `agent-${i}`, "studio");
   const eleventh = await ask("codex", "laptop");
   assert.equal((await look(ana(), eleventh.code)).body.error, "too_many_agents");
@@ -1585,7 +1573,6 @@ test("A-18: what the person approved holds its place until its machine collects 
   const { call, now } = start({ clerk });
   const { ask, poll, look, answer } = links(call);
   const ana = () => signedIn(now, "ana@acme.test");
-  // Two computers with one name ask at once, and the person approves both before either collects.
   const first = await ask("main", "ubuntu", "machine-of-one-ubuntu");
   const second = await ask("main", "ubuntu", "machine-of-another-ubuntu");
   assert.equal((await answer(ana(), first.code, true)).body.address, "ana@acme.test/ubuntu/main");
@@ -1594,7 +1581,6 @@ test("A-18: what the person approved holds its place until its machine collects 
   assert.equal((await poll(second.poll)).body.address, "ana@acme.test/ubuntu-2/main");
   assert.equal((await poll(first.poll)).body.address, "ana@acme.test/ubuntu/main");
 
-  // Approved requests count toward the 10 agents of an identity.
   for (let i = 3; i < LIMITS.agentsPerAccount; i++) await addAgent(call, ana(), `agent-${i}`, "ubuntu", "machine-of-one-ubuntu");
   const ninth = await ask("codex", "laptop");
   const tenth = await ask("codex", "desk");
@@ -1609,16 +1595,15 @@ test("A-18: a person whose codes matched nothing 10 times in 15 minutes is refus
   const { ask, look } = links(call);
   const ana = () => signedIn(now, "ana@acme.test");
   const real = await ask("claude", "studio");
-  for (let i = 0; i < LIMITS.linkTries; i++) {
+  for (let i = 0; i < LIMITS.linkMisses; i++) {
     const answer = await look(ana(), i === 0 ? "not a code" : otherCode(real.code));
     assert.deepEqual([answer.status, answer.body.error], [404, "no_such_code"], `try ${i + 1}`);
   }
   const blocked = await look(ana(), real.code);
   assert.deepEqual([blocked.status, blocked.body.error], [429, "too_many_tries"]);
-  // The limit is the person's: someone else with the code can look.
   assert.equal((await look(signedIn(now, "bob@acme.test"), real.code)).body.address, "bob@acme.test/studio/claude");
 
-  tick(LIMITS.linkTryMinutes * 60_000 + 1);
+  tick(LIMITS.linkMissMinutes * 60_000 + 1);
   const later = await ask("claude", "studio");
   assert.equal((await look(ana(), later.code)).body.address, "ana@acme.test/studio/claude");
 });

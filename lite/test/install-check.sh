@@ -58,8 +58,7 @@ if echo "$said" | grep 'setup --email <your email>$' >/dev/null; then
 fi
 echo "ok: on a sign-in relay the installer ends with the step that works there"
 
-# On macOS a release with the app installs it, unless HANDOFF_NO_APP leaves it out. A stand-in
-# app is enough to check that, so this runs on any Mac.
+# A stand-in app is enough to check HANDOFF_NO_APP, so this runs on any Mac.
 if [ "$os" = darwin ]; then
   mkdir -p "$work/stand-in/Handoff.app/Contents/MacOS" "$work/release-app" "$work/home7" "$work/home8"
   printf '#!/bin/sh\n' > "$work/stand-in/Handoff.app/Contents/MacOS/Handoff"
@@ -75,7 +74,6 @@ if [ "$os" = darwin ]; then
   echo "$said" | grep "It shows an address and a code." >/dev/null
   HOME="$work/home8" HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh lite/install.sh >/dev/null
   test -e "$work/home8/.handoff/Handoff.app/Contents/MacOS/Handoff"
-  # Over an install that has the app, the app goes, so that neither setup nor an update finds it.
   said=$(HOME="$work/home8" HANDOFF_NO_APP=yes HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh lite/install.sh)
   if [ -e "$work/home8/.handoff/Handoff.app" ]; then
     echo "FAILED: HANDOFF_NO_APP left the app of an earlier install" >&2

@@ -15,7 +15,6 @@ const keysAt = (issuer: string) => async (url: string) => {
 
 export const clerk: ClerkOptions = { issuer: ISSUER, audience: "handoff", publishableKey: "pk_test_example", fetchKeys: keysAt(ISSUER) };
 
-/** The same instance at another address, such as a server of a test's own that hands a browser Clerk's script. Its tokens name that address. */
 export const clerkAt = (issuer: string): ClerkOptions => ({ ...clerk, issuer, fetchKeys: keysAt(issuer) });
 
 export const b64 = (data: Buffer | string) => Buffer.from(data).toString("base64url");

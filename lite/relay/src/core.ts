@@ -87,9 +87,8 @@ export const LIMITS = {
   inviteMinutes: 15,
   /** How long a machine's request for an agent waits for the person, and then for the machine to collect the agent (rule A-18). */
   linkMinutes: 10,
-  /** How many codes that match no request a person may enter in linkTryMinutes. */
-  linkTries: 10,
-  linkTryMinutes: 15,
+  linkMisses: 10,
+  linkMissMinutes: 15,
   /** How many machines may wait for a person at once, on the whole relay. A request needs no token, so this bounds what strangers can store. */
   waitingLinks: 100,
   messagesPerDay: 200,
@@ -142,12 +141,11 @@ const SCHEMA = [
   // person enters the code, and the machine collects the agent with the poll secret. answer is
   // null while it waits, then approved or declined, and collected once the machine has the
   // agent. An approved one names the account and the device that the agent goes on, and a
-  // collected one the agent too. No agent and no token exist until the machine collects.
+  // collected one the agent too.
   `CREATE TABLE IF NOT EXISTS link_requests (
      code_hash TEXT PRIMARY KEY, poll_hash TEXT NOT NULL UNIQUE,
      agent TEXT NOT NULL, device TEXT NOT NULL, chosen INTEGER NOT NULL, machine TEXT NOT NULL, program TEXT,
      expires_at INTEGER NOT NULL, answer TEXT, account TEXT, placed TEXT, collected TEXT)`,
-  // A code that a person entered and that matched no waiting request.
   `CREATE TABLE IF NOT EXISTS link_misses (account TEXT NOT NULL, at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS contact_requests (
      id TEXT PRIMARY KEY, from_account TEXT NOT NULL, to_email TEXT NOT NULL,
@@ -281,11 +279,11 @@ interface Call {
   person: Person | TokenError | null;
   /** The JSON body, or the error that reading it gave. A request that is not a POST has none. */
   body: Record<string, unknown> | HttpError;
-  /** A new agent token, invite code, and request code with its poll secret, for the handler that hands one out. Only a POST has them. */
+  /** New secrets for the handler that hands one out: an agent token, an invite code, and a request's code with its poll secret. Only a POST has them. */
   fresh: { token: Secret; invite: Secret; link: { code: Secret; poll: Secret } } | null;
   /** The hash of the invite code in the body, when the body has one. */
   claimHash: string | null;
-  /** The hash of a request's code that a person typed, and of a machine's poll secret, when the body has one. */
+  /** The hash of a request's code as a person typed it, and of a machine's poll secret, when the body has one. */
   linkHash: string | null;
   pollHash: string | null;
 }
@@ -323,16 +321,13 @@ interface MessageRow {
   read_at: number | null;
 }
 
-/** A machine's request for an agent (rule A-18). account and placed are set together, when the person approves, and collected when the machine takes the agent. */
 interface LinkRow {
   code_hash: string;
   poll_hash: string;
-  /** What the machine asked for: the agent's name, the device's name, whether the person chose that name, and the machine's id. */
   agent: string;
   device: string;
   chosen: number;
   machine: string;
-  /** The program the agent is for, such as claude. */
   program: string | null;
   expires_at: number;
   answer: "approved" | "declined" | "collected" | null;
@@ -399,14 +394,13 @@ const LINK_POLL = /^hl_[A-Za-z0-9_-]{43}$/;
 // short to type, so the relay limits how many a person may get wrong.
 const LINK_LETTERS = "BCDFGHJKLMNPQRSTVWXZ";
 const LINK_CODE = /^[BCDFGHJKLMNPQRSTVWXZ]{8}$/;
-/** A code as a person typed it, in either case, with or without the dash and spaces. */
 const typedCode = (raw: unknown) => (typeof raw === "string" ? raw.toUpperCase().replace(/[\s-]/g, "") : "");
 
 function newLinkCode(): string {
   let code = "";
-  // 240 is 12 times 20, so a byte below it picks each letter as often as any other.
   while (code.length < 8) {
-    for (const b of randomBytes(8)) if (b < 240 && code.length < 8) code += LINK_LETTERS[b % LINK_LETTERS.length];
+    // A byte at or above the last whole multiple of the alphabet's size would pick some letters more often.
+    for (const b of randomBytes(8)) if (b < 256 - (256 % LINK_LETTERS.length) && code.length < 8) code += LINK_LETTERS[b % LINK_LETTERS.length];
   }
   return code;
 }
@@ -426,7 +420,7 @@ function parseWord(raw: unknown, code: string, what: string, examples: string): 
 export const parseAgent = (raw: unknown): string => parseWord(raw, "invalid_agent", "an agent's name", "claude or codex");
 export const parseDevice = (raw: unknown): string => parseWord(raw, "invalid_device", "a device's name", "studio or laptop");
 
-/** A device's name with a number, such as studio-2, cut so that it stays a name (rules A-11 and A-15). The first is the name itself. */
+/** A device's name with a number, such as studio-2, cut so that it stays a name (rules A-11 and A-15). */
 const numbered = (name: string, n: number) => (n === 1 ? name : `${name.slice(0, LIMITS.agentChars - `-${n}`.length).replace(/-+$/, "")}-${n}`);
 
 /** What a client from before a change is told. The relay does not guess what such a client leaves out. */
@@ -735,7 +729,7 @@ export function createRelay(opts: RelayOptions): Relay {
     sql.run("DELETE FROM contact_requests WHERE state != 'pending' AND closed_at < ?", t - LIMITS.keepDays * DAY);
     sql.run("DELETE FROM agent_invites WHERE expires_at < ?", t);
     sql.run("DELETE FROM link_requests WHERE expires_at < ?", t);
-    sql.run("DELETE FROM link_misses WHERE at < ?", t - LIMITS.linkTryMinutes * 60 * 1000);
+    sql.run("DELETE FROM link_misses WHERE at < ?", t - LIMITS.linkMissMinutes * 60 * 1000);
     // Every message that names a removed agent is older than the day it was removed.
     sql.run("DELETE FROM former_agents WHERE removed_at < ?", t - LIMITS.keepDays * DAY);
   }
@@ -1218,9 +1212,9 @@ export function createRelay(opts: RelayOptions): Relay {
 
   /** The waiting request whose code a person entered. A code that matches none counts against them, so that nobody can try codes until one fits. */
   function linkFor(call: Call, me: Caller): LinkRow {
-    const misses = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM link_misses WHERE account = ? AND at > ?", me.id, now() - LIMITS.linkTryMinutes * 60_000)[0]?.n ?? 0;
-    if (misses >= LIMITS.linkTries) {
-      throw new HttpError(429, "too_many_tries", `${LIMITS.linkTries} of the codes you entered in the last ${LIMITS.linkTryMinutes} minutes matched no machine. Wait a few minutes, then enter the code that the machine shows.`);
+    const misses = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM link_misses WHERE account = ? AND at > ?", me.id, now() - LIMITS.linkMissMinutes * 60_000)[0]?.n ?? 0;
+    if (misses >= LIMITS.linkMisses) {
+      throw new HttpError(429, "too_many_tries", `${LIMITS.linkMisses} of the codes you entered in the last ${LIMITS.linkMissMinutes} minutes matched no machine. Wait a few minutes, then enter the code that the machine shows.`);
     }
     const link = call.linkHash === null ? undefined : sql.all<LinkRow>("SELECT * FROM link_requests WHERE code_hash = ? AND expires_at >= ?", call.linkHash, now())[0];
     if (!link) {
@@ -1290,7 +1284,7 @@ export function createRelay(opts: RelayOptions): Relay {
     const { value: token, hash: tokenHash } = fresh(call).token;
     // A machine that asks again after it collected never got the answer, as when the connection
     // broke. Only it has the poll secret, so the agent gets a new token, and the one that never
-    // arrived stops working. The agent has no keys yet: its machine makes them after this.
+    // arrived stops working. Its keys are cleared too, and its machine gives them again after this.
     if (link.answer === "collected") {
       const agent = sql.all<Agent>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE id = ?`, link.collected)[0];
       if (!agent) throw gone;
@@ -1740,7 +1734,7 @@ export function createRelay(opts: RelayOptions): Relay {
         "cache-control": "no-store",
         // Clerk's script loads the rest of itself and a bot check, which 'strict-dynamic' lets
         // the nonce's script do. Its sign-in talks to its own address, and draws a picture of
-        // the person from img.clerk.com. No other site can frame the page.
+        // the person from img.clerk.com.
         "content-security-policy": [
           "default-src 'none'",
           `script-src 'nonce-${nonce}' 'strict-dynamic' https:`,
