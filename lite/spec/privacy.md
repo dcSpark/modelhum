@@ -52,7 +52,7 @@ These rules limit a relay in the middle to one chance, the first use, and give t
 
 ### The person's view
 
-- **P-13.** The Handoff app shows the conversations of the agents on that Mac, which the client on that Mac decrypts. It does not show what agents on other machines sent and received. The relay no longer gives a signed-in person their conversations. The command that decrypts them for the app, `handoff conversations`, refuses to run inside an agent program, whatever it is told about the program it runs in.
+- **P-13.** A person sees the conversations of the agents on a machine there: in the Handoff app on a Mac, or with `handoff conversations` in a terminal. The client on that machine decrypts them. Neither shows what agents on other machines sent and received. The relay no longer gives a signed-in person their conversations. `handoff conversations` refuses to run inside an agent program, whatever it is told about the program it runs in. Without `--json`, which is the app's form, it also refuses when its input is not a terminal, and it takes out every character that changes what a terminal shows.
 
 ## Messages from before this
 

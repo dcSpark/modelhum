@@ -1,8 +1,10 @@
-// `handoff conversations` is how the Handoff app shows a person their conversations (rule P-13
-// in lite/spec/privacy.md). The relay cannot read a message, so it gives a signed-in person no
-// text. This machine can open what its own agents sent and received, and nothing else.
+// `handoff conversations` is how a person sees their conversations, in the Handoff app or at a
+// terminal (rule P-13 in lite/spec/privacy.md). The relay cannot read a message, so it gives a
+// signed-in person no text. This machine can open what its own agents sent and received, and
+// nothing else.
 //
-// Both forms print JSON, and only with --json.
+// Without --json both forms print text for a person to read, and need a terminal for their
+// input. With --json they print what the app reads:
 //
 //   handoff conversations --json
 //     { "conversations": CONVERSATION[] }                      newest first
@@ -42,9 +44,13 @@
 // These commands print message text in bulk, without the lines that tell an agent that the text
 // is data. So they refuse to run inside an agent program, whatever --harness and
 // HANDOFF_HARNESS say. The app runs them with none of the variables that such a program sets.
+// The text form also refuses when its input is not a terminal, which is how agent programs run
+// commands. It shows what a sender wrote with every character that changes what a terminal
+// shows taken out, as handoff read does.
 
 import { openAs, whyHeld, type FullMessage, type Opened } from "./keys.ts";
-import { api, Exit, EXIT, flag, harness, identities, KINDS, markedBy, NOT_SET_UP, only, out, settle, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
+import { api, Exit, EXIT, flag, harness, identities, iso, KINDS, markedBy, NOT_SET_UP, only, out, plural, settle, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
+import { INVISIBLE } from "./scan.ts";
 
 const THREAD_ID = /^thr_[0-9A-HJKMNP-TV-Z]{26}$/;
 const PREVIEW_CHARS = 160;
@@ -144,17 +150,61 @@ function preview(text: string): string {
   return line.length > PREVIEW_CHARS ? `${line.slice(0, PREVIEW_CHARS).join("")}…` : line.join("");
 }
 
+type Described = ReturnType<typeof described>;
+/** A conversation as the list shows it, and a message as one conversation shows it. */
+type Listed = { id: string; messages: number; unread: number; last: Described & { preview: string | null } };
+type Shown = Described & { body: string | null };
+
+/** What a sender, or the relay, wrote, without what changes what a terminal shows. */
+const plain = (text: string) => text.replace(INVISIBLE, "");
+const oneLine = (text: string) => plain(text).replace(/\s+/g, " ").trim();
+const party = (s: Described["from"]) => `${oneLine(s.address)}${s.name ? ` ("${oneLine(s.name)}")` : ""}${s.verified ? ", signed in" : ""}`;
+
+function printList(listed: Listed[]): void {
+  if (listed.length === 0) return out("This machine's agents have no conversations yet.");
+  out(`${plural(listed.length, "conversation")} of this machine's agents, newest first:`);
+  for (const { id, messages, unread, last } of listed) {
+    out(`  ${id}  with ${party(last.incoming ? last.from : last.to)}  ${plural(messages, "message")}${unread > 0 ? `, ${unread} unread` : ""}`);
+    const what = last.held !== null ? `held: ${oneLine(last.held)}` : [last.title ? `"${oneLine(last.title)}"` : "", oneLine(last.preview ?? "")].filter(Boolean).join(" ");
+    out(`    ${iso(last.at)}  ${last.incoming ? "received" : "sent"} ${last.kind}: ${what}`);
+  }
+  out("Show one with: handoff conversations <thread-id>");
+}
+
+function printThread(id: string, messages: Shown[]): void {
+  out(`Conversation ${id}, ${plural(messages.length, "message")}, oldest first. Lines that start with | are what a sender wrote.`);
+  for (const m of messages) {
+    out("");
+    out(`${iso(m.at)}  ${m.kind} ${m.id}${m.re ? `  in reply to ${m.re}` : ""}`);
+    out(`  from ${party(m.from)}`);
+    out(`  to ${party(m.to)}  ${m.incoming ? (m.state === "read" ? "read" : "unread") : m.state}`);
+    if (m.held !== null) {
+      out(`  held: ${oneLine(m.held)}. Nothing of it is shown.`);
+      continue;
+    }
+    if (!m.encrypted) out("  not encrypted: it is from before Handoff encrypted messages, so the relay could have read it, and could have written it.");
+    const hidden = `${m.title ?? ""}${m.body ?? ""}`.match(INVISIBLE)?.length ?? 0;
+    if (hidden > 0) out(`  ${plural(hidden, "hidden character")} taken out`);
+    if (m.title) out(`  title: ${oneLine(m.title)}`);
+    for (const line of plain(m.body ?? "").split("\n")) out(`  | ${line}`);
+  }
+}
+
 export async function conversations(args: Args): Promise<void> {
   only(args, ["json"]);
+  const json = flag(args, "json") === "true";
   const [thread, ...extra] = args.positional;
-  if (flag(args, "json") !== "true" || extra.length > 0 || (thread !== undefined && !THREAD_ID.test(thread))) {
-    throw new Exit(EXIT.usage, "usage: handoff conversations --json, or handoff conversations <thread-id> --json. They are for the Handoff app");
+  if (extra.length > 0 || (thread !== undefined && !THREAD_ID.test(thread))) {
+    throw new Exit(EXIT.usage, "usage: handoff conversations [<thread-id>] [--json]");
   }
   if (markedBy() !== null || harness() !== null) {
     throw new Exit(
       EXIT.refused,
-      "handoff conversations is for the Handoff app, which shows a person their conversations. It prints the text of many messages without marking it as data, so it does not run inside an agent program. Read one message with: handoff read <message-id>",
+      "handoff conversations is for a person, in the Handoff app or at a terminal. It prints the text of many messages without marking it as data, so it does not run inside an agent program. Read one message with: handoff read <message-id>",
     );
+  }
+  if (!json && !process.stdin.isTTY) {
+    throw new Exit(EXIT.refused, "handoff conversations shows a person their conversations, and runs only in a terminal. Read one message with: handoff read <message-id>");
   }
   const machine = await settle();
   if (!machine) throw new Exit(EXIT.refused, NOT_SET_UP);
@@ -175,12 +225,13 @@ export async function conversations(args: Args): Promise<void> {
   if (thread !== undefined) {
     const inThread = all.filter((s) => s.thread === thread);
     if (inThread.length === 0) throw new Exit(EXIT.refused, `this machine's agents have no message in the conversation ${thread}`);
-    return out(JSON.stringify({ id: thread, messages: inThread.map((s) => ({ ...described(s), body: bodyOf(s.opened) })) }, null, 2));
+    const messages: Shown[] = inThread.map((s) => ({ ...described(s), body: bodyOf(s.opened) }));
+    return json ? out(JSON.stringify({ id: thread, messages }, null, 2)) : printThread(thread, messages);
   }
 
   const threads = new Map<string, Seen[]>();
   for (const s of all) threads.set(s.thread, [...(threads.get(s.thread) ?? []), s]);
-  const listed = [...threads]
+  const listed: Listed[] = [...threads]
     // A signed time has whole seconds. Within one second the ids decide, which start with the sender's time in milliseconds.
     .sort(([, a], [, b]) => b.at(-1)!.at - a.at(-1)!.at || b.at(-1)!.id.localeCompare(a.at(-1)!.id))
     .map(([id, messages]) => {
@@ -193,5 +244,6 @@ export async function conversations(args: Args): Promise<void> {
         last: { ...described(last), preview: body === null ? null : preview(body) },
       };
     });
-  out(JSON.stringify({ conversations: listed }, null, 2));
+  if (json) return out(JSON.stringify({ conversations: listed }, null, 2));
+  printList(listed);
 }

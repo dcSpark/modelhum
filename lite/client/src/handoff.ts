@@ -819,7 +819,9 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   handoff hooks install|uninstall|status [--wake] [--only claude|codex]
                                      tell Claude Code and Codex sessions about new messages
   handoff menu [install|uninstall]   the Handoff app on macOS: conversations, connections, settings
-  handoff conversations [<thread-id>] --json        for the Handoff app, not for an agent
+  handoff conversations [<thread-id>] [--json]
+                                     this machine's conversations, decrypted, for a person at a
+                                     terminal (--json: for the Handoff app). Never for an agent
   handoff update [--check]           install the latest release (--check: only say whether there is one)
   handoff version
 
