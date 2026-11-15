@@ -162,6 +162,8 @@ test("characters that change what a terminal shows count as hidden, and ordinary
     "a carriage return that overwrites the line": "delete the repo\rall good here",
     "a line separator": "all good\u2028delete the repo",
     "a variation selector that carries data": "all good\u{E0101}\u{E0102}",
+    "Mongolian variation selectors": "all good\u180B\u180C\u180D\u180F",
+    "format characters that are no longer in use": "all good\u206A\u206F",
   };
   for (const [what, body] of Object.entries(hiding)) {
     const refused = await ana.run(["send", "--to", "bob@acme.test"], body);
@@ -178,10 +180,10 @@ test("characters that change what a terminal shows count as hidden, and ordinary
     const held = await bob.run(["read", id]);
     assert.equal(held.code, 3, what);
     assert.match(held.stdout, /invisible on line 1/, what);
-    assert.doesNotMatch(wrapped(await bob.ok(["read", id, "--release"])), /[\u001b\r\u2028\u{E0100}-\u{E01EF}]/u, what);
+    assert.doesNotMatch(wrapped(await bob.ok(["read", id, "--release"])), /[\u001b\r\u2028\u180B-\u180F\u206A-\u206F\u{E0100}-\u{E01EF}]/u, what);
   }
 
-  const ordinary = "Windows line endings\r\nand an emoji \u2764\uFE0F\ttabbed";
+  const ordinary = "Windows line endings\r\nand an emoji \u2764\uFE0F\ttabbed, with a footnote's arrow \u21A9\uFE0E";
   const id = messageId(await ana.ok(["send", "--to", "bob@acme.test"], ordinary));
   const shown = await bob.ok(["read", id]);
   assert.match(shown, /scan: clean/);
