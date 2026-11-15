@@ -155,7 +155,7 @@ type Described = ReturnType<typeof described>;
 type Listed = { id: string; messages: number; unread: number; last: Described & { preview: string | null } };
 type Shown = Described & { body: string | null };
 
-/** What a sender, or the relay, wrote, without what changes what a terminal shows. */
+/** What a sender or the relay wrote, which is everything here but times and counts, without what changes what a terminal shows. */
 const plain = (text: string) => text.replace(INVISIBLE, "");
 const oneLine = (text: string) => plain(text).replace(/\s+/g, " ").trim();
 const party = (s: Described["from"]) => `${oneLine(s.address)}${s.name ? ` ("${oneLine(s.name)}")` : ""}${s.verified ? ", signed in" : ""}`;
@@ -164,9 +164,9 @@ function printList(listed: Listed[]): void {
   if (listed.length === 0) return out("This machine's agents have no conversations yet.");
   out(`${plural(listed.length, "conversation")} of this machine's agents, newest first:`);
   for (const { id, messages, unread, last } of listed) {
-    out(`  ${id}  with ${party(last.incoming ? last.from : last.to)}  ${plural(messages, "message")}${unread > 0 ? `, ${unread} unread` : ""}`);
+    out(`  ${oneLine(id)}  with ${party(last.incoming ? last.from : last.to)}  ${plural(messages, "message")}${unread > 0 ? `, ${unread} unread` : ""}`);
     const what = last.held !== null ? `held: ${oneLine(last.held)}` : [last.title ? `"${oneLine(last.title)}"` : "", oneLine(last.preview ?? "")].filter(Boolean).join(" ");
-    out(`    ${iso(last.at)}  ${last.incoming ? "received" : "sent"} ${last.kind}: ${what}`);
+    out(`    ${iso(last.at)}  ${last.incoming ? "received" : "sent"} ${oneLine(last.kind)}: ${what}`);
   }
   out("Show one with: handoff conversations <thread-id>");
 }
@@ -175,9 +175,9 @@ function printThread(id: string, messages: Shown[]): void {
   out(`Conversation ${id}, ${plural(messages.length, "message")}, oldest first. Lines that start with | are what a sender wrote.`);
   for (const m of messages) {
     out("");
-    out(`${iso(m.at)}  ${m.kind} ${m.id}${m.re ? `  in reply to ${m.re}` : ""}`);
+    out(`${iso(m.at)}  ${oneLine(m.kind)} ${oneLine(m.id)}${m.re ? `  in reply to ${oneLine(m.re)}` : ""}`);
     out(`  from ${party(m.from)}`);
-    out(`  to ${party(m.to)}  ${m.incoming ? (m.state === "read" ? "read" : "unread") : m.state}`);
+    out(`  to ${party(m.to)}  ${m.incoming ? (m.state === "read" ? "read" : "unread") : oneLine(m.state)}`);
     if (m.held !== null) {
       out(`  held: ${oneLine(m.held)}. Nothing of it is shown.`);
       continue;

@@ -57,7 +57,7 @@ export const forgetLink = (): void => rmSync(linkPath(), { force: true });
 const sameAsk = (link: Link, relay: string, asked: Asked) =>
   link.relay === relay && link.agent === asked.agent && link.device === asked.device && link.chosen === asked.chosen && link.program === asked.program;
 
-/** What the relay says of a request now, or null when it has none: it expired, or its agent was collected. */
+/** What the relay says of a request now, or null when it has none because it expired. */
 async function poll(link: Link): Promise<Answer | null> {
   try {
     return await api<Answer>(link.relay, "POST", "/v1/links/poll", { body: { poll: link.poll } });
@@ -89,7 +89,8 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  * Asks for an agent, or picks up the request that this machine made before, and waits up to
  * `wait` seconds for the person to approve it. Without `wait` it waits as long as the code
  * works when the command runs in a terminal, and a minute otherwise, so that an agent program
- * gets its turn back to tell the person.
+ * gets its turn back to tell the person. When the code stops working is the relay's to say, so
+ * this machine's clock only counts the wait.
  */
 export async function setupInBrowser(relay: string, asked: Asked, wait: number | undefined): Promise<void> {
   const kept = keptLink();
@@ -112,28 +113,26 @@ export async function setupInBrowser(relay: string, asked: Asked, wait: number |
 
 /** Shows the person what to do, and waits until they approved, the wait is over, or the code expired. */
 async function approval(link: Link, expires: number, wait: number | undefined): Promise<Approved> {
-  const program = link.program ? `${PROGRAMS[link.program] ?? link.program} on this machine` : "this machine";
+  const program = link.program ? `${Object.hasOwn(PROGRAMS, link.program) ? PROGRAMS[link.program] : link.program} on this machine` : "this machine";
   out(`${link.relay} makes accounts when a person signs in, so that the email is theirs. To give ${program} its agent:`);
   out(`  1. Open ${link.page} in a browser, on this or any other device.`);
   out(`  2. Sign in, and enter the code ${link.code}`);
   out(`The code works once, until ${clock(expires)} UTC. Enter it only on that page.`);
   out("Waiting for the person to approve...");
   const seconds = wait ?? (process.stdin.isTTY ? Infinity : 60);
-  const until = Math.min(expires, Date.now() + seconds * 1000);
+  const until = Date.now() + seconds * 1000;
   for (;;) {
     if (Date.now() >= until) {
       throw new Exit(
         EXIT.refused,
-        until < expires
-          ? `nobody approved within ${seconds} seconds. The code ${link.code} works until ${clock(expires)} UTC. When the person has approved it at ${link.page}, run handoff setup again, which then finishes.`
-          : `the code ${link.code} expired before anyone approved it. Run handoff setup again for a new one.`,
+        `nobody approved within ${seconds} seconds. The code ${link.code} works until ${clock(expires)} UTC. When the person has approved it at ${link.page}, run handoff setup again, which then finishes.`,
       );
     }
     await sleep(Math.min(POLL_MS, until - Date.now()));
     const answer = await poll(link);
     if (!answer) {
       forgetLink();
-      throw new Exit(EXIT.refused, `the request for the code ${link.code} is gone, because it expired or another handoff setup collected it. Run handoff setup again.`);
+      throw new Exit(EXIT.refused, `the code ${link.code} expired before anyone approved it. Run handoff setup again for a new one.`);
     }
     if (answer.state === "approved") return answer;
   }
