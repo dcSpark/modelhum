@@ -11,8 +11,15 @@ name: Release
 # with the Developer ID and notarized by Apple. Without them it is signed locally, as a
 # development build is, and a notice says so.
 #
-# It can also be started by hand for a tag that already exists, for when the run that the tag
-# should have started did not happen: gh workflow run Release --ref main -f tag=v0.3.0
+# Started by hand from main, it makes the release too. It tags the newest commit of main and
+# goes on from there, so one step releases what is on main:
+#
+#   gh workflow run Release --ref main                 the next patch release, such as v0.4.4
+#   gh workflow run Release --ref main -f step=minor   the next minor release, such as v0.5.0
+#   gh workflow run Release --ref main -f tag=v1.0.0   a release with this tag
+#
+# With a tag that already exists it builds and publishes that tag as it is, for when the run
+# that the tag should have started did not happen: gh workflow run Release --ref main -f tag=v0.3.0
 
 on:
   push:
@@ -20,21 +27,63 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: An existing tag to build and publish, such as v0.3.0
-        required: true
+        description: The tag to release, such as v0.5.0. A new one is put on the newest commit of main. Empty for the next release after the newest.
+        required: false
+      step:
+        description: With no tag, which release comes next
+        type: choice
+        options: [patch, minor, major]
+        default: patch
 
 permissions:
   contents: write
 
-env:
-  # The tag being released: the one that was pushed, or the one named by hand.
-  TAG: ${{ inputs.tag || github.ref_name }}
+# One release at a time, so that two runs started by hand do not settle on the same tag.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
+  tag:
+    name: Settle the tag
+    runs-on: ubuntu-latest
+    outputs:
+      # The tag being released: the one that was pushed, or the one named or made by hand.
+      tag: ${{ steps.settle.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # All tags, to find the newest release.
+          fetch-depth: 0
+      - name: Settle the tag, and put a new one on main
+        id: settle
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag=$(sh .github/scripts/release-tag.sh "$GIVEN" "$STEP")
+            if git rev-parse --quiet --verify "refs/tags/$tag" > /dev/null; then
+              echo "::notice::$tag exists already, so it is built and published as it is."
+            elif [ "$GITHUB_REF" != refs/heads/main ]; then
+              echo "::error::$tag does not exist yet, and a new tag is only put on main. Start this workflow from main."
+              exit 1
+            else
+              git tag "$tag" "$GITHUB_SHA"
+              git push origin "refs/tags/$tag"
+              echo "::notice::Tagged $GITHUB_SHA, the newest commit of main, as $tag."
+            fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+        env:
+          GIVEN: ${{ inputs.tag }}
+          STEP: ${{ inputs.step }}
+
   binaries:
     name: Build ${{ matrix.target }}
+    needs: tag
     runs-on: ${{ matrix.runner }}
     env:
+      TAG: ${{ needs.tag.outputs.tag }}
       # "yes" when the repository has the Apple certificate to sign the app with.
       APPLE_SIGNING: ${{ secrets.APPLE_CERTIFICATE != '' && 'yes' || 'no' }}
     strategy:
@@ -126,8 +175,10 @@ jobs:
 
   release:
     name: Publish the release
-    needs: binaries
+    needs: [tag, binaries]
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -155,8 +206,8 @@ jobs:
 
   downloads:
     name: Put the release on R2
-    needs: release
+    needs: [tag, release]
     uses: ./.github/workflows/downloads.yml
     with:
-      tag: ${{ inputs.tag || github.ref_name }}
+      tag: ${{ needs.tag.outputs.tag }}
     secrets: inherit
