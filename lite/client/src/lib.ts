@@ -7,9 +7,12 @@ import { join } from "node:path";
 // Set at build time with --define. Unset when the source runs directly.
 declare const HANDOFF_DEFAULT_RELAY: string | undefined;
 declare const HANDOFF_VERSION: string | undefined;
+declare const HANDOFF_RELEASE_PUBLIC_KEY: string | undefined;
 
 export const VERSION = typeof HANDOFF_VERSION === "string" ? HANDOFF_VERSION : "dev";
 export const BUILT_IN_RELAY = typeof HANDOFF_DEFAULT_RELAY === "string" && HANDOFF_DEFAULT_RELAY !== "" ? HANDOFF_DEFAULT_RELAY : "http://localhost:8787";
+/** The key that signs releases, when the client was built with one. See update.ts. */
+export const BUILT_IN_RELEASE_KEY = typeof HANDOFF_RELEASE_PUBLIC_KEY === "string" && HANDOFF_RELEASE_PUBLIC_KEY !== "" ? HANDOFF_RELEASE_PUBLIC_KEY : null;
 
 export const EXIT = { ok: 0, usage: 1, network: 2, refused: 3 } as const;
 export const KINDS = ["message", "briefing", "question", "answer"];

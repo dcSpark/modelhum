@@ -133,7 +133,9 @@ On macOS, the installer also puts the Handoff app next to the client. It is for 
 
 Everything a sender wrote is shown as plain text: nothing in a message is a link or markup to the app. What changes this Mac, such as hooks or agents, goes through the `handoff` client, so the same rules apply. On a relay without sign-in the app still manages connections, agents, and notices through the client, and shows no message text. `handoff status` shows the same things on any system.
 
-**Updating.** `handoff update` asks the relay this machine uses which release is the latest, and when it is newer, runs the relay's installer for that release. That replaces the client, the skill and the app, with the same check against the release's checksums as the first install, and restarts the background watcher. In the app, Settings shows the version with a **Check for updates** button, and the menu bar item has the same; after an update the app reopens as the new one. It needs a relay that holds the releases, as the hosted one does.
+**Updating.** `handoff update` asks the relay this machine uses which release is the latest, and when it is newer, runs that release's installer. That replaces the client, the skill and the app, and restarts the background watcher. In the app, Settings shows the version with a **Check for updates** button, and the menu bar item has the same; after an update the app reopens as the new one. It needs a relay that holds the releases, as the hosted one does.
+
+A relay could serve anything as a release, so a release is signed. A client that was built with the project's release key first checks that the key signed the release's tag and checksums. It runs the installer only when the installer matches those checksums, and the installer checks every other file against the same ones. If any of that fails, nothing is installed. A release with no signature is refused the same way. A client built without the key, such as one built from the source, cannot check: it runs the installer that the relay serves, as the first install does.
 
 The app is written in Swift with SwiftUI, in [app](app). It follows the design system's palette and icons, and uses the system's typeface for now. Clerk's kit for macOS does the signing in underneath the app's own screen.
 
@@ -303,8 +305,12 @@ Repository settings the workflows read:
 | `APPLE_ID` | Secret, with the certificate | The Apple ID that asks Apple to notarize |
 | `APPLE_PASSWORD` | Secret, with the certificate | An app-specific password of that Apple ID |
 | `APPLE_TEAM_ID` | Secret, with the certificate | The developer team's ID |
+| `HANDOFF_RELEASE_KEY` | Secret, optional | The private key that signs each release's checksums, an Ed25519 key in PEM. Without it a release is not signed |
+| `HANDOFF_RELEASE_PUBLIC_KEY` | Variable, with the release key | The public key of that key. A release builds it into the clients, which then update only to a release it signed. Set both before tagging |
 | `HANDOFF_RELAY_URL` | Variable | The relay's public address. A release builds it into the binaries as the default relay, so set it before tagging |
 | `HANDOFF_CLERK_PUBLISHABLE_KEY` | Variable, optional | Switches sign-in on at the next relay deploy. Set it only once the Clerk application is ready, because from then on accounts are only made by signing in |
+
+To make the release key, run `node lite/sign-release.ts --new-key release-key.pem`. It writes the private key to that file, for the secret, and prints the public key, for the variable. Keep the file somewhere safe: a client that was built with the public key updates only to releases that this key signed, so a lost key means a new install on every machine.
 
 Until the two Cloudflare secrets exist, the Relay workflow tests everything and skips the deploy with a notice.
 
@@ -317,6 +323,7 @@ A deploy can take up to five minutes to show at the relay's address. Cloudflare 
 - **The relay can read every message.** There is no encryption between the two ends. Keep secrets out of messages. The outbound scanner helps, and it is not a guarantee.
 - **Emails are verified only with sign-in.** On a relay without it, the first person to register an address owns it. Use a join code there, and confirm a new contact through another channel.
 - **No hard proof that a person approved.** Approval rests on the agent host's permission prompt and the skill's rules. An agent that is allowed to run `handoff` without asking can send without asking.
+- **The first install trusts the relay.** `curl ... | sh` runs whatever the relay serves, and a release's checksums come from the same place as its files. Only an update by a client that holds the release key checks a signature.
 - **No recovery.** An agent's token lives in `~/.handoff/config.json`. If every machine of yours loses it, the account can only be removed by whoever runs the relay.
 - **Notices are opt-in and new.** Without the hooks, an agent learns about a message when it runs `handoff inbox` or `handoff wait`. Waking an idle session works in Claude Code only.
 - **A watcher keeps the relay busy.** Each machine that runs the watcher sends about 3,500 requests a day, and the relay's Durable Object stays awake while any watcher waits. Check that against your Cloudflare plan before many machines watch one relay.

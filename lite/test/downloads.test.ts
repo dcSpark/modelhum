@@ -220,3 +220,20 @@ test("downloads: a file that does not match the release's checksums is not insta
   assert.match(done.out, /does not match the release's checksum\. Nothing was installed\./);
   assert.equal(existsSync(join(root, "home-tampered", ".handoff")), false);
 });
+
+test("downloads: with checksums handed over, a release whose files and checksums were both changed is not installed", async () => {
+  publish("v9.9.6");
+  const verified = join(root, "verified-checksums.txt");
+  writeFileSync(verified, readFileSync(join(root, "files", "v9.9.6", "checksums.txt")));
+  const changed = "#!/bin/sh\necho something else\n";
+  writeFileSync(join(root, "files", "v9.9.6", asset), changed);
+  writeFileSync(join(root, "files", "v9.9.6", "checksums.txt"), `${sha256(changed)}  ${asset}\n${sha256("# The skill of v9.9.6\n")}  SKILL.md\n`);
+
+  // The checksums that came with the files match them, so an install that trusts those goes through.
+  assert.equal((await install("home-trusting", { HANDOFF_VERSION: "v9.9.6" })).code, 0);
+  // `handoff update` hands over the checksums it checked against the release's signature.
+  const done = await install("home-handed", { HANDOFF_VERSION: "v9.9.6", HANDOFF_CHECKSUMS: verified });
+  assert.notEqual(done.code, 0);
+  assert.match(done.out, /does not match the release's checksum\. Nothing was installed\./);
+  assert.equal(existsSync(join(root, "home-handed", ".handoff")), false);
+});

@@ -27,6 +27,9 @@
 #                          The steps printed at the end are then the ones that work there
 #   HANDOFF_REPO           the GitHub repository to install from
 #   HANDOFF_VERSION        a release tag such as v0.1.0 (default: the latest release)
+#   HANDOFF_CHECKSUMS      a file with the release's checksums. `handoff update` sets it, after it
+#                          checked that the project's release key signed them. The files are then
+#                          checked against these, and not against the checksums that came with them
 #   HANDOFF_HOME           where the client keeps its state (default: ~/.handoff)
 #   HANDOFF_DOWNLOAD_BASE  a directory address that holds one release's files, for testing.
 #                          When set, nothing else is tried.
@@ -109,6 +112,8 @@ if [ -z "$source" ]; then
   fi
   exit 1
 fi
+
+if [ -n "${HANDOFF_CHECKSUMS:-}" ]; then cp "$HANDOFF_CHECKSUMS" "$tmp/checksums.txt"; fi
 
 fetch() {
   if [ "$source" = github-cli ]; then

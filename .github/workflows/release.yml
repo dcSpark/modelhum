@@ -64,6 +64,8 @@ jobs:
           HANDOFF_VERSION="${TAG#v}" sh lite/build-client.sh "${{ matrix.target }}" "dist/handoff-${{ matrix.target }}"
         env:
           HANDOFF_DEFAULT_RELAY: ${{ vars.HANDOFF_RELAY_URL }}
+          # The key that signs releases. A client built with it updates only to a signed release.
+          HANDOFF_RELEASE_PUBLIC_KEY: ${{ vars.HANDOFF_RELEASE_PUBLIC_KEY }}
       # The app's package needs Xcode 26 or later. A runner image can carry several.
       - name: Use the newest released Xcode
         if: startsWith(matrix.target, 'darwin-')
@@ -143,6 +145,29 @@ jobs:
           cd dist
           sha256sum handoff-* Handoff-*.zip SKILL.md install.sh > checksums.txt
           cat checksums.txt
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      # `handoff update` runs a release's installer only when the release key signed its checksums.
+      - name: Sign the checksums
+        run: |
+          if [ -z "$HANDOFF_RELEASE_KEY" ]; then
+            if [ -n "$HANDOFF_RELEASE_PUBLIC_KEY" ]; then
+              echo "::error::The clients of this release were built with a release key, and the repository secret HANDOFF_RELEASE_KEY is not set, so the release cannot be signed and those clients could not update to it."
+              exit 1
+            fi
+            echo "::warning::The repository secret HANDOFF_RELEASE_KEY is not set, so this release is not signed, and handoff update does not check what it installs."
+            exit 0
+          fi
+          # A tag from before releases were signed has no signing program, and its clients have no key.
+          if [ ! -f lite/sign-release.ts ]; then
+            echo "::warning::$TAG is from before releases were signed, so this release is not signed."
+            exit 0
+          fi
+          node lite/sign-release.ts "$TAG" dist/checksums.txt
+        env:
+          HANDOFF_RELEASE_KEY: ${{ secrets.HANDOFF_RELEASE_KEY }}
+          HANDOFF_RELEASE_PUBLIC_KEY: ${{ vars.HANDOFF_RELEASE_PUBLIC_KEY }}
       - name: Publish
         run: |
           case "$TAG" in
