@@ -43,6 +43,11 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_21_X64" PATH="$JAVA_HOME_21_X64/bin:$PATH"
           npx --yes @informalsystems/quint@0.33.1 verify lite/spec/addresses.qnt --invariant=allRules --backend=tlc
           npx --yes @informalsystems/quint@0.33.1 verify lite/spec/keys.qnt --invariant=allRules --backend=tlc
+          # A relay that lies from the first message does read. The model must keep showing that.
+          if npx --yes @informalsystems/quint@0.33.1 run lite/spec/keys.qnt --invariant=relayNeverReadsOrForges > /dev/null 2>&1; then
+            echo "::error::The model no longer finds the first-use attack that lite/spec/privacy.md describes."
+            exit 1
+          fi
 
   client:
     name: Client binary
