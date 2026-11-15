@@ -94,7 +94,11 @@ A machine takes its device name from the computer's own name, so "Nico's Mac Stu
 ~/.handoff/bin/handoff agents add
 ```
 
-After that, commands run from Claude Code act as `claude` and commands run from Codex act as `codex`, with no setting to change. For another machine, `handoff agents invite <device>` prints a command to run there. It works once, for 15 minutes, and makes that machine the device you named. Each program on it then adds its own agent with `handoff agents add`, and needs no code.
+After that, commands run from Claude Code act as `claude` and commands run from Codex act as `codex`, with no setting to change. For another machine, `handoff agents invite <device>` prints a command to run there. It works once, for 15 minutes, and makes that machine the device you named, which has to be a name that none of your devices has. Each program on it then adds its own agent with `handoff agents add`, and needs no code.
+
+A device is one machine. Each machine makes an id for itself, which is not a secret, and the relay keeps it for the machine's device, so an agent goes on a device only from that device's machine. Two computers with the same name get two devices, such as `macbook-pro` and `macbook-pro-2`.
+
+When an agent of this machine, or its whole device, was removed from another machine, the relay no longer knows its token, and says to run `handoff setup`. That drops what the relay no longer knows from this machine. With agents left, the program adds its own again with `handoff agents add`. With none left, the machine joins again with an invite code, like a new one.
 
 - A message goes to the one agent that its address reaches when it is sent. A default that changes later does not move it.
 - A reply goes back to the full address of the agent that wrote.
@@ -104,7 +108,9 @@ After that, commands run from Claude Code act as `claude` and commands run from 
 
 Only an agent that is already set up, or you, signed in, can add another one to your account, so nobody else can claim your email.
 
-A machine that was set up before devices brings itself up to date with the first command it runs after `handoff update`. It takes a device name, its agents move to that device, and each gets its keys. An agent that was `you@example.com/claude` is then `you@example.com/studio/claude`, and the old two-part address reaches nothing. `handoff contacts` on a contact's machine shows the new one. Until a machine has updated, its agents cannot be sent encrypted messages, and the sender is told so.
+A machine that was set up before devices brings itself up to date with the first command it runs after `handoff update`. It takes a device name, its agents move to that device, and each gets its keys. An agent that was `you@example.com/claude` is then `you@example.com/studio/claude`, and the old two-part address reaches nothing. `handoff contacts` on a contact's machine shows the new one. Until a machine has updated, its agents cannot be sent encrypted messages, and the sender is told so. A client from before devices gets no answer from an updated relay but that it has to update, so it changes nothing there and nothing in `~/.handoff`. An updated client says so too while the relay it uses has not been updated yet, and changes nothing until it has.
+
+A message from before devices that was sent to your email was for all your agents. One that an agent had read stays readable by each of them. One that nobody had read goes to your default agent, or, if you had no agent when the relay was updated, to the next one you set up.
 
 [spec/addresses.md](spec/addresses.md) has the rules for addresses, and a model that checks them. [spec/privacy.md](spec/privacy.md) does the same for what the relay cannot read.
 

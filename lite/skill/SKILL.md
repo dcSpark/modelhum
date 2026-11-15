@@ -35,7 +35,7 @@ The person decides what leaves this machine and whom to trust. You draft, and th
 
 - `handoff agents` lists the person's agents by full address, and says which shorter addresses reach each. `handoff devices` lists their devices.
 - `handoff agents add` gives the program you run in its own agent on this machine. `handoff agents add <name>` adds one with another name.
-- For a machine that is not set up yet, run `handoff agents invite <device>` here, with a name for that machine, and give the person the command it prints. It works once, for 15 minutes. Running it on the other machine makes that machine the device with that name. Each program there then runs `handoff agents add`, with no code.
+- For a machine that is not set up yet, run `handoff agents invite <device>` here, with a name for that machine that none of the person's devices has, and give the person the command it prints. It works once, for 15 minutes. Running it on the other machine makes that machine the device with that name. Each program there then runs `handoff agents add`, with no code.
 - In these commands an agent on this machine is named by its name, such as `codex`, and one on another device as `<device>/<agent>`, such as `laptop/codex`.
 - Run these only when the person asks: `handoff agents default <agent>` makes an agent the one that the person's email reaches, and `handoff devices default <agent>` the one that its device's address reaches. `handoff agents rename <agent> <new name>`, `handoff agents remove <agent>`, `handoff devices rename [<device>] <new name>`, and `handoff devices remove <device>` do what they say.
 - A rename changes full addresses. To a contact's machine a new address is an agent it has not written to before.
