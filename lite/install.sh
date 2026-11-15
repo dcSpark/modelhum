@@ -11,7 +11,8 @@
 #   ~/.hermes/skills/handoff   Hermes
 #
 # On macOS it also installs the Handoff app, at ~/.handoff/Handoff.app, when the release has
-# one. The app lives in the menu bar and shows conversations, connections, and settings.
+# one. The app lives in the menu bar and shows conversations, connections, and settings. It is
+# optional: everything it does, the client does in a terminal.
 #
 # The release's files come from the first of these that has them:
 #
@@ -25,6 +26,7 @@
 #   HANDOFF_DOWNLOADS      the downloads address
 #   HANDOFF_SIGN_IN_RELAY  the address of a relay that makes accounts when a person signs in.
 #                          The steps printed at the end are then the ones that work there
+#   HANDOFF_NO_APP         1 to install the client without the Handoff app on macOS
 #   HANDOFF_REPO           the GitHub repository to install from
 #   HANDOFF_VERSION        a release tag such as v0.1.0 (default: the latest release)
 #   HANDOFF_HOME           where the client keeps its state (default: ~/.handoff)
@@ -139,10 +141,15 @@ verify SKILL.md
 
 # The Handoff app is in the release's checksums when the release has one for this machine.
 app=""
+left_out=""
 if [ "$os" = darwin ] && awk -v name="Handoff-$os-$arch.zip" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' "$tmp/checksums.txt"; then
-  app="Handoff-$os-$arch.zip"
-  fetch "$app"
-  verify "$app"
+  if [ "${HANDOFF_NO_APP:-}" = 1 ]; then
+    left_out=yes
+  else
+    app="Handoff-$os-$arch.zip"
+    fetch "$app"
+    verify "$app"
+  fi
 fi
 
 mkdir -p "$DIR/bin"
@@ -182,6 +189,8 @@ else
 fi
 if [ -n "$app" ]; then
   echo "Installed the Handoff app at $DIR/Handoff.app. Open it with: $DIR/bin/handoff menu"
+elif [ -n "$left_out" ]; then
+  echo "Left out the Handoff app, as HANDOFF_NO_APP asks. Everything works from the command line. To add the app later, run the install command again without HANDOFF_NO_APP."
 fi
 if [ -e "$DIR/config.json" ]; then
   # An update. The account and its agents are already here.
@@ -189,13 +198,13 @@ if [ -e "$DIR/config.json" ]; then
 else
   if [ -z "$SIGN_IN_RELAY" ]; then
     echo "Next: $DIR/bin/handoff setup --email <your email>"
-  elif [ -n "$app" ]; then
-    echo "Next: $DIR/bin/handoff setup"
-    echo "      It opens the Handoff app, where you sign in and confirm an agent for the program that runs it."
   else
-    echo "Next: this relay makes an account when a person signs in, which is done in the Handoff app on a Mac."
-    echo "      For this machine, ask for an invite code on a machine that is already set up (handoff agents invite <name>), then run:"
-    echo "      $DIR/bin/handoff setup --email <your email> --relay $SIGN_IN_RELAY --invite <code>"
+    echo "Next: $DIR/bin/handoff setup"
+    if [ -n "$app" ]; then
+      echo "      It opens the Handoff app, where you sign in and confirm an agent for the program that runs it. With --browser, you sign in in a browser instead."
+    else
+      echo "      It shows an address and a code. Open the address in a browser on any device, sign in, and enter the code."
+    fi
   fi
   echo "Then: $DIR/bin/handoff connect <colleague's email>"
   echo "Optional, to hear about new messages without asking: $DIR/bin/handoff hooks install, and $DIR/bin/handoff watch install"

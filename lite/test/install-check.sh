@@ -49,13 +49,34 @@ if [ -n "$app" ]; then
   echo "$said" | grep "Next: .*/handoff setup$" >/dev/null
   echo "$said" | grep "It opens the Handoff app, where you sign in and confirm an agent" >/dev/null
 else
-  echo "$said" | grep "setup --email <your email> --relay https://relay.example.com --invite <code>" >/dev/null
+  echo "$said" | grep "Next: .*/handoff setup$" >/dev/null
+  echo "$said" | grep "It shows an address and a code. Open the address in a browser on any device, sign in, and enter the code." >/dev/null
 fi
 if echo "$said" | grep 'setup --email <your email>$' >/dev/null; then
   echo "FAILED: the installer offered a step that a sign-in relay refuses" >&2
   exit 1
 fi
 echo "ok: on a sign-in relay the installer ends with the step that works there"
+
+# On macOS a release with the app installs it, unless HANDOFF_NO_APP leaves it out. A stand-in
+# app is enough to check that, so this runs on any Mac.
+if [ "$os" = darwin ]; then
+  mkdir -p "$work/stand-in/Handoff.app/Contents/MacOS" "$work/release-app" "$work/home7" "$work/home8"
+  printf '#!/bin/sh\n' > "$work/stand-in/Handoff.app/Contents/MacOS/Handoff"
+  cp "$work/release/$asset" "$work/release/SKILL.md" "$work/release-app/"
+  ditto -c -k --keepParent "$work/stand-in/Handoff.app" "$work/release-app/Handoff-$os-$arch.zip"
+  (cd "$work/release-app" && sha256 * > checksums.txt)
+  said=$(HOME="$work/home7" HANDOFF_NO_APP=1 HANDOFF_SIGN_IN_RELAY="https://relay.example.com" HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh lite/install.sh)
+  if [ -e "$work/home7/.handoff/Handoff.app" ]; then
+    echo "FAILED: HANDOFF_NO_APP=1 installed the app" >&2
+    exit 1
+  fi
+  echo "$said" | grep "Left out the Handoff app, as HANDOFF_NO_APP asks." >/dev/null
+  echo "$said" | grep "It shows an address and a code." >/dev/null
+  HOME="$work/home8" HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh lite/install.sh >/dev/null
+  test -e "$work/home8/.handoff/Handoff.app/Contents/MacOS/Handoff"
+  echo "ok: HANDOFF_NO_APP=1 installs the client without the app, and without it the app comes too"
+fi
 
 cmp -s lite/skill/SKILL.md "$work/home/.claude/skills/handoff/SKILL.md"
 cmp -s lite/skill/SKILL.md "$work/home/.agents/skills/handoff/SKILL.md"

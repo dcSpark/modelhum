@@ -1,9 +1,9 @@
 // `handoff update`: the client asks its relay for the latest release and runs the relay's
 // installer for it. The relays here hold a release that is newer than any client, and their
-// installer only notes which release it was asked to install.
+// installer only notes which release it was asked to install, and whether to leave the app out.
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { isNewer } from "../client/src/update.ts";
@@ -11,7 +11,7 @@ import { memoryStore } from "../relay/src/downloads.ts";
 import { relayAndMachines } from "./harness.ts";
 
 const release = () => memoryStore({ latest: "v9.9.9\n" });
-const installScript = '#!/bin/sh\nprintf \'%s\' "$HANDOFF_VERSION" > "$HANDOFF_HOME/installed-release"\necho "installed $HANDOFF_VERSION"\n';
+const installScript = '#!/bin/sh\nprintf \'%s\' "$HANDOFF_VERSION" > "$HANDOFF_HOME/installed-release"\nprintf \'%s\' "${HANDOFF_NO_APP:-}" > "$HANDOFF_HOME/no-app"\necho "installed $HANDOFF_VERSION"\n';
 const { machine } = relayAndMachines({ installScript }, release());
 const broken = relayAndMachines({ installScript: "#!/bin/sh\necho 'the disk is full' >&2\nexit 7\n" }, release());
 const without = relayAndMachines({ installScript });
@@ -57,4 +57,19 @@ test("update works on a machine that is not set up yet, and says so when the ins
   const none = await without.machine("noa").run(["update", "--check"]);
   assert.equal(none.code, 3);
   assert.match(none.stderr, /does not hold Handoff's releases.* run the install command again/);
+});
+
+test("update leaves the Handoff app out on a machine that has none, and updates it where there is one", async () => {
+  const cli = machine("cli");
+  mkdirSync(cli.home, { recursive: true });
+  await cli.ok(["update"], undefined, { HANDOFF_APP: join(cli.userHome, "no-such.app") });
+  assert.equal(readFileSync(join(cli.home, "no-app"), "utf8"), "1");
+
+  const mac = machine("mac");
+  mkdirSync(mac.home, { recursive: true });
+  const app = join(mac.userHome, "Handoff.app");
+  mkdirSync(join(app, "Contents", "MacOS"), { recursive: true });
+  writeFileSync(join(app, "Contents", "MacOS", "Handoff"), "");
+  await mac.ok(["update"], undefined, { HANDOFF_APP: app });
+  assert.equal(readFileSync(join(mac.home, "no-app"), "utf8"), "");
 });
