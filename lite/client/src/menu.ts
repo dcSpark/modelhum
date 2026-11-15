@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, identity, loadStored, NOT_SET_UP, only, out, pickAgent, plural, PROGRAMS, RelayError, settle, VERSION, who, whoAmI, writeAtomic, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
+import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, identity, loadStored, NOT_SET_UP, only, out, pickAgent, plural, PROGRAMS, RelayError, settle, unmarked, VERSION, who, whoAmI, writeAtomic, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
 import { hooksState, launchdStart, run, watcherState, xml } from "./notices.ts";
 
 const MENU_LABEL = "io.dcspark.handoff.menu";
@@ -31,7 +31,7 @@ export function askApp(request: string): boolean {
   const program = platform() === "darwin" ? appProgram() : null;
   if (!program) return false;
   const bundle = dirname(dirname(dirname(program)));
-  const child = spawn("open", ["-a", bundle, address], { stdio: "ignore", detached: true });
+  const child = spawn("open", ["-a", bundle, address], { stdio: "ignore", detached: true, env: unmarked() });
   child.on("error", () => {});
   child.unref();
   return true;
@@ -213,7 +213,7 @@ export async function menu(args: Args): Promise<void> {
     return out(`The Handoff app is in the menu bar and opens again at login (${menuPlist()}). Remove it with: handoff menu uninstall`);
   }
   if (!process.env.HANDOFF_SERVICE_DRY_RUN) {
-    const child = spawn(program, [], { stdio: "ignore", detached: true });
+    const child = spawn(program, [], { stdio: "ignore", detached: true, env: unmarked() });
     child.on("error", () => {});
     child.unref();
   }
