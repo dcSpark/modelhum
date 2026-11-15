@@ -281,7 +281,11 @@ interface MessageRow {
   to_account: string;
   /** The id of the agent that sent it. Null when a relay from before devices no longer knew that agent. */
   from_agent: string | null;
-  /** The id of the one agent it is for. An id, so the message stays with that agent when it is renamed or moved. */
+  /**
+   * The id of the one agent it is for. An id, so the message stays with that agent when it is
+   * renamed or moved. Null on a message from before devices that was for the person, which all
+   * of the person's agents could read.
+   */
   to_agent: string | null;
   kind: Kind;
   /** The title and text of a message from before encryption. Empty for a sealed one. */
@@ -588,7 +592,7 @@ export function createRelay(opts: RelayOptions): Relay {
   // A relay from before devices is brought up to date here, in one step. Each agent goes on a
   // device of its own name, so the two-part address it had still reaches it (rule A-9). A
   // message named its agents by name and now names them by id. A message for a person, which
-  // all of that person's agents saw, goes to the person's default agent if nobody read it yet.
+  // all of that person's agents saw, keeps no agent: see legacyMail.
   if (has("SELECT name FROM agents LIMIT 1") && !has("SELECT device FROM agents LIMIT 1")) {
     sql.tx(() => {
       sql.run("ALTER TABLE agents RENAME TO agents_before_devices");
@@ -598,7 +602,6 @@ export function createRelay(opts: RelayOptions): Relay {
       for (const { account } of sql.all<{ account: string }>("SELECT DISTINCT account FROM agents")) settleDefaults(account);
       sql.run("UPDATE messages SET from_agent = (SELECT id FROM agents WHERE account = messages.from_account AND name = messages.from_agent)");
       sql.run("UPDATE messages SET to_agent = (SELECT id FROM agents WHERE account = messages.to_account AND name = messages.to_agent)");
-      sql.run("UPDATE messages SET to_agent = (SELECT id FROM agents WHERE account = messages.to_account AND identity_default = 1) WHERE to_agent IS NULL AND read_at IS NULL");
       // An invite named an agent and now names a device. One lasts minutes, so those end here.
       sql.run("DROP TABLE IF EXISTS agent_invites");
     });
@@ -633,7 +636,6 @@ export function createRelay(opts: RelayOptions): Relay {
         settleDefaults(account.id);
         sql.run("UPDATE accounts SET token_hash = ? WHERE id = ?", tokensOf(account.id), account.id);
         sql.run("UPDATE messages SET from_agent = ? WHERE from_account = ?", agent, account.id);
-        sql.run("UPDATE messages SET to_agent = ? WHERE to_account = ? AND read_at IS NULL", agent, account.id);
       }
     });
   }
@@ -877,8 +879,23 @@ export function createRelay(opts: RelayOptions): Relay {
     )[0];
   }
 
-  // A message is received by the one agent it was stored for.
-  const receives = (row: MessageRow, viewer: Caller) => viewer.agent !== null && row.to_agent === viewer.agent.id;
+  // A message is received by the one agent it was stored for. One from before devices that was
+  // for the person is received by each of the person's agents, as it was then. By the time an
+  // agent sees one, legacyMail has given those that nobody read to the default agent.
+  const receives = (row: MessageRow, viewer: Caller) =>
+    viewer.agent !== null && (row.to_agent === viewer.agent.id || (row.to_agent === null && row.to_account === viewer.id));
+
+  /**
+   * Gives the messages from before devices that were for the person, and that nobody has read,
+   * to the person's default agent (rule A-4). This happens when one of the person's agents asks
+   * for its mail, so a person who had no agent when the relay was updated gets them at the next.
+   */
+  function legacyMail(account: string): void {
+    sql.run(
+      "UPDATE messages SET to_agent = (SELECT id FROM agents WHERE account = ? AND identity_default = 1) WHERE to_account = ? AND to_agent IS NULL AND read_at IS NULL",
+      account, account,
+    );
+  }
 
   function describe(row: MessageRow, viewer: Caller) {
     const from = accountById(row.from_account);
@@ -902,7 +919,7 @@ export function createRelay(opts: RelayOptions): Relay {
       from: { ...side(from, agentOfMessage(row.from_agent)), verified: (from?.verified_at ?? null) !== null && row.created_at >= from!.verified_at! },
       to: { ...side(to, reader), verified: (to?.verified_at ?? null) !== null },
       // undelivered is a message that nobody can read any more: its agent was removed before reading it.
-      state: row.read_at !== null ? "read" : reader?.here !== 1 ? "undelivered" : row.delivered_at !== null ? "delivered" : "queued",
+      state: row.read_at !== null ? "read" : row.to_agent !== null && reader?.here !== 1 ? "undelivered" : row.delivered_at !== null ? "delivered" : "queued",
       // Whether the viewing agent is the one that receives it.
       toYou: receives(row, viewer),
       // How long the two have been contacts, from the viewer's side. Null between a person's own agents.
@@ -1352,8 +1369,9 @@ export function createRelay(opts: RelayOptions): Relay {
     let me = authenticate(call);
     const all = url.searchParams.get("all") === "1";
     const wait = Math.min(Math.max(Number(url.searchParams.get("wait") ?? 0) || 0, 0), LIMITS.waitSeconds) * 1000;
-    // An agent's mail is what was stored for exactly it.
-    const mine = "to_account = ? AND to_agent = ?";
+    legacyMail(me.id);
+    // An agent's mail is what was stored for exactly it, and what the person read before devices.
+    const mine = "to_account = ? AND (to_agent = ? OR to_agent IS NULL)";
     const list = () =>
       sql.all<MessageRow>(
         `SELECT * FROM messages WHERE ${mine} ${all ? "" : "AND read_at IS NULL"} ORDER BY created_at DESC LIMIT ${LIMITS.listed}`,
@@ -1392,6 +1410,7 @@ export function createRelay(opts: RelayOptions): Relay {
   }
 
   function messageFor(me: Me, id: string): MessageRow {
+    legacyMail(me.id);
     const row = ID_RE.test(id) ? sql.all<MessageRow>("SELECT * FROM messages WHERE id = ?", id)[0] : undefined;
     // An agent gets a message that its person sent, or one that it receives. A message for
     // another agent of the same person is answered like one that does not exist.
