@@ -763,24 +763,47 @@ export function createRelay(opts: RelayOptions): Relay {
    * the device is taken until that machine moves the agent. `machine` is null only for the
    * person, signed in, who names no machine and gets the device's own.
    */
-  function machineOn(account: string, device: string, machine: string | null, self: Agent | null): string | null {
+  function machineOn(account: string, device: string, machine: string | null, self: Agent | null, link: string | null = null): string | null {
     const there = agentsOf(account).filter((a) => a.device === device && a.id !== self?.id);
     if (there.some((a) => keepsOff(a, machine))) throw deviceTaken(device);
+    if (machine !== null && heldFor(account, link).some((h) => h.placed === device && h.machine !== machine)) throw deviceTaken(device);
     return machine ?? there.find((a) => a.machine !== null)?.machine ?? null;
   }
 
+  /**
+   * What the person approved for machines that have yet to collect it (rule A-18). Each holds
+   * its device for its machine, its agent's name there, and one of the identity's places under
+   * A-8, as the agent it becomes will. `link` is the request that is being placed or collected
+   * itself, which does not stand in its own way.
+   */
+  const heldFor = (account: string, link: string | null = null) =>
+    sql.all<LinkRow>("SELECT * FROM link_requests WHERE account = ? AND answer = 'approved' AND expires_at >= ? AND code_hash IS NOT ?", account, now(), link);
+
+  const agentTaken = (device: string, name: string) => new HttpError(409, "agent_taken", `the device ${device} already has an agent named ${name}`);
+
+  /** Whether the identity has no place left for one more agent, counting what the person approved (rules A-8 and A-18). */
+  const full = (account: string, link: string | null = null) => agentsOf(account).length + heldFor(account, link).length >= LIMITS.agentsPerAccount;
+
+  /** Whether the identity has the device, or the person approved a machine as it. */
+  const deviceExists = (account: string, device: string) => agentsOf(account).some((a) => a.device === device) || heldFor(account).some((h) => h.placed === device);
+
+  /** Refuses a name that an agent on the device has, or that the person approved there. `self` is the agent that takes the name, when it exists. */
+  function nameFree(account: string, device: string, name: string, self: Agent | null, link: string | null = null): void {
+    const taken = agentsOf(account).some((a) => a.id !== self?.id && a.device === device && a.name === name) || heldFor(account, link).some((h) => h.placed === device && h.agent === name);
+    if (taken) throw agentTaken(device, name);
+  }
+
   /** Refuses an agent that the identity cannot take on that device, and gives the machine that the agent joins the device as. */
-  function admit(account: Account, device: string, name: string, machine: string | null): string | null {
-    const agents = agentsOf(account.id);
-    const on = machineOn(account.id, device, machine, null);
-    if (agents.some((a) => a.device === device && a.name === name)) throw new HttpError(409, "agent_taken", `the device ${device} already has an agent named ${name}`);
-    if (agents.length >= LIMITS.agentsPerAccount) throw tooManyAgents();
+  function admit(account: Account, device: string, name: string, machine: string | null, link: string | null = null): string | null {
+    const on = machineOn(account.id, device, machine, null, link);
+    nameFree(account.id, device, name, null, link);
+    if (full(account.id, link)) throw tooManyAgents();
     return on;
   }
 
-  /** Sets up an agent on a device. What an address reached before, it still reaches (rule A-6). */
-  function addAgent(account: Account, device: string, name: string, tokenHash: string, machine: string | null): ReturnType<typeof agentView> {
-    const on = admit(account, device, name, machine);
+  /** Sets up an agent on a device. What an address reached before, it still reaches (rule A-6). `link` is the approved request that it is collected for. */
+  function addAgent(account: Account, device: string, name: string, tokenHash: string, machine: string | null, link: string | null = null): ReturnType<typeof agentView> {
+    const on = admit(account, device, name, machine, link);
     const id = newId("agt", now());
     sql.run("INSERT INTO agents (id, account, device, name, token_hash, created_at, machine) VALUES (?, ?, ?, ?, ?, ?, ?)", id, account.id, device, name, tokenHash, now(), on);
     settleDefaults(account.id);
@@ -1097,7 +1120,7 @@ export function createRelay(opts: RelayOptions): Relay {
     const body = bodyOf(call);
     const agent = namedAgent(me, body);
     const to = parseAgent(body.to);
-    if (agentsOf(me.id).some((a) => a.device === agent.device && a.name === to)) throw new HttpError(409, "agent_taken", `the device ${agent.device} already has an agent named ${to}`);
+    nameFree(me.id, agent.device, to, null);
     sql.run("UPDATE agents SET name = ? WHERE id = ?", to, agent.id);
     return json(200, { state: "renamed", ...agentView(me.email, { ...agent, name: to }) });
   }
@@ -1132,7 +1155,7 @@ export function createRelay(opts: RelayOptions): Relay {
     const agent = me.agent;
     if (agent.old !== 1 && agent.device !== device) throw new HttpError(409, "has_device", `this agent is on the device ${agent.device} already; rename that device instead`);
     machineOn(me.id, device, machine, agent);
-    if (agentsOf(me.id).some((a) => a.id !== agent.id && a.device === device && a.name === agent.name)) throw new HttpError(409, "agent_taken", `the device ${device} already has an agent named ${agent.name}`);
+    nameFree(me.id, device, agent.name, agent);
     sql.tx(() => {
       // One that joins another device does not take over as that device's default.
       sql.run("UPDATE agents SET machine = ?, old = 0, device_default = CASE WHEN device = ? THEN device_default ELSE 0 END, device = ? WHERE id = ?", machine, device, device, agent.id);
@@ -1148,11 +1171,10 @@ export function createRelay(opts: RelayOptions): Relay {
   function inviteDevice(call: Call): Response {
     const me = authenticateEither(call);
     const device = deviceIn(bodyOf(call));
-    const agents = agentsOf(me.id);
-    if (agents.some((a) => a.device === device)) {
+    if (deviceExists(me.id, device)) {
       throw new HttpError(409, "device_taken", `this identity has a device named ${device} already, and a device is one machine. Name the new machine something else: handoff agents invite <name>`);
     }
-    if (agents.length >= LIMITS.agentsPerAccount) throw tooManyAgents();
+    if (full(me.id)) throw tooManyAgents();
     const { value: code, hash: codeHash } = fresh(call).invite;
     const expires = now() + LIMITS.inviteMinutes * 60 * 1000;
     sql.tx(() => {
@@ -1229,20 +1251,15 @@ export function createRelay(opts: RelayOptions): Relay {
    * The device that a request's agent goes on for this person (rules A-15 and A-18): the name it
    * asked for, or, when that was the computer's own name and another machine of this identity
    * has it, the first of that name with -2, -3, and so on that no other machine has. Refuses what
-   * the identity cannot take there. A request that the person approved and that its machine has
-   * yet to collect holds its place, so that what the person approves is what the machine gets.
+   * the identity cannot take there, by the checks that every new agent passes.
    */
   function placeLink(me: Account, link: LinkRow): string {
     const agents = agentsOf(me.id);
-    const held = sql.all<LinkRow>("SELECT * FROM link_requests WHERE account = ? AND answer = 'approved' AND expires_at >= ? AND code_hash != ?", me.id, now(), link.code_hash);
-    const heldByOther = (device: string) => held.some((h) => h.placed === device && h.machine !== link.machine);
-    const free = (device: string) => !agents.some((a) => a.device === device && keepsOff(a, link.machine)) && !heldByOther(device);
+    const held = heldFor(me.id, link.code_hash);
+    const free = (device: string) => !agents.some((a) => a.device === device && keepsOff(a, link.machine)) && !held.some((h) => h.placed === device && h.machine !== link.machine);
     const names = link.chosen === 1 ? [link.device] : Array.from({ length: LIMITS.agentsPerAccount + 1 }, (_, i) => numbered(link.device, i + 1));
     const device = names.find(free) ?? link.device;
-    if (heldByOther(device)) throw deviceTaken(device);
-    if (held.some((h) => h.placed === device && h.agent === link.agent)) throw new HttpError(409, "agent_taken", `the device ${device} already has an agent named ${link.agent}`);
-    if (agents.length + held.length >= LIMITS.agentsPerAccount) throw tooManyAgents();
-    admit(me, device, link.agent, link.machine);
+    admit(me, device, link.agent, link.machine, link.code_hash);
     return device;
   }
 
@@ -1256,7 +1273,7 @@ export function createRelay(opts: RelayOptions): Relay {
 
   function answerLink(call: Call): Response {
     const me = authenticatePerson(call);
-    const { approve } = bodyOf(call);
+    const { approve, address } = bodyOf(call);
     if (typeof approve !== "boolean") throw new HttpError(400, "bad_answer", "approve is true or false");
     const link = linkFor(call, me);
     if (!approve) {
@@ -1264,9 +1281,14 @@ export function createRelay(opts: RelayOptions): Relay {
       return json(200, { state: "declined" });
     }
     const device = placeLink(me, link);
+    // The person approves an address, the one that the page showed them. Where the machine would
+    // get another by now, as when they approved another machine in between, nothing is approved,
+    // and the page shows them the new one.
+    const placed = fullAddress(me.email, { device, name: link.agent });
+    if (address !== placed) throw new HttpError(409, "address_changed", `the machine would now be ${placed}, which is not what you were shown. Look at it again before you approve`);
     // An approved request waits for its machine as long again, so a setup that stopped waiting finds it when it runs again.
     sql.run("UPDATE link_requests SET answer = 'approved', account = ?, placed = ?, expires_at = ? WHERE code_hash = ?", me.id, device, now() + LIMITS.linkMinutes * 60_000, link.code_hash);
-    return json(200, { state: "approved", address: fullAddress(me.email, { device, name: link.agent }) });
+    return json(200, { state: "approved", address: placed });
   }
 
   function collectLink(call: Call): Response {
@@ -1293,7 +1315,7 @@ export function createRelay(opts: RelayOptions): Relay {
     }
     try {
       const made = sql.tx(() => {
-        const made = addAgent(account, link.placed!, link.agent, tokenHash, link.machine);
+        const made = addAgent(account, link.placed!, link.agent, tokenHash, link.machine, link.code_hash);
         const id = agentsOf(account.id).find((a) => a.device === made.device && a.name === made.agent)!.id;
         sql.run("UPDATE link_requests SET answer = 'collected', collected = ? WHERE code_hash = ?", id, link.code_hash);
         return made;
@@ -1411,8 +1433,12 @@ export function createRelay(opts: RelayOptions): Relay {
     const device = deviceIn(body);
     const to = parseDevice(body.to);
     const there = devicesAgents(me, device);
-    if (agentsOf(me.id).some((a) => a.device === to)) throw new HttpError(409, "device_taken", `this account already has a device named ${to}`);
-    sql.run("UPDATE agents SET device = ? WHERE account = ? AND device = ?", to, me.id, device);
+    if (deviceExists(me.id, to)) throw new HttpError(409, "device_taken", `this account already has a device named ${to}`);
+    sql.tx(() => {
+      sql.run("UPDATE agents SET device = ? WHERE account = ? AND device = ?", to, me.id, device);
+      // A machine of this device that the person approved, and that has yet to collect its agent, joins the device under its new name.
+      sql.run("UPDATE link_requests SET placed = ? WHERE account = ? AND placed = ? AND answer = 'approved'", to, me.id, device);
+    });
     return json(200, { state: "renamed", device: to, agents: there.map((agent) => agentView(me.email, { ...agent, device: to })) });
   }
 
@@ -1882,7 +1908,9 @@ export function createRelay(opts: RelayOptions): Relay {
   //                              no_such_link when it expired.
   //   POST /v1/links/look        person  { code: CODE } -> { address, device, asked, agent, program, expires }
   //                              asked is the device the machine asked for, device the one it gets.
-  //   POST /v1/links/answer      person  { code: CODE, approve: boolean } -> { state: "approved", address } | { state: "declined" }
+  //   POST /v1/links/answer      person  { code: CODE, approve: boolean, address? } -> { state: "approved", address } | { state: "declined" }
+  //                              An approval names the address that /look showed. 409
+  //                              address_changed when the machine would get another by now.
   //                              Both: 404 no_such_code for a code that no request waits with,
   //                              which counts against the person, 429 too_many_tries after 10 of
   //                              those in 15 minutes, and 409 answered.
