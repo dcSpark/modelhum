@@ -75,7 +75,14 @@ if [ "$os" = darwin ]; then
   echo "$said" | grep "It shows an address and a code." >/dev/null
   HOME="$work/home8" HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh lite/install.sh >/dev/null
   test -e "$work/home8/.handoff/Handoff.app/Contents/MacOS/Handoff"
-  echo "ok: HANDOFF_NO_APP=1 installs the client without the app, and without it the app comes too"
+  # Over an install that has the app, the app goes, so that neither setup nor an update finds it.
+  said=$(HOME="$work/home8" HANDOFF_NO_APP=yes HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh lite/install.sh)
+  if [ -e "$work/home8/.handoff/Handoff.app" ]; then
+    echo "FAILED: HANDOFF_NO_APP left the app of an earlier install" >&2
+    exit 1
+  fi
+  echo "$said" | grep "Removed the Handoff app from .*, as HANDOFF_NO_APP asks." >/dev/null
+  echo "ok: HANDOFF_NO_APP installs the client without the app and removes an earlier one, and without it the app comes too"
 fi
 
 cmp -s lite/skill/SKILL.md "$work/home/.claude/skills/handoff/SKILL.md"

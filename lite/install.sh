@@ -26,7 +26,8 @@
 #   HANDOFF_DOWNLOADS      the downloads address
 #   HANDOFF_SIGN_IN_RELAY  the address of a relay that makes accounts when a person signs in.
 #                          The steps printed at the end are then the ones that work there
-#   HANDOFF_NO_APP         1 to install the client without the Handoff app on macOS
+#   HANDOFF_NO_APP         1 to install the client without the Handoff app on macOS, and to
+#                          remove an app that an earlier install put in HANDOFF_HOME
 #   HANDOFF_REPO           the GitHub repository to install from
 #   HANDOFF_VERSION        a release tag such as v0.1.0 (default: the latest release)
 #   HANDOFF_HOME           where the client keeps its state (default: ~/.handoff)
@@ -140,10 +141,12 @@ verify "$asset"
 verify SKILL.md
 
 # The Handoff app is in the release's checksums when the release has one for this machine.
+no_app=""
+case "${HANDOFF_NO_APP:-}" in "" | 0) ;; *) no_app=yes ;; esac
 app=""
 left_out=""
 if [ "$os" = darwin ] && awk -v name="Handoff-$os-$arch.zip" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' "$tmp/checksums.txt"; then
-  if [ "${HANDOFF_NO_APP:-}" = 1 ]; then
+  if [ -n "$no_app" ]; then
     left_out=yes
   else
     app="Handoff-$os-$arch.zip"
@@ -162,6 +165,10 @@ if [ -n "$app" ]; then
   rm -rf "${DIR:?}/Handoff.app"
   rm -f "${DIR:?}/bin/handoff-menu"
   ditto -x -k "$tmp/$app" "$DIR"
+elif [ -n "$no_app" ] && [ -e "$DIR/Handoff.app" ]; then
+  # An app left from an earlier install would still be asked to set agents up, and updated.
+  rm -rf "${DIR:?}/Handoff.app"
+  left_out=removed
 fi
 
 skills=""
@@ -189,6 +196,8 @@ else
 fi
 if [ -n "$app" ]; then
   echo "Installed the Handoff app at $DIR/Handoff.app. Open it with: $DIR/bin/handoff menu"
+elif [ "$left_out" = removed ]; then
+  echo "Removed the Handoff app from $DIR, as HANDOFF_NO_APP asks. Everything works from the command line. If the app opened at login, also run: $DIR/bin/handoff menu uninstall"
 elif [ -n "$left_out" ]; then
   echo "Left out the Handoff app, as HANDOFF_NO_APP asks. Everything works from the command line. To add the app later, run the install command again without HANDOFF_NO_APP."
 fi
