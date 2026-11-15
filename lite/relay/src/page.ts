@@ -292,6 +292,7 @@ export function linkHtml(facts: LinkFacts, nonce: string): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Handoff: give a machine its agent</title>
+<link rel="icon" href="data:,">
 <style>${STYLE}${LINK_STYLE}</style>
 </head>
 <body>
@@ -341,7 +342,10 @@ async function ask(path, body) {
   const token = await window.Clerk.session.getToken();
   const response = await fetch(path, { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify(body) });
   const said = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(said.detail || said.error || "The relay did not take that."), { code: said.error });
+  if (!response.ok) {
+    const why = said.detail || said.error || "the relay did not take that.";
+    throw Object.assign(new Error(why.charAt(0).toUpperCase() + why.slice(1)), { code: said.error });
+  }
   return said;
 }
 
