@@ -32,6 +32,9 @@ jobs:
       - run: npm test
       - name: Check the specs' cross-references
         run: python3 -I specs/check.py
+      # Every history of the address rules in lite/spec/addresses.md. It needs Java, which the runner has.
+      - name: Check the model of addresses
+        run: npx --yes @informalsystems/quint@0.33.1 verify lite/spec/addresses.qnt --invariant=allRules --backend=tlc
 
   client:
     name: Client binary

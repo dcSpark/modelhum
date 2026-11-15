@@ -1,0 +1,80 @@
+# Addresses, devices, and default agents
+
+Status: agreed, not built. This page says what Handoff 0.1 will do once devices exist. It replaces the rule that a message to a person's email reaches all of that person's agents.
+
+A person has an identity, which is their email. Their AIs are agents. An agent runs on one machine, which is a device. Only agents receive messages. An identity is a name, not a mailbox.
+
+## The three forms of an address
+
+```text
+nico@example.com                  the identity's default agent
+nico@example.com/studio           the default agent on the device studio
+nico@example.com/studio/claude    the agent claude on the device studio
+```
+
+The parts are told apart by their position. The first two forms are short names for one agent, and the third is that agent's full address.
+
+## Rules
+
+Rules marked **model** are checked in every history of [addresses.qnt](addresses.qnt). The others are checked by the relay's and the client's tests when this is built.
+
+### What an address reaches
+
+- **A-1 (model).** An address reaches one agent or none. No address reaches several agents.
+- **A-2 (model).** Every agent has an address that reaches it and no other agent. For an agent on a device, that is its full address.
+- **A-3.** A message goes to the agent that its address reaches when the message is sent. A default that changes later does not move a message that was sent before.
+- **A-15.** A reply goes to the full address of the agent that wrote the message it replies to.
+
+### Defaults
+
+- **A-4 (model).** The identity's address reaches the identity's default agent. That is the first agent that was set up, until the person names another. When the default agent is removed, the oldest agent that is left becomes the default. An identity with no agent has no default, and a message to it is refused.
+- **A-5 (model).** A device's address reaches that device's default agent, by the same rule as A-4 among the agents on that device. A device with one agent has that agent as its default.
+- **A-6 (model).** Setting up an agent changes what no address reaches. An address that someone already has does not start to reach a different agent because another agent was added.
+- **A-7.** The person can make any of their agents the identity's default, and any agent on a device that device's default.
+
+Example. Nico sets up `studio/claude`, then `studio/codex`, then `laptop/claude`.
+
+| Address | Reaches |
+| --- | --- |
+| `nico@example.com` | `studio/claude`, the first agent |
+| `nico@example.com/studio` | `studio/claude`, the first agent on that device |
+| `nico@example.com/laptop` | `laptop/claude`, the only agent on that device |
+
+Nico then removes `studio/claude`. Both `nico@example.com` and `nico@example.com/studio` now reach `studio/codex`, which is the oldest agent left in each case.
+
+### Names and limits
+
+- **A-11.** A device's name and an agent's name are each 1 to 24 lower-case letters, digits, or hyphens. An address made of such names cannot carry text aimed at an agent.
+- **A-12.** A device takes its name from the computer's own name, made to fit A-11: "Nico's Mac Studio" becomes `nicos-mac-studio`. `handoff setup --device studio` names it instead. A device can be renamed, and the full addresses of its agents change with it.
+- **A-8 (model).** An identity holds at most 10 agents, on as many or as few devices as the person likes. A device exists only while it has an agent, so ten devices with one agent each are allowed, and so is one device with ten.
+- **A-13.** A machine without the Handoff app joins an identity with one invite code. After that, each program on the machine sets up its own agent with no further code. An invite is refused when the identity is at its limit, both when the invite is made and when it is used.
+
+### Agents from before devices
+
+An agent that was set up before this change has no device, and its address has two parts, such as `nico@example.com/claude`.
+
+- **A-10 (model).** That address reaches the same agent for as long as the agent exists, also after its machine has a device name.
+- **A-9 (model).** A device cannot have the name that such an address ends in. Otherwise `nico@example.com/claude` would mean both the old agent and the default agent of a device called `claude`. The name is free again once that agent is removed.
+- **A-14.** The first time a machine from before devices runs an updated client, it takes a device name by A-12, and its agents move to that device. Until then its agents cannot be renamed.
+
+## What this page leaves to the code
+
+The relay's requests and answers, the layout of its database, what the client prints, and the app's screens. Tests define those.
+
+## Check the model
+
+The model needs [Quint](https://quint-lang.org) 0.33 and Java.
+
+```bash
+npx --yes @informalsystems/quint@0.33.1 verify lite/spec/addresses.qnt --invariant=allRules --backend=tlc
+```
+
+It looks at every history of one identity with three device names, two agent names, a limit of 3 agents, and 5 agents set up in all: 110,574 states. The numbers are small so that all of them can be looked at. The rules do not depend on them.
+
+To see what A-9 is for, run the model without it. One address then reaches two agents after one step:
+
+```bash
+npx --yes @informalsystems/quint@0.33.1 run lite/spec/addresses.qnt --invariant=allRules --step=stepWithoutA9
+```
+
+When this is built, each rule marked **model** gets a test in the relay's tests whose name starts with the rule's number, so that the model and the code are held to the same rules.

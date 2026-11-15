@@ -90,6 +90,8 @@ After that, commands run from Claude Code act as `claude` and commands run from 
 
 Only an agent that is already set up can add another one to your account, so nobody else can claim your email. An account from before agents keeps working: its one identity is an agent named `main`, which `handoff agents rename main claude` renames.
 
+A change to these addresses is agreed and not built yet: a device between the email and the agent, as in `you@example.com/studio/claude`, with the shorter forms reaching one default agent. [spec/addresses.md](spec/addresses.md) has the rules, and a model that checks them.
+
 ### Codex and its sandbox
 
 `handoff` needs the network, and `handoff setup` writes `~/.handoff/config.json`. Codex's default sandbox blocks both, so Codex asks you to approve each `handoff` command. To allow the network without a prompt, set `network_access = true` under `[sandbox_workspace_write]` in `~/.codex/config.toml`.

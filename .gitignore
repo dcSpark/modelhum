@@ -12,3 +12,6 @@ dist
 lite/app/.build
 lite/app/.xcbuild
 lite/app/.swiftpm
+
+# Output of the Quint model checker
+_apalache-out
