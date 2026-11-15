@@ -446,9 +446,37 @@ export async function updateStored(change: (stored: Stored) => void): Promise<vo
 export function identity(machine: Machine, agent: string): Config {
   const entry = machine.agents[agent]!;
   if (!entry.keys || !entry.registered) {
-    throw new Exit(EXIT.refused, `the relay does not know this machine's agent ${agent} any more. Act as another of this machine's agents with --as <agent>, and set this one up again with: handoff --as <agent> agents add ${agent}`);
+    throw new Exit(EXIT.refused, `the relay does not know this machine's agent ${agent} any more. Set it up again with: handoff agents add ${agent}`);
   }
   return { relay: machine.relay, email: machine.email, name: machine.name, device: machine.device, machine: machine.machine, agent, token: entry.token, keys: entry.keys };
+}
+
+/**
+ * Drops from config.json each agent whose token the relay no longer knows, because the agent or
+ * its device was removed from another machine, and returns what is left. With none left the
+ * file goes too, and the machine is set up again like a new one. What the dropped agents had not
+ * read nobody can read any more (rule P-11), so their keys open nothing that is still there.
+ */
+export async function forgetRemoved(): Promise<Stored | null> {
+  return locked(async () => {
+    const stored = loadStored();
+    if (!stored) return null;
+    const names = Object.keys(stored.agents);
+    for (const name of names) {
+      try {
+        await api(stored.relay, "GET", "/v1/me", { token: stored.agents[name]!.token });
+      } catch (e) {
+        if (!(e instanceof RelayError && e.status === 401)) throw e;
+        delete stored.agents[name];
+      }
+    }
+    if (Object.keys(stored.agents).length === 0) {
+      rmSync(configPath(), { force: true });
+      return null;
+    }
+    if (Object.keys(stored.agents).length < names.length) saveStored(stored);
+    return stored;
+  });
 }
 
 /** This machine's agents that are ready, each as an identity. */

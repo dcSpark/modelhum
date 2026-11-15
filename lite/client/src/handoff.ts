@@ -25,6 +25,7 @@ import {
   Exit,
   EXIT,
   flag,
+  forgetRemoved,
   FULL_ADDRESS,
   fullAddress,
   GLOBAL_FLAGS,
@@ -163,9 +164,11 @@ async function setupThroughApp(args: Args, relay: string, agent: string, program
 async function setup(args: Args): Promise<void> {
   only(args, ["email", "name", "relay", "join-code", "agent", "invite", "wait", "device"]);
   const usage = "usage: handoff setup --email <your email> [--name <display name>] [--agent <agent name>] [--device <device name>] [--relay <address>] [--join-code <code>] [--invite <code>]";
-  const existing = loadStored();
   const email = flag(args, "email")?.toLowerCase();
   const device = flag(args, "device") === undefined ? undefined : word(flag(args, "device"), `${usage}. A device's name is one word, such as studio or laptop`);
+  // An agent that was removed from another machine is dropped here. A machine with none left
+  // is set up again like a new one, which is what the relay's refusal tells it to do.
+  const existing = await forgetRemoved();
   if (existing) {
     if (email && email !== existing.email) {
       throw new Exit(EXIT.refused, `this machine is already set up as ${existing.email}. To start over, delete ${configPath()} and run handoff setup again.`);
@@ -291,6 +294,9 @@ async function agents(args: Args): Promise<void> {
     count(0);
     return importAgent(JSON.parse((await readStdin()) || "null") as Record<string, unknown> | null);
   }
+  // An agent that was removed from another machine is dropped before one is added, so that
+  // it can be added again, and so that the command acts as one that the relay knows.
+  if (action === "add") await forgetRemoved();
   const config = await ready();
   const me = await whoAmI(config);
   const post = <T>(path: string, body: object) => api<T>(config.relay, "POST", path, { token: config.token, body });
