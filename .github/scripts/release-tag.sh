@@ -1,19 +1,33 @@
 #!/bin/sh
 # Prints the tag that a release started by hand is for.
 #
-#   sh .github/scripts/release-tag.sh [<tag>] [patch|minor|major]
+#   sh .github/scripts/release-tag.sh [<tag>] [patch|minor|major] [<commit>]
 #
-# With a tag, that tag. Without one, the tag after the newest release in this repository: the
-# next patch release, or the next minor or major one when asked. Releases on the way to one,
-# such as v0.5.0-rc.1, are not counted as the newest.
+# With a tag, that tag. Without one:
+#
+# - When the commit already carries a release tag, that tag. A commit is one release, so a run
+#   that is started again settles on the same tag, and a commit that is already released does
+#   not get a second number.
+# - Otherwise the tag after the newest release in this repository: the next patch release, or
+#   the next minor or major one when asked.
+#
+# Releases on the way to one, such as v0.5.0-rc.1, are not counted in either case. The commit
+# is the one that is checked out unless another is named.
 set -eu
 
 given="${1:-}"
 step="${2:-patch}"
+commit="${3:-HEAD}"
+releases() {
+  grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true
+}
+carried=$(git tag --points-at "$commit" --sort=-v:refname | releases)
 if [ -n "$given" ]; then
   tag="$given"
+elif [ -n "$carried" ]; then
+  tag="$carried"
 else
-  newest=$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)
+  newest=$(git tag --list 'v[0-9]*' --sort=-v:refname | releases)
   old_ifs=$IFS
   IFS=.
   # shellcheck disable=SC2086

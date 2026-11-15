@@ -20,6 +20,10 @@ name: Release
 #
 # With a tag that already exists it builds and publishes that tag as it is, for when the run
 # that the tag should have started did not happen: gh workflow run Release --ref main -f tag=v0.3.0
+#
+# A commit is one release. When the newest commit of main is released already, the run stops
+# and says so. When it carries a tag that was never published, such as after a build that
+# failed, the run uses that tag again and makes no new number.
 
 on:
   push:
@@ -61,9 +65,14 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             tag="$GITHUB_REF_NAME"
           else
-            tag=$(sh .github/scripts/release-tag.sh "$GIVEN" "$STEP")
+            tag=$(sh .github/scripts/release-tag.sh "$GIVEN" "$STEP" "$GITHUB_SHA")
+            # Said here, before the builds, and not when publishing fails after them.
+            if gh release view "$tag" > /dev/null 2>&1; then
+              echo "::error::$tag is released already. With no tag named, this means main has nothing newer than its last release."
+              exit 1
+            fi
             if git rev-parse --quiet --verify "refs/tags/$tag" > /dev/null; then
-              echo "::notice::$tag exists already, so it is built and published as it is."
+              echo "::notice::$tag exists already and is not released, so it is built and published as it is."
             elif [ "$GITHUB_REF" != refs/heads/main ]; then
               echo "::error::$tag does not exist yet, and a new tag is only put on main. Start this workflow from main."
               exit 1
@@ -77,6 +86,7 @@ jobs:
         env:
           GIVEN: ${{ inputs.tag }}
           STEP: ${{ inputs.step }}
+          GH_TOKEN: ${{ github.token }}
 
   binaries:
     name: Build ${{ matrix.target }}
