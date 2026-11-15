@@ -98,6 +98,8 @@ jobs:
       - name: Build the app
         run: sh lite/build-app.sh "" dist
       - name: Run its tests against the client's source
+        env:
+          HANDOFF_APP_TESTS: "1"
         run: node --test --test-reporter=spec lite/test/app.test.ts
       - name: Have Apple notarize the app
         if: env.APPLE_SIGNING == 'yes'

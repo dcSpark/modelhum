@@ -14,8 +14,10 @@ import { BIN, BIN_ARGS, messageId, relayAndMachines, wrapped } from "./harness.t
 
 const APP = process.env.HANDOFF_APP ?? join(import.meta.dirname, "../../dist/Handoff.app");
 const PROGRAM = join(APP, "Contents", "MacOS", "Handoff");
+// These tests start the real app, which puts windows on the screen. They run only when asked
+// for, which CI does. See AGENTS.md.
 const skip =
-  process.platform !== "darwin" ? "the app is for macOS" : !existsSync(PROGRAM) ? "the app is not built: sh lite/build-app.sh" : process.env.HANDOFF_TEST_RELAY ? "needs the tests' own relay, with sign-in" : false;
+  process.env.HANDOFF_APP_TESTS !== "1" ? "starts the app on this screen; set HANDOFF_APP_TESTS=1 to run them" : process.platform !== "darwin" ? "the app is for macOS" : !existsSync(PROGRAM) ? "the app is not built: sh lite/build-app.sh" : process.env.HANDOFF_TEST_RELAY ? "needs the tests' own relay, with sign-in" : false;
 
 const { relay, machine } = relayAndMachines({ clerk, installScript: "#!/bin/sh\n" });
 const plain = relayAndMachines();

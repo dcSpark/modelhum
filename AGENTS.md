@@ -1,0 +1,14 @@
+# For agents working in this repository
+
+## Nothing may appear on the person's screen
+
+The person works on this Mac while you do. Do not open a window, a menu bar item, or a browser on it.
+
+- **Never start the Handoff macOS app here.** Not by running it, and not through a test. `lite/test/app.test.ts` starts the real app, so it is skipped unless `HANDOFF_APP_TESTS=1` is set. Do not set it on a person's machine. The "Handoff app (macOS)" job in CI sets it, and that is where those tests run. To check a change to `lite/app`, push and read that job.
+- **A browser is headless Chrome, always.** For example `chrome --headless=new --remote-debugging-port=<port>`, driven over the DevTools protocol. Do not use a browser with a window, a browser pane, or a preview.
+- Building the app (`sh lite/build-app.sh`) opens nothing and is fine. Starting what it built is not.
+- When you run the tests, a plain `node --test 'lite/test/**/*.test.ts'` is safe: the app tests skip themselves.
+
+## Tests never touch the real setup
+
+Use a temp directory for `HOME` and `HANDOFF_HOME`. Never read or write the real `~/.handoff`. Never contact the deployed relay from a test or a repro.
