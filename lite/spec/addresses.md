@@ -63,7 +63,7 @@ The relay's requests and answers, the layout of its database, what the client pr
 
 ## Check the model
 
-The model needs [Quint](https://quint-lang.org) 0.33 and Java.
+The model needs [Quint](https://quint-lang.org) 0.33 and Java 21 or later.
 
 ```bash
 npx --yes @informalsystems/quint@0.33.1 verify lite/spec/addresses.qnt --invariant=allRules --backend=tlc
