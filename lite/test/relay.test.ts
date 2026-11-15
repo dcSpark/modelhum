@@ -248,6 +248,25 @@ test("limits: size, shape, and a daily cap", async () => {
   assert.equal((await send({ body: "next day" })).status, 201);
 });
 
+test("limits: a request over the size limit is refused before the relay has taken all of it", async () => {
+  const { relay } = start();
+  const piece = new Uint8Array(64 * 1024).fill(120);
+  const pieces = 200;
+  let taken = 0;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (taken === pieces) return controller.close();
+      taken++;
+      controller.enqueue(piece);
+    },
+  });
+  // No token: the two routes that take a body from anyone are the ones that matter most.
+  const request = new Request("https://relay.test/v1/agents/claim", { method: "POST", body, duplex: "half" } as RequestInit);
+  const response = await relay.handle(request);
+  assert.equal(response.status, 413);
+  assert.ok(taken * piece.length < 4 * LIMITS.requestBytes, `the relay took ${taken * piece.length} bytes of a request limited to ${LIMITS.requestBytes}`);
+});
+
 test("long-poll: a waiting inbox answers as soon as a message arrives", async () => {
   const { call, pair, relay } = start();
   const { ana, bob } = await pair();

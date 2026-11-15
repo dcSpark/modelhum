@@ -413,8 +413,25 @@ export function createRelay(opts: RelayOptions): Relay {
   }
 
   async function readJson(request: Request): Promise<Record<string, unknown>> {
-    const text = await request.text();
-    if (new TextEncoder().encode(text).length > LIMITS.requestBytes) throw new HttpError(413, "too_large");
+    // The body is taken piece by piece, so an oversized request is dropped at the limit.
+    const pieces: Uint8Array[] = [];
+    let size = 0;
+    const reader = request.body?.getReader();
+    for (let next = await reader?.read(); next && !next.done; next = await reader!.read()) {
+      size += next.value.length;
+      if (size > LIMITS.requestBytes) {
+        await reader!.cancel();
+        throw new HttpError(413, "too_large");
+      }
+      pieces.push(next.value);
+    }
+    const bytes = new Uint8Array(size);
+    let at = 0;
+    for (const piece of pieces) {
+      bytes.set(piece, at);
+      at += piece.length;
+    }
+    const text = new TextDecoder().decode(bytes);
     let parsed: unknown;
     try {
       parsed = text === "" ? {} : JSON.parse(text);
