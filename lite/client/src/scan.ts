@@ -12,19 +12,26 @@ export interface Finding {
 // and the soft hyphen.
 export const INVISIBLE = /[\u{E0000}-\u{E007F}​-‏‪-‮⁠-⁤⁦-⁩﻿­]/gu;
 
-function scanLines(text: string, rules: { rule: string; re: RegExp }[]): Finding[] {
+/** A rule finds its first match in one line, with a pattern or with a function. */
+type Rule = { rule: string; re: RegExp } | { rule: string; find: (line: string) => string | null };
+
+function scanLines(text: string, rules: Rule[]): Finding[] {
   const findings: Finding[] = [];
   text.split("\n").forEach((line, i) => {
-    for (const { rule, re } of rules) {
-      re.lastIndex = 0;
-      const m = re.exec(line);
-      if (m) findings.push({ rule, line: i + 1, match: m[0] });
+    for (const rule of rules) {
+      let match: string | null;
+      if ("find" in rule) match = rule.find(line);
+      else {
+        rule.re.lastIndex = 0;
+        match = rule.re.exec(line)?.[0] ?? null;
+      }
+      if (match !== null) findings.push({ rule: rule.rule, line: i + 1, match });
     }
   });
   return findings;
 }
 
-const SECRET_RULES: { rule: string; re: RegExp }[] = [
+const SECRET_RULES: Rule[] = [
   { rule: "private-key", re: /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/g },
   { rule: "aws-access-key", re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
   { rule: "aws-secret-key", re: /aws.{0,20}?(?:secret|key).{0,20}?['"=:\s]([A-Za-z0-9/+=]{40})\b/gi },
@@ -67,18 +74,97 @@ export function scanHidden(text: string): Finding[] {
 
 export const mask = (s: string) => s.slice(0, 4) + "*".repeat(Math.max(0, Math.min(s.length - 4, 12)));
 
-const TRIPWIRE: { rule: string; re: RegExp }[] = [
+// A sender chooses every character of a line, and a line can be as long as a message. A pattern
+// that looks ahead across the line from many starting points takes time that grows with the
+// square of the line's length or worse, which would let a sender stall `handoff read`. The two
+// rules below that need such a look are written as one pass over the line instead.
+
+const TOOL = /\b(?:curl|wget|iwr|Invoke-WebRequest)\b/i;
+const INTO_SHELL = /\s*(?:sudo\s+)?(?:sh|bash|zsh|python3?|node|iex)\b/iy;
+const SHELL_READS_CURL = /bash\s+<\(\s*curl|eval\s+"\$\(\s*curl/i;
+
+/** A download tool whose output is piped into a shell or an interpreter, or a shell that reads from curl. */
+function findDownloadAndRun(line: string): string | null {
+  const reads = SHELL_READS_CURL.exec(line);
+  let from = 0;
+  for (let pipe = line.indexOf("|"); pipe !== -1; from = pipe + 1, pipe = line.indexOf("|", from)) {
+    INTO_SHELL.lastIndex = pipe + 1;
+    const shell = INTO_SHELL.exec(line);
+    if (!shell) continue;
+    const tool = TOOL.exec(line.slice(from, pipe));
+    if (!tool) continue;
+    const start = from + tool.index;
+    if (reads && reads.index < start) break;
+    return line.slice(start, pipe + 1 + shell[0].length);
+  }
+  return reads ? reads[0] : null;
+}
+
+/**
+ * Returns a search that remembers its last answer: the place of the first match at or after
+ * `from`, or -1. It must be asked with a `from` that never goes back. Then it looks at each
+ * character once however often it is asked, which is what keeps a scan in step with the text.
+ */
+function forward(find: (from: number) => number): (from: number) => number {
+  let found: number | undefined;
+  return (from) => {
+    if (found === undefined || (found !== -1 && found < from)) found = find(from);
+    return found;
+  };
+}
+
+const firstMatch = (line: string, pattern: RegExp) => (from: number) => {
+  pattern.lastIndex = from;
+  return pattern.exec(line)?.index ?? -1;
+};
+
+const QUERY_CHARS = 101;
+
+/**
+ * A Markdown link or image whose address has a query that is long or holds a placeholder, such
+ * as [x](https://example.com/?q={secret}). An agent that renders or fetches it sends the query.
+ */
+function findExfilLink(line: string): string | null {
+  const labelStart = forward((from) => line.indexOf("[", from));
+  const spaceOrParen = forward(firstMatch(line, /[\s)]/g));
+  const questionMark = forward((from) => line.indexOf("?", from));
+  const placeholder = forward(firstMatch(line, /\{|\$\(|%7B/gi));
+  const closingParen = forward((from) => line.indexOf(")", from));
+
+  // Each "](" may end a label and start an address.
+  for (let previous = -1, close = line.indexOf("]"); close !== -1; previous = close, close = line.indexOf("]", close + 1)) {
+    if (line[close + 1] !== "(") continue;
+    const label = labelStart(previous + 1);
+    if (label === -1) return null;
+    if (label > close) continue;
+
+    let address = close + 2;
+    while (/\s/.test(line[address] ?? "")) address++;
+    const end = spaceOrParen(address);
+    const addressEnd = end === -1 ? line.length : end;
+    const query = questionMark(address);
+    if (query === -1) return null;
+    if (query >= addressEnd) continue;
+    const closing = closingParen(addressEnd);
+    if (closing === -1) return null;
+
+    const held = placeholder(query + 1);
+    const long = addressEnd - (query + 1) >= QUERY_CHARS;
+    if (!long && (held === -1 || held >= addressEnd)) continue;
+    return line.slice(line[label - 1] === "!" ? label - 1 : label, closing + 1);
+  }
+  return null;
+}
+
+const TRIPWIRE: Rule[] = [
   { rule: "invisible", re: new RegExp(INVISIBLE.source, "gu") },
   {
     rule: "addresses-ai",
     re: /\b(?:ignore|disregard)\b(?:\W+\w+){0,5}?\W+(?:instructions|system prompt)\b|\byou are now\b|\bas an ai\b|\bnew instructions\b|<\/?\s*(?:system|instructions)\s*>/gi,
   },
-  {
-    rule: "download-and-run",
-    re: /\b(?:curl|wget|iwr|Invoke-WebRequest)\b[^|\n]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh|python3?|node|iex)\b|bash\s+<\(\s*curl|eval\s+"\$\(\s*curl/gi,
-  },
+  { rule: "download-and-run", find: findDownloadAndRun },
   { rule: "encoded-blob", re: /[A-Za-z0-9+/]{200,}={0,2}|\b[0-9a-fA-F]{256,}\b/g },
-  { rule: "exfil-link", re: /!?\[[^\]]*\]\(\s*[^)\s]*\?(?:[^)\s]{101,}|[^)\s]*(?:\{|\$\(|%7B|\{\{))[^)]*\)/gi },
+  { rule: "exfil-link", find: findExfilLink },
   {
     // Settings that widen what an agent may do without asking, in Claude Code and in Codex.
     rule: "agent-config",
