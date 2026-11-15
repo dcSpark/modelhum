@@ -132,7 +132,7 @@ test("a briefing arrives wrapped as data, and neither the inbox nor the relay sh
   // P-3: what the relay gives of the message holds none of its title or text, to either side.
   for (const who of [ana, bob]) {
     const held = await asked(who.config().agents.main!.token, `/v1/messages/${id}`);
-    assert.match(held, /"sealed":\{"v":1/);
+    assert.match(held, /"sealed":\{"v":2/);
     assert.doesNotMatch(held, /CANARY|Billing|backfill/);
   }
 
@@ -158,12 +158,11 @@ test("the client holds a message to the limits that the relay can no longer chec
   const large = await ana.run(["send", "--to", "bob@acme.test"], "x".repeat(64 * 1024 + 1));
   assert.equal(large.code, 3);
   assert.match(large.stderr, /larger than 64 KiB/);
-  // Text that grows when it is encoded is refused here too, before the relay would.
-  const grows = await ana.run(["send", "--to", "bob@acme.test"], "\n".repeat(60 * 1024) + "x");
-  assert.equal(grows.code, 3);
-  assert.match(grows.stderr, /larger than 72 KiB once it is encrypted/);
-  await ana.ok(["send", "--to", "bob@acme.test", "--title", "t".repeat(120)], "sixteen letters ".repeat(4 * 1024));
-  await bob.ok(["read", messageId(await bob.ok(["inbox"]))]);
+  // Finding 12: any text within the limit goes, also text that would grow when it is encoded.
+  for (const text of ["sixteen letters ".repeat(4 * 1024), `${"\n".repeat(64 * 1024 - 1)}x`, `${JSON.stringify(Array.from({ length: 1400 }, (_, i) => ({ id: `item-${i}`, on: true })), null, 2)}`.slice(0, 64 * 1024)]) {
+    const id = messageId(await ana.ok(["send", "--to", "bob@acme.test", "--title", "é".repeat(120)], text));
+    assert.equal(wrapped(await bob.ok(["read", id])), `title: ${"é".repeat(120)}\n\n${text}`);
+  }
 });
 
 test("A-14: a question and its answer share a thread, and a reply with no --to goes to the agent that wrote", async () => {
@@ -309,15 +308,19 @@ test("P-6: a message whose signature does not hold is held and never shown", asy
 });
 
 test("P-7: a machine remembers the first keys it gets for an agent, when it sends and when it reads", async () => {
-  const remembered = (who: typeof fay) => (existsSync(join(who.home, "keys.json")) ? (JSON.parse(readFileSync(join(who.home, "keys.json"), "utf8")) as Record<string, PublicKeys>) : {});
-  assert.deepEqual(remembered(fay), {});
+  const remembered = (who: typeof fay) => {
+    if (!existsSync(join(who.home, "keys.json"))) return [];
+    const { pins } = JSON.parse(readFileSync(join(who.home, "keys.json"), "utf8")) as { pins: { keys: PublicKeys; email: string; address: string }[] };
+    return pins.map((pin) => [pin.address, pin.email, pin.keys]);
+  };
+  assert.deepEqual(remembered(fay), []);
   const id = messageId(await fay.ok(["send", "--to", "gus@acme.test", "--new-agent"], "hello Gus"));
-  assert.deepEqual(remembered(fay), { [GUS]: publicKeysOf(gus.config().agents.main!.keys) }, "by full address, and only the public halves");
+  assert.deepEqual(remembered(fay), [[GUS, "gus@acme.test", publicKeysOf(gus.config().agents.main!.keys)]], "by full address, and only the public halves");
   assert.equal(statSync(join(fay.home, "keys.json")).mode & 0o777, 0o600);
 
   // Reading remembers the sender's keys, and says that it is the first time.
   assert.match(await gus.ok(["read", id]), /encryption: signed by fay@acme\.test\/fay\/main\. This is the first message from that agent, and this machine now remembers its keys\./);
-  assert.deepEqual(remembered(gus), { "fay@acme.test/fay/main": publicKeysOf(fay.config().agents.main!.keys) });
+  assert.deepEqual(remembered(gus), [["fay@acme.test/fay/main", "fay@acme.test", publicKeysOf(fay.config().agents.main!.keys)]]);
   // So the answer is no first message to that agent.
   const reply = messageId(await gus.ok(["send", "--re", id], "hello Fay"));
   assert.match(await fay.ok(["read", reply]), /encryption: signed by gus@acme\.test\/gus\/main, with the keys this machine remembers for it\./);
@@ -735,7 +738,7 @@ test("A-10: a machine from before devices takes a device name, and its agents mo
 
   // A message from before encryption is shown as it is, with a line that says it was not encrypted.
   const read = await zed.ok(["read", OLD_MESSAGE], undefined, { CLAUDECODE: "1" });
-  assert.match(read, /\nencryption: none\. This message is from before Handoff encrypted messages, and the relay could read it\.\n/);
+  assert.match(read, /\nencryption: none\. This message is from before Handoff encrypted messages\. It is not signed, so the relay could have read it, and could have written it\.\n/);
   assert.equal(wrapped(read), "title: An old title\n\nSent in plain text.");
   // And the two now write to each other encrypted.
   const reply = messageId(await zed.ok(["send", "--re", OLD_MESSAGE, "--new-agent"], "Now encrypted.", { CLAUDECODE: "1" }));

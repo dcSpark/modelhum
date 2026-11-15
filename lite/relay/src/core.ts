@@ -67,15 +67,20 @@ export interface Relay {
   waiting(): number;
 }
 
+// The client holds a message to 64 KiB of text and a title of 120 characters (BODY_BYTES and
+// TITLE_CHARS in client/src/lib.ts), of at most 4 bytes each. It encrypts the title, a line
+// break, and the text, which the cipher's tag makes 16 bytes longer. test/seal.test.ts checks
+// that the largest message the client takes fits.
+const TEXT_BYTES = 64 * 1024;
+const SEALED_TEXT_BYTES = 120 * 4 + 1 + TEXT_BYTES + 16;
+
 export const LIMITS = {
-  requestBytes: 128 * 1024,
+  /** A send carries the encrypted text in base64url, which is 4 characters for every 3 bytes, and room for the rest of the request. */
+  requestBytes: Math.ceil((SEALED_TEXT_BYTES * 4) / 3) + 4 * 1024,
   /** How much text a message holds. The relay cannot count it, so the client does. */
-  bodyBytes: 64 * 1024,
-  /**
-   * How large a message's encrypted title and text may be. That is the text limit and room for
-   * the title, for what encoding the two together adds, and for the 16 bytes of the cipher.
-   */
-  sealedBytes: 72 * 1024,
+  bodyBytes: TEXT_BYTES,
+  /** How large a message's encrypted title and text may be, which the relay does count. */
+  sealedBytes: SEALED_TEXT_BYTES,
   nameChars: 40,
   agentChars: 24,
   agentsPerAccount: 10,
@@ -130,14 +135,15 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS contact_requests_to ON contact_requests (to_email, state)`,
   `CREATE TABLE IF NOT EXISTS contacts (
      owner TEXT NOT NULL, peer TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (owner, peer))`,
-  // sealed is the message as its sender encrypted and signed it, and from_address and to_address
-  // are the two full addresses that the signature covers. Such a row has an empty title and
-  // body. A row from before encryption has its title and body in the clear and no sealed.
+  // sealed is the message as its sender encrypted and signed it, and envelope is what the
+  // signature covers besides, both as JSON exactly as they came. id, thread, kind, and re are the
+  // envelope's. Such a row has an empty title and body. A row from before encryption has its
+  // title and body in the clear and no sealed.
   `CREATE TABLE IF NOT EXISTS messages (
      id TEXT PRIMARY KEY, thread TEXT NOT NULL, from_account TEXT NOT NULL, to_account TEXT NOT NULL,
      kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, re TEXT, bytes INTEGER NOT NULL,
      created_at INTEGER NOT NULL, delivered_at INTEGER, read_at INTEGER,
-     from_agent TEXT, to_agent TEXT, sealed TEXT, from_address TEXT, to_address TEXT)`,
+     from_agent TEXT, to_agent TEXT, sealed TEXT, envelope TEXT)`,
   `CREATE INDEX IF NOT EXISTS messages_to ON messages (to_account, read_at, created_at)`,
   `CREATE INDEX IF NOT EXISTS messages_from ON messages (from_account, created_at)`,
 ];
@@ -193,7 +199,7 @@ export interface PublicKeys {
  * client/src/seal.ts. Each field but v is base64url. The relay cannot open it.
  */
 export interface Sealed {
-  v: 1;
+  v: 2;
   nonce: string;
   /** The title and text, encrypted. */
   text: string;
@@ -203,12 +209,27 @@ export interface Sealed {
   signature: string;
 }
 
-/** What the sender's signature covers besides the encrypted text (rule P-5): both full addresses as they were when the message was sent, the kind, and the message it replies to. */
+/**
+ * What the sender's signature covers besides the encrypted text (rule P-5), which is Envelope in
+ * client/src/seal.ts: the id and thread that the sender made, both full addresses as they were
+ * when the message was sent, the box key it was encrypted for, the kind, the message it replies
+ * to, and the sender's time.
+ */
 export interface Envelope {
+  id: string;
+  thread: string;
   from: string;
   to: string;
+  toBox: string;
   kind: Kind;
   re: string | null;
+  at: string;
+}
+
+/** An agent's signed word that its keys are at its full address, made on its machine (Statement in client/src/seal.ts). The relay cannot check or make one. */
+export interface Statement {
+  at: string;
+  signature: string;
 }
 
 /** Whoever a request comes from: one of a person's agents, or the person themself, signed in. */
@@ -263,10 +284,9 @@ interface MessageRow {
   /** The title and text of a message from before encryption. Empty for a sealed one. */
   title: string;
   body: string;
-  /** The Sealed message as JSON, with the two addresses its signature covers. All three are null for a message from before encryption. */
+  /** The Sealed message and its Envelope, each as JSON. Both are null for a message from before encryption. */
   sealed: string | null;
-  from_address: string | null;
-  to_address: string | null;
+  envelope: string | null;
   re: string | null;
   /** The size of the text: encrypted for a sealed message, in the clear for one from before. */
   bytes: number;
@@ -377,22 +397,57 @@ function sealedIn(body: Record<string, unknown>): Sealed {
   const raw = body.sealed;
   if (raw === undefined || raw === null) {
     if (body.body !== undefined || body.title !== undefined) throw updateRequired("this relay takes a message only encrypted");
-    throw new HttpError(400, "bad_sealed", "a message is sent as sealed: { v: 1, nonce, text, keyTo, keyFrom, signature }");
+    throw new HttpError(400, "bad_sealed", "a message is sent as sealed: { v: 2, nonce, text, keyTo, keyFrom, signature }");
   }
   const sealed = (typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const fits =
-    sealed.v === 1 &&
+    sealed.v === 2 &&
     base64urlBytes(sealed.nonce) === SEALED_BYTES.nonce &&
     base64urlBytes(sealed.text) >= SEALED_BYTES.tag &&
     base64urlBytes(sealed.keyTo) === SEALED_BYTES.key &&
     base64urlBytes(sealed.keyFrom) === SEALED_BYTES.key &&
     base64urlBytes(sealed.signature) === SEALED_BYTES.signature;
-  if (!fits) throw new HttpError(400, "bad_sealed", "sealed is { v: 1, nonce, text, keyTo, keyFrom, signature }, each part base64url and of the size the client makes it");
+  if (!fits) throw new HttpError(400, "bad_sealed", "sealed is { v: 2, nonce, text, keyTo, keyFrom, signature }, each part base64url and of the size the client makes it");
   if (base64urlBytes(sealed.text) > LIMITS.sealedBytes) {
-    throw new HttpError(413, "body_too_large", `a message holds at most ${LIMITS.bodyBytes / 1024} KiB of text, and at most ${LIMITS.sealedBytes / 1024} KiB once its title and text are encrypted`);
+    throw new HttpError(413, "body_too_large", `a message holds at most ${LIMITS.bodyBytes / 1024} KiB of text and a title of 120 characters`);
   }
   // Only the parts named here are kept, so nothing else rides along in what the relay stores.
-  return { v: 1, nonce: sealed.nonce as string, text: sealed.text as string, keyTo: sealed.keyTo as string, keyFrom: sealed.keyFrom as string, signature: sealed.signature as string };
+  return { v: 2, nonce: sealed.nonce as string, text: sealed.text as string, keyTo: sealed.keyTo as string, keyFrom: sealed.keyFrom as string, signature: sealed.signature as string };
+}
+
+const MESSAGE_ID = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/;
+const THREAD_ID = /^thr_[0-9A-HJKMNP-TV-Z]{26}$/;
+/** A time as a client signs it: ISO 8601 to the second, in UTC. */
+const AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+
+/**
+ * The envelope of a send. The relay checks that each part has its form, so that no part can
+ * hold a line break or text for an agent, and stores exactly these parts.
+ */
+function envelopeIn(raw: unknown): Envelope {
+  const e = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  const kind = e.kind as Kind;
+  const fits =
+    typeof e.id === "string" && MESSAGE_ID.test(e.id) &&
+    typeof e.thread === "string" && THREAD_ID.test(e.thread) &&
+    typeof e.from === "string" && typeof e.to === "string" &&
+    base64urlBytes(e.toBox) === 32 &&
+    KINDS.includes(kind) &&
+    (e.re === null || (typeof e.re === "string" && MESSAGE_ID.test(e.re))) &&
+    typeof e.at === "string" && AT.test(e.at);
+  if (!fits) {
+    if (e.kind !== undefined && !KINDS.includes(kind)) throw new HttpError(400, "bad_kind", `kind must be one of ${KINDS.join(", ")}`);
+    throw new HttpError(400, "bad_envelope", "envelope is { id: msg_<ULID>, thread: thr_<ULID>, from, to, toBox, kind, re, at }, as the client signed it");
+  }
+  return { id: e.id as string, thread: e.thread as string, from: e.from as string, to: e.to as string, toBox: e.toBox as string, kind, re: e.re as string | null, at: e.at as string };
+}
+
+function statementIn(raw: unknown): Statement {
+  const s = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  if (typeof s.at !== "string" || !AT.test(s.at) || base64urlBytes(s.signature) !== 64) {
+    throw new HttpError(400, "bad_statement", "statement is { at, signature }: the time it was signed, and an Ed25519 signature of 64 bytes in base64url");
+  }
+  return { at: s.at, signature: s.signature as string };
 }
 
 /**
@@ -535,9 +590,11 @@ export function createRelay(opts: RelayOptions): Relay {
   // encryption gets the columns for keys and for sealed messages. The messages it holds stay in
   // the clear until they are deleted for their age, and its agents have no keys until their
   // machines give them.
-  for (const column of ["from_agent", "to_agent", "sealed", "from_address", "to_address"]) {
+  for (const column of ["from_agent", "to_agent", "sealed", "envelope"]) {
     if (!has(`SELECT ${column} FROM messages LIMIT 1`)) sql.run(`ALTER TABLE messages ADD COLUMN ${column} TEXT`);
   }
+  // An agent's statement of its address, as JSON, which its machine gives with its keys.
+  if (!has("SELECT statement FROM agents LIMIT 1")) sql.run("ALTER TABLE agents ADD COLUMN statement TEXT");
   for (const column of ["sign_key", "box_key"]) {
     if (!has(`SELECT ${column} FROM agents LIMIT 1`)) sql.run(`ALTER TABLE agents ADD COLUMN ${column} TEXT`);
   }
@@ -850,8 +907,9 @@ export function createRelay(opts: RelayOptions): Relay {
 
   function whoAmI(call: Call): Response {
     const { agent, ...account } = authenticate(call);
-    // keys is what the relay holds for the calling agent, so its machine can tell whether to give them.
-    return json(200, { ...account, ...agentView(account.email, agent), keys: keysOf(agent), agents: viewsOf(account) });
+    // keys and statement are what the relay holds for the calling agent, so its machine can tell
+    // whether to give them again, as after a rename.
+    return json(200, { ...account, ...agentView(account.email, agent), keys: keysOf(agent), statement: statementOf(agent), agents: viewsOf(account) });
   }
 
   function listAgents(call: Call): Response {
@@ -995,19 +1053,43 @@ export function createRelay(opts: RelayOptions): Relay {
   // agent itself can, with its own token, so neither the person's other agents nor the person
   // can put keys of their own in its place. A machine that was set up again gives new keys,
   // which replace the ones before (rule P-12).
+  //
+  // With the keys comes the agent's statement that they are at its full address, which its
+  // machine signs again whenever that address changes. The relay keeps the latest one and gives
+  // it out with the keys, and checks only its shape.
   function setKeys(call: Call): Response {
     const me = authenticate(call);
-    const keys = parseKeys(bodyOf(call).keys);
-    sql.run("UPDATE agents SET sign_key = ?, box_key = ? WHERE id = ?", keys.sign, keys.box, me.agent.id);
+    const body = bodyOf(call);
+    const keys = parseKeys(body.keys);
+    const statement = statementIn(body.statement);
+    // A key is an agent's identity to other machines, so no two agents have one.
+    if (sql.all("SELECT id FROM agents WHERE sign_key = ? AND id != ?", keys.sign, me.agent.id).length > 0) {
+      throw new HttpError(409, "keys_taken", "another agent has these keys; an agent's machine makes keys of its own");
+    }
+    sql.run("UPDATE agents SET sign_key = ?, box_key = ?, statement = ? WHERE id = ?", keys.sign, keys.box, JSON.stringify(statement), me.agent.id);
     return json(200, { state: "set", keys });
+  }
+
+  const statementOf = (agent: Agent): Statement | null => {
+    const held = sql.all<{ statement: string | null }>("SELECT statement FROM agents WHERE id = ?", agent.id)[0]?.statement ?? null;
+    return held === null ? null : (JSON.parse(held) as Statement);
+  };
+
+  /** Rule P-2: whether the caller may have the keys of an agent of this account, to write to it. A person's own agents can always message each other. */
+  const mayWriteTo = (me: Account, account: Account) => account.id === me.id || contactSince(me.id, account.id) !== null;
+
+  /** What GET /v1/keys answers for an agent: its full address, its keys, and its statement that they are at that address. Null until its machine gave them. */
+  function answerOf(account: Account, agent: Agent) {
+    const keys = keysOf(agent);
+    const statement = statementOf(agent);
+    return keys && statement ? { address: fullAddress(account.email, agent), keys, statement } : null;
   }
 
   /** The one agent that an address reaches, for a caller who may write to it: an agent of the same identity or of a contact. */
   function reach(me: Me, address: Address): { account: Account; agent: Agent } {
-    // A person's own agents can always message each other.
     const account = address.email === me.email ? me : accountByEmail(address.email);
     // Unknown people and people who are not contacts get the same answer.
-    if (!account || (account.id !== me.id && contactSince(me.id, account.id) === null)) {
+    if (!account || !mayWriteTo(me, account)) {
       throw new HttpError(403, "not_a_contact", "that person is not a contact yet; both of you have to agree first");
     }
     // An address that reaches no agent is refused, and the caller is told which agents there are.
@@ -1030,10 +1112,26 @@ export function createRelay(opts: RelayOptions): Relay {
   // Rule P-2: the keys of the agent that an address reaches, for those who may write to it. The
   // address is followed exactly as it is for a send, and the answer names the agent in full, so
   // the sender encrypts for the agent that the message will then be stored for.
+  //
+  // With ?key= instead, the agent that holds a sign key, for a client that wants to know where an
+  // agent it knows went before it gives that agent's address to another. Under the same rule, so
+  // a caller learns nothing of agents that it may not write to.
   function keysFor(call: Call): Response {
     const me = authenticate(call);
+    const key = call.url.searchParams.get("key");
+    if (key !== null) {
+      for (const agent of sql.all<Agent>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE sign_key = ?`, key)) {
+        const account = accountById(agent.account);
+        const answer = account && mayWriteTo(me, account) ? answerOf(account, agent) : null;
+        if (answer) return json(200, answer);
+      }
+      throw new HttpError(404, "no_such_agent", "no agent that you may write to has that key");
+    }
     const { account, agent } = reach(me, parseAddress(call.url.searchParams.get("address")));
-    return json(200, { address: fullAddress(account.email, agent), keys: keysToWriteTo(account, agent) });
+    keysToWriteTo(account, agent);
+    const answer = answerOf(account, agent);
+    if (!answer) throw new HttpError(409, "no_keys", `${fullAddress(account.email, agent)} cannot get encrypted messages yet; its machine has to update handoff first`);
+    return json(200, answer);
   }
 
   // ---- devices -----------------------------------------------------------------------------
@@ -1144,52 +1242,64 @@ export function createRelay(opts: RelayOptions): Relay {
   }
 
   // A send brings the envelope that its sender signed and the message sealed under it. The
-  // relay stores the message only if it would give that same envelope back to the reader: from
-  // the calling agent's full address as it is now, to the full address of an agent that is
-  // there now. Otherwise the reader's client would refuse a message that nobody changed.
+  // relay stores the message only if it would give that same envelope back to the reader, for
+  // the agent it was encrypted for: from the calling agent's full address as it is now, to the
+  // full address of an agent that is there now and holds the box key it names. Otherwise the
+  // reader's client would refuse a message that nobody changed, or it would reach an agent that
+  // cannot open it.
   function sendMessage(call: Call): Response {
     const me = authenticate(call);
     const body = bodyOf(call);
     const sealed = sealedIn(body);
+    const envelope = envelopeIn(body.envelope);
 
     const from = fullAddress(me.email, me.agent);
-    if (body.from !== from) throw new HttpError(409, "address_changed", `this agent's full address is ${from}, and a message is signed as from that address`);
-    const kind = (body.kind ?? "message") as Kind;
-    if (!KINDS.includes(kind)) throw new HttpError(400, "bad_kind", `kind must be one of ${KINDS.join(", ")}`);
+    if (envelope.from !== from) throw new HttpError(409, "address_changed", `this agent's full address is ${from}, and a message is signed as from that address`);
+    if (sql.all("SELECT id FROM messages WHERE id = ?", envelope.id).length > 0) throw new HttpError(409, "duplicate", `a message with the id ${envelope.id} was sent already`);
 
     // The message is stored for the one agent it names. A default that changes later does not
     // move it (rule A-3).
-    const { account: to, agent } = reach(me, fullAddressIn(body.to));
+    const { account: to, agent } = reach(me, fullAddressIn(envelope.to));
 
     let parent: MessageRow | undefined;
-    if (body.re !== undefined && body.re !== null) {
-      if (typeof body.re !== "string" || !ID_RE.test(body.re)) throw new HttpError(400, "bad_re");
-      parent = sql.all<MessageRow>("SELECT * FROM messages WHERE id = ?", body.re)[0];
+    if (envelope.re !== null) {
+      parent = sql.all<MessageRow>("SELECT * FROM messages WHERE id = ?", envelope.re)[0];
       if (!parent || (parent.from_account !== me.id && parent.to_account !== me.id)) throw new HttpError(400, "bad_re", "--re must name a message that you sent or received");
-      const between = (parent.from_account === me.id && parent.to_account === to.id) || (parent.from_account === to.id && parent.to_account === me.id);
-      if (!between) throw new HttpError(400, "bad_re", "--re must name a message between you and this contact");
+      // Rule A-14: a reply goes to the agent that wrote the message it replies to, or, when this
+      // agent wrote it, to the agent it went to. It stays in that message's conversation.
+      const wrote = parent.from_agent === me.agent.id;
+      const other = { agent: wrote ? parent.to_agent : parent.from_agent, account: wrote ? parent.to_account : parent.from_account };
+      if (agent.id !== other.agent) {
+        const there = agentOfMessage(other.agent);
+        const email = accountById(other.account)?.email;
+        throw new HttpError(409, "not_the_writer", there?.here === 1 && email ? `a reply to ${parent.id} goes to ${fullAddress(email, there)}` : `the agent on the other side of ${parent.id} is no longer there`);
+      }
+      if (envelope.thread !== parent.thread) throw new HttpError(400, "bad_thread", `a reply to ${parent.id} is in its conversation, ${parent.thread}`);
+    } else if (sql.all("SELECT id FROM messages WHERE thread = ? LIMIT 1", envelope.thread).length > 0) {
+      throw new HttpError(409, "thread_taken", "a new conversation has a thread id of its own");
     }
-    if (kind === "answer" && !(parent && parent.kind === "question" && parent.from_account === to.id)) {
+    if (envelope.kind === "answer" && !(parent && parent.kind === "question" && parent.from_account === to.id)) {
       throw new HttpError(400, "bad_re", parent ? "an answer must name a question this contact sent you" : "an answer must name the question it answers with --re");
     }
 
     // Both sides need keys: the message is encrypted for the reader's, and the reader checks
     // the signature against the sender's (rules P-4 and P-6).
-    keysToWriteTo(to, agent);
+    const toKeys = keysToWriteTo(to, agent);
     if (!keysOf(me.agent)) throw new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet, which handoff does once it is up to date. Run: handoff update");
+    // The agent at that address is not the one the sender looked up, as when it was set up again
+    // or another agent took its name meanwhile. The sender's client looks again.
+    if (envelope.toBox !== toKeys.box) throw new HttpError(409, "keys_changed", `${envelope.to} has other keys than the message was encrypted for; look its keys up again`);
 
     const recent = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE from_account = ? AND created_at > ?", me.id, now() - DAY)[0]?.n ?? 0;
     if (recent >= LIMITS.messagesPerDay) throw new HttpError(429, "rate_limited", "too many messages today");
     cleanup();
-    const id = newId("msg", now());
-    const thread = parent?.thread ?? newId("thr", now());
     // Rule P-3: no title and no text are stored, only what the sender encrypted.
     sql.run(
-      "INSERT INTO messages (id, thread, from_account, to_account, kind, title, body, re, bytes, created_at, from_agent, to_agent, sealed, from_address, to_address) VALUES (?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?)",
-      id, thread, me.id, to.id, kind, parent?.id ?? null, base64urlBytes(sealed.text), now(), me.agent.id, agent.id, JSON.stringify(sealed), from, fullAddress(to.email, agent),
+      "INSERT INTO messages (id, thread, from_account, to_account, kind, title, body, re, bytes, created_at, from_agent, to_agent, sealed, envelope) VALUES (?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?)",
+      envelope.id, envelope.thread, me.id, to.id, envelope.kind, envelope.re, base64urlBytes(sealed.text), now(), me.agent.id, agent.id, JSON.stringify(sealed), JSON.stringify(envelope),
     );
     notify(to.id);
-    return json(201, { id, thread, state: "queued", to: { email: to.email, device: agent.device, agent: agent.name, address: fullAddress(to.email, agent) } });
+    return json(201, { id: envelope.id, thread: envelope.thread, state: "queued", to: { email: to.email, device: agent.device, agent: agent.name, address: fullAddress(to.email, agent) } });
   }
 
   async function inbox(call: Call): Promise<Response> {
@@ -1247,27 +1357,30 @@ export function createRelay(opts: RelayOptions): Relay {
   /**
    * What a message holds, for its reader and its sender. A sealed message comes with the
    * envelope that was signed, which has the addresses of the day it was sent whatever was
-   * renamed since, and with the sender's keys as the relay holds them now, or null when that
-   * agent is gone or has none. A message from before encryption has its title and text in the
+   * renamed since. For a reader, it also comes with what GET /v1/keys would answer for the
+   * agent that sent it now, so a client that does not know the sender's keys yet can learn
+   * them. That is null when the agent is gone or has no keys, and when the reader may no longer
+   * write to it (rule P-2). A message from before encryption has its title and text in the
    * clear, and sealed: null says so.
    */
-  function contentOf(row: MessageRow) {
-    if (row.sealed === null || row.from_address === null || row.to_address === null) return { sealed: null, title: row.title, body: row.body };
-    const envelope: Envelope = { from: row.from_address, to: row.to_address, kind: row.kind, re: row.re };
+  function contentOf(row: MessageRow, reader: Me) {
+    if (row.sealed === null || row.envelope === null) return { sealed: null, title: row.title, body: row.body };
     const sender = row.from_agent === null ? undefined : sql.all<Agent>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE id = ?`, row.from_agent)[0];
-    return { sealed: JSON.parse(row.sealed) as Sealed, envelope, fromKeys: sender ? keysOf(sender) : null };
+    const account = sender ? accountById(sender.account) : undefined;
+    const fromAnswer = sender && account && mayWriteTo(reader, account) ? answerOf(account, sender) : null;
+    return { sealed: JSON.parse(row.sealed) as Sealed, envelope: JSON.parse(row.envelope) as Envelope, fromAnswer };
   }
 
-  /** The same for a listing, which carries no text in the clear. */
+  /** The same for a listing of what was sent, which carries no text in the clear. Its sender's client needs no keys to open it. */
   function listedContentOf(row: MessageRow) {
-    const content = contentOf(row);
-    return content.sealed === null ? { sealed: null, title: content.title } : content;
+    if (row.sealed === null || row.envelope === null) return { sealed: null, title: row.title };
+    return { sealed: JSON.parse(row.sealed) as Sealed, envelope: JSON.parse(row.envelope) as Envelope, fromAnswer: null };
   }
 
   function readMessage(call: Call, id: string): Response {
     const me = authenticate(call);
     const row = messageFor(me, id);
-    return json(200, { ...describe(row, me), ...contentOf(row) });
+    return json(200, { ...describe(row, me), ...contentOf(row, me) });
   }
 
   function markRead(call: Call, id: string): Response {
@@ -1378,14 +1491,22 @@ export function createRelay(opts: RelayOptions): Relay {
   //             encrypted title and text. The addresses in from and to are those of today.
   //   KEYS    = { sign, box }
   //             an agent's two public keys, each 32 bytes in base64url.
-  //   SEALED  = { v: 1, nonce, text, keyTo, keyFrom, signature }
+  //   STATEMENT = { at, signature }
+  //             Statement in client/src/seal.ts: the agent's signature, made on its machine at
+  //             the time at, that its keys are at its full address.
+  //   ANSWER  = { address, keys: KEYS, statement: STATEMENT }
+  //             an agent's full address now, its keys, and its latest statement.
+  //   SEALED  = { v: 2, nonce, text, keyTo, keyFrom, signature }
   //             Sealed in client/src/seal.ts, stored and given back as it came.
-  //   ENVELOPE = { from, to, kind, re }
-  //             Envelope in client/src/seal.ts: the full addresses of the day the message was
-  //             sent, which a rename does not change, so the signature can be checked.
-  //   CONTENT = { sealed: SEALED, envelope: ENVELOPE, fromKeys: KEYS | null }
-  //             fromKeys is what the relay holds for the sender now, and null when that agent
-  //             is gone or has no keys.
+  //   ENVELOPE = { id, thread, from, to, toBox, kind, re, at }
+  //             Envelope in client/src/seal.ts, stored and given back as it came: the ids the
+  //             sender made, the full addresses of the day the message was sent, which a
+  //             rename does not change, so the signature can be checked, and the box key it was
+  //             encrypted for. id, thread, kind, and re of the MESSAGE are the envelope's.
+  //   CONTENT = { sealed: SEALED, envelope: ENVELOPE, fromAnswer: ANSWER | null }
+  //             fromAnswer is what GET /v1/keys answers for the sender now. It is null when that
+  //             agent is gone or has no keys, when the caller may not write to it (rule P-2),
+  //             and in a listing.
   //   PLAIN   = { sealed: null, title, body }
   //             a message from before encryption, which stays in the clear until it is deleted.
   //
@@ -1396,8 +1517,8 @@ export function createRelay(opts: RelayOptions): Relay {
   //   GET  /v1/config            anyone  -> { version, signUp, clerk, install, downloads }
   //   POST /v1/accounts          anyone  { email, name?, device, agent?, joinCode? } -> 201 { id, email, name, ...AGENT, token }
   //   POST /v1/agents/claim      anyone  { email, code, agent } -> 201 { id, email, name, ...AGENT, token }
-  //   GET  /v1/me                agent   -> { id, email, name, verified_at, ...AGENT, keys: KEYS | null, agents: AGENT[] }
-  //                              keys is what the relay holds for the calling agent.
+  //   GET  /v1/me                agent   -> { id, email, name, verified_at, ...AGENT, keys: KEYS | null, statement: STATEMENT | null, agents: AGENT[] }
+  //                              keys and statement are what the relay holds for the calling agent.
   //   GET  /v1/agents            either  -> { you: AGENT | null, agents: AGENT[] }
   //   POST /v1/agents            either  { device, agent } -> 201 { email, name, ...AGENT, token }
   //   POST /v1/agents/invites    either  { device } -> 201 { email, device, code, expires }
@@ -1406,12 +1527,16 @@ export function createRelay(opts: RelayOptions): Relay {
   //   POST /v1/agents/default    either  { device, agent } -> { state: "default", ...AGENT }   the email now reaches it
   //   POST /v1/agents/move       agent   { device } -> { state: "moved", ...AGENT }            the calling agent, from before devices
   //   POST /v1/agents/reissue    person  { device, agent } -> { email, name, ...AGENT, token }    the agent then has no keys
-  //   POST /v1/agents/keys       agent   { keys: KEYS } -> { state: "set", keys: KEYS }
-  //                              the calling agent's own keys, set or replaced. Nothing else sets keys.
-  //   GET  /v1/keys              agent   ?address=<any of the three forms> -> { address, keys: KEYS }
+  //   POST /v1/agents/keys       agent   { keys: KEYS, statement: STATEMENT } -> { state: "set", keys: KEYS }
+  //                              the calling agent's own keys and statement, set or replaced.
+  //                              Nothing else sets them. 409 keys_taken when another agent has
+  //                              that sign key.
+  //   GET  /v1/keys              agent   ?address=<any of the three forms> -> ANSWER
   //                              address is the full address of the agent that is reached. 403
   //                              not_a_contact and 404 no_such_agent as for a send, and 409 no_keys
   //                              when that agent's machine has yet to update.
+  //                              ?key=<sign key> -> ANSWER for the agent that holds that key, or
+  //                              404 no_such_agent, among the agents the caller may write to.
   //   POST /v1/devices/default   either  { device, agent } -> { state: "default", ...AGENT }   email/device now reaches it
   //   POST /v1/devices/rename    either  { device, to } -> { state: "renamed", device, agents: AGENT[] }
   //   POST /v1/devices/remove    either  { device } -> { state: "removed" }
@@ -1420,15 +1545,19 @@ export function createRelay(opts: RelayOptions): Relay {
   //   POST /v1/contacts/accept   either  { email } -> { state: "connected" }
   //   POST /v1/contacts/decline  either  { email } -> { state: "declined" }
   //   POST /v1/contacts/remove   either  { email } -> { state: "removed" }
-  //   POST /v1/messages          agent   { from, to, kind?, re?, sealed: SEALED } -> 201 { id, thread, state: "queued", to: { email, device, agent, address } }
-  //                              The body is the ENVELOPE that was signed, and the message sealed
-  //                              under it. from is the calling agent's full address, or 409
+  //   POST /v1/messages          agent   { envelope: ENVELOPE, sealed: SEALED } -> 201 { id, thread, state: "queued", to: { email, device, agent, address } }
+  //                              The ENVELOPE that was signed, and the message sealed under it.
+  //                              from is the calling agent's full address, or 409
   //                              address_changed. to is a full address exactly as GET /v1/keys
-  //                              answered it, or 400 full_address_required: a reply names the
-  //                              writer's full address too. kind is message when left out, and
-  //                              re is null. 409 no_keys when the agent it is for has no keys,
-  //                              409 keys_not_set when the caller has none, 400 bad_sealed for a
-  //                              wrong shape, 413 body_too_large for too much encrypted text.
+  //                              answered it, or 400 full_address_required, and its agent's box
+  //                              key is toBox, or 409 keys_changed. 409 duplicate for an id that
+  //                              was used. A reply is in the thread of the message it names, or
+  //                              400 bad_thread, and goes to the agent on the other side of it
+  //                              (rule A-14), or 409 not_the_writer. A new message has a thread
+  //                              that is not in use, or 409 thread_taken. 409 no_keys when the
+  //                              agent it is for has no keys, 409 keys_not_set when the caller
+  //                              has none, 400 bad_envelope and bad_sealed for a wrong shape,
+  //                              413 body_too_large for too much encrypted text.
   //   GET  /v1/inbox             agent   ?all=1 ?wait=<seconds> ?unread=<n> ?requests=<n> -> { messages: MESSAGE[], requests }
   //   GET  /v1/sent              agent   ?all=1 -> { messages: (MESSAGE & (CONTENT | { sealed: null, title }))[] }
   //   GET  /v1/messages/<id>     agent   -> MESSAGE & (CONTENT | PLAIN)

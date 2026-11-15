@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname, platform } from "node:os";
 import { join } from "node:path";
-import { newAgentKeys, publicKeysOf, type AgentKeys, type KeyPair, type PublicKeys } from "./seal.ts";
+import { newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type KeyPair, type PublicKeys, type Statement } from "./seal.ts";
 
 // Set at build time with --define. Unset when the source runs directly.
 declare const HANDOFF_DEFAULT_RELAY: string | undefined;
@@ -16,10 +16,9 @@ export const BUILT_IN_RELAY = typeof HANDOFF_DEFAULT_RELAY === "string" && HANDO
 export const EXIT = { ok: 0, usage: 1, network: 2, refused: 3 } as const;
 export const KINDS = ["message", "briefing", "question", "answer"];
 // The relay cannot count what it cannot read, so the client holds a message to these limits.
+// The relay's LIMITS are made from them.
 export const BODY_BYTES = 64 * 1024;
 export const TITLE_CHARS = 120;
-/** How large the encrypted title and text may be, which is what the relay does count. */
-export const SEALED_BYTES = 72 * 1024;
 
 export class Exit extends Error {
   readonly code: number;
@@ -40,7 +39,7 @@ export interface Args {
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(["all", "release", "help", "once", "wake", "json", "check", "key", "new-agent"]);
+const BOOLEAN_FLAGS = new Set(["all", "release", "help", "once", "wake", "json", "check", "key", "new-agent", "same", "differ"]);
 /** Options every command takes. main() applies them and removes them before the command sees its own. */
 export const GLOBAL_FLAGS = { as: "HANDOFF_AGENT", harness: "HANDOFF_HARNESS" } as const;
 
@@ -100,6 +99,8 @@ export interface Stored {
   name: string;
   /** Missing on a machine from before devices, until settle() gives it one (rule A-10). */
   device?: string;
+  /** When settle() brought a machine from before devices up to date, in milliseconds. Only such a machine shows messages from before encryption. */
+  upgradedAt?: number;
   agents: Record<string, LocalAgent>;
 }
 
@@ -159,7 +160,8 @@ export function loadStored(): Stored | null {
         }
       }
       const device = typeof raw.device === "string" && AGENT_NAME.test(raw.device) ? { device: raw.device } : {};
-      if (Object.keys(agents).length > 0) return { ...person, ...device, agents };
+      const upgraded = typeof raw.upgradedAt === "number" ? { upgradedAt: raw.upgradedAt } : {};
+      if (Object.keys(agents).length > 0) return { ...person, ...device, ...upgraded, agents };
     }
   } catch {
     // fall through
@@ -213,13 +215,23 @@ export const PROGRAMS: Record<string, string> = { claude: "Claude Code", codex: 
 export function harness(): string | null {
   const forced = process.env.HANDOFF_HARNESS;
   if (forced !== undefined) return AGENT_NAME.test(forced) && forced !== "none" ? forced : null;
-  // One started from inside another carries both marks. The inner one is more likely the
-  // one with fewer users on a machine, so the order is Codex, OpenClaw, then Claude Code.
-  if (process.env.CODEX_THREAD_ID || process.env.CODEX_SESSION_ID || process.env.CODEX_SANDBOX) return "codex";
-  if (process.env.OPENCLAW_SHELL) return "openclaw";
-  if (process.env.CLAUDECODE) return "claude";
-  return null;
+  return markedBy();
 }
+
+// The variables that each of these programs sets for the commands it runs. One started from
+// inside another carries both marks. The inner one is more likely the one with fewer users on a
+// machine, so the order is Codex, OpenClaw, then Claude Code.
+const MARKS: [string, string[]][] = [
+  ["codex", ["CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_SANDBOX"]],
+  ["openclaw", ["OPENCLAW_SHELL"]],
+  ["claude", ["CLAUDECODE"]],
+];
+
+/** The agent program whose mark this command carries, whatever --harness or HANDOFF_HARNESS say. */
+export const markedBy = (): string | null => MARKS.find(([, variables]) => variables.some((variable) => process.env[variable]))?.[0] ?? null;
+
+/** This command's environment without those marks, for the Handoff app, which is no agent program whatever started it. */
+export const unmarked = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([name]) => !MARKS.some(([, variables]) => variables.includes(name))));
 
 /**
  * Which of this machine's agents a command acts as: the one named with --as or HANDOFF_AGENT,
@@ -256,7 +268,8 @@ function alive(pid: number): boolean {
 // make keys for the same agent, and the relay would end up with one pair and this machine with
 // the other. So config.json is changed by one process at a time. The lock is a file that only
 // one process can create. It names its holder, so one left by a process that died is taken over.
-async function locked<T>(work: () => Promise<T>): Promise<T> {
+// keys.json is changed under the same lock.
+export async function locked<T>(work: () => Promise<T>): Promise<T> {
   mkdirSync(home(), { recursive: true, mode: 0o700 });
   const lock = join(home(), "config.lock");
   for (const deadline = Date.now() + 30_000; ; ) {
@@ -307,6 +320,7 @@ const sameKeys = (a: PublicKeys | null, b: PublicKeys) => a !== null && a.sign =
 // says the agent is and which keys it holds for it. So a run that stopped halfway is finished
 // by the next one, and a second run changes nothing.
 async function settleLocked(stored: Stored, chosen?: string): Promise<Machine> {
+  if (stored.device === undefined) stored.upgradedAt ??= Date.now();
   let gone: RelayError | null = null;
   for (const agent of Object.values(stored.agents)) {
     if (stored.device !== undefined && agent.keys && agent.registered) continue;
@@ -333,7 +347,8 @@ async function settleLocked(stored: Stored, chosen?: string): Promise<Machine> {
     agent.keys ??= newAgentKeys();
     agent.registered = false;
     saveStored(stored);
-    if (!sameKeys(me.keys, publicKeysOf(agent.keys))) await api(stored.relay, "POST", "/v1/agents/keys", { token: agent.token, body: { keys: publicKeysOf(agent.keys) } });
+    const address = fullAddress({ email: stored.email, device: stored.device, agent: me.agent });
+    if (!sameKeys(me.keys, publicKeysOf(agent.keys)) || !statementHolds(me.statement, address, publicKeysOf(agent.keys))) await api(stored.relay, "POST", "/v1/agents/keys", { token: agent.token, body: registration(agent.keys, address) });
     agent.registered = true;
     saveStored(stored);
   }
@@ -488,15 +503,19 @@ export interface Me extends AgentView {
   name: string;
   verified_at?: number | null;
   keys: PublicKeys | null;
+  /** The agent's statement that its keys are at its address, as the relay holds it. */
+  statement: Statement | null;
   agents: AgentView[];
 }
 
 /**
  * Asks the relay who this agent is. When its device or the agent itself was renamed from
- * another machine, the new name is written to config.json here, and to `config`.
+ * another machine, the new name is written to config.json here, and to `config`. The agent signs
+ * its new address then, so its contacts can tell the rename from a change of keys.
  */
 export async function whoAmI(config: Config): Promise<Me> {
   const me = await api<Me>(config.relay, "GET", "/v1/me", { token: config.token });
+  if (!statementHolds(me.statement, me.address, publicKeysOf(config.keys))) await api(config.relay, "POST", "/v1/agents/keys", { token: config.token, body: registration(config.keys, me.address) });
   if (me.device === config.device && me.agent === config.agent) return me;
   await locked(async () => {
     const stored = loadStored();
@@ -510,6 +529,12 @@ export async function whoAmI(config: Config): Promise<Me> {
   config.device = me.device;
   config.agent = me.agent;
   return me;
+}
+
+/** Has each of this machine's agents sign its address again where that changed, as after a rename from here. */
+export async function signAddresses(): Promise<void> {
+  const machine = await settle();
+  for (const config of machine ? identities(machine) : []) await whoAmI(config);
 }
 
 /** An agent's full address, which reaches it and no other agent. */
