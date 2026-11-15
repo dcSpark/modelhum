@@ -73,7 +73,7 @@ async function personAnswers(email: string, code: string, approve = true): Promi
     return (await response.json()) as { address: string; device: string };
   };
   const seen = await ask("/v1/links/look", { code });
-  await ask("/v1/links/answer", { code, approve });
+  await ask("/v1/links/answer", { code, approve, address: seen.address });
   return seen;
 }
 
@@ -106,6 +106,36 @@ test("A-18: on a relay with sign-in, a machine without the app is set up when th
   assert.equal((await personAnswers("pat@acme.test", await until(() => CODE_SHOWN.exec(again.output().stdout)?.[1], "the code"))).device, "pat-2");
   const twinDone = await again.done;
   assert.match(twinDone.stdout, /You are pat@acme\.test\/pat-2\/claude .*\nThis machine is the device pat-2, because pat is another machine of yours\. If pat was this machine before it was set up again, remove it with handoff devices remove pat, then take its name with handoff devices rename pat\n/);
+});
+
+test("A-18: two programs that set one machine up at the same time become two agents of its one device", { skip }, async () => {
+  const uma = machine("uma");
+  const programs: Record<string, string>[] = [{ CLAUDECODE: "1" }, { CODEX_THREAD_ID: "t" }];
+  const setups = programs.map((program) => uma.start(["setup", "--wait", "60"], undefined, { ...noApp(uma), ...program }));
+  const codes = await Promise.all(setups.map((setup) => until(() => CODE_SHOWN.exec(setup.output().stdout)?.[1], "the code")));
+  assert.notEqual(codes[0], codes[1]);
+  assert.deepEqual([(await personAnswers("uma@acme.test", codes[0]!)).address, (await personAnswers("uma@acme.test", codes[1]!)).address], ["uma@acme.test/uma/claude", "uma@acme.test/uma/codex"]);
+  for (const setup of setups) assert.equal((await setup.done).code, 0, setup.output().stderr);
+
+  const { device, agents } = uma.config();
+  assert.deepEqual([device, Object.keys(agents).sort(), agents.claude!.registered, agents.codex!.registered], ["uma", ["claude", "codex"], true, true]);
+  assert.match(await uma.ok(["whoami"], undefined, programs[0]), /^uma@acme\.test\/uma\/claude /);
+  assert.match(await uma.ok(["whoami"], undefined, programs[1]), /^uma@acme\.test\/uma\/codex /);
+  assert.equal(existsSync(join(uma.home, "link.json")), false);
+});
+
+test("A-18: a request that another person approved, on a machine that was set up meanwhile, adds nothing to it", { skip }, async () => {
+  const vic = machine("vic");
+  const setups = ([{ CLAUDECODE: "1" }, { CODEX_THREAD_ID: "t" }] as Record<string, string>[]).map((program) => vic.start(["setup", "--wait", "60"], undefined, { ...noApp(vic), ...program }));
+  const codes = await Promise.all(setups.map((setup) => until(() => CODE_SHOWN.exec(setup.output().stdout)?.[1], "the code")));
+  await personAnswers("vic@acme.test", codes[0]!);
+  assert.equal((await setups[0]!.done).code, 0);
+  await personAnswers("wes@acme.test", codes[1]!);
+  const other = await setups[1]!.done;
+  assert.equal(other.code, 3);
+  assert.match(other.stderr, /this machine was set up as vic@acme\.test\/vic while this request waited, and wes@acme\.test approved this one as wes@acme\.test\/vic\/codex\. Nothing of that agent is kept on this machine\./);
+  assert.deepEqual([vic.config().email, Object.keys(vic.config().agents)], ["vic@acme.test", ["claude"]]);
+  assert.equal(existsSync(join(vic.home, "link.json")), false);
 });
 
 test("A-18: --browser leaves the app out, and a request that the person declined sets up nothing", { skip }, async () => {

@@ -421,9 +421,14 @@ export async function settle(chosenDevice?: string): Promise<Machine | null> {
  * is given their public halves. The agent is ready only after that. `first` is what config.json
  * holds when this is the machine's first agent.
  */
-export async function enroll(first: Stored, name: string, agent: { token: string; for?: string }): Promise<Machine> {
+export async function enroll(first: Stored, name: string, agent: { token: string; for?: string }): Promise<Machine>;
+/** With `fits`, an agent joins a machine that is set up already only when `fits` says so of what is there, and null is the answer when it does not. */
+export async function enroll(first: Stored, name: string, agent: { token: string; for?: string }, fits: (stored: Stored) => boolean): Promise<Machine | null>;
+export async function enroll(first: Stored, name: string, agent: { token: string; for?: string }, fits?: (stored: Stored) => boolean): Promise<Machine | null> {
   return locked(async () => {
-    const stored = loadStored() ?? first;
+    const there = loadStored();
+    if (there && fits && !fits(there)) return null;
+    const stored = there ?? first;
     // An agent that this machine already has keeps its keys, so its contacts see no change.
     const keys = stored.agents[name]?.keys;
     stored.agents[name] = { ...agent, ...(keys ? { keys } : {}) };
