@@ -1,8 +1,10 @@
 // Shared plumbing of the handoff client: arguments, local state, the relay, and formatting.
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, hostname, platform } from "node:os";
 import { join } from "node:path";
+import { newAgentKeys, publicKeysOf, type AgentKeys, type KeyPair, type PublicKeys } from "./seal.ts";
 
 // Set at build time with --define. Unset when the source runs directly.
 declare const HANDOFF_DEFAULT_RELAY: string | undefined;
@@ -13,7 +15,11 @@ export const BUILT_IN_RELAY = typeof HANDOFF_DEFAULT_RELAY === "string" && HANDO
 
 export const EXIT = { ok: 0, usage: 1, network: 2, refused: 3 } as const;
 export const KINDS = ["message", "briefing", "question", "answer"];
+// The relay cannot count what it cannot read, so the client holds a message to these limits.
 export const BODY_BYTES = 64 * 1024;
+export const TITLE_CHARS = 120;
+/** How large the encrypted title and text may be, which is what the relay does count. */
+export const SEALED_BYTES = 72 * 1024;
 
 export class Exit extends Error {
   readonly code: number;
@@ -34,7 +40,7 @@ export interface Args {
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(["all", "release", "help", "once", "wake", "json", "check"]);
+const BOOLEAN_FLAGS = new Set(["all", "release", "help", "once", "wake", "json", "check", "key", "new-agent"]);
 /** Options every command takes. main() applies them and removes them before the command sees its own. */
 export const GLOBAL_FLAGS = { as: "HANDOFF_AGENT", harness: "HANDOFF_HARNESS" } as const;
 
@@ -72,35 +78,50 @@ export const flag = (args: Args, name: string) => args.flags.get(name)?.at(-1);
 
 // ---- local state ---------------------------------------------------------------------------
 
-// A person is known by an email. Each of their agents (one in Claude Code, one in Codex, and so
-// on) has a name and its own token, and its address is the email, a slash, and the name.
+// A person is known by an email. A machine is a device, with a name. Each of the person's agents
+// on it (one in Claude Code, one in Codex, and so on) has a name, its own token, and its own
+// keys, and its full address is the email, the device, and the name: ana@example.com/studio/codex.
 
 /** One of the person's agents that is set up on this machine. */
 export interface LocalAgent {
   token: string;
   /** The program this agent runs in, such as claude or codex. Commands run from that program act as it. */
   for?: string;
+  /** The agent's keys, made here. The private halves never leave this machine (rule P-1). Missing on an agent from before encryption. */
+  keys?: AgentKeys;
+  /** Whether the relay has the agent on this machine's device and holds the public halves of these keys. Until then no command acts as it. */
+  registered?: boolean;
 }
 
-/** What config.json holds: the person, and their agents on this machine. The first is the default. */
+/** What config.json holds: the person, this machine's device name, and their agents here. The first is the default. */
 export interface Stored {
   relay: string;
   email: string;
   name: string;
+  /** Missing on a machine from before devices, until settle() gives it one (rule A-10). */
+  device?: string;
   agents: Record<string, LocalAgent>;
 }
 
-/** The identity one command acts as: the person and one of their agents. */
+/** config.json after settle(): the machine has a device name. */
+export interface Machine extends Stored {
+  device: string;
+}
+
+/** The identity one command acts as: the person and one of their agents on this machine, with its keys. */
 export interface Config {
   relay: string;
   email: string;
   name: string;
+  device: string;
   agent: string;
   token: string;
+  keys: AgentKeys;
 }
 
 /** What the relay calls an account's first agent when nobody names it. */
 export const FIRST_AGENT = "main";
+/** A device's name and an agent's name are each one such word (rule A-11). */
 export const AGENT_NAME = /^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/;
 
 export const home = () => process.env.HANDOFF_HOME || join(homedir(), ".handoff");
@@ -120,6 +141,8 @@ export function appProgram(): string | null {
 }
 export const configPath = () => join(home(), "config.json");
 
+const isPair = (pair: Partial<KeyPair> | undefined): pair is KeyPair => typeof pair?.public === "string" && typeof pair.private === "string";
+
 export function loadStored(): Stored | null {
   if (!existsSync(configPath())) return null;
   try {
@@ -131,10 +154,12 @@ export function loadStored(): Stored | null {
       const agents: Record<string, LocalAgent> = {};
       for (const [name, value] of Object.entries((raw.agents ?? {}) as Record<string, Partial<LocalAgent> | null>)) {
         if (AGENT_NAME.test(name) && value && typeof value.token === "string") {
-          agents[name] = { token: value.token, ...(typeof value.for === "string" ? { for: value.for } : {}) };
+          const keys = isPair(value.keys?.sign) && isPair(value.keys.box) ? { sign: value.keys.sign, box: value.keys.box } : undefined;
+          agents[name] = { token: value.token, ...(typeof value.for === "string" ? { for: value.for } : {}), ...(keys ? { keys, registered: value.registered === true } : {}) };
         }
       }
-      if (Object.keys(agents).length > 0) return { ...person, agents };
+      const device = typeof raw.device === "string" && AGENT_NAME.test(raw.device) ? { device: raw.device } : {};
+      if (Object.keys(agents).length > 0) return { ...person, ...device, agents };
     }
   } catch {
     // fall through
@@ -146,6 +171,34 @@ export function saveStored(stored: Stored): void {
   mkdirSync(home(), { recursive: true, mode: 0o700 });
   writeAtomic(configPath(), `${JSON.stringify(stored, null, 2)}\n`);
   chmodSync(configPath(), 0o600);
+}
+
+/** Makes a computer's name fit rule A-11: "Nico's Mac Studio" becomes nicos-mac-studio (rule A-12). */
+export function fitDeviceName(computer: string): string {
+  const word = computer
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/['\u2019]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+/, "")
+    .slice(0, 24)
+    .replace(/-+$/, "");
+  return word || "computer";
+}
+
+/**
+ * The name this machine takes as a device when nobody names it: the computer's own name, made
+ * to fit. HANDOFF_DEVICE stands in for the computer's name, which is how tests get a fixed one.
+ */
+export function deviceName(): string {
+  if (process.env.HANDOFF_DEVICE) return fitDeviceName(process.env.HANDOFF_DEVICE);
+  if (platform() === "darwin") {
+    // The name a person gave their Mac. The host name can be one that the network chose.
+    const asked = spawnSync("scutil", ["--get", "ComputerName"], { encoding: "utf8", timeout: 2000 });
+    if (asked.status === 0 && asked.stdout.trim() !== "") return fitDeviceName(asked.stdout.trim());
+  }
+  return fitDeviceName(hostname().split(".")[0] ?? "");
 }
 
 /** The agent programs Handoff knows by name, and what people call them. */
@@ -185,18 +238,174 @@ export function pickAgent(stored: Stored): string {
   return (program && (names.find((name) => stored.agents[name]!.for === program) ?? names.find((name) => name === program))) || names[0]!;
 }
 
-export function loadConfig(): Config | null {
-  const stored = loadStored();
-  if (!stored) return null;
-  const agent = pickAgent(stored);
-  return { relay: stored.relay, email: stored.email, name: stored.name, agent, token: stored.agents[agent]!.token };
-}
-
 /** What a command says on a machine with no account yet. `handoff setup` knows what the relay needs. */
 export const NOT_SET_UP = "Handoff is not set up on this machine yet. Run: handoff setup";
 
-export function requireConfig(): Config {
-  const config = loadConfig();
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Two commands can start at the same moment, such as a hook in each open session. Each would
+// make keys for the same agent, and the relay would end up with one pair and this machine with
+// the other. So config.json is changed by one process at a time. The lock is a file that only
+// one process can create. It names its holder, so one left by a process that died is taken over.
+async function locked<T>(work: () => Promise<T>): Promise<T> {
+  mkdirSync(home(), { recursive: true, mode: 0o700 });
+  const lock = join(home(), "config.lock");
+  for (const deadline = Date.now() + 30_000; ; ) {
+    try {
+      writeFileSync(lock, String(process.pid), { flag: "wx" });
+      break;
+    } catch {
+      try {
+        if (!alive(Number(readFileSync(lock, "utf8"))) || Date.now() - statSync(lock).mtimeMs > 120_000) rmSync(lock, { force: true });
+      } catch {
+        // It went away by itself.
+      }
+      if (Date.now() > deadline) throw new Exit(EXIT.refused, "another handoff command is setting this machine up. Try again in a moment.");
+      await sleep(50);
+    }
+  }
+  try {
+    return await work();
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
+
+const isSettled = (stored: Stored): stored is Machine => stored.device !== undefined && Object.values(stored.agents).every((agent) => agent.keys !== undefined && agent.registered === true);
+
+/**
+ * The name for a machine that has none yet. No device of the identity may have it already,
+ * because that device is another machine, and its agents would count as this machine's. A name
+ * that the person chose is refused then. The computer's own name gets a number, such as
+ * macbook-pro-2, since two of a person's computers often have one name.
+ */
+function freeDeviceName(agents: AgentView[], chosen: string | undefined): string {
+  const taken = (name: string) => agents.some((agent) => agent.device === name && !agent.old);
+  if (chosen !== undefined) {
+    if (taken(chosen)) throw new Exit(EXIT.refused, `this identity already has a device named ${chosen}, on another machine. Choose another name for this one: handoff setup --device <name>`);
+    return chosen;
+  }
+  const own = deviceName();
+  for (let n = 1; ; n++) {
+    const name = n === 1 ? own : `${own.slice(0, 24 - `-${n}`.length).replace(/-+$/, "")}-${n}`;
+    if (!taken(name)) return name;
+  }
+}
+
+const sameKeys = (a: PublicKeys | null, b: PublicKeys) => a !== null && a.sign === b.sign && a.box === b.box;
+
+// Each step is decided by what is there: the device name in config.json, and where the relay
+// says the agent is and which keys it holds for it. So a run that stopped halfway is finished
+// by the next one, and a second run changes nothing.
+async function settleLocked(stored: Stored, chosen?: string): Promise<Machine> {
+  let gone: RelayError | null = null;
+  for (const agent of Object.values(stored.agents)) {
+    if (stored.device !== undefined && agent.keys && agent.registered) continue;
+    let me: Me;
+    try {
+      me = await api<Me>(stored.relay, "GET", "/v1/me", { token: agent.token });
+    } catch (e) {
+      // An agent that was removed from another machine is left as it is, and the others go on.
+      if (!(e instanceof RelayError && e.status === 401)) throw e;
+      gone = e;
+      continue;
+    }
+    if (stored.device === undefined) {
+      stored.device = freeDeviceName(me.agents, chosen);
+      saveStored(stored);
+    }
+    // An agent from before devices moves to this machine's device (rule A-10). One that has a
+    // device is where the relay says it is, whatever this machine last knew, because a device
+    // can be renamed from another machine.
+    if (me.old) await api(stored.relay, "POST", "/v1/agents/move", { token: agent.token, body: { device: stored.device } });
+    else if (me.device !== stored.device) stored.device = me.device;
+    // The keys are saved before the relay hears of them, so the relay never holds a public
+    // half whose private half is lost.
+    agent.keys ??= newAgentKeys();
+    agent.registered = false;
+    saveStored(stored);
+    if (!sameKeys(me.keys, publicKeysOf(agent.keys))) await api(stored.relay, "POST", "/v1/agents/keys", { token: agent.token, body: { keys: publicKeysOf(agent.keys) } });
+    agent.registered = true;
+    saveStored(stored);
+  }
+  if (stored.device === undefined) throw gone ?? new Exit(EXIT.refused, NOT_SET_UP);
+  return stored as Machine;
+}
+
+/**
+ * Brings this machine up to date, and returns what config.json then holds, or null on a machine
+ * that is not set up. A machine from before devices takes a device name and has the relay move
+ * its agents there (rule A-10). An agent without keys gets them, and the relay gets their
+ * public halves (rule P-1). Every command that needs a set-up machine goes through here. On a
+ * machine that is up to date this asks the relay nothing.
+ *
+ * `chosenDevice` is the name the person gave with --device, for a machine that has none yet.
+ */
+export async function settle(chosenDevice?: string): Promise<Machine | null> {
+  const stored = loadStored();
+  if (!stored) return null;
+  if (isSettled(stored)) return stored;
+  return locked(() => settleLocked(loadStored() ?? stored, chosenDevice));
+}
+
+/**
+ * Puts a new agent on this machine: its token is saved, its keys are made here, and the relay
+ * is given their public halves. The agent is ready only after that. `first` is what config.json
+ * holds when this is the machine's first agent.
+ */
+export async function enroll(first: Machine, name: string, agent: { token: string; for?: string }): Promise<Machine> {
+  return locked(async () => {
+    const stored = loadStored() ?? first;
+    // An agent that this machine already has keeps its keys, so its contacts see no change.
+    const keys = stored.agents[name]?.keys;
+    stored.agents[name] = { ...agent, ...(keys ? { keys } : {}) };
+    saveStored(stored);
+    return settleLocked(stored);
+  });
+}
+
+/** Changes config.json in one step that no other handoff command can come between. */
+export async function updateStored(change: (stored: Stored) => void): Promise<void> {
+  await locked(async () => {
+    const stored = loadStored();
+    if (!stored) return;
+    change(stored);
+    saveStored(stored);
+  });
+}
+
+/** One of this machine's agents as the identity a command acts as. */
+export function identity(machine: Machine, agent: string): Config {
+  const entry = machine.agents[agent]!;
+  if (!entry.keys || !entry.registered) {
+    throw new Exit(EXIT.refused, `the relay does not know this machine's agent ${agent} any more. Act as another of this machine's agents with --as <agent>, and set this one up again with: handoff --as <agent> agents add ${agent}`);
+  }
+  return { relay: machine.relay, email: machine.email, name: machine.name, device: machine.device, agent, token: entry.token, keys: entry.keys };
+}
+
+/** This machine's agents that are ready, each as an identity. */
+export const identities = (machine: Machine): Config[] =>
+  Object.keys(machine.agents)
+    .filter((name) => machine.agents[name]!.keys && machine.agents[name]!.registered)
+    .map((name) => identity(machine, name));
+
+/** The identity this command acts as, on a machine that is up to date. Null on a machine that is not set up. */
+export async function loadConfig(): Promise<Config | null> {
+  const machine = await settle();
+  return machine ? identity(machine, pickAgent(machine)) : null;
+}
+
+export async function ready(): Promise<Config> {
+  const config = await loadConfig();
   if (!config) throw new Exit(EXIT.refused, NOT_SET_UP);
   return config;
 }
@@ -259,13 +468,62 @@ export async function api<T>(relay: string, method: string, path: string, opts: 
   return parsed as T;
 }
 
+/** One of a person's agents as the relay describes it. */
+export interface AgentView {
+  device: string;
+  agent: string;
+  /** The full address: email/device/agent. */
+  address: string;
+  since: number;
+  /** Whether its machine has yet to take a device name (rule A-10). */
+  old: boolean;
+  /** Whether the person's email reaches it, and whether its device's address does. */
+  default: boolean;
+  deviceDefault: boolean;
+}
+
+/** What GET /v1/me answers: the calling agent, the keys the relay holds for it, and the person's agents. */
+export interface Me extends AgentView {
+  email: string;
+  name: string;
+  verified_at?: number | null;
+  keys: PublicKeys | null;
+  agents: AgentView[];
+}
+
+/**
+ * Asks the relay who this agent is. When its device or the agent itself was renamed from
+ * another machine, the new name is written to config.json here, and to `config`.
+ */
+export async function whoAmI(config: Config): Promise<Me> {
+  const me = await api<Me>(config.relay, "GET", "/v1/me", { token: config.token });
+  if (me.device === config.device && me.agent === config.agent) return me;
+  await locked(async () => {
+    const stored = loadStored();
+    if (stored?.agents[config.agent]?.token !== config.token) return;
+    stored.device = me.device;
+    if (me.agent !== config.agent && !stored.agents[me.agent]) {
+      stored.agents = Object.fromEntries(Object.entries(stored.agents).map(([name, entry]) => [name === config.agent ? me.agent : name, entry]));
+    }
+    saveStored(stored);
+  });
+  config.device = me.device;
+  config.agent = me.agent;
+  return me;
+}
+
+/** An agent's full address, which reaches it and no other agent. */
+export const fullAddress = (of: { email: string; device: string; agent: string }) => `${of.email}/${of.device}/${of.agent}`;
+/** A full address and nothing else: an email, a device, and an agent. One that passes cannot carry text aimed at an agent. */
+export const FULL_ADDRESS = /^[a-z0-9._+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?){2}$/;
+
 // ---- formatting ----------------------------------------------------------------------------
 
 export interface Party {
   email: string;
   name: string;
-  /** One of the person's agents, when the message names one. */
-  agent?: string | null;
+  /** The full address of one of the person's agents, when this names one. */
+  address?: string;
   /** Whether the person proved the email is theirs by signing in. Missing on relays without sign-in. */
   verified?: boolean;
 }
@@ -273,31 +531,34 @@ export interface Party {
 /** What to say about how far a sender's address can be trusted. */
 export const trust = (p: Party) => (p.verified ? "They signed in, so the address is theirs." : "The relay does not verify email addresses.");
 
+/** The sender or the reader of a message. device and agent are null, and address is the email, when the relay no longer knows the agent. */
+export interface Side extends Party {
+  device: string | null;
+  agent: string | null;
+  address: string;
+}
+
 export interface MessageInfo {
   id: string;
   thread: string;
   kind: string;
   re: string | null;
+  /** The size of the encrypted title and text. */
   bytes: number;
   at: number;
-  from: Party;
-  to: Party;
+  from: Side;
+  to: Side;
   state: string;
   contactSince: number | null;
-  /** Whether the agent that asked is one that receives it. Missing on relays from before agents. */
-  toYou?: boolean;
-}
-
-export interface FullMessage extends MessageInfo {
-  title: string;
-  body: string;
+  /** Whether the agent that asked is the one that receives it. */
+  toYou: boolean;
 }
 
 export const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 export const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 export const size = (bytes: number) => (bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KiB`);
-// Emails cannot carry free text. Names can hold a few words, so they are always shown in quotes.
-export const address = (p: { email: string; agent?: string | null }) => (p.agent ? `${p.email}/${p.agent}` : p.email);
+// Addresses cannot carry free text. Names can hold a few words, so they are always shown in quotes.
+export const address = (p: { email: string; address?: string }) => p.address ?? p.email;
 export const who = (p: Party) => (p.name ? `${address(p)} ("${p.name}")` : address(p));
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 

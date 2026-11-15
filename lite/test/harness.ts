@@ -5,7 +5,7 @@
 // address of a relay that is already running, to test that one instead of starting the Node relay.
 
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,7 @@ import { after, before } from "node:test";
 import assert from "node:assert/strict";
 import type { RelayOptions } from "../relay/src/core.ts";
 import type { FileStore } from "../relay/src/downloads.ts";
+import { sealMessage, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
 import { serve, sqliteSql } from "../relay/src/node.ts";
 
 const SOURCE = join(import.meta.dirname, "../client/src/handoff.ts");
@@ -72,6 +73,7 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
   });
 
   // One simulated machine: its own state folder and its own home directory, the same relay.
+  // Its name is its device name too, so that no test depends on what this computer is called.
   function machine(name: string) {
     const home = join(root, name);
     const userHome = join(root, `${name}-userhome`);
@@ -80,6 +82,7 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
       PATH: process.env.PATH,
       HOME: userHome,
       HANDOFF_HOME: home,
+      HANDOFF_DEVICE: name,
       HANDOFF_RELAY: relay.url,
       // Notifications go to a file, so a test run shows nothing on the desktop.
       HANDOFF_NOTIFY_LOG: join(root, `${name}-notifications.log`),
@@ -124,10 +127,40 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
       assert.equal(result.code, 0, `handoff ${args.join(" ")} failed: ${result.stderr}${result.stdout}`);
       return result.stdout;
     };
-    return { home, userHome, notifications: join(root, `${name}-notifications.log`), env: environment, run, ok, start };
+    /** What config.json holds on this machine. Only tests read it: an agent never does. */
+    const config = () => JSON.parse(readFileSync(join(home, "config.json"), "utf8")) as StoredConfig;
+
+    /**
+     * Sends as a client that skips its own checks would: the message goes straight to the relay,
+     * sealed for the agent that the address reaches. It is signed with the agent's own keys, or
+     * with `signer`, which makes a message whose signature does not hold.
+     */
+    const sendRaw = async (agent: string, to: string, content: { title?: string; body: string }, signer?: AgentKeys): Promise<string> => {
+      const { token, keys } = config().agents[agent]!;
+      const ask = async (method: string, path: string, body?: object) => {
+        const response = await fetch(`${relay.url}${path}`, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+        assert.ok(response.ok, `${method} ${path} answered ${response.status}`);
+        return (await response.json()) as Record<string, unknown>;
+      };
+      const from = (await ask("GET", "/v1/me")).address as string;
+      const found = (await ask("GET", `/v1/keys?address=${encodeURIComponent(to)}`)) as { address: string; keys: PublicKeys };
+      const envelope = { from, to: found.address, kind: "message", re: null };
+      const sealed = sealMessage({ title: content.title ?? "", body: content.body }, envelope, found.keys, signer ?? keys);
+      return (await ask("POST", "/v1/messages", { ...envelope, sealed })).id as string;
+    };
+    return { home, userHome, notifications: join(root, `${name}-notifications.log`), env: environment, run, ok, start, config, sendRaw };
   }
 
   return { relay, machine };
+}
+
+/** config.json as the client writes it. */
+export interface StoredConfig {
+  relay: string;
+  email: string;
+  name: string;
+  device?: string;
+  agents: Record<string, { token: string; for?: string; keys: AgentKeys; registered?: boolean }>;
 }
 
 export const messageId = (text: string) => /msg_[0-9A-Z]{26}/.exec(text)![0];

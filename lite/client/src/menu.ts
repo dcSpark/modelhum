@@ -1,6 +1,7 @@
-// `handoff status` says in one answer how this machine is set up: the person, their agents,
-// contacts and waiting requests, and whether sessions hear notices. With --json it is what the
-// Handoff app reads about this machine. It carries counts, names, and addresses, and no message text.
+// `handoff status` says in one answer how this machine is set up: the person, the device, their
+// agents, contacts and waiting requests, and whether sessions hear notices. With --json it is
+// what the Handoff app reads about this machine. It carries counts, names, and addresses, and no
+// message text.
 //
 // `handoff menu` opens the Handoff app on macOS, which lives in the menu bar, or makes it open
 // at login.
@@ -9,7 +10,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { api, appProgram, Exit, EXIT, flag, loadStored, NOT_SET_UP, only, out, pickAgent, plural, PROGRAMS, RelayError, VERSION, who, writeAtomic, type Args, type Party } from "./lib.ts";
+import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, identity, loadStored, NOT_SET_UP, only, out, pickAgent, plural, PROGRAMS, RelayError, settle, VERSION, who, whoAmI, writeAtomic, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
 import { hooksState, launchdStart, run, watcherState, xml } from "./notices.ts";
 
 const MENU_LABEL = "io.dcspark.handoff.menu";
@@ -36,6 +37,18 @@ export function askApp(request: string): boolean {
   return true;
 }
 
+/**
+ * What `handoff status --json` prints. The Handoff app reads it to know this machine.
+ *
+ *   device      this machine's device name. On a machine that is not set up, the name it would
+ *               take, which is the device the app makes this machine's first agent on.
+ *   you         the name of the agent a command acts as outside Claude Code and Codex.
+ *   agents[]    every agent of the person. `here` says that it is on this machine, and then
+ *               `name` is what --as takes. `default` says that the person's email reaches it,
+ *               and `deviceDefault` that email/device does. Both are null when the relay could
+ *               not be asked.
+ *   contacts[]  each contact with their agents, by full address.
+ */
 interface Status {
   version: string;
   setUp: boolean;
@@ -45,12 +58,12 @@ interface Status {
   relay: string | null;
   email: string | null;
   name: string | null;
-  /** The agent a command acts as when it is run outside Claude Code and Codex. */
+  device: string;
   you: string | null;
-  /** Unread messages across this machine's agents. One that several agents see counts once. */
+  /** Unread messages across this machine's agents. */
   unread: number;
-  agents: { name: string; here: boolean; program: string | null; unread: number | null }[];
-  contacts: { email: string; name: string; agents: string[] }[];
+  agents: { name: string; device: string; address: string; here: boolean; program: string | null; unread: number | null; default: boolean | null; deviceDefault: boolean | null }[];
+  contacts: { email: string; name: string; agents: { device: string; agent: string; address: string; default: boolean; deviceDefault: boolean }[] }[];
   incoming: { email: string; name: string }[];
   outgoing: { email: string }[];
   hooks: ReturnType<typeof hooksState>;
@@ -60,6 +73,7 @@ interface Status {
 
 async function gather(): Promise<Status> {
   const watcher = watcherState();
+  const before = loadStored();
   const status: Status = {
     version: VERSION,
     setUp: false,
@@ -68,6 +82,7 @@ async function gather(): Promise<Status> {
     relay: null,
     email: null,
     name: null,
+    device: before?.device ?? deviceName(),
     you: null,
     unread: 0,
     agents: [],
@@ -78,39 +93,51 @@ async function gather(): Promise<Status> {
     watcher: { running: watcher.running, service: watcher.service },
     menu: { available: platform() === "darwin" && appProgram() !== null, atLogin: platform() === "darwin" && existsSync(menuPlist()) },
   };
-  const stored = loadStored();
-  if (!stored) return status;
-  const you = pickAgent(stored);
-  const token = stored.agents[you]!.token;
-  Object.assign(status, { setUp: true, relay: stored.relay, email: stored.email, name: stored.name, you });
+  if (!before) return status;
   const ids = new Map<string, string[]>(Object.entries(watcher.unread));
-  const count = () => {
-    for (const agent of status.agents) if (agent.here) agent.unread = ids.get(agent.name)?.length ?? null;
+  // What this machine knows by itself, which is all there is when the relay is out of reach.
+  const local = (stored: Stored) => {
+    // The program whose commands act as an agent: the one it is bound to, or the one it is named
+    // after when no other agent here is bound to that program. This is how a command picks too.
+    const bound = new Set(Object.values(stored.agents).map((entry) => entry.for));
+    const device = stored.device ?? status.device;
+    Object.assign(status, { setUp: true, relay: stored.relay, email: stored.email, name: stored.name, device, you: pickAgent(stored) });
+    status.agents = Object.keys(stored.agents).map((name) => ({
+      name,
+      device,
+      address: fullAddress({ email: stored.email, device, agent: name }),
+      here: true,
+      program: stored.agents[name]!.for ?? (name in PROGRAMS && !bound.has(name) ? name : null),
+      unread: ids.get(name)?.length ?? null,
+      default: null,
+      deviceDefault: null,
+    }));
     status.unread = new Set([...ids.values()].flat()).size;
   };
-  // The program whose commands act as an agent: the one it is bound to, or the one it is named
-  // after when no other agent here is bound to that program. This is how a command picks too.
-  const bound = new Set(Object.values(stored.agents).map((entry) => entry.for));
-  const programOf = (name: string) => stored.agents[name]!.for ?? (name in PROGRAMS && !bound.has(name) ? name : null);
-  status.agents = Object.keys(stored.agents).map((name) => ({ name, here: true, program: programOf(name), unread: null }));
-  count();
+  local(before);
   try {
-    const [list, contacts] = await Promise.all([
-      api<{ agents: { name: string }[] }>(stored.relay, "GET", "/v1/agents", { token }),
-      api<{ contacts: (Party & { agents?: string[] })[]; incoming: Party[]; outgoing: { email: string }[] }>(stored.relay, "GET", "/v1/contacts", { token }),
-    ]);
+    const machine = (await settle())!;
+    const me = await whoAmI(identity(machine, pickAgent(machine)));
+    // A name that was changed from another machine is in config.json by now.
+    const stored = loadStored()!;
+    const contacts = await api<{ contacts: (Party & { agents: AgentView[] })[]; incoming: Party[]; outgoing: { email: string }[] }>(stored.relay, "GET", "/v1/contacts", { token: stored.agents[pickAgent(stored)]!.token });
     // What each agent on this machine has unread: from the watcher when it runs, else from the relay.
-    for (const agent of status.agents) {
-      if (!ids.has(agent.name)) {
-        const inbox = await api<{ messages: { id: string }[] }>(stored.relay, "GET", "/v1/inbox", { token: stored.agents[agent.name]!.token });
-        ids.set(agent.name, inbox.messages.map((m) => m.id));
-      }
+    for (const [name, entry] of Object.entries(stored.agents)) {
+      if (ids.has(name) || !entry.registered) continue;
+      const inbox = await api<{ messages: { id: string }[] }>(stored.relay, "GET", "/v1/inbox", { token: entry.token });
+      ids.set(name, inbox.messages.map((m) => m.id));
     }
-    count();
-    for (const remote of list.agents) {
-      if (!stored.agents[remote.name]) status.agents.push({ name: remote.name, here: false, program: null, unread: null });
+    local(stored);
+    for (const remote of me.agents) {
+      const here = status.agents.find((agent) => agent.device === remote.device && agent.name === remote.agent);
+      if (here) Object.assign(here, { default: remote.default, deviceDefault: remote.deviceDefault });
+      else status.agents.push({ name: remote.agent, device: remote.device, address: remote.address, here: false, program: null, unread: null, default: remote.default, deviceDefault: remote.deviceDefault });
     }
-    status.contacts = contacts.contacts.map((c) => ({ email: c.email, name: c.name, agents: c.agents ?? [] }));
+    status.contacts = contacts.contacts.map((c) => ({
+      email: c.email,
+      name: c.name,
+      agents: c.agents.map((a) => ({ device: a.device, agent: a.agent, address: a.address, default: a.default, deviceDefault: a.deviceDefault })),
+    }));
     status.incoming = contacts.incoming.map((c) => ({ email: c.email, name: c.name }));
     status.outgoing = contacts.outgoing.map((c) => ({ email: c.email }));
   } catch (e) {
@@ -130,8 +157,10 @@ export async function status(args: Args): Promise<void> {
   else {
     out(`${who({ email: s.email!, name: s.name! })} on ${s.relay}`);
     if (s.problem) out(`The relay could not be asked: ${s.problem}`);
-    const notes = (a: Status["agents"][number]) => [a.name === s.you ? "you" : "", a.here ? "" : "on another machine", a.unread !== null ? `${a.unread} unread` : ""].filter(Boolean).join(", ");
-    out(`Agents: ${s.agents.map((a) => `${a.name}${notes(a) ? ` (${notes(a)})` : ""}`).join(", ")}`);
+    out(`Device: ${s.device}`);
+    // An agent on this machine is listed by its name, and one elsewhere with its device.
+    const notes = (a: Status["agents"][number]) => [a.here && a.name === s.you ? "you" : "", a.here ? "" : "on another device", a.unread !== null ? `${a.unread} unread` : ""].filter(Boolean).join(", ");
+    out(`Agents: ${s.agents.map((a) => `${a.here ? a.name : `${a.device}/${a.name}`}${notes(a) ? ` (${notes(a)})` : ""}`).join(", ")}`);
     out(`Contacts: ${s.contacts.length}. ${plural(s.incoming.length, "request")} waiting for you${s.incoming.length > 0 ? `, from ${s.incoming.map((c) => c.email).join(", ")}` : ""}.`);
   }
   out(`Notices in sessions: ${s.hooks.filter((h) => h.present).map((h) => `${h.name} ${h.on ? "on" : "off"}`).join(", ") || "neither Claude Code nor Codex is on this machine"}.`);
