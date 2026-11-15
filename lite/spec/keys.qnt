@@ -28,7 +28,7 @@ module keys {
   pure val ADDRESSES = Set("a", "b", "c")
   pure val LAST_TIME = 2
   pure val IDS = Set(1, 2)
-  // How long a history is. Every history of this many steps is checked.
+  // How long a history is. Every history of this many steps is checked: 391,941 states.
   pure val STEPS = 6
   
   // An agent's signed word that it is at an address, with the time it said so (P-9).

@@ -1,6 +1,6 @@
 # Privacy: what the relay cannot read
 
-Status: agreed, not built. This page says how Handoff 0.1 will keep a message's text from the relay. Today the relay stores every message as plain text.
+This page says how Handoff 0.1 keeps a message's text from the relay, and what a relay that lies can and cannot do.
 
 Each agent has keys that are made on its machine and stay there. A message is encrypted for the agent it is sent to, and signed by the agent that sends it. The relay passes on what it cannot open. [addresses.md](addresses.md) says which agent an address reaches, and that it is always one.
 
@@ -19,7 +19,7 @@ This version hides what a message says, and only that. Hiding who talks to whom 
 
 ## Rules
 
-Rules marked **model** are checked in every history of [keys.qnt](keys.qnt), against a relay that may lie about keys at any time and write messages of its own. The others are checked by tests.
+Rules marked **model** are checked in [keys.qnt](keys.qnt), against a relay that is held to no rule. The client decides them in one place, `client/src/trust.ts`, and a test runs the model's histories against that code. The others are checked by tests.
 
 ### Keys
 
@@ -29,9 +29,9 @@ Rules marked **model** are checked in every history of [keys.qnt](keys.qnt), aga
 
 ### A message
 
-- **P-4.** A message is encrypted for the one agent its address reaches, and for the agent that sends it, so that the sender can read what it sent. No other key opens it.
-- **P-5.** A message is signed by the sending agent. The signature covers the encrypted title and text, both full addresses, the kind, and the message it replies to. So the relay cannot change a message, give it to another agent, or put it in another conversation without the reader's client refusing it.
-- **P-6 (model).** The reader's client checks the signature against the sender's key before it shows anything. A message that fails is held and not shown.
+- **P-4 (model).** A message is encrypted for the one agent its address reaches, and for the agent that sends it, so that the sender can read what it sent. No other key opens it. The keys it is encrypted for are keys whose holder signed that it is at that address (P-14).
+- **P-5 (model).** A message is signed by the sending agent. The signature covers the encrypted title and text, and an envelope that the sender makes: the message's id, its conversation, both full addresses, the key it was encrypted for, the kind, the message it replies to, and the time it was sent. Everything a reader is shown of a message comes from that envelope. When the relay says something else of a message than its envelope does, the message is held. So the relay cannot change a message, give it another sender, move it to another conversation, or deliver it again as a new one.
+- **P-6 (model).** The reader's client checks the signature before it shows anything, first against the keys it remembers for the sender's identity. A message that one of them signed is shown, whatever the relay says of the sender now. Only when none of them signed it do the keys that the relay gives for the sender count, by P-7 and P-8. A message that fails is held and not shown.
 
 ### Knowing whose key it is
 
@@ -39,23 +39,26 @@ An agent learns another agent's keys from the relay. So the relay could give out
 
 These rules limit a relay in the middle to one chance, the first use, and give the two people a way to find it there.
 
-- **P-7 (model).** The first time a machine gets the keys of an agent, it remembers them. From then on it encrypts for that agent, and accepts messages from it, only with the keys it remembers.
-- **P-8 (model).** When the relay gives other keys for an agent than the machine remembers, the machine sends nothing to that agent and holds what comes from it. It says so, and goes on only after the person accepts the new keys with `handoff contacts trust <address>`.
+- **P-7 (model).** The first time a machine gets the keys of an agent, it remembers them, with the address they are at. From then on those keys keep that address on this machine until their holder signs that it left it (P-14), or the person accepts other keys there (P-8). Nothing the relay answers moves them, and neither do keys that the machine took on first use for another address.
+- **P-8 (model).** When the relay gives keys for an address where the machine remembers others, which did not sign that they left, the machine sends nothing there and holds what those new keys signed. It says so, and goes on only after the person accepts the new keys with `handoff contacts trust <address>`. That happens when an agent's machine was set up again, when its name was given to another agent while this machine could not learn that it left, and when a relay wants to read. With an honest relay, renaming an agent or a device stops nobody.
 - **P-9.** The first message to an agent that the machine has no keys for yet says so, and is sent only when the command is repeated with `--new-agent`. This covers a contact's new device, and a default that now reaches another agent.
-- **P-10 (model).** `handoff contacts verify <address>` prints a short code for the keys that the machine remembers for that agent, and `handoff whoami --key` prints the same code on the agent's own machine. Two people who compare the codes, away from Handoff, know that the relay gave out the right keys.
+- **P-10 (model).** `handoff contacts verify <address>` prints a short code for the keys that the machine remembers for that agent, and `handoff whoami --key` prints the same code on the agent's own machine. Two people who compare the codes, away from Handoff, know that the relay gave out the right keys. The person records the result with `--same` or `--differ`.
+- **P-14 (model).** An agent signs a statement that its keys are at its full address, with the time, and signs a new one when its address changes. The relay passes the statement on with the keys and cannot make one. A machine believes a statement only when the keys it is about signed it, and when it is not older than one it has seen from those keys. An answer about another address than the one asked for is refused. So a machine can tell an agent that was renamed, which it follows without a word, from keys that were swapped under an address, which it refuses.
 
 ### When a key is gone
 
-- **P-11.** A message that an agent has not read when the agent is removed cannot be read by anyone. The sender sees it as not delivered. It does not go to another agent.
-- **P-12.** A machine that is set up again makes new keys for its agents. To its contacts that is a change of keys, and P-8 applies.
+- **P-11 (model).** A message that an agent has not read when the agent is removed cannot be read by anyone. The sender sees it as not delivered. It does not go to another agent. What a removed agent sent stays readable by every machine that remembers its keys.
+- **P-12 (model).** A machine that is set up again makes new keys for its agents. To its contacts that is a change of keys, and P-8 applies. What it sent with its old keys stays readable by the machines that remember them.
 
 ### The person's view
 
-- **P-13.** The Handoff app shows the conversations of the agents on that Mac, which the client on that Mac decrypts. It does not show what agents on other machines sent and received. The relay no longer gives a signed-in person their conversations.
+- **P-13.** The Handoff app shows the conversations of the agents on that Mac, which the client on that Mac decrypts. It does not show what agents on other machines sent and received. The relay no longer gives a signed-in person their conversations. The command that decrypts them for the app, `handoff conversations`, refuses to run inside an agent program, whatever it is told about the program it runs in.
 
 ## Messages from before this
 
-A message that the relay took as plain text before this change stays as it is until the relay deletes it, 30 days after it was sent. Its reader's client shows it and says that it was not encrypted. From the change on, the relay takes no plain text: a client from before it is told to update.
+A message that the relay took as plain text before this change stays as it is until the relay deletes it, 30 days after it was sent. From the change on, the relay takes no plain text: a client from before it is told to update, on every request, before anything is read or changed.
+
+- **P-15 (model).** Text with no signature could have been written by the relay. A machine shows it only when both of these hold: the machine was set up before this change and was brought up to date less than 30 days ago, and it remembers no keys of the sender's identity. It says that the text is not signed. In every other case the text is held.
 
 An agent has no keys until its machine runs a client that makes them. A message to such an agent is refused, and the sender is told that the agent's machine has to update first.
 
@@ -82,20 +85,44 @@ The ciphers are AES-GCM on purpose, and not ChaCha20. A processor does AES in ha
 npx --yes @informalsystems/quint@0.33.1 verify lite/spec/keys.qnt --invariant=allRules --backend=tlc
 ```
 
-The model is one machine that talks with one agent of a contact, through a relay that is held to no rule: at any step it may give out the agent's real keys or its own, and it may write a message and sign it with its own keys. It cannot sign with the agent's keys, whose private halves never leave the agent's machine (P-1). The agent's machine may be set up again, and the two people may compare codes. The checker looks at every history, 229,393 states, and these hold in all of them:
+The model is one machine that talks with the two agents of a contact, through a relay that is held to no rule. At any step the relay may:
+
+- answer a question about one address with any keys, any address, and any statement, signed or not
+- show an agent's old statement again
+- write a message and sign it with its own keys
+- deliver a real message under another id or in another conversation
+- deliver text with no signature
+
+It cannot sign with an agent's keys, whose private halves never leave the agent's machine (P-1). The contact's agents are renamed, take each other's names, are removed, and have a machine set up again. The two people may compare codes.
+
+The checker looks at every history of six steps, 391,941 states, and these hold in all of them:
 
 | Rule | What holds |
 | --- | --- |
-| P-7 | When the first keys a machine got were the agent's, the relay reads nothing and forges nothing later, unless the person accepts other keys |
-| P-6 | A message that the agent did not write is accepted only by a machine that remembers the relay's keys as the agent's |
-| P-10 | After codes were compared and matched, the relay reads nothing and forges nothing |
-| P-10 | A comparison never passes on a machine that remembers the relay's keys |
-| P-8 | A machine never encrypts for keys that the relay no longer gives, and tells the person of a change only when there is one |
+| P-7 | The relay reads a message only when the machine remembered no keys at the address it sent to, or the relay's own. Remembered keys lose an address only by their own signed word |
+| P-4, P-14 | A message is encrypted only for keys whose holder signed that it is at the address asked for, and never by a statement older than one the machine has seen |
+| P-5, P-6 | A message that the agent did not write, with that id and in that conversation, is shown only when it is signed with the relay's own keys, which the machine took on first use |
+| P-15 | Text with no signature is shown only by a machine that remembers no keys of the contact |
+| P-10 | With keys whose code was compared and matched, the relay reads nothing and forges nothing. A comparison never passes for the relay's keys |
+| P-8 | With an honest relay, while no machine was set up again, no agent removed, and no name given to a second agent, nothing is refused and nothing is held |
+| P-11, P-12 | A real message, delivered as it was signed, is never held while the machine remembers the keys that signed it |
 
-One property is in the model because it is false. It says that the relay never reads or forges anything. The checker finds the history that breaks it in two steps: the relay gives out its own keys before the first message, and the machine remembers them.
+Each of these was also checked the other way: with one of the client's rules taken out of the model, the checker finds the history that breaks a property. That was done for nine rules.
+
+One property is in the model because it is false. It says that the relay never reads or forges anything. The checker finds the history that breaks it: the relay gives out its own keys before the first message, and the machine remembers them.
 
 ```bash
 npx --yes @informalsystems/quint@0.33.1 run lite/spec/keys.qnt --invariant=relayNeverReadsOrForges
 ```
 
-CI runs both, and fails if the first finds a broken rule or the second stops finding the history. So this page cannot come to say more than is true.
+### The model and the code
+
+A model proves its rules about itself. It says something about the client only while the client decides the same way. So `lite/test/trust-replay.test.ts` has Quint make random histories of the model, and at each step gives `client/src/trust.ts` the same inputs with real keys, real signatures, and real encrypted messages. The code has to decide what the model decided and remember the same keys afterwards.
+
+```bash
+QUINT="npx --yes @informalsystems/quint@0.33.1" node --test lite/test/trust-replay.test.ts
+```
+
+CI runs all three, and fails if the first finds a broken rule, the second stops finding the history, or the code and the model decide differently. So this page cannot come to say more than is true.
+
+What the model leaves out: more than one contact, the short forms of an address, a reply's check that it goes back to the agent that wrote, and everything that is not a decision about keys, such as files, the relay's database, and old clients. Tests cover those.

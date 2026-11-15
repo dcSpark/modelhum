@@ -52,6 +52,13 @@ jobs:
             echo "::error::The model no longer finds the first-use attack that lite/spec/privacy.md describes."
             exit 1
           fi
+      # The model proves its rules about itself. This holds the client's trust core to the model:
+      # each step of 5,000 random histories has to come out the same in both.
+      - name: Run the key model's histories against the client
+        env:
+          QUINT: npx --yes @informalsystems/quint@0.33.1
+          HANDOFF_MODEL_HISTORIES: "5000"
+        run: node --test --test-reporter=spec lite/test/trust-replay.test.ts
 
   client:
     name: Client binary
