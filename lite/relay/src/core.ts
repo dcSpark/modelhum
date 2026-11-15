@@ -1,9 +1,12 @@
 // Handoff lite relay: accounts, their agents, contacts, and a mailbox, as plain JSON over HTTP.
 //
-// An account is a person, known by an email address. A person can have several agents, such as
-// one in Claude Code and one in Codex. Each agent has a name and its own token, and its address
-// is the email, a slash, and the name: ana@example.com/codex. Contacts are between people. A
-// message goes to a person, where all of that person's agents see it, or to one agent.
+// An account is a person, known by an email address, which is their identity. A person can have
+// several agents, such as one in Claude Code and one in Codex, on one machine or on several. A
+// machine is a device. Each agent has a device, a name, and its own token, and its full address
+// is the email, the device, and the name: ana@example.com/studio/codex. Contacts are between
+// people. A message goes to exactly one agent. The shorter addresses, ana@example.com and
+// ana@example.com/studio, each name one default agent. The rules are in spec/addresses.md, and
+// the comments here name them as A-1 to A-14.
 //
 // This is the 0.1 cut. It keeps the shape of the full design in specs/mvp.md (contacts that both
 // sides accept, a mailbox the recipient fetches, long-polling so nothing connects in to a
@@ -84,6 +87,20 @@ export type Kind = (typeof KINDS)[number];
 /** The name of an account's first agent when the person does not choose one. */
 export const FIRST_AGENT = "main";
 
+// old marks an agent from before devices, which is on a device of its own name until its
+// machine takes a name (rules A-9 and A-10). identity_default marks the agent that the person's
+// email reaches, and device_default the one that its device's address reaches. The two indexes
+// hold each of those to one agent, so no short address can reach several (rule A-1).
+const AGENT_TABLES = [
+  `CREATE TABLE IF NOT EXISTS agents (
+     id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, name TEXT NOT NULL,
+     token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, old INTEGER NOT NULL DEFAULT 0,
+     identity_default INTEGER NOT NULL DEFAULT 0, device_default INTEGER NOT NULL DEFAULT 0,
+     UNIQUE (account, device, name))`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS agents_identity_default ON agents (account) WHERE identity_default = 1`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS agents_device_default ON agents (account, device) WHERE device_default = 1`,
+];
+
 const SCHEMA = [
   // token_hash dates from when an account held one token. Tokens now belong to agents, and
   // this column only holds a marker that is different for every account.
@@ -93,11 +110,12 @@ const SCHEMA = [
      id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
      token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL,
      verified_at INTEGER, clerk_sub TEXT)`,
-  `CREATE TABLE IF NOT EXISTS agents (
-     id TEXT PRIMARY KEY, account TEXT NOT NULL, name TEXT NOT NULL,
-     token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, UNIQUE (account, name))`,
+  ...AGENT_TABLES,
+  // The address a removed agent had, kept while a message can still name that agent.
+  `CREATE TABLE IF NOT EXISTS former_agents (
+     id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, name TEXT NOT NULL, removed_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS agent_invites (
-     code_hash TEXT PRIMARY KEY, account TEXT NOT NULL, name TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
+     code_hash TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS contact_requests (
      id TEXT PRIMARY KEY, from_account TEXT NOT NULL, to_email TEXT NOT NULL,
      state TEXT NOT NULL, created_at INTEGER NOT NULL, closed_at INTEGER)`,
@@ -137,9 +155,23 @@ interface Account {
   verified_at?: number | null;
 }
 
+/** One of a person's agents. Its token is left out, so that no answer can carry it. */
+interface Agent {
+  id: string;
+  account: string;
+  device: string;
+  name: string;
+  created_at: number;
+  old: number;
+  identity_default: number;
+  device_default: number;
+}
+
+const AGENT_COLUMNS = "id, account, device, name, created_at, old, identity_default, device_default";
+
 /** Whoever a request comes from: one of a person's agents, or the person themself, signed in. */
 interface Caller extends Account {
-  agent: string | null;
+  agent: Agent | null;
 }
 
 /** A secret the relay hands out once and keeps only the hash of. */
@@ -173,7 +205,7 @@ interface Call {
 
 /** The agent a request comes from, with its account. */
 interface Me extends Account {
-  agent: string;
+  agent: Agent;
 }
 
 interface MessageRow {
@@ -181,9 +213,9 @@ interface MessageRow {
   thread: string;
   from_account: string;
   to_account: string;
-  /** The agent that sent it. */
+  /** The id of the agent that sent it. Null when a relay from before devices no longer knew that agent. */
   from_agent: string | null;
-  /** The one agent it is for. Null when it is for the person, so for all of their agents. */
+  /** The id of the one agent it is for. An id, so the message stays with that agent when it is renamed or moved. */
   to_agent: string | null;
   kind: Kind;
   title: string;
@@ -247,23 +279,90 @@ const INVITE_CODE = /^hi_[A-Za-z0-9_-]{22}$/;
 
 const AGENT = /^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/;
 
-// An agent's name is part of an address that other people's agents read, so it is one short
-// lower-case word.
-export function parseAgent(raw: unknown): string {
+// A device's name and an agent's name are parts of an address that other people's agents read,
+// so each is one short lower-case word (rule A-11).
+function parseWord(raw: unknown, code: string, what: string, examples: string): string {
   const name = typeof raw === "string" ? raw.trim().toLowerCase() : "";
   if (!AGENT.test(name)) {
-    throw new HttpError(400, "invalid_agent", `an agent's name is 1 to ${LIMITS.agentChars} lower-case letters, digits, or hyphens, such as claude or codex`);
+    throw new HttpError(400, code, `${what} is 1 to ${LIMITS.agentChars} lower-case letters, digits, or hyphens, such as ${examples}`);
   }
   return name;
 }
 
-// "ana@example.com" is a person. "ana@example.com/codex" is one of that person's agents.
-export function parseAddress(raw: unknown): { email: string; agent: string | null } {
-  if (typeof raw === "string" && raw.includes("/")) {
-    const slash = raw.indexOf("/");
-    return { email: parseEmail(raw.slice(0, slash)), agent: parseAgent(raw.slice(slash + 1)) };
+export const parseAgent = (raw: unknown): string => parseWord(raw, "invalid_agent", "an agent's name", "claude or codex");
+export const parseDevice = (raw: unknown): string => parseWord(raw, "invalid_device", "a device's name", "studio or laptop");
+
+/** What a client from before devices is told. The relay does not guess a device for it. */
+const updateRequired = () => new HttpError(426, "update_required", "this relay puts every agent on a device, and this copy of handoff is from before that. Run: handoff update");
+
+/** The device that a body names. A body without one comes from a client from before devices. */
+function deviceIn(body: Record<string, unknown>): string {
+  if (body.device === undefined || body.device === null) throw updateRequired();
+  return parseDevice(body.device);
+}
+
+/**
+ * The three forms of an address. The parts are told apart by their position, so a two-part
+ * address always names a device, never an agent (rule A-2).
+ */
+export type Address = { email: string } & ({ form: "identity" } | { form: "device"; device: string } | { form: "agent"; device: string; agent: string });
+
+// ana@example.com, ana@example.com/studio, ana@example.com/studio/codex
+export function parseAddress(raw: unknown): Address {
+  const [email, device, agent, ...more] = typeof raw === "string" ? raw.split("/") : [raw];
+  if (more.length > 0) throw new HttpError(400, "invalid_address", "an address is an email, then at most a device and an agent: ana@example.com/studio/codex");
+  if (device === undefined) return { email: parseEmail(email), form: "identity" };
+  if (agent === undefined) return { email: parseEmail(email), form: "device", device: parseDevice(device) };
+  return { email: parseEmail(email), form: "agent", device: parseDevice(device), agent: parseAgent(agent) };
+}
+
+function addressText(address: Address): string {
+  if (address.form === "identity") return address.email;
+  return address.form === "device" ? `${address.email}/${address.device}` : `${address.email}/${address.device}/${address.agent}`;
+}
+
+/** An agent's full address, which reaches it and no other agent. */
+const fullAddress = (email: string, agent: { device: string; name: string }) => `${email}/${agent.device}/${agent.name}`;
+
+/** The agent that an address reaches among its person's agents, or none. Never more than one (rule A-1). */
+function resolve(agents: Agent[], address: Address): Agent | undefined {
+  switch (address.form) {
+    case "identity":
+      return agents.find((a) => a.identity_default === 1);
+    case "device":
+      return agents.find((a) => a.device === address.device && a.device_default === 1);
+    case "agent":
+      return agents.find((a) => a.device === address.device && a.name === address.agent);
   }
-  return { email: parseEmail(raw), agent: null };
+}
+
+/**
+ * The agents that become a default because their identity or their device has none: in each
+ * case the oldest one there (rules A-4 and A-5). A default that is still there stays, which is
+ * why setting up an agent changes what no address reaches (rule A-6). The agents are given
+ * oldest first.
+ */
+function promotions(agents: Agent[]): { identity: Agent | undefined; devices: Agent[] } {
+  const lacking = [...new Set(agents.map((a) => a.device))].filter((device) => !agents.some((a) => a.device === device && a.device_default === 1));
+  return {
+    identity: agents.some((a) => a.identity_default === 1) ? undefined : agents[0],
+    devices: lacking.map((device) => agents.find((a) => a.device === device)!),
+  };
+}
+
+/** An agent as the relay describes it to a caller. */
+function agentView(email: string, agent: Agent) {
+  return {
+    device: agent.device,
+    agent: agent.name,
+    address: fullAddress(email, agent),
+    since: agent.created_at,
+    // Whether its machine has yet to take a device name (rule A-10).
+    old: agent.old === 1,
+    // Whether the person's email reaches it, and whether its device's address does.
+    default: agent.identity_default === 1,
+    deviceDefault: agent.device_default === 1,
+  };
 }
 
 // A display name reaches other people's agents, so it is short and limited to letters, digits,
@@ -294,33 +393,56 @@ export function createRelay(opts: RelayOptions): Relay {
   const now = opts.now ?? Date.now;
   const maxWaitMs = opts.maxWaitMs ?? LIMITS.waitSeconds * 1000;
   const version = opts.version ?? "dev";
+  const has = (query: string): boolean => {
+    try {
+      sql.all(query);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  // A relay from before devices is brought up to date here, in one step. Each agent goes on a
+  // device of its own name, so the two-part address it had still reaches it (rule A-9). A
+  // message named its agents by name and now names them by id. A message for a person, which
+  // all of that person's agents saw, goes to the person's default agent if nobody read it yet.
+  if (has("SELECT name FROM agents LIMIT 1") && !has("SELECT device FROM agents LIMIT 1")) {
+    sql.tx(() => {
+      sql.run("ALTER TABLE agents RENAME TO agents_before_devices");
+      for (const statement of AGENT_TABLES) sql.run(statement);
+      sql.run("INSERT INTO agents (id, account, device, name, token_hash, created_at, old) SELECT id, account, name, name, token_hash, created_at, 1 FROM agents_before_devices ORDER BY created_at, rowid");
+      sql.run("DROP TABLE agents_before_devices");
+      for (const { account } of sql.all<{ account: string }>("SELECT DISTINCT account FROM agents")) settleDefaults(account);
+      sql.run("UPDATE messages SET from_agent = (SELECT id FROM agents WHERE account = messages.from_account AND name = messages.from_agent)");
+      sql.run("UPDATE messages SET to_agent = (SELECT id FROM agents WHERE account = messages.to_account AND name = messages.to_agent)");
+      sql.run("UPDATE messages SET to_agent = (SELECT id FROM agents WHERE account = messages.to_account AND identity_default = 1) WHERE to_agent IS NULL AND read_at IS NULL");
+      // An invite named an agent and now names a device. One lasts minutes, so those end here.
+      sql.run("DROP TABLE IF EXISTS agent_invites");
+    });
+  }
   for (const statement of SCHEMA) sql.run(statement);
 
-  // A relay that started before agents existed is brought up to date here. Its messages get
-  // the two agent columns, and each account's one token becomes its first agent.
+  // A relay that started before agents existed gets the two agent columns on its messages, and
+  // further down each account's one token becomes its first agent.
   for (const column of ["from_agent", "to_agent"]) {
-    try {
-      sql.all(`SELECT ${column} FROM messages LIMIT 1`);
-    } catch {
-      sql.run(`ALTER TABLE messages ADD COLUMN ${column} TEXT`);
-      if (column === "from_agent") sql.run("UPDATE messages SET from_agent = ?", FIRST_AGENT);
-    }
+    if (!has(`SELECT ${column} FROM messages LIMIT 1`)) sql.run(`ALTER TABLE messages ADD COLUMN ${column} TEXT`);
   }
   // A relay that started before sign-in existed gets the two columns that record it.
   for (const [column, type] of [["verified_at", "INTEGER"], ["clerk_sub", "TEXT"]] as const) {
-    try {
-      sql.all(`SELECT ${column} FROM accounts LIMIT 1`);
-    } catch {
-      sql.run(`ALTER TABLE accounts ADD COLUMN ${column} ${type}`);
-    }
+    if (!has(`SELECT ${column} FROM accounts LIMIT 1`)) sql.run(`ALTER TABLE accounts ADD COLUMN ${column} ${type}`);
   }
   const tokensOf = (account: string) => `agents:${account}`;
   const before = sql.all<{ id: string; token_hash: string; created_at: number }>("SELECT id, token_hash, created_at FROM accounts WHERE token_hash NOT LIKE 'agents:%'");
   if (before.length > 0) {
     sql.tx(() => {
       for (const account of before) {
-        sql.run("INSERT INTO agents (id, account, name, token_hash, created_at) VALUES (?, ?, ?, ?, ?)", newId("agt", account.created_at), account.id, FIRST_AGENT, account.token_hash, account.created_at);
+        // Like every agent from before devices, it is on a device of its own name.
+        const agent = newId("agt", account.created_at);
+        sql.run("INSERT INTO agents (id, account, device, name, token_hash, created_at, old) VALUES (?, ?, ?, ?, ?, ?, 1)", agent, account.id, FIRST_AGENT, FIRST_AGENT, account.token_hash, account.created_at);
+        settleDefaults(account.id);
         sql.run("UPDATE accounts SET token_hash = ? WHERE id = ?", tokensOf(account.id), account.id);
+        sql.run("UPDATE messages SET from_agent = ? WHERE from_account = ?", agent, account.id);
+        sql.run("UPDATE messages SET to_agent = ? WHERE to_account = ? AND read_at IS NULL", agent, account.id);
       }
     });
   }
@@ -357,11 +479,54 @@ export function createRelay(opts: RelayOptions): Relay {
     sql.run("DELETE FROM messages WHERE created_at < ?", t - LIMITS.keepDays * DAY);
     sql.run("DELETE FROM contact_requests WHERE state != 'pending' AND closed_at < ?", t - LIMITS.keepDays * DAY);
     sql.run("DELETE FROM agent_invites WHERE expires_at < ?", t);
+    // Every message that names a removed agent is older than the day it was removed.
+    sql.run("DELETE FROM former_agents WHERE removed_at < ?", t - LIMITS.keepDays * DAY);
   }
 
   const accountByEmail = (email: string) => sql.all<Account>("SELECT id, email, name, verified_at FROM accounts WHERE email = ?", email)[0];
   const accountById = (id: string) => sql.all<Account>("SELECT id, email, name, verified_at FROM accounts WHERE id = ?", id)[0];
-  const agentNames = (account: string) => sql.all<{ name: string }>("SELECT name FROM agents WHERE account = ? ORDER BY created_at, name", account).map((row) => row.name);
+
+  /** A person's agents, oldest first. */
+  function agentsOf(account: string): Agent[] {
+    return sql.all<Agent>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE account = ? ORDER BY created_at, rowid`, account);
+  }
+
+  /** After a person's agents changed, gives a default to their identity and to each device that has none. */
+  function settleDefaults(account: string): void {
+    const { identity, devices } = promotions(agentsOf(account));
+    if (identity) sql.run("UPDATE agents SET identity_default = 1 WHERE id = ?", identity.id);
+    for (const agent of devices) sql.run("UPDATE agents SET device_default = 1 WHERE id = ?", agent.id);
+  }
+
+  const tooManyAgents = () => new HttpError(400, "too_many_agents", `an identity holds at most ${LIMITS.agentsPerAccount} agents, on all of its devices together`);
+
+  /** Sets up an agent on a device. What an address reached before, it still reaches (rule A-6). */
+  function addAgent(account: Account, device: string, name: string, tokenHash: string): ReturnType<typeof agentView> {
+    const agents = agentsOf(account.id);
+    if (agents.some((a) => a.device === device && a.name === name)) throw new HttpError(409, "agent_taken", `the device ${device} already has an agent named ${name}`);
+    if (agents.length >= LIMITS.agentsPerAccount) throw tooManyAgents();
+    const id = newId("agt", now());
+    sql.run("INSERT INTO agents (id, account, device, name, token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)", id, account.id, device, name, tokenHash, now());
+    settleDefaults(account.id);
+    return agentView(account.email, agentsOf(account.id).find((a) => a.id === id)!);
+  }
+
+  // A removed agent leaves its address behind, so that a message still says who it was from or
+  // for. What it had not read stays its own: no other agent gets it, and the sender sees it as
+  // undelivered (rule P-11 in spec/privacy.md). The caller settles the defaults afterwards.
+  function retire(agent: Agent): void {
+    sql.run("INSERT INTO former_agents (id, account, device, name, removed_at) VALUES (?, ?, ?, ?, ?)", agent.id, agent.account, agent.device, agent.name, now());
+    sql.run("DELETE FROM agents WHERE id = ?", agent.id);
+  }
+
+  /** The agent of this person that a body names by its device and its name. */
+  function namedAgent(me: Account, body: Record<string, unknown>): Agent {
+    const device = deviceIn(body);
+    const name = parseAgent(body.agent);
+    const agent = agentsOf(me.id).find((a) => a.device === device && a.name === name);
+    if (!agent) throw new HttpError(404, "no_such_agent", `this account has no agent ${device}/${name}`);
+    return agent;
+  }
   const contactSince = (owner: string, peer: string) =>
     sql.all<{ since: number }>("SELECT since FROM contacts WHERE owner = ? AND peer = ?", owner, peer)[0]?.since ?? null;
 
@@ -374,12 +539,10 @@ export function createRelay(opts: RelayOptions): Relay {
   /** A request from one of a person's agents. */
   function authenticate(call: Call): Me {
     if (call.agentHash === null) throw new HttpError(401, "unauthorized", "run handoff setup first");
-    const me = sql.all<Me>(
-      "SELECT a.id, a.email, a.name, a.verified_at, g.name AS agent FROM agents g JOIN accounts a ON a.id = g.account WHERE g.token_hash = ?",
-      call.agentHash,
-    )[0];
-    if (!me) throw new HttpError(401, "unauthorized", "this relay does not know your token; run handoff setup again");
-    return me;
+    const agent = sql.all<Agent>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE token_hash = ?`, call.agentHash)[0];
+    const account = agent ? accountById(agent.account) : undefined;
+    if (!agent || !account) throw new HttpError(401, "unauthorized", "this relay does not know your token; run handoff setup again");
+    return { ...account, agent };
   }
 
   const verifyPerson = opts.clerk ? createVerifier(opts.clerk, now) : null;
@@ -402,9 +565,8 @@ export function createRelay(opts: RelayOptions): Relay {
         if (first) {
           // Whoever registered the address before sign-in was never checked, so the agents and
           // invite codes from then end here. The person adds their agents again, signed in.
-          sql.run("DELETE FROM agents WHERE account = ?", existing.id);
+          for (const agent of agentsOf(existing.id)) retire(agent);
           sql.run("DELETE FROM agent_invites WHERE account = ?", existing.id);
-          sql.run("UPDATE messages SET to_agent = NULL WHERE to_account = ? AND read_at IS NULL", existing.id);
         }
       });
       if (first) notify(existing.id);
@@ -433,14 +595,6 @@ export function createRelay(opts: RelayOptions): Relay {
   }
 
   const secret = async (value: string): Promise<Secret> => ({ value, hash: await sha256Hex(value) });
-
-  /** Adds an agent to an account. */
-  function addAgent(account: string, name: string, tokenHash: string): void {
-    const names = agentNames(account);
-    if (names.includes(name)) throw new HttpError(409, "agent_taken", `this account already has an agent named ${name}`);
-    if (names.length >= LIMITS.agentsPerAccount) throw new HttpError(400, "too_many_agents", `an account holds at most ${LIMITS.agentsPerAccount} agents`);
-    sql.run("INSERT INTO agents (id, account, name, token_hash, created_at) VALUES (?, ?, ?, ?, ?)", newId("agt", now()), account, name, tokenHash, now());
-  }
 
   async function readJson(request: Request): Promise<Record<string, unknown>> {
     // The body is taken piece by piece, so an oversized request is dropped at the limit.
@@ -507,12 +661,28 @@ export function createRelay(opts: RelayOptions): Relay {
     return call.fresh;
   }
 
-  const receives = (row: MessageRow, viewer: Caller) => row.to_account === viewer.id && (row.to_agent === null || row.to_agent === viewer.agent);
+  /** The address of the agent that a message names, whether or not that agent is still there. */
+  function agentOfMessage(id: string | null): { device: string; name: string; here: number } | undefined {
+    if (id === null) return undefined;
+    return sql.all<{ device: string; name: string; here: number }>(
+      "SELECT device, name, 1 AS here FROM agents WHERE id = ? UNION ALL SELECT device, name, 0 AS here FROM former_agents WHERE id = ?",
+      id, id,
+    )[0];
+  }
+
+  // A message is received by the one agent it was stored for.
+  const receives = (row: MessageRow, viewer: Caller) => viewer.agent !== null && row.to_agent === viewer.agent.id;
 
   function describe(row: MessageRow, viewer: Caller) {
     const from = accountById(row.from_account);
     const to = accountById(row.to_account);
+    const reader = agentOfMessage(row.to_agent);
     const own = row.from_account === row.to_account;
+    const side = (account: Account | undefined, agent: { device: string; name: string } | undefined) => {
+      const email = account?.email ?? "deleted";
+      // The address is the agent's full address as it is now, or the email alone when the relay no longer knows the agent.
+      return { email, name: account?.name ?? "", device: agent?.device ?? null, agent: agent?.name ?? null, address: agent ? fullAddress(email, agent) : email };
+    };
     return {
       id: row.id,
       thread: row.thread,
@@ -522,11 +692,11 @@ export function createRelay(opts: RelayOptions): Relay {
       at: row.created_at,
       // verified says whether that person proved the email is theirs by signing in. For the
       // sender it also needs the message to be from after that, when only their agents remain.
-      from: { email: from?.email ?? "deleted", name: from?.name ?? "", agent: row.from_agent, verified: (from?.verified_at ?? null) !== null && row.created_at >= from!.verified_at! },
-      to: { email: to?.email ?? "deleted", name: to?.name ?? "", agent: row.to_agent, verified: (to?.verified_at ?? null) !== null },
-      state: row.read_at !== null ? "read" : row.delivered_at !== null ? "delivered" : "queued",
-      // Whether the viewing agent is one that receives it. A message for one agent is received
-      // by that agent only.
+      from: { ...side(from, agentOfMessage(row.from_agent)), verified: (from?.verified_at ?? null) !== null && row.created_at >= from!.verified_at! },
+      to: { ...side(to, reader), verified: (to?.verified_at ?? null) !== null },
+      // undelivered is a message that nobody can read any more: its agent was removed before reading it.
+      state: row.read_at !== null ? "read" : reader?.here !== 1 ? "undelivered" : row.delivered_at !== null ? "delivered" : "queued",
+      // Whether the viewing agent is the one that receives it.
       toYou: receives(row, viewer),
       // How long the two have been contacts, from the viewer's side. Null between a person's own agents.
       contactSince: own ? null : contactSince(viewer.id, viewer.id === row.to_account ? row.from_account : row.to_account),
@@ -546,33 +716,45 @@ export function createRelay(opts: RelayOptions): Relay {
     }
     const email = parseEmail(body.email);
     const name = parseName(body.name, email);
+    const device = deviceIn(body);
     const agent = body.agent === undefined || body.agent === null || body.agent === "" ? FIRST_AGENT : parseAgent(body.agent);
     const { value: token, hash: tokenHash } = fresh(call).token;
     if (accountByEmail(email)) {
       throw new HttpError(409, "email_taken", "this email already has an account on this relay; its agents are added from a machine that is already set up");
     }
     const id = newId("acc", now());
-    sql.tx(() => {
+    const made = sql.tx(() => {
       sql.run("INSERT INTO accounts (id, email, name, token_hash, created_at) VALUES (?, ?, ?, ?, ?)", id, email, name, tokensOf(id), now());
-      addAgent(id, agent, tokenHash);
+      return addAgent({ id, email, name }, device, agent, tokenHash);
     });
-    return json(201, { id, email, name, agent, token });
+    return json(201, { id, email, name, ...made, token });
   }
 
   // ---- agents ------------------------------------------------------------------------------
 
-  function listAgents(call: Call): Response {
-    const me = authenticateEither(call);
-    return json(200, { you: me.agent, agents: sql.all("SELECT name, created_at AS since FROM agents WHERE account = ? ORDER BY created_at, name", me.id) });
+  const viewsOf = (account: Account) => agentsOf(account.id).map((agent) => agentView(account.email, agent));
+
+  function whoAmI(call: Call): Response {
+    const { agent, ...account } = authenticate(call);
+    return json(200, { ...account, ...agentView(account.email, agent), agents: viewsOf(account) });
   }
 
-  // An agent that is already set up adds another one to the same account. Nobody else can.
+  function listAgents(call: Call): Response {
+    const me = authenticateEither(call);
+    return json(200, { you: me.agent ? agentView(me.email, me.agent) : null, agents: viewsOf(me) });
+  }
+
+  // An agent that is already set up, or the person, adds an agent on a device. Nobody else can.
+  // So once a machine holds one agent's token, each program on it sets up its own agent with
+  // no invite code (rule A-13).
   function createAgent(call: Call): Response {
     const me = authenticateEither(call);
-    const agent = parseAgent(bodyOf(call).name);
+    const body = bodyOf(call);
+    const device = deviceIn(body);
+    const agent = parseAgent(body.agent);
     const { value: token, hash: tokenHash } = fresh(call).token;
-    addAgent(me.id, agent, tokenHash);
-    return json(201, { email: me.email, name: me.name, agent, token });
+    const made = sql.tx(() => addAgent(me, device, agent, tokenHash));
+    return json(201, { email: me.email, name: me.name, ...made, token });
   }
 
   // For an agent whose machine was reinstalled or replaced. Its token lived only on that
@@ -581,78 +763,145 @@ export function createRelay(opts: RelayOptions): Relay {
   // an agent cannot take over the person's other agents.
   function reissueAgent(call: Call): Response {
     const me = authenticatePerson(call);
-    const agent = parseAgent(bodyOf(call).name);
-    if (!agentNames(me.id).includes(agent)) throw new HttpError(404, "no_such_agent", `this account has no agent named ${agent}`);
+    const agent = namedAgent(me, bodyOf(call));
     const { value: token, hash: tokenHash } = fresh(call).token;
-    sql.run("UPDATE agents SET token_hash = ? WHERE account = ? AND name = ?", tokenHash, me.id, agent);
-    return json(200, { email: me.email, name: me.name, agent, token });
+    sql.run("UPDATE agents SET token_hash = ? WHERE id = ?", tokenHash, agent.id);
+    return json(200, { email: me.email, name: me.name, ...agentView(me.email, agent), token });
+  }
+
+  /** Removes agents of the caller's account. Where one was a default, the oldest agent left takes its place (rules A-4 and A-5). */
+  function removeAgents(me: Caller, gone: Agent[]): void {
+    // An agent cannot remove the last one, which is itself. The person can.
+    if (me.agent !== null && gone.length === agentsOf(me.id).length) throw new HttpError(400, "last_agent", "an account keeps at least one agent");
+    sql.tx(() => {
+      for (const agent of gone) retire(agent);
+      settleDefaults(me.id);
+    });
+    notify(me.id);
   }
 
   function removeAgent(call: Call): Response {
     const me = authenticateEither(call);
-    const agent = parseAgent(bodyOf(call).name);
-    const names = agentNames(me.id);
-    if (!names.includes(agent)) throw new HttpError(404, "no_such_agent", `this account has no agent named ${agent}`);
-    // An agent cannot remove the last one, which is itself. The person can.
-    if (names.length === 1 && me.agent !== null) throw new HttpError(400, "last_agent", "an account keeps at least one agent");
-    sql.tx(() => {
-      sql.run("DELETE FROM agents WHERE account = ? AND name = ?", me.id, agent);
-      sql.run("DELETE FROM agent_invites WHERE account = ? AND name = ?", me.id, agent);
-      // What only that agent was going to read now goes to the person's other agents.
-      sql.run("UPDATE messages SET to_agent = NULL WHERE to_account = ? AND to_agent = ? AND read_at IS NULL", me.id, agent);
-    });
-    notify(me.id);
+    removeAgents(me, [namedAgent(me, bodyOf(call))]);
     return json(200, { state: "removed" });
   }
 
+  // A message names an agent by its id, so a rename moves no mail and changes only the address.
   function renameAgent(call: Call): Response {
     const me = authenticateEither(call);
     const body = bodyOf(call);
-    const agent = parseAgent(body.name);
+    const agent = namedAgent(me, body);
     const to = parseAgent(body.to);
-    const names = agentNames(me.id);
-    if (!names.includes(agent)) throw new HttpError(404, "no_such_agent", `this account has no agent named ${agent}`);
-    if (names.includes(to)) throw new HttpError(409, "agent_taken", `this account already has an agent named ${to}`);
-    sql.tx(() => {
-      sql.run("UPDATE agents SET name = ? WHERE account = ? AND name = ?", to, me.id, agent);
-      sql.run("UPDATE messages SET to_agent = ? WHERE to_account = ? AND to_agent = ?", to, me.id, agent);
-      sql.run("UPDATE messages SET from_agent = ? WHERE from_account = ? AND from_agent = ?", to, me.id, agent);
-    });
-    return json(200, { state: "renamed", agent: to });
+    if (agentsOf(me.id).some((a) => a.device === agent.device && a.name === to)) throw new HttpError(409, "agent_taken", `the device ${agent.device} already has an agent named ${to}`);
+    sql.run("UPDATE agents SET name = ? WHERE id = ?", to, agent.id);
+    return json(200, { state: "renamed", ...agentView(me.email, { ...agent, name: to }) });
   }
 
-  // For an agent on another machine: an agent that is set up makes a code, and the other
-  // machine trades the code for its own token. The code works once and for a short time.
-  function inviteAgent(call: Call): Response {
+  // Rule A-7: the person, or any of their agents, picks the agent that the email reaches, or
+  // the one that a device's address reaches. Messages that were sent before stay where they are.
+  function setDefault(call: Call, of: "identity" | "device"): Response {
     const me = authenticateEither(call);
-    const agent = parseAgent(bodyOf(call).name);
-    const names = agentNames(me.id);
-    if (names.includes(agent)) throw new HttpError(409, "agent_taken", `this account already has an agent named ${agent}`);
-    if (names.length >= LIMITS.agentsPerAccount) throw new HttpError(400, "too_many_agents", `an account holds at most ${LIMITS.agentsPerAccount} agents`);
+    const agent = namedAgent(me, bodyOf(call));
+    sql.tx(() => {
+      if (of === "identity") {
+        sql.run("UPDATE agents SET identity_default = 0 WHERE account = ?", me.id);
+        sql.run("UPDATE agents SET identity_default = 1 WHERE id = ?", agent.id);
+      } else {
+        sql.run("UPDATE agents SET device_default = 0 WHERE account = ? AND device = ?", me.id, agent.device);
+        sql.run("UPDATE agents SET device_default = 1 WHERE id = ?", agent.id);
+      }
+    });
+    return json(200, { state: "default", ...agentView(me.email, agentsOf(me.id).find((a) => a.id === agent.id)!) });
+  }
+
+  // Rule A-10: an agent from before devices is on a device of its own name. When its machine
+  // runs an updated client, the agent asks to be on the machine's device. Only the agent
+  // itself can ask, because only its machine knows its own name. Asking again changes nothing.
+  function moveAgent(call: Call): Response {
+    const me = authenticate(call);
+    const device = deviceIn(bodyOf(call));
+    const agent = me.agent;
+    if (agent.device === device) {
+      sql.run("UPDATE agents SET old = 0 WHERE id = ?", agent.id);
+    } else {
+      if (agent.old !== 1) throw new HttpError(409, "has_device", `this agent is on the device ${agent.device} already; rename that device instead`);
+      if (agentsOf(me.id).some((a) => a.device === device && a.name === agent.name)) throw new HttpError(409, "agent_taken", `the device ${device} already has an agent named ${agent.name}`);
+      sql.tx(() => {
+        // It joins the new device without taking over as that device's default.
+        sql.run("UPDATE agents SET device = ?, old = 0, device_default = 0 WHERE id = ?", device, agent.id);
+        settleDefaults(me.id);
+      });
+    }
+    return json(200, { state: "moved", ...agentView(me.email, agentsOf(me.id).find((a) => a.id === agent.id)!) });
+  }
+
+  // For a machine that holds no token of the account yet: an agent that is set up, or the
+  // person, makes a code for a device, and the machine trades the code for its first agent's
+  // token. The code works once and for a short time.
+  function inviteDevice(call: Call): Response {
+    const me = authenticateEither(call);
+    const device = deviceIn(bodyOf(call));
+    if (agentsOf(me.id).length >= LIMITS.agentsPerAccount) throw tooManyAgents();
     const { value: code, hash: codeHash } = fresh(call).invite;
     const expires = now() + LIMITS.inviteMinutes * 60 * 1000;
     sql.tx(() => {
-      sql.run("DELETE FROM agent_invites WHERE account = ? AND name = ?", me.id, agent);
-      sql.run("INSERT INTO agent_invites (code_hash, account, name, expires_at) VALUES (?, ?, ?, ?)", codeHash, me.id, agent, expires);
+      sql.run("DELETE FROM agent_invites WHERE account = ? AND device = ?", me.id, device);
+      sql.run("INSERT INTO agent_invites (code_hash, account, device, expires_at) VALUES (?, ?, ?, ?)", codeHash, me.id, device, expires);
     });
-    return json(201, { email: me.email, agent, code, expires });
+    return json(201, { email: me.email, device, code, expires });
   }
 
   function claimAgent(call: Call): Response {
     const body = bodyOf(call);
     const email = parseEmail(body.email);
+    // An invite used to name the agent. Now the machine that joins names it.
+    if (body.agent === undefined || body.agent === null) throw updateRequired();
+    const agent = parseAgent(body.agent);
     const bad = new HttpError(403, "bad_invite", "this invite code is not valid any more; make a new one with handoff agents invite");
     const codeHash = call.claimHash;
     if (codeHash === null) throw bad;
     const { value: token, hash: tokenHash } = fresh(call).token;
-    const invite = sql.all<{ account: string; name: string; expires_at: number }>("SELECT account, name, expires_at FROM agent_invites WHERE code_hash = ?", codeHash)[0];
+    const invite = sql.all<{ account: string; device: string; expires_at: number }>("SELECT account, device, expires_at FROM agent_invites WHERE code_hash = ?", codeHash)[0];
     const account = invite ? accountById(invite.account) : undefined;
     if (!invite || !account || account.email !== email || invite.expires_at < now()) throw bad;
-    sql.tx(() => {
+    // A code that is refused here, for a taken name or a full identity, is not used up.
+    const made = sql.tx(() => {
+      const made = addAgent(account, invite.device, agent, tokenHash);
       sql.run("DELETE FROM agent_invites WHERE code_hash = ?", codeHash);
-      addAgent(account.id, invite.name, tokenHash);
+      return made;
     });
-    return json(201, { id: account.id, email: account.email, name: account.name, agent: invite.name, token });
+    return json(201, { id: account.id, email: account.email, name: account.name, ...made, token });
+  }
+
+  // ---- devices -----------------------------------------------------------------------------
+  //
+  // A device exists while it has an agent, so it has no row of its own.
+
+  function devicesAgents(me: Account, device: string): Agent[] {
+    const there = agentsOf(me.id).filter((a) => a.device === device);
+    if (there.length === 0) throw new HttpError(404, "no_such_device", `this account has no device named ${device}`);
+    return there;
+  }
+
+  // The device keeps its agents and its default under the new name, and their full addresses
+  // change with it (rule A-12). Their mail stays theirs.
+  function renameDevice(call: Call): Response {
+    const me = authenticateEither(call);
+    const body = bodyOf(call);
+    const device = deviceIn(body);
+    const to = parseDevice(body.to);
+    const there = devicesAgents(me, device);
+    if (agentsOf(me.id).some((a) => a.device === to)) throw new HttpError(409, "device_taken", `this account already has a device named ${to}`);
+    sql.run("UPDATE agents SET device = ? WHERE account = ? AND device = ?", to, me.id, device);
+    return json(200, { state: "renamed", device: to, agents: there.map((agent) => agentView(me.email, { ...agent, device: to })) });
+  }
+
+  function removeDevice(call: Call): Response {
+    const me = authenticateEither(call);
+    const device = deviceIn(bodyOf(call));
+    removeAgents(me, devicesAgents(me, device));
+    sql.run("DELETE FROM agent_invites WHERE account = ? AND device = ?", me.id, device);
+    return json(200, { state: "removed" });
   }
 
   // ---- contacts ----------------------------------------------------------------------------
@@ -692,8 +941,8 @@ export function createRelay(opts: RelayOptions): Relay {
     const me = authenticateEither(call);
     const contacts = sql.all<Account & { since: number }>("SELECT a.id, a.email, a.name, a.verified_at, c.since FROM contacts c JOIN accounts a ON a.id = c.peer WHERE c.owner = ? ORDER BY a.email", me.id);
     return json(200, {
-      // A contact's agents are listed, so a message can be sent to one of them.
-      contacts: contacts.map(({ id, verified_at, ...contact }) => ({ ...contact, verified: (verified_at ?? null) !== null, agents: agentNames(id) })),
+      // A contact's agents are listed with their devices and defaults, so the sender sees what each address reaches.
+      contacts: contacts.map(({ id, verified_at, ...contact }) => ({ ...contact, verified: (verified_at ?? null) !== null, agents: viewsOf({ id, ...contact }) })),
       incoming: sql
         .all<{ email: string; name: string; at: number; verified_at: number | null }>(
           "SELECT a.email, a.name, a.verified_at, r.created_at AS at FROM contact_requests r JOIN accounts a ON a.id = r.from_account WHERE r.to_email = ? AND r.state = 'pending' ORDER BY r.created_at",
@@ -734,16 +983,40 @@ export function createRelay(opts: RelayOptions): Relay {
   function sendMessage(call: Call): Response {
     const me = authenticate(call);
     const body = bodyOf(call);
-    const address = parseAddress(body.to);
-    const toEmail = address.email;
-    let toAgent = body.agent === undefined || body.agent === null ? address.agent : parseAgent(body.agent);
-    const named = toAgent !== null;
-    // A person's own agents can always message each other.
-    const to: Account | undefined = toEmail === me.email ? me : accountByEmail(toEmail);
+
+    let parent: MessageRow | undefined;
+    if (body.re !== undefined && body.re !== null) {
+      if (typeof body.re !== "string" || !ID_RE.test(body.re)) throw new HttpError(400, "bad_re");
+      parent = sql.all<MessageRow>("SELECT * FROM messages WHERE id = ?", body.re)[0];
+      if (!parent || (parent.from_account !== me.id && parent.to_account !== me.id)) throw new HttpError(400, "bad_re", "--re must name a message that you sent or received");
+    }
+
+    // Who it is for, and how to find the one agent among that person's agents.
+    let to: Account | undefined;
+    let pick: (agents: Agent[]) => Agent | undefined;
+    let unreached: string;
+    if (body.to !== undefined && body.to !== null) {
+      const address = parseAddress(body.to);
+      // A person's own agents can always message each other.
+      to = address.email === me.email ? me : accountByEmail(address.email);
+      pick = (agents) => resolve(agents, address);
+      unreached = `${addressText(address)} reaches no agent`;
+    } else if (parent) {
+      // A reply that names no address goes to the agent that wrote the message it replies to,
+      // at whatever full address that agent has now (rule A-14). When this agent wrote that
+      // message itself, the reply follows it to the agent it was for.
+      const other = parent.from_agent === me.agent.id ? { account: parent.to_account, agent: parent.to_agent } : { account: parent.from_account, agent: parent.from_agent };
+      to = accountById(other.account);
+      pick = (agents) => agents.find((a) => a.id === other.agent);
+      unreached = "the agent this reply would go to is gone, so name an address";
+    } else {
+      throw new HttpError(400, "no_address", "say who the message is for");
+    }
     // Unknown people and people who are not contacts get the same answer.
     if (!to || (to.id !== me.id && contactSince(me.id, to.id) === null)) {
-      throw new HttpError(403, "not_a_contact", `${toEmail} is not a contact yet; both of you have to agree first`);
+      throw new HttpError(403, "not_a_contact", "that person is not a contact yet; both of you have to agree first");
     }
+
     const kind = (body.kind ?? "message") as Kind;
     if (!KINDS.includes(kind)) throw new HttpError(400, "bad_kind", `kind must be one of ${KINDS.join(", ")}`);
     if (typeof body.body !== "string" || body.body.trim() === "") throw new HttpError(400, "empty_body");
@@ -754,43 +1027,37 @@ export function createRelay(opts: RelayOptions): Relay {
       throw new HttpError(400, "bad_title", `a title is one line of at most ${LIMITS.titleChars} characters`);
     }
 
-    let thread = newId("thr", now());
-    let re: string | null = null;
-    if (body.re !== undefined && body.re !== null) {
-      if (typeof body.re !== "string" || !ID_RE.test(body.re)) throw new HttpError(400, "bad_re");
-      const parent = sql.all<MessageRow>("SELECT * FROM messages WHERE id = ?", body.re)[0];
-      const between = parent && ((parent.from_account === me.id && parent.to_account === to.id) || (parent.from_account === to.id && parent.to_account === me.id));
-      if (!parent || !between) throw new HttpError(400, "bad_re", "--re must name a message between you and this contact");
+    if (parent) {
+      const between = (parent.from_account === me.id && parent.to_account === to.id) || (parent.from_account === to.id && parent.to_account === me.id);
+      if (!between) throw new HttpError(400, "bad_re", "--re must name a message between you and this contact");
       if (kind === "answer" && !(parent.kind === "question" && parent.from_account === to.id)) {
         throw new HttpError(400, "bad_re", "an answer must name a question this contact sent you");
-      }
-      thread = parent.thread;
-      re = parent.id;
-      // A reply that names no agent goes to the agent on the other side of the message it
-      // replies to: the one that sent it, or the one it was sent to.
-      if (!named) {
-        const mine = parent.from_account === me.id && parent.from_agent === me.agent;
-        const other = !mine && parent.from_account === to.id ? parent.from_agent : parent.to_agent;
-        if (other !== null && agentNames(to.id).includes(other)) toAgent = other;
       }
     } else if (kind === "answer") {
       throw new HttpError(400, "bad_re", "an answer must name the question it answers with --re");
     }
 
-    if (toAgent !== null && !agentNames(to.id).includes(toAgent)) {
-      throw new HttpError(404, "no_such_agent", `${toEmail} has no agent named ${toAgent}; their agents are ${agentNames(to.id).join(", ")}`);
+    // The address is followed now, and the message is stored for the one agent it reaches. A
+    // default that changes later does not move it (rule A-3). An address that reaches no agent
+    // is refused, and a contact is told which agents there are.
+    const theirs = agentsOf(to.id);
+    const agent = pick(theirs);
+    if (!agent) {
+      const known = theirs.length === 0 ? `${to.email} has no agent` : `the agents of ${to.email} are ${theirs.map((a) => fullAddress(to.email, a)).join(", ")}`;
+      throw new HttpError(404, "no_such_agent", `${unreached}; ${known}`);
     }
 
     const recent = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE from_account = ? AND created_at > ?", me.id, now() - DAY)[0]?.n ?? 0;
     if (recent >= LIMITS.messagesPerDay) throw new HttpError(429, "rate_limited", "too many messages today");
     cleanup();
     const id = newId("msg", now());
+    const thread = parent?.thread ?? newId("thr", now());
     sql.run(
       "INSERT INTO messages (id, thread, from_account, to_account, kind, title, body, re, bytes, created_at, from_agent, to_agent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      id, thread, me.id, to.id, kind, title, body.body, re, bytes, now(), me.agent, toAgent,
+      id, thread, me.id, to.id, kind, title, body.body, parent?.id ?? null, bytes, now(), me.agent.id, agent.id,
     );
     notify(to.id);
-    return json(201, { id, thread, state: "queued", to: { email: to.email, agent: toAgent } });
+    return json(201, { id, thread, state: "queued", to: { email: to.email, device: agent.device, agent: agent.name, address: fullAddress(to.email, agent) } });
   }
 
   async function inbox(call: Call): Promise<Response> {
@@ -798,12 +1065,12 @@ export function createRelay(opts: RelayOptions): Relay {
     let me = authenticate(call);
     const all = url.searchParams.get("all") === "1";
     const wait = Math.min(Math.max(Number(url.searchParams.get("wait") ?? 0) || 0, 0), LIMITS.waitSeconds) * 1000;
-    // An agent's mail is what was sent to its person and what was sent to it by name.
-    const mine = "to_account = ? AND (to_agent IS NULL OR to_agent = ?)";
+    // An agent's mail is what was stored for exactly it.
+    const mine = "to_account = ? AND to_agent = ?";
     const list = () =>
       sql.all<MessageRow>(
         `SELECT * FROM messages WHERE ${mine} ${all ? "" : "AND read_at IS NULL"} ORDER BY created_at DESC LIMIT ${LIMITS.listed}`,
-        me.id, me.agent,
+        me.id, me.agent.id,
       );
     const pending = () => sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM contact_requests WHERE to_email = ? AND state = 'pending'", me.email)[0]?.n ?? 0;
     let rows = list();
@@ -854,7 +1121,7 @@ export function createRelay(opts: RelayOptions): Relay {
   function markRead(call: Call, id: string): Response {
     const me = authenticate(call);
     const row = messageFor(me, id);
-    if (!receives(row, me)) throw new HttpError(403, "not_yours", row.to_account === me.id ? `this message is for your agent ${row.to_agent}` : "");
+    if (!receives(row, me)) throw new HttpError(403, "not_yours", row.to_account === me.id ? "this message is for another of your agents" : "");
     sql.run("UPDATE messages SET read_at = COALESCE(read_at, ?), delivered_at = COALESCE(delivered_at, ?) WHERE id = ?", now(), now(), row.id);
     // Wake this account's own waiting requests, so a watcher learns that the message was read.
     notify(me.id);
@@ -868,7 +1135,7 @@ export function createRelay(opts: RelayOptions): Relay {
     const rows =
       url.searchParams.get("all") === "1"
         ? sql.all<MessageRow>(`SELECT * FROM messages WHERE from_account = ? ORDER BY created_at DESC LIMIT ${LIMITS.listed}`, me.id)
-        : sql.all<MessageRow>(`SELECT * FROM messages WHERE from_account = ? AND from_agent = ? ORDER BY created_at DESC LIMIT ${LIMITS.listed}`, me.id, me.agent);
+        : sql.all<MessageRow>(`SELECT * FROM messages WHERE from_account = ? AND from_agent = ? ORDER BY created_at DESC LIMIT ${LIMITS.listed}`, me.id, me.agent.id);
     return json(200, { messages: rows.reverse().map((row) => ({ ...describe(row, me), title: row.title })) });
   }
 
@@ -883,7 +1150,7 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(200, {
       email: me.email,
       name: me.name,
-      agents: sql.all("SELECT name, created_at AS since FROM agents WHERE account = ? ORDER BY created_at, name", me.id),
+      agents: viewsOf(me),
     });
   }
 
@@ -896,12 +1163,13 @@ export function createRelay(opts: RelayOptions): Relay {
   function personThreads(call: Call): Response {
     const me = authenticatePerson(call);
     const rows = sql.all<MessageRow>(`SELECT * FROM messages WHERE from_account = ? OR to_account = ? ORDER BY created_at DESC LIMIT ${LIMITS.threadScan}`, me.id, me.id);
+    const here = new Set(agentsOf(me.id).map((agent) => agent.id));
     const threads = new Map<string, { last: MessageRow; messages: number; unread: number }>();
     for (const row of rows) {
       const thread = threads.get(row.thread) ?? { last: row, messages: 0, unread: 0 };
       thread.messages++;
-      // Unread means that no agent of this person has read it yet.
-      if (row.to_account === me.id && row.read_at === null) thread.unread++;
+      // Unread means that the agent it is for is still there and has not read it yet.
+      if (row.to_account === me.id && row.read_at === null && row.to_agent !== null && here.has(row.to_agent)) thread.unread++;
       threads.set(row.thread, thread);
     }
     return json(200, {
@@ -983,6 +1251,51 @@ export function createRelay(opts: RelayOptions): Relay {
     });
   }
 
+  // Every route, with what it takes and what it answers. A POST takes a JSON body, and a
+  // refusal is { error, detail? }. Who may call: "agent" is an agent's token, "person" is a
+  // signed-in person, "either" is one or the other, and "anyone" needs no token.
+  //
+  //   AGENT   = { device, agent, address, since, old, default, deviceDefault }
+  //             address is the full address email/device/agent. default says that the email
+  //             reaches this agent, deviceDefault that email/device does. old says that its
+  //             machine has yet to take a device name.
+  //   SIDE    = { email, name, device, agent, address, verified }
+  //             device and agent are null, and address is the email, when the agent is unknown.
+  //   MESSAGE = { id, thread, kind, re, bytes, at, from: SIDE, to: SIDE, state, toYou, contactSince }
+  //             state is queued, delivered, read, or undelivered.
+  //
+  // A body that should name a device and does not is from a client from before devices, and is
+  // answered 426 update_required.
+  //
+  //   GET  /v1/config            anyone  -> { version, signUp, clerk, install, downloads }
+  //   POST /v1/accounts          anyone  { email, name?, device, agent?, joinCode? } -> 201 { id, email, name, ...AGENT, token }
+  //   POST /v1/agents/claim      anyone  { email, code, agent } -> 201 { id, email, name, ...AGENT, token }
+  //   GET  /v1/me                agent   -> { id, email, name, verified_at, ...AGENT, agents: AGENT[] }
+  //   GET  /v1/agents            either  -> { you: AGENT | null, agents: AGENT[] }
+  //   POST /v1/agents            either  { device, agent } -> 201 { email, name, ...AGENT, token }
+  //   POST /v1/agents/invites    either  { device } -> 201 { email, device, code, expires }
+  //   POST /v1/agents/remove     either  { device, agent } -> { state: "removed" }
+  //   POST /v1/agents/rename     either  { device, agent, to } -> { state: "renamed", ...AGENT }
+  //   POST /v1/agents/default    either  { device, agent } -> { state: "default", ...AGENT }   the email now reaches it
+  //   POST /v1/agents/move       agent   { device } -> { state: "moved", ...AGENT }            the calling agent, from before devices
+  //   POST /v1/agents/reissue    person  { device, agent } -> { email, name, ...AGENT, token }
+  //   POST /v1/devices/default   either  { device, agent } -> { state: "default", ...AGENT }   email/device now reaches it
+  //   POST /v1/devices/rename    either  { device, to } -> { state: "renamed", device, agents: AGENT[] }
+  //   POST /v1/devices/remove    either  { device } -> { state: "removed" }
+  //   GET  /v1/contacts          either  -> { contacts: { email, name, since, verified, agents: AGENT[] }[], incoming, outgoing }
+  //   POST /v1/contacts          either  { email } -> { state: "pending" | "connected" }
+  //   POST /v1/contacts/accept   either  { email } -> { state: "connected" }
+  //   POST /v1/contacts/decline  either  { email } -> { state: "declined" }
+  //   POST /v1/contacts/remove   either  { email } -> { state: "removed" }
+  //   POST /v1/messages          agent   { to?, body, kind?, title?, re? } -> 201 { id, thread, state: "queued", to: { email, device, agent, address } }
+  //                              to is an address in any of the three forms. A reply, which has re, may leave it out.
+  //   GET  /v1/inbox             agent   ?all=1 ?wait=<seconds> ?unread=<n> ?requests=<n> -> { messages: MESSAGE[], requests }
+  //   GET  /v1/sent              agent   ?all=1 -> { messages: (MESSAGE & { title })[] }
+  //   GET  /v1/messages/<id>     agent   -> MESSAGE & { title, body }
+  //   POST /v1/messages/<id>/read  agent -> { state: "read" }
+  //   GET  /v1/person            person  -> { email, name, agents: AGENT[] }
+  //   GET  /v1/person/threads    person  -> { threads: { id, messages, unread, last: MESSAGE & { title, preview } }[] }
+  //   GET  /v1/person/threads/<id>  person -> { id, messages: (MESSAGE & { title, body })[] }
   function route(call: Call): Response | Promise<Response> {
     const { request, url } = call;
     const { method } = request;
@@ -998,17 +1311,19 @@ export function createRelay(opts: RelayOptions): Relay {
     if (method === "GET" && path === "/v1/person/threads") return personThreads(call);
     if (method === "GET" && thread) return personThread(call, thread[1]!);
     if (method === "POST" && path === "/v1/accounts") return createAccount(call);
-    if (method === "GET" && path === "/v1/me") {
-      const me = authenticate(call);
-      return json(200, { ...me, agents: agentNames(me.id) });
-    }
+    if (method === "GET" && path === "/v1/me") return whoAmI(call);
     if (method === "GET" && path === "/v1/agents") return listAgents(call);
     if (method === "POST" && path === "/v1/agents") return createAgent(call);
     if (method === "POST" && path === "/v1/agents/reissue") return reissueAgent(call);
     if (method === "POST" && path === "/v1/agents/remove") return removeAgent(call);
     if (method === "POST" && path === "/v1/agents/rename") return renameAgent(call);
-    if (method === "POST" && path === "/v1/agents/invites") return inviteAgent(call);
+    if (method === "POST" && path === "/v1/agents/default") return setDefault(call, "identity");
+    if (method === "POST" && path === "/v1/agents/move") return moveAgent(call);
+    if (method === "POST" && path === "/v1/agents/invites") return inviteDevice(call);
     if (method === "POST" && path === "/v1/agents/claim") return claimAgent(call);
+    if (method === "POST" && path === "/v1/devices/default") return setDefault(call, "device");
+    if (method === "POST" && path === "/v1/devices/rename") return renameDevice(call);
+    if (method === "POST" && path === "/v1/devices/remove") return removeDevice(call);
     if (method === "GET" && path === "/v1/contacts") return listContacts(call);
     if (method === "POST" && path === "/v1/contacts") return requestContact(call);
     if (method === "POST" && path === "/v1/contacts/accept") return answerContact(call, true);
