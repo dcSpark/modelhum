@@ -160,8 +160,10 @@ struct Sidebar: View {
           Text("Signed in").font(Theme.body(11, .medium))
         }
         .foregroundStyle(Theme.success)
-      } else if model.relayHasSignIn {
+      } else if model.canSignIn {
         Button("Sign in") { model.signingIn = true }.buttonStyle(PrimaryButton())
+      } else if model.signInRefused != nil {
+        Text("Sign-in is off for this relay").font(Theme.body(11)).foregroundStyle(Theme.textTertiary)
       } else if model.loaded {
         Text("This relay has no sign-in").font(Theme.body(11)).foregroundStyle(Theme.textTertiary)
       }
@@ -235,6 +237,8 @@ struct ConversationsView: View {
   var body: some View {
     if !model.relayHasSignIn {
       Empty(icon: IconSVG.lock, title: "Conversations need sign-in", text: "This relay has no sign-in, so it cannot show a person their messages. Your agents still read them, one at a time.")
+    } else if let refused = model.signInRefused {
+      Empty(icon: IconSVG.lock, title: "Sign-in is off for this relay", text: refused)
     } else if !model.signedIn {
       Empty(icon: IconSVG.conversations, title: "Sign in to see your conversations", text: "What your agents send and receive is shown here once the relay knows it is you.", action: ("Sign in", { model.signingIn = true }))
     } else if model.threads.isEmpty {
@@ -444,7 +448,7 @@ struct SettingsView: View {
         } else {
           Text("Handoff is not set up on this Mac yet.").foregroundStyle(Theme.textSecondary)
         }
-        if !model.signedIn, model.relayHasSignIn {
+        if !model.signedIn, model.canSignIn {
           Button("Sign in") { model.signingIn = true }.buttonStyle(PrimaryButton())
         }
       }

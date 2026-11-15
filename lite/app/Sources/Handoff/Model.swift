@@ -405,6 +405,25 @@ final class AppModel: ObservableObject {
 
   /// Whether this relay knows people by sign-in. Conversations are only shown to a signed-in person.
   var relayHasSignIn: Bool { config?.signUp == "sign-in" }
+  /// Why this run leaves the person's own sign-in alone, on a relay that has sign-in.
+  @Published private(set) var signInRefused: String?
+  var canSignIn: Bool { relayHasSignIn && signInRefused == nil }
+
+  /// The person's sign-in opens their conversations with the text. An agent can change the relay
+  /// address this Mac uses, and any program can start the app with --do, so the sign-in goes
+  /// only to the relay the app was built for and only in a run a person is at. A picture of the
+  /// sign-in sheet shows nothing of the person's. Returns why not, or nil when it may be used.
+  static func refusesSignIn(relay: URL, builtIn: String, arguments: [String]) -> String? {
+    let place = { (url: URL?) in url.map { "\($0.scheme ?? "")://\(($0.host ?? "").lowercased()):\($0.port ?? 443)" } }
+    let built = URL(string: builtIn)
+    if place(relay) != place(built) {
+      return "This app signs people in only at \(built?.host ?? builtIn). This Mac uses \(relay.host ?? relay.absoluteString)."
+    }
+    if arguments.contains("--do") || (arguments.contains("--picture") && !arguments.contains("--sign-in")) {
+      return "A run with --do or --picture does not use the person's sign-in."
+    }
+    return nil
+  }
   var unread: Int { signedIn ? threads.reduce(0) { $0 + $1.unread } : (status?.unread ?? 0) }
 
   /// The agents on this Mac, then those the account has elsewhere. An agent's key lives only on
@@ -436,16 +455,19 @@ final class AppModel: ObservableObject {
       let fetched: RelayConfig = try await get("/v1/config", person: false)
       config = fetched
       if !(session is GivenSession), let key = fetched.clerk?.publishableKey {
-        // Clerk keeps its sign-in state in the keychain, under the app's name. The keychain ties
-        // an entry to the program that made it, and a locally signed build is a new program
-        // each time, so macOS would ask for permission on every build. A developer can name
-        // another entry for a build with HANDOFF_KEYCHAIN_SERVICE.
-        let service = ProcessInfo.processInfo.environment["HANDOFF_KEYCHAIN_SERVICE"]
-        let keychain = service.flatMap { $0.isEmpty ? nil : Clerk.Options.KeychainConfig(service: $0) } ?? .init()
-        // The app sends Clerk nothing beyond what signing in needs.
-        Clerk.configure(publishableKey: key, options: .init(telemetryEnabled: false, keychainConfig: keychain))
-        session = ClerkSession()
-        signedIn = session.isSignedIn
+        signInRefused = AppModel.refusesSignIn(relay: relay, builtIn: AppModel.builtInRelay, arguments: CommandLine.arguments)
+        if signInRefused == nil {
+          // Clerk keeps its sign-in state in the keychain, under the app's name. The keychain ties
+          // an entry to the program that made it, and a locally signed build is a new program
+          // each time, so macOS would ask for permission on every build. A developer can name
+          // another entry for a build with HANDOFF_KEYCHAIN_SERVICE.
+          let service = ProcessInfo.processInfo.environment["HANDOFF_KEYCHAIN_SERVICE"]
+          let keychain = service.flatMap { $0.isEmpty ? nil : Clerk.Options.KeychainConfig(service: $0) } ?? .init()
+          // The app sends Clerk nothing beyond what signing in needs.
+          Clerk.configure(publishableKey: key, options: .init(telemetryEnabled: false, keychainConfig: keychain))
+          session = ClerkSession()
+          signedIn = session.isSignedIn
+        }
       }
     } catch {
       problem = "The relay at \(relay.host ?? relay.absoluteString) could not be reached."
@@ -552,7 +574,12 @@ final class AppModel: ObservableObject {
     Task {
       // A saved sign-in takes a moment to load when the app has only just started.
       for _ in 0..<20 where !(loaded && (signedIn || !relayHasSignIn)) { try? await Task.sleep(nanoseconds: 150_000_000) }
-      if asked != nil, loaded, !signedIn, relayHasSignIn { signingIn = true }
+      if asked != nil, loaded, !signedIn, canSignIn { signingIn = true }
+      // The person cannot sign in on this run, so there is nobody to give the program an agent.
+      if asked != nil, loaded, !signedIn, let refused = signInRefused {
+        asked = nil
+        problem = "The app cannot add an agent here. \(refused)"
+      }
       // Only a signed-in person can give a program an agent. A relay without sign-in has none,
       // and a program there sets itself up with an email.
       if asked != nil, loaded, !signedIn, !relayHasSignIn {
