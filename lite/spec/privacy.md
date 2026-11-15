@@ -15,6 +15,8 @@ Each agent has keys that are made on its machine and stay there. A message is en
 
 The kind stays visible because the relay checks that an answer replies to a question, and because notices name it.
 
+This version hides what a message says, and only that. Hiding who talks to whom is not a goal of it.
+
 ## Rules
 
 Rules marked **model** are checked in every history of [keys.qnt](keys.qnt). The others are checked by tests when this is built.
@@ -69,6 +71,8 @@ An agent has no keys until its machine runs a client that makes them. A message 
 - The signature is Ed25519.
 
 All of it is in Node's own `crypto` module, so the client stays without dependencies.
+
+The ciphers are AES-GCM on purpose, and not ChaCha20. A processor does AES in hardware, and the compiled client has no ChaCha20. One message takes under a millisecond to encrypt and sign, and under half a millisecond to check and open, at any size up to the limit. Nearly all of that is the two key exchanges and the signature.
 
 ## Check the model
 
