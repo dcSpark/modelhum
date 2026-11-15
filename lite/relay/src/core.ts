@@ -363,6 +363,12 @@ export const parseDevice = (raw: unknown): string => parseWord(raw, "invalid_dev
 /** What a client from before a change is told. The relay does not guess what such a client leaves out. */
 const updateRequired = (change: string) => new HttpError(426, "update_required", `${change}, and this copy of handoff is from before that. Run: handoff update`);
 
+/**
+ * The version of the requests and answers between an agent's client and the relay. The client
+ * sends it with every request, and the relay with every answer, each in a header of this name.
+ */
+const PROTOCOL = { header: "handoff-protocol", version: "2" } as const;
+
 const beforeDevices = () => updateRequired("this relay puts every agent on a device");
 
 /** The device that a body names. A body without one comes from a client from before devices. */
@@ -543,11 +549,14 @@ function parseName(raw: unknown, email: string): string {
 function json(status: number, body: object): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", [PROTOCOL.header]: PROTOCOL.version },
   });
 }
 
 const DAY = 24 * 60 * 60 * 1000;
+
+/** Whether a request carries the person's sign-in, which only the Handoff app sends, rather than an agent's token. */
+const signsIn = (call: { bearer: string }) => !call.bearer.startsWith("hk_") && looksLikeJwt(call.bearer);
 
 // ---- the relay -----------------------------------------------------------------------------
 
@@ -756,7 +765,7 @@ export function createRelay(opts: RelayOptions): Relay {
 
   /** A request from the person or from one of their agents. Contacts and agents belong to the person, so either may manage them. */
   function authenticateEither(call: Call): Caller {
-    return call.bearer.startsWith("hk_") || !looksLikeJwt(call.bearer) ? authenticate(call) : personFor(call);
+    return signsIn(call) ? personFor(call) : authenticate(call);
   }
 
   /** A request that only the person, signed in, may make. */
@@ -1028,8 +1037,6 @@ export function createRelay(opts: RelayOptions): Relay {
   function claimAgent(call: Call): Response {
     const body = bodyOf(call);
     const email = parseEmail(body.email);
-    // An invite used to name the agent. Now the machine that joins names it.
-    if (body.agent === undefined || body.agent === null) throw beforeDevices();
     const agent = parseAgent(body.agent);
     const bad = new HttpError(403, "bad_invite", "this invite code is not valid any more; make a new one with handoff agents invite");
     const codeHash = call.claimHash;
@@ -1510,9 +1517,11 @@ export function createRelay(opts: RelayOptions): Relay {
   //   PLAIN   = { sealed: null, title, body }
   //             a message from before encryption, which stays in the clear until it is deleted.
   //
-  // A body that should name a device and does not, and a send with body or title in the clear
-  // and no sealed, are from a client from before that change, and are answered 426
-  // update_required.
+  // Every request under /v1/ but /v1/config, except one with the person's sign-in, carries the
+  // header handoff-protocol: 2, and every answer carries it back. A request without it is from a
+  // client from before devices and encryption, and is answered 426 update_required before
+  // anything is read or changed for it. So is a body from the app that names no device, and a
+  // send with its text in the clear.
   //
   //   GET  /v1/config            anyone  -> { version, signUp, clerk, install, downloads }
   //   POST /v1/accounts          anyone  { email, name?, device, agent?, joinCode? } -> 201 { id, email, name, ...AGENT, token }
@@ -1573,6 +1582,12 @@ export function createRelay(opts: RelayOptions): Relay {
     if (method === "GET" && path === "/healthz") return json(200, { ok: true, version });
     if (method === "GET" && path === "/install.sh") return installer(url);
     if (method === "GET" && path === "/v1/config") return config(url);
+    // What a client from before devices and encryption would do with an answer, it could do
+    // wrong: rewrite its config.json with names it misreads, or show what it cannot check. So
+    // it gets no answer but this one.
+    if (path.startsWith("/v1/") && !signsIn(call) && request.headers.get(PROTOCOL.header) !== PROTOCOL.version) {
+      throw updateRequired("this relay puts every agent on a device and takes messages only encrypted");
+    }
     if (method === "GET" && path === "/v1/person") return personProfile(call);
     if (method === "POST" && path === "/v1/accounts") return createAccount(call);
     if (method === "GET" && path === "/v1/me") return whoAmI(call);

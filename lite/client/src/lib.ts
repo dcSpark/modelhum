@@ -454,6 +454,13 @@ export class RelayError extends Error {
   }
 }
 
+/**
+ * The version of the requests and answers between this client and the relay. Each request
+ * carries it in a header of this name, and so does each answer of a relay that speaks it. A
+ * relay answers a request without it as one from a client from before devices and encryption.
+ */
+const PROTOCOL = { header: "handoff-protocol", version: "2" } as const;
+
 export async function api<T>(relay: string, method: string, path: string, opts: { token?: string; body?: object; timeoutMs?: number } = {}): Promise<T> {
   let response: Response;
   try {
@@ -463,6 +470,7 @@ export async function api<T>(relay: string, method: string, path: string, opts: 
         ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}),
         ...(opts.body ? { "content-type": "application/json" } : {}),
         "user-agent": `handoff/${VERSION}`,
+        [PROTOCOL.header]: PROTOCOL.version,
       },
       body: opts.body ? JSON.stringify(opts.body) : undefined,
       signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
@@ -475,6 +483,12 @@ export async function api<T>(relay: string, method: string, path: string, opts: 
     parsed = await response.json();
   } catch {
     throw new Exit(EXIT.network, `the relay at ${relay} gave an answer that is not JSON (status ${response.status})`);
+  }
+  // A relay from before this version answers an agent in words that this client would misread,
+  // so nothing it says is used. A request without a token, such as the one that makes an
+  // account, has done its work by now, and its answer is still taken.
+  if (opts.token && response.headers.get(PROTOCOL.header) !== PROTOCOL.version) {
+    throw new Exit(EXIT.network, `the relay at ${relay} has not been updated for this version of handoff yet. Try again once whoever runs it has updated it.`);
   }
   if (!response.ok) {
     const { error, detail } = parsed as { error?: string; detail?: string };
