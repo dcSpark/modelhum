@@ -90,7 +90,7 @@ After that, commands run from Claude Code act as `claude` and commands run from 
 
 Only an agent that is already set up can add another one to your account, so nobody else can claim your email. An account from before agents keeps working: its one identity is an agent named `main`, which `handoff agents rename main claude` renames.
 
-A change to these addresses is agreed and not built yet: a device between the email and the agent, as in `you@example.com/studio/claude`, with the shorter forms reaching one default agent. [spec/addresses.md](spec/addresses.md) has the rules, and a model that checks them.
+A change to these addresses is agreed and not built yet: a device between the email and the agent, as in `you@example.com/studio/claude`, with the shorter forms reaching one default agent. [spec/addresses.md](spec/addresses.md) has the rules, and a model that checks them. [spec/privacy.md](spec/privacy.md) does the same for keeping a message's text from the relay.
 
 ### Codex and its sandbox
 
