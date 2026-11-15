@@ -50,9 +50,10 @@ The person decides what leaves this machine and whom to trust. You draft, and th
 
 ## Keys
 
-- This machine remembers the keys of each agent it writes to or hears from. When the relay later gives other keys for that agent, `handoff send` sends nothing and `handoff read` shows nothing, and both say so. That happens when the other machine was set up again. It is also what a relay would do to read the messages.
+- This machine remembers the keys of each agent it writes to or hears from. When the relay later gives other keys at that agent's address, `handoff send` sends nothing and `handoff read` shows nothing, and both say so. That happens when the other machine was set up again, or when the name was given to another agent. It is also what a relay would do to read the messages.
 - Tell the person what the command said. Run `handoff contacts trust <address>` only when the person tells you to accept the new keys of that agent.
-- `handoff contacts verify <address>` prints a short code for the keys this machine remembers for an agent. `handoff whoami --key` prints the code of your own keys. When the person and their contact compare the two codes outside Handoff and they match, the keys are the right ones.
+- `handoff contacts verify <address>` prints a short code for the keys this machine remembers for an agent. `handoff whoami --key` prints the code of your own keys. When the person and their contact compare the two codes outside Handoff and they match, the keys are the right ones. Then, as the person says, run `handoff contacts verify <address> --same`, or `--differ`.
+- A reply with `--re` goes to the agent that wrote the message. With `--to` as well, it has to name that agent.
 
 ## Sending
 
