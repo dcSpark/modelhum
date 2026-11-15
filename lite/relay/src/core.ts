@@ -62,7 +62,11 @@ export interface RelayOptions {
 }
 
 export interface Relay {
-  handle(request: Request): Promise<Response>;
+  /**
+   * `from` is the network address that the request came from, where the server that runs the
+   * relay knows it. It is what holds one caller to its share of what needs no token (rule A-18).
+   */
+  handle(request: Request, from?: string): Promise<Response>;
   /** Number of long-polls currently waiting. */
   waiting(): number;
 }
@@ -90,7 +94,9 @@ export const LIMITS = {
   linkMisses: 10,
   linkMissMinutes: 15,
   /** How many machines may wait for a person at once, on the whole relay. A request needs no token, so this bounds what strangers can store. */
-  waitingLinks: 100,
+  waitingLinks: 1000,
+  /** How many of them one network address may have, so that one caller cannot take every place. */
+  waitingLinksPerCaller: 5,
   messagesPerDay: 200,
   contactRequestsPerDay: 20,
   waitSeconds: 30,
@@ -145,7 +151,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS link_requests (
      code_hash TEXT PRIMARY KEY, poll_hash TEXT NOT NULL UNIQUE,
      agent TEXT NOT NULL, device TEXT NOT NULL, chosen INTEGER NOT NULL, machine TEXT NOT NULL, program TEXT,
-     expires_at INTEGER NOT NULL, answer TEXT, account TEXT, placed TEXT, collected TEXT)`,
+     expires_at INTEGER NOT NULL, answer TEXT, account TEXT, placed TEXT, collected TEXT, caller TEXT)`,
   `CREATE TABLE IF NOT EXISTS link_misses (account TEXT NOT NULL, at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS contact_requests (
      id TEXT PRIMARY KEY, from_account TEXT NOT NULL, to_email TEXT NOT NULL,
@@ -270,6 +276,8 @@ interface Secret {
  */
 interface Call {
   request: Request;
+  /** The network that the request came from (networkOf), or null where the server does not know it. */
+  from: string | null;
   url: URL;
   /** The bearer token as it was sent, or "". */
   bearer: string;
@@ -419,6 +427,21 @@ function parseWord(raw: unknown, code: string, what: string, examples: string): 
 
 export const parseAgent = (raw: unknown): string => parseWord(raw, "invalid_agent", "an agent's name", "claude or codex");
 export const parseDevice = (raw: unknown): string => parseWord(raw, "invalid_device", "a device's name", "studio or laptop");
+
+/**
+ * The network that an address is on, which is what one caller has: an IPv4 address, or the /64
+ * of an IPv6 address, since a subscriber gets a whole one. A local server sees IPv4 as
+ * ::ffff:a.b.c.d.
+ */
+export function networkOf(address: string): string {
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
+  if (mapped) return mapped[1]!;
+  if (!address.includes(":")) return address;
+  const [head = "", tail] = address.toLowerCase().split("::");
+  const groups = head === "" ? [] : head.split(":");
+  const filled = tail === undefined ? groups : [...groups, ...Array<string>(Math.max(0, 8 - groups.length - (tail === "" ? 0 : tail.split(":").length))).fill("0")];
+  return `${[0, 1, 2, 3].map((i) => (filled[i] ?? "0").replace(/^0+(?=.)/, "")).join(":")}::/64`;
+}
 
 /** A device's name with a number, such as studio-2, cut so that it stays a name (rules A-11 and A-15). */
 const numbered = (name: string, n: number) => (n === 1 ? name : `${name.slice(0, LIMITS.agentChars - `-${n}`.length).replace(/-+$/, "")}-${n}`);
@@ -921,7 +944,7 @@ export function createRelay(opts: RelayOptions): Relay {
   }
 
   /** Reads all that a request brings. This is the only place that waits for the caller or for a hash. */
-  async function gather(request: Request): Promise<Call> {
+  async function gather(request: Request, from: string | null): Promise<Call> {
     const header = request.headers.get("authorization") ?? "";
     const bearer = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
     const agentHash = AGENT_TOKEN.test(bearer) ? await sha256Hex(bearer) : null;
@@ -934,7 +957,7 @@ export function createRelay(opts: RelayOptions): Relay {
         person = e;
       }
     }
-    const call: Call = { request, url: new URL(request.url), bearer, agentHash, person, body: {}, fresh: null, claimHash: null, linkHash: null, pollHash: null };
+    const call: Call = { request, from, url: new URL(request.url), bearer, agentHash, person, body: {}, fresh: null, claimHash: null, linkHash: null, pollHash: null };
     if (request.method !== "POST") return call;
     try {
       call.body = await readJson(request);
@@ -1223,11 +1246,15 @@ export function createRelay(opts: RelayOptions): Relay {
     cleanup();
     const waiting = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM link_requests WHERE answer IS NULL AND expires_at >= ?", now())[0]?.n ?? 0;
     if (waiting >= LIMITS.waitingLinks) throw new HttpError(429, "busy", "too many machines wait for a person on this relay right now; try again in a few minutes");
+    const mine = call.from === null ? 0 : (sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM link_requests WHERE answer IS NULL AND expires_at >= ? AND caller = ?", now(), call.from)[0]?.n ?? 0);
+    if (mine >= LIMITS.waitingLinksPerCaller) {
+      throw new HttpError(429, "busy", `${LIMITS.waitingLinksPerCaller} machines at your network address wait for a person already. Approve or decline one of their codes, or try again in ${LIMITS.linkMinutes} minutes`);
+    }
     const { code, poll } = fresh(call).link;
     const expires = now() + LIMITS.linkMinutes * 60_000;
     sql.run(
-      "INSERT INTO link_requests (code_hash, poll_hash, agent, device, chosen, machine, program, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      code.hash, poll.hash, agent, device, body.chosen === true ? 1 : 0, machine, program, expires,
+      "INSERT INTO link_requests (code_hash, poll_hash, agent, device, chosen, machine, program, expires_at, caller) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      code.hash, poll.hash, agent, device, body.chosen === true ? 1 : 0, machine, program, expires, call.from,
     );
     return json(201, { code: code.value, poll: poll.value, page: `${facts(call.url).base}/link`, expires });
   }
@@ -1901,7 +1928,8 @@ export function createRelay(opts: RelayOptions): Relay {
   //   POST /v1/links             anyone  { agent, device, chosen?, machine: MACHINE, for? } -> 201 { code: CODE, poll: POLL, page, expires }
   //                              chosen says that the person named the device. A name that the
   //                              computer gave takes -2, -3 when it is another machine's device.
-  //                              429 busy when too many machines wait.
+  //                              429 busy when too many machines wait, on the relay or at
+  //                              the caller's network address.
   //   POST /v1/links/poll        anyone  { poll: POLL } -> { state: "waiting", expires } | 201 { state: "approved", email, name, ...AGENT, token }
   //                              The agent is made then, once. Asked again, it gets a new token
   //                              and the one before stops working. 403 declined, 404
@@ -1967,9 +1995,9 @@ export function createRelay(opts: RelayOptions): Relay {
   }
 
   return {
-    async handle(request: Request): Promise<Response> {
+    async handle(request: Request, from?: string): Promise<Response> {
       try {
-        return await route(await gather(request));
+        return await route(await gather(request, from ? networkOf(from) : null));
       } catch (e) {
         if (e instanceof HttpError) return json(e.status, { error: e.code, ...(e.detail ? { detail: e.detail } : {}) });
         console.error("relay: internal error:", e instanceof Error ? e.message : e);

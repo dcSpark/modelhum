@@ -52,7 +52,8 @@ export class RelayObject extends DurableObject<Env> {
   }
 
   fetch(request: Request): Promise<Response> {
-    return this.relay.handle(request);
+    // Cloudflare sets this header itself, over whatever the caller sent.
+    return this.relay.handle(request, request.headers.get("cf-connecting-ip") ?? undefined);
   }
 }
 

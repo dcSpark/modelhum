@@ -22,7 +22,7 @@ function start(options: Partial<RelayOptions> = {}) {
   const relay = createRelay({ sql: sqliteSql(":memory:"), now: () => clock, maxWaitMs: 1500, ...options });
   // A call is made as this version's client makes it, with the protocol header, unless a test
   // makes it as a client from before devices and encryption, with protocol: false.
-  const call = async (method: string, path: string, opts: { token?: string; body?: object; signal?: AbortSignal; protocol?: false } = {}): Promise<Answer> => {
+  const call = async (method: string, path: string, opts: { token?: string; body?: object; signal?: AbortSignal; protocol?: false; from?: string } = {}): Promise<Answer> => {
     const response = await relay.handle(
       new Request(`https://relay.test${path}`, {
         method,
@@ -30,6 +30,7 @@ function start(options: Partial<RelayOptions> = {}) {
         body: opts.body ? JSON.stringify(opts.body) : undefined,
         signal: opts.signal,
       }),
+      opts.from,
     );
     const text = await response.text();
     return { status: response.status, body: response.headers.get("content-type")?.startsWith("application/json") ? JSON.parse(text) : text };
@@ -1656,9 +1657,37 @@ test("A-18: a person whose codes matched nothing 10 times in 15 minutes is refus
   assert.equal((await look(ana(), later.code)).body.address, "ana@acme.test/studio/claude");
 });
 
-test("A-18: no more than 100 machines wait for a person at once", async () => {
+test("A-18: one network address holds 5 waiting requests, so one caller cannot keep every other machine from asking", async () => {
+  const { call, now, tick } = start({ clerk });
+  const { answer } = links(call);
+  const ask = (from: string, device = "studio") => call("POST", "/v1/links", { from, body: { agent: "claude", device, machine: machineOf(device) } });
+  for (let i = 0; i < 300; i++) await ask("203.0.113.9", `m-${i}`);
+  const sixth = await ask("203.0.113.9");
+  assert.deepEqual([sixth.status, sixth.body.error], [429, "busy"]);
+  assert.match(sixth.body.detail, /^5 machines at your network address wait for a person already/);
+  assert.equal((await ask("203.0.113.10")).status, 201, "another address still asks");
+
+  // An IPv6 subscriber has a whole /64, and a local server sees IPv4 as ::ffff:a.b.c.d.
+  for (let i = 0; i < LIMITS.waitingLinksPerCaller; i++) assert.equal((await ask(`2001:db8:1:2::${i + 1}`)).status, 201);
+  assert.equal((await ask("2001:DB8:1:2:ffff:ffff:ffff:ffff")).body.error, "busy");
+  assert.equal((await ask("2001:db8:1:3::1")).status, 201);
+  assert.equal((await ask("::ffff:203.0.113.9")).body.error, "busy");
+  assert.equal((await ask("::ffff:203.0.113.11")).status, 201);
+
+  // A request that the person answered waits no more, and one that expired neither.
+  const mine = await ask("198.51.100.1");
+  for (let i = 1; i < LIMITS.waitingLinksPerCaller; i++) await ask("198.51.100.1", `n-${i}`);
+  assert.equal((await ask("198.51.100.1")).body.error, "busy");
+  assert.equal((await answer(signedIn(now, "ana@acme.test"), mine.body.code, true)).status, 200);
+  assert.equal((await ask("198.51.100.1", "n-9")).status, 201);
+  tick(LIMITS.linkMinutes * 60_000 + 1);
+  assert.equal((await ask("203.0.113.9")).status, 201);
+});
+
+test("A-18: no more than 1000 machines wait for a person at once", async () => {
   const { call, tick } = start({ clerk });
   const { ask } = links(call);
+  assert.equal(LIMITS.waitingLinks, 1000);
   for (let i = 0; i < LIMITS.waitingLinks; i++) await ask("claude", `m-${i}`);
   const full = await call("POST", "/v1/links", { body: { agent: "claude", device: "studio", machine: machineOf("studio") } });
   assert.deepEqual([full.status, full.body.error], [429, "busy"]);
