@@ -2043,5 +2043,7 @@ test("front page: settings are shown as text, a relay without the installer offe
   const signIn = await html({ clerk });
   assert.match(signIn, /Run <code>~\/\.handoff\/bin\/handoff setup<\/code>\. This relay makes an account when a person signs in/);
   assert.doesNotMatch(signIn, /does not verify email addresses/);
-  assert.match((await start({ clerk }).call("GET", "/")).body, /makes an account when a person signs in[\s\S]*--invite <code>/);
+  const steps = (await start({ clerk }).call("GET", "/")).body as string;
+  assert.match(steps, /makes an account when a person signs in[\s\S]*it prints\s+an address and a code[\s\S]*in a browser on\s+any device[\s\S]*run it again/);
+  assert.match(steps, /--invite <code>/);
 });

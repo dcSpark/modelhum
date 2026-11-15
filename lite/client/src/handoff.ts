@@ -65,6 +65,7 @@ import { askApp, menu, status } from "./menu.ts";
 import { hooks, notice, watch } from "./notices.ts";
 import { atOf, keyCode, newId, publicKeysOf, sealMessage, type PublicKeys } from "./seal.ts";
 import { update } from "./update.ts";
+import { forgetLink, setupInBrowser } from "./link.ts";
 import { INVISIBLE, mask, scanHidden, scanInbound, scanSecrets, type Finding } from "./scan.ts";
 
 function printInbox(result: { messages: MessageInfo[]; requests: number }, all: boolean): void {
@@ -126,23 +127,23 @@ function hintOwnAgent(stored: Stored, agent: string): void {
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/**
- * Setup on a relay where people sign in. The Handoff app is asked to give this program an
- * agent. The person sees the request there, signs in first if they have not, and agrees. The
- * app then makes the agent on this machine's device and hands it to `handoff agents import`,
- * which is what this waits for. The device is the one `handoff status --json` names, or the one
- * that the request carries when the person chose it with --device.
- */
-async function setupThroughApp(args: Args, relay: string, agent: string, program: string | null, device: string | undefined): Promise<void> {
-  const wait = Number(flag(args, "wait") ?? 60);
+/** --wait: how many seconds setup waits for the person on a relay where people sign in. */
+function waitFlag(args: Args): number | undefined {
+  const raw = flag(args, "wait");
+  if (raw === undefined) return undefined;
+  const wait = Number(raw);
   if (!Number.isInteger(wait) || wait < 0 || wait > 600) throw new Exit(EXIT.usage, "--wait takes a number of seconds from 0 to 600");
-  const request = `link?${new URLSearchParams({ agent, ...(program ? { for: program } : {}), relay, ...(device ? { device } : {}) })}`;
-  if (!askApp(request)) {
-    throw new Exit(
-      EXIT.refused,
-      `${relay} makes accounts when a person signs in, so that the email is theirs, and this machine has no Handoff app to sign in with. Ask the person for an invite code from a machine that is set up (handoff agents invite <a name for this machine>), then run: handoff setup --email <their email> --invite <code>`,
-    );
-  }
+  return wait;
+}
+
+/**
+ * Setup on a relay where people sign in, through the Handoff app, which `request` was sent to.
+ * The person sees the request there, signs in first if they have not, and agrees. The app then
+ * makes the agent on this machine's device and hands it to `handoff agents import`, which is
+ * what this waits for. The device is the one `handoff status --json` names, or the one that the
+ * request carries when the person chose it with --device.
+ */
+async function setupThroughApp(relay: string, program: string | null, wait: number): Promise<void> {
   const asked = program ? `${PROGRAMS[program] ?? program} on this machine` : "this machine";
   for (const until = Date.now() + wait * 1000; ; ) {
     const stored = loadStored();
@@ -157,13 +158,14 @@ async function setupThroughApp(args: Args, relay: string, agent: string, program
   }
   throw new Exit(
     EXIT.refused,
-    `The Handoff app is open and asks the person to add an agent for ${asked}. They sign in there first if they have not. Nothing was agreed to within ${wait} seconds. Ask the person to look at the Handoff app and agree, then run: handoff whoami`,
+    `The Handoff app is open and asks the person to add an agent for ${asked}. They sign in there first if they have not. Nothing was agreed to within ${wait} seconds. Ask the person to look at the Handoff app and agree, then run: handoff whoami. When the person cannot see this Mac's screen, as over SSH, run handoff setup --browser instead.`,
   );
 }
 
 async function setup(args: Args): Promise<void> {
-  only(args, ["email", "name", "relay", "join-code", "agent", "invite", "wait", "device"]);
-  const usage = "usage: handoff setup --email <your email> [--name <display name>] [--agent <agent name>] [--device <device name>] [--relay <address>] [--join-code <code>] [--invite <code>]";
+  only(args, ["email", "name", "relay", "join-code", "agent", "invite", "wait", "device", "browser"]);
+  const usage =
+    "usage: handoff setup [--browser] on a relay where people sign in, handoff setup --email <your email> [--name <display name>] [--join-code <code>] on one without, or handoff setup --email <your email> --invite <code> on either. Each takes [--agent <agent name>] [--device <device name>] [--relay <address>]";
   const email = flag(args, "email")?.toLowerCase();
   const device = flag(args, "device") === undefined ? undefined : word(flag(args, "device"), `${usage}. A device's name is one word, such as studio or laptop`);
   // An agent that was removed from another machine is dropped here. A machine with none left
@@ -176,6 +178,8 @@ async function setup(args: Args): Promise<void> {
     if (device && existing.device && device !== existing.device) {
       throw new Exit(EXIT.refused, `this machine is already set up as the device ${existing.device}. Rename it with: handoff devices rename ${device}`);
     }
+    // A request for an agent that is still kept is for a machine that is set up by now.
+    forgetLink();
     // A machine from before devices takes its name here, and --device chooses it.
     const machine = (await settle(device))!;
     const config = identity(machine, pickAgent(machine));
@@ -190,11 +194,23 @@ async function setup(args: Args): Promise<void> {
   const invite = flag(args, "invite");
   if (invite && device) throw new Exit(EXIT.usage, "an invite code is for one device, which was named when the code was made. Leave out --device.");
   // A relay with sign-in makes an account when its person signs in, and only the person can
-  // give a program an agent. Where the Handoff app is, it does both: it is asked here, and the
-  // person signs in and agrees there. An invite code is the other way in, and needs no app.
+  // give a program an agent (rule A-18). Where the Handoff app is, it does both: it is asked
+  // here, and the person signs in and agrees there. Elsewhere, and with --browser, the person
+  // does it in a browser on any device. An invite code is the other way in.
   if (!invite) {
-    const config = await api<{ signUp?: string }>(relay, "GET", "/v1/config").catch(() => null);
-    if (config?.signUp === "sign-in") return setupThroughApp(args, relay, agent ?? FIRST_AGENT, program, device);
+    const browser = flag(args, "browser") === "true";
+    const config = await api<{ signUp?: string }>(relay, "GET", "/v1/config").catch((e: unknown) => {
+      if (browser) throw e;
+      return null;
+    });
+    if (config?.signUp === "sign-in") {
+      const name = agent ?? FIRST_AGENT;
+      const wait = waitFlag(args);
+      const request = `link?${new URLSearchParams({ agent: name, ...(program ? { for: program } : {}), relay, ...(device ? { device } : {}) })}`;
+      if (!browser && askApp(request)) return setupThroughApp(relay, program, wait ?? 60);
+      return setupInBrowser(relay, { agent: name, device: device ?? deviceName(), chosen: device !== undefined, program }, wait);
+    }
+    if (browser) throw new Exit(EXIT.usage, `${relay} has no sign-in, so there is nothing to sign in to in a browser. Run: handoff setup --email <your email>`);
   }
   if (!email) throw new Exit(EXIT.usage, usage);
   const machine = newMachineId();
@@ -223,7 +239,7 @@ async function setup(args: Args): Promise<void> {
     if (e instanceof RelayError && e.code === "sign_in_required") {
       throw new Exit(
         EXIT.refused,
-        `${relay} makes accounts when a person signs in, so that the email is theirs. Run handoff setup without an email: it asks the Handoff app, where the person signs in and agrees. On a machine without the app, ask them for an invite code from a machine that is set up (handoff agents invite <a name for this machine>), and run handoff setup again with --invite <code>.`,
+        `${relay} makes accounts when a person signs in, so that the email is theirs. Run handoff setup without an email: the person signs in and approves this machine in the Handoff app, or in a browser on any device.`,
       );
     }
     throw e;
@@ -761,6 +777,10 @@ const HELP = `handoff ${VERSION}: messages between coding agents, through a rela
 An address is an email, a device, and an agent: you@example.com/studio/claude. The shorter forms
 each reach one default agent: you@example.com, and you@example.com/studio.
 
+  handoff setup [--agent <name>] [--device <name>] [--relay <address>] [--browser]
+                                     on a relay where people sign in: the person approves this
+                                     machine in the Handoff app, or in a browser on any device
+                                     (with --browser, or where there is no app)
   handoff setup --email <you> [--name <display name>] [--agent <name>] [--device <name>]
                 [--relay <address>] [--join-code <code>] [--invite <code>]
   handoff whoami [--key]             the agent this command acts as (--key: the code of its keys)
