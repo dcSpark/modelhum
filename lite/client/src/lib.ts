@@ -1,6 +1,7 @@
 // Shared plumbing of the handoff client: arguments, local state, the relay, and formatting.
 
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname, platform } from "node:os";
 import { join } from "node:path";
@@ -97,16 +98,22 @@ export interface Stored {
   relay: string;
   email: string;
   name: string;
-  /** Missing on a machine from before devices, until settle() gives it one (rule A-10). */
+  /**
+   * The device that the relay put this machine's agents on. Missing on a machine from before
+   * devices, until settle() gives it one (rule A-10), and never written before the relay took it.
+   */
   device?: string;
   /** When settle() brought a machine from before devices up to date, in milliseconds. Only such a machine shows messages from before encryption. */
   upgradedAt?: number;
+  /** The id this machine made for itself, which the relay keeps for its device. Missing on a machine from before devices, until settle(). */
+  machine?: string;
   agents: Record<string, LocalAgent>;
 }
 
-/** config.json after settle(): the machine has a device name. */
+/** config.json after settle(): the machine has a device name and an id. */
 export interface Machine extends Stored {
   device: string;
+  machine: string;
 }
 
 /** The identity one command acts as: the person and one of their agents on this machine, with its keys. */
@@ -115,6 +122,7 @@ export interface Config {
   email: string;
   name: string;
   device: string;
+  machine: string;
   agent: string;
   token: string;
   keys: AgentKeys;
@@ -124,6 +132,10 @@ export interface Config {
 export const FIRST_AGENT = "main";
 /** A device's name and an agent's name are each one such word (rule A-11). */
 export const AGENT_NAME = /^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/;
+
+const MACHINE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** The id a machine makes for itself once. It keeps two machines of a person apart, and is not a secret. */
+export const newMachineId = () => randomBytes(16).toString("base64url");
 
 export const home = () => process.env.HANDOFF_HOME || join(homedir(), ".handoff");
 
@@ -161,7 +173,8 @@ export function loadStored(): Stored | null {
       }
       const device = typeof raw.device === "string" && AGENT_NAME.test(raw.device) ? { device: raw.device } : {};
       const upgraded = typeof raw.upgradedAt === "number" ? { upgradedAt: raw.upgradedAt } : {};
-      if (Object.keys(agents).length > 0) return { ...person, ...device, ...upgraded, agents };
+      const machine = typeof raw.machine === "string" && MACHINE_ID.test(raw.machine) ? { machine: raw.machine } : {};
+      if (Object.keys(agents).length > 0) return { ...person, ...device, ...upgraded, ...machine, agents };
     }
   } catch {
     // fall through
@@ -293,61 +306,92 @@ export async function locked<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-const isSettled = (stored: Stored): stored is Machine => stored.device !== undefined && Object.values(stored.agents).every((agent) => agent.keys !== undefined && agent.registered === true);
+const isSettled = (stored: Stored): stored is Machine =>
+  stored.device !== undefined && stored.machine !== undefined && Object.values(stored.agents).every((agent) => agent.keys !== undefined && agent.registered === true);
 
 /**
- * The name for a machine that has none yet. No device of the identity may have it already,
- * because that device is another machine, and its agents would count as this machine's. A name
- * that the person chose is refused then. The computer's own name gets a number, such as
- * macbook-pro-2, since two of a person's computers often have one name.
+ * The names a machine from before devices tries for its device, in order: the one the person
+ * chose, or the computer's own name and then that name with a number, such as macbook-pro-2,
+ * since two of a person's computers often have one name. A device has at least one agent, so
+ * one name more than the identity has devices is always enough.
  */
-function freeDeviceName(agents: AgentView[], chosen: string | undefined): string {
-  const taken = (name: string) => agents.some((agent) => agent.device === name && !agent.old);
-  if (chosen !== undefined) {
-    if (taken(chosen)) throw new Exit(EXIT.refused, `this identity already has a device named ${chosen}, on another machine. Choose another name for this one: handoff setup --device <name>`);
-    return chosen;
-  }
+function deviceNames(chosen: string | undefined, devices: number): string[] {
+  if (chosen !== undefined) return [chosen];
   const own = deviceName();
-  for (let n = 1; ; n++) {
-    const name = n === 1 ? own : `${own.slice(0, 24 - `-${n}`.length).replace(/-+$/, "")}-${n}`;
-    if (!taken(name)) return name;
-  }
+  return Array.from({ length: devices + 1 }, (_, i) => (i === 0 ? own : `${own.slice(0, 24 - `-${i + 1}`.length).replace(/-+$/, "")}-${i + 1}`));
 }
 
 const sameKeys = (a: PublicKeys | null, b: PublicKeys) => a !== null && a.sign === b.sign && a.box === b.box;
 
-// Each step is decided by what is there: the device name in config.json, and where the relay
-// says the agent is and which keys it holds for it. So a run that stopped halfway is finished
-// by the next one, and a second run changes nothing.
+// Each step is decided by what is there: config.json, and where the relay says each agent is,
+// which machine its device is, and which keys it holds for it. config.json names a device only
+// once the relay has put one of this machine's agents on it. So a run that stopped halfway is
+// finished by the next one, and a second run changes nothing.
 async function settleLocked(stored: Stored, chosen?: string): Promise<Machine> {
   if (stored.device === undefined) stored.upgradedAt ??= Date.now();
   let gone: RelayError | null = null;
+  const asked = new Map<LocalAgent, Me>();
   for (const agent of Object.values(stored.agents)) {
     if (stored.device !== undefined && agent.keys && agent.registered) continue;
-    let me: Me;
     try {
-      me = await api<Me>(stored.relay, "GET", "/v1/me", { token: agent.token });
+      asked.set(agent, await api<Me>(stored.relay, "GET", "/v1/me", { token: agent.token }));
     } catch (e) {
       // An agent that was removed from another machine is left as it is, and the others go on.
       if (!(e instanceof RelayError && e.status === 401)) throw e;
       gone = e;
-      continue;
+    }
+  }
+  // An agent that has a device is where the relay says it is, whatever this machine last knew,
+  // because a device can be renamed from another machine. The machine is the one the relay
+  // keeps for that device, so a run that was cut off before it saved the id loses nothing. An
+  // id made here is saved before the relay hears of it.
+  const placed = [...asked.values()].find((me) => !me.old);
+  if (placed) {
+    stored.device = placed.device;
+    if (placed.machine !== null) stored.machine = placed.machine;
+  }
+  if (stored.machine === undefined) {
+    stored.machine = newMachineId();
+    saveStored(stored);
+  }
+  const machine = stored.machine;
+  const move = (agent: LocalAgent, device: string) => api(stored.relay, "POST", "/v1/agents/move", { token: agent.token, body: { device, machine } });
+  const moved = new Set<LocalAgent>();
+  // A machine from before devices takes its device name here (rule A-10). The relay refuses a
+  // name that is another machine's device, and then the next name is tried. When one of this
+  // machine's own agents from before devices has the name, that agent moves first, so that the
+  // device is this machine's when the others follow.
+  const before = [...asked].filter(([, me]) => me.old);
+  if (stored.device === undefined && before.length > 0) {
+    const devices = new Set(before[0]![1].agents.map((agent) => agent.device)).size;
+    for (const name of deviceNames(chosen, devices)) {
+      const [agent] = before.find(([, me]) => me.agent === name) ?? before[0]!;
+      try {
+        await move(agent, name);
+      } catch (e) {
+        if (e instanceof RelayError && e.code === "device_taken") continue;
+        throw e;
+      }
+      moved.add(agent);
+      stored.device = name;
+      saveStored(stored);
+      break;
     }
     if (stored.device === undefined) {
-      stored.device = freeDeviceName(me.agents, chosen);
-      saveStored(stored);
+      const named = chosen !== undefined ? `already has a device named ${chosen}` : "has a device of each name that this machine tried";
+      throw new Exit(EXIT.refused, `this identity ${named}, on another machine. Choose another name for this one: handoff setup --device <name>`);
     }
-    // An agent from before devices moves to this machine's device (rule A-10). One that has a
-    // device is where the relay says it is, whatever this machine last knew, because a device
-    // can be renamed from another machine.
-    if (me.old) await api(stored.relay, "POST", "/v1/agents/move", { token: agent.token, body: { device: stored.device } });
-    else if (me.device !== stored.device) stored.device = me.device;
+  }
+  for (const [agent, me] of asked) {
+    // An agent from before devices moves to this machine's device, and one on a device that
+    // has no machine yet says that this machine is it.
+    if (!moved.has(agent) && (me.old || me.machine === null)) await move(agent, stored.device!);
     // The keys are saved before the relay hears of them, so the relay never holds a public
     // half whose private half is lost.
     agent.keys ??= newAgentKeys();
     agent.registered = false;
     saveStored(stored);
-    const address = fullAddress({ email: stored.email, device: stored.device, agent: me.agent });
+    const address = fullAddress({ email: stored.email, device: stored.device!, agent: me.agent });
     if (!sameKeys(me.keys, publicKeysOf(agent.keys)) || !statementHolds(me.statement, address, publicKeysOf(agent.keys))) await api(stored.relay, "POST", "/v1/agents/keys", { token: agent.token, body: registration(agent.keys, address) });
     agent.registered = true;
     saveStored(stored);
@@ -377,7 +421,7 @@ export async function settle(chosenDevice?: string): Promise<Machine | null> {
  * is given their public halves. The agent is ready only after that. `first` is what config.json
  * holds when this is the machine's first agent.
  */
-export async function enroll(first: Machine, name: string, agent: { token: string; for?: string }): Promise<Machine> {
+export async function enroll(first: Stored, name: string, agent: { token: string; for?: string }): Promise<Machine> {
   return locked(async () => {
     const stored = loadStored() ?? first;
     // An agent that this machine already has keeps its keys, so its contacts see no change.
@@ -404,7 +448,7 @@ export function identity(machine: Machine, agent: string): Config {
   if (!entry.keys || !entry.registered) {
     throw new Exit(EXIT.refused, `the relay does not know this machine's agent ${agent} any more. Act as another of this machine's agents with --as <agent>, and set this one up again with: handoff --as <agent> agents add ${agent}`);
   }
-  return { relay: machine.relay, email: machine.email, name: machine.name, device: machine.device, agent, token: entry.token, keys: entry.keys };
+  return { relay: machine.relay, email: machine.email, name: machine.name, device: machine.device, machine: machine.machine, agent, token: entry.token, keys: entry.keys };
 }
 
 /** This machine's agents that are ready, each as an identity. */
@@ -519,6 +563,8 @@ export interface Me extends AgentView {
   keys: PublicKeys | null;
   /** The agent's statement that its keys are at its address, as the relay holds it. */
   statement: Statement | null;
+  /** The machine that the agent's device is, or null until a machine has said so. */
+  machine: string | null;
   agents: AgentView[];
 }
 

@@ -103,12 +103,14 @@ export const FIRST_AGENT = "main";
 // email reaches, and device_default the one that its device's address reaches. The two indexes
 // hold each of those to one agent, so no short address can reach several (rule A-1). sign_key
 // and box_key are the public halves of the agent's keys, and null until its machine gives them.
+// machine is the id that the machine of the agent's device made for itself. A device is one
+// machine, so the agents on a device have one machine, or none yet.
 const AGENT_TABLES = [
   `CREATE TABLE IF NOT EXISTS agents (
      id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, name TEXT NOT NULL,
      token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, old INTEGER NOT NULL DEFAULT 0,
      identity_default INTEGER NOT NULL DEFAULT 0, device_default INTEGER NOT NULL DEFAULT 0,
-     sign_key TEXT, box_key TEXT,
+     sign_key TEXT, box_key TEXT, machine TEXT,
      UNIQUE (account, device, name))`,
   `CREATE UNIQUE INDEX IF NOT EXISTS agents_identity_default ON agents (account) WHERE identity_default = 1`,
   `CREATE UNIQUE INDEX IF NOT EXISTS agents_device_default ON agents (account, device) WHERE device_default = 1`,
@@ -184,9 +186,10 @@ interface Agent {
   device_default: number;
   sign_key: string | null;
   box_key: string | null;
+  machine: string | null;
 }
 
-const AGENT_COLUMNS = "id, account, device, name, created_at, old, identity_default, device_default, sign_key, box_key";
+const AGENT_COLUMNS = "id, account, device, name, created_at, old, identity_default, device_default, sign_key, box_key, machine";
 
 /** The public halves of an agent's keys, each 32 bytes in base64url: one that it signs with, and one that messages are encrypted for (rule P-1). */
 export interface PublicKeys {
@@ -368,6 +371,14 @@ const updateRequired = (change: string) => new HttpError(426, "update_required",
  * sends it with every request, and the relay with every answer, each in a header of this name.
  */
 const PROTOCOL = { header: "handoff-protocol", version: "2" } as const;
+
+/** The id that a machine made for itself, which keeps two machines of a person apart. It is not a secret. */
+function parseMachine(raw: unknown): string {
+  if (typeof raw !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(raw)) {
+    throw new HttpError(400, "bad_machine", "machine is the id that handoff made for this machine, of letters, digits, - and _");
+  }
+  return raw;
+}
 
 const beforeDevices = () => updateRequired("this relay puts every agent on a device");
 
@@ -604,7 +615,7 @@ export function createRelay(opts: RelayOptions): Relay {
   }
   // An agent's statement of its address, as JSON, which its machine gives with its keys.
   if (!has("SELECT statement FROM agents LIMIT 1")) sql.run("ALTER TABLE agents ADD COLUMN statement TEXT");
-  for (const column of ["sign_key", "box_key"]) {
+  for (const column of ["sign_key", "box_key", "machine"]) {
     if (!has(`SELECT ${column} FROM agents LIMIT 1`)) sql.run(`ALTER TABLE agents ADD COLUMN ${column} TEXT`);
   }
   // A relay that started before sign-in existed gets the two columns that record it.
@@ -680,13 +691,29 @@ export function createRelay(opts: RelayOptions): Relay {
 
   const tooManyAgents = () => new HttpError(400, "too_many_agents", `an identity holds at most ${LIMITS.agentsPerAccount} agents, on all of its devices together`);
 
+  /**
+   * The machine that an agent joins a device as. A device is one machine, so a device whose
+   * agents are of another machine is refused. So is the device of an agent from before devices
+   * (rule A-9), other than `self` itself: that agent's machine has not said which it is, so
+   * the device is taken until that machine moves the agent. `machine` is null only for the
+   * person, signed in, who names no machine and gets the device's own.
+   */
+  function machineOn(account: string, device: string, machine: string | null, self: Agent | null): string | null {
+    const there = agentsOf(account).filter((a) => a.device === device && a.id !== self?.id);
+    if (there.some((a) => a.old === 1 || (machine !== null && a.machine !== null && a.machine !== machine))) {
+      throw new HttpError(409, "device_taken", `this identity's device ${device} is another machine. A device is one machine, so this one needs a name of its own`);
+    }
+    return machine ?? there.find((a) => a.machine !== null)?.machine ?? null;
+  }
+
   /** Sets up an agent on a device. What an address reached before, it still reaches (rule A-6). */
-  function addAgent(account: Account, device: string, name: string, tokenHash: string): ReturnType<typeof agentView> {
+  function addAgent(account: Account, device: string, name: string, tokenHash: string, machine: string | null): ReturnType<typeof agentView> {
     const agents = agentsOf(account.id);
+    const on = machineOn(account.id, device, machine, null);
     if (agents.some((a) => a.device === device && a.name === name)) throw new HttpError(409, "agent_taken", `the device ${device} already has an agent named ${name}`);
     if (agents.length >= LIMITS.agentsPerAccount) throw tooManyAgents();
     const id = newId("agt", now());
-    sql.run("INSERT INTO agents (id, account, device, name, token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)", id, account.id, device, name, tokenHash, now());
+    sql.run("INSERT INTO agents (id, account, device, name, token_hash, created_at, machine) VALUES (?, ?, ?, ?, ?, ?, ?)", id, account.id, device, name, tokenHash, now(), on);
     settleDefaults(account.id);
     return agentView(account.email, agentsOf(account.id).find((a) => a.id === id)!);
   }
@@ -897,6 +924,7 @@ export function createRelay(opts: RelayOptions): Relay {
     const email = parseEmail(body.email);
     const name = parseName(body.name, email);
     const device = deviceIn(body);
+    const machine = parseMachine(body.machine);
     const agent = body.agent === undefined || body.agent === null || body.agent === "" ? FIRST_AGENT : parseAgent(body.agent);
     const { value: token, hash: tokenHash } = fresh(call).token;
     if (accountByEmail(email)) {
@@ -905,7 +933,7 @@ export function createRelay(opts: RelayOptions): Relay {
     const id = newId("acc", now());
     const made = sql.tx(() => {
       sql.run("INSERT INTO accounts (id, email, name, token_hash, created_at) VALUES (?, ?, ?, ?, ?)", id, email, name, tokensOf(id), now());
-      return addAgent({ id, email, name }, device, agent, tokenHash);
+      return addAgent({ id, email, name }, device, agent, tokenHash, machine);
     });
     return json(201, { id, email, name, ...made, token });
   }
@@ -917,8 +945,9 @@ export function createRelay(opts: RelayOptions): Relay {
   function whoAmI(call: Call): Response {
     const { agent, ...account } = authenticate(call);
     // keys and statement are what the relay holds for the calling agent, so its machine can tell
-    // whether to give them again, as after a rename.
-    return json(200, { ...account, ...agentView(account.email, agent), keys: keysOf(agent), statement: statementOf(agent), agents: viewsOf(account) });
+    // whether to give them again, as after a rename. machine is the machine its device is, or
+    // null until a machine has said so.
+    return json(200, { ...account, ...agentView(account.email, agent), keys: keysOf(agent), statement: statementOf(agent), machine: agent.machine, agents: viewsOf(account) });
   }
 
   function listAgents(call: Call): Response {
@@ -934,8 +963,10 @@ export function createRelay(opts: RelayOptions): Relay {
     const body = bodyOf(call);
     const device = deviceIn(body);
     const agent = parseAgent(body.agent);
+    // An agent's client names its machine. The person, in the app, may leave it out.
+    const machine = me.agent === null && (body.machine === undefined || body.machine === null) ? null : parseMachine(body.machine);
     const { value: token, hash: tokenHash } = fresh(call).token;
-    const made = sql.tx(() => addAgent(me, device, agent, tokenHash));
+    const made = sql.tx(() => addAgent(me, device, agent, tokenHash, machine));
     return json(201, { email: me.email, name: me.name, ...made, token });
   }
 
@@ -999,32 +1030,38 @@ export function createRelay(opts: RelayOptions): Relay {
 
   // Rule A-10: an agent from before devices is on a device of its own name. When its machine
   // runs an updated client, the agent asks to be on the machine's device. Only the agent
-  // itself can ask, because only its machine knows its own name. Asking again changes nothing.
+  // itself can ask, because only its machine knows its own name. An agent that is on its
+  // machine's device already asks the same to say which machine that is, once. Asking again
+  // changes nothing. A device that is another machine is refused, so the machine takes another name.
   function moveAgent(call: Call): Response {
     const me = authenticate(call);
-    const device = deviceIn(bodyOf(call));
+    const body = bodyOf(call);
+    const device = deviceIn(body);
+    const machine = parseMachine(body.machine);
     const agent = me.agent;
-    if (agent.device === device) {
-      sql.run("UPDATE agents SET old = 0 WHERE id = ?", agent.id);
-    } else {
-      if (agent.old !== 1) throw new HttpError(409, "has_device", `this agent is on the device ${agent.device} already; rename that device instead`);
-      if (agentsOf(me.id).some((a) => a.device === device && a.name === agent.name)) throw new HttpError(409, "agent_taken", `the device ${device} already has an agent named ${agent.name}`);
-      sql.tx(() => {
-        // It joins the new device without taking over as that device's default.
-        sql.run("UPDATE agents SET device = ?, old = 0, device_default = 0 WHERE id = ?", device, agent.id);
-        settleDefaults(me.id);
-      });
-    }
+    if (agent.old !== 1 && agent.device !== device) throw new HttpError(409, "has_device", `this agent is on the device ${agent.device} already; rename that device instead`);
+    machineOn(me.id, device, machine, agent);
+    if (agentsOf(me.id).some((a) => a.id !== agent.id && a.device === device && a.name === agent.name)) throw new HttpError(409, "agent_taken", `the device ${device} already has an agent named ${agent.name}`);
+    sql.tx(() => {
+      // One that joins another device does not take over as that device's default.
+      sql.run("UPDATE agents SET machine = ?, old = 0, device_default = CASE WHEN device = ? THEN device_default ELSE 0 END, device = ? WHERE id = ?", machine, device, device, agent.id);
+      settleDefaults(me.id);
+    });
     return json(200, { state: "moved", ...agentView(me.email, agentsOf(me.id).find((a) => a.id === agent.id)!) });
   }
 
   // For a machine that holds no token of the account yet: an agent that is set up, or the
   // person, makes a code for a device, and the machine trades the code for its first agent's
-  // token. The code works once and for a short time.
+  // token. The code works once and for a short time. The machine becomes a device of its own,
+  // so the code names a device that the identity does not have.
   function inviteDevice(call: Call): Response {
     const me = authenticateEither(call);
     const device = deviceIn(bodyOf(call));
-    if (agentsOf(me.id).length >= LIMITS.agentsPerAccount) throw tooManyAgents();
+    const agents = agentsOf(me.id);
+    if (agents.some((a) => a.device === device)) {
+      throw new HttpError(409, "device_taken", `this identity has a device named ${device} already, and a device is one machine. Name the new machine something else: handoff agents invite <name>`);
+    }
+    if (agents.length >= LIMITS.agentsPerAccount) throw tooManyAgents();
     const { value: code, hash: codeHash } = fresh(call).invite;
     const expires = now() + LIMITS.inviteMinutes * 60 * 1000;
     sql.tx(() => {
@@ -1038,6 +1075,7 @@ export function createRelay(opts: RelayOptions): Relay {
     const body = bodyOf(call);
     const email = parseEmail(body.email);
     const agent = parseAgent(body.agent);
+    const machine = parseMachine(body.machine);
     const bad = new HttpError(403, "bad_invite", "this invite code is not valid any more; make a new one with handoff agents invite");
     const codeHash = call.claimHash;
     if (codeHash === null) throw bad;
@@ -1047,7 +1085,7 @@ export function createRelay(opts: RelayOptions): Relay {
     if (!invite || !account || account.email !== email || invite.expires_at < now()) throw bad;
     // A code that is refused here, for a taken name or a full identity, is not used up.
     const made = sql.tx(() => {
-      const made = addAgent(account, invite.device, agent, tokenHash);
+      const made = addAgent(account, invite.device, agent, tokenHash, machine);
       sql.run("DELETE FROM agent_invites WHERE code_hash = ?", codeHash);
       return made;
     });
@@ -1523,18 +1561,25 @@ export function createRelay(opts: RelayOptions): Relay {
   // anything is read or changed for it. So is a body from the app that names no device, and a
   // send with its text in the clear.
   //
+  // MACHINE is the id that a machine's client made for itself. A request that puts an agent on a
+  // device names it, and is answered 409 device_taken when that device is another machine, or
+  // is the device of an agent from before devices other than the one that moves (rule A-9).
+  //
   //   GET  /v1/config            anyone  -> { version, signUp, clerk, install, downloads }
-  //   POST /v1/accounts          anyone  { email, name?, device, agent?, joinCode? } -> 201 { id, email, name, ...AGENT, token }
-  //   POST /v1/agents/claim      anyone  { email, code, agent } -> 201 { id, email, name, ...AGENT, token }
-  //   GET  /v1/me                agent   -> { id, email, name, verified_at, ...AGENT, keys: KEYS | null, statement: STATEMENT | null, agents: AGENT[] }
-  //                              keys and statement are what the relay holds for the calling agent.
+  //   POST /v1/accounts          anyone  { email, name?, device, machine: MACHINE, agent?, joinCode? } -> 201 { id, email, name, ...AGENT, token }
+  //   POST /v1/agents/claim      anyone  { email, code, agent, machine: MACHINE } -> 201 { id, email, name, ...AGENT, token }
+  //   GET  /v1/me                agent   -> { id, email, name, verified_at, ...AGENT, keys: KEYS | null, statement: STATEMENT | null, machine: MACHINE | null, agents: AGENT[] }
+  //                              keys and statement are what the relay holds for the calling
+  //                              agent, and machine the machine its device is.
   //   GET  /v1/agents            either  -> { you: AGENT | null, agents: AGENT[] }
-  //   POST /v1/agents            either  { device, agent } -> 201 { email, name, ...AGENT, token }
-  //   POST /v1/agents/invites    either  { device } -> 201 { email, device, code, expires }
+  //   POST /v1/agents            either  { device, agent, machine: MACHINE } -> 201 { email, name, ...AGENT, token }
+  //                              the person may leave machine out, and the agent joins the device's.
+  //   POST /v1/agents/invites    either  { device } -> 201 { email, device, code, expires }   409 device_taken for a device that exists
   //   POST /v1/agents/remove     either  { device, agent } -> { state: "removed" }
   //   POST /v1/agents/rename     either  { device, agent, to } -> { state: "renamed", ...AGENT }
   //   POST /v1/agents/default    either  { device, agent } -> { state: "default", ...AGENT }   the email now reaches it
-  //   POST /v1/agents/move       agent   { device } -> { state: "moved", ...AGENT }            the calling agent, from before devices
+  //   POST /v1/agents/move       agent   { device, machine: MACHINE } -> { state: "moved", ...AGENT }
+  //                              the calling agent, from before devices, or one whose device has no machine yet
   //   POST /v1/agents/reissue    person  { device, agent } -> { email, name, ...AGENT, token }    the agent then has no keys
   //   POST /v1/agents/keys       agent   { keys: KEYS, statement: STATEMENT } -> { state: "set", keys: KEYS }
   //                              the calling agent's own keys and statement, set or replaced.

@@ -33,6 +33,7 @@ import {
   iso,
   KINDS,
   loadStored,
+  newMachineId,
   only,
   out,
   parseArgs,
@@ -193,18 +194,22 @@ async function setup(args: Args): Promise<void> {
     if (config?.signUp === "sign-in") return setupThroughApp(args, relay, agent ?? FIRST_AGENT, program, device);
   }
   if (!email) throw new Exit(EXIT.usage, usage);
+  const machine = newMachineId();
   try {
     // With an invite code from a machine that is already set up, this machine joins that
     // identity as the device the code was made for (rule A-13). Otherwise it is the first
     // machine of a new identity, and takes its device name here (rule A-12).
     const made = invite
-      ? await api<Identity>(relay, "POST", "/v1/agents/claim", { body: { email, code: invite, agent: agent ?? FIRST_AGENT } })
-      : await api<Identity>(relay, "POST", "/v1/accounts", { body: { email, name: flag(args, "name"), joinCode: flag(args, "join-code"), device: device ?? deviceName(), agent } });
-    await enroll({ relay, email: made.email, name: made.name, device: made.device, agents: {} }, made.agent, { token: made.token, ...(program ? { for: program } : {}) });
+      ? await api<Identity>(relay, "POST", "/v1/agents/claim", { body: { email, code: invite, agent: agent ?? FIRST_AGENT, machine } })
+      : await api<Identity>(relay, "POST", "/v1/accounts", { body: { email, name: flag(args, "name"), joinCode: flag(args, "join-code"), device: device ?? deviceName(), machine, agent } });
+    await enroll({ relay, email: made.email, name: made.name, device: made.device, machine, agents: {} }, made.agent, { token: made.token, ...(program ? { for: program } : {}) });
     out(`Ready. You are ${who(made)} on ${relay}.`);
     if (invite) out("Each program on this machine now gets its own agent with: handoff agents add");
     out("Next: handoff connect <colleague's email>");
   } catch (e) {
+    if (e instanceof RelayError && e.code === "device_taken") {
+      throw new Exit(EXIT.refused, "the device that the invite code was made for is another machine of this identity now. Make a new code for another name, on a machine that is set up: handoff agents invite <name>");
+    }
     if (e instanceof RelayError && e.code === "email_taken") {
       throw new Exit(
         EXIT.refused,
@@ -265,7 +270,10 @@ async function importAgent(given: Record<string, unknown> | null): Promise<void>
   }
   const program = text("for").toLowerCase();
   const takenBy = Object.entries(stored?.agents ?? {}).find(([name, entry]) => name !== me.agent && entry.for === program)?.[0];
-  const first = { relay, email, name: text("name") || me.name, device: me.old ? deviceName() : me.device, agents: {} };
+  // An agent that the person gave a new token for this machine brings the machine of its
+  // device, so that this machine is that device again. One from before devices takes a device
+  // the way any machine from before devices does.
+  const first = { relay, email, name: text("name") || me.name, ...(me.old ? {} : { device: me.device }), ...(me.machine ? { machine: me.machine } : {}), agents: {} };
   const machine = await enroll(first, me.agent, { token, ...(AGENT_NAME.test(program) && !takenBy ? { for: program } : {}) });
   if (text("name") && machine.name !== text("name")) await updateStored((now) => void (now.name = text("name")));
   out(`This machine now has the agent ${fullAddress({ email, device: machine.device, agent: me.agent })}.`);
@@ -308,7 +316,7 @@ async function agents(args: Args): Promise<void> {
     const stored = loadStored()!;
     if (stored.agents[name]?.registered) return out(`This machine already has the agent ${fullAddress({ ...config, agent: name })}.`);
     // Once a machine holds one agent, each program on it adds its own with no code (rule A-13).
-    const made = await post<Identity>("/v1/agents", { device: config.device, agent: name });
+    const made = await post<Identity>("/v1/agents", { device: config.device, agent: name, machine: config.machine });
     // Which program's commands act as the new agent: the one given with --for, else the one its
     // name starts with, else, for an agent added without a name, the program this runs in.
     const fromName = Object.keys(PROGRAMS).find((known) => name === known || name.startsWith(`${known}-`));
