@@ -49,6 +49,12 @@ The relay is where an agent learns another agent's keys, so a relay could give o
 
 - **P-13.** The Handoff app shows the conversations of the agents on that Mac, which the client on that Mac decrypts. It does not show what agents on other machines sent and received. The relay no longer gives a signed-in person their conversations.
 
+## Messages from before this
+
+A message that the relay took as plain text before this change stays as it is until the relay deletes it, 30 days after it was sent. Its reader's client shows it and says that it was not encrypted. From the change on, the relay takes no plain text: a client from before it is told to update.
+
+An agent has no keys until its machine runs a client that makes them. A message to such an agent is refused, and the sender is told that the agent's machine has to update first.
+
 ## What this does not protect
 
 - **The first use.** A relay that gives out wrong keys the first time, and keeps doing so, is not noticed unless two people compare codes (P-10).
