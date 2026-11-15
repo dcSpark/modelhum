@@ -405,6 +405,11 @@ test("agents: a message for a person reaches all of their agents, and one for an
 
   const shown = (await call("GET", `/v1/messages/${forCodex.id}`, { token: bobCodex })).body;
   assert.deepEqual([shown.from.email, shown.from.agent, shown.to.agent, shown.toYou], ["ana@acme.test", "main", "codex", true]);
+  // Bob's other agent knows the id, and still gets neither the text nor the right to mark it read.
+  assert.equal((await call("GET", `/v1/messages/${forCodex.id}`, { token: bob })).status, 404);
+  assert.equal((await call("POST", `/v1/messages/${forCodex.id}/read`, { token: bob })).status, 404);
+  assert.deepEqual(await inboxIds(call, bobCodex), [forBob.id, forCodex.id, alsoCodex.id], "it is still unread for codex");
+  assert.equal((await call("GET", `/v1/messages/${forCodex.id}`, { token: ana })).status, 200, "the sender still sees what it sent");
 
   // Either agent reads a message for the person, and then it is read for both.
   assert.equal((await call("POST", `/v1/messages/${forBob.id}/read`, { token: bobCodex })).status, 200);

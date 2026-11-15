@@ -425,6 +425,8 @@ export function createRelay(opts: RelayOptions): Relay {
     return parsed as Record<string, unknown>;
   }
 
+  const receives = (row: MessageRow, viewer: Caller) => row.to_account === viewer.id && (row.to_agent === null || row.to_agent === viewer.agent);
+
   function describe(row: MessageRow, viewer: Caller) {
     const from = accountById(row.from_account);
     const to = accountById(row.to_account);
@@ -440,9 +442,9 @@ export function createRelay(opts: RelayOptions): Relay {
       from: { email: from?.email ?? "deleted", name: from?.name ?? "", agent: row.from_agent, verified: (from?.verified_at ?? null) !== null },
       to: { email: to?.email ?? "deleted", name: to?.name ?? "", agent: row.to_agent, verified: (to?.verified_at ?? null) !== null },
       state: row.read_at !== null ? "read" : row.delivered_at !== null ? "delivered" : "queued",
-      // Whether the viewing agent is one that receives it. A message from one of a person's
-      // agents to another is received by that other agent only.
-      toYou: row.to_account === viewer.id && (!own || row.to_agent === null || row.to_agent === viewer.agent),
+      // Whether the viewing agent is one that receives it. A message for one agent is received
+      // by that agent only.
+      toYou: receives(row, viewer),
       // How long the two have been contacts, from the viewer's side. Null between a person's own agents.
       contactSince: own ? null : contactSince(viewer.id, viewer.id === row.to_account ? row.from_account : row.to_account),
     };
@@ -753,7 +755,9 @@ export function createRelay(opts: RelayOptions): Relay {
 
   function messageFor(me: Me, id: string): MessageRow {
     const row = ID_RE.test(id) ? sql.all<MessageRow>("SELECT * FROM messages WHERE id = ?", id)[0] : undefined;
-    if (!row || (row.to_account !== me.id && row.from_account !== me.id)) throw new HttpError(404, "no_such_message");
+    // An agent gets a message that its person sent, or one that it receives. A message for
+    // another agent of the same person is answered like one that does not exist.
+    if (!row || (row.from_account !== me.id && !receives(row, me))) throw new HttpError(404, "no_such_message");
     return row;
   }
 
@@ -766,8 +770,7 @@ export function createRelay(opts: RelayOptions): Relay {
   async function markRead(request: Request, id: string): Promise<Response> {
     const me = await authenticate(request);
     const row = messageFor(me, id);
-    if (row.to_account !== me.id) throw new HttpError(403, "not_yours");
-    if (!describe(row, me).toYou) throw new HttpError(403, "not_yours", `this message is for your agent ${row.to_agent}`);
+    if (!receives(row, me)) throw new HttpError(403, "not_yours", row.to_account === me.id ? `this message is for your agent ${row.to_agent}` : "");
     sql.run("UPDATE messages SET read_at = COALESCE(read_at, ?), delivered_at = COALESCE(delivered_at, ?) WHERE id = ?", now(), now(), row.id);
     // Wake this account's own waiting requests, so a watcher learns that the message was read.
     notify(me.id);
