@@ -328,7 +328,10 @@ const PROGRAMS = ${JSON.stringify(programs)};
 // A request that the person's account cannot take. The machine would wait for nothing, so the page offers to decline it.
 const CANNOT = ["device_taken", "agent_taken", "too_many_agents"];
 const $ = (id) => document.getElementById(id);
-let code = "";
+// What the person entered last, and what the relay answered for it. Approve and Decline answer
+// for that code and the address that is shown, and for nothing else.
+let entered = "";
+let shown = null;
 let signedIn = null;
 let mounted = false;
 
@@ -364,28 +367,42 @@ function render() {
   $("code").focus();
 }
 
-$("code-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  code = $("code").value;
-  say("");
+async function look(code, note) {
+  entered = code;
+  shown = null;
+  say(note);
+  // An answer for a code that the person has replaced since is dropped.
+  const current = () => entered === code;
   try {
     const found = await ask("/v1/links/look", { code });
+    if (!current()) return;
+    shown = { code, address: found.address };
     const program = found.program ? (Object.hasOwn(PROGRAMS, found.program) ? PROGRAMS[found.program] : found.program) : "A program";
     const renamed = found.device === found.asked ? "" : " It asked to be the device " + found.asked + ", which is another machine of yours, so it becomes " + found.device + ".";
     $("asks").textContent = program + " on a machine asks to be your agent " + found.address + "." + renamed;
     only("confirm");
   } catch (e) {
+    if (!current()) return;
+    only("code-form");
     say(e.message);
     $("cannot").hidden = !CANNOT.includes(e.code);
   }
+}
+
+$("code-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  look($("code").value, "");
 });
 
 async function answer(approve) {
+  const code = shown ? shown.code : entered;
   try {
-    const done = await ask("/v1/links/answer", { code, approve });
+    const done = await ask("/v1/links/answer", { code, approve, ...(approve ? { address: shown.address } : {}) });
     only(null);
     say(done.state === "approved" ? "Approved. The machine sets up " + done.address + " by itself. You can close this page." : "Declined. The machine gets no agent.");
   } catch (e) {
+    // The machine would get another address by now, so the person sees that one before they approve.
+    if (e.code === "address_changed") return look(code, "This changed since you looked at it. Check the address again.");
     say(e.message);
   }
 }
