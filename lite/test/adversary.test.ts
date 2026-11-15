@@ -10,7 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
 import { atOf, newAgentKeys, publicKeysOf, sealMessage, signStatement } from "../client/src/seal.ts";
 import { lyingRelay } from "./lying-relay.ts";
-import { messageId, relayAndMachines, threadId, until, wrapped } from "./harness.ts";
+import { messageId, relayAndMachines, threadId, until, wrapped, PROTOCOL_HEADER } from "./harness.ts";
 
 const SOURCE_KEYS = join(import.meta.dirname, "../client/src/keys.ts");
 
@@ -31,7 +31,7 @@ const fromAna = (asked: { token: string }) => asked.token === anaToken();
 /** The real relay, behind the liar. */
 let behind = "";
 /** What the real relay answers Ana, past the liar. */
-const real = async (path: string) => (await (await fetch(`${behind}${path}`, { headers: { authorization: `Bearer ${anaToken()}` } })).json()) as Record<string, any>;
+const real = async (path: string) => (await (await fetch(`${behind}${path}`, { headers: { ...PROTOCOL_HEADER, authorization: `Bearer ${anaToken()}` } })).json()) as Record<string, any>;
 
 let fromBob = "";
 let bobThread = "";
@@ -262,7 +262,7 @@ test("finding 3: the operator copies a message under a new id, conversation, and
 });
 
 test("finding 1: after the first use, the relay cannot have oli's client encrypt for the operator's agent instead of nia's", async () => {
-  const opKeys = await (await fetch(`${operated.relay.url}/v1/keys?address=op@acme.test`, { headers: { authorization: `Bearer ${oli.config().agents.claude!.token}` } })).json();
+  const opKeys = await (await fetch(`${operated.relay.url}/v1/keys?address=op@acme.test`, { headers: { ...PROTOCOL_HEADER, authorization: `Bearer ${oli.config().agents.claude!.token}` } })).json();
   liar2.lie({ pre: (asked) => (asked.path.startsWith("/v1/keys") && decodeURIComponent(asked.path).includes("nia@acme.test") ? opKeys : undefined) });
   const sent = await oli.run(["send", "--to", "nia@acme.test/studio/claude", "--title", "For Nia only"], "SECRET-FOR-NIA: the launch date is the 3rd");
   liar2.honest();
@@ -305,7 +305,7 @@ const laptop = honest.machine("laptop");
 const desk = honest.machine("desk");
 const invite = (text: string) => /--invite (\S+)/.exec(text)![1]!;
 const asDesk = async (path: string) => {
-  const r = await fetch(`${honest.relay.url}${path}`, { headers: { authorization: `Bearer ${desk.config().agents.claude!.token}` } });
+  const r = await fetch(`${honest.relay.url}${path}`, { headers: { ...PROTOCOL_HEADER, authorization: `Bearer ${desk.config().agents.claude!.token}` } });
   return { status: r.status, body: (await r.json()) as Record<string, unknown> };
 };
 

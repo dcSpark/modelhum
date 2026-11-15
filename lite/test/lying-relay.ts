@@ -4,6 +4,7 @@
 
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { PROTOCOL_HEADER } from "./harness.ts";
 
 /** One request, as the lying relay sees it. */
 export interface Asked {
@@ -42,7 +43,8 @@ export function lyingRelay() {
       answer = await up.json();
       if (up.ok && lies.post) answer = lies.post(asked, answer);
     }
-    res.writeHead(status, { "content-type": "application/json" });
+    // A relay that lies still says that it speaks this version, as the real one does.
+    res.writeHead(status, { "content-type": "application/json", ...PROTOCOL_HEADER });
     res.end(JSON.stringify(answer));
   });
   return {
