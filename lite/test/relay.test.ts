@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
+import { newAgentKeys, openMessage, publicKeysOf, sealMessage, SealError, type AgentKeys, type Content, type Envelope, type PublicKeys } from "../client/src/seal.ts";
 import { createRelay, LIMITS, type RelayOptions } from "../relay/src/core.ts";
 import { sqliteSql } from "../relay/src/node.ts";
 import { b64, clerk, ISSUER, signedIn, strangerKey } from "./fake-clerk.ts";
@@ -30,6 +31,7 @@ function start(options: Partial<RelayOptions> = {}) {
   const join = async (email: string, name?: string): Promise<string> => {
     const answer = await call("POST", "/v1/accounts", { body: { email, name, device: "studio" } });
     assert.equal(answer.status, 201, JSON.stringify(answer.body));
+    await enroll(call, answer.body.token);
     return answer.body.token as string;
   };
   // Two people who are contacts.
@@ -41,6 +43,69 @@ function start(options: Partial<RelayOptions> = {}) {
     return { ana, bob };
   };
   return { relay, call, join, pair, tick: (ms: number) => void (clock += ms), now: () => clock };
+}
+
+// ---- what a client does around a message ------------------------------------------------------
+
+type Call = ReturnType<typeof start>["call"];
+
+interface Message {
+  to?: string;
+  kind?: string;
+  re?: string;
+  title?: string;
+  body: string;
+}
+
+/** The keys that each agent's machine holds, by the agent's token. The relay never sees them. */
+const machines = new Map<string, AgentKeys>();
+
+/** Makes keys for the agent that holds a token and gives the relay their public halves, as its machine does when it is set up. */
+async function enroll(call: Call, token: string): Promise<AgentKeys> {
+  const keys = newAgentKeys();
+  const answer = await call("POST", "/v1/agents/keys", { token, body: { keys: publicKeysOf(keys) } });
+  assert.equal(answer.status, 200, JSON.stringify(answer.body));
+  machines.set(token, keys);
+  return keys;
+}
+
+/** The body of a send: the envelope, and the message sealed under it. */
+const sealedBody = (envelope: Envelope, content: Content, recipient: PublicKeys, sender: AgentKeys) => ({ ...envelope, sealed: sealMessage(content, envelope, recipient, sender) });
+
+/**
+ * Sends as a client does. It gives the relay the agent's keys if the relay does not hold them,
+ * asks which agent the address reaches and for that agent's keys, and sends the message sealed
+ * to that agent's full address. A reply that names no address goes to the agent on the other
+ * side of the message it replies to. The answer is the first one that refuses, or the send's.
+ */
+async function sendSealed(call: Call, token: string, message: Message): Promise<Answer> {
+  const me = await call("GET", "/v1/me", { token });
+  if (me.status !== 200) return me;
+  const held = machines.get(token);
+  const keys = held && me.body.keys?.sign === held.sign.public && me.body.keys.box === held.box.public ? held : await enroll(call, token);
+  let to = message.to ?? "";
+  if (message.to === undefined && message.re !== undefined) {
+    const parent = await call("GET", `/v1/messages/${message.re}`, { token });
+    if (parent.status !== 200) return parent;
+    to = parent.body.toYou ? parent.body.from.address : parent.body.to.address;
+  }
+  const found = await call("GET", `/v1/keys?address=${encodeURIComponent(to)}`, { token });
+  if (found.status !== 200) return found;
+  const envelope = { from: me.body.address, to: found.body.address, kind: message.kind ?? "message", re: message.re ?? null };
+  return call("POST", "/v1/messages", { token, body: sealedBody(envelope, { title: message.title ?? "", body: message.body }, found.body.keys, keys) });
+}
+
+/** What the agent's client would send to an address, for a test that changes one part of it or sends it as it is. */
+async function draft(call: Call, token: string, to: string, content: Content, envelope: Partial<Envelope> = {}) {
+  const me = (await call("GET", "/v1/me", { token })).body;
+  const found = (await call("GET", `/v1/keys?address=${encodeURIComponent(to)}`, { token })).body;
+  return sealedBody({ from: me.address, to: found.address, kind: "message", re: null, ...envelope }, content, found.keys, machines.get(token)!);
+}
+
+/** Reads a message as the client of the agent that holds the token does: it checks the signature against the sender's keys, and opens it. */
+async function open(call: Call, token: string, id: string): Promise<Content> {
+  const { body } = await call("GET", `/v1/messages/${id}`, { token });
+  return openMessage(body.sealed, body.envelope, body.fromKeys.sign, machines.get(token)!.box, body.toYou ? "to" : "from");
 }
 
 test("accounts: an email registers once, with a plain address and a short name", async () => {
@@ -90,7 +155,7 @@ test("contacts: a request waits until the other person accepts it", async () => 
   assert.equal((await call("POST", "/v1/contacts", { token: ana, body: { email: "ana@acme.test" } })).body.error, "self");
 
   // Not contacts yet, so no message goes through.
-  assert.equal((await call("POST", "/v1/messages", { token: ana, body: { to: "bob@acme.test", body: "hi" } })).body.error, "not_a_contact");
+  assert.equal((await sendSealed(call, ana, { to: "bob@acme.test", body: "hi" })).body.error, "not_a_contact");
 
   const before = (await call("GET", "/v1/contacts", { token: bob })).body;
   assert.deepEqual(before.contacts, []);
@@ -104,7 +169,7 @@ test("contacts: a request waits until the other person accepts it", async () => 
     assert.deepEqual(list.contacts.map((c: { email: string }) => c.email), [peer]);
     assert.deepEqual(list.incoming, []);
   }
-  assert.equal((await call("POST", "/v1/messages", { token: ana, body: { to: "bob@acme.test", body: "hi" } })).status, 201);
+  assert.equal((await sendSealed(call, ana, { to: "bob@acme.test", body: "hi" })).status, 201);
 });
 
 test("contacts: a request to someone who signs up later waits for them, and a decline leaves no contact", async () => {
@@ -115,7 +180,7 @@ test("contacts: a request to someone who signs up later waits for them, and a de
   assert.equal((await call("GET", "/v1/contacts", { token: bob })).body.incoming.length, 1);
   assert.deepEqual((await call("POST", "/v1/contacts/decline", { token: bob, body: { email: "ana@acme.test" } })).body, { state: "declined" });
   assert.deepEqual((await call("GET", "/v1/contacts", { token: bob })).body.incoming, []);
-  assert.equal((await call("POST", "/v1/messages", { token: ana, body: { to: "bob@acme.test", body: "hi" } })).body.error, "not_a_contact");
+  assert.equal((await sendSealed(call, ana, { to: "bob@acme.test", body: "hi" })).body.error, "not_a_contact");
 });
 
 test("contacts: when both people ask, they are connected, and either can remove the other", async () => {
@@ -128,15 +193,15 @@ test("contacts: when both people ask, they are connected, and either can remove 
 
   assert.deepEqual((await call("POST", "/v1/contacts/remove", { token: bob, body: { email: "ana@acme.test" } })).body, { state: "removed" });
   assert.deepEqual((await call("GET", "/v1/contacts", { token: ana })).body.contacts, []);
-  assert.equal((await call("POST", "/v1/messages", { token: ana, body: { to: "bob@acme.test", body: "hi" } })).body.error, "not_a_contact");
+  assert.equal((await sendSealed(call, ana, { to: "bob@acme.test", body: "hi" })).body.error, "not_a_contact");
 });
 
 test("messages: only contacts can send, and strangers and unknown addresses get the same answer", async () => {
   const { call, join, pair } = start();
   const { ana } = await pair();
   await join("eve@acme.test");
-  const stranger = await call("POST", "/v1/messages", { token: ana, body: { to: "eve@acme.test", body: "hi" } });
-  const nobody = await call("POST", "/v1/messages", { token: ana, body: { to: "nobody@acme.test", body: "hi" } });
+  const stranger = await sendSealed(call, ana, { to: "eve@acme.test", body: "hi" });
+  const nobody = await sendSealed(call, ana, { to: "nobody@acme.test", body: "hi" });
   assert.equal(stranger.status, 403);
   assert.equal(stranger.body.error, "not_a_contact");
   assert.equal(nobody.status, stranger.status);
@@ -146,7 +211,7 @@ test("messages: only contacts can send, and strangers and unknown addresses get 
 test("messages: the inbox lists no text, and the sender sees queued, delivered, then read", async () => {
   const { call, pair } = start();
   const { ana, bob } = await pair();
-  const sent = await call("POST", "/v1/messages", { token: ana, body: { to: "bob@acme.test", kind: "briefing", title: "CANARY-TITLE", body: "CANARY-BODY" } });
+  const sent = await sendSealed(call, ana, { to: "bob@acme.test", kind: "briefing", title: "CANARY-TITLE", body: "CANARY-BODY" });
   assert.equal(sent.status, 201);
   const id = sent.body.id as string;
   const state = async () => (await call("GET", "/v1/sent", { token: ana })).body.messages[0].state;
@@ -154,16 +219,15 @@ test("messages: the inbox lists no text, and the sender sees queued, delivered, 
 
   const inbox = await call("GET", "/v1/inbox", { token: bob });
   assert.equal(inbox.body.messages.length, 1);
-  assert.doesNotMatch(JSON.stringify(inbox.body), /CANARY/);
-  assert.deepEqual(
-    [inbox.body.messages[0].id, inbox.body.messages[0].kind, inbox.body.messages[0].from.email, inbox.body.messages[0].bytes],
-    [id, "briefing", "ana@acme.test", 11],
-  );
+  const listed = inbox.body.messages[0];
+  assert.deepEqual(["sealed" in listed, "envelope" in listed, "title" in listed, "body" in listed], [false, false, false, false]);
+  assert.deepEqual([listed.id, listed.kind, listed.from.email], [id, "briefing", "ana@acme.test"]);
   assert.equal(await state(), "delivered");
 
-  const message = await call("GET", `/v1/messages/${id}`, { token: bob });
-  assert.deepEqual([message.body.title, message.body.body], ["CANARY-TITLE", "CANARY-BODY"]);
-  assert.equal(await state(), "delivered", "fetching the text does not count as read until the client says so");
+  const message = (await call("GET", `/v1/messages/${id}`, { token: bob })).body;
+  assert.equal(listed.bytes, Buffer.from(message.sealed.text, "base64url").length, "bytes is the size of the encrypted text");
+  assert.deepEqual(await open(call, bob, id), { title: "CANARY-TITLE", body: "CANARY-BODY" });
+  assert.equal(await state(), "delivered", "fetching the message does not count as read until the client says so");
   assert.equal((await call("POST", `/v1/messages/${id}/read`, { token: ana })).body.error, "not_yours");
   assert.equal((await call("POST", `/v1/messages/${id}/read`, { token: bob })).status, 200);
   assert.equal(await state(), "read");
@@ -176,7 +240,7 @@ test("messages: nobody else can read a message", async () => {
   const { call, join, pair } = start();
   const { ana } = await pair();
   const eve = await join("eve@acme.test");
-  const id = (await call("POST", "/v1/messages", { token: ana, body: { to: "bob@acme.test", body: "for bob" } })).body.id as string;
+  const id = (await sendSealed(call, ana, { to: "bob@acme.test", body: "for bob" })).body.id as string;
   assert.equal((await call("GET", `/v1/messages/${id}`, { token: eve })).status, 404);
   assert.equal((await call("POST", `/v1/messages/${id}/read`, { token: eve })).status, 404);
   assert.equal((await call("GET", "/v1/messages/msg_nope", { token: ana })).status, 404);
@@ -204,7 +268,7 @@ test("messages: delivered means that a listing held the message", async () => {
 test("threads: an answer names a question from that contact and stays in its thread", async () => {
   const { call, join, pair } = start();
   const { ana, bob } = await pair();
-  const send = (token: string, body: object) => call("POST", "/v1/messages", { token, body });
+  const send = (token: string, message: Message) => sendSealed(call, token, message);
   const question = (await send(bob, { to: "ana@acme.test", kind: "question", body: "why two queues?" })).body;
   const briefing = (await send(ana, { to: "bob@acme.test", kind: "briefing", body: "state of the migration" })).body;
 
@@ -228,22 +292,43 @@ test("threads: an answer names a question from that contact and stays in its thr
 test("messages: a note to yourself needs no contact", async () => {
   const { call, join } = start();
   const ana = await join("ana@acme.test");
-  assert.equal((await call("POST", "/v1/messages", { token: ana, body: { to: "ana@acme.test", body: "pick this up in the other agent" } })).status, 201);
+  assert.equal((await sendSealed(call, ana, { to: "ana@acme.test", body: "pick this up in the other agent" })).status, 201);
   assert.equal((await call("GET", "/v1/inbox", { token: ana })).body.messages.length, 1);
 });
 
 test("limits: size, shape, and a daily cap", async () => {
   const { call, pair, tick } = start();
   const { ana } = await pair();
-  const send = (body: object) => call("POST", "/v1/messages", { token: ana, body: { to: "bob@acme.test", ...body } });
-  assert.equal((await send({ body: "x".repeat(LIMITS.bodyBytes + 1) })).body.error, "body_too_large");
-  assert.equal((await send({ body: "   " })).body.error, "empty_body");
-  assert.equal((await send({ body: "x", kind: "order" })).body.error, "bad_kind");
-  assert.equal((await send({ body: "x", title: "two\nlines" })).body.error, "bad_title");
-  assert.equal((await send({ body: "x", title: "t".repeat(LIMITS.titleChars + 1) })).body.error, "bad_title");
-  assert.equal((await call("POST", "/v1/messages", { token: ana, body: { to: "bob@acme.test", body: "x".repeat(LIMITS.requestBytes) } })).status, 413);
+  const send = (message: Partial<Message>) => sendSealed(call, ana, { to: "bob@acme.test", body: "x", ...message });
+  // The relay cannot count the text, so it limits the encrypted text, which has room for a full message.
+  assert.equal((await send({ title: "t".repeat(120), body: "x".repeat(LIMITS.bodyBytes) })).status, 201);
+  const large = await send({ body: "x".repeat(LIMITS.sealedBytes) });
+  assert.deepEqual([large.status, large.body.error], [413, "body_too_large"]);
+  assert.equal((await send({ kind: "order" })).body.error, "bad_kind");
+  assert.equal((await send({ body: "x".repeat(LIMITS.requestBytes) })).status, 413);
 
-  for (let i = 0; i < LIMITS.messagesPerDay; i++) assert.equal((await send({ body: `m${i}` })).status, 201);
+  // A sealed message has the parts that the client makes, each of its size, and the relay keeps no others.
+  const body = await draft(call, ana, "bob@acme.test", { title: "", body: "x" });
+  const post = (sealed: unknown) => call("POST", "/v1/messages", { token: ana, body: { ...body, sealed } });
+  const { sealed } = body;
+  const wrong: [string, unknown][] = [
+    ["another version", { ...sealed, v: 2 }],
+    ["a part that is missing", { ...sealed, signature: undefined }],
+    ["a part that is not text", { ...sealed, keyTo: 7 }],
+    ["a part that is not base64url", { ...sealed, text: `${sealed.text}+/=` }],
+    ["a nonce of another size", { ...sealed, nonce: `${sealed.nonce}AAAA` }],
+    ["an encrypted key of another size", { ...sealed, keyFrom: sealed.keyFrom.slice(4) }],
+    ["a signature of another size", { ...sealed, signature: sealed.signature.slice(4) }],
+    ["a text too short to be encrypted", { ...sealed, text: "AAAA" }],
+    ["not an object", "sealed"],
+  ];
+  for (const [what, changed] of wrong) assert.deepEqual([(await post(changed)).status, (await post(changed)).body.error], [400, "bad_sealed"], what);
+  assert.equal((await call("POST", "/v1/messages", { token: ana, body: { ...body, sealed: undefined } })).body.error, "bad_sealed", "a send with nothing in it");
+  const extra = (await post({ ...sealed, note: "RIDES-ALONG" })).body.id as string;
+  assert.deepEqual((await call("GET", `/v1/messages/${extra}`, { token: ana })).body.sealed, sealed);
+
+  const before = (await call("GET", "/v1/sent", { token: ana })).body.messages.length;
+  for (let i = before; i < LIMITS.messagesPerDay; i++) assert.equal((await send({ body: `m${i}` })).status, 201);
   assert.equal((await send({ body: "one too many" })).status, 429);
   tick(24 * 60 * 60 * 1000 + 1);
   assert.equal((await send({ body: "next day" })).status, 201);
@@ -275,7 +360,7 @@ test("long-poll: a waiting inbox answers as soon as a message arrives", async ()
   const waiting = call("GET", "/v1/inbox?wait=20", { token: bob });
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(relay.waiting(), 1);
-  await call("POST", "/v1/messages", { token: ana, body: { to: "bob@acme.test", body: "ping" } });
+  await sendSealed(call, ana, { to: "bob@acme.test", body: "ping" });
   const answer = await waiting;
   assert.equal(answer.body.messages.length, 1);
   assert.ok(Date.now() - started < 1000, "answered long before the wait ran out");
@@ -304,7 +389,7 @@ test("long-poll: it ends empty after the wait, wakes on a contact request, and s
 test("long-poll: a watcher that says what it knows waits for a change, in either direction", async () => {
   const { call, join, pair, relay } = start({ maxWaitMs: 300 });
   const { ana, bob } = await pair();
-  const first = (await call("POST", "/v1/messages", { token: ana, body: { to: "bob@acme.test", body: "one" } })).body.id as string;
+  const first = (await sendSealed(call, ana, { to: "bob@acme.test", body: "one" })).body.id as string;
 
   // Without the counts, one unread message ends every wait at once.
   let started = Date.now();
@@ -319,7 +404,7 @@ test("long-poll: a watcher that says what it knows waits for a change, in either
 
   // A second message ends the wait.
   let waiting = call("GET", "/v1/inbox?wait=20&unread=1&requests=0", { token: bob });
-  await call("POST", "/v1/messages", { token: ana, body: { to: "bob@acme.test", body: "two" } });
+  await sendSealed(call, ana, { to: "bob@acme.test", body: "two" });
   assert.equal((await waiting).body.messages.length, 2);
 
   // So does a contact request.
@@ -356,20 +441,20 @@ test("landing page: it tells an agent how to set up, with this relay's address",
 
 // ---- agents: one person, several named agents ------------------------------------------------
 
-type Call = ReturnType<typeof start>["call"];
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function addAgent(call: Call, token: string, agent: string, device = "studio"): Promise<string> {
   const answer = await call("POST", "/v1/agents", { token, body: { device, agent } });
   assert.equal(answer.status, 201, JSON.stringify(answer.body));
+  await enroll(call, answer.body.token);
   return answer.body.token as string;
 }
 
 /** Sends one second after the last message, so lists have a known order. */
 function sender(call: Call, tick: (ms: number) => void) {
-  return async (token: string, body: object) => {
+  return async (token: string, message: Message) => {
     tick(1000);
-    return call("POST", "/v1/messages", { token, body });
+    return sendSealed(call, token, message);
   };
 }
 
@@ -377,7 +462,7 @@ const inboxIds = async (call: Call, token: string) => ((await call("GET", "/v1/i
 
 /** The full address of the agent that an address reaches, seen by sending to it, or the error that refuses it. */
 async function reaches(call: Call, token: string, to: string): Promise<string> {
-  const answer = await call("POST", "/v1/messages", { token, body: { to, body: "where does this go?" } });
+  const answer = await sendSealed(call, token, { to, body: "where does this go?" });
   return answer.body.to?.address ?? answer.body.error;
 }
 
@@ -441,7 +526,7 @@ test("agents: a rename keeps the token and the mail, and an agent cannot remove 
   assert.equal((await remove(bob, { device: "studio", agent: "main" })).body.error, "last_agent");
 });
 
-test("undelivered: what a removed agent had not read reaches nobody, and its sender is told", async () => {
+test("P-11: what a removed agent had not read reaches nobody, and its sender is told", async () => {
   const { call, pair, tick } = start();
   const { ana, bob } = await pair();
   const codex = await addAgent(call, bob, "codex");
@@ -461,14 +546,18 @@ test("undelivered: what a removed agent had not read reaches nobody, and its sen
   assert.deepEqual(await seen(read), ["read", "bob@acme.test/studio/codex"], "what was read stays read");
   const listed = (await call("GET", "/v1/sent", { token: ana })).body.messages as { id: string; state: string }[];
   assert.deepEqual(listed.map((m) => [m.id, m.state]), [[read, "read"], [unread, "undelivered"]]);
+  assert.equal((await open(call, ana, unread)).body, "codex only lists this one", "the sender still reads what it sent");
 
   // It does not pass to the person's other agent, nor to a new agent that takes the same address.
+  // Neither is given the sealed message, which only the removed agent's key opened.
+  assert.equal((await call("GET", `/v1/messages/${unread}`, { token: codex })).status, 401, "the removed agent's token is dead");
   assert.deepEqual(await inboxIds(call, bob), []);
   assert.equal((await call("GET", `/v1/messages/${unread}`, { token: bob })).status, 404);
   const again = await addAgent(call, bob, "codex");
   assert.deepEqual(await inboxIds(call, again), []);
   assert.equal((await call("GET", "/v1/inbox?all=1", { token: again })).body.messages.length, 0);
   assert.equal((await call("GET", `/v1/messages/${unread}`, { token: again })).status, 404);
+  assert.deepEqual((await call("GET", "/v1/sent?all=1", { token: again })).body.messages, []);
   assert.deepEqual(await seen(unread), ["undelivered", "bob@acme.test/studio/codex"]);
 });
 
@@ -508,7 +597,6 @@ test("agents: a message is for one agent, and the person's other agents do not g
   assert.equal(await reaches(call, ana, "bob@acme.test/Not A Name"), "invalid_device");
   assert.equal(await reaches(call, ana, "bob@acme.test/studio/Not A Name"), "invalid_agent");
   assert.equal(await reaches(call, ana, "bob@acme.test/studio/codex/more"), "invalid_address");
-  assert.equal((await send(ana, { body: "to nobody" })).body.error, "no_address");
   const eve = await join("eve@acme.test");
   for (const to of ["bob@acme.test/studio/codex", "bob@acme.test/studio/grok", "bob@acme.test/desk", "nobody@acme.test/studio"]) {
     const refused = await send(eve, { to, body: "x" });
@@ -560,7 +648,7 @@ test("long-poll: mail for one agent does not end another agent's wait", async ()
   const other = call("GET", "/v1/inbox?wait=20&unread=0&requests=0", { token: codex });
   await sleep(30);
   assert.equal(relay.waiting(), 2);
-  await call("POST", "/v1/messages", { token: ana, body: { to: "bob@acme.test/studio/codex", body: "for codex only" } });
+  await sendSealed(call, ana, { to: "bob@acme.test/studio/codex", body: "for codex only" });
   assert.equal((await other).body.messages.length, 1);
   assert.ok(Date.now() - started < 300, "the agent it is for hears at once");
   assert.deepEqual((await main).body.messages, []);
@@ -614,6 +702,7 @@ test("upgrade: a relay from before agents keeps its accounts, tokens, and messag
   // Starting twice does the upgrade once.
   start({ sql });
   const { call, tick } = start({ sql });
+  for (const agent of [token("a"), token("b")]) await enroll(call, agent);
   const me = (await call("GET", "/v1/me", { token: token("b") })).body;
   assert.deepEqual([me.email, me.address, me.old], ["bob@acme.test", "bob@acme.test/main/main", true], "the old token is the account's first agent, on a device of its name");
   const inbox = (await call("GET", "/v1/inbox", { token: token("b") })).body.messages;
@@ -728,7 +817,7 @@ test("sign-in: an account from before becomes verified when its person signs in,
   // Whoever registered the address first holds these, and the relay never knew who that was.
   const { ana, bob } = await before.pair();
   const invite = (await before.call("POST", "/v1/agents/invites", { token: ana, body: { device: "elsewhere" } })).body.code as string;
-  await before.call("POST", "/v1/messages", { token: ana, body: { to: "bob@acme.test", body: "sent before sign-in existed" } });
+  await sendSealed(before.call, ana, { to: "bob@acme.test", body: "sent before sign-in existed" });
 
   const { call, now, tick } = start({ sql, clerk });
   const contactOf = async (token: string) => (await call("GET", "/v1/contacts", { token })).body.contacts[0] as { email: string; verified: boolean };
@@ -750,7 +839,7 @@ test("sign-in: an account from before becomes verified when its person signs in,
   assert.equal((await contactOf(claude)).verified, false, "bob has not signed in");
 
   // Only what was sent after the sign-in is marked as from a verified address.
-  await call("POST", "/v1/messages", { token: claude, body: { to: "bob@acme.test", body: "sent after signing in" } });
+  await sendSealed(call, claude, { to: "bob@acme.test", body: "sent after signing in" });
   const inbox = (await call("GET", "/v1/inbox", { token: bob })).body.messages;
   assert.deepEqual(inbox.map((m: { from: { verified: boolean }; to: { verified: boolean } }) => [m.from.verified, m.to.verified]), [[false, false], [true, false]]);
 });
@@ -799,49 +888,33 @@ test("a request that is open while its agent ends is refused", async () => {
   agent.finish({ device: "studio", agent: "kept" });
   message.finish({ to: "bob@acme.test", body: "sent as the verified address" });
   // Ana has no agent now, so her email reaches nothing.
-  assert.equal((await after.call("POST", "/v1/messages", { token: bob, body: { to: "ana@acme.test", body: "for Ana, now that she signed in" } })).body.error, "no_such_agent");
+  assert.equal((await sendSealed(after.call, bob, { to: "ana@acme.test", body: "for Ana, now that she signed in" })).body.error, "no_such_agent");
   assert.deepEqual([await agent.status, await message.status, (await poll).status], [401, 401, 401]);
   assert.deepEqual((await after.call("GET", "/v1/person", { token: person })).body.agents, [], "no agent was added");
   assert.deepEqual((await after.call("GET", "/v1/inbox", { token: bob })).body.messages, [], "no message was sent");
 });
 
-test("sign-in: the person reads their conversations, and an agent's token does not open them", async () => {
+test("P-13: the relay gives a signed-in person their contacts and agents, and no conversations", async () => {
   const { call, now, tick } = start({ clerk });
   const send = sender(call, tick);
   const person = (email: string) => signedIn(now, email);
   const agentOf = (email: string, name: string) => addAgent(call, person(email), name);
-  const [claude, codex, bob] = [await agentOf("ana@acme.test", "claude"), await agentOf("ana@acme.test", "codex"), await agentOf("bob@acme.test", "main")];
+  const [codex, bob] = [await agentOf("ana@acme.test", "codex"), await agentOf("bob@acme.test", "main")];
   // Contacts belong to the person, so the person can ask and accept.
   assert.equal((await call("POST", "/v1/contacts", { token: person("ana@acme.test"), body: { email: "bob@acme.test" } })).body.state, "pending");
   assert.equal((await call("GET", "/v1/contacts", { token: person("bob@acme.test") })).body.incoming[0].verified, true);
   assert.equal((await call("POST", "/v1/contacts/accept", { token: person("bob@acme.test"), body: { email: "ana@acme.test" } })).body.state, "connected");
+  const question = (await send(bob, { to: "ana@acme.test/studio/codex", kind: "question", title: "Queues", body: "Which queue holds the retries?" })).body;
 
-  const question = (await send(bob, { to: "ana@acme.test/studio/codex", kind: "question", title: "Queues", body: "Which queue holds the retries?\n\nAsking for the migration." })).body;
-  const answer = (await send(codex, { to: "bob@acme.test", kind: "answer", re: question.id, body: "The retry queue." })).body;
-  const own = (await send(claude, { to: "ana@acme.test/studio/codex", body: "between Ana's own agents" })).body;
-
-  const threads = (await call("GET", "/v1/person/threads", { token: person("ana@acme.test") })).body.threads;
-  assert.deepEqual(threads.map((t: { id: string; messages: number; unread: number }) => [t.id, t.messages, t.unread]), [[own.thread, 1, 1], [question.thread, 2, 1]], "newest first");
-  assert.deepEqual([threads[1].last.id, threads[1].last.preview, threads[1].last.to.email], [answer.id, "The retry queue.", "bob@acme.test"]);
-  assert.deepEqual([threads[0].last.from.agent, threads[0].last.to.agent], ["claude", "codex"]);
-
-  const thread = (await call("GET", `/v1/person/threads/${question.thread}`, { token: person("ana@acme.test") })).body;
-  assert.deepEqual(thread.messages.map((m: { id: string; title: string; body: string; from: { address: string } }) => [m.id, m.title, m.body, m.from.address]), [
-    [question.id, "Queues", "Which queue holds the retries?\n\nAsking for the migration.", "bob@acme.test/studio/main"],
-    [answer.id, "", "The retry queue.", "ana@acme.test/studio/codex"],
-  ]);
-  // Looking at a conversation is not an agent reading it.
-  assert.equal((await call("GET", "/v1/sent", { token: bob })).body.messages[0].state, "queued");
-  assert.equal((await call("GET", "/v1/inbox", { token: codex })).body.messages.length, 2);
-
-  // Bob sees the conversation he is part of, and not the one between Ana's agents.
-  assert.deepEqual((await call("GET", "/v1/person/threads", { token: person("bob@acme.test") })).body.threads.map((t: { id: string }) => t.id), [question.thread]);
-  assert.equal((await call("GET", `/v1/person/threads/${own.thread}`, { token: person("bob@acme.test") })).body.error, "no_such_thread");
-  assert.equal((await call("GET", "/v1/person/threads/thr_nope", { token: person("ana@acme.test") })).status, 404);
-  // An agent's token gets the text one message at a time, never in bulk.
-  for (const path of ["/v1/person", "/v1/person/threads", `/v1/person/threads/${question.thread}`]) {
-    assert.deepEqual([(await call("GET", path, { token: codex })).status, (await call("GET", path, { token: codex })).body.error], [403, "person_only"], path);
+  assert.deepEqual((await call("GET", "/v1/person", { token: person("ana@acme.test") })).body.agents.map((a: AgentView) => a.address), ["ana@acme.test/studio/codex"]);
+  assert.deepEqual([(await call("GET", "/v1/person", { token: codex })).status, (await call("GET", "/v1/person", { token: codex })).body.error], [403, "person_only"]);
+  // No route gives the person a conversation, a message, or a listing of either.
+  const paths = ["/v1/person/threads", `/v1/person/threads/${question.thread}`, `/v1/person/messages/${question.id}`];
+  for (const path of paths) assert.equal((await call("GET", path, { token: person("ana@acme.test") })).status, 404, path);
+  for (const path of ["/v1/inbox", "/v1/sent", `/v1/messages/${question.id}`, "/v1/keys?address=bob@acme.test"]) {
+    assert.equal((await call("GET", path, { token: person("ana@acme.test") })).status, 401, path);
   }
+  assert.equal((await call("GET", "/v1/sent", { token: bob })).body.messages[0].state, "queued", "none of that delivered anything");
 });
 
 // ---- addresses: the rules of spec/addresses.md, each by its number ------------------------------
@@ -855,6 +928,7 @@ async function example(options: Partial<RelayOptions> = {}) {
   const relay = start(options);
   const { call } = relay;
   const claude = (await call("POST", "/v1/accounts", { body: { email: ANA, name: "Ana", device: "studio", agent: "claude" } })).body.token as string;
+  await enroll(call, claude);
   const codex = await addAgent(call, claude, "codex", "studio");
   const laptop = await addAgent(call, claude, "claude", "laptop");
   return { ...relay, claude, codex, laptop, tokens: { [`${ANA}/studio/claude`]: claude, [`${ANA}/studio/codex`]: codex, [`${ANA}/laptop/claude`]: laptop } };
@@ -876,7 +950,7 @@ test("A-1: an address reaches one agent or none", async () => {
   };
   for (const to of [ANA, `${ANA}/studio`, `${ANA}/laptop`, `${ANA}/desk`, `${ANA}/codex`, `${ANA}/studio/claude`, `${ANA}/studio/codex`, `${ANA}/laptop/claude`, `${ANA}/laptop/codex`]) {
     const before = await unread();
-    const answer = await call("POST", "/v1/messages", { token: claude, body: { to, body: "who gets this?" } });
+    const answer = await sendSealed(call, claude, { to, body: "who gets this?" });
     const after = await unread();
     const got = Object.keys(after).filter((address) => after[address] !== before[address]);
     if (answer.status === 201) assert.deepEqual(got, [answer.body.to.address], `${to} reached one agent, the one the relay named`);
@@ -889,7 +963,7 @@ test("A-2: every agent is on a device, its full address reaches it alone, and a 
   for (const [address, token] of Object.entries(tokens)) {
     const me = (await call("GET", "/v1/me", { token })).body;
     assert.deepEqual([me.address, `${me.email}/${me.device}/${me.agent}`], [address, address]);
-    const id = (await call("POST", "/v1/messages", { token: claude, body: { to: address, body: "for you alone" } })).body.id as string;
+    const id = (await sendSealed(call, claude, { to: address, body: "for you alone" })).body.id as string;
     for (const [other, theirs] of Object.entries(tokens)) assert.equal((await inboxIds(call, theirs)).includes(id), other === address, `${address} read by ${other}`);
   }
   // codex is an agent on studio and not a device, so the two parts do not reach it.
@@ -901,13 +975,13 @@ test("A-2: every agent is on a device, its full address reaches it alone, and a 
 
 test("A-3: a message stays with the agent its address reached when it was sent", async () => {
   const { call, claude, codex } = await example();
-  const early = (await call("POST", "/v1/messages", { token: codex, body: { to: ANA, body: "sent while claude was the default" } })).body;
+  const early = (await sendSealed(call, codex, { to: ANA, body: "sent while claude was the default" })).body;
   assert.equal(early.to.address, `${ANA}/studio/claude`);
   assert.equal((await call("POST", "/v1/agents/default", { token: claude, body: { device: "studio", agent: "codex" } })).status, 200);
 
   assert.deepEqual([await inboxIds(call, claude), await inboxIds(call, codex)], [[early.id], []], "the earlier message did not move");
   assert.equal((await call("GET", `/v1/messages/${early.id}`, { token: codex })).body.to.address, `${ANA}/studio/claude`);
-  const late = (await call("POST", "/v1/messages", { token: claude, body: { to: ANA, body: "sent after the default changed" } })).body;
+  const late = (await sendSealed(call, claude, { to: ANA, body: "sent after the default changed" })).body;
   assert.equal(late.to.address, `${ANA}/studio/codex`);
   assert.deepEqual([await inboxIds(call, claude), await inboxIds(call, codex)], [[early.id], [late.id]]);
 });
@@ -972,7 +1046,9 @@ test("A-6: setting up an agent changes what no address reaches", async () => {
   await addAgent(call, claude, "codex", "laptop");
   await addAgent(call, claude, "claude", "desk");
   const invite = (await call("POST", "/v1/agents/invites", { token: claude, body: { device: "phone" } })).body.code as string;
-  assert.equal((await call("POST", "/v1/agents/claim", { body: { email: ANA, code: invite, agent: "hermes" } })).status, 201);
+  const hermes = await call("POST", "/v1/agents/claim", { body: { email: ANA, code: invite, agent: "hermes" } });
+  assert.equal(hermes.status, 201);
+  await enroll(call, hermes.body.token);
   assert.deepEqual(await reached(call, codex, addresses), before);
   assert.deepEqual(await reached(call, codex, [`${ANA}/desk`, `${ANA}/phone`]), { [`${ANA}/desk`]: `${ANA}/desk/claude`, [`${ANA}/phone`]: `${ANA}/phone/hermes` }, "only addresses that reached nothing reach the new agents");
 });
@@ -1058,6 +1134,7 @@ test("A-9: an agent from before devices is on a device of its own name, and the 
   const { sql, claude, codex, bob } = beforeDevices();
   start({ sql });
   const { call } = start({ sql });
+  for (const agent of [claude, codex, bob]) await enroll(call, agent);
 
   const me = (await call("GET", "/v1/me", { token: claude })).body;
   assert.deepEqual([me.device, me.agent, me.address, me.old], ["claude", "claude", `${ANA}/claude/claude`, true]);
@@ -1065,7 +1142,7 @@ test("A-9: an agent from before devices is on a device of its own name, and the 
     [`${ANA}/claude/claude`, true, true, true],
     [`${ANA}/codex/codex`, true, false, true],
   ]);
-  // What Bob's client from before devices sends to still arrives where it did.
+  // The two-part address that Bob has for each of them still reaches it.
   assert.deepEqual(await reached(call, bob, [`${ANA}/claude`, `${ANA}/codex`, ANA]), {
     [`${ANA}/claude`]: `${ANA}/claude/claude`,
     [`${ANA}/codex`]: `${ANA}/codex/codex`,
@@ -1081,14 +1158,15 @@ test("A-10: an agent from before devices moves to its machine's device, and its 
   const { sql, claude, codex, bob } = beforeDevices();
   const { call } = start({ sql });
   const move = (token: string, device: string) => call("POST", "/v1/agents/move", { token, body: { device } });
-  const waiting = (await call("POST", "/v1/messages", { token: bob, body: { to: `${ANA}/claude`, body: "sent to the old address" } })).body.id as string;
+  for (const agent of [claude, codex, bob]) await enroll(call, agent);
+  const waiting = (await sendSealed(call, bob, { to: `${ANA}/claude`, body: "sent to the old address" })).body.id as string;
 
   const moved = await move(claude, "Studio");
   assert.deepEqual([moved.status, moved.body.address, moved.body.old, moved.body.deviceDefault], [200, `${ANA}/studio/claude`, false, true]);
   assert.equal((await call("GET", "/v1/me", { token: claude })).body.address, `${ANA}/studio/claude`);
   assert.deepEqual(await inboxIds(call, claude), [waiting], "its mail moved with it");
   // The old two-part address is refused, and the refusal and the contacts list say where the agent is.
-  const refused = await call("POST", "/v1/messages", { token: bob, body: { to: `${ANA}/claude`, body: "x" } });
+  const refused = await sendSealed(call, bob, { to: `${ANA}/claude`, body: "x" });
   assert.deepEqual([refused.status, refused.body.error], [404, "no_such_agent"]);
   assert.ok(refused.body.detail.includes(`${ANA}/studio/claude`), refused.body.detail);
   const listed = (await call("GET", "/v1/contacts", { token: bob })).body.contacts[0].agents as AgentView[];
@@ -1141,7 +1219,9 @@ test("A-13: one invite code joins a machine, its other agents need none, and a f
   assert.equal((await claim(early, "claude")).body.address, `${ANA}/desk/claude`);
 });
 
-test("A-14: a reply with no address goes to the full address of the agent that wrote the message", async () => {
+// The client finds where a reply goes, since it has to encrypt for that agent. The relay's part
+// is to say where the agent that wrote a message is now, and to refuse an agent that is gone.
+test("A-14: a reply goes to the full address that the agent that wrote the message has now", async () => {
   const { call, pair, tick } = start();
   const { ana, bob } = await pair();
   const send = sender(call, tick);
@@ -1176,7 +1256,7 @@ test("A-14: a reply with no address goes to the full address of the agent that w
 test("devices: a rename changes the full addresses and keeps the mail and the default, and a removed device takes its agents with it", async () => {
   const { call, claude, codex, laptop } = await example();
   await call("POST", "/v1/devices/default", { token: claude, body: { device: "studio", agent: "codex" } });
-  const waiting = (await call("POST", "/v1/messages", { token: laptop, body: { to: `${ANA}/studio/claude`, body: "sent before the rename" } })).body.id as string;
+  const waiting = (await sendSealed(call, laptop, { to: `${ANA}/studio/claude`, body: "sent before the rename" })).body.id as string;
 
   const rename = (body: object) => call("POST", "/v1/devices/rename", { token: laptop, body });
   assert.equal((await rename({ device: "studio", to: "laptop" })).body.error, "device_taken");
@@ -1218,6 +1298,7 @@ test("upgrade: a relay from before devices keeps its agents, tokens, and mail, a
   // Starting twice does the upgrade once.
   start({ sql });
   const { call } = start({ sql });
+  await enroll(call, bob);
   // What was for the person, and that nobody read, is now for the person's default agent alone.
   assert.deepEqual([await inboxIds(call, claude), await inboxIds(call, codex)], [[id(1)], [id(2)]]);
   const shown = (await call("GET", `/v1/messages/${id(1)}`, { token: claude })).body;
@@ -1228,7 +1309,7 @@ test("upgrade: a relay from before devices keeps its agents, tokens, and mail, a
   const read = (await call("GET", `/v1/messages/${id(3)}`, { token: bob })).body;
   assert.deepEqual([read.state, read.to.address, read.to.agent], ["read", ANA, null]);
   // A reply to a message from before goes to the agent that wrote it.
-  assert.equal((await call("POST", "/v1/messages", { token: codex, body: { re: id(2), body: "after the upgrade" } })).body.to.address, "bob@acme.test/main/main");
+  assert.equal((await sendSealed(call, codex, { re: id(2), body: "after the upgrade" })).body.to.address, "bob@acme.test/main/main");
   // An invite from before named an agent, and ends with the upgrade.
   assert.equal((await call("POST", "/v1/agents/claim", { body: { email: ANA, code: `hi_${"A".repeat(22)}`, agent: "laptop" } })).body.error, "bad_invite");
 });
@@ -1255,6 +1336,266 @@ test("old clients: a request that names no device is told to update, and nothing
   assert.deepEqual(await agentsOf(call, ana), before);
   assert.equal((await call("POST", "/v1/accounts", { body: { email: "bob@acme.test", device: "studio" } })).status, 201, "no account was made for bob");
   assert.equal((await call("POST", "/v1/agents/claim", { body: { email: ANA, code: invite, agent: "claude" } })).status, 201, "the code was not used up");
+});
+
+test("old clients: a send with its text in the clear is told to update, and nothing of it is kept", async () => {
+  const { call, pair } = start();
+  const { ana, bob } = await pair();
+  const question = (await sendSealed(call, bob, { to: "ana@acme.test", kind: "question", body: "why two queues?" })).body.id as string;
+  // The bodies that a client from before encryption sends.
+  for (const body of [{ to: "bob@acme.test", body: "CANARY" }, { to: "bob@acme.test/studio/main", kind: "briefing", title: "CANARY", body: "CANARY" }, { re: question, kind: "answer", body: "CANARY" }, { to: "bob@acme.test", title: "CANARY" }]) {
+    const answer = await call("POST", "/v1/messages", { token: ana, body });
+    assert.deepEqual([answer.status, answer.body.error], [426, "update_required"], JSON.stringify(body));
+    assert.match(answer.body.detail, /only encrypted.*handoff update/, JSON.stringify(body));
+  }
+  assert.deepEqual([await inboxIds(call, bob), (await call("GET", "/v1/sent", { token: ana })).body.messages], [[], []]);
+});
+
+// ---- privacy: the rules of spec/privacy.md, as far as they are the relay's ----------------------
+
+const keysFor = (call: Call, token: string, address: string) => call("GET", `/v1/keys?address=${encodeURIComponent(address)}`, { token });
+
+test("P-2: the relay gives an agent's keys to an agent of the same identity or of a contact, and to nobody else", async () => {
+  const { call, join, pair } = start();
+  const { ana, bob } = await pair();
+  const codex = await addAgent(call, bob, "codex", "laptop");
+  const eve = await join("eve@acme.test");
+  const [main, other] = [publicKeysOf(machines.get(bob)!), publicKeysOf(machines.get(codex)!)];
+
+  // Each form of an address is followed to one agent, as for a send, and the answer names that agent in full.
+  const forms: [string, string, PublicKeys][] = [
+    ["bob@acme.test", "bob@acme.test/studio/main", main],
+    ["bob@acme.test/laptop", "bob@acme.test/laptop/codex", other],
+    ["Bob@acme.test/Laptop/Codex", "bob@acme.test/laptop/codex", other],
+  ];
+  for (const [address, reached, held] of forms) assert.deepEqual((await keysFor(call, ana, address)).body, { address: reached, keys: held }, address);
+  assert.deepEqual((await keysFor(call, codex, "bob@acme.test/studio/main")).body.keys, main, "an agent of the same identity");
+  assert.deepEqual((await call("GET", "/v1/me", { token: bob })).body.keys, main, "and the agent itself");
+
+  // A stranger gets the answer that an unknown address gets, with no keys in it.
+  const stranger = await keysFor(call, eve, "bob@acme.test/studio/main");
+  assert.deepEqual([stranger.status, stranger.body.error], [403, "not_a_contact"]);
+  for (const address of ["bob@acme.test", "bob@acme.test/laptop", "bob@acme.test/desk/grok", "nobody@acme.test"]) assert.deepEqual(await keysFor(call, eve, address), stranger, address);
+  assert.equal((await call("GET", "/v1/keys?address=bob@acme.test")).status, 401);
+  const unreached = await keysFor(call, ana, "bob@acme.test/desk");
+  assert.deepEqual([unreached.status, unreached.body.error], [404, "no_such_agent"]);
+  assert.equal((await keysFor(call, ana, "bob@acme.test/studio/main/more")).body.error, "invalid_address");
+  assert.equal((await call("GET", "/v1/keys", { token: ana })).status, 400);
+
+  // An agent whose machine has not made keys yet has none to give, and the caller is told why.
+  await call("POST", "/v1/agents", { token: bob, body: { device: "desk", agent: "grok" } });
+  const none = await keysFor(call, ana, "bob@acme.test/desk");
+  assert.deepEqual([none.status, none.body.error], [409, "no_keys"]);
+  assert.match(none.body.detail, /bob@acme\.test\/desk\/grok .* has to update handoff first/);
+});
+
+test("P-3: the relay holds a message's title and text only encrypted, and no answer has them in the clear", async () => {
+  const sql = sqliteSql(":memory:");
+  const { call, pair } = start({ sql });
+  const { ana, bob } = await pair();
+  const sent = await sendSealed(call, ana, { to: "bob@acme.test", kind: "briefing", title: "CANARY-TITLE", body: "CANARY-BODY" });
+  assert.equal(sent.status, 201);
+  const id = sent.body.id as string;
+  const shown = (await call("GET", `/v1/messages/${id}`, { token: bob })).body;
+
+  const tables = sql.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'").map(({ name }) => name);
+  const stored = tables.map((name) => JSON.stringify(sql.all(`SELECT * FROM ${name}`))).join("\n");
+  assert.ok(stored.includes(shown.sealed.text), "the encrypted text is among what was looked at");
+  assert.doesNotMatch(stored, /CANARY/);
+
+  const answers: [string, string][] = [[bob, "/v1/inbox"], [bob, "/v1/inbox?all=1"], [bob, `/v1/messages/${id}`], [ana, `/v1/messages/${id}`], [ana, "/v1/sent"], [ana, "/v1/sent?all=1"]];
+  for (const [token, path] of answers) {
+    const answer = await call("GET", path, { token });
+    assert.equal(answer.status, 200, path);
+    assert.doesNotMatch(JSON.stringify(answer.body), /CANARY|"title"|"body"/, path);
+  }
+  // The two clients that hold a key for it are the only ones that get the title and the text.
+  assert.deepEqual(await open(call, bob, id), { title: "CANARY-TITLE", body: "CANARY-BODY" });
+  assert.deepEqual(await open(call, ana, id), { title: "CANARY-TITLE", body: "CANARY-BODY" });
+});
+
+test("P-4: a message is stored for the one agent it was encrypted for, and is refused when that is not settled", async () => {
+  const { call, join, pair } = start();
+  const { ana, bob } = await pair();
+  const codex = await addAgent(call, bob, "codex");
+  await join("eve@acme.test");
+  const body = await draft(call, ana, "bob@acme.test/studio/codex", { title: "Queues", body: "for codex alone" });
+  const post = (change: object) => call("POST", "/v1/messages", { token: ana, body: { ...body, ...change } });
+  const refusal = async (change: object) => {
+    const answer = await post(change);
+    return [answer.status, answer.body.error];
+  };
+
+  // A short address could come to reach another agent than the one the message was encrypted for.
+  for (const to of ["bob@acme.test", "bob@acme.test/studio", "Bob@acme.test/studio/codex", "bob@acme.test/Studio/codex"])assert.deepEqual(await refusal({ to }), [400, "full_address_required"], to);
+  assert.deepEqual(await refusal({ to: undefined }), [400, "no_address"]);
+  assert.deepEqual(await refusal({ to: "bob@acme.test/studio/gone" }), [404, "no_such_agent"]);
+  // Strangers and unknown addresses get the same answer from a send as from asking for keys.
+  for (const to of ["eve@acme.test/studio/main", "nobody@acme.test/studio/main"]) assert.deepEqual(await refusal({ to }), [403, "not_a_contact"], to);
+
+  // Both agents need keys. An agent that is set up by a client from before encryption has none.
+  const grok = (await call("POST", "/v1/agents", { token: bob, body: { device: "studio", agent: "grok" } })).body.token as string;
+  const toGrok = await post({ to: "bob@acme.test/studio/grok" });
+  assert.deepEqual([toGrok.status, toGrok.body.error], [409, "no_keys"]);
+  assert.match(toGrok.body.detail, /has to update handoff first/);
+  const fromGrok = { from: "bob@acme.test/studio/grok", to: "ana@acme.test/studio/main", kind: "message", re: null };
+  const unkeyed = await call("POST", "/v1/messages", { token: grok, body: sealedBody(fromGrok, { title: "", body: "x" }, publicKeysOf(machines.get(ana)!), newAgentKeys()) });
+  assert.deepEqual([unkeyed.status, unkeyed.body.error], [409, "keys_not_set"]);
+  assert.deepEqual([await inboxIds(call, codex), await inboxIds(call, bob), await inboxIds(call, ana)], [[], [], []], "none of those was stored");
+
+  const sent = await post({});
+  assert.deepEqual([sent.status, sent.body.to.address], [201, "bob@acme.test/studio/codex"]);
+  const id = sent.body.id as string;
+  assert.deepEqual([await inboxIds(call, codex), await inboxIds(call, bob), await inboxIds(call, grok)], [[id], [], []]);
+  // It opens for the agent it is for and for the agent that sent it.
+  assert.deepEqual(await open(call, codex, id), { title: "Queues", body: "for codex alone" });
+  assert.deepEqual(await open(call, ana, id), { title: "Queues", body: "for codex alone" });
+  // The person's other agent is not given it, and its key would not open it.
+  assert.equal((await call("GET", `/v1/messages/${id}`, { token: bob })).status, 404);
+  const shown = (await call("GET", `/v1/messages/${id}`, { token: codex })).body;
+  assert.throws(() => openMessage(shown.sealed, shown.envelope, shown.fromKeys.sign, machines.get(bob)!.box, "to"), SealError);
+});
+
+test("P-5: the relay takes a message under the envelope that was signed, and gives back that envelope and the message as they came", async () => {
+  const { call, pair } = start();
+  const { ana, bob } = await pair();
+  const question = (await sendSealed(call, bob, { to: "ana@acme.test", kind: "question", body: "why two queues?" })).body;
+  const envelope = { from: "ana@acme.test/studio/main", to: "bob@acme.test/studio/main", kind: "answer", re: question.id as string };
+  const body = await draft(call, ana, "bob@acme.test", { title: "", body: "one is for retries" }, envelope);
+  const post = (change: object) => call("POST", "/v1/messages", { token: ana, body: { ...body, ...change } });
+
+  // The sender signs as its own full address. Another one would not be what the reader is told.
+  for (const from of ["ana@acme.test", "ana@acme.test/studio/codex", "bob@acme.test/studio/main", undefined]) {
+    const refused = await post({ from });
+    assert.deepEqual([refused.status, refused.body.error], [409, "address_changed"], String(from));
+    assert.match(refused.body.detail, /ana@acme\.test\/studio\/main/);
+  }
+  assert.equal((await post({ kind: "order" })).body.error, "bad_kind");
+  assert.equal((await post({ re: "msg_nope" })).body.error, "bad_re");
+
+  const sent = await post({});
+  assert.equal(sent.status, 201, JSON.stringify(sent.body));
+  const shown = (await call("GET", `/v1/messages/${sent.body.id}`, { token: bob })).body;
+  assert.deepEqual([shown.envelope, shown.sealed, shown.fromKeys], [envelope, body.sealed, publicKeysOf(machines.get(ana)!)]);
+  assert.deepEqual([shown.kind, shown.re, shown.thread], ["answer", question.id, question.thread], "the envelope says what the relay went by");
+  assert.equal((await open(call, bob, sent.body.id)).body, "one is for retries");
+
+  // The relay goes by what the request says and checks no signature. A request that says
+  // another kind or conversation than was signed is stored, and the reader's client refuses it.
+  const plain = await draft(call, ana, "bob@acme.test", { title: "", body: "signed as a new message" });
+  const moved = await call("POST", "/v1/messages", { token: ana, body: { ...plain, re: question.id } });
+  assert.equal(moved.status, 201);
+  const got = (await call("GET", `/v1/messages/${moved.body.id}`, { token: bob })).body;
+  assert.equal(got.envelope.re, question.id);
+  assert.throws(() => openMessage(got.sealed, got.envelope, got.fromKeys.sign, machines.get(bob)!.box, "to"), SealError);
+});
+
+test("P-12: a machine that is set up again gives new keys in place of the old, and nothing else changes an agent's keys", async () => {
+  const { call, now } = start({ clerk });
+  const ana = signedIn(now, ANA);
+  const claude = await addAgent(call, ana, "claude");
+  const codex = await addAgent(call, ana, "codex");
+  const first = publicKeysOf(machines.get(claude)!);
+  const held = async (token: string) => (await call("GET", "/v1/me", { token })).body.keys;
+  const early = (await sendSealed(call, claude, { to: `${ANA}/studio/codex`, body: "signed with the first keys" })).body.id as string;
+
+  const second = publicKeysOf(await enroll(call, claude));
+  assert.notDeepEqual(second, first);
+  assert.deepEqual([await held(claude), (await keysFor(call, codex, ANA)).body.keys], [second, second], "the new keys are the only ones the relay gives");
+  // A reader gets the sender's keys as they are now. Its client compares them with the keys it
+  // remembers (rule P-8), and they do not match what the earlier message was signed with.
+  const shown = (await call("GET", `/v1/messages/${early}`, { token: codex })).body;
+  assert.deepEqual(shown.fromKeys, second);
+  assert.throws(() => openMessage(shown.sealed, shown.envelope, shown.fromKeys.sign, machines.get(codex)!.box, "to"), SealError);
+  assert.equal(openMessage(shown.sealed, shown.envelope, first.sign, machines.get(codex)!.box, "to").body, "signed with the first keys");
+
+  // Only the agent itself sets its keys, and only keys of the right shape.
+  const set = (token: string | undefined, keys: unknown) => call("POST", "/v1/agents/keys", { token, body: { keys } });
+  assert.deepEqual([(await set(ana, first)).status, (await set(undefined, first)).status], [401, 401], "neither the person nor anyone without the agent's token");
+  for (const keys of [undefined, "keys", { sign: first.sign }, { sign: first.sign, box: 7 }, { sign: first.sign, box: first.box.slice(1) }, { sign: `${first.sign}AAAA`, box: first.box }, { sign: first.sign.replace(/.$/, "+"), box: first.box }]) {
+    assert.deepEqual([(await set(claude, keys)).status, (await set(claude, keys)).body.error], [400, "bad_keys"], JSON.stringify(keys));
+  }
+  // Renaming, moving a default, and setting up or removing other agents leave them alone.
+  assert.equal((await call("POST", "/v1/agents/rename", { token: ana, body: { device: "studio", agent: "claude", to: "opus" } })).status, 200);
+  assert.equal((await call("POST", "/v1/devices/rename", { token: codex, body: { device: "studio", to: "office" } })).status, 200);
+  assert.equal((await call("POST", "/v1/agents/default", { token: ana, body: { device: "office", agent: "codex" } })).status, 200);
+  assert.equal((await call("POST", "/v1/devices/default", { token: ana, body: { device: "office", agent: "codex" } })).status, 200);
+  const grok = await addAgent(call, ana, "grok", "office");
+  assert.equal((await call("POST", "/v1/agents/remove", { token: ana, body: { device: "office", agent: "grok" } })).status, 200);
+  assert.notDeepEqual(publicKeysOf(machines.get(grok)!), second);
+  assert.deepEqual([await held(claude), await held(codex)], [second, publicKeysOf(machines.get(codex)!)]);
+
+  // An agent whose machine is gone has no keys until the machine that takes its place gives its own.
+  const again = (await call("POST", "/v1/agents/reissue", { token: ana, body: { device: "office", agent: "opus" } })).body.token as string;
+  assert.equal(await held(again), null);
+  assert.equal((await keysFor(call, codex, `${ANA}/office/opus`)).body.error, "no_keys");
+  assert.equal((await sendSealed(call, codex, { to: `${ANA}/office/opus`, body: "x" })).body.error, "no_keys");
+  const third = publicKeysOf(await enroll(call, again));
+  assert.deepEqual((await keysFor(call, codex, `${ANA}/office/opus`)).body, { address: `${ANA}/office/opus`, keys: third });
+});
+
+test("renames: a message opens under the envelope of the day it was sent, whatever was renamed since", async () => {
+  const { call, pair } = start();
+  const { ana, bob } = await pair();
+  const codex = await addAgent(call, bob, "codex", "laptop");
+  const content = { title: "Queues", body: "which queue holds the retries?" };
+  const id = (await sendSealed(call, ana, { to: "bob@acme.test/laptop", kind: "question", ...content })).body.id as string;
+  const signed = { from: "ana@acme.test/studio/main", to: "bob@acme.test/laptop/codex", kind: "question", re: null };
+
+  const renames: [string, string, object][] = [
+    [bob, "/v1/devices/rename", { device: "laptop", to: "desk" }],
+    [bob, "/v1/agents/rename", { device: "desk", agent: "codex", to: "hermes" }],
+    [ana, "/v1/devices/rename", { device: "studio", to: "office" }],
+    [ana, "/v1/agents/rename", { device: "office", agent: "main", to: "claude" }],
+  ];
+  for (const [token, path, body] of renames) assert.equal((await call("POST", path, { token, body })).status, 200, path);
+
+  // Each side is shown where the other is today, and the signature is checked against the day it was made.
+  for (const token of [codex, ana]) {
+    const shown = (await call("GET", `/v1/messages/${id}`, { token })).body;
+    assert.deepEqual([shown.from.address, shown.to.address], ["ana@acme.test/office/claude", "bob@acme.test/desk/hermes"]);
+    assert.deepEqual(shown.envelope, signed);
+    assert.deepEqual(await open(call, token, id), content);
+  }
+  // The sender's listing has the same, so its client can show the title of what it sent.
+  const listed = (await call("GET", "/v1/sent", { token: ana })).body.messages[0];
+  assert.deepEqual([listed.id, listed.envelope, listed.to.address], [id, signed, "bob@acme.test/desk/hermes"]);
+  assert.deepEqual(openMessage(listed.sealed, listed.envelope, listed.fromKeys.sign, machines.get(ana)!.box, "from"), content);
+
+  // An answer is signed as between the addresses of today, and names the question by its id.
+  const answer = (await sendSealed(call, codex, { kind: "answer", re: id, body: "the retry queue" })).body;
+  assert.deepEqual((await call("GET", `/v1/messages/${answer.id}`, { token: ana })).body.envelope, { from: "bob@acme.test/desk/hermes", to: "ana@acme.test/office/claude", kind: "answer", re: id });
+  assert.equal((await open(call, ana, answer.id)).body, "the retry queue");
+  // A client that still signs as from the address it had is refused, and told the address it has.
+  const stale = await call("POST", "/v1/messages", { token: ana, body: sealedBody({ ...signed, to: "bob@acme.test/desk/hermes" }, content, publicKeysOf(machines.get(codex)!), machines.get(ana)!) });
+  assert.deepEqual([stale.status, stale.body.error], [409, "address_changed"]);
+});
+
+test("before encryption: a message that the relay took as plain text is still served to its reader and its sender, and says that it was not encrypted", async () => {
+  const { sql, claude, codex, bob } = beforeDevices();
+  const id = `msg_${"0".repeat(26)}`;
+  sql.run(`INSERT INTO messages VALUES (?, 'thr_${"0".repeat(26)}', 'acc_bob', 'acc_ana', 'question', 'An old title', 'sent as plain text', NULL, 18, ?, NULL, NULL, 'main', 'claude')`, id, Date.UTC(2026, 10, 11, 11));
+  // Starting again leaves it as it is.
+  start({ sql });
+  const { call } = start({ sql });
+
+  for (const token of [claude, bob]) {
+    const shown = (await call("GET", `/v1/messages/${id}`, { token })).body;
+    assert.deepEqual([shown.sealed, shown.title, shown.body, "envelope" in shown, shown.bytes], [null, "An old title", "sent as plain text", false, 18]);
+  }
+  assert.equal((await call("GET", `/v1/messages/${id}`, { token: codex })).status, 404);
+  // A listing has no text of it, as before.
+  const listed = (await call("GET", "/v1/sent", { token: bob })).body.messages[0];
+  assert.deepEqual([listed.id, listed.sealed, listed.title, "body" in listed], [id, null, "An old title", false]);
+  assert.doesNotMatch(JSON.stringify((await call("GET", "/v1/inbox", { token: claude })).body), /An old title|sent as plain text|sealed/);
+
+  // Its agents have no keys until their machines update. Then an answer to it is sealed like any other.
+  assert.equal((await keysFor(call, claude, "bob@acme.test")).body.error, "no_keys");
+  await enroll(call, bob);
+  const answer = await sendSealed(call, claude, { kind: "answer", re: id, body: "sealed, after the update" });
+  assert.deepEqual([answer.status, answer.body.to.address], [201, "bob@acme.test/main/main"]);
+  assert.equal((await open(call, bob, answer.body.id)).body, "sealed, after the update");
+  assert.equal((await call("GET", `/v1/messages/${id}`, { token: claude })).body.body, "sent as plain text");
 });
 
 // ---- the front page ---------------------------------------------------------------------------
