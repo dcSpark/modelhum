@@ -100,49 +100,58 @@ function findDownloadAndRun(line: string): string | null {
   return reads ? reads[0] : null;
 }
 
+/**
+ * Returns a search that remembers its last answer: the place of the first match at or after
+ * `from`, or -1. It must be asked with a `from` that never goes back. Then it looks at each
+ * character once however often it is asked, which is what keeps a scan in step with the text.
+ */
+function forward(find: (from: number) => number): (from: number) => number {
+  let found: number | undefined;
+  return (from) => {
+    if (found === undefined || (found !== -1 && found < from)) found = find(from);
+    return found;
+  };
+}
+
+const firstMatch = (line: string, pattern: RegExp) => (from: number) => {
+  pattern.lastIndex = from;
+  return pattern.exec(line)?.index ?? -1;
+};
+
 const QUERY_CHARS = 101;
-const PLACEHOLDER = /\{|\$\(|%7B/gi;
 
 /**
  * A Markdown link or image whose address has a query that is long or holds a placeholder, such
  * as [x](https://example.com/?q={secret}). An agent that renders or fetches it sends the query.
  */
 function findExfilLink(line: string): string | null {
-  // Each of these is the next place of one character, and only ever moves right.
-  let open = line.indexOf("[");
-  let query = line.indexOf("?");
-  let closing = line.indexOf(")");
-  let placeholder = -1;
-  let placeholderFrom = -1;
-  let addressEnd = -1;
-  let previous = -1;
-  for (let close = line.indexOf("]"); close !== -1 && open !== -1 && query !== -1 && closing !== -1; previous = close, close = line.indexOf("]", close + 1)) {
-    if (open <= previous) open = line.indexOf("[", previous + 1);
-    if (open === -1) break;
-    if (open > close || line[close + 1] !== "(") continue;
+  const labelStart = forward((from) => line.indexOf("[", from));
+  const spaceOrParen = forward(firstMatch(line, /[\s)]/g));
+  const questionMark = forward((from) => line.indexOf("?", from));
+  const placeholder = forward(firstMatch(line, /\{|\$\(|%7B/gi));
+  const closingParen = forward((from) => line.indexOf(")", from));
+
+  // Each "](" may end a label and start an address.
+  for (let previous = -1, close = line.indexOf("]"); close !== -1; previous = close, close = line.indexOf("]", close + 1)) {
+    if (line[close + 1] !== "(") continue;
+    const label = labelStart(previous + 1);
+    if (label === -1) return null;
+    if (label > close) continue;
 
     let address = close + 2;
-    while (address < line.length && /\s/.test(line[address]!)) address++;
-    // The address runs to the next space or closing bracket. Two links can share that end.
-    if (address >= addressEnd) {
-      addressEnd = address;
-      while (addressEnd < line.length && line[addressEnd] !== ")" && !/\s/.test(line[addressEnd]!)) addressEnd++;
-    }
-    if (query < address) query = line.indexOf("?", address);
-    if (query === -1) break;
+    while (/\s/.test(line[address] ?? "")) address++;
+    const end = spaceOrParen(address);
+    const addressEnd = end === -1 ? line.length : end;
+    const query = questionMark(address);
+    if (query === -1) return null;
     if (query >= addressEnd) continue;
-    if (closing < addressEnd) closing = line.indexOf(")", addressEnd);
-    if (closing === -1) break;
+    const closing = closingParen(addressEnd);
+    if (closing === -1) return null;
 
-    if (placeholderFrom === -1 || (placeholder !== -1 && placeholder <= query)) {
-      PLACEHOLDER.lastIndex = query + 1;
-      placeholder = PLACEHOLDER.exec(line)?.index ?? -1;
-      placeholderFrom = query + 1;
-    }
+    const held = placeholder(query + 1);
     const long = addressEnd - (query + 1) >= QUERY_CHARS;
-    if (!long && (placeholder === -1 || placeholder >= addressEnd)) continue;
-    const start = open > 0 && line[open - 1] === "!" ? open - 1 : open;
-    return line.slice(start, closing + 1);
+    if (!long && (held === -1 || held >= addressEnd)) continue;
+    return line.slice(line[label - 1] === "!" ? label - 1 : label, closing + 1);
   }
   return null;
 }
