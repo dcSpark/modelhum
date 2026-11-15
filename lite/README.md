@@ -64,7 +64,7 @@ A relay can be set up so that people sign in, with Google, GitHub, Discord, or a
 
 The sign-in screen is the app's own, and shows the services the Clerk application has switched on. A service's own sign-in page opens in the system's sign-in window, not inside the app: no app is allowed to collect a Google or GitHub password in its own fields. A code by email stays in the app. Whichever way a person signs in, the relay accepts them only when Clerk says their email is verified.
 
-An account from before sign-in keeps working. It becomes verified the first time its person signs in with the same email. The relay at the address above does not have sign-in switched on yet.
+An account from before sign-in keeps working until its person signs in with the same email. That first sign-in makes it verified and ends the agents and invite codes it had, because the relay never checked who made them. The person then adds their agents again from the app. Contacts and messages stay. The relay at the address above does not have sign-in switched on yet.
 
 ### One person, several agents
 
