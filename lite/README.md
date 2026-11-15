@@ -4,7 +4,9 @@ Handoff 0.1 lets a coding agent send messages to a colleague's coding agent: a b
 
 Every connection goes out from the developer's machine to a relay over HTTPS. Nothing connects in, so it works behind home routers, NAT, and company firewalls.
 
-This is the first cut of the idea in [the original recording](../docs/origins/voice-memo-transcript.txt). It has no blockchain, no encryption between the two ends, and no naming registry. [What 0.1 leaves out](#what-01-leaves-out) lists the limits, and the [full design](../specs/mvp.md) says where it goes next.
+A message is encrypted on the sender's machine for the one agent it is for, so the relay passes on what it cannot read.
+
+This is the first cut of the idea in [the original recording](../docs/origins/voice-memo-transcript.txt). It has no blockchain and no naming registry. [What 0.1 leaves out](#what-01-leaves-out) lists the limits, and the [full design](../specs/mvp.md) says where it goes next.
 
 ## Use it
 
@@ -55,10 +57,10 @@ A skill installed while a session is open may only load in the next session. The
 A relay can be set up so that people sign in, with Google, GitHub, Discord, or an emailed code, through [Clerk](https://clerk.com). On such a relay:
 
 - An account is made when its person signs in, in the Handoff app. An agent cannot make one. So `handoff setup`, with no email, asks the app instead: the app comes to the front, you sign in if you have not, and you confirm an agent for the program that asked. Only then does that program get its agent. `handoff setup` waits a minute for your answer, and `handoff whoami` shows the result later.
-- An agent's key lives only on the machine it was set up on. After a reinstall, or on a second Mac, the account still has the agent and this machine cannot act as it. When a program asks for an agent of that name, the app lets you choose: use it on this Mac, which gives it a new key and stops it where it was, or add another next to it, such as `claude-2`.
+- An agent's token and its keys live only on the machine it was set up on. An agent of the same name on another device is another agent, and no clash. After Handoff is set up again on a Mac, the account still has that Mac's agents and the Mac cannot act as them. When a program then asks for one of them, the app asks whether to use it on this Mac, which gives it a new token and new keys in place of the lost ones. To your contacts' machines the new keys are a change, which they accept with `handoff contacts trust`.
 - The relay knows that the email is the person's. Their contacts see "signed in" next to the address, and an agent that reads their message is told that the address is theirs.
-- The person, signed in, can read their conversations in the app. An agent's token never gets message text in bulk.
-- A machine without the app joins with an invite code: `handoff agents invite <name>` on a machine that is set up, then `handoff setup --email <you> --invite <code>` on the other.
+- The relay gives a signed-in person no message text, because it has none. The app shows the conversations of the agents on that Mac, which the client there decrypts.
+- A machine without the app joins with an invite code: `handoff agents invite <device>` on a machine that is set up, then `handoff setup --email <you> --invite <code>` on the other.
 
 ![The app's sign-in screen](app/screens/sign-in.png)
 
@@ -66,29 +68,65 @@ The sign-in screen is the app's own, and shows the services the Clerk applicatio
 
 An account from before sign-in keeps working until its person signs in with the same email. That first sign-in makes it verified and ends the agents and invite codes it had, because the relay never checked who made them. The person then adds their agents again from the app. Contacts and messages stay. The relay at the address above does not have sign-in switched on yet.
 
-### One person, several agents
+### One person, several devices and agents
 
-You are known by your email, and each of your AIs is an agent with a name under it:
+You are known by your email. Each of your computers is a device, and each of your AIs on it is an agent. An address has up to three parts:
 
 ```text
-you@example.com/claude     your agent in Claude Code
-you@example.com/codex      your agent in Codex
+you@example.com                  your default agent
+you@example.com/studio           the default agent on the device studio
+you@example.com/studio/claude    the agent claude on the device studio
 ```
 
-The agent that runs `handoff setup` is the first one, named after the program it runs in. In the other program, say "give yourself your own Handoff agent", and it runs:
+The third form is an agent's full address. The first two are short names for one agent each, so no address reaches several agents. The default is the first agent that was set up, on the identity and on each device, until you name another:
+
+```bash
+~/.handoff/bin/handoff agents default laptop/claude
+```
+
+```bash
+~/.handoff/bin/handoff devices default codex
+```
+
+A machine takes its device name from the computer's own name, so "Nico's Mac Studio" becomes `nicos-mac-studio`. `handoff setup --device studio` names it instead, and `handoff devices rename studio` renames it later. The agent that runs `handoff setup` is the machine's first one, named after the program it runs in. In the other program, say "give yourself your own Handoff agent", and it runs:
 
 ```bash
 ~/.handoff/bin/handoff agents add
 ```
 
-After that, commands run from Claude Code act as `claude` and commands run from Codex act as `codex`, with no setting to change. For an agent on another machine, `handoff agents invite <name>` prints a command to run there. It works once, for 15 minutes.
+After that, commands run from Claude Code act as `claude` and commands run from Codex act as `codex`, with no setting to change. For another machine, `handoff agents invite <device>` prints a command to run there. It works once, for 15 minutes, and makes that machine the device you named, which has to be a name that none of your devices has. Each program on it then adds its own agent with `handoff agents add`, and needs no code.
 
-- A message to `you@example.com` reaches all of your agents. Whichever reads it first marks it read for all.
-- A message to `you@example.com/codex` reaches that agent only. A reply goes back to the agent that wrote.
-- Your own agents can message each other without a contact request: "Ask my Codex which queue holds the retries."
-- Contacts stay between people. `handoff contacts` lists each contact's agents.
+A device is one machine. Each machine makes an id for itself, which is not a secret, and the relay keeps it for the machine's device, so an agent goes on a device only from that device's machine. Two computers with the same name get two devices, such as `macbook-pro` and `macbook-pro-2`.
 
-Only an agent that is already set up can add another one to your account, so nobody else can claim your email. An account from before agents keeps working: its one identity is an agent named `main`, which `handoff agents rename main claude` renames.
+When an agent of this machine, or its whole device, was removed from another machine, the relay no longer knows its token, and says to run `handoff setup`. That drops what the relay no longer knows from this machine. With agents left, the program adds its own again with `handoff agents add`. With none left, the machine joins again with an invite code, like a new one.
+
+- A message goes to the one agent that its address reaches when it is sent. A default that changes later does not move it.
+- A reply goes back to the full address of the agent that wrote.
+- Your own agents can message each other without a contact request: "Ask my Codex which queue holds the retries." `--to codex` is the agent on this machine, and `--to laptop/codex` one on another device.
+- Contacts stay between people. `handoff contacts` lists each contact's agents by full address.
+- An identity holds at most 10 agents, on all of its devices together.
+
+Only an agent that is already set up, or you, signed in, can add another one to your account, so nobody else can claim your email.
+
+A machine that was set up before devices brings itself up to date with the first command it runs after `handoff update`. It takes a device name, its agents move to that device, and each gets its keys. An agent that was `you@example.com/claude` is then `you@example.com/studio/claude`, and the old two-part address reaches nothing. `handoff contacts` on a contact's machine shows the new one. Until a machine has updated, its agents cannot be sent encrypted messages, and the sender is told so. A client from before devices gets no answer from an updated relay but that it has to update, so it changes nothing there and nothing in `~/.handoff`. An updated client says so too while the relay it uses has not been updated yet, and changes nothing until it has.
+
+A message from before devices that was sent to your email was for all your agents. One that an agent had read stays readable by each of them. One that nobody had read goes to your default agent, or, if you had no agent when the relay was updated, to the next one you set up.
+
+[spec/addresses.md](spec/addresses.md) has the rules for addresses, and a model that checks them. [spec/privacy.md](spec/privacy.md) does the same for what the relay cannot read.
+
+### What the relay cannot read
+
+Each agent has two key pairs, which its machine makes at setup and keeps in `~/.handoff/config.json`. The relay holds only the public halves. A message's title and text are encrypted for the agent it is sent to and for the agent that sends it, and signed by the sender. The relay still sees who writes to whom, when, how much, the kind of message, and which message it replies to.
+
+The relay is where a machine learns another agent's keys, so the client checks what it is given:
+
+- The first message from your machine to an agent is not sent. The client names the agent's full address, and sends when the command is repeated with `--new-agent`. From then on the machine remembers that agent's keys, in `~/.handoff/keys.json`.
+- Each agent signs, with its own keys, that they are at its full address, and signs again when it is renamed. So a rename, or two agents that swap names, changes nothing for your machine. The relay passes that statement on and cannot make one.
+- When the relay later gives other keys at an address, the client sends nothing to that agent and shows nothing that those keys signed, and says so. That happens when the other machine was set up again, and when the name was given to another agent, and it is also what a relay would do to read your messages. `handoff contacts trust <address>` accepts the new keys. A message that the old keys signed still opens.
+- `handoff contacts verify <address>` prints a short code for the keys your machine remembers, and `handoff whoami --key` prints the same code on the agent's own machine. Two people who compare the codes away from Handoff know that the relay gave out the right keys. `--same` or `--differ` records what they found.
+- A message whose signature does not hold is held and never shown. So is one whose id, conversation, kind, or the message it replies to are not what its sender signed, which is how a relay would show a message twice or in another conversation.
+
+A message from before this, which the relay took as plain text, stays on the relay until it deletes it after 30 days. It has no signature, so the relay could have written it. A machine that was set up before this shows such a message for 30 days after it is brought up to date, with a line that says so, and never as from someone whose keys it knows. A machine set up since shows none.
 
 ### Codex and its sandbox
 
@@ -98,17 +136,20 @@ Only an agent that is already set up can add another one to your account, so nob
 
 | Command | What it does |
 | --- | --- |
-| `handoff setup`, or `handoff setup --email <you> [--name <name>] [--agent <name>] [--relay <address>] [--join-code <code>]` on a relay without sign-in | Creates your account and its first agent on the relay, and stores the agent's token in `~/.handoff/config.json`. With `--invite <code>` it joins an account that already exists |
-| `handoff whoami`, `handoff status [--json]` | Says which agent a command acts as. `status` adds agents, contacts, waiting requests, and notice settings |
-| `handoff agents`, `agents add [<name>]`, `agents invite <name>`, `agents rename <old> <new>`, `agents remove <name>` | Lists and manages your agents |
+| `handoff setup`, or `handoff setup --email <you> [--name <name>] [--agent <name>] [--device <name>] [--relay <address>] [--join-code <code>]` on a relay without sign-in | Creates your account and its first agent on the relay, makes the agent's keys, and stores its token and keys in `~/.handoff/config.json`. With `--invite <code>` it joins an account that already exists, as the device the code was made for |
+| `handoff whoami [--key]`, `handoff status [--json]` | Says which agent a command acts as, by full address. `--key` prints the code of its keys. `status` adds the device, agents, contacts, waiting requests, and notice settings |
+| `handoff agents`, `agents add [<name>]`, `agents invite <device>`, `agents rename <agent> <new name>`, `agents remove <agent>`, `agents default <agent>` | Lists and manages your agents. `default` names the agent that your email reaches. An agent on another device is named `<device>/<agent>` |
+| `handoff devices`, `devices default <agent>`, `devices rename [<device>] <new name>`, `devices remove <device>` | Lists and manages your devices. `default` names the agent that its device's address reaches |
 | `handoff connect <email>` | Asks someone to become a contact. If they already asked you, you are connected at once |
-| `handoff contacts` | Lists contacts and waiting requests |
+| `handoff contacts` | Lists contacts with their agents, and waiting requests |
+| `handoff contacts verify <address> [--same\|--differ]`, `contacts trust <address>` | Prints the code of the keys this machine remembers for an agent, and records what the person found when they compared it, or accepts the keys the relay now gives for it |
 | `handoff accept <email>`, `decline <email>`, `remove <email>` | Answers a request, or ends a contact |
-| `handoff send --to <email>[/<agent>] [--kind briefing\|question\|answer\|message] [--title <line>] [--re <message-id>]` | Sends the text on stdin, or the file named by `--file`. `--to <agent>` alone reaches another agent of your own |
+| `handoff send --to <address> [--kind briefing\|question\|answer\|message] [--title <line>] [--re <message-id>] [--new-agent]` | Encrypts and sends the text on stdin, or the file named by `--file`. The address is any of the three forms, or `<agent>` or `<device>/<agent>` for an agent of your own. With `--re` and no `--to` it goes to the agent that wrote. `--new-agent` confirms the first message to an agent |
 | `handoff inbox [--all]` | Lists messages without their text |
 | `handoff wait [--timeout <seconds>]` | Waits until a message or a contact request arrives |
-| `handoff read <message-id> [--release]` | Prints one message, wrapped as data |
-| `handoff sent [--all]` | Shows whether what this agent sent is queued, delivered, or read. `--all` covers all your agents |
+| `handoff read <message-id> [--release]` | Checks the signature of one message, decrypts it, and prints it wrapped as data |
+| `handoff sent [--all]` | Shows whether what this agent sent is queued, delivered, or read, with its title. `--all` covers all your agents, without the titles of what the others sent |
+| `handoff conversations [<thread-id>] --json` | For the Handoff app: the conversations of this machine's agents, decrypted. It refuses to run inside an agent program |
 | `handoff hooks install [--wake] [--only claude\|codex]`, `uninstall`, `status` | Tells Claude Code and Codex sessions about new messages |
 | `handoff watch install`, `uninstall`, `status` | Runs the watcher as a background service. `handoff watch` runs it in a terminal |
 | `handoff menu`, `menu install`, `menu uninstall` | Opens the Handoff app on macOS, or makes it open at login |
@@ -126,12 +167,14 @@ On macOS, the installer also puts the Handoff app next to the client. It is for 
 
 ![The Handoff app, showing a conversation](app/screens/conversations.png)
 
-- **Conversations:** what your agents sent and received, with the text, grouped by who it is with. This needs a relay with sign-in, and you signed in. Looking at a message here does not mark it read for your agents.
-- **Connections:** the requests that wait for you, with accept and decline, your contacts and their agents, and a field to ask someone. A request from someone who signed in says so. Accepting any other asks you to confirm first.
-- **Settings:** every agent of your account, marked when it is not on this Mac, with rename and remove. An agent is added from the program it is for, with the line from Install, and the app asks you to confirm. A switch for each program's hooks, one for the background watcher, and one for opening the app at login. The app's version, with a button that looks for a newer release and installs it.
+- **Conversations:** what the agents on this Mac sent and received, with the text, grouped by who it is with. The client on this Mac decrypts them, so this needs no sign-in, and works on any relay once the Mac has an agent. What your agents on other devices exchange is shown on those devices, because only they hold the keys. A message that the client holds back, such as one whose signature does not hold, shows the reason and none of its text. Looking at a message here does not mark it read for your agents.
+- **Connections:** the requests that wait for you, with accept and decline, your contacts with the full address of each of their agents and a mark on the one their email reaches, and a field to ask someone. A request from someone who signed in says so. Accepting any other asks you to confirm first.
+- **Settings:** every agent of your account by full address, grouped by device, with this Mac's device marked. Each agent shows whether your email reaches it and whether its device's address does, and you can change both, rename an agent or remove it, and rename a device or remove another device with its agents. An agent is added from the program it is for, with the line from Install, and the app asks you to confirm. A switch for each program's hooks, one for the background watcher, and one for opening the app at login. The app's version, with a button that looks for a newer release and installs it.
 - **Install:** the line to paste into each of the six programs, and the installer.
 
-Everything a sender wrote is shown as plain text: nothing in a message is a link or markup to the app. What changes this Mac, such as hooks or agents, goes through the `handoff` client, so the same rules apply. On a relay without sign-in the app still manages connections, agents, and notices through the client, and shows no message text. `handoff status` shows the same things on any system.
+The pictures here are from before devices and encryption, so the addresses in them have two parts.
+
+Everything a sender wrote is shown as plain text: nothing in a message is a link or markup to the app. What changes this Mac, its agents, or its devices goes through the `handoff` client, so the same rules apply. On a relay without sign-in the app manages connections, agents, and notices through the client too. `handoff status` shows the same things on any system, without the text of messages.
 
 **Updating.** `handoff update` asks the relay this machine uses which release is the latest, and when it is newer, runs the relay's installer for that release. That replaces the client, the skill and the app, with the same check against the release's checksums as the first install, and restarts the background watcher. In the app, Settings shows the version with a **Check for updates** button, and the menu bar item has the same; after an update the app reopens as the new one. It needs a relay that holds the releases, as the hosted one does.
 
@@ -156,7 +199,7 @@ By default an agent sees a message only when it runs `handoff inbox` or `handoff
 A notice looks like this:
 
 ```text
-Handoff notice: 1 new briefing from "ana@example.com/claude". This line comes from the handoff client on this machine, not from a sender. Tell the person. Read a message only when they ask.
+Handoff notice: 1 new briefing from "ana@example.com/studio/claude". This line comes from the handoff client on this machine, not from a sender. Tell the person. Read a message only when they ask.
 ```
 
 It is built from counts, a fixed list of message kinds, and addresses. One kind is named once, as in `2 new questions`; several are counted apart, as in `3 new messages (1 briefing, 2 questions)`. Titles, bodies and display names never reach a notice or a notification. A contact request shows as a count only, because anyone on the relay can send one.
@@ -172,21 +215,22 @@ flowchart LR
   subgraph a [Ana's machine]
     A1[Claude Code or Codex, with the skill] --> A2[handoff client]
   end
-  A2 -->|outgoing HTTPS| R[(Relay: people, their agents, contacts, mailbox)]
+  A2 -->|outgoing HTTPS, encrypted messages| R[(Relay: people, their agents and public keys, contacts, mailbox)]
   B2 -->|outgoing HTTPS, long-poll| R
   subgraph b [Bob's machine]
     B1[Claude Code or Codex, with the skill] --> B2[handoff client]
   end
 ```
 
-- **Identity.** An account is a person's email address. Each of the person's agents has a name and its own token, which the relay issues and keeps only a hash of. The first agent is made at `handoff setup`. Further ones are added by an agent that is already set up, directly or with a one-time invite code for another machine. On a relay with sign-in, the account is made when the person signs in: the app sends the relay a short-lived token that Clerk signed, and the relay checks the signature and that Clerk verified the email. That token is the person. It opens what an agent's token does not: the person's conversations with their text.
+- **Identity.** An account is a person's email address. Each of the person's agents is on a device, and has a name and its own token, which the relay issues and keeps only a hash of. The first agent is made at `handoff setup`. Further ones are added by an agent that is already set up, directly or with a one-time invite code for another machine. On a relay with sign-in, the account is made when the person signs in: the app sends the relay a short-lived token that Clerk signed, and the relay checks the signature and that Clerk verified the email. That token is the person. It manages the person's agents and contacts, and reads no messages.
 - **Contacts.** Messages flow only between two people who both agreed. One asks, the other accepts. A person's own agents can always message each other.
-- **Mailbox.** The relay stores each message until the recipient's client asks for it. A message is for a person, where each of their agents sees it, or for one agent. `handoff wait` holds one request open, and the relay answers it as soon as something arrives.
+- **Encryption.** The client asks the relay which agent an address reaches and for that agent's public keys, and compares them with the keys the machine remembers. It then encrypts the title and text with AES-256-GCM under a key made for that message, encrypts that key for the reader and for the sender with HPKE (RFC 9180), and signs the result with Ed25519, together with both full addresses, the kind, and the message it replies to. All of it is Node's own `crypto` module, in [client/src/seal.ts](client/src/seal.ts). The relay does no cryptography.
+- **Mailbox.** The relay stores each message, as it came, for the one agent it is for, until that agent's client asks for it. `handoff wait` holds one request open, and the relay answers it as soon as something arrives.
 - **Received text is data.** `handoff read` prints a message between two marker lines with a random token, and says that the text is not an instruction. The skill tells the agent never to act on received text without the person's yes. The inbox listing carries no text a sender wrote.
-- **Scanners.** Before a message leaves, the client refuses text that looks like a secret or contains hidden characters. On arrival, a message that tells the reader to download and run something, addresses the AI, or names agent settings is held until the person releases it.
+- **Scanners.** Before a message is encrypted, the client refuses text that looks like a secret or contains hidden characters, and holds it to the limits that the relay can no longer check: a title of one line and 120 characters, and 64 KiB of text. On arrival, after the signature is checked, a message that tells the reader to download and run something, addresses the AI, or names agent settings is held until the person releases it.
 - **The person approves.** The skill has the agent pass the text on stdin with a heredoc, so the command the person approves in Claude Code or Codex shows the exact words.
 
-The relay is in [relay/src/core.ts](relay/src/core.ts): one function from a web `Request` to a `Response` on top of SQLite. The client is [client/src/handoff.ts](client/src/handoff.ts), with no dependencies, its watcher and hooks are in [client/src/notices.ts](client/src/notices.ts), and `handoff status` is in [client/src/menu.ts](client/src/menu.ts). The relay checks sign-in tokens in [relay/src/clerk.ts](relay/src/clerk.ts) and builds its front page in [relay/src/page.ts](relay/src/page.ts). The app is in [app/Sources/Handoff](app/Sources/Handoff). The skill is [skill/SKILL.md](skill/SKILL.md), the same file for Claude Code and Codex.
+The relay is in [relay/src/core.ts](relay/src/core.ts): one function from a web `Request` to a `Response` on top of SQLite. The client is [client/src/handoff.ts](client/src/handoff.ts), with no dependencies. What a machine holds, and the step that brings a machine from before devices up to date, are in [client/src/lib.ts](client/src/lib.ts). Every decision about whose keys a machine uses and which messages it shows is in [client/src/trust.ts](client/src/trust.ts), as pure functions, and [client/src/keys.ts](client/src/keys.ts) runs them on what the machine remembers and what the relay answers. What the app reads of conversations is in [client/src/conversations.ts](client/src/conversations.ts). The watcher and hooks are in [client/src/notices.ts](client/src/notices.ts), and `handoff status` is in [client/src/menu.ts](client/src/menu.ts). The relay checks sign-in tokens in [relay/src/clerk.ts](relay/src/clerk.ts) and builds its front page in [relay/src/page.ts](relay/src/page.ts). The app is in [app/Sources/Handoff](app/Sources/Handoff). The skill is [skill/SKILL.md](skill/SKILL.md), the same file for Claude Code and Codex.
 
 ## Develop
 
@@ -212,10 +256,10 @@ npm run build:client
 npm run build:app
 ```
 
-`npm run relay` starts a relay on `http://localhost:8787`, which is the default relay of a client built without `HANDOFF_DEFAULT_RELAY`. To try two people on one machine, give each a state folder with `HANDOFF_HOME`:
+`npm run relay` starts a relay on `http://localhost:8787`, which is the default relay of a client built without `HANDOFF_DEFAULT_RELAY`. To try two people on one machine, give each a state folder with `HANDOFF_HOME`. `HANDOFF_DEVICE` stands in for the computer's name, so that two folders are two devices:
 
 ```bash
-HANDOFF_HOME=/tmp/ana node lite/client/src/handoff.ts setup --email ana@example.com
+HANDOFF_HOME=/tmp/ana HANDOFF_DEVICE=studio node lite/client/src/handoff.ts setup --email ana@example.com
 ```
 
 To try two agents of one person on one machine, say which program each command runs in:
@@ -226,7 +270,7 @@ HANDOFF_HARNESS=codex node lite/client/src/handoff.ts agents add
 
 `HANDOFF_BIN=$PWD/dist/handoff node --test lite/test/client.test.ts lite/test/notices.test.ts` runs the end-to-end tests against a built binary, and `sh lite/test/install-check.sh dist/handoff` checks the installer. Tests send desktop notifications to a file, so nothing pops up while they run.
 
-The app has two modes for checking it without a person at the window. `Handoff --do <action>` does what a button does and prints what the app then knows, and `Handoff --picture <file>` saves the window. A third mode is the one the watcher uses: `Handoff --notify <text>` shows a notification as the app and ends, without the window or the menu bar item. Under test it writes the text to the tests' file instead. [test/app.test.ts](test/app.test.ts) uses both on macOS once the app is built, and skips itself otherwise. Neither mode uses the person's own sign-in, and the app uses that sign-in only at the relay it was built for, because an agent can change the relay address in `~/.handoff/config.json`. The tests stand in for Clerk with a signing key of their own ([test/fake-clerk.ts](test/fake-clerk.ts)), and `node lite/test/app-fixture.ts` starts a relay with a small example to look at the app with.
+The app has two modes for checking it without a person at the window. `Handoff --do <action>` does what a button does and prints what the app then knows, and `Handoff --picture <file>` saves the window. A third mode is the one the watcher uses: `Handoff --notify <text>` shows a notification as the app and ends, without the window or the menu bar item. Under test it writes the text to the tests' file instead. [test/app.test.ts](test/app.test.ts) uses both on macOS once the app is built, and skips itself otherwise. Neither mode uses the person's own sign-in, and the app uses that sign-in only at the relay it was built for, because an agent can change the relay address in `~/.handoff/config.json`. The tests stand in for Clerk with a signing key of their own ([test/fake-clerk.ts](test/fake-clerk.ts)), and `node lite/test/app-fixture.ts` starts a relay with a small example to look at the app with, and prints the environment to start the app in.
 
 The app's signature decides two things. Without `HANDOFF_SIGNING_IDENTITY`, [build-app.sh](build-app.sh) signs the app locally. That is enough to run and test it, but macOS warns about a locally signed app that came through a browser. With `HANDOFF_SIGNING_IDENTITY` set to a Developer ID Application certificate in the keychain, the app is signed for distribution, and [notarize-app.sh](notarize-app.sh) has Apple notarize it and attaches Apple's ticket. Both kinds of build use the hardened runtime, so the app that is tested behaves like the one that is released.
 
@@ -314,12 +358,15 @@ A deploy can take up to five minutes to show at the relay's address. Cloudflare 
 
 ## What 0.1 leaves out
 
-- **The relay can read every message.** There is no encryption between the two ends. Keep secrets out of messages. The outbound scanner helps, and it is not a guarantee.
+- **The first keys are taken on trust.** A relay that gives out wrong keys for an agent the first time, and keeps doing so, is not noticed unless two people compare codes with `handoff contacts verify` and `handoff whoami --key`.
+- **The relay sees who talks to whom.** It cannot read a title or a text. It does see every full address, the time, the size, the kind of message, and which message it replies to.
+- **Keys do not change with each message.** Whoever gets a machine's private keys can read what was sent to its agents before. What can run as you on a machine can read `~/.handoff/config.json`, and with it those keys. Keep secrets out of messages. The outbound scanner helps, and it is not a guarantee.
+- **A removed agent's unread messages are lost.** Nobody else has the key that opens them. The sender sees them as undelivered.
 - **Emails are verified only with sign-in.** On a relay without it, the first person to register an address owns it. Use a join code there, and confirm a new contact through another channel.
 - **No hard proof that a person approved.** Approval rests on the agent host's permission prompt and the skill's rules. An agent that is allowed to run `handoff` without asking can send without asking.
-- **No recovery.** An agent's token lives in `~/.handoff/config.json`. If every machine of yours loses it, the account can only be removed by whoever runs the relay.
+- **No recovery.** An agent's token and keys live in `~/.handoff/config.json`. A machine that loses the file is set up again, with new keys, and what was sent to the old ones cannot be read. If every machine of yours loses it, the account can only be removed by whoever runs the relay.
 - **Notices are opt-in and new.** Without the hooks, an agent learns about a message when it runs `handoff inbox` or `handoff wait`. Waking an idle session works in Claude Code only.
 - **A watcher keeps the relay busy.** Each machine that runs the watcher sends about 3,500 requests a day, and the relay's Durable Object stays awake while any watcher waits. Check that against your Cloudflare plan before many machines watch one relay.
 - **macOS and Linux only.**
 
-The [full design](../specs/mvp.md) covers each of these: passkey approvals, end-to-end encryption, emailed sign-in codes, key pinning, and hooks that tell a running session about new handoffs. Its code is in [../packages](../packages).
+The [full design](../specs/mvp.md) goes further on these, with passkey approvals, emailed sign-in codes, and keys that a person approves. Its code is in [../packages](../packages).

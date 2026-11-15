@@ -23,6 +23,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # lite/test/rollout.test.ts runs the relay and the client from before devices against this
+      # code, and takes them from this commit, which a shallow checkout does not have.
+      - name: Fetch the code from before devices
+        run: git fetch --no-tags --depth=1 origin c94899e2e36a5e35e61382d6233a7e3e7c05e61a
       - uses: actions/setup-node@v7
         with:
           node-version: 26
@@ -32,6 +36,29 @@ jobs:
       - run: npm test
       - name: Check the specs' cross-references
         run: python3 -I specs/check.py
+      # Every history of the rules in lite/spec/addresses.md and privacy.md. The checker needs Java 21,
+      # which the runner has next to its default Java.
+      - name: Check the models of addresses and keys
+        run: |
+          if [ -z "${JAVA_HOME_21_X64:-}" ]; then
+            echo "::error::This runner has no Java 21, which the model checker needs."
+            exit 1
+          fi
+          export JAVA_HOME="$JAVA_HOME_21_X64" PATH="$JAVA_HOME_21_X64/bin:$PATH"
+          npx --yes @informalsystems/quint@0.33.1 verify lite/spec/addresses.qnt --invariant=allRules --backend=tlc
+          npx --yes @informalsystems/quint@0.33.1 verify lite/spec/keys.qnt --invariant=allRules --backend=tlc
+          # A relay that lies from the first message does read. The model must keep showing that.
+          if npx --yes @informalsystems/quint@0.33.1 run lite/spec/keys.qnt --invariant=relayNeverReadsOrForges > /dev/null 2>&1; then
+            echo "::error::The model no longer finds the first-use attack that lite/spec/privacy.md describes."
+            exit 1
+          fi
+      # The model proves its rules about itself. This holds the client's trust core to the model:
+      # each step of 5,000 random histories has to come out the same in both.
+      - name: Run the key model's histories against the client
+        env:
+          QUINT: npx --yes @informalsystems/quint@0.33.1
+          HANDOFF_MODEL_HISTORIES: "5000"
+        run: node --test --test-reporter=spec lite/test/trust-replay.test.ts
 
   client:
     name: Client binary
@@ -82,6 +109,8 @@ jobs:
       - name: Build the app
         run: sh lite/build-app.sh "" dist
       - name: Run its tests against the client's source
+        env:
+          HANDOFF_APP_TESTS: "1"
         run: node --test --test-reporter=spec lite/test/app.test.ts
       - name: Have Apple notarize the app
         if: env.APPLE_SIGNING == 'yes'

@@ -13,7 +13,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { address, api, appProgram, Exit, EXIT, flag, home, KINDS, loadConfig, loadStored, only, out, plural, readStdin, RelayError, requireConfig, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
+import { api, appProgram, Exit, EXIT, flag, fullAddress, home, KINDS, loadConfig, loadStored, only, out, plural, readStdin, ready, RelayError, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 
 const POLL_SECONDS = 25;
 /** A watcher that has not written its state for this long is treated as stopped. */
@@ -105,15 +105,15 @@ function alive(pid: number): boolean {
 
 // ---- what a notice may say -----------------------------------------------------------------
 
-// An email, or an email with an agent's name: ana@example.com/codex.
-const SENDER = /^[a-z0-9._+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?)?$/;
+// An address in any of its three forms: ana@example.com, ana@example.com/studio, ana@example.com/studio/codex.
+const SENDER = /^[a-z0-9._+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?){0,2}$/;
 const MESSAGE_ID = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/;
 
 function toItems(messages: MessageInfo[]): Item[] {
   return messages
     .filter((m) => MESSAGE_ID.test(m.id))
     .map((m) => {
-      const from = typeof m.from?.email === "string" ? address({ email: m.from.email, agent: typeof m.from.agent === "string" ? m.from.agent : null }) : "";
+      const from = typeof m.from?.address === "string" ? m.from.address : "";
       return { id: m.id, kind: KINDS.includes(m.kind) ? m.kind : "message", from: SENDER.test(from) ? from : "", at: Number(m.at) || 0 };
     });
 }
@@ -214,7 +214,7 @@ function freshWatch(config: Config): Snapshot | null {
 }
 
 async function runWatcher(once: boolean): Promise<void> {
-  requireConfig();
+  await ready();
   const stored = loadStored()!;
   const previous = readWatch();
   const running = previous !== null && alive(previous.pid) && Date.now() - previous.heartbeat < STALE_MS;
@@ -247,8 +247,8 @@ async function runWatcher(once: boolean): Promise<void> {
   /** Records what one agent has unread now. Returns whether anything in it is new. */
   function record(agent: string, now: Snapshot): boolean {
     const before = known.get(agent);
-    // A message for the person is in every agent's list, and a contact request is the
-    // person's. Each is shown on the desktop once.
+    // A contact request is the person's, so every agent's answer counts it. It is shown on the
+    // desktop once.
     const seen = [...known.values()];
     const fresh = now.unread.filter((i) => !seen.some((snap) => snap.unread.some((k) => k.id === i.id)));
     const freshRequests = Math.max(0, now.requests - Math.max(0, ...seen.map((snap) => snap.requests)));
@@ -320,8 +320,8 @@ async function runWatcher(once: boolean): Promise<void> {
   }
 }
 
-function watchStatus(): void {
-  const config = requireConfig();
+async function watchStatus(): Promise<void> {
+  const config = await ready();
   const state = readWatch();
   const service = existsSync(serviceFile().file) ? "installed as a background service" : "not installed as a background service";
   if (!state || state.email !== config.email || !alive(state.pid) || Date.now() - state.heartbeat >= STALE_MS) {
@@ -330,7 +330,7 @@ function watchStatus(): void {
   out(`The watcher is running (process ${state.pid}), and it is ${service}.`);
   for (const [agent, last] of Object.entries(state.agents)) {
     const snap = cleanSnapshot(last);
-    out(`For ${config.email}/${agent}, it last heard from the relay ${Math.round((Date.now() - last.heartbeat) / 1000)} seconds ago: ${plural(snap.unread.length, "unread message")}, ${plural(snap.requests, "contact request")} waiting.`);
+    out(`For ${fullAddress({ ...config, agent })}, it last heard from the relay ${Math.round((Date.now() - last.heartbeat) / 1000)} seconds ago: ${plural(snap.unread.length, "unread message")}, ${plural(snap.requests, "contact request")} waiting.`);
   }
 }
 
@@ -421,7 +421,7 @@ export async function launchdStart(label: string, file: string): Promise<boolean
 }
 
 async function serviceInstall(): Promise<void> {
-  requireConfig();
+  await ready();
   const { kind, file } = serviceFile();
   const log = join(home(), "watch.log");
   const uid = process.getuid?.() ?? userInfo().uid;
@@ -653,7 +653,7 @@ export async function notice(args: Args): Promise<void> {
   try {
     const input = JSON.parse(await readStdin()) as HookInput;
     const session = typeof input.session_id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(input.session_id) ? input.session_id : null;
-    const config = loadConfig();
+    const config = await loadConfig();
     if (!session || !config) return;
     if (mode === "hook") await hookAnnounce(config, session, input);
     else if (mode === "waiter") await hookWaiter(config, session);
@@ -822,7 +822,7 @@ export async function hooks(args: Args): Promise<void> {
     return;
   }
 
-  requireConfig();
+  await ready();
   for (const target of present) {
     const { doc, existed } = readHookFile(target.file);
     writeHookFile(target.file, doc, withOurs(hookMapOf(doc), wake && target.canWake, target.harness), existed);
