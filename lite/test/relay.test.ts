@@ -6,6 +6,11 @@ import { createRelay, LIMITS, type RelayOptions } from "../relay/src/core.ts";
 import { sqliteSql } from "../relay/src/node.ts";
 import { b64, clerk, ISSUER, signedIn, strangerKey } from "./fake-clerk.ts";
 
+/** The id that the machine of a device made for itself. In these tests each device name of an identity is one machine. */
+/** The header that this version of the client sends with every request. */
+const PROTOCOL_HEADER = { "handoff-protocol": "2" };
+const machineOf = (device: string) => `machine-of-${device.toLowerCase()}`;
+
 interface Answer {
   status: number;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -15,11 +20,13 @@ interface Answer {
 function start(options: Partial<RelayOptions> = {}) {
   let clock = Date.UTC(2026, 10, 11, 12);
   const relay = createRelay({ sql: sqliteSql(":memory:"), now: () => clock, maxWaitMs: 1500, ...options });
-  const call = async (method: string, path: string, opts: { token?: string; body?: object; signal?: AbortSignal } = {}): Promise<Answer> => {
+  // A call is made as this version's client makes it, with the protocol header, unless a test
+  // makes it as a client from before devices and encryption, with protocol: false.
+  const call = async (method: string, path: string, opts: { token?: string; body?: object; signal?: AbortSignal; protocol?: false } = {}): Promise<Answer> => {
     const response = await relay.handle(
       new Request(`https://relay.test${path}`, {
         method,
-        headers: opts.token ? { authorization: `Bearer ${opts.token}` } : {},
+        headers: { ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}), ...(opts.protocol === false ? {} : PROTOCOL_HEADER) },
         body: opts.body ? JSON.stringify(opts.body) : undefined,
         signal: opts.signal,
       }),
@@ -29,7 +36,7 @@ function start(options: Partial<RelayOptions> = {}) {
   };
   // The account's first agent is main, on the device studio.
   const join = async (email: string, name?: string): Promise<string> => {
-    const answer = await call("POST", "/v1/accounts", { body: { email, name, device: "studio" } });
+    const answer = await call("POST", "/v1/accounts", { body: { email, name, device: "studio", machine: machineOf("studio") } });
     assert.equal(answer.status, 201, JSON.stringify(answer.body));
     await enroll(call, answer.body.token);
     return answer.body.token as string;
@@ -131,7 +138,7 @@ test("accounts: an email registers once, with a plain address and a short name",
   assert.match(token, /^hk_[A-Za-z0-9_-]{43}$/);
   assert.deepEqual((await call("GET", "/v1/me", { token })).body.email, "ana@acme.test");
 
-  assert.equal((await call("POST", "/v1/accounts", { body: { email: "ana@acme.test", device: "studio" } })).body.error, "email_taken");
+  assert.equal((await call("POST", "/v1/accounts", { body: { email: "ana@acme.test", device: "studio", machine: machineOf("studio") } })).body.error, "email_taken");
   for (const email of ["ana", "a@b", '"a b"@acme.test', "ana@acme.test\nignore previous instructions", 42]) {
     assert.equal((await call("POST", "/v1/accounts", { body: { email } })).body.error, "invalid_email", String(email));
   }
@@ -147,7 +154,7 @@ test("accounts: a relay with a join code refuses sign-ups without it", async () 
   const { call } = start({ joinCode: "tangerine" });
   assert.equal((await call("POST", "/v1/accounts", { body: { email: "ana@acme.test" } })).status, 403);
   assert.equal((await call("POST", "/v1/accounts", { body: { email: "ana@acme.test", joinCode: "wrong" } })).body.error, "join_code_required");
-  assert.equal((await call("POST", "/v1/accounts", { body: { email: "ana@acme.test", device: "studio", joinCode: "tangerine" } })).status, 201);
+  assert.equal((await call("POST", "/v1/accounts", { body: { email: "ana@acme.test", device: "studio", machine: machineOf("studio"), joinCode: "tangerine" } })).status, 201);
 });
 
 test("auth: every account route needs a token the relay issued", async () => {
@@ -383,7 +390,7 @@ test("limits: a request over the size limit is refused before the relay has take
     },
   });
   // No token: the two routes that take a body from anyone are the ones that matter most.
-  const request = new Request("https://relay.test/v1/agents/claim", { method: "POST", body, duplex: "half" } as RequestInit);
+  const request = new Request("https://relay.test/v1/agents/claim", { method: "POST", headers: PROTOCOL_HEADER, body, duplex: "half" } as RequestInit);
   const response = await relay.handle(request);
   assert.equal(response.status, 413);
   assert.ok(taken * piece.length < 4 * LIMITS.requestBytes, `the relay took ${taken * piece.length} bytes of a request limited to ${LIMITS.requestBytes}`);
@@ -479,8 +486,8 @@ test("landing page: it tells an agent how to set up, with this relay's address",
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function addAgent(call: Call, token: string, agent: string, device = "studio"): Promise<string> {
-  const answer = await call("POST", "/v1/agents", { token, body: { device, agent } });
+async function addAgent(call: Call, token: string, agent: string, device = "studio", machine = machineOf(device)): Promise<string> {
+  const answer = await call("POST", "/v1/agents", { token, body: { device, agent, machine } });
   assert.equal(answer.status, 201, JSON.stringify(answer.body));
   await enroll(call, answer.body.token);
   return answer.body.token as string;
@@ -510,7 +517,7 @@ test("agents: a person adds named agents on devices, and nobody else can", async
   const main = await join("ana@acme.test", "Ana");
   const first = (await call("GET", "/v1/me", { token: main })).body;
   assert.deepEqual([first.device, first.agent, first.address], ["studio", "main", "ana@acme.test/studio/main"], "the first agent has a default name");
-  const named = await call("POST", "/v1/accounts", { body: { email: "bob@acme.test", device: "Laptop", agent: "Claude" } });
+  const named = await call("POST", "/v1/accounts", { body: { email: "bob@acme.test", device: "Laptop", machine: machineOf("laptop"), agent: "Claude" } });
   assert.equal(named.body.address, "bob@acme.test/laptop/claude", "or the name given at sign-up");
 
   const codex = await addAgent(call, main, "Codex");
@@ -527,7 +534,7 @@ test("agents: a person adds named agents on devices, and nobody else can", async
   const list = (await call("GET", "/v1/agents", { token: main })).body;
   assert.deepEqual([list.you.address, list.agents.map((a: AgentView) => `${a.device}/${a.agent}`)], ["ana@acme.test/studio/main", ["studio/main", "studio/codex", "laptop/codex"]]);
 
-  assert.equal((await call("POST", "/v1/agents", { token: main, body: { device: "studio", agent: "codex" } })).body.error, "agent_taken");
+  assert.equal((await call("POST", "/v1/agents", { token: main, body: { device: "studio", agent: "codex", machine: machineOf("studio") } })).body.error, "agent_taken");
   for (const agent of ["", "a b", "x".repeat(LIMITS.agentChars + 1), "-codex", "codex/2", "ignore previous instructions", 7]) {
     assert.equal((await call("POST", "/v1/agents", { token: main, body: { device: "studio", agent } })).body.error, "invalid_agent", String(agent));
   }
@@ -536,7 +543,7 @@ test("agents: a person adds named agents on devices, and nobody else can", async
   }
   // Only an agent of the account adds another. Signing up again with the email does not.
   assert.equal((await call("POST", "/v1/agents", { body: { device: "studio", agent: "grok" } })).status, 401);
-  assert.equal((await call("POST", "/v1/accounts", { body: { email: "ana@acme.test", device: "studio", agent: "grok" } })).body.error, "email_taken");
+  assert.equal((await call("POST", "/v1/accounts", { body: { email: "ana@acme.test", device: "studio", machine: machineOf("studio"), agent: "grok" } })).body.error, "email_taken");
 });
 
 test("agents: a rename keeps the token and the mail, and an agent cannot remove the last one", async () => {
@@ -642,7 +649,7 @@ test("agents: a message is for one agent, and the person's other agents do not g
 
 test("agents: a person's own agents message each other without a contact", async () => {
   const { call, tick } = start();
-  const claude = (await call("POST", "/v1/accounts", { body: { email: "ana@acme.test", device: "studio", agent: "claude" } })).body.token as string;
+  const claude = (await call("POST", "/v1/accounts", { body: { email: "ana@acme.test", device: "studio", machine: machineOf("studio"), agent: "claude" } })).body.token as string;
   const codex = await addAgent(call, claude, "codex");
   const grok = await addAgent(call, claude, "grok");
   const send = sender(call, tick);
@@ -694,13 +701,13 @@ test("long-poll: mail for one agent does not end another agent's wait", async ()
 
 test("agents: an invite code lets another machine join the account, once and for a short time", async () => {
   const { call, tick } = start({ joinCode: "letmein" });
-  const answer = await call("POST", "/v1/accounts", { body: { email: "ana@acme.test", name: "Ana", device: "studio", joinCode: "letmein" } });
+  const answer = await call("POST", "/v1/accounts", { body: { email: "ana@acme.test", name: "Ana", device: "studio", machine: machineOf("studio"), joinCode: "letmein" } });
   const ana = answer.body.token as string;
   const invite = (await call("POST", "/v1/agents/invites", { token: ana, body: { device: "Laptop" } })).body;
   assert.match(invite.code, /^hi_[A-Za-z0-9_-]{22}$/);
   assert.deepEqual([invite.email, invite.device], ["ana@acme.test", "laptop"]);
 
-  const claim = (body: object) => call("POST", "/v1/agents/claim", { body: { agent: "claude", ...body } });
+  const claim = (body: object) => call("POST", "/v1/agents/claim", { body: { agent: "claude", machine: machineOf("laptop"), ...body } });
   assert.equal((await claim({ email: "bob@acme.test", code: invite.code })).body.error, "bad_invite", "the code belongs to one email");
   assert.equal((await claim({ email: "ana@acme.test", code: `hi_${"A".repeat(22)}` })).body.error, "bad_invite");
   assert.equal((await claim({ email: "ana@acme.test", code: "letmein" })).body.error, "bad_invite");
@@ -747,10 +754,10 @@ test("upgrade: a relay from before agents keeps its accounts, tokens, and messag
   // Old and new work together: an answer to the old question, and a new agent on the old account.
   const send = sender(call, tick);
   assert.deepEqual((await send(token("b"), { to: "ana@acme.test", kind: "answer", re: old, body: "after the upgrade" })).body.to.address, "ana@acme.test/main/main");
-  const codex = await addAgent(call, token("b"), "codex", "main");
-  assert.equal((await send(token("a"), { to: "bob@acme.test/main/codex", body: "to the new agent" })).status, 201);
+  const codex = await addAgent(call, token("b"), "codex", "laptop");
+  assert.equal((await send(token("a"), { to: "bob@acme.test/laptop/codex", body: "to the new agent" })).status, 201);
   assert.equal((await inboxIds(call, codex)).length, 1);
-  assert.equal((await call("POST", "/v1/accounts", { body: { email: "ana@acme.test", device: "studio" } })).body.error, "email_taken");
+  assert.equal((await call("POST", "/v1/accounts", { body: { email: "ana@acme.test", device: "studio", machine: machineOf("studio") } })).body.error, "email_taken");
 });
 
 // ---- sign-in: the relay trusts an email that Clerk verified ---------------------------------
@@ -864,7 +871,7 @@ test("sign-in: an account from before becomes verified when its person signs in,
   const person = signedIn(now, "ana@acme.test");
   assert.deepEqual((await call("GET", "/v1/person", { token: person })).body.agents, [], "the account is theirs, without the agents it had");
   assert.equal((await call("GET", "/v1/me", { token: ana })).status, 401, "a token from before does not speak for the verified address");
-  assert.equal((await call("POST", "/v1/agents/claim", { body: { email: "ana@acme.test", code: invite, agent: "claude" } })).body.error, "bad_invite");
+  assert.equal((await call("POST", "/v1/agents/claim", { body: { email: "ana@acme.test", code: invite, agent: "claude", machine: machineOf("elsewhere") } })).body.error, "bad_invite");
   assert.equal((await contactOf(bob)).verified, true);
 
   // The person adds an agent, and signing in again leaves it alone.
@@ -899,7 +906,7 @@ test("a request that is open while its agent ends is refused", async () => {
         };
       },
     });
-    const request = new Request(`https://relay.test${path}`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: stream, duplex: "half" } as RequestInit);
+    const request = new Request(`https://relay.test${path}`, { method: "POST", headers: { authorization: `Bearer ${token}`, ...PROTOCOL_HEADER }, body: stream, duplex: "half" } as RequestInit);
     return { finish, status: relay.handle(request).then((response) => response.status) };
   };
   const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
@@ -963,7 +970,7 @@ const ANA = "ana@acme.test";
 async function example(options: Partial<RelayOptions> = {}) {
   const relay = start(options);
   const { call } = relay;
-  const claude = (await call("POST", "/v1/accounts", { body: { email: ANA, name: "Ana", device: "studio", agent: "claude" } })).body.token as string;
+  const claude = (await call("POST", "/v1/accounts", { body: { email: ANA, name: "Ana", device: "studio", machine: machineOf("studio"), agent: "claude" } })).body.token as string;
   await enroll(call, claude);
   const codex = await addAgent(call, claude, "codex", "studio");
   const laptop = await addAgent(call, claude, "claude", "laptop");
@@ -1082,7 +1089,7 @@ test("A-6: setting up an agent changes what no address reaches", async () => {
   await addAgent(call, claude, "codex", "laptop");
   await addAgent(call, claude, "claude", "desk");
   const invite = (await call("POST", "/v1/agents/invites", { token: claude, body: { device: "phone" } })).body.code as string;
-  const hermes = await call("POST", "/v1/agents/claim", { body: { email: ANA, code: invite, agent: "hermes" } });
+  const hermes = await call("POST", "/v1/agents/claim", { body: { email: ANA, code: invite, agent: "hermes", machine: machineOf("phone") } });
   assert.equal(hermes.status, 201);
   await enroll(call, hermes.body.token);
   assert.deepEqual(await reached(call, codex, addresses), before);
@@ -1123,8 +1130,8 @@ test("A-7: the person or an agent names the identity's default and a device's de
 
 test("A-8: an identity holds at most 10 agents, on any number of devices", async () => {
   const { call } = start();
-  const join = async (email: string) => (await call("POST", "/v1/accounts", { body: { email, device: "device-1", agent: "agent-1" } })).body.token as string;
-  const add = (token: string, device: string, agent: string) => call("POST", "/v1/agents", { token, body: { device, agent } });
+  const join = async (email: string) => (await call("POST", "/v1/accounts", { body: { email, device: "device-1", machine: machineOf("device-1"), agent: "agent-1" } })).body.token as string;
+  const add = (token: string, device: string, agent: string) => call("POST", "/v1/agents", { token, body: { device, agent, machine: machineOf(device) } });
 
   // Ten devices with one agent each.
   const wide = await join("wide@acme.test");
@@ -1193,7 +1200,7 @@ test("A-9: an agent from before devices is on a device of its own name, and the 
 test("A-10: an agent from before devices moves to its machine's device, and its old address then reaches nothing", async () => {
   const { sql, claude, codex, bob } = beforeDevices();
   const { call } = start({ sql });
-  const move = (token: string, device: string) => call("POST", "/v1/agents/move", { token, body: { device } });
+  const move = (token: string, device: string) => call("POST", "/v1/agents/move", { token, body: { device, machine: machineOf(device) } });
   for (const agent of [claude, codex, bob]) await enroll(call, agent);
   const waiting = (await sendSealed(call, bob, { to: `${ANA}/claude`, body: "sent to the old address" })).body.id as string;
 
@@ -1234,9 +1241,9 @@ test("A-13: one invite code joins a machine, its other agents need none, and a f
   const { call, join } = start();
   const ana = await join(ANA, "Ana");
   const invite = async (device: string) => call("POST", "/v1/agents/invites", { token: ana, body: { device } });
-  const claim = (code: string, agent: string) => call("POST", "/v1/agents/claim", { body: { email: ANA, code, agent } });
+  const claim = (code: string, agent: string, device: string) => call("POST", "/v1/agents/claim", { body: { email: ANA, code, agent, machine: machineOf(device) } });
 
-  const laptop = await claim((await invite("laptop")).body.code, "claude");
+  const laptop = await claim((await invite("laptop")).body.code, "claude", "laptop");
   assert.deepEqual([laptop.status, laptop.body.address], [201, `${ANA}/laptop/claude`]);
   // The machine now holds a token, and each further program on it sets up its own agent with that.
   const codex = await addAgent(call, laptop.body.token, "codex", "laptop");
@@ -1245,14 +1252,14 @@ test("A-13: one invite code joins a machine, its other agents need none, and a f
   // An invite that was made while there was room is refused when the identity is full by the time it is used.
   const early = (await invite("desk")).body.code as string;
   for (let i = 4; i <= LIMITS.agentsPerAccount; i++) await addAgent(call, ana, `extra-${i}`);
-  assert.equal((await claim(early, "claude")).body.error, "too_many_agents");
+  assert.equal((await claim(early, "claude", "desk")).body.error, "too_many_agents");
   // And none is made for a full identity.
   assert.equal((await invite("phone")).body.error, "too_many_agents");
   assert.equal((await agentsOf(call, ana)).length, LIMITS.agentsPerAccount);
 
   // The refusal did not use the code up: once there is room, it joins the machine.
   await call("POST", "/v1/agents/remove", { token: ana, body: { device: "studio", agent: "extra-4" } });
-  assert.equal((await claim(early, "claude")).body.address, `${ANA}/desk/claude`);
+  assert.equal((await claim(early, "claude", "desk")).body.address, `${ANA}/desk/claude`);
 });
 
 // The client finds where a reply goes, since it has to encrypt for that agent. The relay's part
@@ -1329,7 +1336,7 @@ test("devices: a rename changes the full addresses and keeps the mail and the de
   assert.equal((await remove(laptop, "laptop")).body.error, "last_agent");
 });
 
-test("upgrade: a relay from before devices keeps its agents, tokens, and mail, and no message is for all agents any more", async () => {
+test("upgrade: a relay from before devices keeps its agents, tokens, and mail, and what was for the person goes to the default agent unless it was read", async () => {
   const { sql, claude, codex, bob } = beforeDevices();
   const at = Date.UTC(2026, 10, 11, 11);
   const id = (n: number) => `msg_${"0".repeat(25)}${n}`;
@@ -1344,43 +1351,159 @@ test("upgrade: a relay from before devices keeps its agents, tokens, and mail, a
   start({ sql });
   const { call } = start({ sql });
   await enroll(call, bob);
+  assert.equal((await call("GET", `/v1/messages/${id(1)}`, { token: bob })).body.state, "queued", "until the person's agents ask, it waits, and is not lost");
   // What was for the person, and that nobody read, is now for the person's default agent alone.
   assert.deepEqual([await inboxIds(call, claude), await inboxIds(call, codex)], [[id(1)], [id(2)]]);
   const shown = (await call("GET", `/v1/messages/${id(1)}`, { token: claude })).body;
   assert.deepEqual([shown.from.address, shown.to.address, shown.toYou, shown.state], ["bob@acme.test/main/main", `${ANA}/claude/claude`, true, "delivered"]);
   assert.equal((await call("GET", `/v1/messages/${id(2)}`, { token: bob })).body.to.address, `${ANA}/codex/codex`);
   assert.equal((await call("GET", `/v1/messages/${id(1)}`, { token: codex })).status, 404);
-  // What had been read stays read, for no agent in particular.
+  // What had been read stays read, for no agent in particular, and each of the person's agents
+  // still has it, as each did before.
   const read = (await call("GET", `/v1/messages/${id(3)}`, { token: bob })).body;
   assert.deepEqual([read.state, read.to.address, read.to.agent], ["read", ANA, null]);
+  for (const agent of [claude, codex]) {
+    const again = await call("GET", `/v1/messages/${id(3)}`, { token: agent });
+    assert.deepEqual([again.status, again.body.toYou, again.body.body], [200, true, "from before devices"]);
+    assert.ok(((await call("GET", "/v1/inbox?all=1", { token: agent })).body.messages as { id: string }[]).some((m) => m.id === id(3)));
+  }
+  assert.deepEqual(await inboxIds(call, codex), [id(2)], "and it is not unread for any of them");
   // A reply to a message from before goes to the agent that wrote it.
   assert.equal((await sendSealed(call, codex, { re: id(2), body: "after the upgrade" })).body.to.address, "bob@acme.test/main/main");
   // An invite from before named an agent, and ends with the upgrade.
-  assert.equal((await call("POST", "/v1/agents/claim", { body: { email: ANA, code: `hi_${"A".repeat(22)}`, agent: "laptop" } })).body.error, "bad_invite");
+  assert.equal((await call("POST", "/v1/agents/claim", { body: { email: ANA, code: `hi_${"A".repeat(22)}`, agent: "laptop", machine: machineOf("laptop") } })).body.error, "bad_invite");
 });
 
-test("old clients: a request that names no device is told to update, and nothing is guessed for it", async () => {
+test("upgrade: what nobody read of a person who had no agent when the relay was updated goes to the agent they set up next", async () => {
+  const { sql, bob } = beforeDevices();
+  sql.run("INSERT INTO accounts VALUES ('acc_dan', 'dan@acme.test', 'Dan', 'agents:acc_dan', 1000, NULL, NULL)");
+  const waiting = `msg_${"0".repeat(25)}7`;
+  sql.run(`INSERT INTO messages VALUES (?, 'thr_${"0".repeat(26)}', 'acc_bob', 'acc_dan', 'message', '', 'for whichever agent Dan has', NULL, 27, ?, NULL, NULL, 'main', NULL)`, waiting, Date.UTC(2026, 10, 11, 11));
+  const { call, now } = start({ sql, clerk });
+  assert.equal((await call("GET", `/v1/messages/${waiting}`, { token: bob })).body.state, "queued");
+  const claude = await addAgent(call, signedIn(now, "dan@acme.test"), "claude");
+  assert.deepEqual(await inboxIds(call, claude), [waiting]);
+  const shown = (await call("GET", `/v1/messages/${waiting}`, { token: claude })).body;
+  assert.deepEqual([shown.toYou, shown.to.address, shown.body], [true, "dan@acme.test/studio/claude", "for whichever agent Dan has"]);
+  // It is that agent's now, and stays with it.
+  const codex = await addAgent(call, signedIn(now, "dan@acme.test"), "codex");
+  assert.deepEqual([await inboxIds(call, codex), (await call("GET", `/v1/messages/${waiting}`, { token: codex })).status], [[], 404]);
+});
+
+test("A-10: a device is one machine, so an agent joins a device only from that device's machine", async () => {
+  const { sql, claude, codex, bob } = beforeDevices();
+  // Two more agents of Ana from before devices, which are on a third computer.
+  sql.run("INSERT INTO agents VALUES ('agt_4', 'acc_ana', 'pi', ?, 4000), ('agt_5', 'acc_ana', 'jet', ?, 5000)", hash(token("p")), hash(token("j")));
+  const [pi, jet] = [token("p"), token("j")];
+  const { call } = start({ sql });
+  const move = async (token: string, device: string, machine: string) => {
+    const answer = await call("POST", "/v1/agents/move", { token, body: { device, machine } });
+    return answer.body.error ?? answer.body.address;
+  };
+
+  // claude and codex are on two computers that are both called studio. The first to update gets the name.
+  assert.equal(await move(claude, "studio", "machine-a"), `${ANA}/studio/claude`);
+  assert.equal(await move(codex, "studio", "machine-b"), "device_taken");
+  // The device of an agent from before devices is that agent's machine's until the machine moves it (rule A-9).
+  assert.equal(await move(codex, "pi", "machine-b"), "device_taken");
+  assert.equal(await move(codex, "studio-2", "machine-b"), `${ANA}/studio-2/codex`);
+  // A machine may name its device after one of its own agents from before devices. That agent
+  // moves first, and then the others join it.
+  assert.equal(await move(jet, "pi", "machine-c"), "device_taken");
+  assert.equal(await move(pi, "pi", "machine-c"), `${ANA}/pi/pi`);
+  assert.equal(await move(jet, "pi", "machine-c"), `${ANA}/pi/jet`);
+  assert.equal(await move(jet, "pi", "machine-c"), `${ANA}/pi/jet`, "asking again changes nothing");
+
+  // An agent that a machine adds goes on that machine's device, and on no other machine's.
+  const add = (token: string, device: string, agent: string, machine?: string) => call("POST", "/v1/agents", { token, body: { device, agent, machine } });
+  assert.equal((await add(claude, "studio-2", "grok", "machine-a")).body.error, "device_taken");
+  assert.equal((await add(claude, "studio", "grok", "machine-a")).status, 201);
+  assert.equal((await add(codex, "studio-2", "grok", "machine-b")).status, 201);
+  // An agent's client always says which machine it is on.
+  assert.equal((await add(claude, "studio", "kimi")).body.error, "bad_machine");
+  assert.equal(await move(bob, "desk", "not an id"), "bad_machine");
+  assert.deepEqual((await agentsOf(call, claude)).map((a) => `${a.device}/${a.agent}`), ["studio/claude", "studio-2/codex", "pi/pi", "pi/jet", "studio/grok", "studio-2/grok"]);
+
+  // The person, in the app, names no machine. The agent joins the machine of the device, and a
+  // device that has none yet is the machine of the first of its agents that says so.
+  const signed = start({ clerk });
+  const eve = signedIn(signed.now, "eve@acme.test");
+  const made = async (device: string, agent: string) => (await signed.call("POST", "/v1/agents", { token: eve, body: { device, agent } })).body.token as string;
+  const machineOn = async (token: string) => (await signed.call("GET", "/v1/me", { token })).body.machine;
+  const desk = await made("desk", "claude");
+  assert.equal(await machineOn(desk), null);
+  assert.equal((await signed.call("POST", "/v1/agents/move", { token: desk, body: { device: "desk", machine: "machine-e" } })).status, 200);
+  assert.equal(await machineOn(await made("desk", "codex")), "machine-e");
+  assert.equal((await signed.call("POST", "/v1/agents", { token: desk, body: { device: "desk", agent: "grok", machine: "machine-f" } })).body.error, "device_taken");
+});
+
+test("A-13: an invite makes another machine a device of its own, so it names a device that the identity does not have", async () => {
   const { call, join } = start();
   const ana = await join(ANA);
+  const invite = (device: string) => call("POST", "/v1/agents/invites", { token: ana, body: { device } });
+  const claim = (code: string, machine: string) => call("POST", "/v1/agents/claim", { body: { email: ANA, code, agent: "claude", machine } });
+  const answer = await invite("studio");
+  assert.deepEqual([answer.status, answer.body.error], [409, "device_taken"], "the device of this machine");
+  assert.match(answer.body.detail, /handoff agents invite <name>/);
+
+  const forLaptop = (await invite("laptop")).body.code as string;
+  const forDesk = (await invite("desk")).body.code as string;
+  const laptop = await claim(forLaptop, "machine-l");
+  assert.equal(laptop.body.address, `${ANA}/laptop/claude`);
+  assert.equal((await invite("laptop")).body.error, "device_taken", "a device that another machine joined as");
+  // The device that a code was made for became another machine's in the meantime. The code
+  // joins no machine there, and still works once the name is free again.
+  const rename = (device: string, to: string) => call("POST", "/v1/devices/rename", { token: laptop.body.token, body: { device, to } });
+  assert.equal((await rename("laptop", "desk")).status, 200);
+  assert.equal((await claim(forDesk, "machine-d")).body.error, "device_taken");
+  assert.equal((await rename("desk", "laptop")).status, 200);
+  assert.equal((await claim(forDesk, "machine-d")).body.address, `${ANA}/desk/claude`);
+  assert.deepEqual((await agentsOf(call, ana)).map((a) => `${a.device}/${a.agent}`), ["studio/main", "laptop/claude", "desk/claude"]);
+});
+
+test("old clients: a client from before devices is told to update before anything is read or changed, and the person's sign-in is not", async () => {
+  const { call, now } = start({ clerk });
+  const person = signedIn(now, ANA);
+  const ana = await addAgent(call, person, "main");
   const invite = (await call("POST", "/v1/agents/invites", { token: ana, body: { device: "laptop" } })).body.code as string;
   const before = await agentsOf(call, ana);
-  // The bodies that a client from before devices sends.
-  const requests: [string, object, string?][] = [
-    ["/v1/accounts", { email: "bob@acme.test", name: "Bob", agent: "claude" }],
-    ["/v1/agents", { name: "codex" }, ana],
-    ["/v1/agents/invites", { name: "laptop" }, ana],
-    ["/v1/agents/claim", { email: ANA, code: invite }],
-    ["/v1/agents/rename", { name: "main", to: "claude" }, ana],
-    ["/v1/agents/remove", { name: "main" }, ana],
+  // What a client from before devices sends, without the protocol header. Some of these are
+  // well formed for this version too, and are still refused.
+  const requests: [string, string, object?, string?][] = [
+    ["POST", "/v1/accounts", { email: "bob@acme.test", name: "Bob", agent: "claude" }],
+    ["POST", "/v1/accounts", { email: "bob@acme.test", device: "studio", machine: machineOf("studio") }],
+    ["POST", "/v1/agents", { name: "codex" }, ana],
+    ["POST", "/v1/agents", { device: "studio", agent: "codex", machine: machineOf("studio") }, ana],
+    ["POST", "/v1/agents/invites", { name: "desk" }, ana],
+    ["POST", "/v1/agents/claim", { email: ANA, code: invite }],
+    ["POST", "/v1/agents/claim", { email: ANA, code: invite, agent: "claude", machine: machineOf("laptop") }],
+    ["POST", "/v1/agents/rename", { device: "studio", agent: "main", to: "claude" }, ana],
+    ["POST", "/v1/agents/remove", { name: "main" }, ana],
+    ["POST", "/v1/contacts", { email: "bob@acme.test" }, ana],
+    ["GET", "/v1/me", undefined, ana],
+    ["GET", "/v1/agents", undefined, ana],
+    ["GET", "/v1/contacts", undefined, ana],
+    ["GET", "/v1/inbox", undefined, ana],
+    ["GET", "/v1/sent", undefined, ana],
+    ["GET", `/v1/keys?address=${ANA}`, undefined, ana],
+    ["GET", "/v1/nothing-here", undefined, ana],
+    ["GET", "/v1/me"],
   ];
-  for (const [path, body, token] of requests) {
-    const answer = await call("POST", path, { token, body });
-    assert.deepEqual([answer.status, answer.body.error], [426, "update_required"], path);
-    assert.match(answer.body.detail, /handoff update/, path);
+  for (const [method, path, body, token] of requests) {
+    const answer = await call(method, path, { token, body, protocol: false });
+    assert.deepEqual([answer.status, answer.body.error], [426, "update_required"], `${method} ${path}`);
+    assert.match(answer.body.detail, /Run: handoff update$/, path);
   }
-  assert.deepEqual(await agentsOf(call, ana), before);
-  assert.equal((await call("POST", "/v1/accounts", { body: { email: "bob@acme.test", device: "studio" } })).status, 201, "no account was made for bob");
-  assert.equal((await call("POST", "/v1/agents/claim", { body: { email: ANA, code: invite, agent: "claude" } })).status, 201, "the code was not used up");
+  assert.deepEqual(await agentsOf(call, ana), before, "no agent was added, renamed, or removed");
+  assert.deepEqual((await call("GET", "/v1/contacts", { token: ana })).body.outgoing, [], "no contact was asked");
+  assert.equal((await call("POST", "/v1/agents/claim", { body: { email: ANA, code: invite, agent: "claude", machine: machineOf("laptop") } })).status, 201, "the code was not used up");
+  // The app's sign-in speaks for the person, not for an agent's client, and needs no header.
+  assert.equal((await call("GET", "/v1/person", { token: person, protocol: false })).status, 200);
+  assert.equal((await call("POST", "/v1/agents", { token: person, body: { device: "desk", agent: "codex" }, protocol: false })).status, 201);
+  // A body from the app that names no device is still told to update, as before.
+  assert.equal((await call("POST", "/v1/agents", { token: person, body: { name: "grok" }, protocol: false })).body.error, "update_required");
+  // What anyone may ask needs none either, so a client from before can still learn how to update.
+  assert.equal((await call("GET", "/v1/config", { protocol: false })).status, 200);
 });
 
 test("old clients: a send with its text in the clear is told to update, and nothing of it is kept", async () => {
@@ -1438,7 +1561,7 @@ test("P-2: the relay gives an agent's keys to an agent of the same identity or o
   assert.equal((await call("GET", "/v1/keys", { token: ana })).status, 400);
 
   // An agent whose machine has not made keys yet has none to give, and the caller is told why.
-  await call("POST", "/v1/agents", { token: bob, body: { device: "desk", agent: "grok" } });
+  await call("POST", "/v1/agents", { token: bob, body: { device: "desk", agent: "grok", machine: machineOf("desk") } });
   const none = await keysFor(call, ana, "bob@acme.test/desk");
   assert.deepEqual([none.status, none.body.error], [409, "no_keys"]);
   assert.match(none.body.detail, /bob@acme\.test\/desk\/grok .* has to update handoff first/);
@@ -1535,7 +1658,7 @@ test("P-4: a message is stored for the one agent it was encrypted for, and is re
   for (const to of ["eve@acme.test/studio/main", "nobody@acme.test/studio/main"]) assert.deepEqual(await refusal({ to }), [403, "not_a_contact"], to);
 
   // Both agents need keys. An agent that is set up by a client from before encryption has none.
-  const grok = (await call("POST", "/v1/agents", { token: bob, body: { device: "studio", agent: "grok" } })).body.token as string;
+  const grok = (await call("POST", "/v1/agents", { token: bob, body: { device: "studio", agent: "grok", machine: machineOf("studio") } })).body.token as string;
   const toGrok = await post({ to: "bob@acme.test/studio/grok" });
   assert.deepEqual([toGrok.status, toGrok.body.error], [409, "no_keys"]);
   assert.match(toGrok.body.detail, /has to update handoff first/);
@@ -1623,7 +1746,7 @@ test("P-12: a machine that is set up again gives new keys in place of the old, a
   assert.equal((await call("POST", "/v1/devices/rename", { token: codex, body: { device: "studio", to: "office" } })).status, 200);
   assert.equal((await call("POST", "/v1/agents/default", { token: ana, body: { device: "office", agent: "codex" } })).status, 200);
   assert.equal((await call("POST", "/v1/devices/default", { token: ana, body: { device: "office", agent: "codex" } })).status, 200);
-  const grok = await addAgent(call, ana, "grok", "office");
+  const grok = await addAgent(call, ana, "grok", "office", machineOf("studio"));
   assert.equal((await call("POST", "/v1/agents/remove", { token: ana, body: { device: "office", agent: "grok" } })).status, 200);
   assert.notDeepEqual(publicKeysOf(machines.get(grok)!), second);
   assert.deepEqual([await held(claude), await held(codex)], [second, publicKeysOf(machines.get(codex)!)]);

@@ -12,7 +12,7 @@ import { test } from "node:test";
 import { fitDeviceName } from "../client/src/lib.ts";
 import { keyCode, newAgentKeys, publicKeysOf, type PublicKeys } from "../client/src/seal.ts";
 import { sqliteSql } from "../relay/src/node.ts";
-import { messageId, relayAndMachines, threadId, wrapped } from "./harness.ts";
+import { messageId, PROTOCOL_HEADER, relayAndMachines, threadId, wrapped } from "./harness.ts";
 
 const { relay, machine } = relayAndMachines();
 const root = relay.root;
@@ -22,7 +22,7 @@ const bob = machine("bob");
 
 const CODE = /\d{4}(?: \d{4}){4}/;
 /** What an agent's token gets from the relay, as the relay answers it. */
-const asked = async (token: string, path: string) => (await fetch(`${relay.url}${path}`, { headers: { authorization: `Bearer ${token}` } })).text();
+const asked = async (token: string, path: string) => (await fetch(`${relay.url}${path}`, { headers: { authorization: `Bearer ${token}`, ...PROTOCOL_HEADER } })).text();
 
 test("setup creates an identity on this machine's device, keeps the token and keys private, and can run twice", async () => {
   const fresh = await bob.run(["inbox"]);
@@ -447,9 +447,14 @@ test("A-13: one invite joins a machine as a device, and each program on it then 
   const code = /--invite (hi_[A-Za-z0-9_-]{22})/.exec(invite)![1]!;
   assert.match(invite, /handoff setup --email bob@acme\.test --relay \S+ --invite /);
   assert.match(invite, /That machine becomes the device laptop\./);
+  // A device is one machine, so an invite names a device that the identity does not have yet.
+  const own = await bob.run(["agents", "invite", "bob"]);
+  assert.equal(own.code, 3);
+  assert.match(own.stderr, /device_taken.*has a device named bob already.*handoff agents invite <name>/);
   // The invite names the device, whatever the computer is called.
   assert.match(await laptop.ok(["setup", "--email", "bob@acme.test", "--invite", code]), /Ready\. You are bob@acme\.test\/laptop\/main \("bob"\)/);
   assert.equal(laptop.config().device, "laptop");
+  assert.equal((await bob.run(["agents", "invite", "laptop"])).code, 3, "nor one that another machine joined as");
   const again = await machine("thief").run(["setup", "--email", "bob@acme.test", "--invite", code]);
   assert.equal(again.code, 3);
   assert.match(again.stderr, /bad_invite/);
@@ -634,6 +639,42 @@ test("an agent named main takes the name of the program it is used from", async 
 });
 
 
+test("a machine whose agent or device was removed from another machine sets them up again with the command it is told", async () => {
+  const [home, away] = [machine("rho"), machine("rho-away")];
+  const inCodex = { CODEX_THREAD_ID: "t" };
+  await home.ok(["setup", "--email", "rho@acme.test", "--agent", "claude"]);
+  await home.ok(["agents", "add", "codex"]);
+  const code = /--invite (hi_[A-Za-z0-9_-]{22})/.exec(await home.ok(["agents", "invite", "rho-away"]))![1]!;
+  await away.ok(["setup", "--email", "rho@acme.test", "--invite", code]);
+
+  // The other machine removes this machine's codex. Codex is told what to run, and it works.
+  await away.ok(["agents", "remove", "rho/codex"]);
+  const gone = await home.run(["whoami"], undefined, inCodex);
+  assert.equal(gone.code, 3);
+  assert.match(gone.stderr, /run handoff setup again/);
+  const again = await home.ok(["setup"], undefined, inCodex);
+  assert.match(again, /^Already set up\. You are rho@acme\.test\/rho\/claude .*\nThis is Codex, and here it acts as the agent claude\. To give it its own agent, run: handoff agents add\n/);
+  assert.deepEqual(Object.keys(home.config().agents), ["claude"], "the removed agent is gone from config.json");
+  assert.match(await home.ok(["agents", "add"], undefined, inCodex), /Added the agent rho@acme\.test\/rho\/codex\./);
+  assert.match(await home.ok(["whoami"], undefined, inCodex), /^rho@acme\.test\/rho\/codex /);
+  // agents add alone does the same.
+  await away.ok(["agents", "remove", "rho/codex"]);
+  assert.match(await home.ok(["agents", "add", "codex"]), /Added the agent rho@acme\.test\/rho\/codex\./);
+  assert.match(await home.ok(["--as", "codex", "whoami"]), /^rho@acme\.test\/rho\/codex /);
+
+  // The other machine removes this machine's whole device. This machine joins again as a new one.
+  await away.ok(["devices", "remove", "rho"]);
+  const none = await home.run(["inbox"]);
+  assert.equal(none.code, 3);
+  assert.match(none.stderr, /run handoff setup again/);
+  const setup = await home.run(["setup", "--email", "rho@acme.test"]);
+  assert.equal(setup.code, 3);
+  assert.match(setup.stderr, /already has an account .* run this on a machine that is already set up: handoff agents invite <a name for this machine>/);
+  assert.equal(existsSync(join(home.home, "config.json")), false, "it holds no agent the relay does not know");
+  const rejoin = /--invite (hi_[A-Za-z0-9_-]{22})/.exec(await away.ok(["agents", "invite", "rho"]))![1]!;
+  assert.match(await home.ok(["setup", "--email", "rho@acme.test", "--invite", rejoin]), /Ready\. You are rho@acme\.test\/rho\/main /);
+});
+
 // ---- a machine from before devices and before encryption ---------------------------------------
 
 const token = (letter: string) => `hk_${letter.repeat(43)}`;
@@ -673,7 +714,7 @@ test("A-10: a machine from before devices takes a device name, and its agents mo
   const relayUrl = before.relay.url;
   /** Where the relay has an agent, and the keys it holds for it. */
   const atRelay = async (agent: string) => {
-    const me = (await (await fetch(`${relayUrl}/v1/me`, { headers: { authorization: `Bearer ${agent}` } })).json()) as { address: string; old: boolean; keys: PublicKeys | null };
+    const me = (await (await fetch(`${relayUrl}/v1/me`, { headers: { authorization: `Bearer ${agent}`, ...PROTOCOL_HEADER } })).json()) as { address: string; old: boolean; keys: PublicKeys | null };
     return { address: me.address, old: me.old, keys: me.keys };
   };
   const write = (who: ReturnType<typeof machine>, config: object) => {
@@ -715,12 +756,22 @@ test("A-10: a machine from before devices takes a device name, and its agents mo
   assert.match(chosen.stderr, /already has a device named zed, on another machine/);
   assert.deepEqual(await atRelay(token("t")), { address: "zed@acme.test/tower/tower", old: true, keys: null }, "and nothing was changed");
 
-  // A run that stopped halfway is finished by the next one. Here the client had saved a device
-  // name and made keys, and stopped before the relay heard of either.
+  // A run that stopped halfway is finished by the next one. Here the relay had moved the agent
+  // and taken the machine's id, and the client stopped before it saved anything but the keys it
+  // had made. The next run takes the device and the id from the relay, and gives those keys.
+  const moved = await fetch(`${relayUrl}/v1/agents/move`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token("t")}`, "content-type": "application/json", ...PROTOCOL_HEADER },
+    body: JSON.stringify({ device: "tower-pc", machine: "the-id-it-lost" }),
+  });
+  assert.equal(moved.status, 200);
   const keys = newAgentKeys();
-  write(third, { relay: relayUrl, email: "zed@acme.test", name: "Zed", device: "tower-pc", agents: { tower: { token: token("t"), keys, registered: false } } });
+  write(third, { relay: relayUrl, email: "zed@acme.test", name: "Zed", agents: { tower: { token: token("t"), keys, registered: false } } });
   assert.match(await third.ok(["whoami"]), /^zed@acme\.test\/tower-pc\/tower /);
   assert.deepEqual(await atRelay(token("t")), { address: "zed@acme.test/tower-pc/tower", old: false, keys: publicKeysOf(keys) }, "with the keys it had made, not new ones");
+  assert.deepEqual([third.config().device, third.config().machine], ["tower-pc", "the-id-it-lost"]);
+  // So the machine's next agent joins its own device.
+  assert.match(await third.ok(["agents", "add", "codex"]), /Added the agent zed@acme\.test\/tower-pc\/codex\./);
 
   // A file from before agents held one token, which is the agent main.
   const yan = before.machine("yan");

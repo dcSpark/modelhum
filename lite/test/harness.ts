@@ -16,6 +16,9 @@ import type { FileStore } from "../relay/src/downloads.ts";
 import { atOf, newId, sealMessage, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
 import { serve, sqliteSql } from "../relay/src/node.ts";
 
+/** The header that this version of the client sends with every request, for a test that asks the relay itself. */
+export const PROTOCOL_HEADER = { "handoff-protocol": "2" };
+
 const SOURCE = join(import.meta.dirname, "../client/src/handoff.ts");
 export const [BIN, BIN_ARGS]: [string, string[]] = process.env.HANDOFF_BIN ? [process.env.HANDOFF_BIN, []] : [process.execPath, [SOURCE]];
 
@@ -138,7 +141,7 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
     const sendRaw = async (agent: string, to: string, content: { title?: string; body: string }, signer?: AgentKeys): Promise<string> => {
       const { token, keys } = config().agents[agent]!;
       const ask = async (method: string, path: string, body?: object) => {
-        const response = await fetch(`${relay.url}${path}`, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+        const response = await fetch(`${relay.url}${path}`, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...PROTOCOL_HEADER }, body: body ? JSON.stringify(body) : undefined });
         assert.ok(response.ok, `${method} ${path} answered ${response.status}`);
         return (await response.json()) as Record<string, unknown>;
       };
@@ -160,6 +163,7 @@ export interface StoredConfig {
   email: string;
   name: string;
   device?: string;
+  machine?: string;
   agents: Record<string, { token: string; for?: string; keys: AgentKeys; registered?: boolean }>;
 }
 

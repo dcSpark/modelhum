@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { publicKeysOf } from "../client/src/seal.ts";
-import { messageId, relayAndMachines, until, wrapped } from "./harness.ts";
+import { messageId, PROTOCOL_HEADER, relayAndMachines, until, wrapped } from "./harness.ts";
 
 // These need a relay that trusts the test's stand-in for Clerk, so they do not run against another relay.
 const skip = process.env.HANDOFF_TEST_RELAY ? "needs the test's own relay, with sign-in" : false;
@@ -77,7 +77,7 @@ test("the app signs the person in and hands this machine its agents", { skip }, 
   // The agent is ready only with keys: they were made on this machine, and the relay has their public halves.
   const { device, agents } = sol.config();
   assert.deepEqual([device, agents.claude!.registered], ["sol", true]);
-  const me = (await (await fetch(`${relay.url}/v1/me`, { headers: { authorization: `Bearer ${first.token}` } })).json()) as { keys: object };
+  const me = (await (await fetch(`${relay.url}/v1/me`, { headers: { authorization: `Bearer ${first.token}`, ...PROTOCOL_HEADER } })).json()) as { keys: object };
   assert.deepEqual(me.keys, publicKeysOf(agents.claude!.keys));
   await appAddsAgent(sol, "sol@acme.test", "Sol", "codex", "codex");
   assert.match(await sol.ok(["whoami"], undefined, { CLAUDECODE: "1" }), /^sol@acme\.test\/sol\/claude \("Sol"\) on \S+\nYour other agents: sol@acme\.test\/sol\/codex\n$/);

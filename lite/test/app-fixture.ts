@@ -19,16 +19,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve, sqliteSql } from "../relay/src/node.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
-import { BIN, BIN_ARGS, messageId } from "./harness.ts";
+import { BIN, BIN_ARGS, messageId, PROTOCOL_HEADER } from "./harness.ts";
 
 const root = mkdtempSync(join(tmpdir(), "handoff-app-"));
 const sql = sqliteSql(join(root, "relay.db"));
 
 // One account from before sign-in, so that the example has an address that is not verified.
 const before = serve({ sql });
-await before.relay.handle(new Request("http://relay/v1/accounts", { method: "POST", body: JSON.stringify({ email: "dana@example.com", name: "Dana Ortiz", device: "laptop" }) })).then(async (r) => {
+await before.relay.handle(new Request("http://relay/v1/accounts", { method: "POST", headers: PROTOCOL_HEADER, body: JSON.stringify({ email: "dana@example.com", name: "Dana Ortiz", device: "laptop", machine: "dana-laptop" }) })).then(async (r) => {
   const dana = ((await r.json()) as { token: string }).token;
-  await before.relay.handle(new Request("http://relay/v1/contacts", { method: "POST", headers: { authorization: `Bearer ${dana}` }, body: JSON.stringify({ email: "ana@example.com" }) }));
+  await before.relay.handle(new Request("http://relay/v1/contacts", { method: "POST", headers: { authorization: `Bearer ${dana}`, ...PROTOCOL_HEADER }, body: JSON.stringify({ email: "ana@example.com" }) }));
 });
 
 const { server, relay } = serve({ sql, clerk, installScript: "#!/bin/sh\necho this is the example relay\n", publicUrl: "https://relay.example.com" });
