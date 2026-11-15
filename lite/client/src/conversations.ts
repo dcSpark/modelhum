@@ -181,7 +181,8 @@ export async function conversations(args: Args): Promise<void> {
   const threads = new Map<string, Seen[]>();
   for (const s of all) threads.set(s.thread, [...(threads.get(s.thread) ?? []), s]);
   const listed = [...threads]
-    .sort(([, a], [, b]) => b.at(-1)!.at - a.at(-1)!.at)
+    // A signed time has whole seconds. Within one second the ids decide, which start with the sender's time in milliseconds.
+    .sort(([, a], [, b]) => b.at(-1)!.at - a.at(-1)!.at || b.at(-1)!.id.localeCompare(a.at(-1)!.id))
     .map(([id, messages]) => {
       const last = messages.at(-1)!;
       const body = bodyOf(last.opened);
