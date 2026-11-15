@@ -625,7 +625,7 @@ test("P-13: the client gives the Handoff app the conversations of this machine's
 
 test("P-13: a person at a terminal reads this machine's conversations as plain text, which no agent program and no pipe gets", async () => {
   // A sender whose client skips its checks writes what would change the terminal: a new window title, a cleared screen, colour, a bell.
-  const id = await bob.sendRaw("desk", "ana@acme.test", { title: "Escape \u001b]0;pwned\u0007 test", body: "First line\n\u001b[2J\u001b[31mred\u001b[0m and a bell\u0007\nlast line" });
+  const id = await bob.sendRaw("desk", "ana@acme.test", { title: "Escape \u001b]0;pwned\u0007 test", body: "First line\n\u001b[2J\u001b[31mred\u001b[0m and a bell\u0007\nlast line\n" });
   const thread = (JSON.parse(await ana.ok(["conversations", "--json"])) as { conversations: { id: string; last: { id: string } }[] }).conversations.find((c) => c.last.id === id)!.id;
 
   const list = await ana.tty(["conversations"]);

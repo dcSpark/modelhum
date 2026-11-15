@@ -186,7 +186,7 @@ function printThread(id: string, messages: Shown[]): void {
     const hidden = `${m.title ?? ""}${m.body ?? ""}`.match(INVISIBLE)?.length ?? 0;
     if (hidden > 0) out(`  ${plural(hidden, "hidden character")} taken out`);
     if (m.title) out(`  title: ${oneLine(m.title)}`);
-    for (const line of plain(m.body ?? "").split("\n")) out(`  | ${line}`);
+    for (const line of plain(m.body ?? "").replace(/\n+$/, "").split("\n")) out(`  | ${line}`);
   }
 }
 
