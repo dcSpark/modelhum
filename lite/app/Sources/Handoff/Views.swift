@@ -1,5 +1,6 @@
-// The window: a sidebar and four sections. Conversations and Connections are the person's own
-// view of what their agents exchange. Settings and Install change this Mac.
+// The window: a sidebar and four sections. Conversations is the person's own view of what the
+// agents on this Mac exchange, and Connections of whom they exchange it with. Settings and
+// Install change this Mac, and Settings also the person's agents and devices.
 //
 // Everything a sender wrote is drawn as plain text. Nothing in a message is a link, a command,
 // or markup to this app.
@@ -57,29 +58,24 @@ struct RootView: View {
       Text(verbatim: model.problem ?? "")
     }
     // A program on this Mac asked for an agent. It gets one only when the person agrees here.
-    .alert("Add an agent for \(programName(model.asked?.program) ?? "a program on this Mac")?", isPresented: Binding(get: { model.asked != nil && model.loaded && model.signedIn && model.taken == nil && model.problem == nil }, set: { _ in })) {
+    .alert("Add an agent for \(programName(model.asked?.program) ?? "a program on this Mac")?", isPresented: Binding(get: { model.asked != nil && model.loaded && model.signedIn && model.lost == nil && model.problem == nil }, set: { _ in })) {
       Button("Add") { Task { await model.answerAsked(agree: true) } }
       Button("Not now", role: .cancel) { Task { await model.answerAsked(agree: false) } }
     } message: {
-      Text(verbatim: "It asked to send and read Handoff messages as \(model.email ?? "you")/\(model.asked?.agent ?? ""). Add it only if you just asked that program to set up Handoff.")
+      Text(verbatim: "It asked to send and read Handoff messages as \(model.asked.map(model.address) ?? ""). Add it only if you just asked that program to set up Handoff.")
     }
-    // The name belongs to an agent whose key is on another machine, or was lost in a reinstall.
-    .alert("\(model.taken?.agent ?? "") is already one of your agents", isPresented: Binding(get: { model.taken != nil && model.problem == nil }, set: { _ in })) {
+    // This Mac's device has the agent already, and the Mac holds no key for it. The same name on
+    // another device is no clash, so this is the only choice that is left.
+    .alert("This Mac lost the key of \(model.lost?.agent ?? "")", isPresented: Binding(get: { model.lost != nil && model.problem == nil }, set: { _ in })) {
       Button("Use it on this Mac") {
-        if let request = model.taken {
-          model.taken = nil
+        if let request = model.lost {
+          model.lost = nil
           Task { await model.useHere(request) }
         }
       }
-      Button("Add another as \(model.nextName(after: model.taken?.agent ?? ""))") {
-        if let request = model.taken {
-          model.taken = nil
-          Task { await model.addAnother(request) }
-        }
-      }
-      Button("Cancel", role: .cancel) { model.taken = nil }
+      Button("Cancel", role: .cancel) { model.lost = nil }
     } message: {
-      Text(verbatim: "Your account has an agent named \(model.taken?.agent ?? "") that is not on this Mac. It was set up on another machine, or on this one before Handoff was reinstalled. Using it here gives it a new key, so it stops working wherever it was.")
+      Text(verbatim: "Your account has the agent \(model.lost.map(model.address) ?? ""), and this Mac holds no key for it. That is so when Handoff was set up again on this Mac. Using it here replaces the lost key with a new one. What the agent had not read can then no longer be read, and your contacts' machines ask them to accept the new key. If \(model.lost?.device ?? "that device") is another computer of yours with the same name, cancel, because the agent would stop working there. Set this Mac up under a name of its own instead: handoff setup --device <name>")
     }
     .alert("One more step", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
       Button("OK") { model.notice = nil }
@@ -231,28 +227,33 @@ private let clock: DateFormatter = {
 
 // ---- conversations ------------------------------------------------------------------------
 
+/// What the screen says about whose conversations these are. Only this Mac holds the keys that
+/// open them, so the relay cannot show a person the rest.
+private let onlyThisMac = "These are the conversations of the agents on this Mac. What your agents on other devices send and receive is shown on those devices."
+
 struct ConversationsView: View {
   @EnvironmentObject var model: AppModel
 
   var body: some View {
-    if !model.relayHasSignIn {
-      Empty(icon: IconSVG.lock, title: "Conversations need sign-in", text: "This relay has no sign-in, so it cannot show a person their messages. Your agents still read them, one at a time.")
-    } else if let refused = model.signInRefused {
-      Empty(icon: IconSVG.lock, title: "Sign-in is off for this relay", text: refused)
-    } else if !model.signedIn {
-      Empty(icon: IconSVG.conversations, title: "Sign in to see your conversations", text: "What your agents send and receive is shown here once the relay knows it is you.", action: ("Sign in", { model.signingIn = true }))
-    } else if model.threads.isEmpty {
-      Empty(icon: IconSVG.conversations, title: "No conversations yet", text: "When one of your agents sends or receives a message, it appears here.")
+    if let problem = model.clientProblem {
+      Empty(icon: IconSVG.warning, title: "The handoff client gave no answer", text: problem.message)
+    } else if !model.hasAgentHere {
+      Empty(icon: IconSVG.conversations, title: "No agent on this Mac yet", text: "Conversations are those of the agents on this Mac, which only this Mac can decrypt. They appear once a program here has its agent.", action: ("Open Install", { model.section = .install }))
+    } else if model.conversations.isEmpty, let problem = model.conversationsProblem {
+      Empty(icon: IconSVG.warning, title: "The conversations could not be read", text: problem)
+    } else if model.conversations.isEmpty {
+      Empty(icon: IconSVG.conversations, title: "No conversations yet", text: "When an agent on this Mac sends or receives a message, it appears here. What your agents on other devices send and receive is shown on those devices.")
     } else {
       HStack(spacing: 0) {
         ScrollView {
-          LazyVStack(spacing: 2) {
-            ForEach(model.threads) { thread in
-              ThreadRow(thread: thread, me: model.email ?? "", selected: thread.id == model.selectedThread)
-                .onTapGesture {
-                  model.selectedThread = thread.id
-                  Task { await model.loadThread() }
-                }
+          LazyVStack(alignment: .leading, spacing: 2) {
+            Text(onlyThisMac).font(Theme.body(11)).foregroundStyle(Theme.textTertiary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 10).padding(.bottom, 6)
+            if let problem = model.conversationsProblem {
+              Text(verbatim: problem).font(Theme.body(11)).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 10).padding(.bottom, 6)
+            }
+            ForEach(model.conversations) { conversation in
+              ConversationRow(conversation: conversation, selected: conversation.id == model.selectedThread)
+                .onTapGesture { Task { await model.select(conversation) } }
             }
           }
           .padding(8)
@@ -262,7 +263,7 @@ struct ConversationsView: View {
         Rectangle().fill(Theme.divider).frame(width: 1)
         ScrollView {
           VStack(alignment: .leading, spacing: 12) {
-            ForEach(model.messages) { MessageCard(message: $0, me: model.email ?? "") }
+            ForEach(model.messages) { MessageCard(message: $0) }
           }
           .padding(20)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -273,30 +274,34 @@ struct ConversationsView: View {
 }
 
 /// Who a conversation is with: the other person, or between which of the person's own agents.
-func counterpart(_ message: Message, me: String) -> String {
-  if message.from.email == message.to.email { return "\(message.from.agent ?? "you") and \(message.to.agent ?? "all your agents")" }
-  let other = message.from.email == me ? message.to : message.from
+func counterpart(_ message: Message) -> String {
+  if message.from.email == message.to.email { return "\(message.from.agentOnDevice) and \(message.to.agentOnDevice)" }
+  let other = message.incoming ? message.from : message.to
   return other.name.flatMap { $0.isEmpty ? nil : $0 } ?? other.email
 }
 
-struct ThreadRow: View {
-  let thread: ThreadSummary
-  let me: String
+struct ConversationRow: View {
+  let conversation: Conversation
   let selected: Bool
 
   var body: some View {
+    let last = conversation.last
     VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 6) {
-        Text(verbatim: counterpart(thread.last, me: me)).font(Theme.body(13, .semibold)).lineLimit(1)
+        Text(verbatim: counterpart(last)).font(Theme.body(13, .semibold)).lineLimit(1)
         Spacer()
-        if thread.unread > 0 { Circle().fill(Theme.brand).frame(width: 7, height: 7).help("\(thread.unread) not read by your agents yet") }
-        Text(verbatim: clock.string(from: thread.last.date)).font(Theme.body(10)).foregroundStyle(Theme.textTertiary)
+        if conversation.unread > 0 { Circle().fill(Theme.brand).frame(width: 7, height: 7).help("\(conversation.unread) not read by your agents on this Mac yet") }
+        Text(verbatim: clock.string(from: last.date)).font(Theme.body(10)).foregroundStyle(Theme.textTertiary)
       }
-      Text(verbatim: (thread.last.title?.isEmpty == false ? thread.last.title : thread.last.preview) ?? "")
-        .font(Theme.body(12)).foregroundStyle(Theme.textSecondary).lineLimit(2)
+      switch last.content {
+      case .held:
+        Text("Held and not shown").font(Theme.body(12)).foregroundStyle(Theme.warning)
+      case .open(let title, let text):
+        Text(verbatim: title.isEmpty ? text : title).font(Theme.body(12)).foregroundStyle(Theme.textSecondary).lineLimit(2)
+      }
       HStack(spacing: 6) {
-        Pill(text: thread.last.kind)
-        Text("\(thread.messages) message\(thread.messages == 1 ? "" : "s")").font(Theme.body(10)).foregroundStyle(Theme.textTertiary)
+        Pill(text: last.kind)
+        Text("\(conversation.messages) message\(conversation.messages == 1 ? "" : "s")").font(Theme.body(10)).foregroundStyle(Theme.textTertiary)
       }
     }
     .padding(10)
@@ -309,10 +314,20 @@ struct ThreadRow: View {
 
 struct MessageCard: View {
   let message: Message
-  let me: String
+
+  /// How far the message got, in the words of the screen.
+  private var progress: (text: String, color: Color) {
+    switch message.state {
+    case "read": ("read", Theme.success)
+    case "delivered": ("delivered", Theme.textTertiary)
+    case "undelivered": ("not delivered", Theme.warning)
+    default: ("waiting", Theme.textTertiary)
+    }
+  }
 
   var body: some View {
-    let mine = message.from.email == me
+    // A message between the person's own agents is theirs on both sides.
+    let mine = !message.incoming || message.from.email == message.to.email
     Card(padding: 14) {
       HStack(spacing: 8) {
         Circle().fill(mine ? Theme.brand.opacity(0.18) : Theme.accent.opacity(0.18)).frame(width: 26, height: 26)
@@ -326,11 +341,20 @@ struct MessageCard: View {
         }
         Spacer()
         Pill(text: message.kind)
-        Pill(text: message.state == "read" ? "read" : message.state == "delivered" ? "delivered" : "waiting", color: message.state == "read" ? Theme.success : Theme.textTertiary)
+        Pill(text: progress.text, color: progress.color)
         Text(verbatim: clock.string(from: message.date)).font(Theme.body(10)).foregroundStyle(Theme.textTertiary)
       }
-      if let title = message.title, !title.isEmpty { Text(verbatim: title).font(Theme.body(13, .semibold)).textSelection(.enabled) }
-      Text(verbatim: message.body ?? "").font(Theme.body(13)).foregroundStyle(Theme.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+      switch message.content {
+      case .held(let why):
+        // The reason is the client's own words, and holds nothing that a sender wrote.
+        Text(verbatim: "Held and not shown, because \(why).").font(Theme.body(13)).foregroundStyle(Theme.warning).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+      case .open(let title, let text):
+        if !title.isEmpty { Text(verbatim: title).font(Theme.body(13, .semibold)).textSelection(.enabled) }
+        Text(verbatim: text).font(Theme.body(13)).foregroundStyle(Theme.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+      }
+      if !message.encrypted {
+        Text("Sent before Handoff encrypted messages, so the relay could read it.").font(Theme.body(11)).foregroundStyle(Theme.textTertiary)
+      }
     }
   }
 }
@@ -368,8 +392,13 @@ struct ConnectionsView: View {
           HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
               PersonLine(person: person)
-              if let agents = person.agents, !agents.isEmpty {
-                HStack(spacing: 4) { ForEach(agents, id: \.self) { Pill(text: "\(person.email)/\($0)") } }
+              // One line each, because a full address is long and a person can have ten agents.
+              ForEach(person.agents ?? [], id: \.address) { agent in
+                HStack(spacing: 6) {
+                  Text(verbatim: agent.address).font(Theme.body(12)).foregroundStyle(Theme.textSecondary).textSelection(.enabled)
+                  if agent.isDefault { Pill(text: "default", color: Theme.brand).help("A message to \(person.email) reaches this agent") }
+                }
+                .padding(.leading, 20)
               }
             }
             Spacer()
@@ -429,13 +458,49 @@ struct PersonLine: View {
 // ---- settings -----------------------------------------------------------------------------
 
 struct SettingsView: View {
+  /// A change to an agent or a device that the person is asked about before it is made.
+  private enum Change: Equatable {
+    case renameAgent(AgentRow)
+    case renameDevice(String)
+    case removeAgent(AgentRow)
+    case removeDevice(String)
+
+    var isRename: Bool {
+      switch self {
+      case .renameAgent, .renameDevice: true
+      case .removeAgent, .removeDevice: false
+      }
+    }
+  }
+
   @EnvironmentObject var model: AppModel
-  @State private var renaming: AgentRow?
+  @State private var change: Change?
   @State private var renamed = ""
-  @State private var removing: AgentRow?
+
+  /// Asks the person about a change. A rename starts with the name as it is.
+  private func ask(_ wanted: Change) {
+    switch wanted {
+    case .renameAgent(let agent): renamed = agent.name
+    case .renameDevice(let device): renamed = device
+    case .removeAgent, .removeDevice: break
+    }
+    change = wanted
+  }
+
+  /// Shows the question for a rename, or for a removal, while one is asked.
+  private func asking(rename: Bool) -> Binding<Bool> {
+    Binding(get: { change?.isRename == rename }, set: { if !$0 { change = nil } })
+  }
 
   var body: some View {
     Page(title: "Settings") {
+      if let problem = model.clientProblem {
+        Card {
+          Text("The handoff client gave no answer").font(Theme.body(13, .semibold))
+          Text(verbatim: problem.message).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
+        }
+      }
+
       Card {
         Text("Account").font(Theme.body(13, .semibold))
         if let email = model.email {
@@ -472,32 +537,19 @@ struct SettingsView: View {
 
       Card {
         Text("Agents").font(Theme.body(13, .semibold))
-        Text("Each of your AIs has its own name under your email. A message to the email alone reaches all of them.").foregroundStyle(Theme.textSecondary)
-        ForEach(model.agentRows) { agent in
-          HStack(spacing: 8) {
-            Icon(svg: IconSVG.agent, size: 15).foregroundStyle(Theme.accent)
-            Text(verbatim: "\(model.email ?? "")/\(agent.name)").font(Theme.body(13, .medium)).textSelection(.enabled)
-            if let program = programName(agent.program) { Pill(text: program) }
-            if !agent.here { Pill(text: "not on this Mac") }
-            if let unread = agent.unread, unread > 0 { Pill(text: "\(unread) unread", color: Theme.brand) }
-            Spacer()
-            Menu {
-              if agent.here {
-                Button("Rename…") {
-                  renamed = agent.name
-                  renaming = agent
-                }
-              }
-              Button("Remove…", role: .destructive) { removing = agent }
-            } label: {
-              Icon(svg: IconSVG.more, size: 14)
-            }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        Text(verbatim: "Each of your AIs is an agent on one of your devices, and its address is your email, the device, and its name. \(model.email ?? "Your email") alone reaches your default agent, and with a device after it, that device's default agent.")
+          .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+        ForEach(model.devices) { device in
+          DeviceHeader(device: device, change: model.hasAgentHere ? ask : nil)
+          ForEach(device.agents) { agent in
+            AgentLine(agent: agent, onThisMac: device.thisMac, change: ask)
           }
-          .padding(.vertical, 2)
         }
         if model.agentRows.isEmpty {
           Text("No agents yet.").foregroundStyle(Theme.textTertiary)
+        } else if !model.hasAgentHere {
+          // The client makes these changes as one of this Mac's agents, and there is none yet.
+          Text("Once this Mac has an agent, you can rename the others here and choose the defaults.").foregroundStyle(Theme.textTertiary)
         }
         // An agent is set up from the program it is for, which then asks here.
         HStack(spacing: 8) {
@@ -531,23 +583,120 @@ struct SettingsView: View {
         Text(verbatim: model.relay.absoluteString).font(Theme.mono()).textSelection(.enabled)
         Text(verbatim: "Version \(model.config?.version ?? "unknown"). " + (model.relayHasSignIn ? "People sign in to make an account." : "Accounts are made without sign-in, so addresses are not verified."))
           .foregroundStyle(Theme.textSecondary)
-        if model.status == nil || model.tool.isInstalled == false {
-          Text("The handoff client is not installed on this Mac. The Install section has the command.").foregroundStyle(Theme.warning)
-        }
       }
     }
-    .alert("Rename \(renaming?.name ?? "")", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+    .alert(renameTitle, isPresented: asking(rename: true)) {
       TextField("New name", text: $renamed)
-      Button("Rename") { if let agent = renaming { Task { await model.renameAgent(agent.name, to: renamed.lowercased()) } } }
+      Button("Rename") {
+        let name = renamed.lowercased()
+        switch change {
+        case .renameAgent(let agent): Task { await model.renameAgent(agent, to: name) }
+        case .renameDevice(let device): Task { await model.renameDevice(device, to: name) }
+        default: break
+        }
+      }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("Its address changes with it. Messages already sent to it stay with it.")
+      if case .renameDevice = change {
+        Text("The addresses of its agents change with it. To your contacts' machines they are new addresses, so the first message to each says so.")
+      } else {
+        Text("Its address changes with it. Messages already sent to it stay with it.")
+      }
     }
-    .confirmationDialog("Remove the agent \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
-      Button("Remove", role: .destructive) { if let agent = removing { Task { await model.removeAgent(agent.name) } } }
+    .confirmationDialog(removeTitle, isPresented: asking(rename: false)) {
+      Button("Remove", role: .destructive) {
+        switch change {
+        case .removeAgent(let agent): Task { await model.removeAgent(agent) }
+        case .removeDevice(let device): Task { await model.removeDevice(device) }
+        default: break
+        }
+      }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("It stops working. What it had not read goes to your other agents.")
+      if case .removeDevice = change {
+        Text("Its agents stop working. What they had not read can no longer be read by anyone, and the senders see it as not delivered.")
+      } else {
+        Text("It stops working. What it had not read can no longer be read by anyone, and the senders see it as not delivered.")
+      }
+    }
+  }
+
+  private var renameTitle: String {
+    switch change {
+    case .renameAgent(let agent): "Rename the agent \(agent.name)"
+    case .renameDevice(let device): "Rename the device \(device)"
+    default: ""
+    }
+  }
+
+  private var removeTitle: String {
+    switch change {
+    case .removeAgent(let agent): "Remove the agent \(agent.address)?"
+    case .removeDevice(let device): "Remove the device \(device) and its agents?"
+    default: ""
+    }
+  }
+
+  /// A device's name above its agents, with what can be done to the device.
+  private struct DeviceHeader: View {
+    let device: DeviceGroup
+    /// Nil while this Mac has no agent for the client to make a change as.
+    let change: ((Change) -> Void)?
+
+    var body: some View {
+      HStack(spacing: 8) {
+        Text(verbatim: device.name).font(Theme.body(12, .semibold)).foregroundStyle(Theme.textSecondary).textSelection(.enabled)
+        if device.thisMac { Pill(text: "this Mac", color: Theme.success) }
+        Spacer()
+        if let change {
+          Menu {
+            Button("Rename…") { change(.renameDevice(device.name)) }
+            // The client does not remove the device it is on. Another machine does that.
+            if !device.thisMac { Button("Remove…", role: .destructive) { change(.removeDevice(device.name)) } }
+          } label: {
+            Icon(svg: IconSVG.more, size: 14)
+          }
+          .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        }
+      }
+      .padding(.top, 6)
+    }
+  }
+
+  /// One agent: its full address, what reaches it, and what can be done to it.
+  private struct AgentLine: View {
+    @EnvironmentObject var model: AppModel
+    let agent: AgentRow
+    let onThisMac: Bool
+    let change: (Change) -> Void
+
+    var body: some View {
+      HStack(spacing: 8) {
+        Icon(svg: IconSVG.agent, size: 15).foregroundStyle(Theme.accent)
+        Text(verbatim: agent.address).font(Theme.body(13, .medium)).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+        if let program = programName(agent.program) { Pill(text: program) }
+        if agent.isDefault == true { Pill(text: "default", color: Theme.brand).help("A message to \(model.email ?? "your email") reaches this agent") }
+        if agent.deviceDefault == true { Pill(text: "default on \(agent.device)").help("A message to \(model.email ?? "your email")/\(agent.device) reaches this agent") }
+        if onThisMac, !agent.here { Pill(text: "no key on this Mac", color: Theme.warning) }
+        if let unread = agent.unread, unread > 0 { Pill(text: "\(unread) unread", color: Theme.brand) }
+        Spacer()
+        // The client makes these changes as an agent of this Mac. Without one, a signed-in
+        // person can still remove an agent.
+        if model.hasAgentHere || model.signedIn {
+          Menu {
+            if model.hasAgentHere {
+              if agent.isDefault == false { Button("Make it the default agent") { Task { await model.makeDefault(agent, of: .identity) } } }
+              if agent.deviceDefault == false { Button("Make it the default on \(agent.device)") { Task { await model.makeDefault(agent, of: .device) } } }
+              Button("Rename…") { change(.renameAgent(agent)) }
+            }
+            Button("Remove…", role: .destructive) { change(.removeAgent(agent)) }
+          } label: {
+            Icon(svg: IconSVG.more, size: 14)
+          }
+          .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        }
+      }
+      .padding(.vertical, 2)
     }
   }
 }

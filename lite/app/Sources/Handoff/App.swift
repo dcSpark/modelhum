@@ -15,7 +15,8 @@
 //                                window or a menu bar item. The watcher runs it. See Notices.swift.
 //
 // A run with --do, or with --picture of the window, never uses the person's own sign-in. The
-// tests give a token of their own instead.
+// tests give a token of their own instead. Conversations need none: they come from the client
+// on this Mac.
 
 import AppKit
 import ClerkKit
@@ -182,28 +183,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   /// Does what a button does, through the same code the button runs, and prints the state after it.
+  ///
+  ///   show
+  ///   accept | decline | connect | remove-contact <email>
+  ///   add-agent <agent> [<program>] [<device>]      what the person agrees to when a program asks
+  ///   link <address>                                a program asks, as handoff setup does, and the person agrees
+  ///   use-here <agent> [<program>] [<device>]       the answer when this Mac lost the agent's key
+  ///   rename-agent <device>/<agent> <new name>
+  ///   remove-agent <device>/<agent>
+  ///   default-agent <device>/<agent>                the person's email now reaches it
+  ///   device-default <device>/<agent>               its device's address now reaches it
+  ///   rename-device <device> <new name>
+  ///   remove-device <device>
+  ///   hook <program> on|off, watcher on|off, open-at-login on|off
+  ///   check-updates, update
+  ///   thread <thread-id>                            selects a conversation
+  ///
+  /// A program is left out with an empty value. The exit code is 3 when the action left a
+  /// problem for the person, and 1 when the action or what it names is unknown.
   @MainActor private func perform(_ action: String, _ values: [String]) async -> Int32 {
     let model = AppDelegate.model
     let value = { (index: Int) in index < values.count ? values[index] : "" }
+    let optional = { (index: Int) in value(index).isEmpty ? nil : value(index) }
     let person = { (email: String) in (model.people.incoming + model.people.contacts).first { $0.email == email } ?? Person(email: email, name: nil, agents: nil, verified: nil) }
+    let request = { AgentRequest(agent: value(0), program: optional(1), device: optional(2)) }
+    let unknown = { (what: String) -> Int32 in
+      FileHandle.standardError.write(Data("\(what)\n".utf8))
+      return 1
+    }
+    // An agent is named as the client names one on any device.
+    var agent: AgentRow? { model.agentRows.first { $0.onDevice == value(0) } }
     switch action {
     case "show": break
     case "accept": await model.answer(person(value(0)), accept: true)
     case "decline": await model.answer(person(value(0)), accept: false)
     case "connect": await model.connect(value(0))
     case "remove-contact": await model.remove(person(value(0)))
-    case "add-agent": await model.addAgent(named: value(0), for: value(1).isEmpty ? nil : value(1))
-    // A program asked for an agent, the way handoff setup does, and the person agreed.
+    case "add-agent": await model.addAgent(request())
     case "link":
-      guard let url = URL(string: value(0)), let request = AgentRequest(link: url) else { return 1 }
-      model.agentAsked(request)
+      guard let url = URL(string: value(0)), let asked = AgentRequest(link: url) else { return unknown("not a request for an agent: \(value(0))") }
+      model.agentAsked(asked)
       await model.answerAsked(agree: true)
-    case "use-here": await model.useHere(AgentRequest(agent: value(0), program: value(1).isEmpty ? nil : value(1)))
-    case "add-another": await model.addAnother(AgentRequest(agent: value(0), program: value(1).isEmpty ? nil : value(1)))
-    case "rename-agent": await model.renameAgent(value(0), to: value(1))
-    case "remove-agent": await model.removeAgent(value(0))
+    case "use-here": await model.useHere(request())
+    case "rename-agent", "remove-agent", "default-agent", "device-default":
+      guard let agent else { return unknown("no agent \(value(0))") }
+      switch action {
+      case "rename-agent": await model.renameAgent(agent, to: value(1))
+      case "remove-agent": await model.removeAgent(agent)
+      case "default-agent": await model.makeDefault(agent, of: .identity)
+      default: await model.makeDefault(agent, of: .device)
+      }
+    case "rename-device": await model.renameDevice(value(0), to: value(1))
+    case "remove-device": await model.removeDevice(value(0))
     case "hook":
-      guard let hook = model.status?.hooks.first(where: { $0.program == value(0) }) else { return 1 }
+      guard let hook = model.status?.hooks.first(where: { $0.program == value(0) }) else { return unknown("no hook for \(value(0))") }
       await model.setHook(hook, on: value(1) == "on")
     case "watcher": await model.setWatcher(on: value(0) == "on")
     case "open-at-login": await model.setOpenAtLogin(on: value(0) == "on")
@@ -216,28 +249,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       model.selectedThread = value(0)
       await model.loadThread()
     default:
-      FileHandle.standardError.write(Data("unknown action \(action)\n".utf8))
-      return 1
+      return unknown("unknown action \(action)")
     }
+    // What a message shows. One that is held has its reason and no text.
+    let shown = { (message: Message) -> [String: Any] in
+      switch message.content {
+      case .held(let why): ["title": "", "text": "", "held": why]
+      case .open(let title, let text): ["title": title, "text": text, "held": ""]
+      }
+    }
+    let flag = { (known: Bool?) -> Any in known ?? NSNull() }
     let state: [String: Any] = [
       "signedIn": model.signedIn,
       "relayHasSignIn": model.relayHasSignIn,
       "email": model.email ?? "",
+      "device": model.status?.device ?? "",
       "unread": model.unread,
-      "threads": model.threads.map { ["id": $0.id, "messages": $0.messages, "unread": $0.unread, "with": counterpart($0.last, me: model.email ?? "")] },
-      "messages": model.messages.map { ["id": $0.id, "from": $0.from.address, "to": $0.to.address, "kind": $0.kind, "body": $0.body ?? ""] },
-      "contacts": model.people.contacts.map { ["email": $0.email, "verified": $0.verified ?? false, "agents": $0.agents ?? []] },
+      "conversations": model.conversations.map { shown($0.last).merging(["id": $0.id, "messages": $0.messages, "unread": $0.unread, "with": counterpart($0.last)]) { $1 } },
+      "messages": model.messages.map { shown($0).merging(["id": $0.id, "from": $0.from.address, "to": $0.to.address, "kind": $0.kind, "incoming": $0.incoming, "encrypted": $0.encrypted]) { $1 } },
+      "conversationsProblem": model.conversationsProblem ?? "",
+      "contacts": model.people.contacts.map { ["email": $0.email, "verified": $0.verified ?? false, "agents": ($0.agents ?? []).map { ["address": $0.address, "default": $0.isDefault] }] },
       "incoming": model.people.incoming.map { ["email": $0.email, "verified": $0.verified ?? false] },
       "outgoing": model.people.outgoing.map(\.email),
-      "agents": model.agentRows.map { ["name": $0.name, "here": $0.here, "program": $0.program ?? ""] },
+      "devices": model.devices.map { ["name": $0.name, "thisMac": $0.thisMac, "agents": $0.agents.map(\.name)] },
+      "agents": model.agentRows.map { ["name": $0.name, "device": $0.device, "address": $0.address, "here": $0.here, "program": $0.program ?? "", "default": flag($0.isDefault), "deviceDefault": flag($0.deviceDefault)] },
       "asked": model.asked?.agent ?? "",
-      "taken": model.taken?.agent ?? "",
+      "lost": model.lost?.agent ?? "",
       "hooks": (model.status?.hooks ?? []).map { ["program": $0.program, "on": $0.on] },
       "watcher": model.status?.watcher.service ?? false,
       "openAtLogin": model.status?.menu.atLogin ?? false,
       "update": model.update.summary,
       "prompts": (model.config?.install?.prompts ?? []).map(\.id),
       "problem": model.problem ?? "",
+      "clientProblem": model.clientProblem?.message ?? "",
       "notice": model.notice ?? "",
       "signInRefused": model.signInRefused ?? "",
     ]
