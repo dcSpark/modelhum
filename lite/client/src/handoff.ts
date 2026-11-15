@@ -845,18 +845,25 @@ async function main(argv: string[]): Promise<void> {
   }
 }
 
+// A pipe takes a limited amount at once, 64 KiB on Linux, and Node keeps the rest to write
+// later. process.exit drops what is kept, which cut a large message short for whoever read it
+// through a pipe. So the process leaves only once both streams took everything.
+function leave(code: number): void {
+  process.stdout.write("", () => process.stderr.write("", () => process.exit(code)));
+}
+
 main(process.argv.slice(2)).then(
-  () => process.exit(EXIT.ok),
+  () => leave(EXIT.ok),
   (e: unknown) => {
     if (e instanceof Exit) {
       process.stderr.write(`handoff: ${e.message}\n`);
-      process.exit(e.code);
+      return leave(e.code);
     }
     if (e instanceof RelayError) {
       process.stderr.write(`handoff: the relay refused this (${e.code})${e.detail ? `: ${e.detail}` : ""}\n`);
-      process.exit(e.status >= 500 ? EXIT.network : EXIT.refused);
+      return leave(e.status >= 500 ? EXIT.network : EXIT.refused);
     }
     process.stderr.write(`handoff: unexpected error: ${e instanceof Error ? e.message : String(e)}\n`);
-    process.exit(EXIT.network);
+    leave(EXIT.network);
   },
 );
