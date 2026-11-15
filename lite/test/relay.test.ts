@@ -1461,6 +1461,168 @@ test("A-13: an invite makes another machine a device of its own, so it names a d
   assert.deepEqual((await agentsOf(call, ana)).map((a) => `${a.device}/${a.agent}`), ["studio/main", "laptop/claude", "desk/claude"]);
 });
 
+// ---- A-18: a machine without an agent asks, and the person approves in a browser ----------------
+
+/** What a machine without an agent asks for, and a person's look at a code and answer to it. */
+function links(call: Call) {
+  return {
+    ask: async (agent: string, device: string, machine = machineOf(device), more: object = {}) => {
+      const answer = await call("POST", "/v1/links", { body: { agent, device, machine, ...more } });
+      assert.equal(answer.status, 201, JSON.stringify(answer.body));
+      return answer.body as { code: string; poll: string; page: string; expires: number };
+    },
+    poll: (poll: string) => call("POST", "/v1/links/poll", { body: { poll } }),
+    look: (token: string, code: string) => call("POST", "/v1/links/look", { token, body: { code } }),
+    answer: (token: string, code: string, approve: boolean) => call("POST", "/v1/links/answer", { token, body: { code, approve } }),
+  };
+}
+
+/** A code of the same form that is not this one. */
+const otherCode = (code: string) => `${code[0] === "B" ? "C" : "B"}${code.slice(1)}`;
+
+test("A-18: a machine gets an agent when the person approves its code, and only that machine collects it, once", async () => {
+  const { call, now } = start({ clerk });
+  const { ask, poll, look, answer } = links(call);
+  const asked = await ask("claude", "studio", machineOf("studio"), { for: "claude" });
+  assert.match(asked.code, /^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/);
+  assert.match(asked.poll, /^hl_[A-Za-z0-9_-]{43}$/);
+  assert.equal(asked.page, "https://relay.test/link");
+  assert.equal((await poll(asked.poll)).body.state, "waiting");
+
+  // The person sees what they would approve. The code may be typed in lower case and without the dash.
+  const ana = signedIn(now, "ana@acme.test");
+  const seen = await look(ana, ` ${asked.code.toLowerCase().replace("-", "")} `);
+  assert.deepEqual(seen.body, { address: "ana@acme.test/studio/claude", device: "studio", asked: "studio", agent: "claude", program: "claude", expires: asked.expires });
+  assert.equal((await poll(asked.poll)).body.state, "waiting", "looking approves nothing");
+  assert.deepEqual((await answer(ana, asked.code, true)).body, { state: "approved", address: "ana@acme.test/studio/claude" });
+  assert.equal((await answer(ana, asked.code, true)).body.error, "answered", "a code answers once");
+
+  // Only the poll secret collects the agent, and only once.
+  for (const body of [{ poll: `hl_${"A".repeat(43)}` }, { code: asked.code }, {}]) {
+    assert.equal((await call("POST", "/v1/links/poll", { body })).body.error, "no_such_link", JSON.stringify(body));
+  }
+  const collected = await poll(asked.poll);
+  assert.deepEqual([collected.status, collected.body.state, collected.body.email, collected.body.address], [201, "approved", "ana@acme.test", "ana@acme.test/studio/claude"]);
+  assert.match(collected.body.token, /^hk_[A-Za-z0-9_-]{43}$/);
+  assert.equal((await poll(asked.poll)).body.error, "no_such_link");
+
+  // The agent is on the device of the machine that asked, which is that machine's.
+  await enroll(call, collected.body.token);
+  const me = (await call("GET", "/v1/me", { token: collected.body.token })).body;
+  assert.deepEqual([me.address, me.machine, me.verified_at !== null], ["ana@acme.test/studio/claude", machineOf("studio"), true]);
+  assert.deepEqual((await agentsOf(call, ana)).map((a) => a.address), ["ana@acme.test/studio/claude"]);
+});
+
+test("A-18: an agent's token answers no request, a declined one gives nothing, and a code works for 10 minutes", async () => {
+  const { call, now, tick } = start({ clerk });
+  const { ask, poll, look, answer } = links(call);
+  const ana = () => signedIn(now, "ana@acme.test");
+  const claude = await addAgent(call, ana(), "claude");
+
+  // An agent cannot approve a machine, not even for its own person, and neither can anyone without a sign-in.
+  const first = await ask("codex", "laptop");
+  for (const path of ["/v1/links/look", "/v1/links/answer"]) {
+    assert.equal((await call("POST", path, { token: claude, body: { code: first.code, approve: true } })).body.error, "person_only", path);
+    assert.equal((await call("POST", path, { body: { code: first.code, approve: true } })).status, 401, path);
+  }
+  assert.equal((await answer(ana(), first.code, "yes" as unknown as boolean)).body.error, "bad_answer");
+  assert.equal((await poll(first.poll)).body.state, "waiting");
+
+  assert.deepEqual((await answer(ana(), first.code, false)).body, { state: "declined" });
+  const declined = await poll(first.poll);
+  assert.deepEqual([declined.status, declined.body.error], [403, "declined"]);
+  assert.equal((await poll(first.poll)).body.error, "no_such_link");
+
+  // A code that waited 10 minutes for the person is gone.
+  const late = await ask("codex", "laptop");
+  tick(LIMITS.linkMinutes * 60_000 + 1);
+  assert.equal((await look(ana(), late.code)).body.error, "no_such_code");
+  assert.equal((await poll(late.poll)).body.error, "no_such_link");
+
+  // An approved request waits 10 more minutes for its machine.
+  const slow = await ask("codex", "laptop");
+  tick(9 * 60_000);
+  assert.equal((await answer(ana(), slow.code, true)).body.state, "approved");
+  tick(9 * 60_000);
+  assert.equal((await poll(slow.poll)).status, 201);
+  assert.deepEqual((await agentsOf(call, ana())).map((a) => a.address), ["ana@acme.test/studio/claude", "ana@acme.test/laptop/codex"]);
+
+  // A relay without sign-in has no person to approve with.
+  const plain = start();
+  assert.equal((await plain.call("POST", "/v1/links", { body: { agent: "claude", device: "studio", machine: machineOf("studio") } })).body.error, "no_sign_in");
+});
+
+test("A-18: a computer's own name that is another machine's device takes a number, a chosen one does not, and the person sees it first", async () => {
+  const { call, now } = start({ clerk });
+  const { ask, poll, look, answer } = links(call);
+  const ana = () => signedIn(now, "ana@acme.test");
+  await addAgent(call, ana(), "claude", "studio");
+
+  // Another computer that is called studio, by A-15.
+  const twin = await ask("claude", "studio", "machine-of-the-other-studio");
+  assert.deepEqual((await look(ana(), twin.code)).body, { address: "ana@acme.test/studio-2/claude", device: "studio-2", asked: "studio", agent: "claude", program: null, expires: twin.expires });
+  assert.equal((await answer(ana(), twin.code, true)).body.address, "ana@acme.test/studio-2/claude");
+  assert.equal((await poll(twin.poll)).body.address, "ana@acme.test/studio-2/claude");
+
+  // A name that the person chose is not changed. The person can still decline the request.
+  const chosen = await ask("claude", "studio", "machine-of-a-third", { chosen: true });
+  const refused = await look(ana(), chosen.code);
+  assert.deepEqual([refused.status, refused.body.error], [409, "device_taken"]);
+  assert.equal((await answer(ana(), chosen.code, true)).body.error, "device_taken");
+  assert.equal((await answer(ana(), chosen.code, false)).body.state, "declined");
+
+  // A full identity is refused before anyone approves.
+  for (let i = 3; i <= LIMITS.agentsPerAccount; i++) await addAgent(call, ana(), `agent-${i}`, "studio");
+  const eleventh = await ask("codex", "laptop");
+  assert.equal((await look(ana(), eleventh.code)).body.error, "too_many_agents");
+});
+
+test("A-18: a person whose codes matched nothing 10 times in 15 minutes is refused, even with a right one", async () => {
+  const { call, now, tick } = start({ clerk });
+  const { ask, look } = links(call);
+  const ana = () => signedIn(now, "ana@acme.test");
+  const real = await ask("claude", "studio");
+  for (let i = 0; i < LIMITS.linkTries; i++) {
+    const answer = await look(ana(), i === 0 ? "not a code" : otherCode(real.code));
+    assert.deepEqual([answer.status, answer.body.error], [404, "no_such_code"], `try ${i + 1}`);
+  }
+  const blocked = await look(ana(), real.code);
+  assert.deepEqual([blocked.status, blocked.body.error], [429, "too_many_tries"]);
+  // The limit is the person's: someone else with the code can look.
+  assert.equal((await look(signedIn(now, "bob@acme.test"), real.code)).body.address, "bob@acme.test/studio/claude");
+
+  tick(LIMITS.linkTryMinutes * 60_000 + 1);
+  const later = await ask("claude", "studio");
+  assert.equal((await look(ana(), later.code)).body.address, "ana@acme.test/studio/claude");
+});
+
+test("A-18: no more than 100 machines wait for a person at once", async () => {
+  const { call, tick } = start({ clerk });
+  const { ask } = links(call);
+  for (let i = 0; i < LIMITS.waitingLinks; i++) await ask("claude", `m-${i}`);
+  const full = await call("POST", "/v1/links", { body: { agent: "claude", device: "studio", machine: machineOf("studio") } });
+  assert.deepEqual([full.status, full.body.error], [429, "busy"]);
+  tick(LIMITS.linkMinutes * 60_000 + 1);
+  await ask("claude", "studio");
+});
+
+test("A-18: the relay's page signs the person in with Clerk's script, runs nothing else, and no other site can frame it", async () => {
+  const { relay } = start({ clerk });
+  const response = await relay.handle(new Request("https://relay.test/link", { headers: { accept: "text/html" } }));
+  assert.equal(response.status, 200);
+  const csp = response.headers.get("content-security-policy") ?? "";
+  const nonce = /script-src 'nonce-([A-Za-z0-9_-]+)' 'strict-dynamic'/.exec(csp)?.[1];
+  assert.ok(nonce, csp);
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.match(csp, /connect-src 'self' https:\/\/clerk\.handoff\.test /);
+  const html = await response.text();
+  assert.match(html, new RegExp(`<script nonce="${nonce}" [^>]*data-clerk-publishable-key="pk_test_example" src="https://clerk\\.handoff\\.test/npm/@clerk/clerk-js@5/dist/clerk\\.browser\\.js"></script>`));
+  assert.equal(html.match(/<script/g)?.length, html.match(new RegExp(`<script nonce="${nonce}"`, "g"))?.length, "every script carries the nonce");
+
+  const plain = start();
+  assert.equal((await plain.relay.handle(new Request("https://relay.test/link"))).status, 404);
+});
+
 test("old clients: a client from before devices is told to update before anything is read or changed, and the person's sign-in is not", async () => {
   const { call, now } = start({ clerk });
   const person = signedIn(now, ANA);
