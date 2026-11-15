@@ -574,7 +574,12 @@ final class AppModel: ObservableObject {
     Task {
       // A saved sign-in takes a moment to load when the app has only just started.
       for _ in 0..<20 where !(loaded && (signedIn || !relayHasSignIn)) { try? await Task.sleep(nanoseconds: 150_000_000) }
-      if asked != nil, loaded, !signedIn, relayHasSignIn { signingIn = true }
+      if asked != nil, loaded, !signedIn, canSignIn { signingIn = true }
+      // The person cannot sign in on this run, so there is nobody to give the program an agent.
+      if asked != nil, loaded, !signedIn, let refused = signInRefused {
+        asked = nil
+        problem = "The app cannot add an agent here. \(refused)"
+      }
       // Only a signed-in person can give a program an agent. A relay without sign-in has none,
       // and a program there sets itself up with an email.
       if asked != nil, loaded, !signedIn, !relayHasSignIn {
