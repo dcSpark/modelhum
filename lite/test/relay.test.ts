@@ -719,6 +719,55 @@ test("sign-in: an account from before becomes verified when its person signs in,
   assert.deepEqual(inbox.map((m: { from: { verified: boolean }; to: { verified: boolean } }) => [m.from.verified, m.to.verified]), [[false, false], [true, false]]);
 });
 
+// A request is open while its body arrives, and a long-poll while it waits. Whatever changes in
+// that time, the relay answers from how things are when it answers.
+test("a request that is open while its agent ends is refused", async () => {
+  const sql = sqliteSql(":memory:");
+  const before = start({ sql });
+  const { ana, bob } = await before.pair();
+  const codex = (await before.call("POST", "/v1/agents", { token: ana, body: { name: "codex" } })).body.token as string;
+
+  /** A POST whose body the caller finishes later. */
+  const held = (relay: ReturnType<typeof start>["relay"], path: string, token: string) => {
+    let finish!: (body: object) => void;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        finish = (body) => {
+          controller.enqueue(new TextEncoder().encode(JSON.stringify(body)));
+          controller.close();
+        };
+      },
+    });
+    const request = new Request(`https://relay.test${path}`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: stream, duplex: "half" } as RequestInit);
+    return { finish, status: relay.handle(request).then((response) => response.status) };
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  // An agent is removed while its message is still arriving.
+  const late = held(before.relay, "/v1/messages", codex);
+  await settle();
+  assert.equal((await before.call("POST", "/v1/agents/remove", { token: ana, body: { name: "codex" } })).status, 200);
+  late.finish({ to: "bob@acme.test", body: "sent by an agent that is gone" });
+  assert.equal(await late.status, 401);
+
+  // The person signs in for the first time, which ends the agents the account had, while one
+  // of them adds an agent, sends a message, and waits for mail.
+  const after = start({ sql, clerk });
+  const agent = held(after.relay, "/v1/agents", ana);
+  const message = held(after.relay, "/v1/messages", ana);
+  const poll = after.call("GET", "/v1/inbox?wait=30&unread=0&requests=0", { token: ana });
+  await settle();
+  after.tick(1000);
+  const person = signedIn(after.now, "ana@acme.test");
+  assert.deepEqual((await after.call("GET", "/v1/person", { token: person })).body.agents, []);
+  agent.finish({ name: "kept" });
+  message.finish({ to: "bob@acme.test", body: "sent as the verified address" });
+  assert.equal((await after.call("POST", "/v1/messages", { token: bob, body: { to: "ana@acme.test", body: "for Ana, now that she signed in" } })).status, 201);
+  assert.deepEqual([await agent.status, await message.status, (await poll).status], [401, 401, 401]);
+  assert.deepEqual((await after.call("GET", "/v1/person", { token: person })).body.agents, [], "no agent was added");
+  assert.deepEqual((await after.call("GET", "/v1/inbox", { token: bob })).body.messages, [], "no message was sent");
+});
+
 test("sign-in: the person reads their conversations, and an agent's token does not open them", async () => {
   const { call, now, tick } = start({ clerk });
   const send = sender(call, tick);

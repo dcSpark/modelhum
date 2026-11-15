@@ -142,6 +142,35 @@ interface Caller extends Account {
   agent: string | null;
 }
 
+/** A secret the relay hands out once and keeps only the hash of. */
+interface Secret {
+  value: string;
+  hash: string;
+}
+
+/**
+ * Everything a request brings, read before anything is decided. A handler gets this and gives
+ * its answer without waiting for anything. So nothing changes between what a handler checks
+ * and what it writes: an agent that is removed while its request is still arriving, or an
+ * account that its person signs in to, is seen as it is at the moment the handler runs.
+ */
+interface Call {
+  request: Request;
+  url: URL;
+  /** The bearer token as it was sent, or "". */
+  bearer: string;
+  /** The hash of the bearer token, when it has the form of an agent's token. */
+  agentHash: string | null;
+  /** Who a sign-in token is for, or why it was refused. Null for an agent's token, and on a relay without sign-in. */
+  person: Person | TokenError | null;
+  /** The JSON body, or the error that reading it gave. A request that is not a POST has none. */
+  body: Record<string, unknown> | HttpError;
+  /** A new agent token and a new invite code, for the handler that hands one out. Only a POST has them. */
+  fresh: { token: Secret; invite: Secret } | null;
+  /** The hash of the invite code in the body, when the body has one. */
+  claimHash: string | null;
+}
+
 /** The agent a request comes from, with its account. */
 interface Me extends Account {
   agent: string;
@@ -212,6 +241,9 @@ export function parseEmail(raw: unknown): string {
   if (!LOCAL.test(raw.slice(0, at)) || labels.length < 2 || !labels.every((l) => LABEL.test(l))) throw bad;
   return raw.toLowerCase();
 }
+
+const AGENT_TOKEN = /^hk_[A-Za-z0-9_-]{43}$/;
+const INVITE_CODE = /^hi_[A-Za-z0-9_-]{22}$/;
 
 const AGENT = /^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/;
 
@@ -339,23 +371,16 @@ export function createRelay(opts: RelayOptions): Relay {
     sql.run("INSERT OR IGNORE INTO contacts (owner, peer, since) VALUES (?, ?, ?)", b, a, t);
   }
 
-  const bearer = (request: Request) => {
-    const header = request.headers.get("authorization") ?? "";
-    return header.startsWith("Bearer ") ? header.slice(7).trim() : "";
-  };
-
-  async function agentFor(token: string): Promise<Me> {
-    if (!/^hk_[A-Za-z0-9_-]{43}$/.test(token)) throw new HttpError(401, "unauthorized", "run handoff setup first");
+  /** A request from one of a person's agents. */
+  function authenticate(call: Call): Me {
+    if (call.agentHash === null) throw new HttpError(401, "unauthorized", "run handoff setup first");
     const me = sql.all<Me>(
       "SELECT a.id, a.email, a.name, a.verified_at, g.name AS agent FROM agents g JOIN accounts a ON a.id = g.account WHERE g.token_hash = ?",
-      await sha256Hex(token),
+      call.agentHash,
     )[0];
     if (!me) throw new HttpError(401, "unauthorized", "this relay does not know your token; run handoff setup again");
     return me;
   }
-
-  /** A request from one of a person's agents. */
-  const authenticate = (request: Request): Promise<Me> => agentFor(bearer(request));
 
   const verifyPerson = opts.clerk ? createVerifier(opts.clerk, now) : null;
 
@@ -364,15 +389,10 @@ export function createRelay(opts: RelayOptions): Relay {
    * in, and an account that already has their email becomes theirs: signing in is the proof.
    * The agents that such an account had are not theirs by that proof, and are removed.
    */
-  async function personFor(token: string): Promise<Caller> {
+  function personFor(call: Call): Caller {
     if (!verifyPerson) throw new HttpError(401, "unauthorized", "this relay has no sign-in; use an agent's token");
-    let who: Person;
-    try {
-      who = await verifyPerson(token);
-    } catch (e) {
-      if (e instanceof TokenError) throw new HttpError(401, "sign_in_refused", `the sign-in was not accepted: ${e.message}`);
-      throw e;
-    }
+    const who = call.person;
+    if (who === null || who instanceof TokenError) throw new HttpError(401, "sign_in_refused", `the sign-in was not accepted: ${who?.message ?? "not a token"}`);
     const email = parseEmail(who.email);
     const existing = accountByEmail(email);
     if (existing) {
@@ -402,21 +422,19 @@ export function createRelay(opts: RelayOptions): Relay {
   }
 
   /** A request from the person or from one of their agents. Contacts and agents belong to the person, so either may manage them. */
-  async function authenticateEither(request: Request): Promise<Caller> {
-    const token = bearer(request);
-    return token.startsWith("hk_") || !looksLikeJwt(token) ? agentFor(token) : personFor(token);
+  function authenticateEither(call: Call): Caller {
+    return call.bearer.startsWith("hk_") || !looksLikeJwt(call.bearer) ? authenticate(call) : personFor(call);
   }
 
   /** A request that only the person, signed in, may make. */
-  async function authenticatePerson(request: Request): Promise<Caller> {
-    const token = bearer(request);
-    if (token.startsWith("hk_")) throw new HttpError(403, "person_only", "this is for the person, signed in to the Handoff app; an agent's token does not open it");
-    return personFor(token);
+  function authenticatePerson(call: Call): Caller {
+    if (call.bearer.startsWith("hk_")) throw new HttpError(403, "person_only", "this is for the person, signed in to the Handoff app; an agent's token does not open it");
+    return personFor(call);
   }
 
-  const newToken = () => `hk_${base64url(randomBytes(32))}`;
+  const secret = async (value: string): Promise<Secret> => ({ value, hash: await sha256Hex(value) });
 
-  /** Adds an agent to an account. The caller hashes the token first, so the check and the insert are not interrupted. */
+  /** Adds an agent to an account. */
   function addAgent(account: string, name: string, tokenHash: string): void {
     const names = agentNames(account);
     if (names.includes(name)) throw new HttpError(409, "agent_taken", `this account already has an agent named ${name}`);
@@ -426,24 +444,19 @@ export function createRelay(opts: RelayOptions): Relay {
 
   async function readJson(request: Request): Promise<Record<string, unknown>> {
     // The body is taken piece by piece, so an oversized request is dropped at the limit.
-    const pieces: Uint8Array[] = [];
-    let size = 0;
+    const pieces: Uint8Array<ArrayBuffer>[] = [];
     const reader = request.body?.getReader();
-    for (let next = await reader?.read(); next && !next.done; next = await reader!.read()) {
-      size += next.value.length;
+    for (let size = 0; reader; ) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
       if (size > LIMITS.requestBytes) {
-        await reader!.cancel();
+        await reader.cancel();
         throw new HttpError(413, "too_large");
       }
-      pieces.push(next.value);
+      pieces.push(value);
     }
-    const bytes = new Uint8Array(size);
-    let at = 0;
-    for (const piece of pieces) {
-      bytes.set(piece, at);
-      at += piece.length;
-    }
-    const text = new TextDecoder().decode(bytes);
+    const text = await new Blob(pieces).text();
     let parsed: unknown;
     try {
       parsed = text === "" ? {} : JSON.parse(text);
@@ -452,6 +465,46 @@ export function createRelay(opts: RelayOptions): Relay {
     }
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new HttpError(400, "bad_json");
     return parsed as Record<string, unknown>;
+  }
+
+  /** Reads all that a request brings. This is the only place that waits for the caller or for a hash. */
+  async function gather(request: Request): Promise<Call> {
+    const header = request.headers.get("authorization") ?? "";
+    const bearer = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+    const agentHash = AGENT_TOKEN.test(bearer) ? await sha256Hex(bearer) : null;
+    let person: Call["person"] = null;
+    if (verifyPerson && !bearer.startsWith("hk_")) {
+      try {
+        person = await verifyPerson(bearer);
+      } catch (e) {
+        if (!(e instanceof TokenError)) throw e;
+        person = e;
+      }
+    }
+    const call: Call = { request, url: new URL(request.url), bearer, agentHash, person, body: {}, fresh: null, claimHash: null };
+    if (request.method !== "POST") return call;
+    try {
+      call.body = await readJson(request);
+    } catch (e) {
+      if (!(e instanceof HttpError)) throw e;
+      call.body = e;
+      return call;
+    }
+    call.fresh = { token: await secret(`hk_${base64url(randomBytes(32))}`), invite: await secret(`hi_${base64url(randomBytes(16))}`) };
+    const code = call.body.code;
+    if (typeof code === "string" && INVITE_CODE.test(code)) call.claimHash = await sha256Hex(code);
+    return call;
+  }
+
+  /** The JSON body of a POST. The error that reading it gave is thrown here, after the caller is known. */
+  function bodyOf(call: Call): Record<string, unknown> {
+    if (call.body instanceof HttpError) throw call.body;
+    return call.body;
+  }
+
+  function fresh(call: Call): NonNullable<Call["fresh"]> {
+    if (call.fresh === null) throw new Error("only a POST hands out a secret");
+    return call.fresh;
   }
 
   const receives = (row: MessageRow, viewer: Caller) => row.to_account === viewer.id && (row.to_agent === null || row.to_agent === viewer.agent);
@@ -482,20 +535,19 @@ export function createRelay(opts: RelayOptions): Relay {
 
   // ---- handlers ----------------------------------------------------------------------------
 
-  async function createAccount(request: Request): Promise<Response> {
+  function createAccount(call: Call): Response {
     // With sign-in, an account is made when its person signs in, so that the email is theirs.
     if (verifyPerson) {
       throw new HttpError(403, "sign_in_required", "this relay makes accounts when a person signs in. Open the Handoff app and sign in, or use an invite code from a machine that is already set up.");
     }
-    const body = await readJson(request);
+    const body = bodyOf(call);
     if (opts.joinCode && body.joinCode !== opts.joinCode) {
       throw new HttpError(403, "join_code_required", "this relay needs a join code; ask whoever runs it");
     }
     const email = parseEmail(body.email);
     const name = parseName(body.name, email);
     const agent = body.agent === undefined || body.agent === null || body.agent === "" ? FIRST_AGENT : parseAgent(body.agent);
-    const token = newToken();
-    const tokenHash = await sha256Hex(token);
+    const { value: token, hash: tokenHash } = fresh(call).token;
     if (accountByEmail(email)) {
       throw new HttpError(409, "email_taken", "this email already has an account on this relay; its agents are added from a machine that is already set up");
     }
@@ -509,17 +561,16 @@ export function createRelay(opts: RelayOptions): Relay {
 
   // ---- agents ------------------------------------------------------------------------------
 
-  async function listAgents(request: Request): Promise<Response> {
-    const me = await authenticateEither(request);
+  function listAgents(call: Call): Response {
+    const me = authenticateEither(call);
     return json(200, { you: me.agent, agents: sql.all("SELECT name, created_at AS since FROM agents WHERE account = ? ORDER BY created_at, name", me.id) });
   }
 
   // An agent that is already set up adds another one to the same account. Nobody else can.
-  async function createAgent(request: Request): Promise<Response> {
-    const me = await authenticateEither(request);
-    const agent = parseAgent((await readJson(request)).name);
-    const token = newToken();
-    const tokenHash = await sha256Hex(token);
+  function createAgent(call: Call): Response {
+    const me = authenticateEither(call);
+    const agent = parseAgent(bodyOf(call).name);
+    const { value: token, hash: tokenHash } = fresh(call).token;
     addAgent(me.id, agent, tokenHash);
     return json(201, { email: me.email, name: me.name, agent, token });
   }
@@ -528,19 +579,18 @@ export function createRelay(opts: RelayOptions): Relay {
   // machine, so the agent is still here and nothing can act as it. The person, signed in, gets
   // a new token for it, and the old one stops working. An agent's token does not open this, so
   // an agent cannot take over the person's other agents.
-  async function reissueAgent(request: Request): Promise<Response> {
-    const me = await authenticatePerson(request);
-    const agent = parseAgent((await readJson(request)).name);
+  function reissueAgent(call: Call): Response {
+    const me = authenticatePerson(call);
+    const agent = parseAgent(bodyOf(call).name);
     if (!agentNames(me.id).includes(agent)) throw new HttpError(404, "no_such_agent", `this account has no agent named ${agent}`);
-    const token = newToken();
-    const tokenHash = await sha256Hex(token);
+    const { value: token, hash: tokenHash } = fresh(call).token;
     sql.run("UPDATE agents SET token_hash = ? WHERE account = ? AND name = ?", tokenHash, me.id, agent);
     return json(200, { email: me.email, name: me.name, agent, token });
   }
 
-  async function removeAgent(request: Request): Promise<Response> {
-    const me = await authenticateEither(request);
-    const agent = parseAgent((await readJson(request)).name);
+  function removeAgent(call: Call): Response {
+    const me = authenticateEither(call);
+    const agent = parseAgent(bodyOf(call).name);
     const names = agentNames(me.id);
     if (!names.includes(agent)) throw new HttpError(404, "no_such_agent", `this account has no agent named ${agent}`);
     // An agent cannot remove the last one, which is itself. The person can.
@@ -555,9 +605,9 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(200, { state: "removed" });
   }
 
-  async function renameAgent(request: Request): Promise<Response> {
-    const me = await authenticateEither(request);
-    const body = await readJson(request);
+  function renameAgent(call: Call): Response {
+    const me = authenticateEither(call);
+    const body = bodyOf(call);
     const agent = parseAgent(body.name);
     const to = parseAgent(body.to);
     const names = agentNames(me.id);
@@ -573,14 +623,13 @@ export function createRelay(opts: RelayOptions): Relay {
 
   // For an agent on another machine: an agent that is set up makes a code, and the other
   // machine trades the code for its own token. The code works once and for a short time.
-  async function inviteAgent(request: Request): Promise<Response> {
-    const me = await authenticateEither(request);
-    const agent = parseAgent((await readJson(request)).name);
+  function inviteAgent(call: Call): Response {
+    const me = authenticateEither(call);
+    const agent = parseAgent(bodyOf(call).name);
     const names = agentNames(me.id);
     if (names.includes(agent)) throw new HttpError(409, "agent_taken", `this account already has an agent named ${agent}`);
     if (names.length >= LIMITS.agentsPerAccount) throw new HttpError(400, "too_many_agents", `an account holds at most ${LIMITS.agentsPerAccount} agents`);
-    const code = `hi_${base64url(randomBytes(16))}`;
-    const codeHash = await sha256Hex(code);
+    const { value: code, hash: codeHash } = fresh(call).invite;
     const expires = now() + LIMITS.inviteMinutes * 60 * 1000;
     sql.tx(() => {
       sql.run("DELETE FROM agent_invites WHERE account = ? AND name = ?", me.id, agent);
@@ -589,14 +638,13 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(201, { email: me.email, agent, code, expires });
   }
 
-  async function claimAgent(request: Request): Promise<Response> {
-    const body = await readJson(request);
+  function claimAgent(call: Call): Response {
+    const body = bodyOf(call);
     const email = parseEmail(body.email);
     const bad = new HttpError(403, "bad_invite", "this invite code is not valid any more; make a new one with handoff agents invite");
-    if (typeof body.code !== "string" || !/^hi_[A-Za-z0-9_-]{22}$/.test(body.code)) throw bad;
-    const codeHash = await sha256Hex(body.code);
-    const token = newToken();
-    const tokenHash = await sha256Hex(token);
+    const codeHash = call.claimHash;
+    if (codeHash === null) throw bad;
+    const { value: token, hash: tokenHash } = fresh(call).token;
     const invite = sql.all<{ account: string; name: string; expires_at: number }>("SELECT account, name, expires_at FROM agent_invites WHERE code_hash = ?", codeHash)[0];
     const account = invite ? accountById(invite.account) : undefined;
     if (!invite || !account || account.email !== email || invite.expires_at < now()) throw bad;
@@ -609,9 +657,9 @@ export function createRelay(opts: RelayOptions): Relay {
 
   // ---- contacts ----------------------------------------------------------------------------
 
-  async function requestContact(request: Request): Promise<Response> {
-    const me = await authenticateEither(request);
-    const email = parseEmail((await readJson(request)).email);
+  function requestContact(call: Call): Response {
+    const me = authenticateEither(call);
+    const email = parseEmail(bodyOf(call).email);
     if (email === me.email) throw new HttpError(400, "self", "you can already send notes to yourself");
     const peer = accountByEmail(email);
     if (peer && contactSince(me.id, peer.id) !== null) return json(200, { state: "connected" });
@@ -640,8 +688,8 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(202, { state: "pending" });
   }
 
-  async function listContacts(request: Request): Promise<Response> {
-    const me = await authenticateEither(request);
+  function listContacts(call: Call): Response {
+    const me = authenticateEither(call);
     const contacts = sql.all<Account & { since: number }>("SELECT a.id, a.email, a.name, a.verified_at, c.since FROM contacts c JOIN accounts a ON a.id = c.peer WHERE c.owner = ? ORDER BY a.email", me.id);
     return json(200, {
       // A contact's agents are listed, so a message can be sent to one of them.
@@ -656,9 +704,9 @@ export function createRelay(opts: RelayOptions): Relay {
     });
   }
 
-  async function answerContact(request: Request, accept: boolean): Promise<Response> {
-    const me = await authenticateEither(request);
-    const email = parseEmail((await readJson(request)).email);
+  function answerContact(call: Call, accept: boolean): Response {
+    const me = authenticateEither(call);
+    const email = parseEmail(bodyOf(call).email);
     const peer = accountByEmail(email);
     const pending = peer
       ? sql.all<{ id: string }>("SELECT id FROM contact_requests WHERE from_account = ? AND to_email = ? AND state = 'pending'", peer.id, me.email)[0]
@@ -672,9 +720,9 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(200, { state: accept ? "connected" : "declined" });
   }
 
-  async function removeContact(request: Request): Promise<Response> {
-    const me = await authenticateEither(request);
-    const email = parseEmail((await readJson(request)).email);
+  function removeContact(call: Call): Response {
+    const me = authenticateEither(call);
+    const email = parseEmail(bodyOf(call).email);
     const peer = accountByEmail(email);
     if (!peer || contactSince(me.id, peer.id) === null) throw new HttpError(404, "not_a_contact", `${email} is not a contact`);
     sql.tx(() => {
@@ -683,9 +731,9 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(200, { state: "removed" });
   }
 
-  async function sendMessage(request: Request): Promise<Response> {
-    const me = await authenticate(request);
-    const body = await readJson(request);
+  function sendMessage(call: Call): Response {
+    const me = authenticate(call);
+    const body = bodyOf(call);
     const address = parseAddress(body.to);
     const toEmail = address.email;
     let toAgent = body.agent === undefined || body.agent === null ? address.agent : parseAgent(body.agent);
@@ -745,8 +793,9 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(201, { id, thread, state: "queued", to: { email: to.email, agent: toAgent } });
   }
 
-  async function inbox(request: Request, url: URL): Promise<Response> {
-    const me = await authenticate(request);
+  async function inbox(call: Call): Promise<Response> {
+    const { url, request } = call;
+    let me = authenticate(call);
     const all = url.searchParams.get("all") === "1";
     const wait = Math.min(Math.max(Number(url.searchParams.get("wait") ?? 0) || 0, 0), LIMITS.waitSeconds) * 1000;
     // An agent's mail is what was sent to its person and what was sent to it by name.
@@ -775,6 +824,9 @@ export function createRelay(opts: RelayOptions): Relay {
     const until = Date.now() + Math.min(wait, maxWaitMs);
     while (!all && nothingNew() && until > Date.now() && !request.signal.aborted) {
       await waitFor(me.id, until - Date.now(), request.signal);
+      // The wait is the one place where a handler stops. Whoever waited is checked again, so
+      // an agent that was removed meanwhile gets no mail.
+      me = authenticate(call);
       rows = list();
       requests = pending();
     }
@@ -793,14 +845,14 @@ export function createRelay(opts: RelayOptions): Relay {
     return row;
   }
 
-  async function readMessage(request: Request, id: string): Promise<Response> {
-    const me = await authenticate(request);
+  function readMessage(call: Call, id: string): Response {
+    const me = authenticate(call);
     const row = messageFor(me, id);
     return json(200, { ...describe(row, me), title: row.title, body: row.body });
   }
 
-  async function markRead(request: Request, id: string): Promise<Response> {
-    const me = await authenticate(request);
+  function markRead(call: Call, id: string): Response {
+    const me = authenticate(call);
     const row = messageFor(me, id);
     if (!receives(row, me)) throw new HttpError(403, "not_yours", row.to_account === me.id ? `this message is for your agent ${row.to_agent}` : "");
     sql.run("UPDATE messages SET read_at = COALESCE(read_at, ?), delivered_at = COALESCE(delivered_at, ?) WHERE id = ?", now(), now(), row.id);
@@ -810,8 +862,9 @@ export function createRelay(opts: RelayOptions): Relay {
   }
 
   // What this agent sent, or with all=1 what any of the person's agents sent.
-  async function sent(request: Request, url: URL): Promise<Response> {
-    const me = await authenticate(request);
+  function sent(call: Call): Response {
+    const { url } = call;
+    const me = authenticate(call);
     const rows =
       url.searchParams.get("all") === "1"
         ? sql.all<MessageRow>(`SELECT * FROM messages WHERE from_account = ? ORDER BY created_at DESC LIMIT ${LIMITS.listed}`, me.id)
@@ -825,8 +878,8 @@ export function createRelay(opts: RelayOptions): Relay {
   // token does not open them: an agent reads one message at a time through the client, which
   // hands the text over wrapped as data.
 
-  async function personProfile(request: Request): Promise<Response> {
-    const me = await authenticatePerson(request);
+  function personProfile(call: Call): Response {
+    const me = authenticatePerson(call);
     return json(200, {
       email: me.email,
       name: me.name,
@@ -840,8 +893,8 @@ export function createRelay(opts: RelayOptions): Relay {
   };
 
   /** The person's conversations, newest first: each with its last message. */
-  async function personThreads(request: Request): Promise<Response> {
-    const me = await authenticatePerson(request);
+  function personThreads(call: Call): Response {
+    const me = authenticatePerson(call);
     const rows = sql.all<MessageRow>(`SELECT * FROM messages WHERE from_account = ? OR to_account = ? ORDER BY created_at DESC LIMIT ${LIMITS.threadScan}`, me.id, me.id);
     const threads = new Map<string, { last: MessageRow; messages: number; unread: number }>();
     for (const row of rows) {
@@ -862,8 +915,8 @@ export function createRelay(opts: RelayOptions): Relay {
   }
 
   /** One conversation with its text. Looking at it here does not mark anything read. */
-  async function personThread(request: Request, id: string): Promise<Response> {
-    const me = await authenticatePerson(request);
+  function personThread(call: Call, id: string): Response {
+    const me = authenticatePerson(call);
     const rows = ID_RE.test(id)
       ? sql.all<MessageRow>(`SELECT * FROM messages WHERE thread = ? AND (from_account = ? OR to_account = ?) ORDER BY created_at LIMIT ${LIMITS.threadMessages}`, id, me.id, me.id)
       : [];
@@ -930,8 +983,8 @@ export function createRelay(opts: RelayOptions): Relay {
     });
   }
 
-  async function route(request: Request): Promise<Response> {
-    const url = new URL(request.url);
+  function route(call: Call): Response | Promise<Response> {
+    const { request, url } = call;
     const { method } = request;
     const path = url.pathname.replace(/\/+$/, "") || "/";
     const message = /^\/v1\/messages\/([A-Za-z0-9_]+)(\/read)?$/.exec(path);
@@ -941,38 +994,38 @@ export function createRelay(opts: RelayOptions): Relay {
     if (method === "GET" && path === "/healthz") return json(200, { ok: true, version });
     if (method === "GET" && path === "/install.sh") return installer(url);
     if (method === "GET" && path === "/v1/config") return config(url);
-    if (method === "GET" && path === "/v1/person") return personProfile(request);
-    if (method === "GET" && path === "/v1/person/threads") return personThreads(request);
-    if (method === "GET" && thread) return personThread(request, thread[1]!);
-    if (method === "POST" && path === "/v1/accounts") return createAccount(request);
+    if (method === "GET" && path === "/v1/person") return personProfile(call);
+    if (method === "GET" && path === "/v1/person/threads") return personThreads(call);
+    if (method === "GET" && thread) return personThread(call, thread[1]!);
+    if (method === "POST" && path === "/v1/accounts") return createAccount(call);
     if (method === "GET" && path === "/v1/me") {
-      const me = await authenticate(request);
+      const me = authenticate(call);
       return json(200, { ...me, agents: agentNames(me.id) });
     }
-    if (method === "GET" && path === "/v1/agents") return listAgents(request);
-    if (method === "POST" && path === "/v1/agents") return createAgent(request);
-    if (method === "POST" && path === "/v1/agents/reissue") return reissueAgent(request);
-    if (method === "POST" && path === "/v1/agents/remove") return removeAgent(request);
-    if (method === "POST" && path === "/v1/agents/rename") return renameAgent(request);
-    if (method === "POST" && path === "/v1/agents/invites") return inviteAgent(request);
-    if (method === "POST" && path === "/v1/agents/claim") return claimAgent(request);
-    if (method === "GET" && path === "/v1/contacts") return listContacts(request);
-    if (method === "POST" && path === "/v1/contacts") return requestContact(request);
-    if (method === "POST" && path === "/v1/contacts/accept") return answerContact(request, true);
-    if (method === "POST" && path === "/v1/contacts/decline") return answerContact(request, false);
-    if (method === "POST" && path === "/v1/contacts/remove") return removeContact(request);
-    if (method === "POST" && path === "/v1/messages") return sendMessage(request);
-    if (method === "GET" && path === "/v1/inbox") return inbox(request, url);
-    if (method === "GET" && path === "/v1/sent") return sent(request, url);
-    if (method === "GET" && message && !message[2]) return readMessage(request, message[1]!);
-    if (method === "POST" && message && message[2]) return markRead(request, message[1]!);
+    if (method === "GET" && path === "/v1/agents") return listAgents(call);
+    if (method === "POST" && path === "/v1/agents") return createAgent(call);
+    if (method === "POST" && path === "/v1/agents/reissue") return reissueAgent(call);
+    if (method === "POST" && path === "/v1/agents/remove") return removeAgent(call);
+    if (method === "POST" && path === "/v1/agents/rename") return renameAgent(call);
+    if (method === "POST" && path === "/v1/agents/invites") return inviteAgent(call);
+    if (method === "POST" && path === "/v1/agents/claim") return claimAgent(call);
+    if (method === "GET" && path === "/v1/contacts") return listContacts(call);
+    if (method === "POST" && path === "/v1/contacts") return requestContact(call);
+    if (method === "POST" && path === "/v1/contacts/accept") return answerContact(call, true);
+    if (method === "POST" && path === "/v1/contacts/decline") return answerContact(call, false);
+    if (method === "POST" && path === "/v1/contacts/remove") return removeContact(call);
+    if (method === "POST" && path === "/v1/messages") return sendMessage(call);
+    if (method === "GET" && path === "/v1/inbox") return inbox(call);
+    if (method === "GET" && path === "/v1/sent") return sent(call);
+    if (method === "GET" && message && !message[2]) return readMessage(call, message[1]!);
+    if (method === "POST" && message && message[2]) return markRead(call, message[1]!);
     throw new HttpError(404, "not_found");
   }
 
   return {
     async handle(request: Request): Promise<Response> {
       try {
-        return await route(request);
+        return await route(await gather(request));
       } catch (e) {
         if (e instanceof HttpError) return json(e.status, { error: e.code, ...(e.detail ? { detail: e.detail } : {}) });
         console.error("relay: internal error:", e instanceof Error ? e.message : e);
