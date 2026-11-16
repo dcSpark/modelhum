@@ -793,33 +793,6 @@ test("sign-in: a person who signs in gets an account with a verified email, and 
   assert.deepEqual([open.signUp, open.clerk], ["join-code", null]);
 });
 
-test("sign-in: the person gets a new key for an agent whose machine is gone, and the old key stops working", async () => {
-  const { call, now } = start({ clerk });
-  const ana = signedIn(now, "ana@acme.test");
-  const first = await addAgent(call, ana, "claude");
-  assert.equal((await call("GET", "/v1/me", { token: first })).body.agent, "claude");
-  // A machine that was reinstalled has no key for it, and cannot make a second one of that name.
-  const claude = { device: "studio", agent: "claude" };
-  assert.equal((await call("POST", "/v1/agents", { token: ana, body: claude })).body.error, "agent_taken");
-
-  const again = await call("POST", "/v1/agents/reissue", { token: ana, body: claude });
-  assert.deepEqual([again.status, again.body.address, again.body.email], [200, "ana@acme.test/studio/claude", "ana@acme.test"]);
-  const second = again.body.token as string;
-  assert.match(second, /^hk_/);
-  assert.notEqual(second, first);
-  assert.equal((await call("GET", "/v1/me", { token: first })).status, 401, "the key from the old machine is dead");
-  assert.equal((await call("GET", "/v1/me", { token: second })).body.agent, "claude");
-  assert.deepEqual((await agentsOf(call, ana)).map((a) => a.address), ["ana@acme.test/studio/claude"], "it is the same agent, not a new one");
-
-  // Only the person can, and only for an agent of their own.
-  assert.equal((await call("POST", "/v1/agents/reissue", { token: second, body: claude })).body.error, "person_only");
-  assert.equal((await call("POST", "/v1/agents/reissue", { token: ana, body: { device: "studio", agent: "codex" } })).body.error, "no_such_agent");
-  assert.equal((await call("POST", "/v1/agents/reissue", { token: ana, body: { device: "laptop", agent: "claude" } })).body.error, "no_such_agent");
-  assert.equal((await call("POST", "/v1/agents/reissue", { token: signedIn(now, "eve@acme.test"), body: claude })).body.error, "no_such_agent");
-  assert.equal((await call("POST", "/v1/agents/reissue", { body: claude })).status, 401);
-  assert.equal((await call("GET", "/v1/me", { token: second })).body.agent, "claude", "none of those changed its key");
-});
-
 test("sign-in: a token is refused unless this Clerk instance signed it for the relay, for a verified email, just now", async () => {
   const { call, now } = start({ clerk });
   const seconds = Math.floor(now() / 1000);
@@ -2069,14 +2042,22 @@ test("P-12: a machine that is set up again gives new keys in place of the old, a
   assert.notDeepEqual(publicKeysOf(machines.get(grok)!), second);
   assert.deepEqual([await held(claude), await held(codex)], [second, publicKeysOf(machines.get(codex)!)]);
 
-  // An agent whose machine is gone has no keys until the machine that takes its place gives its own.
-  const again = (await call("POST", "/v1/agents/reissue", { token: ana, body: { device: "office", agent: "opus" } })).body.token as string;
+  // A machine that asks for its agent again, because the answer did not reach it, gets a new
+  // token, and the agent has no keys until that machine gives them again.
+  const { ask, poll, answer } = links(call);
+  const asked = await ask("hermes", "desk");
+  await answer(ana, asked.code, true);
+  const lost = one(await poll(asked.poll)).token!;
+  const before = publicKeysOf(await enroll(call, lost));
+  assert.deepEqual(await held(lost), before);
+  const again = one(await poll(asked.poll)).token!;
   assert.equal(await held(again), null);
-  assert.equal((await keysFor(call, codex, `${ANA}/office/opus`)).body.error, "no_keys");
-  assert.equal((await sendSealed(call, codex, { to: `${ANA}/office/opus`, body: "x" })).body.error, "no_keys");
+  assert.equal((await keysFor(call, codex, `${ANA}/desk/hermes`)).body.error, "no_keys");
+  assert.equal((await sendSealed(call, codex, { to: `${ANA}/desk/hermes`, body: "x" })).body.error, "no_keys");
   const third = publicKeysOf(await enroll(call, again));
-  const given = (await keysFor(call, codex, `${ANA}/office/opus`)).body;
-  assert.deepEqual([given.address, given.keys], [`${ANA}/office/opus`, third]);
+  assert.notDeepEqual(third, before);
+  const given = (await keysFor(call, codex, `${ANA}/desk/hermes`)).body;
+  assert.deepEqual([given.address, given.keys], [`${ANA}/desk/hermes`, third]);
 });
 
 test("renames: a message opens under the envelope of the day it was sent, whatever was renamed since", async () => {

@@ -1117,24 +1117,11 @@ export function createRelay(opts: RelayOptions): Relay {
     const body = bodyOf(call);
     const device = deviceIn(body);
     const agent = parseAgent(body.agent);
-    // An agent's client names its machine. The person, in the app, may leave it out.
+    // An agent's client names its machine. The person may leave it out.
     const machine = me.agent === null && (body.machine === undefined || body.machine === null) ? null : parseMachine(body.machine);
     const { value: token, hash: tokenHash } = fresh(call).token;
     const made = sql.tx(() => addAgent(me, device, agent, tokenHash, machine));
     return json(201, { email: me.email, name: me.name, ...made, token });
-  }
-
-  // For an agent whose machine was reinstalled or replaced. Its token lived only on that
-  // machine, so the agent is still here and nothing can act as it. The person, signed in, gets
-  // a new token for it, and the old one stops working. An agent's token does not open this, so
-  // an agent cannot take over the person's other agents. The private keys were on that machine
-  // too, so the agent has no keys until the new machine gives its own (rule P-12).
-  function reissueAgent(call: Call): Response {
-    const me = authenticatePerson(call);
-    const agent = namedAgent(me, bodyOf(call));
-    const { value: token, hash: tokenHash } = fresh(call).token;
-    sql.run("UPDATE agents SET token_hash = ?, sign_key = NULL, box_key = NULL WHERE id = ?", tokenHash, agent.id);
-    return json(200, { email: me.email, name: me.name, ...agentView(me.email, agent), token });
   }
 
   /** Removes agents of the caller's account. Where one was a default, the oldest agent left takes its place (rules A-4 and A-5). */
@@ -1936,7 +1923,6 @@ export function createRelay(opts: RelayOptions): Relay {
   //   POST /v1/agents/default    either  { device, agent } -> { state: "default", ...AGENT }   the email now reaches it
   //   POST /v1/agents/move       agent   { device, machine: MACHINE } -> { state: "moved", ...AGENT }
   //                              the calling agent, from before devices, or one whose device has no machine yet
-  //   POST /v1/agents/reissue    person  { device, agent } -> { email, name, ...AGENT, token }    the agent then has no keys
   //   POST /v1/agents/keys       agent   { keys: KEYS, statement: STATEMENT } -> { state: "set", keys: KEYS }
   //                              the calling agent's own keys and statement, set or replaced.
   //                              Nothing else sets them. 409 keys_taken when another agent has
@@ -2020,7 +2006,6 @@ export function createRelay(opts: RelayOptions): Relay {
     if (method === "GET" && path === "/v1/me") return whoAmI(call);
     if (method === "GET" && path === "/v1/agents") return listAgents(call);
     if (method === "POST" && path === "/v1/agents") return createAgent(call);
-    if (method === "POST" && path === "/v1/agents/reissue") return reissueAgent(call);
     if (method === "POST" && path === "/v1/agents/remove") return removeAgent(call);
     if (method === "POST" && path === "/v1/agents/rename") return renameAgent(call);
     if (method === "POST" && path === "/v1/agents/default") return setDefault(call, "identity");

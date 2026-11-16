@@ -256,9 +256,8 @@ async function importAgent(given: Record<string, unknown> | null): Promise<void>
   }
   const program = text("for").toLowerCase();
   const takenBy = Object.entries(stored?.agents ?? {}).find(([name, entry]) => name !== me.agent && entry.for === program)?.[0];
-  // An agent that the person gave a new token for this machine brings the machine of its
-  // device, so that this machine is that device again. One from before devices takes a device
-  // the way any machine from before devices does.
+  // An imported agent brings the machine of its device, so that this machine is that device.
+  // One from before devices takes a device the way any machine from before devices does.
   const first = { relay, email, name: text("name") || me.name, ...(me.old ? {} : { device: me.device }), ...(me.machine ? { machine: me.machine } : {}), agents: {} };
   const machine = await enroll(first, { [me.agent]: { token, ...(AGENT_NAME.test(program) && !takenBy ? { for: program } : {}) } });
   if (text("name") && machine.name !== text("name")) await updateStored((now) => void (now.name = text("name")));
