@@ -699,6 +699,10 @@ export function createRelay(opts: RelayOptions): Relay {
       sql.run("DROP TABLE IF EXISTS agent_invites");
     });
   }
+  // A relay that ran while a machine's request asked for one agent has the table of requests in
+  // that shape, and a request now asks for several (rule A-18). A request lasts minutes, so the
+  // ones that wait end here, and the table is made again below.
+  if (has("SELECT agent FROM link_requests LIMIT 1") && !has("SELECT agents FROM link_requests LIMIT 1")) sql.run("DROP TABLE link_requests");
   for (const statement of SCHEMA) sql.run(statement);
 
   // A relay that started before agents existed gets the two agent columns on its messages, and

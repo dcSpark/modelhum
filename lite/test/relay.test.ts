@@ -1779,6 +1779,30 @@ test("A-18: the relay's page signs the person in with Clerk's script, runs nothi
   assert.equal((await plain.relay.handle(new Request("https://relay.test/link"))).status, 404);
 });
 
+test("A-18: a relay that held requests for one agent each takes requests for several, and the ones that waited end", async () => {
+  // The table as a relay made it while a request asked for one agent, with a request that waits.
+  const sql = sqliteSql(":memory:");
+  sql.run(`CREATE TABLE link_requests (
+     code_hash TEXT PRIMARY KEY, poll_hash TEXT NOT NULL UNIQUE,
+     agent TEXT NOT NULL, device TEXT NOT NULL, chosen INTEGER NOT NULL, machine TEXT NOT NULL, program TEXT,
+     expires_at INTEGER NOT NULL, answer TEXT, account TEXT, placed TEXT, collected TEXT, caller TEXT)`);
+  sql.run("INSERT INTO link_requests (code_hash, poll_hash, agent, device, chosen, machine, expires_at) VALUES ('code', 'poll', 'claude', 'studio', 0, 'machine-old', ?)", Date.UTC(2027, 0, 1));
+
+  const { call, now } = start({ clerk, sql });
+  assert.deepEqual(sql.all("SELECT code_hash FROM link_requests"), [], "a request lasts minutes, so the ones from before end");
+  const { ask, poll, answer } = links(call);
+  const asked = await ask(["claude", "codex"], "studio");
+  const ana = signedIn(now, ANA);
+  assert.equal((await answer(ana, asked.code, true)).status, 200);
+  const collected = await poll(asked.poll);
+  assert.deepEqual([collected.status, (collected.body.agents as { address: string }[]).map((a) => a.address)], [201, [`${ANA}/studio/claude`, `${ANA}/studio/codex`]]);
+
+  // Starting again changes nothing, and keeps a request that waits.
+  const waiting = await ask("hermes", "laptop");
+  const again = start({ clerk, sql });
+  assert.equal((await again.call("POST", "/v1/links/poll", { body: { poll: waiting.poll } })).body.state, "waiting");
+});
+
 test("old clients: a client from before devices is told to update before anything is read or changed, and the person's sign-in is not", async () => {
   const { call, now } = start({ clerk });
   const person = signedIn(now, ANA);
