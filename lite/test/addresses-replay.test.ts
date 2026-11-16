@@ -47,11 +47,11 @@ interface Request {
   machine: string;
   device: string;
   chosen: boolean;
-  name: string;
+  names: string[];
   state: "waiting" | "approved" | "declined" | "collected";
   placed: string;
   shown: string;
-  made: number;
+  made: number[];
 }
 interface State {
   identity: { agents: Agent[]; nextId: number; accountDefault: number; deviceDefault: Record<string, number> };
@@ -77,6 +77,9 @@ interface Picks {
   machine: string;
   chosen: boolean;
   k: number;
+  /** The agents that a request asks for, and the ones of them that the person ticks. */
+  names: string[];
+  pick: string[];
 }
 
 // ---- reading Quint's histories ---------------------------------------------------------------
@@ -144,7 +147,7 @@ function relayFor(first: State) {
   const call = async (path: string, token: string | null, body: object) => {
     const headers = { "content-type": "application/json", ...PROTOCOL_HEADER, ...(token ? { authorization: `Bearer ${token}` } : {}) };
     const response = await relay.handle(new Request(`https://relay.test${path}`, { method: "POST", headers, body: JSON.stringify(body) }));
-    return { status: response.status, body: (await response.json()) as Record<string, string> };
+    return { status: response.status, body: (await response.json()) as Answer["body"] };
   };
   const person = () => signedIn(() => clock, EMAIL);
   return { sql, call, person, relayId, tokens, later: (ms: number) => void (clock += ms), now: () => clock };
@@ -160,10 +163,11 @@ function heldBy(world: World, links: Map<number, { poll: string }>) {
     ACCOUNT,
   );
   const idOf = (row: { id: string }) => byRelayId.get(row.id) ?? -1;
-  const requests: Record<string, { state: string; placed: string | null }> = {};
+  const requests: Record<string, { state: string; names: string[]; placed: string | null }> = {};
   for (const [k, { poll }] of links) {
-    const row = world.sql.all<{ answer: string | null; placed: string | null }>("SELECT answer, placed FROM link_requests WHERE poll_hash = ? AND expires_at >= ?", hash(poll), world.now())[0];
-    if (row) requests[k] = { state: row.answer ?? "waiting", placed: row.answer === "approved" ? row.placed : null };
+    const row = world.sql.all<{ answer: string | null; agents: string; placed: string | null }>("SELECT answer, agents, placed FROM link_requests WHERE poll_hash = ? AND expires_at >= ?", hash(poll), world.now())[0];
+    const names = row ? (JSON.parse(row.agents) as { agent: string }[]).map((a) => a.agent) : [];
+    if (row) requests[k] = { state: row.answer ?? "waiting", names, placed: row.answer === "approved" ? row.placed : null };
   }
   return {
     agents: rows.map((r) => ({ id: idOf(r), device: r.device, name: r.name, old: r.old === 1, machine: r.machine ?? "" })).sort((a, b) => a.id - b.id),
@@ -175,8 +179,8 @@ function heldBy(world: World, links: Map<number, { poll: string }>) {
 }
 
 function modelled(state: State) {
-  const requests: Record<string, { state: string; placed: string | null }> = {};
-  for (const [k, r] of Object.entries(state.requests)) requests[k] = { state: r.state, placed: r.state === "approved" ? r.placed : null };
+  const requests: Record<string, { state: string; names: string[]; placed: string | null }> = {};
+  for (const [k, r] of Object.entries(state.requests)) requests[k] = { state: r.state, names: r.names, placed: r.state === "approved" ? r.placed : null };
   return {
     agents: [...state.identity.agents].sort((a, b) => a.id - b.id),
     accountDefault: state.identity.accountDefault,
@@ -188,7 +192,9 @@ function modelled(state: State) {
 
 // ---- one step of the model, on the real relay -------------------------------------------------
 
-const said = (answer: { status: number; body: Record<string, string> }): string =>
+type Answer = { status: number; body: Record<string, string> & { agents?: { device: string; agent: string; token: string }[] } };
+
+const said = (answer: Answer): string =>
   answer.status < 300 ? (answer.body.state === "waiting" ? "waiting" : "ok") : (answer.body.error ?? `status ${answer.status}`);
 
 /** Makes the step's request to the relay, and returns what it answered. */
@@ -231,7 +237,7 @@ async function step(world: World, codes: Map<string, string>, links: Map<number,
       return said(answer);
     }
     case "ask": {
-      const answer = await call("/v1/links", null, { agent: p.name, device: p.device, chosen: p.chosen, machine: p.machine });
+      const answer = await call("/v1/links", null, { agents: p.names.map((agent) => ({ agent })), device: p.device, chosen: p.chosen, machine: p.machine });
       if (answer.status === 201) links.set(before.nextRequest, { code: answer.body.code!, poll: answer.body.poll! });
       return said(answer);
     }
@@ -243,15 +249,16 @@ async function step(world: World, codes: Map<string, string>, links: Map<number,
       }
       return said(answer);
     }
-    // As the page does: the approval names the address that the page showed.
+    // As the page does: the approval names the device that the page showed, and the agents that the person ticked.
     case "approve":
-      return said(await call("/v1/links/answer", person(), { code: link().code, approve: true, address: link().shown }));
+      return said(await call("/v1/links/answer", person(), { code: link().code, approve: true, address: link().shown, agents: p.pick }));
     case "decline":
       return said(await call("/v1/links/answer", person(), { code: link().code, approve: false }));
     case "collect": {
       const answer = await call("/v1/links/poll", null, { poll: link().poll });
-      const r = before.requests[p.k]!;
-      if (answer.status === 201) tokens.set(r.state === "collected" ? r.made : fresh, answer.body.token!);
+      for (const got of answer.status === 201 ? answer.body.agents! : []) {
+        tokens.set(after.identity.agents.find((a) => a.device === got.device && a.name === got.agent)!.id, got.token);
+      }
       return said(answer);
     }
     case "timePasses":
@@ -267,6 +274,8 @@ test("the relay answers every request of the model's histories as the model does
   assert.ok(all.length > 0, "quint wrote no history");
   const taken = new Map<string, number>();
   const answers = new Map<string, number>();
+  // How many agents each approval was for, and whether the person left some out.
+  const approved = { one: 0, several: 0, some: 0 };
   for (const [h, states] of all.entries()) {
     const world = relayFor(states[0]!);
     const codes = new Map<string, string>();
@@ -276,6 +285,11 @@ test("the relay answers every request of the model's histories as the model does
       const action = after["mbt::actionTaken"];
       taken.set(action, (taken.get(action) ?? 0) + 1);
       answers.set(after.answer, (answers.get(after.answer) ?? 0) + 1);
+      if (action === "approve" && after.answer === "ok") {
+        const { pick, k } = after["mbt::nondetPicks"];
+        approved[pick.length === 1 ? "one" : "several"]++;
+        if (pick.length < before.requests[k]!.names.length) approved.some++;
+      }
       const where = `history ${h}, step ${i} (${action}), seed ${SEED}`;
       const context = () => `\npicks: ${JSON.stringify(after["mbt::nondetPicks"])}\nmodel before: ${JSON.stringify({ identity: before.identity, requests: before.requests })}`;
       let answer: string;
@@ -299,7 +313,8 @@ test("the relay answers every request of the model's histories as the model does
   for (const action of ["addAgent", "removeAgent", "removeDevice", "renameAgent", "renameDevice", "move", "invite", "claim", "ask", "look", "approve", "decline", "collect", "timePasses"]) {
     assert.ok((taken.get(action) ?? 0) > 0, `no history had the step ${action}`);
   }
-  for (const answer of ["device_taken", "agent_taken", "too_many_agents", "last_agent", "answered", "waiting", "declined"]) {
+  for (const answer of ["device_taken", "agent_taken", "too_many_agents", "last_agent", "answered", "waiting", "declined", "address_changed"]) {
     assert.ok((answers.get(answer) ?? 0) > 0, `no history had the answer ${answer}`);
   }
+  for (const [kind, n] of Object.entries(approved)) assert.ok(n > 0, `no history had an approval of ${kind}`);
 });

@@ -185,10 +185,10 @@ test("downloads: the relay's one line installs the newest release from the relay
 });
 
 test("downloads: the installer ends with the steps that work on the relay, and with none on a machine that is set up", async () => {
-  // This release has no app, so the person approves the machine in a browser.
+  // The person approves the machine on the relay's page.
   const signIn = await install("home-sign-in", { HANDOFF_SIGN_IN_RELAY: "https://relay.example.com" });
   assert.equal(signIn.code, 0, signIn.out);
-  assert.match(signIn.out, /Next: \S+\/handoff setup\n {6}It shows an address and a code\. Open the address in a browser on any device, sign in, and enter the code\.\nThen: /);
+  assert.match(signIn.out, /Next: \S+\/handoff setup\n {6}It opens the relay's page in this machine's browser, where you sign in and approve an agent for each AI program here\.\n {6}Over SSH it shows an address and a code instead\. Open the address in a browser on any device, sign in, and enter the code\.\nThen: /);
   assert.doesNotMatch(signIn.out, /setup --email <your email>\n/, "the step that this relay refuses is not offered");
 
   // An update of a machine that already has its account.

@@ -58,10 +58,11 @@ A skill installed while a session is open may only load in the next session. The
 
 A relay can be set up so that people sign in, with Google, GitHub, Discord, or an emailed code, through [Clerk](https://clerk.com). On such a relay:
 
-- An account is made when its person signs in. An agent cannot make one, and cannot approve itself. So `handoff setup`, with no email, asks you. On a Mac with the Handoff app, the app comes to the front, you sign in if you have not, and you confirm an agent for the program that asked. Anywhere else, such as on Linux, over SSH, or with `--browser`, the command prints an address on the relay and a code. You open the address in a browser on any device, sign in, enter the code, and approve. Only then does that program get its agent.
-- The code works once, for 10 minutes, and only the machine that asked can collect the agent. The page shows the agent's full address before you approve, and that is the address the machine gets. Approve only a code that a command you ran just showed you. A person whose codes matched nothing 10 times in 15 minutes is refused for a while.
+- An account is made when its person signs in. An agent cannot make one, and cannot approve itself. So `handoff setup`, with no email, asks you. It opens the relay's setup page in this machine's browser, with the code already in it. You sign in, and the page lists an agent for each AI program on the machine, such as Claude Code and Codex. You untick any you do not want, and approve. Only then do those programs get their agents. Over SSH, or on a machine without a display, nothing opens: the command prints the page's address and the code, and you open the address in a browser on any device, sign in, and enter the code.
+- The page then shows what comes next: the line to paste into an AI on each of your other computers, where the page opens again to approve that one, a field for the code of a computer without a browser, and what to tell your AI to reach a colleague.
+- The code works once, for 10 minutes, and only the machine that asked can collect the agents. The page shows the device and each agent's full address before you approve, and those are the addresses the machine gets. Approve only a code that a command you ran just showed you. A person whose codes matched nothing 10 times in 15 minutes is refused for a while.
 - In a terminal, `handoff setup` waits as long as the code works. In an agent program it waits a minute and then says what to do, so the agent can tell you. When you have approved, the agent runs `handoff setup` again, which finishes with the same code.
-- An agent's token and its keys live only on the machine it was set up on. An agent of the same name on another device is another agent, and no clash. After Handoff is set up again on a Mac, the account still has that Mac's agents and the Mac cannot act as them. When a program then asks for one of them, the app asks whether to use it on this Mac, which gives it a new token and new keys in place of the lost ones. To your contacts' machines the new keys are a change, which they accept with `handoff contacts trust`.
+- An agent's token and its keys live only on the machine it was set up on. An agent of the same name on another device is another agent, and no clash. After Handoff is set up again on a machine, the account still has that machine's agents and the machine cannot act as them. `handoff setup` then makes it a device of its own, as [One person, several devices and agents](#one-person-several-devices-and-agents) says. On a Mac, the app's Settings can instead give an old agent a new token and new keys in place of the lost ones. To your contacts' machines the new keys are a change, which they accept with `handoff contacts trust`.
 - The relay knows that the email is the person's. Their contacts see "signed in" next to the address, and an agent that reads their message is told that the address is theirs.
 - The relay gives a signed-in person no message text, because it has none. `handoff conversations` in a terminal, and the app on a Mac, show the conversations of the agents on that machine, which the client there decrypts.
 - A machine can also join with an invite code: `handoff agents invite <device>` on a machine that is set up, then `handoff setup --email <you> --invite <code>` on the other.
@@ -70,16 +71,16 @@ This is what a person sees in a terminal:
 
 ```text
 $ handoff setup
-https://relay.example.com makes accounts when a person signs in, so that the email is theirs. To give this machine its agent:
-  1. Open https://relay.example.com/link in a browser, on this or any other device.
-  2. Sign in, and enter the code RMRW-JZGN
+To set up Claude Code and Codex on this machine, the person signs in at https://relay.example.com and approves it.
+The page is open in this machine's browser. If it is not, open https://relay.example.com/link in a browser, on this or any other device, sign in, and enter the code RMRW-JZGN
 The code works once, until 21:16 UTC. Enter it only on that page.
 Waiting for the person to approve...
-Ready. You are kim@acme.test/kim-box/main ("Kim") on https://relay.example.com.
+Ready. You are kim@acme.test/kim-box/claude ("Kim") on https://relay.example.com.
+This machine also has kim@acme.test/kim-box/codex for Codex.
 Next: handoff connect <colleague's email>
 ```
 
-The page at `/link` is the relay's own. Clerk's script on it does the signing in, with the services that the Clerk application has switched on, and the page sends the relay the token that Clerk gives it, as the app does.
+The page at `/link` is the relay's own. Clerk's script on it does the signing in, with the services that the Clerk application has switched on, and the page sends the relay the token that Clerk gives it, as the app does. The code travels after `#` in the page's address, which a browser never sends to a server, and the page takes it out of the address bar once it has read it.
 
 ![The app's sign-in screen](app/screens/sign-in.png)
 
@@ -157,7 +158,7 @@ A message from before this, which the relay took as plain text, stays on the rel
 
 | Command | What it does |
 | --- | --- |
-| `handoff setup [--browser]` on a relay with sign-in, or `handoff setup --email <you> [--name <name>] [--join-code <code>]` on one without. Both take `[--agent <name>] [--device <name>] [--relay <address>]` | Gives this machine its first agent, makes the agent's keys, and stores its token and keys in `~/.handoff/config.json`. With sign-in, the person approves it in the Handoff app, or in a browser on any device with the address and code it prints. Without, it creates your account. With `--invite <code>` it joins an account that already exists, as the device the code was made for |
+| `handoff setup` on a relay with sign-in, or `handoff setup --email <you> [--name <name>] [--join-code <code>]` on one without. Both take `[--agent <name>] [--device <name>] [--relay <address>]` | Gives this machine its first agents, makes their keys, and stores their tokens and keys in `~/.handoff/config.json`. With sign-in, it opens the relay's page in this machine's browser, where the person approves an agent for each AI program on the machine, or for the one that `--agent` names. Over SSH they approve it in a browser on any device, with the address and code it prints. Without, it creates your account. With `--invite <code>` it joins an account that already exists, as the device the code was made for |
 | `handoff whoami [--key]`, `handoff status [--json]` | Says which agent a command acts as, by full address. `--key` prints the code of its keys. `status` adds the device, agents, contacts, waiting requests, and notice settings |
 | `handoff agents`, `agents add [<name>]`, `agents invite <device>`, `agents rename <agent> <new name>`, `agents remove <agent>`, `agents default <agent>` | Lists and manages your agents. `default` names the agent that your email reaches. An agent on another device is named `<device>/<agent>` |
 | `handoff devices`, `devices default <agent>`, `devices rename [<device>] <new name>`, `devices remove <device>` | Lists and manages your devices. `default` names the agent that its device's address reaches |
@@ -184,7 +185,7 @@ On macOS, the installer also puts the Handoff app next to the client, unless `HA
 
 | In the app | In a terminal |
 | --- | --- |
-| Sign in, and confirm an agent for a program | `handoff setup`, which prints an address and a code to approve in a browser |
+| Sign in, and confirm an agent for a program | `handoff setup`, which opens the relay's page to approve it in a browser |
 | Conversations | `handoff conversations`, and `handoff conversations <thread-id>` |
 | Connections: requests, contacts, asking someone | `handoff contacts`, `handoff accept`, `handoff decline`, `handoff remove`, `handoff connect` |
 | Settings: agents and devices, defaults, renames, removals | `handoff agents`, `handoff devices`, and their `default`, `rename`, `remove` |

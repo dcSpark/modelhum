@@ -1,4 +1,4 @@
-// The relay's page where a person gives a machine its agent (rule A-18), in a real browser:
+// The relay's page where a person sets Handoff up (rule A-18), in a real browser:
 // headless Chrome, driven over the DevTools protocol, with the client as a separate process.
 // Clerk's script is a stand-in (browser.ts). It signs the person in at a click and gives the
 // page a token signed the way Clerk signs one. So this checks the page, the relay, and the
@@ -8,8 +8,8 @@
 // to keep a picture of each step.
 
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { eventually, findChrome, launch, shown, standInClerk, text } from "./browser.ts";
 import { clerkAt } from "./fake-clerk.ts";
@@ -24,34 +24,63 @@ const { relay, machine } = relayAndMachines({ clerk: clerkAt(clerkScript.url) })
 
 const CODE_SHOWN = /enter the code ([A-Z]{4}-[A-Z]{4})\n/;
 
-test("A-18: in a browser, the person signs in, enters the code, sees the agent's address, and approves, and the machine is then set up", { skip }, async () => {
+/** The address that setup opened in the browser of the test's machine, which the test opens in headless Chrome instead. */
+const openedFor = (who: ReturnType<typeof machine>) => until(() => {
+  const file = join(dirname(who.home), `${basename(who.home)}-asked.log`);
+  return existsSync(file) && readFileSync(file, "utf8").trim().split("\n")[0];
+}, "the page that setup opens");
+
+const stateOf = (step: string) => `document.querySelector("#step-${step}").dataset.state`;
+
+test("A-18: in a browser, the page that setup opens has its code, and the person signs in, ticks the AIs, approves, and is shown what comes next", { skip }, async () => {
   const browser = await launch(chrome!);
   try {
     clerkScript.as("kim@acme.test", "Kim");
     const kim = machine("kim");
-    const setup = kim.start(["setup", "--browser"], undefined, { CLAUDECODE: "1" });
+    for (const folder of [".claude", ".codex"]) mkdirSync(join(kim.userHome, folder), { recursive: true });
+    const setup = kim.start(["setup"], undefined, { CLAUDECODE: "1" });
     const code = await until(() => CODE_SHOWN.exec(setup.output().stdout)?.[1], "the code");
+    const address = await openedFor(kim);
+    assert.equal(address, `${relay.url}/link#${code}`);
 
-    const page = await browser.open(`${relay.url}/link`);
+    const page = await browser.open(address);
     await eventually(() => page.run<boolean>(shown("#stand-in-sign-in")), "the sign-in");
+    assert.equal(await page.run(text(".lede")), "Your AI can hand work to another AI, on your other machine or a colleague's. Messages are encrypted on your machine, so the network relay in between can't read them.");
+    assert.deepEqual(await page.run(`[...document.querySelectorAll(".step")].map((step) => step.dataset.state)`), ["current", "later", "later", "later"]);
+    assert.equal(await page.run("location.hash"), "", "the code leaves the address bar");
     await page.picture("1-sign-in");
+    // A sign-in that leaves the page and comes back keeps the code, in this tab.
+    await page.run("location.reload()");
+    await eventually(() => page.run<boolean>(shown("#stand-in-sign-in")), "the sign-in again");
     await page.run(`document.querySelector("#stand-in-sign-in").click()`);
-    await eventually(() => page.run<boolean>(shown("#code")), "the field for the code");
-    await page.run(`document.querySelector("#code").value = ${JSON.stringify(code.toLowerCase())}; document.querySelector("#code-form").requestSubmit()`);
-    await eventually(() => page.run<boolean>(shown("#approve")), "what the machine asks");
-    assert.equal(await page.run(text("#asks")), "Claude Code on a machine asks to be your agent kim@acme.test/kim/claude.");
-    await page.picture("2-confirm");
+    await eventually(() => page.run<boolean>(shown("#approve")), "what the machine asks, without typing the code");
+    assert.equal(await page.run(text("#who-email")), "kim@acme.test");
+    assert.equal(await page.run(text("#asks")), "A machine asks to be your device kim@acme.test/kim, with an agent for each AI that you tick.");
+    assert.equal(await page.run(text("#shown-code")), code);
+    assert.deepEqual(await page.run(`[...document.querySelectorAll(".choice")].map((choice) => [choice.querySelector("span").textContent, choice.querySelector("code").textContent, choice.querySelector("input").checked])`), [
+      ["Claude Code", "kim@acme.test/kim/claude", true],
+      ["Codex", "kim@acme.test/kim/codex", true],
+    ]);
+    assert.equal(await page.run(text("#approve")), "Approve 2 agents");
+    await page.picture("2-approve");
+    await page.run(`for (const box of document.querySelectorAll(".choice input")) box.click()`);
+    assert.deepEqual([await page.run(text("#approve")), await page.run("document.querySelector('#approve').disabled")], ["Tick an AI to approve", true]);
+    await page.run(`for (const box of document.querySelectorAll(".choice input")) box.click()`);
     await page.run(`document.querySelector("#approve").click()`);
     assert.equal(
-      await eventually(() => page.run<string>(text("#message")), "the answer"),
-      "Approved. The machine sets up kim@acme.test/kim/claude by itself. You can close this page.",
+      await eventually(() => page.run<string>(text("#approved")), "the answer"),
+      "Approved kim@acme.test/kim/claude and kim@acme.test/kim/codex. The machine sets them up by itself.",
     );
-    await page.picture("3-approved");
+    assert.deepEqual(await page.run(`[...document.querySelectorAll(".step")].map((step) => step.dataset.state)`), ["done", "done", "current", "current"]);
+    assert.equal(await page.run<boolean>(`document.querySelector("#more-slot").contains(document.querySelector("#code-form"))`), true, "the next code goes in the step for other machines");
+    assert.match(await page.run<string>(text("#prompt")), /^Set up Handoff for me\. Run `.+` and follow what it prints\.$/);
+    assert.match(await page.run<string>(text("#invite")), /^I use Handoff, so that our AI agents can pass work to each other\. To set it up, paste this into your AI: Set up Handoff for me\./);
+    await page.picture("3-what-comes-next");
     assert.deepEqual(page.problems, [], "the page threw nothing, and the browser refused nothing that it loads");
 
     const done = await setup.done;
     assert.equal(done.code, 0, done.stderr);
-    assert.match(done.stdout, /\nReady\. You are kim@acme\.test\/kim\/claude \("Kim"\) on /);
+    assert.match(done.stdout, /\nReady\. You are kim@acme\.test\/kim\/claude \("Kim"\) on \S+\.\nThis machine also has kim@acme\.test\/kim\/codex for Codex\.\n/);
   } finally {
     await browser.close();
   }
@@ -62,9 +91,10 @@ test("A-18: in a browser, a wrong code says so, and a request that the person de
   try {
     clerkScript.as("lou@acme.test", "Lou");
     const lou = machine("lou");
-    const setup = lou.start(["setup", "--browser", "--wait", "60"]);
+    const setup = lou.start(["setup", "--wait", "60"]);
     const code = await until(() => CODE_SHOWN.exec(setup.output().stdout)?.[1], "the code");
 
+    // The person opens the page on another device, without the code in its address.
     const page = await browser.open(`${relay.url}/link`);
     await eventually(() => page.run<boolean>(shown("#stand-in-sign-in")), "the sign-in");
     await page.run(`document.querySelector("#stand-in-sign-in").click()`);
@@ -74,10 +104,11 @@ test("A-18: in a browser, a wrong code says so, and a request that the person de
     assert.match(await eventually(() => page.run<string>(text("#message")), "the refusal"), /^No machine waits with this code\./);
     await page.picture("4-wrong-code");
 
-    await page.run(`document.querySelector("#code").value = ${JSON.stringify(code)}; document.querySelector("#code-form").requestSubmit()`);
+    await page.run(`document.querySelector("#code").value = ${JSON.stringify(code.toLowerCase())}; document.querySelector("#code-form").requestSubmit()`);
     await eventually(() => page.run<boolean>(shown("#decline")), "what the machine asks");
+    assert.deepEqual(await page.run(`[...document.querySelectorAll(".choice span")].map((name) => name.textContent)`), ["The agent main"]);
     await page.run(`document.querySelector("#decline").click()`);
-    assert.equal(await eventually(() => page.run<string>(text("#message")), "the answer"), "Declined. The machine gets no agent.");
+    assert.equal(await eventually(() => page.run<string>(text("#approved")), "the answer"), "Declined. That machine gets no agent.");
     const done = await setup.done;
     assert.equal(done.code, 3);
     assert.match(done.stderr, /the person declined this machine's request in the browser, so nothing was set up\./);
@@ -87,12 +118,12 @@ test("A-18: in a browser, a wrong code says so, and a request that the person de
   }
 });
 
-test("A-18: in a browser, the person approves the machine that the page shows, also when they entered another code while the first was looked up", { skip }, async () => {
+test("A-18: in a browser, the person approves the machine that the page shows, also when they entered another code while the first was looked up, and then the other machine", { skip }, async () => {
   const browser = await launch(chrome!);
   try {
     clerkScript.as("mia@acme.test", "Mia");
     const [desk, shed] = [machine("mia-desk"), machine("mia-shed")];
-    const setups = [desk.start(["setup", "--browser", "--wait", "60"]), shed.start(["setup", "--browser", "--wait", "60"])];
+    const setups = [desk.start(["setup", "--wait", "60"]), shed.start(["setup", "--wait", "60"])];
     const [first, second] = await Promise.all(setups.map((setup) => until(() => CODE_SHOWN.exec(setup.output().stdout)?.[1], "the code")));
 
     const page = await browser.open(`${relay.url}/link`);
@@ -105,9 +136,10 @@ test("A-18: in a browser, the person approves the machine that the page shows, a
       window.held = [];
       window.fetch = async (...args) => {
         const answer = await real(...args);
-        if (String(args[0]).endsWith("/v1/links/look")) await new Promise((resolve) => window.held.push(resolve));
+        if (String(args[0]).endsWith("/v1/links/look") && window.holding) await new Promise((resolve) => window.held.push(resolve));
         return answer;
       };
+      window.holding = true;
     })()`);
     const enter = (code: string) => page.run(`document.querySelector("#code").value = ${JSON.stringify(code)}; document.querySelector("#code-form").requestSubmit()`);
     await enter(first!);
@@ -120,11 +152,21 @@ test("A-18: in a browser, the person approves the machine that the page shows, a
     assert.equal(await page.run<boolean>(shown("#approve")), false, "the answer to the code that the person replaced is not shown");
     await page.run("window.held[1]()");
     await eventually(() => page.run<boolean>(shown("#approve")), "what the machine asks");
-    assert.equal(await page.run(text("#asks")), "A program on a machine asks to be your agent mia@acme.test/mia-shed/main.");
+    assert.equal(await page.run(text("#asks")), "A machine asks to be your device mia@acme.test/mia-shed, with an agent for each AI that you tick.");
     await page.run(`document.querySelector("#approve").click()`);
-    assert.equal(await eventually(() => page.run<string>(text("#message")), "the answer"), "Approved. The machine sets up mia@acme.test/mia-shed/main by itself. You can close this page.");
+    await eventually(() => page.run<boolean>(`${stateOf("more")} === "current"`), "the step for other machines");
+    assert.equal(await page.run(text("#approved")), "Approved mia@acme.test/mia-shed/main. The machine sets it up by itself.");
     assert.match((await setups[1]!.done).stdout, /\nReady\. You are mia@acme\.test\/mia-shed\/main /);
     assert.equal(setups[0]!.ended(), false, "the other machine still waits");
+
+    // The other machine's code goes in the step for other machines.
+    await page.run("window.holding = false");
+    await eventually(() => page.run<boolean>(shown("#code")), "the field for another code");
+    await enter(first!);
+    await eventually(() => page.run<boolean>(shown("#approve")), "what the other machine asks");
+    await page.run(`document.querySelector("#approve").click()`);
+    await eventually(() => page.run<boolean>(`document.querySelectorAll("#approved li").length === 2`), "the second answer");
+    assert.match((await setups[0]!.done).stdout, /\nReady\. You are mia@acme\.test\/mia-desk\/main /);
   } finally {
     await browser.close();
   }

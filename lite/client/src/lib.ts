@@ -219,6 +219,11 @@ export function deviceName(): string {
 /** The agent programs Handoff knows by name, and what people call them. */
 export const PROGRAMS: Record<string, string> = { claude: "Claude Code", codex: "Codex", grok: "Grok", muse: "Muse", openclaw: "OpenClaw", hermes: "Hermes" };
 
+/** The folder that a program keeps, which says that it is on this machine. The installer looks at the same ones. */
+const folderOf = (program: string): string => (program === "muse" ? join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "muse") : join(homedir(), `.${program}`));
+
+export const programsHere = (): string[] => Object.keys(PROGRAMS).filter((program) => existsSync(folderOf(program)));
+
 /**
  * The program this command runs in, when it can tell: claude inside Claude Code, codex inside
  * Codex, openclaw inside OpenClaw. These three mark the commands they run. Grok, Muse and
@@ -416,25 +421,31 @@ export async function settle(chosenDevice?: string): Promise<Machine | null> {
   return locked(() => settleLocked(loadStored() ?? stored, chosenDevice));
 }
 
+/** New agents for this machine, by name: the token of each, and the program it is for. */
+export type NewAgents = Record<string, { token: string; for?: string }>;
+
 /**
- * Puts a new agent on this machine: its token is saved, its keys are made here, and the relay
- * is given their public halves. The agent is ready only after that. `first` is what config.json
- * holds when this is the machine's first agent.
+ * Puts new agents on this machine: their tokens are saved, their keys are made here, and the
+ * relay is given the public halves. An agent is ready only after that. `first` is what
+ * config.json holds when these are the machine's first agents.
  */
-export async function enroll(first: Stored, name: string, agent: { token: string; for?: string }): Promise<Machine>;
-/** With `fits`, an agent joins a machine that is set up already only when `fits` says so of what is there, and null is the answer when it does not. */
-export async function enroll(first: Stored, name: string, agent: { token: string; for?: string }, fits: (stored: Stored) => boolean): Promise<Machine | null>;
-export async function enroll(first: Stored, name: string, agent: { token: string; for?: string }, fits?: (stored: Stored) => boolean): Promise<Machine | null> {
-  return locked(async () => {
-    const there = loadStored();
-    if (there && fits && !fits(there)) return null;
-    const stored = there ?? first;
+export const enroll = (first: Stored, agents: NewAgents): Promise<Machine> => locked(async () => (await enrollLocked(first, agents, () => true))!);
+
+/**
+ * enroll, for a caller that holds the lock. The agents join a machine that is set up already
+ * only when `fits` says so of what is there, and null is the answer when it does not.
+ */
+export async function enrollLocked(first: Stored, agents: NewAgents, fits: (stored: Stored) => boolean): Promise<Machine | null> {
+  const there = loadStored();
+  if (there && !fits(there)) return null;
+  const stored = there ?? first;
+  for (const [name, agent] of Object.entries(agents)) {
     // An agent that this machine already has keeps its keys, so its contacts see no change.
     const keys = stored.agents[name]?.keys;
     stored.agents[name] = { ...agent, ...(keys ? { keys } : {}) };
-    saveStored(stored);
-    return settleLocked(stored);
-  });
+  }
+  saveStored(stored);
+  return settleLocked(stored);
 }
 
 /** Changes config.json in one step that no other handoff command can come between. */
