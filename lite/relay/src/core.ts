@@ -59,6 +59,8 @@ export interface RelayOptions {
   now?: () => number;
   /** Upper bound for one long-poll, in milliseconds. */
   maxWaitMs?: number;
+  /** How many agents an identity holds, for a model's small world (lite/test/addresses-replay.test.ts). Otherwise LIMITS.agentsPerAccount. */
+  agentsPerAccount?: number;
 }
 
 export interface Relay {
@@ -658,6 +660,7 @@ export function createRelay(opts: RelayOptions): Relay {
   const { sql } = opts;
   const now = opts.now ?? Date.now;
   const maxWaitMs = opts.maxWaitMs ?? LIMITS.waitSeconds * 1000;
+  const agentLimit = opts.agentsPerAccount ?? LIMITS.agentsPerAccount;
   const version = opts.version ?? "dev";
   const has = (query: string): boolean => {
     try {
@@ -772,7 +775,7 @@ export function createRelay(opts: RelayOptions): Relay {
     for (const agent of devices) sql.run("UPDATE agents SET device_default = 1 WHERE id = ?", agent.id);
   }
 
-  const tooManyAgents = () => new HttpError(400, "too_many_agents", `an identity holds at most ${LIMITS.agentsPerAccount} agents, on all of its devices together`);
+  const tooManyAgents = () => new HttpError(400, "too_many_agents", `an identity holds at most ${agentLimit} agents, on all of its devices together`);
 
   const deviceTaken = (device: string) => new HttpError(409, "device_taken", `this identity's device ${device} is another machine. A device is one machine, so this one needs a name of its own`);
 
@@ -805,7 +808,7 @@ export function createRelay(opts: RelayOptions): Relay {
   const agentTaken = (device: string, name: string) => new HttpError(409, "agent_taken", `the device ${device} already has an agent named ${name}`);
 
   /** Whether the identity has no place left for one more agent, counting what the person approved (rules A-8 and A-18). */
-  const full = (account: string, link: string | null = null) => agentsOf(account).length + heldFor(account, link).length >= LIMITS.agentsPerAccount;
+  const full = (account: string, link: string | null = null) => agentsOf(account).length + heldFor(account, link).length >= agentLimit;
 
   /** Whether the identity has the device, or the person approved a machine as it. */
   const deviceExists = (account: string, device: string) => agentsOf(account).some((a) => a.device === device) || heldFor(account).some((h) => h.placed === device);
@@ -1284,7 +1287,7 @@ export function createRelay(opts: RelayOptions): Relay {
     const agents = agentsOf(me.id);
     const held = heldFor(me.id, link.code_hash);
     const free = (device: string) => !agents.some((a) => a.device === device && keepsOff(a, link.machine)) && !held.some((h) => h.placed === device && h.machine !== link.machine);
-    const names = link.chosen === 1 ? [link.device] : Array.from({ length: LIMITS.agentsPerAccount + 1 }, (_, i) => numbered(link.device, i + 1));
+    const names = link.chosen === 1 ? [link.device] : Array.from({ length: agentLimit + 1 }, (_, i) => numbered(link.device, i + 1));
     const device = names.find(free) ?? link.device;
     admit(me, device, link.agent, link.machine, link.code_hash);
     return device;
