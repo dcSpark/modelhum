@@ -21,10 +21,12 @@ module addresses {
   // agent from before devices, and for one that the person made without naming a machine.
   type Agent = { id: int, device: str, name: str, old: bool, machine: str }
 
-  // A machine's request for an agent, which the person answers in a browser (A-18). state is
-  // waiting, approved, declined, or collected. placed is the device that the person approved it
-  // on, and shown the device that the page showed them then. made is the agent it became.
-  type Request = { machine: str, device: str, chosen: bool, name: str, state: str, placed: str, shown: str, made: int }
+  // A machine's request for agents, one for each program on it, which the person answers in a
+  // browser (A-18). names are the agents it asks for, in order, and once the person approved it
+  // the ones they ticked. state is waiting, approved, declined, or collected. placed is the
+  // device that the person approved it on, and shown the device that the page showed them then.
+  // made is the agents it became.
+  type Request = { machine: str, device: str, chosen: bool, names: List[str], state: str, placed: str, shown: str, made: Set[int] }
 
   // nico@example.com, nico@example.com/studio, nico@example.com/studio/claude
   type Address = Bare | Short(str) | Full({ device: str, name: str })
@@ -56,6 +58,9 @@ module addresses {
   // history can be checked.
   pure val REQUESTS = 2
   pure val STEPS = 4
+  // What a request asks for: one agent or both, in either order, since the program that runs
+  // setup comes first.
+  pure val ASKS = Set(["claude"], ["codex"], ["claude", "codex"], ["codex", "claude"])
 
   pure val ADDRESSES: Set[Address] =
     Set(Bare)
@@ -76,6 +81,11 @@ module addresses {
     if (table.keys().contains(key)) Set(table.get(key)) else Set()
 
   pure def without(m: int -> Request, key: int): int -> Request = m.keys().exclude(Set(key)).mapBy(k => m.get(k))
+
+  pure def asSet(l: List[str]): Set[str] = l.foldl(Set(), (s, x) => s.union(Set(x)))
+
+  // What the person can approve of a request: one or more of the agents it asks for, in its order.
+  pure def picks(l: List[str]): Set[List[str]] = asSet(l).powerset().exclude(Set(Set())).map(s => l.select(x => s.contains(x)))
 
   // The agents an address reaches. Rule A-1 says this is never more than one.
   pure def resolve(i: Identity, address: Address): Set[int] =
@@ -105,9 +115,11 @@ module addresses {
   // ---- what the relay checks before an agent joins a device ------------------------------------
 
   // The requests that the person approved and whose machines have yet to collect their agents,
-  // other than `self`. Each holds its device for its machine, its name there, and a place under
-  // the limit, as the agent it becomes will (A-18).
+  // other than `self`. Each holds its device for its machine, its names there, and a place under
+  // the limit for each, as the agents it becomes will (A-18).
   pure def held(rs: int -> Request, self: int): Set[int] = rs.keys().filter(k => k != self and rs.get(k).state == "approved")
+
+  pure def heldCount(rs: int -> Request, self: int): int = held(rs, self).fold(0, (n, k) => n + rs.get(k).names.length())
 
   // An agent on a device keeps `machine` off it when it is of another machine, or from before
   // devices (A-9, A-15). The person, who names no machine, is kept off only by the second.
@@ -120,16 +132,16 @@ module addresses {
 
   pure def nameTaken(i: Identity, rs: int -> Request, device: str, name: str, selfAgent: int, selfRequest: int): bool = or {
     i.agents.exists(a => a.id != selfAgent and a.device == device and a.name == name),
-    held(rs, selfRequest).exists(k => rs.get(k).placed == device and rs.get(k).name == name),
+    held(rs, selfRequest).exists(k => rs.get(k).placed == device and asSet(rs.get(k).names).contains(name)),
   }
 
-  pure def full(i: Identity, rs: int -> Request, selfRequest: int): bool = i.agents.size() + held(rs, selfRequest).size() >= LIMIT
+  pure def full(i: Identity, rs: int -> Request, selfRequest: int, adding: int): bool = i.agents.size() + heldCount(rs, selfRequest) + adding > LIMIT
 
-  // What the relay answers when an agent asks to join a device, in the order that it checks.
-  pure def admit(i: Identity, rs: int -> Request, device: str, name: str, machine: str, selfRequest: int): str =
+  // What the relay answers when agents ask to join a device, in the order that it checks.
+  pure def admit(i: Identity, rs: int -> Request, device: str, names: List[str], machine: str, selfRequest: int): str =
     if (deviceTaken(i, rs, device, machine, 0, selfRequest)) "device_taken"
-    else if (nameTaken(i, rs, device, name, 0, selfRequest)) "agent_taken"
-    else if (full(i, rs, selfRequest)) "too_many_agents"
+    else if (asSet(names).exists(name => nameTaken(i, rs, device, name, 0, selfRequest))) "agent_taken"
+    else if (full(i, rs, selfRequest, names.length())) "too_many_agents"
     else "ok"
 
   // The machine that an agent joins a device as: the one it names, or else the device's own.
@@ -158,6 +170,10 @@ module addresses {
     ...withAgents(i, i.agents.union(Set({ id: i.nextId, device: device, name: name, old: false, machine: machine }))),
     nextId: i.nextId + 1,
   }
+
+  // Agents that join a device together, in their order, so the first is the oldest of them.
+  pure def withNewAgents(i: Identity, device: str, names: List[str], machine: str): Identity =
+    names.foldl(i, (j, name) => withAgent(j, device, name, machine))
 
   pure def deviceRenamed(i: Identity, from: str, target: str): Identity = {
     val agents = i.agents.map(a => if (a.device == from) { ...a, device: target } else a)
@@ -216,7 +232,7 @@ module addresses {
     nondet by = MACHINES.union(Set("")).oneOf()
     nondet device = NAMED.oneOf()
     nondet name = NAMES.oneOf()
-    val said = admit(identity, requests, device, name, by, 0)
+    val said = admit(identity, requests, device, [name], by, 0)
     all {
       by != "" implies identity.agents != Set(),
       if (said == "ok") become(withAgent(identity, device, name, joinsAs(identity, device, by)), requests, invites, said) else refuse(said),
@@ -323,7 +339,7 @@ module addresses {
     nondet device = NAMED.oneOf()
     all {
       if (deviceExists(identity, requests, device)) refuse("device_taken")
-      else if (full(identity, requests, 0)) refuse("too_many_agents")
+      else if (full(identity, requests, 0, 1)) refuse("too_many_agents")
       else become(identity, requests, invites.union(Set(device)), "ok"),
       seen' = seen,
       nextRequest' = nextRequest,
@@ -336,7 +352,7 @@ module addresses {
     nondet device = invites.oneOf()
     nondet machine = MACHINES.oneOf()
     nondet name = NAMES.oneOf()
-    val said = admit(identity, requests, device, name, machine, 0)
+    val said = admit(identity, requests, device, [name], machine, 0)
     all {
       if (said == "ok") become(withAgent(identity, device, name, machine), requests, invites.exclude(Set(device)), said) else refuse(said),
       seen' = seen,
@@ -351,8 +367,8 @@ module addresses {
     nondet machine = MACHINES.oneOf()
     nondet chosen = Set(true, false).oneOf()
     nondet device = (if (chosen) Set("studio", "laptop") else Set(COMPUTER)).oneOf()
-    nondet name = NAMES.oneOf()
-    val r = { machine: machine, device: device, chosen: chosen, name: name, state: "waiting", placed: "", shown: "", made: 0 }
+    nondet names = ASKS.oneOf()
+    val r = { machine: machine, device: device, chosen: chosen, names: names, state: "waiting", placed: "", shown: "", made: Set() }
     all {
       become(identity, requests.put(nextRequest, r), invites, "ok"),
       seen' = seen,
@@ -365,7 +381,7 @@ module addresses {
     nondet k = requests.keys().oneOf()
     val r = requests.get(k)
     val device = place(identity, requests, k)
-    val said = if (r.state != "waiting") "answered" else admit(identity, requests, device, r.name, r.machine, k)
+    val said = if (r.state != "waiting") "answered" else admit(identity, requests, device, r.names, r.machine, k)
     all {
       refuse(said),
       seen' = if (said == "ok") seen.put(k, device) else seen,
@@ -373,16 +389,18 @@ module addresses {
     },
   }
 
-  // The page approves the address that it showed, and the relay approves only that one.
+  // The page approves the device that it showed, with the agents that the person ticked, and
+  // the relay approves only that.
   action approve = all {
     seen.keys().exists(k => requests.keys().contains(k)),
     nondet k = seen.keys().filter(k => requests.keys().contains(k)).oneOf()
     val r = requests.get(k)
+    nondet pick = picks(r.names).oneOf()
     val device = place(identity, requests, k)
-    val placed = if (r.state != "waiting") "answered" else admit(identity, requests, device, r.name, r.machine, k)
+    val placed = if (r.state != "waiting") "answered" else admit(identity, requests, device, pick, r.machine, k)
     val said = if (placed == "ok" and device != seen.get(k)) "address_changed" else placed
     all {
-      if (said == "ok") become(identity, requests.set(k, { ...r, state: "approved", placed: device, shown: seen.get(k) }), invites, said) else refuse(said),
+      if (said == "ok") become(identity, requests.set(k, { ...r, names: pick, state: "approved", placed: device, shown: seen.get(k) }), invites, said) else refuse(said),
       seen' = seen,
       nextRequest' = nextRequest,
     },
@@ -399,17 +417,19 @@ module addresses {
     },
   }
 
-  // The machine collects its agent. One that asks again, after it collected, gets a new token.
+  // The machine collects its agents. One that asks again, after it collected, gets new tokens
+  // for the ones that are still there.
   action collect = all {
     requests != Map(),
     nondet k = requests.keys().oneOf()
     val r = requests.get(k)
-    val said = if (r.state == "approved") admit(identity, requests, r.placed, r.name, r.machine, k) else ""
+    val said = if (r.state == "approved") admit(identity, requests, r.placed, r.names, r.machine, k) else ""
+    val made = r.names.indices().map(n => identity.nextId + n)
     all {
       if (r.state == "waiting") refuse("waiting")
       else if (r.state == "declined") become(identity, without(requests, k), invites, "declined")
-      else if (r.state == "collected") refuse(if (ids(identity.agents).contains(r.made)) "ok" else "no_such_link")
-      else if (said == "ok") become(withAgent(identity, r.placed, r.name, r.machine), requests.set(k, { ...r, state: "collected", made: identity.nextId }), invites, "ok")
+      else if (r.state == "collected") refuse(if (r.made.exists(id => ids(identity.agents).contains(id))) "ok" else "no_such_link")
+      else if (said == "ok") become(withNewAgents(identity, r.placed, r.names, r.machine), requests.set(k, { ...r, state: "collected", made: made }), invites, "ok")
       else become(identity, without(requests, k), invites, said),
       seen' = seen,
       nextRequest' = nextRequest,
@@ -467,7 +487,7 @@ module addresses {
 
   // A-8 and A-18: an identity holds at most the limit of agents, counting the ones that the
   // person approved and that their machines have yet to collect.
-  val withinTheLimit = identity.agents.size() + held(requests, 0).size() <= LIMIT
+  val withinTheLimit = identity.agents.size() + heldCount(requests, 0) <= LIMIT
 
   // A-9: an agent from before devices is reached by the two-part address it had, until its
   // machine takes a name or the person changes that device.
@@ -493,7 +513,7 @@ module addresses {
   // getting that agent there.
   val approvedCanBeCollected = held(requests, 0).forall(k => {
     val r = requests.get(k)
-    admit(identity, requests, r.placed, r.name, r.machine, k) == "ok"
+    admit(identity, requests, r.placed, r.names, r.machine, k) == "ok"
   })
 
   val allRules = and {

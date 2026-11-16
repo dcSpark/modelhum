@@ -7,7 +7,7 @@
 // at login.
 
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, identity, loadStored, NOT_SET_UP, only, out, pickAgent, plural, PROGRAMS, RelayError, settle, unmarked, VERSION, who, whoAmI, writeAtomic, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
@@ -15,27 +15,6 @@ import { hooksState, launchdStart, run, watcherState, xml } from "./notices.ts";
 
 const MENU_LABEL = "io.dcspark.handoff.menu";
 const menuPlist = () => join(homedir(), "Library", "LaunchAgents", `${MENU_LABEL}.plist`);
-
-/**
- * Asks the Handoff app on this Mac for something, through an address of its own that macOS
- * hands to it, starting the app if it is not open. Returns false where there is no app.
- * The app shows the person what was asked and does nothing until they agree.
- */
-export function askApp(request: string): boolean {
-  const address = `io.dcspark.handoff://${request}`;
-  // Tests read what was asked from a file, which stands in for the app.
-  if (process.env.HANDOFF_OPEN_FILE) {
-    appendFileSync(process.env.HANDOFF_OPEN_FILE, `${address}\n`);
-    return true;
-  }
-  const program = platform() === "darwin" ? appProgram() : null;
-  if (!program) return false;
-  const bundle = dirname(dirname(dirname(program)));
-  const child = spawn("open", ["-a", bundle, address], { stdio: "ignore", detached: true, env: unmarked() });
-  child.on("error", () => {});
-  child.unref();
-  return true;
-}
 
 /**
  * What `handoff status --json` prints. The Handoff app reads it to know this machine.

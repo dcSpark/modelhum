@@ -57,26 +57,6 @@ struct RootView: View {
     } message: {
       Text(verbatim: model.problem ?? "")
     }
-    // A program on this Mac asked for an agent. It gets one only when the person agrees here.
-    .alert("Add an agent for \(programName(model.asked?.program) ?? "a program on this Mac")?", isPresented: Binding(get: { model.asked != nil && model.loaded && model.signedIn && model.lost == nil && model.problem == nil }, set: { _ in })) {
-      Button("Add") { Task { await model.answerAsked(agree: true) } }
-      Button("Not now", role: .cancel) { Task { await model.answerAsked(agree: false) } }
-    } message: {
-      Text(verbatim: "It asked to send and read Handoff messages as \(model.asked.map(model.address) ?? ""). Add it only if you just asked that program to set up Handoff.")
-    }
-    // This Mac's device has the agent already, and the Mac holds no key for it. The same name on
-    // another device is no clash, so this is the only choice that is left.
-    .alert("This Mac lost the key of \(model.lost?.agent ?? "")", isPresented: Binding(get: { model.lost != nil && model.problem == nil }, set: { _ in })) {
-      Button("Use it on this Mac") {
-        if let request = model.lost {
-          model.lost = nil
-          Task { await model.useHere(request) }
-        }
-      }
-      Button("Cancel", role: .cancel) { model.lost = nil }
-    } message: {
-      Text(verbatim: "Your account has the agent \(model.lost.map(model.address) ?? ""), and this Mac holds no key for it. That is so when Handoff was set up again on this Mac. Using it here replaces the lost key with a new one. What the agent had not read can then no longer be read, and your contacts' machines ask them to accept the new key. If \(model.lost?.device ?? "that device") is another computer of yours with the same name, cancel, because the agent would stop working there. Set this Mac up under a name of its own instead: handoff setup --device <name>")
-    }
     .alert("One more step", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
       Button("OK") { model.notice = nil }
     } message: {
@@ -551,9 +531,9 @@ struct SettingsView: View {
           // The client makes these changes as one of this Mac's agents, and there is none yet.
           Text("Once this Mac has an agent, you can rename the others here and choose the defaults.").foregroundStyle(Theme.textTertiary)
         }
-        // An agent is set up from the program it is for, which then asks here.
+        // An agent is set up from the program it is for, which opens the relay's page, where the person approves it.
         HStack(spacing: 8) {
-          Text("To add one, paste the line from Install into the program it is for. It asks here, and you confirm.").foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+          Text("To add one, paste the line from Install into the program it is for. It opens a page in your browser, where you approve it.").foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
           Spacer()
           Button("Open Install") { model.section = .install }.buttonStyle(QuietButton())
         }

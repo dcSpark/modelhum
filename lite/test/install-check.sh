@@ -42,16 +42,12 @@ elif [ -e "$work/home/.handoff/Handoff.app" ]; then
   echo "FAILED: an app was installed from a release that has none" >&2
   exit 1
 fi
-# On a relay that makes accounts by sign-in, the next step is the app when the release has one.
+# On a relay that makes accounts by sign-in, the next step is the relay's page, with or without the app.
 mkdir -p "$work/home6/.claude"
 said=$(HOME="$work/home6" HANDOFF_SIGN_IN_RELAY="https://relay.example.com" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh lite/install.sh)
-if [ -n "$app" ]; then
-  echo "$said" | grep "Next: .*/handoff setup$" >/dev/null
-  echo "$said" | grep "It opens the Handoff app, where you sign in and confirm an agent" >/dev/null
-else
-  echo "$said" | grep "Next: .*/handoff setup$" >/dev/null
-  echo "$said" | grep "It shows an address and a code. Open the address in a browser on any device, sign in, and enter the code." >/dev/null
-fi
+echo "$said" | grep "Next: .*/handoff setup$" >/dev/null
+echo "$said" | grep "It opens the relay's page in this machine's browser, where you sign in and approve an agent for each AI program here." >/dev/null
+echo "$said" | grep "Over SSH it shows an address and a code instead." >/dev/null
 if echo "$said" | grep 'setup --email <your email>$' >/dev/null; then
   echo "FAILED: the installer offered a step that a sign-in relay refuses" >&2
   exit 1
@@ -71,7 +67,7 @@ if [ "$os" = darwin ]; then
     exit 1
   fi
   echo "$said" | grep "Left out the Handoff app, as HANDOFF_NO_APP asks." >/dev/null
-  echo "$said" | grep "It shows an address and a code." >/dev/null
+  echo "$said" | grep "It opens the relay's page in this machine's browser" >/dev/null
   HOME="$work/home8" HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh lite/install.sh >/dev/null
   test -e "$work/home8/.handoff/Handoff.app/Contents/MacOS/Handoff"
   said=$(HOME="$work/home8" HANDOFF_NO_APP=yes HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh lite/install.sh)

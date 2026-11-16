@@ -90,7 +90,7 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
       HANDOFF_RELAY: relay.url,
       // Notifications go to a file, so a test run shows nothing on the desktop.
       HANDOFF_NOTIFY_LOG: join(root, `${name}-notifications.log`),
-      // What the client asks the Handoff app goes to a file too, so no test opens a real app.
+      // The page that setup opens in a browser goes to a file too, so no test opens a browser.
       HANDOFF_OPEN_FILE: join(root, `${name}-asked.log`),
       NODE_NO_WARNINGS: "1",
       ...extra,

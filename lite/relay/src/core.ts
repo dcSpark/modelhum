@@ -99,6 +99,8 @@ export const LIMITS = {
   waitingLinks: 1000,
   /** How many of them one network address may have, so that one caller cannot take every place. */
   waitingLinksPerCaller: 5,
+  /** How many agents one request asks for: one for each program that the machine has, at most. */
+  agentsPerLink: 6,
   messagesPerDay: 200,
   contactRequestsPerDay: 20,
   waitSeconds: 30,
@@ -145,14 +147,15 @@ const SCHEMA = [
      id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, name TEXT NOT NULL, removed_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS agent_invites (
      code_hash TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
-  // A machine's request for an agent, which its person approves in a browser (rule A-18). The
-  // person enters the code, and the machine collects the agent with the poll secret. answer is
-  // null while it waits, then approved or declined, and collected once the machine has the
-  // agent. An approved one names the account and the device that the agent goes on, and a
-  // collected one the agent too.
+  // A machine's request for its agents, which its person approves in a browser (rule A-18). The
+  // person enters the code, and the machine collects the agents with the poll secret. agents is
+  // a JSON list of the agents it asks for, each with its program, and after the approval of the
+  // ones the person approved. answer is null while it waits, then approved or declined, and
+  // collected once the machine has the agents. An approved one names the account and the device
+  // that the agents go on, and a collected one their ids, as a JSON list.
   `CREATE TABLE IF NOT EXISTS link_requests (
      code_hash TEXT PRIMARY KEY, poll_hash TEXT NOT NULL UNIQUE,
-     agent TEXT NOT NULL, device TEXT NOT NULL, chosen INTEGER NOT NULL, machine TEXT NOT NULL, program TEXT,
+     agents TEXT NOT NULL, device TEXT NOT NULL, chosen INTEGER NOT NULL, machine TEXT NOT NULL,
      expires_at INTEGER NOT NULL, answer TEXT, account TEXT, placed TEXT, collected TEXT, caller TEXT)`,
   `CREATE TABLE IF NOT EXISTS link_misses (account TEXT NOT NULL, at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS contact_requests (
@@ -289,8 +292,8 @@ interface Call {
   person: Person | TokenError | null;
   /** The JSON body, or the error that reading it gave. A request that is not a POST has none. */
   body: Record<string, unknown> | HttpError;
-  /** New secrets for the handler that hands one out: an agent token, an invite code, and a request's code with its poll secret. Only a POST has them. */
-  fresh: { token: Secret; invite: Secret; link: { code: Secret; poll: Secret } } | null;
+  /** New secrets for the handler that hands one out: an agent token, an invite code, and a request's code with its poll secret. Only a POST has them, and only a poll has `tokens`, one for each agent it can collect. */
+  fresh: { token: Secret; tokens: Secret[]; invite: Secret; link: { code: Secret; poll: Secret } } | null;
   /** The hash of the invite code in the body, when the body has one. */
   claimHash: string | null;
   /** The hash of a request's code as a person typed it, and of a machine's poll secret, when the body has one. */
@@ -334,18 +337,26 @@ interface MessageRow {
 interface LinkRow {
   code_hash: string;
   poll_hash: string;
-  agent: string;
+  /** The agents asked for, as JSON: see askedIn. */
+  agents: string;
   device: string;
   chosen: number;
   machine: string;
-  program: string | null;
   expires_at: number;
   answer: "approved" | "declined" | "collected" | null;
   account: string | null;
   placed: string | null;
-  /** The id of the agent that the machine collected. */
+  /** The ids of the agents that the machine collected, as JSON. */
   collected: string | null;
 }
+
+/** An agent that a machine asks for, and the program on the machine that it is for. */
+interface AskedAgent {
+  agent: string;
+  program: string | null;
+}
+
+const askedIn = (link: LinkRow): AskedAgent[] => JSON.parse(link.agents) as AskedAgent[];
 
 // ---- small helpers -------------------------------------------------------------------------
 
@@ -798,8 +809,8 @@ export function createRelay(opts: RelayOptions): Relay {
 
   /**
    * What the person approved for machines that have yet to collect it (rule A-18). Each holds
-   * its device for its machine, its agent's name there, and one of the identity's places under
-   * A-8, as the agent it becomes will. `link` is the request that is being placed or collected
+   * its device for its machine, its agents' names there, and one of the identity's places under
+   * A-8 for each, as the agents it becomes will. `link` is the request that is being placed or collected
    * itself, which does not stand in its own way.
    */
   const heldFor = (account: string, link: string | null = null) =>
@@ -807,29 +818,30 @@ export function createRelay(opts: RelayOptions): Relay {
 
   const agentTaken = (device: string, name: string) => new HttpError(409, "agent_taken", `the device ${device} already has an agent named ${name}`);
 
-  /** Whether the identity has no place left for one more agent, counting what the person approved (rules A-8 and A-18). */
-  const full = (account: string, link: string | null = null) => agentsOf(account).length + heldFor(account, link).length >= agentLimit;
+  /** Whether the identity has no place left for `adding` more agents, counting what the person approved (rules A-8 and A-18). */
+  const full = (account: string, link: string | null = null, adding = 1) =>
+    agentsOf(account).length + heldFor(account, link).reduce((n, h) => n + askedIn(h).length, 0) + adding > agentLimit;
 
   /** Whether the identity has the device, or the person approved a machine as it. */
   const deviceExists = (account: string, device: string) => agentsOf(account).some((a) => a.device === device) || heldFor(account).some((h) => h.placed === device);
 
   /** Refuses a name that an agent on the device has, or that the person approved there. `self` is the agent that takes the name, when it exists. */
   function nameFree(account: string, device: string, name: string, self: Agent | null, link: string | null = null): void {
-    const taken = agentsOf(account).some((a) => a.id !== self?.id && a.device === device && a.name === name) || heldFor(account, link).some((h) => h.placed === device && h.agent === name);
+    const taken = agentsOf(account).some((a) => a.id !== self?.id && a.device === device && a.name === name) || heldFor(account, link).some((h) => h.placed === device && askedIn(h).some((a) => a.agent === name));
     if (taken) throw agentTaken(device, name);
   }
 
-  /** Refuses an agent that the identity cannot take on that device, and gives the machine that the agent joins the device as. */
-  function admit(account: Account, device: string, name: string, machine: string | null, link: string | null = null): string | null {
+  /** Refuses agents that the identity cannot take on that device, and gives the machine that they join the device as. */
+  function admit(account: Account, device: string, names: string[], machine: string | null, link: string | null = null): string | null {
     const on = machineOn(account.id, device, machine, null, link);
-    nameFree(account.id, device, name, null, link);
-    if (full(account.id, link)) throw tooManyAgents();
+    for (const name of names) nameFree(account.id, device, name, null, link);
+    if (full(account.id, link, names.length)) throw tooManyAgents();
     return on;
   }
 
   /** Sets up an agent on a device. What an address reached before, it still reaches (rule A-6). `link` is the approved request that it is collected for. */
   function addAgent(account: Account, device: string, name: string, tokenHash: string, machine: string | null, link: string | null = null): ReturnType<typeof agentView> {
-    const on = admit(account, device, name, machine, link);
+    const on = admit(account, device, [name], machine, link);
     const id = newId("agt", now());
     sql.run("INSERT INTO agents (id, account, device, name, token_hash, created_at, machine) VALUES (?, ?, ?, ?, ?, ?, ?)", id, account.id, device, name, tokenHash, now(), on);
     settleDefaults(account.id);
@@ -970,15 +982,17 @@ export function createRelay(opts: RelayOptions): Relay {
       return call;
     }
     const code = newLinkCode();
+    const { code: given, poll } = call.body;
+    if (typeof poll === "string" && LINK_POLL.test(poll)) call.pollHash = await sha256Hex(poll);
+    const token = () => secret(`hk_${base64url(randomBytes(32))}`);
     call.fresh = {
-      token: await secret(`hk_${base64url(randomBytes(32))}`),
+      token: await token(),
+      tokens: call.pollHash === null ? [] : await Promise.all(Array.from({ length: LIMITS.agentsPerLink }, token)),
       invite: await secret(`hi_${base64url(randomBytes(16))}`),
       link: { code: { value: `${code.slice(0, 4)}-${code.slice(4)}`, hash: await sha256Hex(code) }, poll: await secret(`hl_${base64url(randomBytes(32))}`) },
     };
-    const { code: given, poll } = call.body;
     if (typeof given === "string" && INVITE_CODE.test(given)) call.claimHash = await sha256Hex(given);
     if (LINK_CODE.test(typedCode(given))) call.linkHash = await sha256Hex(typedCode(given));
-    if (typeof poll === "string" && LINK_POLL.test(poll)) call.pollHash = await sha256Hex(poll);
     return call;
   }
 
@@ -1234,18 +1248,31 @@ export function createRelay(opts: RelayOptions): Relay {
   // ---- links -------------------------------------------------------------------------------
   //
   // Rule A-18. On a relay with sign-in, the person gives a machine without an agent its first
-  // one from a browser. The machine asks here and shows the person a code and the relay's page.
-  // The person signs in there, enters the code, sees the agent's full address, and approves.
-  // The machine then collects the agent with a secret that only it holds. The agent and its
-  // token are made only then, so a machine that stopped asking leaves nothing behind.
+  // ones from a browser: one for each program on it that they tick. The machine asks here and
+  // shows the person a code and the relay's page. The person signs in there, enters the code,
+  // sees the device and each agent's full address, and approves the ones they want. The machine
+  // then collects them with a secret that only it holds. The agents and their tokens are made
+  // only then, so a machine that stopped asking leaves nothing behind.
+
+  /** The agents a request asks for: 1 to 6, each with a name of its own and the program it is for. */
+  function askedAgents(raw: unknown): AskedAgent[] {
+    const list = Array.isArray(raw) ? raw : [];
+    const what = `agents is a list of 1 to ${LIMITS.agentsPerLink} agents, each { agent, for? } with a name of its own`;
+    if (list.length === 0 || list.length > LIMITS.agentsPerLink || !list.every((a) => typeof a === "object" && a !== null)) throw new HttpError(400, "invalid_agents", what);
+    const asked = (list as Record<string, unknown>[]).map((a) => ({
+      agent: parseAgent(a.agent),
+      program: a.for === undefined || a.for === null ? null : parseWord(a.for, "invalid_program", "a program's name", "claude or codex"),
+    }));
+    if (new Set(asked.map((a) => a.agent)).size !== asked.length) throw new HttpError(400, "invalid_agents", what);
+    return asked;
+  }
 
   function requestLink(call: Call): Response {
     if (!verifyPerson) throw new HttpError(403, "no_sign_in", "this relay has no sign-in, so a machine sets itself up with handoff setup --email");
     const body = bodyOf(call);
-    const agent = parseAgent(body.agent);
+    const agents = askedAgents(body.agents);
     const device = deviceIn(body);
     const machine = parseMachine(body.machine);
-    const program = body.for === undefined || body.for === null ? null : parseWord(body.for, "invalid_program", "a program's name", "claude or codex");
     cleanup();
     const waiting = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM link_requests WHERE answer IS NULL AND expires_at >= ?", now())[0]?.n ?? 0;
     if (waiting >= LIMITS.waitingLinks) throw new HttpError(429, "busy", "too many machines wait for a person on this relay right now; try again in a few minutes");
@@ -1256,8 +1283,8 @@ export function createRelay(opts: RelayOptions): Relay {
     const { code, poll } = fresh(call).link;
     const expires = now() + LIMITS.linkMinutes * 60_000;
     sql.run(
-      "INSERT INTO link_requests (code_hash, poll_hash, agent, device, chosen, machine, program, expires_at, caller) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      code.hash, poll.hash, agent, device, body.chosen === true ? 1 : 0, machine, program, expires, call.from,
+      "INSERT INTO link_requests (code_hash, poll_hash, agents, device, chosen, machine, expires_at, caller) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      code.hash, poll.hash, JSON.stringify(agents), device, body.chosen === true ? 1 : 0, machine, expires, call.from,
     );
     return json(201, { code: code.value, poll: poll.value, page: `${facts(call.url).base}/link`, expires });
   }
@@ -1278,47 +1305,63 @@ export function createRelay(opts: RelayOptions): Relay {
   }
 
   /**
-   * The device that a request's agent goes on for this person (rules A-15 and A-18): the name it
+   * The device that a request's agents go on for this person (rules A-15 and A-18): the name it
    * asked for, or, when that was the computer's own name and another machine of this identity
    * has it, the first of that name with -2, -3, and so on that no other machine has. Refuses what
    * the identity cannot take there, by the checks that every new agent passes.
    */
-  function placeLink(me: Account, link: LinkRow): string {
+  function placeLink(me: Account, link: LinkRow, names: string[]): string {
     const agents = agentsOf(me.id);
     const held = heldFor(me.id, link.code_hash);
     const free = (device: string) => !agents.some((a) => a.device === device && keepsOff(a, link.machine)) && !held.some((h) => h.placed === device && h.machine !== link.machine);
-    const names = link.chosen === 1 ? [link.device] : Array.from({ length: agentLimit + 1 }, (_, i) => numbered(link.device, i + 1));
-    const device = names.find(free) ?? link.device;
-    admit(me, device, link.agent, link.machine, link.code_hash);
+    const devices = link.chosen === 1 ? [link.device] : Array.from({ length: agentLimit + 1 }, (_, i) => numbered(link.device, i + 1));
+    const device = devices.find(free) ?? link.device;
+    admit(me, device, names, link.machine, link.code_hash);
     return device;
   }
+
+  const deviceAddress = (email: string, device: string) => `${email}/${device}`;
 
   function lookAtLink(call: Call): Response {
     const me = authenticatePerson(call);
     bodyOf(call);
     const link = linkFor(call, me);
-    const device = placeLink(me, link);
-    return json(200, { address: fullAddress(me.email, { device, name: link.agent }), device, asked: link.device, agent: link.agent, program: link.program, expires: link.expires_at });
+    const asked = askedIn(link);
+    const device = placeLink(me, link, asked.map((a) => a.agent));
+    return json(200, {
+      address: deviceAddress(me.email, device),
+      device,
+      asked: link.device,
+      agents: asked.map((a) => ({ agent: a.agent, program: a.program, address: fullAddress(me.email, { device, name: a.agent }) })),
+      expires: link.expires_at,
+    });
   }
 
   function answerLink(call: Call): Response {
     const me = authenticatePerson(call);
-    const { approve, address } = bodyOf(call);
+    const { approve, address, agents } = bodyOf(call);
     if (typeof approve !== "boolean") throw new HttpError(400, "bad_answer", "approve is true or false");
     const link = linkFor(call, me);
     if (!approve) {
       sql.run("UPDATE link_requests SET answer = 'declined' WHERE code_hash = ?", link.code_hash);
       return json(200, { state: "declined" });
     }
-    const device = placeLink(me, link);
-    // The person approves an address, the one that the page showed them. Where the machine would
+    // The person approves the agents that they ticked, of those that the machine asked for.
+    const picked = Array.isArray(agents) ? agents : [];
+    const chosen = askedIn(link).filter((a) => picked.includes(a.agent));
+    if (chosen.length === 0 || chosen.length !== picked.length) throw new HttpError(400, "bad_answer", "agents names one or more of the agents that the machine asked for, each once");
+    const device = placeLink(me, link, chosen.map((a) => a.agent));
+    // The person approves a device, the one that the page showed them. Where the machine would
     // get another by now, as when they approved another machine in between, nothing is approved,
     // and the page shows them the new one.
-    const placed = fullAddress(me.email, { device, name: link.agent });
+    const placed = deviceAddress(me.email, device);
     if (address !== placed) throw new HttpError(409, "address_changed", `the machine would now be ${placed}, which is not what you were shown. Look at it again before you approve`);
     // An approved request waits for its machine as long again, so a setup that stopped waiting finds it when it runs again.
-    sql.run("UPDATE link_requests SET answer = 'approved', account = ?, placed = ?, expires_at = ? WHERE code_hash = ?", me.id, device, now() + LIMITS.linkMinutes * 60_000, link.code_hash);
-    return json(200, { state: "approved", address: placed });
+    sql.run(
+      "UPDATE link_requests SET answer = 'approved', account = ?, placed = ?, agents = ?, expires_at = ? WHERE code_hash = ?",
+      me.id, device, JSON.stringify(chosen), now() + LIMITS.linkMinutes * 60_000, link.code_hash,
+    );
+    return json(200, { state: "approved", address: placed, agents: chosen.map((a) => fullAddress(me.email, { device, name: a.agent })) });
   }
 
   function collectLink(call: Call): Response {
@@ -1333,26 +1376,33 @@ export function createRelay(opts: RelayOptions): Relay {
       throw new HttpError(403, "declined", "the person declined this request");
     }
     const account = accountById(link.account!)!;
-    const { value: token, hash: tokenHash } = fresh(call).token;
+    const tokens = fresh(call).tokens;
+    const approved = (agents: (ReturnType<typeof agentView> & { token: string })[]) =>
+      json(201, { state: "approved", email: account.email, name: account.name, device: agents[0]!.device, agents });
     // A machine that asks again after it collected never got the answer, as when the connection
-    // broke. Only it has the poll secret, so the agent gets a new token, and the one that never
-    // arrived stops working. Its keys are cleared too, and its machine gives them again after this.
+    // broke. Only it has the poll secret, so its agents that are still there get new tokens, and
+    // the ones that never arrived stop working. Their keys are cleared too, and the machine gives
+    // them again after this.
     if (link.answer === "collected") {
-      const agent = sql.all<Agent>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE id = ?`, link.collected)[0];
-      if (!agent) throw gone;
-      sql.run("UPDATE agents SET token_hash = ?, sign_key = NULL, box_key = NULL, statement = NULL WHERE id = ?", tokenHash, agent.id);
-      return json(201, { state: "approved", email: account.email, name: account.name, ...agentView(account.email, agent), token });
+      const there = (JSON.parse(link.collected!) as string[]).flatMap((id) => sql.all<Agent>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE id = ?`, id));
+      if (there.length === 0) throw gone;
+      return approved(
+        there.map((agent, i) => {
+          sql.run("UPDATE agents SET token_hash = ?, sign_key = NULL, box_key = NULL, statement = NULL WHERE id = ?", tokens[i]!.hash, agent.id);
+          return { ...agentView(account.email, agent), token: tokens[i]!.value };
+        }),
+      );
     }
     try {
       const made = sql.tx(() => {
-        const made = addAgent(account, link.placed!, link.agent, tokenHash, link.machine, link.code_hash);
-        const id = agentsOf(account.id).find((a) => a.device === made.device && a.name === made.agent)!.id;
-        sql.run("UPDATE link_requests SET answer = 'collected', collected = ? WHERE code_hash = ?", id, link.code_hash);
+        const made = askedIn(link).map((a, i) => ({ ...addAgent(account, link.placed!, a.agent, tokens[i]!.hash, link.machine, link.code_hash), token: tokens[i]!.value }));
+        const ids = made.map((m) => agentsOf(account.id).find((a) => a.device === m.device && a.name === m.agent)!.id);
+        sql.run("UPDATE link_requests SET answer = 'collected', collected = ? WHERE code_hash = ?", JSON.stringify(ids), link.code_hash);
         return made;
       });
-      return json(201, { state: "approved", email: account.email, name: account.name, ...made, token });
+      return approved(made);
     } catch (e) {
-      // What changed since the person approved, such as another agent that took the name, ends the request.
+      // What changed since the person approved, such as another agent that took a name, ends the request.
       close();
       throw e;
     }
@@ -1928,20 +1978,22 @@ export function createRelay(opts: RelayOptions): Relay {
   // 403 no_sign_in is the answer on any other relay. CODE is what the person types, such as
   // BCDF-GHJK, and POLL the secret that the machine collects the agent with.
   //
-  //   POST /v1/links             anyone  { agent, device, chosen?, machine: MACHINE, for? } -> 201 { code: CODE, poll: POLL, page, expires }
-  //                              chosen says that the person named the device. A name that the
-  //                              computer gave takes -2, -3 when it is another machine's device.
-  //                              429 busy when too many machines wait, on the relay or at
-  //                              the caller's network address.
-  //   POST /v1/links/poll        anyone  { poll: POLL } -> { state: "waiting", expires } | 201 { state: "approved", email, name, ...AGENT, token }
-  //                              The agent is made then, once. Asked again, it gets a new token
-  //                              and the one before stops working. 403 declined, 404
-  //                              no_such_link when it expired.
-  //   POST /v1/links/look        person  { code: CODE } -> { address, device, asked, agent, program, expires }
-  //                              asked is the device the machine asked for, device the one it gets.
-  //   POST /v1/links/answer      person  { code: CODE, approve: boolean, address? } -> { state: "approved", address } | { state: "declined" }
-  //                              An approval names the address that /look showed. 409
-  //                              address_changed when the machine would get another by now.
+  //   POST /v1/links             anyone  { agents: [{ agent, for? }], device, chosen?, machine: MACHINE } -> 201 { code: CODE, poll: POLL, page, expires }
+  //                              1 to 6 agents, one for each program on the machine. chosen says
+  //                              that the person named the device. A name that the computer gave
+  //                              takes -2, -3 when it is another machine's device. 429 busy when
+  //                              too many machines wait, on the relay or at the caller's address.
+  //   POST /v1/links/poll        anyone  { poll: POLL } -> { state: "waiting", expires } | 201 { state: "approved", email, name, device, agents: [{ ...AGENT, token }] }
+  //                              The agents that the person approved are made then, once. Asked
+  //                              again, they get new tokens and the ones before stop working.
+  //                              403 declined, 404 no_such_link when it expired.
+  //   POST /v1/links/look        person  { code: CODE } -> { address, device, asked, agents: [{ agent, program, address }], expires }
+  //                              address is the device's. asked is the device the machine asked
+  //                              for, device the one it gets.
+  //   POST /v1/links/answer      person  { code: CODE, approve: boolean, address?, agents? } -> { state: "approved", address, agents: [address] } | { state: "declined" }
+  //                              An approval names the device address that /look showed, and the
+  //                              agents the person ticked. 409 address_changed when the machine
+  //                              would get another device by now.
   //                              Both: 404 no_such_code for a code that no request waits with,
   //                              which counts against the person, 429 too_many_tries after 10 of
   //                              those in 15 minutes, and 409 answered.

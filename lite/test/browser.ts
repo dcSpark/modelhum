@@ -3,7 +3,7 @@
 // a click and gives the page a token signed the way Clerk signs one (fake-clerk.ts).
 //
 // HANDOFF_CHROME names the Chrome program. With HANDOFF_SCREENSHOTS set to a folder, a page
-// saves the pictures it is asked for there.
+// saves the pictures it is asked for there, each of the whole page.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -99,7 +99,9 @@ export async function launch(program: string): Promise<Browser> {
         async picture(name: string) {
           if (!process.env.HANDOFF_SCREENSHOTS) return;
           mkdirSync(process.env.HANDOFF_SCREENSHOTS, { recursive: true });
-          const { data } = await send("Page.captureScreenshot", { format: "png" }, sessionId);
+          const { cssContentSize: size } = await send("Page.getLayoutMetrics", {}, sessionId);
+          const clip = { x: 0, y: 0, width: size!.width, height: size!.height, scale: 1 };
+          const { data } = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip }, sessionId);
           writeFileSync(join(process.env.HANDOFF_SCREENSHOTS, `${name}.png`), Buffer.from(data as string, "base64"));
         },
       };
@@ -128,8 +130,8 @@ const STAND_IN = `(() => {
       const button = document.createElement("button");
       button.id = "stand-in-sign-in";
       button.textContent = "Sign in";
-      button.addEventListener("click", () => {
-        clerk.user = { id: "user_stand_in" };
+      button.addEventListener("click", async () => {
+        clerk.user = { id: "user_stand_in", primaryEmailAddress: { emailAddress: await (await fetch(at + "/email")).text() } };
         clerk.session = { getToken: async () => (await fetch(at + "/token")).text() };
         for (const listener of listeners) listener({ user: clerk.user, session: clerk.session });
       });
@@ -150,6 +152,7 @@ export async function standInClerk(port = 0): Promise<{ url: string; as(email: s
   const server = createServer((request, response) => {
     const headers = { "access-control-allow-origin": "*", "cache-control": "no-store" };
     if (request.url === "/npm/@clerk/clerk-js@5/dist/clerk.browser.js") return response.writeHead(200, { ...headers, "content-type": "text/javascript" }).end(STAND_IN);
+    if (request.url === "/email") return response.writeHead(200, { ...headers, "content-type": "text/plain" }).end(person.email);
     if (request.url === "/token") return response.writeHead(200, { ...headers, "content-type": "text/plain" }).end(signedIn(Date.now, person.email, { iss: url, name: person.name }));
     response.writeHead(404).end();
   });

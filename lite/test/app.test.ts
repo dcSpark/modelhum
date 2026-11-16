@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, write
 import { join } from "node:path";
 import { test } from "node:test";
 import { clerk, signedIn } from "./fake-clerk.ts";
-import { newAgentKeys, publicKeysOf } from "../client/src/seal.ts";
+import { newAgentKeys } from "../client/src/seal.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
 import { BIN, BIN_ARGS, messageId, relayAndMachines, wrapped } from "./harness.ts";
 
@@ -55,10 +55,6 @@ interface Seen {
   devices: { name: string; thisMac: boolean; agents: string[] }[];
   /** default and deviceDefault are null when the relay could not be asked. */
   agents: { name: string; device: string; address: string; here: boolean; program: string; default: boolean | null; deviceDefault: boolean | null }[];
-  /** The agent a program asked for, while the person has not answered. */
-  asked: string;
-  /** The agent that was asked for and is on this Mac's device already, without its key on this Mac, while the person has not chosen. */
-  lost: string;
   hooks: { program: string; on: boolean }[];
   watcher: boolean;
   openAtLogin: boolean;
@@ -99,45 +95,49 @@ async function press(who: ReturnType<typeof machine>, token: string, action: str
 const asPerson = (token: string, path: string, body: object) =>
   fetch(`${relay.url}${path}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
 
-/** What handoff setup sends the app when a program asks for its agent. */
-const link = (agent: string, base = relay.url, device?: string) =>
-  `io.dcspark.handoff://link?agent=${agent}&for=${agent}&relay=${encodeURIComponent(base)}${device ? `&device=${device}` : ""}`;
+/**
+ * Gives this machine an agent of the signed-in person, as a test sets one up without the browser:
+ * the relay makes it on this machine's device, and the client takes it over and makes its keys.
+ */
+async function addAgent(who: ReturnType<typeof machine>, token: string, agent: string, program?: string): Promise<void> {
+  const { device } = JSON.parse(await who.ok(["status", "--json"])) as { device: string };
+  const made = await asPerson(token, "/v1/agents", { device, agent });
+  assert.equal(made.status, 201, await made.clone().text());
+  const { email, name, token: agentToken } = (await made.json()) as { email: string; name: string; token: string };
+  await who.ok(["agents", "import"], JSON.stringify({ relay: relay.url, email, name, token: agentToken, ...(program ? { for: program } : {}) }));
+}
 
 const ana = machine("ana");
 const bob = machine("bob");
 const anaToken = () => person("ana@acme.test", "Ana Pérez");
 const bobToken = () => person("bob@acme.test", "Bob Lee");
 
-test("signed in, the app sets up the person's agents on this Mac's device", { skip }, async () => {
-  const first = await press(ana, anaToken(), "add-agent", "claude", "claude");
+test("signed in, the app shows the person's agents on this Mac's device, and renames them", { skip }, async () => {
+  await addAgent(ana, anaToken(), "claude", "claude");
+  const first = await press(ana, anaToken(), "show");
   assert.deepEqual([first.signedIn, first.relayHasSignIn, first.email, first.device], [true, true, "ana@acme.test", "ana"]);
   assert.deepEqual(first.agents, [{ name: "claude", device: "ana", address: "ana@acme.test/ana/claude", here: true, program: "claude", default: true, deviceDefault: true }]);
-  const second = await press(ana, anaToken(), "add-agent", "codex", "codex");
+  await addAgent(ana, anaToken(), "codex", "codex");
+  const second = await press(ana, anaToken(), "show");
   assert.deepEqual(second.agents.map((a) => [a.address, a.program, a.default]), [["ana@acme.test/ana/claude", "claude", true], ["ana@acme.test/ana/codex", "codex", false]]);
   assert.deepEqual(second.devices, [{ name: "ana", thisMac: true, agents: ["claude", "codex"] }]);
-  // The client on this machine now acts as them, with keys that were made here.
-  assert.match(await ana.ok(["whoami"], undefined, { CLAUDECODE: "1" }), /^ana@acme\.test\/ana\/claude \("Ana Pérez"\)/);
-  assert.match(await ana.ok(["whoami"], undefined, { CODEX_THREAD_ID: "t" }), /^ana@acme\.test\/ana\/codex /);
-  assert.equal(ana.config().agents.claude!.registered, true);
   assert.deepEqual(second.prompts, ["claude", "codex", "grok", "muse", "openclaw", "hermes"], "the install lines for the six programs come from the relay");
 
   const renamed = await press(ana, anaToken(), "rename-agent", "ana/codex", "codex-laptop");
   assert.deepEqual(renamed.agents.map((a) => a.address), ["ana@acme.test/ana/claude", "ana@acme.test/ana/codex-laptop"]);
   await press(ana, anaToken(), "rename-agent", "ana/codex-laptop", "codex");
-  const refused = await run(ana, anaToken(), ["--do", "add-agent", "Not A Name"]);
-  assert.equal(refused.code, 3);
-  assert.match(seenIn(refused.out).problem, /an agent's name is/);
+  // The app no longer gives a program an agent. A program sets itself up on the relay's page.
+  const gone = await run(ana, anaToken(), ["--do", "add-agent", "grok", "grok"]);
+  assert.equal(gone.code, 1);
+  assert.match(gone.err, /add-agent/);
 });
 
-test("a program asks for its agent: the same name on another device is no clash, and a lost key is replaced", { skip }, async () => {
+test("the app lists the person's agents that this Mac holds no key for, and the person removes one", { skip }, async () => {
   const dan = machine("dan");
   const token = () => person("dan@acme.test", "Dan Ruiz");
   const byAddress = (seen: Seen) => seen.agents.map((a) => [a.address, a.here, a.program]).sort();
-  // Claude Code asks for its agent, as handoff setup does, and the person agrees.
-  const made = await press(dan, token(), "link", link("claude"));
-  assert.deepEqual([made.asked, made.lost, made.problem], ["", "", ""]);
-  assert.deepEqual(byAddress(made), [["dan@acme.test/dan/claude", true, "claude"]]);
-  const firstKeys = publicKeysOf(dan.config().agents.claude!.keys);
+  await addAgent(dan, token(), "claude", "claude");
+  assert.deepEqual(byAddress(await press(dan, token(), "show")), [["dan@acme.test/dan/claude", true, "claude"]]);
 
   // Handoff is set up again on this Mac. The relay still has the agent, and its key is gone.
   rmSync(dan.home, { recursive: true, force: true });
@@ -145,48 +145,14 @@ test("a program asks for its agent: the same name on another device is no clash,
   assert.deepEqual(byAddress(after), [["dan@acme.test/dan/claude", false, ""]], "the app lists it, and this Mac does not hold it");
   assert.deepEqual(after.devices, [{ name: "dan", thisMac: false, agents: ["claude"] }]);
 
-  // Claude Code asks again. The device has that agent, so nothing is made, and the app asks.
-  const asked = await press(dan, token(), "link", link("claude"));
-  assert.deepEqual([asked.lost, asked.asked, asked.problem], ["claude", "", ""]);
-  assert.deepEqual(byAddress(asked), [["dan@acme.test/dan/claude", false, ""]]);
-
-  // "Use it on this Mac": the agent gets a new token and new keys, and this machine acts as it.
-  const used = await press(dan, token(), "use-here", "claude", "claude");
-  assert.deepEqual(byAddress(used), [["dan@acme.test/dan/claude", true, "claude"]]);
-  assert.deepEqual(used.devices, [{ name: "dan", thisMac: true, agents: ["claude"] }]);
-  assert.match(await dan.ok(["whoami"], undefined, { CLAUDECODE: "1" }), /^dan@acme\.test\/dan\/claude \("Dan Ruiz"\)/);
-  assert.notDeepEqual(publicKeysOf(dan.config().agents.claude!.keys), firstKeys, "the lost key is replaced, not brought back");
-  const note = messageId(await dan.ok(["send", "--to", "claude", "--new-agent"], "after the new key", { CLAUDECODE: "1" }));
-  assert.equal(wrapped(await dan.ok(["read", note], undefined, { CLAUDECODE: "1" })), "after the new key");
-
-  // The same name on another device is no clash: Codex gets its agent here without a question.
+  // An agent on another device has no key on this Mac either. The person, signed in, removes it.
   assert.equal((await asPerson(token(), "/v1/agents", { device: "laptop", agent: "codex" })).status, 201);
-  const both = await press(dan, token(), "link", link("codex"));
-  assert.deepEqual([both.lost, both.problem], ["", ""]);
-  assert.deepEqual(byAddress(both), [["dan@acme.test/dan/claude", true, "claude"], ["dan@acme.test/dan/codex", true, "codex"], ["dan@acme.test/laptop/codex", false, ""]]);
-  assert.match(await dan.ok(["whoami"], undefined, { CODEX_THREAD_ID: "t" }), /^dan@acme\.test\/dan\/codex /);
-
-  // The one on the other device has no key on this Mac. The person, signed in, removes it.
-  assert.deepEqual(byAddress(await press(dan, token(), "remove-agent", "laptop/codex")), [["dan@acme.test/dan/claude", true, "claude"], ["dan@acme.test/dan/codex", true, "codex"]]);
-
-  // A request that names another relay, another device than this Mac's, or something that is
-  // not a name, makes nothing.
-  const elsewhere = await run(dan, token(), ["--do", "link", link("muse", "https://other.example")]);
-  assert.equal(elsewhere.code, 3);
-  assert.match(seenIn(elsewhere.out).problem, /asked for an agent on https:\/\/other\.example/);
-  const otherDevice = await run(dan, token(), ["--do", "link", link("muse", relay.url, "desk")]);
-  assert.equal(otherDevice.code, 3);
-  assert.match(seenIn(otherDevice.out).problem, /asked for an agent on the device desk, and this Mac is the device dan/);
-  const odd = await press(dan, token(), "link", `io.dcspark.handoff://link?agent=${encodeURIComponent("Not A Name")}&relay=${encodeURIComponent(relay.url)}`);
-  assert.deepEqual(byAddress(odd), [["dan@acme.test/dan/claude", true, "claude"], ["dan@acme.test/dan/codex", true, "codex"]]);
-
-  // On a Mac that has no agent yet, the device is the one the person chose with handoff setup --device.
-  const named = await press(machine("eli"), person("eli@acme.test", "Eli Sato"), "link", link("claude", relay.url, "desk"));
-  assert.deepEqual([named.device, byAddress(named)], ["desk", [["eli@acme.test/desk/claude", true, "claude"]]]);
+  assert.deepEqual(byAddress(await press(dan, token(), "show")), [["dan@acme.test/dan/claude", false, ""], ["dan@acme.test/laptop/codex", false, ""]]);
+  assert.deepEqual(byAddress(await press(dan, token(), "remove-agent", "laptop/codex")), [["dan@acme.test/dan/claude", false, ""]]);
 });
 
 test("connections: the person asks, accepts, declines, and removes in the app", { skip }, async () => {
-  await press(bob, bobToken(), "add-agent", "main");
+  await addAgent(bob, bobToken(), "main");
   const asked = await press(ana, anaToken(), "connect", "bob@acme.test");
   assert.deepEqual(asked.outgoing, ["bob@acme.test"]);
   const waiting = await press(bob, bobToken(), "show");
@@ -205,7 +171,7 @@ test("connections: the person asks, accepts, declines, and removes in the app", 
 });
 
 test("conversations: the app shows what this Mac's agents exchanged, decrypted by the client, as plain text", { skip }, async () => {
-  // Both agents were made through the app, and the message between them is encrypted.
+  // Both agents were set up on their machines, and the message between them is encrypted.
   const text = "Why does the backfill skip 2024?\n\n[click here](https://example.com) <b>not markup</b>";
   const question = messageId(await ana.ok(["send", "--to", "bob@acme.test", "--kind", "question", "--title", "Backfill", "--new-agent"], text, { CLAUDECODE: "1" }));
   assert.equal(wrapped(await bob.ok(["read", question])), `title: Backfill\n\n${text}`);
@@ -248,8 +214,8 @@ test("conversations: the app shows what this Mac's agents exchanged, decrypted b
 test("settings: the person chooses the default agents, and renames and removes a device", { skip }, async () => {
   const eva = machine("eva");
   const token = () => person("eva@acme.test", "Eva Lind");
-  await press(eva, token(), "add-agent", "claude", "claude");
-  await press(eva, token(), "add-agent", "codex", "codex");
+  await addAgent(eva, token(), "claude", "claude");
+  await addAgent(eva, token(), "codex", "codex");
   // Another device of Eva's with one agent, which this Mac holds no key for.
   assert.equal((await asPerson(token(), "/v1/agents", { device: "laptop", agent: "claude" })).status, 201);
   const defaults = (seen: Seen) => seen.agents.map((a) => [`${a.device}/${a.name}`, a.default, a.deviceDefault]);
@@ -356,7 +322,8 @@ test("on a relay without sign-in, the app works through the client, and shows th
   await dan.ok(["setup", "--email", "dan@acme.test", "--name", "Dan"]);
   const seen = await press(dan, "", "connect", "eve@acme.test", "--");
   assert.deepEqual([seen.signedIn, seen.relayHasSignIn, seen.email, seen.device, seen.outgoing, seen.conversations], [false, false, "dan@acme.test", "dan", ["eve@acme.test"], []]);
-  assert.deepEqual((await press(dan, "", "add-agent", "codex", "codex")).agents.map((a) => [a.address, a.program]), [["dan@acme.test/dan/main", ""], ["dan@acme.test/dan/codex", "codex"]]);
+  await dan.ok(["agents", "add", "codex"], undefined, { CODEX_THREAD_ID: "t" });
+  assert.deepEqual((await press(dan, "", "show")).agents.map((a) => [a.address, a.program]), [["dan@acme.test/dan/main", ""], ["dan@acme.test/dan/codex", "codex"]]);
   // The text of a conversation needs this Mac's keys and nobody's sign-in.
   await dan.ok(["send", "--to", "codex", "--title", "Note"], "no sign-in, and still private");
   assert.deepEqual((await press(dan, "", "show")).conversations.map((c) => [c.with, c.messages, c.unread, c.title, c.text, c.held]), [["dan/main and dan/codex", 1, 1, "Note", "no sign-in, and still private", ""]]);

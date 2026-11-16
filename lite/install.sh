@@ -209,11 +209,8 @@ else
     echo "Next: $DIR/bin/handoff setup --email <your email>"
   else
     echo "Next: $DIR/bin/handoff setup"
-    if [ -n "$app" ]; then
-      echo "      It opens the Handoff app, where you sign in and confirm an agent for the program that runs it. With --browser, you sign in in a browser instead."
-    else
-      echo "      It shows an address and a code. Open the address in a browser on any device, sign in, and enter the code."
-    fi
+    echo "      It opens the relay's page in this machine's browser, where you sign in and approve an agent for each AI program here."
+    echo "      Over SSH it shows an address and a code instead. Open the address in a browser on any device, sign in, and enter the code."
   fi
   echo "Then: $DIR/bin/handoff connect <colleague's email>"
   echo "Optional, to hear about new messages without asking: $DIR/bin/handoff hooks install, and $DIR/bin/handoff watch install"

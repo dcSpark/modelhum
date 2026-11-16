@@ -1,26 +1,36 @@
-// `handoff setup` on a relay where people sign in, from a terminal (rule A-18 in
-// lite/spec/addresses.md). The machine asks the relay for an agent and shows the person an
-// address and a code. The person opens the address in a browser on any device, signs in,
-// enters the code, and approves. The machine then collects the agent and makes its keys.
+// `handoff setup` on a relay where people sign in (rule A-18 in lite/spec/addresses.md). The
+// machine asks the relay for an agent for each AI program on it, opens the relay's page in this
+// machine's browser, and shows the person the code. The person signs in there, or in a browser
+// on any other device with the code, ticks the programs they want, and approves. The machine
+// then collects the agents and makes their keys.
 //
 // The request is kept in link.json until it is collected. A setup that stopped waiting, as one
 // that an agent program runs does after a minute, picks the same request up when it runs again,
-// so the code the person has stays the one that counts.
+// so the code the person has stays the one that counts. So does a setup that another program on
+// this machine runs meanwhile, when the request asks for its agent too.
 //
-// Two programs can set one machine up at the same time, each with a request of its own. A device
-// is one machine (rule A-15), so link.json holds the one id that this machine asks with, and the
-// relay puts both agents on one device. The file changes only under the lock of config.json.
+// The agents are collected once, by whichever setup that waits looks first, and under the lock
+// of config.json, so that two setups never collect the same request. A device is one machine
+// (rule A-15), so link.json also holds the one id that this machine asks with.
 
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { platform } from "node:os";
 import { join } from "node:path";
-import { api, enroll, Exit, EXIT, home, loadStored, locked, newMachineId, out, PROGRAMS, RelayError, who, writeAtomic, type Stored } from "./lib.ts";
+import { api, enrollLocked, Exit, EXIT, home, loadStored, locked, newMachineId, out, PROGRAMS, RelayError, unmarked, who, writeAtomic, type NewAgents, type Stored } from "./lib.ts";
+
+/** An agent that the machine asks for, and the program on it that the agent is for. */
+export interface AskedAgent {
+  agent: string;
+  program: string | null;
+}
 
 export interface Asked {
-  agent: string;
+  /** The agents asked for. The first is for the program that runs setup. */
+  agents: AskedAgent[];
   device: string;
   /** Whether the person named the device with --device. A name that the computer gave can take a number instead (rule A-15). */
   chosen: boolean;
-  program: string | null;
 }
 
 interface Link extends Asked {
@@ -31,8 +41,10 @@ interface Link extends Asked {
   expires: number;
 }
 
+type Approved = { state: "approved"; email: string; name: string; device: string; agents: { agent: string; address: string; token: string }[] };
 type Answer = { state: "waiting"; expires: number } | Approved | { state: "declined" };
-type Approved = { state: "approved"; email: string; name: string; device: string; agent: string; address: string; token: string };
+/** Where a request stands for this setup: waiting, set up by this run, or done with by another setup on this machine. */
+type Outcome = { state: "waiting"; expires: number } | { state: "done"; made: Approved } | { state: "elsewhere" };
 
 const linkPath = () => join(home(), "link.json");
 const POLL_MS = 2000;
@@ -48,7 +60,12 @@ function kept(): Kept | null {
     const file = JSON.parse(readFileSync(linkPath(), "utf8")) as Partial<Kept>;
     const text = (value: unknown) => typeof value === "string" && value !== "";
     const whole = (link: Partial<Link>) =>
-      ["relay", "agent", "device", "poll", "code", "page"].every((key) => text(link[key as keyof Link])) && typeof link.expires === "number" && typeof link.chosen === "boolean";
+      ["relay", "device", "poll", "code", "page"].every((key) => text(link[key as keyof Link])) &&
+      typeof link.expires === "number" &&
+      typeof link.chosen === "boolean" &&
+      Array.isArray(link.agents) &&
+      link.agents.length > 0 &&
+      link.agents.every((a) => text(a?.agent));
     if (text(file.machine) && Array.isArray(file.links) && file.links.every(whole)) return file as Kept;
   } catch {
     // No request, or a file that cannot be read, which a new request replaces.
@@ -71,12 +88,12 @@ function drop(link: Link): void {
   if (file) keep(file.machine, file.links.filter((other) => other.poll !== link.poll));
 }
 
-const forget = (link: Link): Promise<void> => locked(async () => drop(link));
+const isKept = (link: Link) => kept()?.links.some((other) => other.poll === link.poll) === true;
 
-const sameAsk = (link: Link, relay: string, asked: Asked) =>
-  link.relay === relay && link.agent === asked.agent && link.device === asked.device && link.chosen === asked.chosen && link.program === asked.program;
+/** A request that waits for the same device, and asks for the agent that this setup is for. */
+const covers = (link: Link, relay: string, asked: Asked) =>
+  link.relay === relay && link.device === asked.device && link.chosen === asked.chosen && link.agents.some((a) => a.agent === asked.agents[0]!.agent);
 
-/** What the relay says of a request now, or null once it expired. */
 const DECLINED = "the person declined this machine's request in the browser, so nothing was set up. To ask again, run: handoff setup";
 
 async function poll(link: Link): Promise<Answer | null> {
@@ -89,73 +106,134 @@ async function poll(link: Link): Promise<Answer | null> {
   }
 }
 
-/** This machine's request for what is asked, and the id it was made with: the one that waits, or a new one. */
-function request(relay: string, asked: Asked): Promise<{ link: Link; machine: string; answer: Exclude<Answer, { state: "declined" }> | null }> {
+/**
+ * Asks the relay about a request, for a caller that holds the lock. Once the person approved it,
+ * this collects the agents and sets the machine up with them, before link.json forgets it, so a
+ * run that is cut off in between leaves a request that the next run collects again. Null is the
+ * answer for a request that expired.
+ */
+async function settleLink(link: Link, machine: string): Promise<Outcome | null> {
+  const answer = await poll(link);
+  if (!answer) {
+    drop(link);
+    return null;
+  }
+  if (answer.state === "declined") {
+    drop(link);
+    throw new Exit(EXIT.refused, DECLINED);
+  }
+  if (answer.state === "waiting") return answer;
+  const programOf = (agent: string) => link.agents.find((a) => a.agent === agent)?.program ?? null;
+  const agents: NewAgents = Object.fromEntries(answer.agents.map((a) => [a.agent, { token: a.token, ...(programOf(a.agent) ? { for: programOf(a.agent)! } : {}) }]));
+  // The machine can have been set up meanwhile, as with an invite code. The agents join what is
+  // there only when it is of the same person and on the same device. Any others the person
+  // approved by mistake, or somebody else did. Their tokens are kept nowhere, and they are
+  // removed on the relay, except the account's last agent, which the relay keeps.
+  const fits = (stored: Stored) => stored.relay === link.relay && stored.email === answer.email && (stored.device === undefined || stored.device === answer.device);
+  const joined = await enrollLocked({ relay: link.relay, email: answer.email, name: answer.name, device: answer.device, machine, agents: {} }, agents, fits);
+  drop(link);
+  if (!joined) {
+    const here = loadStored()!;
+    let removed = 0;
+    for (const a of answer.agents) {
+      await api(link.relay, "POST", "/v1/agents/remove", { token: a.token, body: { device: answer.device, agent: a.agent } }).then(
+        () => removed++,
+        () => {},
+      );
+    }
+    const addresses = answer.agents.map((a) => a.address).join(", ");
+    const all = removed === answer.agents.length;
+    throw new Exit(
+      EXIT.refused,
+      `this machine was set up as ${here.email}/${here.device ?? ""} while this request waited, and ${answer.email} approved this one as ${addresses}. ${all ? "Those agents were removed again." : `Nothing of them is kept on this machine. ${answer.email} can remove them with handoff agents remove, on a machine of theirs.`} For an agent of this machine, run: handoff agents add`,
+    );
+  }
+  return { state: "done", made: answer };
+}
+
+/** This machine's request for what is asked: the one that waits, or a new one, which `fresh` says. The page opens only for a new one. */
+function request(relay: string, asked: Asked): Promise<{ link: Link; machine: string; outcome: Outcome; fresh: boolean }> {
   return locked(async () => {
     const file = kept();
     const machine = file?.machine ?? newMachineId();
-    const before = file?.links.find((link) => sameAsk(link, relay, asked));
-    const answer = before ? await poll(before) : null;
-    if (before && answer) {
-      if (answer.state !== "declined") return { link: before, machine, answer };
-      drop(before);
-      throw new Exit(EXIT.refused, DECLINED);
-    }
+    const before = file?.links.find((link) => covers(link, relay, asked));
+    const outcome = before ? await settleLink(before, machine) : null;
+    if (before && outcome) return { link: before, machine, outcome, fresh: false };
     const made = await api<{ code: string; poll: string; page: string; expires: number }>(relay, "POST", "/v1/links", {
-      body: { agent: asked.agent, device: asked.device, chosen: asked.chosen, machine, ...(asked.program ? { for: asked.program } : {}) },
+      body: { agents: asked.agents.map((a) => ({ agent: a.agent, ...(a.program ? { for: a.program } : {}) })), device: asked.device, chosen: asked.chosen, machine },
     });
     const link: Link = { ...asked, relay, poll: made.poll, code: made.code, page: made.page, expires: made.expires };
-    keep(machine, [...(file?.links ?? []).filter((other) => other !== before), link]);
-    return { link, machine, answer: null };
+    keep(machine, [...(kept()?.links ?? []), link]);
+    return { link, machine, outcome: { state: "waiting", expires: made.expires }, fresh: true };
   });
+}
+
+/**
+ * Opens an address in the browser of the person at this machine. Not over SSH, where the
+ * person is elsewhere, and not on a Linux machine without a display. Tests name a file in
+ * HANDOFF_OPEN_FILE, which gets the address instead, so that no test opens a browser.
+ */
+function openInBrowser(address: string): boolean {
+  if (process.env.SSH_CONNECTION || process.env.SSH_TTY) return false;
+  const file = process.env.HANDOFF_OPEN_FILE;
+  if (file !== undefined) {
+    if (file !== "") appendFileSync(file, `${address}\n`);
+    return file !== "";
+  }
+  const opener: [string, string[]] | null =
+    platform() === "darwin" ? ["open", [address]] : platform() === "win32" ? ["cmd", ["/c", "start", "", address]] : process.env.DISPLAY || process.env.WAYLAND_DISPLAY ? ["xdg-open", [address]] : null;
+  if (!opener) return false;
+  const child = spawn(opener[0], opener[1], { stdio: "ignore", detached: true, env: unmarked() });
+  child.on("error", () => {});
+  child.unref();
+  return true;
 }
 
 const clock = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const programName = (a: AskedAgent) => (a.program ? (Object.hasOwn(PROGRAMS, a.program) ? PROGRAMS[a.program]! : a.program) : `the agent ${a.agent}`);
+const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
 /**
- * Asks for an agent, or picks up the request that this machine made before, and waits up to
- * `wait` seconds for the person to approve it. Without `wait` it waits as long as the code
- * works when the command runs in a terminal, and a minute otherwise, so that an agent program
- * gets its turn back to tell the person. When the code stops working is the relay's to say, so
- * this machine's clock only counts the wait.
+ * Asks for this machine's agents, or picks up the request that this machine made before, and
+ * waits up to `wait` seconds for the person to approve it. Without `wait` it waits as long as
+ * the code works when the command runs in a terminal, and a minute otherwise, so that an agent
+ * program gets its turn back to tell the person. When the code stops working is the relay's to
+ * say, so this machine's clock only counts the wait.
  */
 export async function setupInBrowser(relay: string, asked: Asked, wait: number | undefined): Promise<void> {
-  const { link, machine, answer } = await request(relay, asked);
-  const made = answer?.state === "approved" ? answer : await approval(link, answer?.expires ?? link.expires, wait);
-
-  // Another program can have set this machine up while this request waited. The agent joins what
-  // is there only when it is of the same person and on the same device. Any other the person
-  // approved by mistake, or somebody else did. Its token is kept nowhere, and it is removed on
-  // the relay, unless it is its account's only agent, which the relay keeps.
-  const fits = (stored: Stored) => stored.relay === relay && stored.email === made.email && (stored.device === undefined || stored.device === made.device);
-  // The token is saved, and the keys made, before the request is forgotten, so a run that is cut
-  // off here leaves a machine that is set up.
-  const joined = await enroll({ relay, email: made.email, name: made.name, device: made.device, machine, agents: {} }, made.agent, { token: made.token, ...(asked.program ? { for: asked.program } : {}) }, fits);
-  await forget(link);
-  if (!joined) {
-    const here = loadStored()!;
-    const removed = await api(relay, "POST", "/v1/agents/remove", { token: made.token, body: { device: made.device, agent: made.agent } }).then(
-      () => true,
-      () => false,
-    );
-    throw new Exit(
-      EXIT.refused,
-      `this machine was set up as ${here.email}/${here.device ?? ""} while this request waited, and ${made.email} approved this one as ${made.address}. ${removed ? "That agent was removed again." : `Nothing of that agent is kept on this machine. ${made.email} can remove it with handoff agents remove, on a machine of theirs.`} For an agent of this machine, run: handoff agents add`,
-    );
+  const { link, machine, outcome, fresh } = await request(relay, asked);
+  const ended = outcome.state === "waiting" ? await approval(link, machine, outcome.expires, fresh, wait) : outcome;
+  const mine = asked.agents[0]!;
+  if (ended.state === "elsewhere") {
+    // Another setup on this machine collected the request, or saw it end.
+    const stored = loadStored();
+    if (!stored) throw new Exit(EXIT.refused, "the request ended in another handoff setup on this machine before it set anything up. To ask again, run: handoff setup");
+    if (!stored.agents[mine.agent]) {
+      throw new Exit(EXIT.refused, `this machine is set up as ${stored.email}/${stored.device ?? ""}, and the person approved no agent for ${programName(mine)}. To add one, run: handoff agents add`);
+    }
+    out(`Ready. You are ${who({ email: stored.email, name: stored.name, address: `${stored.email}/${stored.device}/${mine.agent}` })} on ${relay}.`);
+    out("Next: handoff connect <colleague's email>");
+    return;
   }
-  out(`Ready. You are ${who({ email: made.email, name: made.name, address: made.address })} on ${relay}.`);
+  const { made } = ended;
+  const own = made.agents.find((a) => a.agent === mine.agent);
+  const others = made.agents.filter((a) => a !== own).map((a) => `${a.address} for ${programName(link.agents.find((b) => b.agent === a.agent)!)}`);
+  if (own) out(`Ready. You are ${who({ email: made.email, name: made.name, address: own.address })} on ${relay}.`);
+  else out(`Ready. The person approved no agent for ${programName(mine)}, so this program has none yet. To add one, run: handoff agents add`);
+  if (others.length > 0) out(`This machine also has ${listed(others)}.`);
   if (made.device !== asked.device) {
     out(`This machine is the device ${made.device}, because ${asked.device} is another machine of yours. If ${asked.device} was this machine before it was set up again, remove it with handoff devices remove ${asked.device}, then take its name with handoff devices rename ${asked.device}`);
   }
   out("Next: handoff connect <colleague's email>");
 }
 
-async function approval(link: Link, expires: number, wait: number | undefined): Promise<Approved> {
-  const program = link.program ? `${Object.hasOwn(PROGRAMS, link.program) ? PROGRAMS[link.program] : link.program} on this machine` : "this machine";
-  out(`${link.relay} makes accounts when a person signs in, so that the email is theirs. To give ${program} its agent:`);
-  out(`  1. Open ${link.page} in a browser, on this or any other device.`);
-  out(`  2. Sign in, and enter the code ${link.code}`);
+async function approval(link: Link, machine: string, expires: number, fresh: boolean, wait: number | undefined): Promise<Exclude<Outcome, { state: "waiting" }>> {
+  // The code goes after # in the address, so it stays in the browser and reaches no server's log.
+  const opened = fresh && openInBrowser(`${link.page}#${link.code}`);
+  out(`To set up ${listed(link.agents.map(programName))} on this machine, the person signs in at ${link.relay} and approves it.`);
+  if (opened) out(`The page is open in this machine's browser. If it is not, open ${link.page} in a browser, on this or any other device, sign in, and enter the code ${link.code}`);
+  else out(`Open ${link.page} in a browser, on this or any other device, sign in, and enter the code ${link.code}`);
   out(`The code works once, until ${clock(expires)} UTC. Enter it only on that page.`);
   out("Waiting for the person to approve...");
   const seconds = wait ?? (process.stdin.isTTY ? Infinity : 60);
@@ -168,15 +246,8 @@ async function approval(link: Link, expires: number, wait: number | undefined): 
       );
     }
     await sleep(Math.min(POLL_MS, until - Date.now()));
-    const answer = await poll(link);
-    if (answer?.state === "declined") {
-      await forget(link);
-      throw new Exit(EXIT.refused, DECLINED);
-    }
-    if (!answer) {
-      await forget(link);
-      throw new Exit(EXIT.refused, `the code ${link.code} expired before anyone approved it. Run handoff setup again for a new one.`);
-    }
-    if (answer.state === "approved") return answer;
+    const outcome = await locked(async () => (isKept(link) ? ((await settleLink(link, machine)) ?? "expired") : ({ state: "elsewhere" } as const)));
+    if (outcome === "expired") throw new Exit(EXIT.refused, `the code ${link.code} expired before anyone approved it. Run handoff setup again for a new one.`);
+    if (outcome.state !== "waiting") return outcome;
   }
 }
