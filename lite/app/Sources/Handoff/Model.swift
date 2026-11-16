@@ -67,14 +67,6 @@ struct ContactList: Decodable {
   var outgoing: [Person]
 }
 
-/// What the relay answers when it makes an agent or gives one a new token. Where the agent is,
-/// the client asks the relay itself when it takes the agent over.
-struct NewAgent: Decodable {
-  let email: String
-  let name: String
-  let token: String
-}
-
 /// An agent as the settings list shows it.
 struct AgentRow: Identifiable, Hashable {
   let device: String
@@ -109,36 +101,6 @@ enum DefaultOf {
   case identity
   /// The email with the agent's device.
   case device
-}
-
-/// A program on this Mac that asks for an agent. `handoff setup` sends one through the app's own
-/// address, and nothing happens until the person agrees.
-struct AgentRequest: Equatable {
-  let agent: String
-  let program: String?
-  /// The device the agent is to be on, when the request names one. Otherwise it is the device
-  /// that the client reports for this Mac.
-  var device: String? = nil
-  /// The relay the program is set up for, when it said.
-  var relay: String? = nil
-
-  /// Reads io.dcspark.handoff://link?agent=claude&for=claude&relay=https://…&device=studio
-  init?(link: URL) {
-    guard link.scheme == "io.dcspark.handoff", link.host == "link", let items = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
-    let value = { (name: String) in items.first { $0.name == name }?.value.flatMap { $0.isEmpty ? nil : $0 } }
-    guard let agent = value("agent") else { return nil }
-    self.init(agent: agent, program: value("for"), device: value("device"), relay: value("relay"))
-  }
-
-  init(agent: String, program: String?, device: String? = nil, relay: String? = nil) {
-    self.agent = agent.lowercased()
-    self.program = program?.lowercased()
-    self.device = device?.lowercased()
-    self.relay = relay
-  }
-
-  /// A device's name and an agent's name are each 1 to 24 lower-case letters, digits, or hyphens, as the relay and the client have it.
-  static func isName(_ text: String) -> Bool { text.range(of: "^[a-z0-9-]{1,24}$", options: .regularExpression) != nil }
 }
 
 // ---- who is signed in ---------------------------------------------------------------------
@@ -279,11 +241,6 @@ final class AppModel: ObservableObject {
   @Published var signingIn = false
   /// Every agent of the account, which the relay tells a signed-in person.
   @Published var accountAgents: [AgentAddress] = []
-  /// A program on this Mac asked for an agent, and the person has not answered yet.
-  @Published var asked: AgentRequest?
-  /// The agent that was asked for is on this Mac's device already, and this Mac holds no key for
-  /// it, as after Handoff was set up again here. The person has not said whether to use it here.
-  @Published var lost: AgentRequest?
   /// The person switched Handoff's notifications off in System Settings, so the watcher's news
   /// about a message shows only as the number in the menu bar.
   @Published var noticesOff = false
@@ -342,11 +299,6 @@ final class AppModel: ObservableObject {
   var hasAgentHere: Bool { (status?.agents ?? []).contains(where: \.here) }
   private func isHere(_ agent: String) -> Bool { (status?.agents ?? []).contains { $0.here && $0.name == agent } }
   var waiting: Int { people.incoming.count }
-
-  /// The full address that the agent a program asks for has.
-  func address(of request: AgentRequest) -> String {
-    "\(email ?? "you")/\(request.device ?? status?.device ?? "this Mac")/\(request.agent)"
-  }
 
   init() {
     let environment = ProcessInfo.processInfo.environment
@@ -517,104 +469,6 @@ final class AppModel: ObservableObject {
   }
 
   // ---- agents ----
-
-  /// A program on this Mac asks for an agent. The window shows the request, and nothing is made
-  /// until the person agrees. Anything on this Mac can send such a request, which is why.
-  func agentAsked(_ request: AgentRequest) {
-    section = .settings
-    let mine = relay.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-    if let theirs = request.relay?.trimmingCharacters(in: CharacterSet(charactersIn: "/")), theirs != mine {
-      problem = "A program asked for an agent on \(theirs), and this app is set up for \(mine)."
-      return
-    }
-    guard AgentRequest.isName(request.agent), request.program.map(AgentRequest.isName) ?? true, request.device.map(AgentRequest.isName) ?? true else { return }
-    if isHere(request.agent) { return }
-    asked = request
-    Task {
-      // A saved sign-in takes a moment to load when the app has only just started.
-      for _ in 0..<20 where !(loaded && (signedIn || !relayHasSignIn)) { try? await Task.sleep(nanoseconds: 150_000_000) }
-      if asked != nil, loaded, !signedIn, canSignIn { signingIn = true }
-      // The person cannot sign in on this run, so there is nobody to give the program an agent.
-      if asked != nil, loaded, !signedIn, let refused = signInRefused {
-        asked = nil
-        problem = "The app cannot add an agent here. \(refused)"
-      }
-      // Only a signed-in person can give a program an agent. A relay without sign-in has none,
-      // and a program there sets itself up with an email.
-      if asked != nil, loaded, !signedIn, !relayHasSignIn {
-        asked = nil
-        problem = "This relay has no sign-in, so the app cannot add an agent. The program sets itself up with: handoff setup --email <your email>"
-      }
-    }
-  }
-
-  /// The person's answer to a program that asked for an agent.
-  func answerAsked(agree: Bool) async {
-    guard let request = asked else { return }
-    asked = nil
-    if agree { await addAgent(request) }
-  }
-
-  /// The device that an agent for a program on this Mac is on: the one the request names, else
-  /// the one the client reports. A Mac that has agents is one device already. The client takes
-  /// over no agent of another device, so none is made or given a new token there. Says why and
-  /// returns nil when there is no such device.
-  private func device(for request: AgentRequest) -> String? {
-    guard let status else {
-      problem = (clientProblem ?? .notInstalled).message
-      return nil
-    }
-    let device = request.device ?? status.device
-    if status.setUp, device != status.device {
-      problem = "A program asked for an agent on the device \(device), and this Mac is the device \(status.device). To give this Mac that name, rename its device in Settings."
-      return nil
-    }
-    return device
-  }
-
-  /// Makes an agent for a program on this Mac. Signed in, the relay makes it on this Mac's
-  /// device and the client takes it over.
-  func addAgent(_ request: AgentRequest) async {
-    guard let device = device(for: request) else { return }
-    guard signedIn else {
-      await runClient(["agents", "add", request.agent] + (request.program.map { ["--for", $0] } ?? []))
-      return
-    }
-    do {
-      let made: NewAgent = try await post("/v1/agents", ["device": device, "agent": request.agent])
-      try await takeOver(made, for: request.program)
-    } catch let refusal as RelayProblem where refusal.code == "agent_taken" && !isHere(request.agent) {
-      // The device has that agent, and its key is not on this Mac. The same name on another
-      // device is no clash, so this is the one case in which the person chooses.
-      lost = AgentRequest(agent: request.agent, program: request.program, device: device)
-    } catch {
-      problem = error.localizedDescription
-    }
-    await refresh()
-  }
-
-  /// Brings an agent of this Mac's device, whose key this Mac lost, back to it. The relay gives
-  /// it a new token, and the client makes new keys in place of the lost ones (rule P-12).
-  func useHere(_ request: AgentRequest) async {
-    guard let device = device(for: request) else { return }
-    do {
-      let made: NewAgent = try await post("/v1/agents/reissue", ["device": device, "agent": request.agent])
-      try await takeOver(made, for: request.program)
-    } catch {
-      problem = error.localizedDescription
-    }
-    await refresh()
-  }
-
-  /// Hands an agent that the relay made to the client on this Mac, which asks the relay where
-  /// the agent is and makes its keys. The token goes on stdin, so no command line shows it.
-  private func takeOver(_ made: NewAgent, for program: String?) async throws {
-    var identity: [String: String] = ["relay": relay.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")), "email": made.email, "name": made.name, "token": made.token]
-    if let program { identity["for"] = program }
-    let json = String(decoding: try JSONSerialization.data(withJSONObject: identity), as: UTF8.self)
-    let result = await tool.run(["agents", "import"], input: json)
-    if result.code != 0 { throw RelayProblem(message: result.complaint) }
-  }
 
   func renameAgent(_ agent: AgentRow, to newName: String) async {
     await runClient(["agents", "rename", agent.onDevice, newName])

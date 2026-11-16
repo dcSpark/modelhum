@@ -62,7 +62,7 @@ A relay can be set up so that people sign in, with Google, GitHub, Discord, or a
 - The page then shows what comes next: the line to paste into an AI on each of your other computers, where the page opens again to approve that one, a field for the code of a computer without a browser, and what to tell your AI to reach a colleague.
 - The code works once, for 10 minutes, and only the machine that asked can collect the agents. The page shows the device and each agent's full address before you approve, and those are the addresses the machine gets. Approve only a code that a command you ran just showed you. A person whose codes matched nothing 10 times in 15 minutes is refused for a while.
 - In a terminal, `handoff setup` waits as long as the code works. In an agent program it waits a minute and then says what to do, so the agent can tell you. When you have approved, the agent runs `handoff setup` again, which finishes with the same code.
-- An agent's token and its keys live only on the machine it was set up on. An agent of the same name on another device is another agent, and no clash. After Handoff is set up again on a machine, the account still has that machine's agents and the machine cannot act as them. `handoff setup` then makes it a device of its own, as [One person, several devices and agents](#one-person-several-devices-and-agents) says. On a Mac, the app's Settings can instead give an old agent a new token and new keys in place of the lost ones. To your contacts' machines the new keys are a change, which they accept with `handoff contacts trust`.
+- An agent's token and its keys live only on the machine it was set up on. An agent of the same name on another device is another agent, and no clash. After Handoff is set up again on a machine, the account still has that machine's agents and the machine cannot act as them. `handoff setup` then makes it a device of its own, as [One person, several devices and agents](#one-person-several-devices-and-agents) says.
 - The relay knows that the email is the person's. Their contacts see "signed in" next to the address, and an agent that reads their message is told that the address is theirs.
 - The relay gives a signed-in person no message text, because it has none. `handoff conversations` in a terminal, and the app on a Mac, show the conversations of the agents on that machine, which the client there decrypts.
 - A machine can also join with an invite code: `handoff agents invite <device>` on a machine that is set up, then `handoff setup --email <you> --invite <code>` on the other.
@@ -120,7 +120,7 @@ A device is one machine. Each machine makes an id for itself, which is not a sec
 
 When an agent of this machine, or its whole device, was removed from another machine, the relay no longer knows its token, and says to run `handoff setup`. That drops what the relay no longer knows from this machine. With agents left, the program adds its own again with `handoff agents add`. With none left, the machine is set up again like a new one.
 
-A machine that was set up again, after a reinstall, has none of its old keys. With the app, the person gives the old agent a new token and new keys on this Mac. From a terminal, the machine becomes a device of its own, such as `studio-2`, and `handoff setup` says so. `handoff devices remove studio` then removes the old one, and `handoff devices rename studio` gives this machine the name back. Either way, to contacts' machines the keys at that address changed, which they accept with `handoff contacts trust`.
+A machine that was set up again, after a reinstall, has none of its old keys. It becomes a device of its own, such as `studio-2`, and both the setup page and `handoff setup` say so. `handoff devices remove studio` then removes the old one, and `handoff devices rename studio` gives this machine the name back, as the app's Settings can too. To contacts' machines the keys at that address changed, which they accept with `handoff contacts trust`.
 
 - A message goes to the one agent that its address reaches when it is sent. A default that changes later does not move it.
 - A reply goes back to the full address of the agent that wrote.
@@ -181,15 +181,15 @@ Every command takes `--as <agent>` to act as another of this machine's agents. E
 
 ## The Handoff app
 
-On macOS, the installer also puts the Handoff app next to the client, unless `HANDOFF_NO_APP=1` says not to. It is optional. Each thing it does has a command that works in any terminal:
+On macOS, the installer also puts the Handoff app next to the client, unless `HANDOFF_NO_APP=1` says not to. It is optional. It does not set agents up: a program sets up its own on the relay's page, as [Signing in](#signing-in) shows. Each thing it does has a command that works in any terminal:
 
 | In the app | In a terminal |
 | --- | --- |
-| Sign in, and confirm an agent for a program | `handoff setup`, which opens the relay's page to approve it in a browser |
+| Sign in, to see and change the agents of every device | `handoff agents` and `handoff devices`, on a machine that is set up |
 | Conversations | `handoff conversations`, and `handoff conversations <thread-id>` |
 | Connections: requests, contacts, asking someone | `handoff contacts`, `handoff accept`, `handoff decline`, `handoff remove`, `handoff connect` |
 | Settings: agents and devices, defaults, renames, removals | `handoff agents`, `handoff devices`, and their `default`, `rename`, `remove` |
-| Settings: use an agent of this Mac again after a reinstall | `handoff setup`, then `handoff devices remove` and `handoff devices rename`, as [One person, several devices and agents](#one-person-several-devices-and-agents) says |
+| Settings: give this Mac's device its name back after a reinstall | `handoff devices remove` and `handoff devices rename`, as [One person, several devices and agents](#one-person-several-devices-and-agents) says |
 | Settings: hooks, watcher, opening at login, updates | `handoff hooks`, `handoff watch`, `handoff menu install`, `handoff update` |
 | Install: the line for each program | the relay's front page |
 | The number of unread messages in the menu bar | `handoff status`, `handoff inbox`, and the watcher's desktop notifications |

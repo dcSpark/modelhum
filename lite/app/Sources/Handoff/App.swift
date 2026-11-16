@@ -126,21 +126,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  /// Something came to the app through its own address.
+  /// Something came to the app through its own address: the answer of a sign-in service.
   static func opened(_ url: URL) {
-    Task { @MainActor in
-      if let request = AgentRequest(link: url) {
-        showWindow()
-        model.agentAsked(request)
-        guard traceFile != nil else { return }
-        trace("asked for \(request.agent); waiting for the person: \(model.asked != nil)")
-        try? await Task.sleep(nanoseconds: 2_500_000_000)
-        let main = NSApp.windows.first { $0.identifier?.rawValue.contains("main") == true }
-        trace("window on show: \(main?.isVisible == true); dialog on show: \(main?.attachedSheet != nil || NSApp.modalWindow != nil)")
-      } else {
-        _ = try? await Clerk.shared.handle(url)
-      }
-    }
+    Task { @MainActor in _ = try? await Clerk.shared.handle(url) }
   }
 
   func application(_ application: NSApplication, open urls: [URL]) {
@@ -186,9 +174,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   ///
   ///   show
   ///   accept | decline | connect | remove-contact <email>
-  ///   add-agent <agent> [<program>] [<device>]      what the person agrees to when a program asks
-  ///   link <address>                                a program asks, as handoff setup does, and the person agrees
-  ///   use-here <agent> [<program>] [<device>]       the answer when this Mac lost the agent's key
   ///   rename-agent <device>/<agent> <new name>
   ///   remove-agent <device>/<agent>
   ///   default-agent <device>/<agent>                the person's email now reaches it
@@ -199,14 +184,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   ///   check-updates, update
   ///   thread <thread-id>                            selects a conversation
   ///
-  /// A program is left out with an empty value. The exit code is 3 when the action left a
+  /// The exit code is 3 when the action left a
   /// problem for the person, and 1 when the action or what it names is unknown.
   @MainActor private func perform(_ action: String, _ values: [String]) async -> Int32 {
     let model = AppDelegate.model
     let value = { (index: Int) in index < values.count ? values[index] : "" }
-    let optional = { (index: Int) in value(index).isEmpty ? nil : value(index) }
     let person = { (email: String) in (model.people.incoming + model.people.contacts).first { $0.email == email } ?? Person(email: email, name: nil, agents: nil, verified: nil) }
-    let request = { AgentRequest(agent: value(0), program: optional(1), device: optional(2)) }
     let unknown = { (what: String) -> Int32 in
       FileHandle.standardError.write(Data("\(what)\n".utf8))
       return 1
@@ -219,12 +202,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     case "decline": await model.answer(person(value(0)), accept: false)
     case "connect": await model.connect(value(0))
     case "remove-contact": await model.remove(person(value(0)))
-    case "add-agent": await model.addAgent(request())
-    case "link":
-      guard let url = URL(string: value(0)), let asked = AgentRequest(link: url) else { return unknown("not a request for an agent: \(value(0))") }
-      model.agentAsked(asked)
-      await model.answerAsked(agree: true)
-    case "use-here": await model.useHere(request())
     case "rename-agent", "remove-agent", "default-agent", "device-default":
       guard let agent else { return unknown("no agent \(value(0))") }
       switch action {
@@ -273,8 +250,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "outgoing": model.people.outgoing.map(\.email),
       "devices": model.devices.map { ["name": $0.name, "thisMac": $0.thisMac, "agents": $0.agents.map(\.name)] },
       "agents": model.agentRows.map { ["name": $0.name, "device": $0.device, "address": $0.address, "here": $0.here, "program": $0.program ?? "", "default": flag($0.isDefault), "deviceDefault": flag($0.deviceDefault)] },
-      "asked": model.asked?.agent ?? "",
-      "lost": model.lost?.agent ?? "",
       "hooks": (model.status?.hooks ?? []).map { ["program": $0.program, "on": $0.on] },
       "watcher": model.status?.watcher.service ?? false,
       "openAtLogin": model.status?.menu.atLogin ?? false,
