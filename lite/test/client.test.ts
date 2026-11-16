@@ -615,13 +615,45 @@ test("P-13: the client gives the Handoff app the conversations of this machine's
       const refused = await ana.run(args, undefined, program);
       assert.equal(refused.code, 3);
       assert.equal(refused.stdout, "");
-      assert.match(refused.stderr, /handoff conversations is for the Handoff app/);
+      assert.match(refused.stderr, /handoff conversations is for a person, in the Handoff app or at a terminal\./);
     }
   }
-  assert.equal((await ana.run(["conversations"])).code, 1, "and only as JSON");
   const none = await ana.run(["conversations", `thr_${"0".repeat(26)}`, "--json"]);
   assert.equal(none.code, 3);
   await ana.ok(["read", id]);
+});
+
+test("P-13: a person at a terminal reads this machine's conversations as plain text, which no agent program and no pipe gets", async () => {
+  // A sender whose client skips its checks writes what would change the terminal: a new window title, a cleared screen, colour, a bell.
+  const id = await bob.sendRaw("desk", "ana@acme.test", { title: "Escape \u001b]0;pwned\u0007 test", body: "First line\n\u001b[2J\u001b[31mred\u001b[0m and a bell\u0007\nlast line\n" });
+  const thread = (JSON.parse(await ana.ok(["conversations", "--json"])) as { conversations: { id: string; last: { id: string } }[] }).conversations.find((c) => c.last.id === id)!.id;
+
+  const list = await ana.tty(["conversations"]);
+  assert.equal(list.code, 0, list.stdout);
+  assert.match(list.stdout, /^\d+ conversations of this machine's agents, newest first:\n/);
+  assert.match(list.stdout, new RegExp(`\\n  ${thread}  with bob@acme\\.test/bob/desk \\("bob"\\)  1 message, 1 unread\\n    \\S+  received message: "Escape \\]0;pwned test" First line \\[2J\\[31mred\\[0m and a bell last line\\n`));
+  assert.match(list.stdout, /\nShow one with: handoff conversations <thread-id>\n$/);
+
+  const one = await ana.tty(["conversations", thread]);
+  assert.equal(one.code, 0, one.stdout);
+  assert.equal(
+    one.stdout.replace(/^\d{4}-\S+Z {2}/m, "<time>  "),
+    `Conversation ${thread}, 1 message, oldest first. Lines that start with | are what a sender wrote.\n\n` +
+      `<time>  message ${id}\n  from bob@acme.test/bob/desk ("bob")\n  to ana@acme.test/ana/main ("Ana")  unread\n  6 hidden characters taken out\n` +
+      "  title: Escape ]0;pwned test\n  | First line\n  | [2J[31mred[0m and a bell\n  | last line\n",
+  );
+  for (const output of [list.stdout, one.stdout]) assert.doesNotMatch(output, /[\u001b\u0007]/, "nothing reaches the terminal that changes what it shows");
+  assert.match(await ana.ok(["inbox"]), new RegExp(id), "looking marks nothing read");
+
+  for (const program of [{ CLAUDECODE: "1" }, { HANDOFF_HARNESS: "hermes" }] as Record<string, string>[]) {
+    const refused = await ana.tty(["conversations"], program);
+    assert.equal(refused.code, 3);
+    assert.match(refused.stdout, /^handoff: handoff conversations is for a person, in the Handoff app or at a terminal\./);
+  }
+  const piped = await ana.run(["conversations", thread]);
+  assert.deepEqual([piped.code, piped.stdout], [3, ""]);
+  assert.match(piped.stderr, /handoff conversations shows a person their conversations, and runs only in a terminal\./);
+  await ana.ok(["read", id, "--release"]);
 });
 
 test("an agent named main takes the name of the program it is used from", async () => {

@@ -328,7 +328,10 @@ async function watchStatus(): Promise<void> {
     return out(`The watcher is not running, and it is ${service}. Start it with: handoff watch install`);
   }
   out(`The watcher is running (process ${state.pid}), and it is ${service}.`);
-  for (const [agent, last] of Object.entries(state.agents)) {
+  // The watcher hears for its agents at the same time, so they are listed in this machine's order, not in the order they first answered.
+  const order = Object.keys(loadStored()?.agents ?? {});
+  const rank = (agent: string) => (order.includes(agent) ? order.indexOf(agent) : order.length);
+  for (const [agent, last] of Object.entries(state.agents).sort(([a], [b]) => rank(a) - rank(b))) {
     const snap = cleanSnapshot(last);
     out(`For ${fullAddress({ ...config, agent })}, it last heard from the relay ${Math.round((Date.now() - last.heartbeat) / 1000)} seconds ago: ${plural(snap.unread.length, "unread message")}, ${plural(snap.requests, "contact request")} waiting.`);
   }

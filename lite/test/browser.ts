@@ -1,0 +1,163 @@
+// A browser for tests: headless Chrome with a profile of its own, driven over the DevTools
+// protocol, which opens no window. And a stand-in for Clerk's script, which signs a person in at
+// a click and gives the page a token signed the way Clerk signs one (fake-clerk.ts).
+//
+// HANDOFF_CHROME names the Chrome program. With HANDOFF_SCREENSHOTS set to a folder, a page
+// saves the pictures it is asked for there.
+
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { signedIn } from "./fake-clerk.ts";
+import { sleep, until } from "./harness.ts";
+
+export function findChrome(): string | null {
+  if (process.env.HANDOFF_CHROME) return process.env.HANDOFF_CHROME;
+  const candidates =
+    process.platform === "darwin"
+      ? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
+      : ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser"];
+  return candidates.find((file) => existsSync(file)) ?? null;
+}
+
+export async function eventually<T>(check: () => Promise<T>, what: string, timeoutMs = 10_000): Promise<T> {
+  for (const deadline = Date.now() + timeoutMs; ; await sleep(50)) {
+    const value = await check();
+    if (value) return value;
+    if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
+  }
+}
+
+export const shown = (selector: string) => `(() => { const node = document.querySelector(${JSON.stringify(selector)}); return node !== null && !node.hidden && node.offsetParent !== null; })()`;
+export const text = (selector: string) => `document.querySelector(${JSON.stringify(selector)}).textContent`;
+
+export interface Page {
+  run<T>(expression: string): Promise<T>;
+  picture(name: string): Promise<void>;
+  problems: string[];
+}
+
+export interface Browser {
+  open(url: string): Promise<Page>;
+  close(): Promise<void>;
+}
+
+export async function launch(program: string): Promise<Browser> {
+  const profile = mkdtempSync(join(tmpdir(), "handoff-chrome-"));
+  const quiet = ["--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-extensions", "--disable-default-apps", "--no-first-run", "--no-default-browser-check"];
+  // Linux runners often cannot give Chrome its sandbox. The pages and scripts it loads here are the tests' own.
+  const sandbox = process.platform === "linux" ? ["--no-sandbox"] : [];
+  const child = spawn(program, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, ...quiet, ...sandbox, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  let said = "";
+  child.stderr!.on("data", (d) => (said += d));
+  const address = await until(() => /DevTools listening on (ws:\/\/\S+)/.exec(said)?.[1], "Chrome's DevTools address", 30_000);
+  const socket = new WebSocket(address);
+  await new Promise((resolve, reject) => {
+    socket.onopen = resolve;
+    socket.onerror = reject;
+  });
+  type Message = { id?: number; method?: string; sessionId?: string; params?: Record<string, any>; result?: Record<string, any>; error?: { message: string } };
+  let next = 1;
+  const answers = new Map<number, (message: Message) => void>();
+  const events: ((message: Message) => void)[] = [];
+  socket.onmessage = (event) => {
+    const message = JSON.parse(String(event.data)) as Message;
+    if (message.id !== undefined) answers.get(message.id)?.(message);
+    else for (const listen of events) listen(message);
+  };
+  const send = (method: string, params: object = {}, sessionId?: string) =>
+    new Promise<Record<string, any>>((resolve, reject) => {
+      const id = next++;
+      answers.set(id, (message) => (message.error ? reject(new Error(`${method}: ${message.error.message}`)) : resolve(message.result ?? {})));
+      socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+    });
+  return {
+    async open(url: string): Promise<Page> {
+      const { targetId } = await send("Target.createTarget", { url: "about:blank" });
+      const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+      const problems: string[] = [];
+      events.push((message) => {
+        if (message.sessionId !== sessionId) return;
+        const p = message.params ?? {};
+        if (message.method === "Runtime.exceptionThrown") problems.push(p.exceptionDetails?.exception?.description ?? p.exceptionDetails?.text);
+        if (message.method === "Runtime.consoleAPICalled" && p.type === "error") problems.push(p.args.map((a: { value?: unknown; description?: string }) => a.value ?? a.description).join(" "));
+        if (message.method === "Log.entryAdded" && p.entry.level === "error") problems.push(`${p.entry.text}${p.entry.url ? ` (${p.entry.url})` : ""}`);
+      });
+      for (const domain of ["Runtime", "Log", "Page"]) await send(`${domain}.enable`, {}, sessionId);
+      await send("Page.navigate", { url }, sessionId);
+      return {
+        problems,
+        async run<T>(expression: string): Promise<T> {
+          const { result, exceptionDetails } = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId);
+          if (exceptionDetails) throw new Error(`${expression}: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`);
+          return result!.value as T;
+        },
+        async picture(name: string) {
+          if (!process.env.HANDOFF_SCREENSHOTS) return;
+          mkdirSync(process.env.HANDOFF_SCREENSHOTS, { recursive: true });
+          const { data } = await send("Page.captureScreenshot", { format: "png" }, sessionId);
+          writeFileSync(join(process.env.HANDOFF_SCREENSHOTS, `${name}.png`), Buffer.from(data as string, "base64"));
+        },
+      };
+    },
+    async close() {
+      socket.close();
+      const gone = new Promise((resolve) => child.once("exit", resolve));
+      child.kill();
+      await gone;
+      // Chrome's helpers can still be writing to the profile for a moment after it ends.
+      rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    },
+  };
+}
+
+// The stand-in for Clerk's script has only the parts of window.Clerk that the relay's page uses.
+const STAND_IN = `(() => {
+  const listeners = new Set();
+  const at = new URL(document.currentScript.src).origin;
+  const clerk = {
+    user: null,
+    session: null,
+    async load() {},
+    addListener(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    mountSignIn(node) {
+      const button = document.createElement("button");
+      button.id = "stand-in-sign-in";
+      button.textContent = "Sign in";
+      button.addEventListener("click", () => {
+        clerk.user = { id: "user_stand_in" };
+        clerk.session = { getToken: async () => (await fetch(at + "/token")).text() };
+        for (const listener of listeners) listener({ user: clerk.user, session: clerk.session });
+      });
+      node.replaceChildren(button);
+    },
+    unmountSignIn(node) { node.replaceChildren(); },
+    async signOut() { clerk.user = null; clerk.session = null; },
+  };
+  window.Clerk = clerk;
+})();`;
+
+/**
+ * Serves the stand-in at the address that the relay takes as its Clerk instance's, where the
+ * relay's page loads Clerk's script from.
+ */
+export async function standInClerk(port = 0): Promise<{ url: string; as(email: string, name: string): void; close(): Promise<void> }> {
+  let person = { email: "", name: "" };
+  const server = createServer((request, response) => {
+    const headers = { "access-control-allow-origin": "*", "cache-control": "no-store" };
+    if (request.url === "/npm/@clerk/clerk-js@5/dist/clerk.browser.js") return response.writeHead(200, { ...headers, "content-type": "text/javascript" }).end(STAND_IN);
+    if (request.url === "/token") return response.writeHead(200, { ...headers, "content-type": "text/plain" }).end(signedIn(Date.now, person.email, { iss: url, name: person.name }));
+    response.writeHead(404).end();
+  });
+  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return {
+    url,
+    as: (email, name) => void (person = { email, name }),
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}

@@ -21,6 +21,7 @@ export const PROTOCOL_HEADER = { "handoff-protocol": "2" };
 
 const SOURCE = join(import.meta.dirname, "../client/src/handoff.ts");
 export const [BIN, BIN_ARGS]: [string, string[]] = process.env.HANDOFF_BIN ? [process.env.HANDOFF_BIN, []] : [process.execPath, [SOURCE]];
+const IN_A_TERMINAL = ["-I", "-c", "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))"];
 
 export interface Run {
   code: number;
@@ -95,8 +96,9 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
       ...extra,
     });
 
-    const start = (args: string[], stdin?: string, extra: Record<string, string> = {}): Running => {
-      const child = spawn(BIN, [...BIN_ARGS, ...args], { env: environment(extra), stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+    const start = (args: string[], stdin?: string, extra: Record<string, string> = {}, terminal = false): Running => {
+      const [command, argv] = terminal ? ["python3", [...IN_A_TERMINAL, BIN, ...BIN_ARGS, ...args]] : [BIN, [...BIN_ARGS, ...args]];
+      const child = spawn(command, argv, { env: environment(extra), stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
       let stdout = "";
       let stderr = "";
       let over = false;
@@ -125,6 +127,11 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
     };
 
     const run = (args: string[], stdin?: string, extra: Record<string, string> = {}): Promise<Run> => start(args, stdin, extra).done;
+    /** The terminal carries both streams, so all of it is in stdout, with line ends as a program writes them. */
+    const tty = async (args: string[], extra: Record<string, string> = {}): Promise<Run> => {
+      const result = await start(args, undefined, extra, true).done;
+      return { ...result, stdout: result.stdout.replace(/\r\n/g, "\n") };
+    };
     const ok = async (args: string[], stdin?: string, extra: Record<string, string> = {}): Promise<string> => {
       const result = await run(args, stdin, extra);
       assert.equal(result.code, 0, `handoff ${args.join(" ")} failed: ${result.stderr}${result.stdout}`);
@@ -151,7 +158,7 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
       const sealed = sealMessage({ title: content.title ?? "", body: content.body }, envelope, signer ?? keys);
       return (await ask("POST", "/v1/messages", { envelope, sealed })).id as string;
     };
-    return { home, userHome, notifications: join(root, `${name}-notifications.log`), env: environment, run, ok, start, config, sendRaw };
+    return { home, userHome, notifications: join(root, `${name}-notifications.log`), env: environment, run, ok, start, tty, config, sendRaw };
   }
 
   return { relay, machine };

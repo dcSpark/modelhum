@@ -8,15 +8,14 @@ const clerkKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
 export const strangerKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
 export const ISSUER = "https://clerk.handoff.test";
 
-export const clerk: ClerkOptions = {
-  issuer: ISSUER,
-  audience: "handoff",
-  publishableKey: "pk_test_example",
-  fetchKeys: async (url: string) => {
-    if (url !== `${ISSUER}/.well-known/jwks.json`) throw new Error(`unexpected key address ${url}`);
-    return [{ ...clerkKey.publicKey.export({ format: "jwk" }), kid: "key-1", alg: "RS256", use: "sig" } as JsonWebKey];
-  },
+const keysAt = (issuer: string) => async (url: string) => {
+  if (url !== `${issuer}/.well-known/jwks.json`) throw new Error(`unexpected key address ${url}`);
+  return [{ ...clerkKey.publicKey.export({ format: "jwk" }), kid: "key-1", alg: "RS256", use: "sig" } as JsonWebKey];
 };
+
+export const clerk: ClerkOptions = { issuer: ISSUER, audience: "handoff", publishableKey: "pk_test_example", fetchKeys: keysAt(ISSUER) };
+
+export const clerkAt = (issuer: string): ClerkOptions => ({ ...clerk, issuer, fetchKeys: keysAt(issuer) });
 
 export const b64 = (data: Buffer | string) => Buffer.from(data).toString("base64url");
 

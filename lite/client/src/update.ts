@@ -1,5 +1,6 @@
 // `handoff update` brings this machine to the latest release: the client, the skill, and on
-// macOS the Handoff app. `handoff update --check` only says whether there is a newer one.
+// macOS the Handoff app when the machine has it. `handoff update --check` only says whether
+// there is a newer one.
 //
 // The relay this machine uses says which release is the latest, and serves the installer the
 // machine was installed with. The update runs that installer for that release, so it does what
@@ -11,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { api, BUILT_IN_RELAY, checkRelayUrl, Exit, EXIT, flag, home, loadStored, only, out, VERSION, type Args } from "./lib.ts";
+import { api, appProgram, BUILT_IN_RELAY, checkRelayUrl, Exit, EXIT, flag, home, loadStored, only, out, VERSION, type Args } from "./lib.ts";
 import { watcherState } from "./notices.ts";
 
 // A release's tag, such as v0.4.2, or v0.5.0-rc.1 for one that is not final.
@@ -85,7 +86,8 @@ export async function update(args: Args): Promise<void> {
     const file = join(folder, "install.sh");
     writeFileSync(file, script, { mode: 0o700 });
     // The installer is told which release to install, so that it is the one that was found.
-    const ran = spawnSync("sh", [file], { env: { ...process.env, HANDOFF_VERSION: `v${latest}`, HANDOFF_HOME: home() }, encoding: "utf8", timeout: INSTALL_MINUTES * 60_000 });
+    const env = { ...process.env, HANDOFF_VERSION: `v${latest}`, HANDOFF_HOME: home(), ...(appProgram() === null ? { HANDOFF_NO_APP: "1" } : {}) };
+    const ran = spawnSync("sh", [file], { env, encoding: "utf8", timeout: INSTALL_MINUTES * 60_000 });
     if (ran.status !== 0) {
       const said = `${ran.stderr ?? ""}${ran.stdout ?? ""}`.trim();
       throw new Exit(EXIT.network, `the installer did not finish, so this machine still has Handoff ${current}.${said ? `\n${said}` : ""}`);

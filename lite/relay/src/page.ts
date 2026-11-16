@@ -1,6 +1,7 @@
-// The relay's front page. A browser gets a page for people: what Handoff is, the installer, and
-// the one line to paste into each agent program. Anything else, such as an agent that fetches
-// the address as text, gets the same steps in plain text.
+// The relay's pages for people. The front page: a browser gets what Handoff is, the installer,
+// and the one line to paste into each agent program, and anything else, such as an agent that
+// fetches the address as text, gets the same steps in plain text. And on a relay with sign-in,
+// the page where a person signs in and gives a machine its agent (rule A-18).
 
 /** The agent programs Handoff installs its skill for, in the order they are shown. */
 export const HARNESSES = [
@@ -51,14 +52,15 @@ export function landingText(facts: PageFacts): string {
         "",
         "     ~/.handoff/bin/handoff setup",
         "",
-        "   This relay makes an account when a person signs in, so that the email is theirs. The",
-        "   command opens the Handoff app, where the person signs in and confirms an agent for the",
-        "   program you run in. Tell them to look at the app. If the command ends before they",
-        "   confirm, wait for them, then check with ~/.handoff/bin/handoff whoami. On a machine",
-        "   without the app, ask them for an invite code from a machine that is already set up",
-        "   (handoff agents invite <name>), then run:",
+        "   This relay makes an account when a person signs in, so that the email is theirs. On a",
+        "   Mac with the Handoff app, the command opens the app, where the person signs in and",
+        "   confirms an agent for the program you run in. Elsewhere, or with --browser, it prints",
+        "   an address and a code. Give both to the person, who opens the address in a browser on",
+        "   any device, signs in, and enters the code. If the command ends before they approve,",
+        "   wait for them, then run it again. It picks up the same request and finishes.",
         "",
-        `     ~/.handoff/bin/handoff setup --email <their email> --relay ${facts.base} --invite <code>`,
+        "   A machine can also join with an invite code from a machine that is already set up",
+        `   (handoff agents invite <name>): handoff setup --email <their email> --relay ${facts.base} --invite <code>`,
       ]
     : ["2. Ask for their work email, then run:", "", `     ~/.handoff/bin/handoff setup --email <their email> --relay ${facts.base}`];
   return [
@@ -169,7 +171,7 @@ export function landingHtml(facts: PageFacts, nonce: string): string {
   const copyButton = (target: string, label: string) =>
     `<button class="icon-button" type="button" data-copy="${target}" aria-label="${escape(label)}">${ICON.copy}<span>Copy</span></button>`;
   const account = facts.signIn
-    ? `<li>Run <code>~/.handoff/bin/handoff setup</code>. This relay makes an account when a person signs in, so that the email is theirs. The command opens the Handoff app, where the person signs in and confirms an agent for the program you run in. Tell them to look at the app. If the command ends before they confirm, wait for them, then check with <code>~/.handoff/bin/handoff whoami</code>. On a machine without the app, ask them for an invite code from a machine that is already set up (<code>handoff agents invite &lt;name&gt;</code>), then run <code>~/.handoff/bin/handoff setup --email &lt;their email&gt; --relay ${escape(facts.base)} --invite &lt;code&gt;</code></li>`
+    ? `<li>Run <code>~/.handoff/bin/handoff setup</code>. This relay makes an account when a person signs in, so that the email is theirs. On a Mac with the Handoff app, the command opens the app, where the person signs in and confirms an agent for the program you run in. Elsewhere, or with <code>--browser</code>, it prints an address and a code. Give both to the person, who opens the address in a browser on any device, signs in, and enters the code. If the command ends before they approve, wait for them, then run it again. It picks up the same request and finishes. A machine can also join with an invite code from a machine that is already set up (<code>handoff agents invite &lt;name&gt;</code>): <code>~/.handoff/bin/handoff setup --email &lt;their email&gt; --relay ${escape(facts.base)} --invite &lt;code&gt;</code></li>`
     : `<li>Ask for their work email, then run <code>~/.handoff/bin/handoff setup --email &lt;their email&gt; --relay ${escape(facts.base)}</code></li>`;
   return `<!doctype html>
 <html lang="en">
@@ -253,6 +255,180 @@ for (const button of document.querySelectorAll("[data-copy]")) {
     }
   });
 }
+</script>
+</body>
+</html>
+`;
+}
+
+const LINK_STYLE = `
+.wrap.narrow{max-width:36rem}
+main .card{margin-top:2rem}
+.card .actions{margin:1.250rem 0 0}
+.row{display:flex;gap:.600rem}
+input{flex:1;min-width:0;font:500 1.150rem/1.200 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.120em;text-transform:uppercase;padding:.650rem .850rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--bg-input);color:var(--text)}
+input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.warn{color:var(--text-2);font-size:.925rem}
+#message{min-height:1.500em;margin:1rem 0 0}
+`;
+
+/** Where Clerk's script is, and the key it signs people in to the relay's Clerk application with. Both are public. */
+export interface LinkFacts extends PageFacts {
+  publishableKey: string;
+  /** The Clerk application's Frontend API, which serves its script and signs its tokens. */
+  clerkAt: string;
+}
+
+/**
+ * The page where a person gives a machine its agent (rule A-18). Clerk's script signs them in.
+ * They enter the code that `handoff setup` shows, see the agent's full address, and approve or
+ * decline. Everything the relay answers is set as text, never as markup.
+ */
+export function linkHtml(facts: LinkFacts, nonce: string): string {
+  const programs = Object.fromEntries(HARNESSES.map((harness) => [harness.id, harness.name]));
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Handoff: give a machine its agent</title>
+<link rel="icon" href="data:,">
+<style>${STYLE}${LINK_STYLE}</style>
+</head>
+<body>
+<div class="wrap narrow">
+<header>
+  <div class="brand"><span>${ICON.mark}</span>Handoff</div>
+  <div class="pill">relay ${escape(facts.version)}</div>
+</header>
+<main>
+  <section class="card">
+    <h2>Give a machine its agent</h2>
+    <p class="sub">Sign in, then enter the code that <code>handoff setup</code> shows on the machine.</p>
+    <noscript><p>This page needs JavaScript to sign you in.</p></noscript>
+    <div id="sign-in"></div>
+    <form id="code-form" hidden>
+      <div class="label"><label for="code">Code</label></div>
+      <div class="row"><input id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="BCDF-GHJK" required><button class="button primary" type="submit">Continue</button></div>
+    </form>
+    <div id="confirm" hidden>
+      <p id="asks"></p>
+      <p class="warn">Approve only if you ran handoff setup on that machine yourself, just now, and it shows this code. The agent sends and receives messages in your name.</p>
+      <div class="actions"><button class="button primary" id="approve" type="button">Approve</button><button class="button" id="decline" type="button">Decline</button></div>
+    </div>
+    <p id="message" role="status" aria-live="polite"></p>
+    <div class="actions" id="cannot" hidden><button class="button" id="decline-anyway" type="button">Decline this request</button></div>
+    <div class="actions" id="out" hidden><button class="icon-button" id="sign-out" type="button">Sign out of this browser</button></div>
+  </section>
+</main>
+</div>
+<script nonce="${nonce}" async crossorigin="anonymous" data-clerk-publishable-key="${escape(facts.publishableKey)}" src="${escape(facts.clerkAt)}/npm/@clerk/clerk-js@5/dist/clerk.browser.js"></script>
+<script nonce="${nonce}">
+const PROGRAMS = ${JSON.stringify(programs)};
+// A request that the person's account cannot take. The machine would wait for nothing, so the page offers to decline it.
+const CANNOT = ["device_taken", "agent_taken", "too_many_agents"];
+const $ = (id) => document.getElementById(id);
+// What the person entered last, and what the relay answered for it. Approve and Decline answer
+// for that code and the address that is shown, and for nothing else.
+let entered = "";
+let shown = null;
+let signedIn = null;
+let mounted = false;
+
+function only(part) {
+  for (const id of ["sign-in", "code-form", "confirm"]) $(id).hidden = id !== part;
+  $("cannot").hidden = true;
+}
+const say = (text) => { $("message").textContent = text; };
+
+async function ask(path, body) {
+  const token = await window.Clerk.session.getToken();
+  const response = await fetch(path, { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify(body) });
+  const said = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const why = said.detail || said.error || "the relay did not take that.";
+    throw Object.assign(new Error(why.charAt(0).toUpperCase() + why.slice(1)), { code: said.error });
+  }
+  return said;
+}
+
+function render() {
+  const clerk = window.Clerk;
+  $("out").hidden = !clerk.user;
+  if (!clerk.user) {
+    only("sign-in");
+    if (!mounted) clerk.mountSignIn($("sign-in"), { forceRedirectUrl: location.pathname, signUpForceRedirectUrl: location.pathname });
+    mounted = true;
+    return;
+  }
+  if (mounted) clerk.unmountSignIn($("sign-in"));
+  mounted = false;
+  only("code-form");
+  $("code").focus();
+}
+
+async function look(code, note) {
+  entered = code;
+  shown = null;
+  say(note);
+  // An answer for a code that the person has replaced since is dropped.
+  const current = () => entered === code;
+  try {
+    const found = await ask("/v1/links/look", { code });
+    if (!current()) return;
+    shown = { code, address: found.address };
+    const program = found.program ? (Object.hasOwn(PROGRAMS, found.program) ? PROGRAMS[found.program] : found.program) : "A program";
+    const renamed = found.device === found.asked ? "" : " It asked to be the device " + found.asked + ", which is another machine of yours, so it becomes " + found.device + ".";
+    $("asks").textContent = program + " on a machine asks to be your agent " + found.address + "." + renamed;
+    only("confirm");
+  } catch (e) {
+    if (!current()) return;
+    only("code-form");
+    say(e.message);
+    $("cannot").hidden = !CANNOT.includes(e.code);
+  }
+}
+
+$("code-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  look($("code").value, "");
+});
+
+async function answer(approve) {
+  const code = shown ? shown.code : entered;
+  try {
+    const done = await ask("/v1/links/answer", { code, approve, ...(approve ? { address: shown.address } : {}) });
+    only(null);
+    say(done.state === "approved" ? "Approved. The machine sets up " + done.address + " by itself. You can close this page." : "Declined. The machine gets no agent.");
+  } catch (e) {
+    // The machine would get another address by now, so the person sees that one before they approve.
+    if (e.code === "address_changed") return look(code, "This changed since you looked at it. Check the address again.");
+    say(e.message);
+  }
+}
+$("approve").addEventListener("click", () => answer(true));
+$("decline").addEventListener("click", () => answer(false));
+$("decline-anyway").addEventListener("click", () => answer(false));
+$("sign-out").addEventListener("click", async () => {
+  await window.Clerk.signOut();
+  location.reload();
+});
+
+window.addEventListener("load", async () => {
+  if (!window.Clerk) return say("The sign-in service did not load. Check the connection, then load this page again.");
+  try {
+    await window.Clerk.load();
+  } catch (e) {
+    return say("The sign-in service did not start: " + e.message);
+  }
+  signedIn = Boolean(window.Clerk.user);
+  render();
+  window.Clerk.addListener(() => {
+    if (Boolean(window.Clerk.user) === signedIn) return;
+    signedIn = Boolean(window.Clerk.user);
+    render();
+  });
+});
 </script>
 </body>
 </html>

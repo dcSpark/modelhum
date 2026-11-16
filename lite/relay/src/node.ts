@@ -96,6 +96,8 @@ export function serve(options: RelayOptions, files?: FileStore): { server: Serve
       }
       const response = await relay.handle(
         new Request(url, { method: req.method, headers, body: hasBody ? Buffer.concat(chunks) : undefined, signal: gone.signal }),
+        // Behind a proxy this is the proxy's address, and every caller shares its 5 places.
+        req.socket.remoteAddress,
       );
       res.writeHead(response.status, Object.fromEntries(response.headers));
       res.end(Buffer.from(await response.arrayBuffer()));

@@ -282,7 +282,7 @@ test("finding 5: handoff conversations does not run inside an agent program, wha
     const got = await oli.run([...args], undefined, environment);
     assert.equal(got.code, 3, JSON.stringify(environment));
     assert.equal(got.stdout, "");
-    assert.match(got.stderr, /handoff conversations is for the Handoff app/);
+    assert.match(got.stderr, /handoff conversations is for a person, in the Handoff app or at a terminal\./);
   }
   assert.equal((await oli.run(["conversations", "--json"], undefined, { HANDOFF_HARNESS: "none" })).code, 0, "the app runs it with none of those marks");
 });
