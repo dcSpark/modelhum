@@ -57,7 +57,6 @@ import {
   type AgentView,
   type Args,
   type Config,
-  type Me,
   type MessageInfo,
   type Party,
   type Stored,
@@ -230,40 +229,6 @@ async function whoami(args: Args): Promise<void> {
   if (stored) hintOwnAgent(stored, config.agent);
 }
 
-/**
- * Takes over an agent that the Handoff app made on the relay after the person signed in. The
- * app passes the agent's identity as JSON on stdin, so that its token never appears in a
- * command line: {"relay", "email", "name", "token", "for"}. The app makes the agent on the
- * device that `handoff status --json` names. Where the agent is and what it is called is asked
- * from the relay with the token. Its keys are made here, and it is ready when this ends.
- */
-async function importAgent(given: Record<string, unknown> | null): Promise<void> {
-  const text = (key: string) => (typeof given?.[key] === "string" ? (given[key] as string) : "");
-  const token = text("token");
-  if (!given || !/^hk_[A-Za-z0-9_-]{43}$/.test(token) || !text("email").includes("@")) {
-    throw new Exit(EXIT.usage, "handoff agents import is used by the Handoff app, with the agent's identity as JSON on stdin");
-  }
-  const relay = checkRelayUrl(text("relay"));
-  const email = text("email").toLowerCase();
-  const stored = loadStored();
-  if (stored && (stored.relay !== relay || stored.email !== email)) {
-    throw new Exit(EXIT.refused, `this machine is set up as ${stored.email} on ${stored.relay}. To use another account, delete ${configPath()} first.`);
-  }
-  const me = await api<Me>(relay, "GET", "/v1/me", { token });
-  if (me.email !== email) throw new Exit(EXIT.refused, `that agent belongs to ${me.email}, not to ${email}`);
-  if (stored?.device && !me.old && me.device !== stored.device) {
-    throw new Exit(EXIT.refused, `this machine is the device ${stored.device}, and that agent is on the device ${me.device}. An agent for this machine is made on ${stored.device}.`);
-  }
-  const program = text("for").toLowerCase();
-  const takenBy = Object.entries(stored?.agents ?? {}).find(([name, entry]) => name !== me.agent && entry.for === program)?.[0];
-  // An imported agent brings the machine of its device, so that this machine is that device.
-  // One from before devices takes a device the way any machine from before devices does.
-  const first = { relay, email, name: text("name") || me.name, ...(me.old ? {} : { device: me.device }), ...(me.machine ? { machine: me.machine } : {}), agents: {} };
-  const machine = await enroll(first, { [me.agent]: { token, ...(AGENT_NAME.test(program) && !takenBy ? { for: program } : {}) } });
-  if (text("name") && machine.name !== text("name")) await updateStored((now) => void (now.name = text("name")));
-  out(`This machine now has the agent ${fullAddress({ email, device: machine.device, agent: me.agent })}.`);
-}
-
 async function agents(args: Args): Promise<void> {
   const [action = "list", ...names] = args.positional;
   const usage =
@@ -271,11 +236,6 @@ async function agents(args: Args): Promise<void> {
   const count = (wanted: number) => {
     if (names.length !== wanted) throw new Exit(EXIT.usage, usage);
   };
-  if (action === "import") {
-    only(args, []);
-    count(0);
-    return importAgent(JSON.parse((await readStdin()) || "null") as Record<string, unknown> | null);
-  }
   // An agent that was removed from another machine is dropped before one is added, so that
   // it can be added again, and so that the command acts as one that the relay knows.
   if (action === "add") await forgetRemoved();
