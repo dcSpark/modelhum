@@ -154,7 +154,7 @@ struct RelayProblem: LocalizedError {
 // ---- the model ----------------------------------------------------------------------------
 
 enum Section: String, CaseIterable, Identifiable {
-  case conversations, connections, settings, install
+  case conversations, connections, settings
   var id: String { rawValue }
 
   var title: String {
@@ -162,7 +162,6 @@ enum Section: String, CaseIterable, Identifiable {
     case .conversations: "Conversations"
     case .connections: "Connections"
     case .settings: "Settings"
-    case .install: "Install"
     }
   }
 
@@ -171,7 +170,6 @@ enum Section: String, CaseIterable, Identifiable {
     case .conversations: IconSVG.conversations
     case .connections: IconSVG.connections
     case .settings: IconSVG.settings
-    case .install: IconSVG.install
     }
   }
 }
@@ -245,6 +243,8 @@ final class AppModel: ObservableObject {
   /// about a message shows only as the number in the menu bar.
   @Published var noticesOff = false
   @Published var update: UpdateState = .unknown
+  /// Whether the client is setting this Mac up, and waits for the person to approve it in the browser.
+  @Published var settingUp = false
 
   let tool = ClientTool.find()
   private(set) var session: PersonSession = NoSession()
@@ -299,6 +299,14 @@ final class AppModel: ObservableObject {
   var hasAgentHere: Bool { (status?.agents ?? []).contains(where: \.here) }
   private func isHere(_ agent: String) -> Bool { (status?.agents ?? []).contains { $0.here && $0.name == agent } }
   var waiting: Int { people.incoming.count }
+
+  /// The AI programs on this Mac. A client from before it named them says only which can have hooks.
+  var programsHere: [String] { status?.programs ?? (status?.hooks ?? []).filter(\.present).map(\.program) }
+  /// The AI programs on this Mac that have no agent here yet, which the person can add.
+  var unconnectedHere: [String] {
+    let taken = Set((status?.agents ?? []).filter(\.here).compactMap(\.program))
+    return programsHere.filter { !taken.contains($0) }
+  }
 
   init() {
     let environment = ProcessInfo.processInfo.environment
@@ -492,6 +500,55 @@ final class AppModel: ObservableObject {
       return
     }
     await runClient(["--as", other, "agents", "remove", agent.onDevice])
+  }
+
+  /// Gives an AI program on this Mac an agent of its own, and the skill when it has none (rule
+  /// A-20). The client adds it as an agent this Mac already has, so nothing more is approved (rule A-13).
+  func addAgent(for program: String) async {
+    await runClient(["agents", "add", program])
+  }
+
+  /// Sets this Mac up. The client opens the relay's page in the browser, where the person signs in
+  /// and approves an agent for each AI program here (rule A-18), and it waits up to ten minutes.
+  func setUpThisMac() async {
+    settingUp = true
+    let result = await tool.run(["setup", "--wait", "600"])
+    settingUp = false
+    if result.code != 0 { problem = result.complaint }
+    await refresh()
+  }
+
+  /// The code that a computer without a browser shows, as the person typed it: ABCD-EFGH, or nil
+  /// for anything else. Case, spaces and the hyphen do not matter.
+  static func linkCode(_ typed: String) -> String? {
+    let letters = typed.uppercased().filter { $0 != " " && $0 != "-" }
+    guard letters.count == 8, letters.allSatisfy({ ("A"..."Z").contains($0) }) else { return nil }
+    return "\(letters.prefix(4))-\(letters.suffix(4))"
+  }
+
+  /// Opens the relay's page with another computer's code in it, where the person approves that
+  /// computer. The code goes after #, so it stays in the browser and reaches no server's log.
+  func approveCode(_ code: String) {
+    guard var page = URLComponents(url: relay.appendingPathComponent("link"), resolvingAgainstBaseURL: false) else { return }
+    page.fragment = code
+    if let url = page.url { AppModel.openInBrowser(url) }
+  }
+
+  /// Opens an address in the person's browser. A test names a file in HANDOFF_OPEN_FILE, which
+  /// gets the address instead, as the client does, so that no test opens a browser.
+  static func openInBrowser(_ url: URL) {
+    if let file = ProcessInfo.processInfo.environment["HANDOFF_OPEN_FILE"], !file.isEmpty {
+      let line = Data((url.absoluteString + "\n").utf8)
+      if let handle = FileHandle(forWritingAtPath: file) {
+        handle.seekToEndOfFile()
+        handle.write(line)
+        try? handle.close()
+      } else {
+        try? line.write(to: URL(fileURLWithPath: file))
+      }
+      return
+    }
+    NSWorkspace.shared.open(url)
   }
 
   /// Makes an agent the one that the person's email reaches, or the one that its device's

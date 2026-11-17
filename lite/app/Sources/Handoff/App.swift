@@ -2,7 +2,7 @@
 //
 //   Handoff                      opens with its window
 //   Handoff --background         starts in the menu bar only, as it does at login
-//   Handoff --picture <file.png> [--section conversations|connections|settings|install] [--sign-in]
+//   Handoff --picture <file.png> [--section conversations|connections|settings] [--sign-in]
 //                                saves a picture of the window, drawn from the app's own
 //                                views, and exits. This is how the screens are checked. With
 //                                --sign-in the picture is of the sign-in sheet, and with
@@ -174,6 +174,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   ///
   ///   show
   ///   accept | decline | connect | remove-contact <email>
+  ///   add-agent <program>                           gives an AI on this Mac its agent
+  ///   set-up                                        sets this Mac up, as the person approves it on the page
+  ///   open-code <code>                              opens the page that approves another computer's code
   ///   rename-agent <device>/<agent> <new name>
   ///   remove-agent <device>/<agent>
   ///   default-agent <device>/<agent>                the person's email now reaches it
@@ -202,6 +205,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     case "decline": await model.answer(person(value(0)), accept: false)
     case "connect": await model.connect(value(0))
     case "remove-contact": await model.remove(person(value(0)))
+    case "add-agent": await model.addAgent(for: value(0))
+    case "set-up": await model.setUpThisMac()
+    case "open-code":
+      guard let code = AppModel.linkCode(value(0)) else { return unknown("not a code: \(value(0))") }
+      model.approveCode(code)
     case "rename-agent", "remove-agent", "default-agent", "device-default":
       guard let agent else { return unknown("no agent \(value(0))") }
       switch action {
@@ -251,6 +259,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "devices": model.devices.map { ["name": $0.name, "thisMac": $0.thisMac, "agents": $0.agents.map(\.name)] },
       "agents": model.agentRows.map { ["name": $0.name, "device": $0.device, "address": $0.address, "here": $0.here, "program": $0.program ?? "", "default": flag($0.isDefault), "deviceDefault": flag($0.deviceDefault)] },
       "hooks": (model.status?.hooks ?? []).map { ["program": $0.program, "on": $0.on] },
+      "programs": model.programsHere,
+      "unconnected": model.unconnectedHere,
       "watcher": model.status?.watcher.service ?? false,
       "openAtLogin": model.status?.menu.atLogin ?? false,
       "update": model.update.summary,

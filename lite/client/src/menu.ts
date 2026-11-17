@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, plural, PROGRAMS, RelayError, settle, unmarked, VERSION, who, whoAmI, writeAtomic, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
+import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, plural, PROGRAMS, programsHere, RelayError, settle, unmarked, VERSION, who, whoAmI, writeAtomic, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
 import { hooksState, launchdStart, run, watcherState, xml } from "./notices.ts";
 
 const MENU_LABEL = "io.dcspark.handoff.menu";
@@ -46,6 +46,8 @@ interface Status {
   incoming: { email: string; name: string }[];
   outgoing: { email: string }[];
   hooks: ReturnType<typeof hooksState>;
+  /** The AI programs on this machine, by the folders they keep, whether or not they have an agent. */
+  programs: string[];
   watcher: { running: boolean; service: boolean };
   menu: { available: boolean; atLogin: boolean };
 }
@@ -69,6 +71,7 @@ async function gather(): Promise<Status> {
     incoming: [],
     outgoing: [],
     hooks: hooksState(),
+    programs: programsHere(),
     watcher: { running: watcher.running, service: watcher.service },
     menu: { available: platform() === "darwin" && appProgram() !== null, atLogin: platform() === "darwin" && existsSync(menuPlist()) },
   };
