@@ -51,7 +51,10 @@ export async function launch(program: string): Promise<Browser> {
   const quiet = ["--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-extensions", "--disable-default-apps", "--no-first-run", "--no-default-browser-check"];
   // Linux runners often cannot give Chrome its sandbox. The pages and scripts it loads here are the tests' own.
   const sandbox = process.platform === "linux" ? ["--no-sandbox"] : [];
-  const child = spawn(program, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, ...quiet, ...sandbox, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  // Chrome keeps the key to its saved cookies in the system's keychain. Under a test's HOME there
+  // is none, and macOS asks the person on their screen to make one.
+  const keychain = ["--use-mock-keychain", "--password-store=basic"];
+  const child = spawn(program, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, ...quiet, ...keychain, ...sandbox, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
   let said = "";
   child.stderr!.on("data", (d) => (said += d));
   const address = await until(() => /DevTools listening on (ws:\/\/\S+)/.exec(said)?.[1], "Chrome's DevTools address", 30_000);

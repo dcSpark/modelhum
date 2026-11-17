@@ -61,19 +61,19 @@ function machine(device: string) {
     NODE_NO_WARNINGS: "1",
   };
   /** Runs one command as one of the machine's agents, with the text of a message on stdin. */
-  const run = (agent: string | null, args: string[], stdin = ""): Promise<string> =>
+  const run = (agent: string | null, args: string[], stdin = "", extra: Record<string, string> = {}): Promise<string> =>
     new Promise((resolve, reject) => {
-      const child = execFile(BIN, [...BIN_ARGS, ...(agent ? ["--as", agent] : []), ...args], { env: env as NodeJS.ProcessEnv, encoding: "utf8" }, (error, out, err) =>
+      const child = execFile(BIN, [...BIN_ARGS, ...(agent ? ["--as", agent] : []), ...args], { env: { ...env, ...extra } as NodeJS.ProcessEnv, encoding: "utf8" }, (error, out, err) =>
         error ? reject(new Error(`handoff ${args.join(" ")} on ${device}: ${err}${out}`)) : resolve(out),
       );
       child.stdin!.end(stdin);
     });
-  /** What the app does when the person agrees to an agent: the relay makes it, and the client takes it over and makes its keys. */
-  const add = async (who: { token: string; email: string; name: string }, agent: string, program?: string) => {
-    const made = await call<{ token: string }>(who.token, "POST", "/v1/agents", { device, agent });
-    await run(null, ["agents", "import"], JSON.stringify({ relay: address, email: who.email, name: who.name, token: made.token, ...(program ? { for: program } : {}) }));
+  /** The person makes an invite code for this machine's device, and setup uses it to give the machine its first agent. */
+  const setUp = async (who: { token: string; email: string }, agent: string, extra: Record<string, string> = {}) => {
+    const { code } = await call<{ code: string }>(who.token, "POST", "/v1/agents/invites", { device });
+    await run(null, ["setup", "--email", who.email, "--invite", code, "--agent", agent], "", extra);
   };
-  return { home, run, add };
+  return { home, run, setUp };
 }
 
 const pause = () => new Promise((resolve) => setTimeout(resolve, 15));
@@ -90,12 +90,12 @@ const erin = person("erin@example.com", "Erin Novak");
 // Ana's Mac is the device studio, with an agent in Claude Code and one in Codex. She has a
 // third agent on a laptop, which the app lists and holds no key for.
 const studio = machine("studio");
-await studio.add(ana, "claude", "claude");
-await studio.add(ana, "codex", "codex");
+await studio.setUp(ana, "claude", { CLAUDECODE: "1" });
+await studio.run(null, ["agents", "add", "codex"]);
 await call(ana.token, "POST", "/v1/agents", { device: "laptop", agent: "claude" });
 const desk = machine("desk");
-await desk.add(bob, "main");
-await desk.add(bob, "codex", "codex");
+await desk.setUp(bob, "main");
+await desk.run(null, ["agents", "add", "codex"]);
 await call(erin, "POST", "/v1/agents", { device: "laptop", agent: "main" });
 
 await call(ana.token, "POST", "/v1/contacts", { email: "bob@example.com" });

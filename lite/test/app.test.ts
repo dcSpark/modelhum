@@ -96,15 +96,15 @@ const asPerson = (token: string, path: string, body: object) =>
   fetch(`${relay.url}${path}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
 
 /**
- * Gives this machine an agent of the signed-in person, as a test sets one up without the browser:
- * the relay makes it on this machine's device, and the client takes it over and makes its keys.
+ * Sets this machine up as a device of the signed-in person, with its first agent, as a test does
+ * without the browser: the person makes an invite code for its device, and setup uses it.
  */
-async function addAgent(who: ReturnType<typeof machine>, token: string, agent: string, program?: string): Promise<void> {
+async function setUp(who: ReturnType<typeof machine>, token: string, agent: string, extra: Record<string, string> = {}): Promise<void> {
   const { device } = JSON.parse(await who.ok(["status", "--json"])) as { device: string };
-  const made = await asPerson(token, "/v1/agents", { device, agent });
-  assert.equal(made.status, 201, await made.clone().text());
-  const { email, name, token: agentToken } = (await made.json()) as { email: string; name: string; token: string };
-  await who.ok(["agents", "import"], JSON.stringify({ relay: relay.url, email, name, token: agentToken, ...(program ? { for: program } : {}) }));
+  const invite = await asPerson(token, "/v1/agents/invites", { device });
+  assert.equal(invite.status, 201, await invite.clone().text());
+  const { email, code } = (await invite.json()) as { email: string; code: string };
+  await who.ok(["setup", "--email", email, "--invite", code, "--agent", agent], undefined, extra);
 }
 
 const ana = machine("ana");
@@ -113,11 +113,11 @@ const anaToken = () => person("ana@acme.test", "Ana Pérez");
 const bobToken = () => person("bob@acme.test", "Bob Lee");
 
 test("signed in, the app shows the person's agents on this Mac's device, and renames them", { skip }, async () => {
-  await addAgent(ana, anaToken(), "claude", "claude");
+  await setUp(ana, anaToken(), "claude", { CLAUDECODE: "1" });
   const first = await press(ana, anaToken(), "show");
   assert.deepEqual([first.signedIn, first.relayHasSignIn, first.email, first.device], [true, true, "ana@acme.test", "ana"]);
   assert.deepEqual(first.agents, [{ name: "claude", device: "ana", address: "ana@acme.test/ana/claude", here: true, program: "claude", default: true, deviceDefault: true }]);
-  await addAgent(ana, anaToken(), "codex", "codex");
+  await ana.ok(["agents", "add", "codex"]);
   const second = await press(ana, anaToken(), "show");
   assert.deepEqual(second.agents.map((a) => [a.address, a.program, a.default]), [["ana@acme.test/ana/claude", "claude", true], ["ana@acme.test/ana/codex", "codex", false]]);
   assert.deepEqual(second.devices, [{ name: "ana", thisMac: true, agents: ["claude", "codex"] }]);
@@ -136,7 +136,7 @@ test("the app lists the person's agents that this Mac holds no key for, and the 
   const dan = machine("dan");
   const token = () => person("dan@acme.test", "Dan Ruiz");
   const byAddress = (seen: Seen) => seen.agents.map((a) => [a.address, a.here, a.program]).sort();
-  await addAgent(dan, token(), "claude", "claude");
+  await setUp(dan, token(), "claude", { CLAUDECODE: "1" });
   assert.deepEqual(byAddress(await press(dan, token(), "show")), [["dan@acme.test/dan/claude", true, "claude"]]);
 
   // Handoff is set up again on this Mac. The relay still has the agent, and its key is gone.
@@ -152,7 +152,7 @@ test("the app lists the person's agents that this Mac holds no key for, and the 
 });
 
 test("connections: the person asks, accepts, declines, and removes in the app", { skip }, async () => {
-  await addAgent(bob, bobToken(), "main");
+  await setUp(bob, bobToken(), "main");
   const asked = await press(ana, anaToken(), "connect", "bob@acme.test");
   assert.deepEqual(asked.outgoing, ["bob@acme.test"]);
   const waiting = await press(bob, bobToken(), "show");
@@ -214,8 +214,8 @@ test("conversations: the app shows what this Mac's agents exchanged, decrypted b
 test("settings: the person chooses the default agents, and renames and removes a device", { skip }, async () => {
   const eva = machine("eva");
   const token = () => person("eva@acme.test", "Eva Lind");
-  await addAgent(eva, token(), "claude", "claude");
-  await addAgent(eva, token(), "codex", "codex");
+  await setUp(eva, token(), "claude", { CLAUDECODE: "1" });
+  await eva.ok(["agents", "add", "codex"]);
   // Another device of Eva's with one agent, which this Mac holds no key for.
   assert.equal((await asPerson(token(), "/v1/agents", { device: "laptop", agent: "claude" })).status, 201);
   const defaults = (seen: Seen) => seen.agents.map((a) => [`${a.device}/${a.name}`, a.default, a.deviceDefault]);

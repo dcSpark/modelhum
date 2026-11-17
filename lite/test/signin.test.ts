@@ -3,34 +3,16 @@
 // with a token like the one Clerk gives them.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import { clerk, signedIn } from "./fake-clerk.ts";
-import { publicKeysOf } from "../client/src/seal.ts";
-import { messageId, PROTOCOL_HEADER, relayAndMachines, until, wrapped } from "./harness.ts";
+import { messageId, relayAndMachines, until, wrapped } from "./harness.ts";
 
 // These need a relay that trusts the test's stand-in for Clerk, so they do not run against another relay.
 const skip = process.env.HANDOFF_TEST_RELAY ? "needs the test's own relay, with sign-in" : false;
 const { relay, machine } = relayAndMachines({ clerk });
 const withoutSignIn = relayAndMachines();
-
-/**
- * What the app does after sign-in: it asks the client which device this machine is, makes an
- * agent there on the relay, and passes its identity to the client, which makes the agent's keys.
- */
-async function appAddsAgent(who: ReturnType<typeof machine>, email: string, name: string, agent: string, program?: string): Promise<{ output: string; token: string }> {
-  const { device } = JSON.parse(await who.ok(["status", "--json"])) as { device: string };
-  const response = await fetch(`${relay.url}/v1/agents`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${signedIn(Date.now, email, { name })}`, "content-type": "application/json" },
-    body: JSON.stringify({ device, agent }),
-  });
-  assert.equal(response.status, 201);
-  const { token } = (await response.json()) as { token: string };
-  const output = await who.ok(["agents", "import"], JSON.stringify({ relay: relay.url, email, name, token, ...(program ? { for: program } : {}) }));
-  return { output, token };
-}
 
 const CODE_SHOWN = /enter the code ([A-Z]{4}-[A-Z]{4})\n/;
 
@@ -45,6 +27,15 @@ async function personAnswers(email: string, code: string, approve = true, ticked
   const seen = await ask("/v1/links/look", { code });
   await ask("/v1/links/answer", { code, approve, address: seen.address, agents: ticked ?? seen.agents.map((a) => a.agent) });
   return seen;
+}
+
+/** Sets a machine up as the person approves it on the page, with every agent that setup asks for. */
+async function approvedSetup(who: ReturnType<typeof machine>, email: string, args: string[] = [], extra: Record<string, string> = {}): Promise<void> {
+  const asking = who.start(["setup", ...args], undefined, extra);
+  const code = await until(() => CODE_SHOWN.exec(asking.output().stdout)?.[1] ?? (asking.ended() && assert.fail(`setup ended: ${asking.output().stderr}`)), "the code");
+  await personAnswers(email, code);
+  const done = await asking.done;
+  assert.equal(done.code, 0, done.stderr);
 }
 
 /** The machine has these programs, as the folders they keep in the person's home say. */
@@ -193,50 +184,11 @@ test("A-18: a request that the person declined sets up nothing", { skip }, async
   assert.deepEqual([existsSync(join(rae.home, "config.json")), existsSync(join(rae.home, "link.json"))], [false, false]);
 });
 
-test("the app signs the person in and hands this machine its agents", { skip }, async () => {
-  const sol = machine("sol");
-  const first = await appAddsAgent(sol, "sol@acme.test", "Sol", "claude", "claude");
-  assert.equal(first.output, "This machine now has the agent sol@acme.test/sol/claude.\n");
-  assert.ok(!first.output.includes(first.token), "the token is not printed");
-  assert.equal(statSync(join(sol.home, "config.json")).mode & 0o777, 0o600);
-  // The agent is ready only with keys: they were made on this machine, and the relay has their public halves.
-  const { device, agents } = sol.config();
-  assert.deepEqual([device, agents.claude!.registered], ["sol", true]);
-  const me = (await (await fetch(`${relay.url}/v1/me`, { headers: { authorization: `Bearer ${first.token}`, ...PROTOCOL_HEADER } })).json()) as { keys: object };
-  assert.deepEqual(me.keys, publicKeysOf(agents.claude!.keys));
-  await appAddsAgent(sol, "sol@acme.test", "Sol", "codex", "codex");
-  assert.match(await sol.ok(["whoami"], undefined, { CLAUDECODE: "1" }), /^sol@acme\.test\/sol\/claude \("Sol"\) on \S+\nYour other agents: sol@acme\.test\/sol\/codex\n$/);
-  assert.match(await sol.ok(["whoami"], undefined, { CODEX_THREAD_ID: "t" }), /^sol@acme\.test\/sol\/codex /);
-  const stored = JSON.parse(readFileSync(join(sol.home, "config.json"), "utf8")) as { agents: Record<string, { for?: string }> };
-  assert.deepEqual(Object.entries(stored.agents).map(([name, entry]) => [name, entry.for]), [["claude", "claude"], ["codex", "codex"]]);
-
-  // What is not an agent's identity is refused, and so is one for another account.
-  for (const input of ["", "{}", "not json at all", JSON.stringify({ relay: relay.url, email: "sol@acme.test", agent: "x", token: "hk_short" })]) {
-    const bad = await sol.run(["agents", "import"], input);
-    assert.notEqual(bad.code, 0, input);
-  }
-  const other = await sol.run(["agents", "import"], JSON.stringify({ relay: relay.url, email: "eve@acme.test", name: "Eve", agent: "main", token: `hk_${"A".repeat(43)}` }));
-  assert.equal(other.code, 3);
-  assert.match(other.stderr, /this machine is set up as sol@acme\.test/);
-  // An agent that was made on another device is not this machine's.
-  const elsewhere = await fetch(`${relay.url}/v1/agents`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${signedIn(Date.now, "sol@acme.test", { name: "Sol" })}`, "content-type": "application/json" },
-    body: JSON.stringify({ device: "laptop", agent: "claude" }),
-  });
-  const misplaced = await sol.run(["agents", "import"], JSON.stringify({ relay: relay.url, email: "sol@acme.test", name: "Sol", token: ((await elsewhere.json()) as { token: string }).token }));
-  assert.equal(misplaced.code, 3);
-  assert.match(misplaced.stderr, /this machine is the device sol, and that agent is on the device laptop/);
-
-  // A machine without the app joins with an invite code, as before.
-  const code = /--invite (hi_[A-Za-z0-9_-]{22})/.exec(await sol.ok(["agents", "invite", "server"]))![1]!;
-  assert.match(await machine("sol-server").ok(["setup", "--email", "sol@acme.test", "--invite", code]), /You are sol@acme\.test\/server\/main /);
-});
-
 test("people who signed in are marked, and their agents say that the address is theirs", { skip }, async () => {
   const sol = machine("sol");
   const tom = machine("tom");
-  await appAddsAgent(tom, "tom@acme.test", "Tom", "main");
+  await approvedSetup(sol, "sol@acme.test", [], { CLAUDECODE: "1" });
+  await approvedSetup(tom, "tom@acme.test", ["--agent", "main"]);
   await sol.ok(["connect", "tom@acme.test"]);
   const asked = await tom.ok(["contacts"]);
   assert.match(asked, /sol@acme\.test \("Sol"\) {2}signed in {2}asked on \S+ {4}accept with: handoff accept sol@acme\.test\n/);
