@@ -31,6 +31,7 @@ import {
   fullAddress,
   GLOBAL_FLAGS,
   harness,
+  identities,
   identity,
   iso,
   KINDS,
@@ -847,6 +848,20 @@ async function sent(args: Args): Promise<void> {
   // encryption, which has no signature, and with --all what the person's agents on other
   // machines sent and that still waits there.
   const listed = await syncSent(config, all);
+  if (all) {
+    // A receipt is for the agent that sent the message, so each of this machine's other agents
+    // asks for its own. Without that, what one of them sent would stay as queued here after it
+    // was read, when no watcher runs. An agent that the relay no longer knows is left out.
+    const machine = await settle();
+    for (const other of machine ? identities(machine) : []) {
+      if (other.agent === config.agent) continue;
+      try {
+        await syncSent(other);
+      } catch (e) {
+        if (!(e instanceof RelayError)) throw e;
+      }
+    }
+  }
   const kept = keptMessages().filter((k) => (all ? k.sentWith !== null : k.sentWith === config.keys.sign.public));
   const here = new Set(kept.map((k) => k.message.id));
   const every = [...kept.map((k): FullMessage => ({ ...k.message, state: k.state })), ...listed.filter((m) => !here.has(m.id))].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));

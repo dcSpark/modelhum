@@ -837,6 +837,18 @@ test("P-16: a message between two agents of one machine that its reader kept fir
   assert.match(await tess.ok(["sent"], undefined, claude), new RegExp(`^1 sent message:\n  ${id}  message  to tess@acme\\.test/tess/codex  read  .*  "KEPT-BY-ITS-READER"\n`));
   assert.deepEqual([kept().sentWith, typeof kept().readAt, kept().state], [tess.config().agents.claude!.keys.sign.public, "number", "read"], "and what codex read of it stays");
   assert.match(await tess.ok(["read", id], undefined, claude), /from: you, to tess@acme\.test\/tess\/codex \("Tess"\) \(read\)/);
+
+  // Rule P-18: a receipt is for the agent that sent the message. With no watcher running,
+  // claude's listing of what all the agents here sent asks for codex's receipts too.
+  const uma = machine("uma");
+  await uma.ok(["setup", "--email", "uma@acme.test", "--name", "Uma"]);
+  await tess.ok(["connect", "uma@acme.test"], undefined, codex);
+  await uma.ok(["accept", "tess@acme.test"]);
+  const fromCodex = messageId(await tess.ok(["send", "--to", "uma@acme.test", "--new-agent", "--title", "FROM-CODEX"], "read on another machine", codex));
+  await uma.ok(["read", fromCodex]);
+  const everything = await tess.ok(["sent", "--all"], undefined, claude);
+  assert.match(everything, new RegExp(`${fromCodex}  message  by tess@acme\\.test/tess/codex  to uma@acme\\.test/uma/main  read  `));
+  assert.doesNotMatch(everything, /FROM-CODEX/, "and it still shows no title of what another agent sent");
 });
 
 test("an agent named main takes the name of the program it is used from", async () => {
