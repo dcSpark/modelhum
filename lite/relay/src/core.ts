@@ -724,7 +724,11 @@ export function createRelay(opts: RelayOptions): Relay {
   // that shape, and a request now asks for several (rule A-18). A request lasts minutes, so the
   // ones that wait end here, and the table is made again below.
   if (has("SELECT agent FROM link_requests LIMIT 1") && !has("SELECT agents FROM link_requests LIMIT 1")) sql.run("DROP TABLE link_requests");
+  const notedSends = has("SELECT account FROM sends LIMIT 1");
   for (const statement of SCHEMA) sql.run(statement);
+  // A relay that ran before it noted each send has no note of the messages it holds. Those of
+  // the last day count against their senders' day like any other, so they are noted here, once.
+  if (!notedSends) sql.run("INSERT INTO sends (account, at) SELECT from_account, created_at FROM messages WHERE created_at > ?", now() - DAY);
 
   // A relay that started before agents existed gets the two agent columns on its messages, and
   // further down each account's one token becomes its first agent. A relay that started before
@@ -1727,13 +1731,8 @@ export function createRelay(opts: RelayOptions): Relay {
 
     // The limit counts what the account sent in the last day, which sends holds, and not what
     // the relay still has of it: a message that was read is gone (rule P-17), and reading
-    // would otherwise give its sender the place back. The messages are counted too, for the
-    // day after a relay is brought up to this, when it holds messages that sends does not know.
-    const since = now() - DAY;
-    const recent = Math.max(
-      sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM sends WHERE account = ? AND at > ?", me.id, since)[0]?.n ?? 0,
-      sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE from_account = ? AND created_at > ?", me.id, since)[0]?.n ?? 0,
-    );
+    // would otherwise give its sender the place back.
+    const recent = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM sends WHERE account = ? AND at > ?", me.id, now() - DAY)[0]?.n ?? 0;
     if (recent >= LIMITS.messagesPerDay) throw new HttpError(429, "rate_limited", "too many messages today");
     cleanup();
     // Rule P-3: no title and no text are stored, only what the sender encrypted.

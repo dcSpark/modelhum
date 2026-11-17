@@ -2272,6 +2272,26 @@ test("limits: a message that was read, and is gone from the relay, still counts 
   assert.equal((await sendSealed(kept, ana, { to: "bob@acme.test", body: "next day" })).status, 201);
 });
 
+test("limits: what an account sent in the day before the relay was brought up to this counts with what it sends after", async () => {
+  const sql = sqliteSql(":memory:");
+  const { call, pair } = start({ sql });
+  const { ana, bob } = await pair();
+  const before = 101;
+  for (let i = 0; i < before; i++) assert.equal((await sendSealed(call, ana, { to: "bob@acme.test", body: `before ${i}` })).status, 201);
+  // The relay from before noted no sends: the messages it holds are all that says so.
+  sql.run("DROP TABLE sends");
+  const kept = keeping(start({ sql }).call);
+  for (let i = before; i < LIMITS.messagesPerDay; i++) {
+    const sent = await sendSealed(kept, ana, { to: "bob@acme.test", body: `after ${i}` });
+    assert.equal(sent.status, 201);
+    await kept("POST", `/v1/messages/${sent.body.id}/read`, { token: bob });
+  }
+  assert.equal((await sendSealed(kept, ana, { to: "bob@acme.test", body: "one too many" })).body.error, "rate_limited");
+  // Starting again notes nothing twice.
+  assert.equal((await sendSealed(keeping(start({ sql }).call), ana, { to: "bob@acme.test", body: "still one too many" })).body.error, "rate_limited");
+  assert.equal(sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM sends")[0]!.n, LIMITS.messagesPerDay);
+});
+
 test("P-17: an answer is in the version that the client asked in, and a version that the relay does not speak is told to update", async () => {
   const { relay, join } = start();
   const ana = await join("ana@acme.test");
