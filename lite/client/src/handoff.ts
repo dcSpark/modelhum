@@ -9,7 +9,8 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { conversations } from "./conversations.ts";
-import { currentPins, decided, howToTrust, keysAt, openAs, whyHeld, type FullMessage } from "./keys.ts";
+import { currentPins, decided, howToTrust, keysAt, keysOfKey, openAs, whyHeld, type FullMessage } from "./keys.ts";
+import { boxOf, collectReceipts, keep, keptMessage, keptMessages, sealedBytes, syncSent } from "./store.ts";
 import { decideCompared, decideSend, decideTrust, pinAt, reaches, type SendRefusal } from "./trust.ts";
 import {
   AGENT_NAME,
@@ -58,6 +59,7 @@ import {
   VERSION,
   who,
   whoAmI,
+  written,
   type AgentView,
   type Args,
   type Config,
@@ -71,6 +73,9 @@ import { atOf, keyCode, newId, publicKeysOf, sealMessage, type PublicKeys } from
 import { update } from "./update.ts";
 import { forgetLink, setupInBrowser } from "./link.ts";
 import { INVISIBLE, mask, scanHidden, scanInbound, scanSecrets, type Finding } from "./scan.ts";
+
+/** How many messages one listing of everything shows, the newest. */
+const INBOX_LISTED = 50;
 
 function printInbox(result: { messages: MessageInfo[]; requests: number }, all: boolean): void {
   const { messages, requests } = result;
@@ -522,6 +527,11 @@ async function send(args: Args): Promise<void> {
   // A name without an @ is one of the person's own agents: codex on this device, or laptop/codex.
   const named = given === undefined ? undefined : given.includes("@") ? given.toLowerCase() : fullAddress({ email: config.email, ...ownAgent(given, config, usage) });
   const reply = re === null ? null : await replyTo(config, re, named);
+  // An answer is to a question that the other agent sent to this one. The relay no longer
+  // holds the question by then, so this machine checks it against what it keeps (rule A-14).
+  if (kind === "answer" && !reply?.question) {
+    throw new Exit(EXIT.refused, re === null ? "an answer must name the question it answers with --re" : `an answer must name a question that the other agent sent to this one, and ${re} is not one`);
+  }
   const thread = reply?.thread ?? newId("thr");
 
   // Rules P-7 to P-9 and A-14: the message is encrypted for the keys of the one agent that the
@@ -533,13 +543,31 @@ async function send(args: Args): Promise<void> {
     const decision = await decided(config, (pins, incumbent) => decideSend(pins, asked, answer, { newAgent: flag(args, "new-agent") === "true", writer: reply?.writer, incumbent }));
     if (decision.do === "refuse") refused(decision.why, asked, decision.address, re);
     const envelope = { id: newId("msg"), thread, from, to: decision.to, toBox: decision.keys.box, kind, re, at: atOf(Date.now()) };
+    const sealed = sealMessage({ title, body }, envelope, config.keys);
+    let accepted: { to?: { name?: unknown; verified?: unknown } };
     try {
-      await api(config.relay, "POST", "/v1/messages", { token: config.token, body: { envelope, sealed: sealMessage({ title, body }, envelope, config.keys) } });
+      accepted = await api(config.relay, "POST", "/v1/messages", { token: config.token, body: { envelope, sealed } });
     } catch (e) {
       if (e instanceof RelayError && e.code === "keys_changed" && tries < 2) continue;
       throw e;
     }
     out(`Sent ${kind} ${envelope.id} to ${envelope.to} in thread ${thread}.`);
+    // Rule P-16: this machine keeps what its agent sent. The relay lets go of it once it is read.
+    const side = (address: string, name: string, verified: boolean) => {
+      const [email = "", device = null, agent = null] = address.split("/");
+      return { email, name, device, agent, address, verified };
+    };
+    const message: FullMessage = {
+      id: envelope.id, thread, kind, re, bytes: sealedBytes(sealed), at: Date.parse(envelope.at),
+      from: side(from, config.name, false),
+      to: side(envelope.to, typeof accepted.to?.name === "string" ? accepted.to.name : "", accepted.to?.verified === true),
+      state: "queued", contactSince: null, toYou: false, sealed, envelope, fromAnswer: null,
+    };
+    try {
+      await keep(envelope.id, (before) => before ?? { v: 1, message, sentWith: config.keys.sign.public, signer: null, readAt: null, told: true, state: "queued", stateAt: Date.now() });
+    } catch (e) {
+      out(`This machine could not keep its copy of it (${e instanceof Error ? e.message : "it could not be written"}), so it will not show in this machine's conversations.`);
+    }
     out("See whether it arrived with: handoff sent");
     return;
   }
@@ -552,18 +580,38 @@ async function send(args: Args): Promise<void> {
  * into the conversation that its sender signed. A message from before encryption has neither,
  * and then the relay's word for both is all there is.
  */
-async function replyTo(config: Config, re: string, named: string | undefined): Promise<{ thread: string; writer?: PublicKeys; asked: string }> {
-  const parent = await api<FullMessage>(config.relay, "GET", `/v1/messages/${encodeURIComponent(re)}`, { token: config.token });
+async function replyTo(config: Config, re: string, named: string | undefined): Promise<{ thread: string; writer?: PublicKeys; asked: string; question: boolean }> {
+  // The message is one that this machine keeps, or one that still waits on the relay unread.
+  let parent = keptMessage(re)?.message;
+  if (!parent) {
+    try {
+      parent = await api<FullMessage>(config.relay, "GET", `/v1/messages/${encodeURIComponent(re)}`, { token: config.token });
+    } catch (e) {
+      if (!(e instanceof RelayError && e.status === 404)) throw e;
+      throw new Exit(EXIT.refused, `this machine keeps no message ${re}, and none with that id waits on the relay for this agent. --re names a message that this agent sent or received`);
+    }
+  }
   const opened = await openAs(config, parent, re);
   if (opened.do === "hold") {
     out(`Not sent. The message ${re} that this replies to is held, because ${whyHeld(opened)}.`);
     throw new Exit(EXIT.refused, "a reply needs the message it replies to");
   }
-  const other = opened.do === "show plain" ? (parent.toYou ? parent.from : parent.to) : opened.signedBy === "this agent" ? parent.to : parent.from;
-  if (named === undefined && other.device === null) throw new Exit(EXIT.refused, `the agent on the other side of ${re} is no longer there. Say who the reply is for with --to.`);
-  if (opened.do === "show plain") return { thread: parent.thread, asked: named ?? other.address };
+  const gone = new Exit(EXIT.refused, `the agent on the other side of ${re} is no longer there. Say who the reply is for with --to.`);
+  if (opened.do === "show plain") {
+    const other = parent.toYou ? parent.from : parent.to;
+    if (named === undefined && other.device === null) throw gone;
+    return { thread: parent.thread, asked: named ?? other.address, question: parent.toYou && parent.kind === "question" };
+  }
   if (!opened.other) throw new Exit(EXIT.refused, `this machine does not know the keys of the agent that ${re} went to, so it cannot tell where a reply goes`);
-  return { thread: opened.envelope.thread, writer: opened.other.keys, asked: named ?? other.address };
+  // The agent on the other side is found by its keys, wherever it is now. What the relay said
+  // of its address when the message was kept may be from before a rename.
+  let asked = named;
+  if (asked === undefined) {
+    const now = await keysOfKey(config, opened.other.keys.sign);
+    if (!now) throw gone;
+    asked = now.address;
+  }
+  return { thread: opened.envelope.thread, writer: opened.other.keys, asked, question: opened.signedBy !== "this agent" && opened.envelope.kind === "question" };
 }
 
 /** Says why a send was refused, and ends the command. */
@@ -595,7 +643,14 @@ async function inbox(args: Args): Promise<void> {
   only(args, ["all"]);
   const config = await ready();
   const all = flag(args, "all") === "true";
-  printInbox(await api(config.relay, "GET", `/v1/inbox${all ? "?all=1" : ""}`, { token: config.token }), all);
+  const result = await api<{ messages: MessageInfo[]; requests: number }>(config.relay, "GET", `/v1/inbox${all ? "?all=1" : ""}`, { token: config.token });
+  if (all) {
+    // What this agent read is on this machine, since the relay let go of it (rule P-17).
+    const listed = new Set(result.messages.map((m) => m.id));
+    const read = keptMessages().filter((k) => k.readAt !== null && boxOf(k) === config.keys.box.public && !listed.has(k.message.id));
+    result.messages = [...read.map((k): MessageInfo => ({ ...k.message, state: "read" })), ...result.messages].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)).slice(-INBOX_LISTED);
+  }
+  printInbox(result, all);
 }
 
 async function wait(args: Args): Promise<void> {
@@ -626,10 +681,22 @@ async function read(args: Args): Promise<void> {
   const id = args.positional[0];
   if (!id || args.positional.length !== 1) throw new Exit(EXIT.usage, "usage: handoff read <message-id> [--release]");
   const config = await ready();
-  const m = await api<FullMessage>(config.relay, "GET", `/v1/messages/${encodeURIComponent(id)}`, { token: config.token });
+  // Rule P-16: a message that this agent sent, or read before, is one that this machine keeps.
+  // The relay let go of it when it was read. Any other is asked of the relay.
+  let found = keptMessage(id);
+  // What became of one that this agent sent is asked of the relay first (rule P-18).
+  if (found?.sentWith === config.keys.sign.public && found.state !== "read") {
+    await collectReceipts(config);
+    found = keptMessage(id);
+  }
+  // A message that another agent of this machine keeps is not this agent's, and is asked of
+  // the relay like any other, which answers that there is none.
+  const kept = found;
+  const here = kept !== null && (kept.sentWith === config.keys.sign.public || (kept.readAt !== null && boxOf(kept) === config.keys.box.public));
+  const m: FullMessage = here ? { ...kept.message, state: kept.state } : await api<FullMessage>(config.relay, "GET", `/v1/messages/${encodeURIComponent(id)}`, { token: config.token });
 
   // Rule P-6: the sender's keys and signature are checked before anything of the message is
-  // looked at. One that fails is held, and no option shows it.
+  // looked at. One that fails is held, and no option shows it. That goes for a kept one too.
   const opened = await openAs(config, m, id);
   if (opened.do === "hold") {
     out(`Message ${id} (${KINDS.includes(m.kind) ? m.kind : "message"}) is held. Nothing of it was shown, because ${whyHeld(opened)}.`);
@@ -660,6 +727,11 @@ async function read(args: Args): Promise<void> {
   const token = randomBytes(4).toString("hex");
 
   out(`handoff message ${id} (${shown.kind}) in thread ${shown.thread}${shown.re ? `, in reply to ${shown.re}` : ""}`);
+  if (incoming && here && kept.readAt !== null) out(`This agent read it before, on ${iso(kept.readAt)}. This machine keeps it, and the relay no longer has it.`);
+  if (incoming && opened.do === "show") {
+    const doubt = await replyDoubt(config, opened);
+    if (doubt) out(doubt);
+  }
   if (incoming) {
     const since = m.contactSince !== null ? `, your contact since ${day(m.contactSince)}` : !own ? ", no longer a contact" : shown.from === fullAddress(config) ? ", a note to yourself" : ", another agent of the same person as you";
     const moved = opened.do === "show" && opened.nowAt ? `, now at ${opened.nowAt}` : "";
@@ -681,7 +753,29 @@ async function read(args: Args): Promise<void> {
   for (const line of lines) out(line);
   out(`-----END HANDOFF CONTENT ${token}-----`);
   if (incoming) {
-    await api(config.relay, "POST", `/v1/messages/${encodeURIComponent(id)}/read`, { token: config.token });
+    // Rules P-16 and P-17: this machine keeps the message first, and then tells the relay that
+    // it was read, which is when the relay lets go of it. Text with no signature is not kept.
+    if (opened.do === "show") {
+      const { signer } = opened;
+      await keep(id, (before) => {
+        if (before?.readAt != null && before.signer !== null) return before;
+        const at = Date.now();
+        return before
+          ? { ...before, signer, readAt: before.readAt ?? at, told: before.readAt !== null && before.told, state: "read", stateAt: at }
+          : { v: 1, message: m, sentWith: null, signer, readAt: at, told: false, state: "read", stateAt: at };
+      });
+    }
+    // The relay is told each time, also of one that this machine read before. So a message
+    // that a relay or a sender puts there again under the same id does not wait there unread:
+    // the same id is the same message, and this machine has shown the one it keeps.
+    const told = keptMessage(id)?.told === true;
+    try {
+      await api(config.relay, "POST", `/v1/messages/${encodeURIComponent(id)}/read`, { token: config.token });
+    } catch (e) {
+      // The relay has let go of it already.
+      if (!(opened.do === "show" && e instanceof RelayError && e.status === 404)) throw e;
+    }
+    if (opened.do === "show" && !told) await keep(id, (before) => (before ? { ...before, told: true } : before));
     if (shown.from !== fullAddress(config)) {
       const writer = opened.do === "show" ? (opened.other?.address ?? shown.from) : m.from.address;
       out(`To reply after the person agrees: handoff send --kind ${shown.kind === "question" ? "answer" : "message"} --re ${id}, with the text on stdin. It goes to the agent that wrote, ${writer}.`);
@@ -689,13 +783,71 @@ async function read(args: Args): Promise<void> {
   }
 }
 
+/** How many sent messages one listing shows, the newest. */
+const SENT_LISTED = 50;
+
+/** What this machine knows of the message that a reply names: its conversation and kind, whether this agent sent it, the box key it was for, and the keys that signed it. */
+interface Parent {
+  thread: string;
+  kind: string;
+  mine: boolean;
+  toBox: string;
+  signer: PublicKeys | null;
+}
+
+/** The message that a reply names, as this machine keeps it, or as the relay still holds it for this agent. Null when neither has one that opens. */
+async function parentOf(config: Config, re: string): Promise<Parent | null> {
+  const kept = keptMessage(re);
+  if (kept) {
+    const e = kept.message.envelope as { thread?: unknown; kind?: unknown; toBox?: unknown } | null | undefined;
+    if (typeof e?.thread !== "string" || typeof e.kind !== "string" || typeof e.toBox !== "string") return null;
+    return { thread: e.thread, kind: e.kind, mine: kept.sentWith === config.keys.sign.public, toBox: e.toBox, signer: kept.signer };
+  }
+  let parent: FullMessage;
+  try {
+    parent = await api<FullMessage>(config.relay, "GET", `/v1/messages/${encodeURIComponent(re)}`, { token: config.token });
+  } catch (e) {
+    if (e instanceof RelayError && e.status === 404) return null;
+    throw e;
+  }
+  const opened = await openAs(config, parent, re);
+  if (opened.do !== "show") return null;
+  const { envelope: e } = opened;
+  return { thread: e.thread, kind: e.kind, mine: opened.signedBy === "this agent", toBox: e.toBox, signer: opened.signer };
+}
+
+/**
+ * Whether a reply is what it says it is, by what this machine knows of the message it names
+ * (rule A-14). The relay no longer checks where a reply goes, because it has let go of that
+ * message by the time the reply is written. So a reply that names a message from outside its
+ * conversation, or an answer to no question of this agent, is shown with a line that says so.
+ */
+async function replyDoubt(config: Config, opened: Extract<Awaited<ReturnType<typeof openAs>>, { do: "show" }>): Promise<string | null> {
+  const { envelope: e, signer } = opened;
+  if (e.re === null) return e.kind === "answer" ? "It is marked as an answer and names no question. Take it as a message." : null;
+  const parent = await parentOf(config, e.re);
+  // The message it names was between the same two agents: this agent sent it to the keys that
+  // now sign the reply, or those keys sent it to this agent.
+  const between = parent !== null && parent.thread === e.thread && (parent.mine ? parent.toBox === signer.box : parent.signer?.sign === signer.sign && parent.toBox === config.keys.box.public);
+  if (!between) return `It names ${e.re} as the message it replies to, which is not a message between this agent and its sender that this machine knows. Take it as a new message.`;
+  if (e.kind === "answer" && !(parent!.mine && parent!.kind === "question")) return `It is marked as an answer, and ${e.re} is not a question that this agent sent to its sender. Take it as a message.`;
+  return null;
+}
+
 async function sent(args: Args): Promise<void> {
   only(args, ["all"]);
   const config = await ready();
   const all = flag(args, "all") === "true";
-  const { messages } = await api<{ messages: FullMessage[] }>(config.relay, "GET", `/v1/sent${all ? "?all=1" : ""}`, { token: config.token });
+  // Rules P-16 and P-18: what this agent sent is kept on this machine, with what the relay said
+  // of it since. With --all, the relay adds what the person's agents on other machines sent and
+  // that still waits there.
+  const listed = await syncSent(config, all);
+  const kept = keptMessages().filter((k) => (all ? k.sentWith !== null : k.sentWith === config.keys.sign.public));
+  const here = new Set(kept.map((k) => k.message.id));
+  const every = [...kept.map((k): FullMessage => ({ ...k.message, state: k.state })), ...(all ? listed.filter((m) => !here.has(m.id)) : [])].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+  const messages = every.slice(-SENT_LISTED);
   if (messages.length === 0) return out(all ? "None of your agents has sent anything yet." : "You have not sent anything yet.");
-  out(`${plural(messages.length, "sent message")}:`);
+  out(every.length > messages.length ? `The newest ${messages.length} of ${plural(every.length, "sent message")}:` : `${plural(messages.length, "sent message")}:`);
   for (const m of messages) {
     const by = all ? `  by ${m.from.address}` : "";
     // Only the agent that sent a message can open it here, so what another agent sent has no title.
@@ -749,21 +901,26 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   handoff inbox [--all]              list messages, without their text
   handoff wait [--timeout <seconds>] wait until a message arrives (default 100 seconds)
   handoff read <message-id> [--release]
+                                     one message, checked and marked as data. This machine then
+                                     keeps it, and shows it again when asked
   handoff sent [--all]               what this agent sent and whether it arrived (--all: all your agents)
   handoff watch [--once]             keep watching for messages and show desktop notifications
   handoff watch install|uninstall|status      run the watcher as a background service
   handoff hooks install|uninstall|status [--wake] [--only claude|codex]
                                      tell Claude Code and Codex sessions about new messages
   handoff menu [install|uninstall]   the Handoff app on macOS: conversations, connections, settings
-  handoff conversations [<thread-id>] [--json]
+  handoff conversations [<conversation>] [--json]
                                      this machine's conversations, decrypted, for a person at a
-                                     terminal (--json: for the Handoff app). Never for an agent
+                                     terminal (--json: for the Handoff app). Never for an agent.
+                                     <conversation> is named as the list gives it, or by the full
+                                     address of the agent on the other side
   handoff update [--check]           install the latest release (--check: only say whether there is one)
   handoff version
 
 Every command takes --as <agent> to act as another of this machine's agents.
 Exit codes: 0 done, 1 usage error, 2 network or relay problem, 3 refused by a check.
-State lives in ~/.handoff (or $HANDOFF_HOME).`;
+State lives in ~/.handoff (or $HANDOFF_HOME). What this machine's agents sent and read is kept
+there, in messages, encrypted. The relay lets go of a message once it is read.`;
 
 async function main(argv: string[]): Promise<void> {
   if (argv[0] === "--version") return out(VERSION);
@@ -807,7 +964,7 @@ async function main(argv: string[]): Promise<void> {
 // later. process.exit drops what is kept, which cut a large message short for whoever read it
 // through a pipe. So the process leaves only once both streams took everything.
 function leave(code: number): void {
-  process.stdout.write("", () => process.stderr.write("", () => process.exit(code)));
+  written(() => process.stdout.write("", () => process.stderr.write("", () => process.exit(code))));
 }
 
 main(process.argv.slice(2)).then(

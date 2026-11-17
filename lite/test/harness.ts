@@ -17,7 +17,7 @@ import { atOf, newId, sealMessage, type AgentKeys, type PublicKeys } from "../cl
 import { serve, sqliteSql } from "../relay/src/node.ts";
 
 /** The header that this version of the client sends with every request, for a test that asks the relay itself. */
-export const PROTOCOL_HEADER = { "handoff-protocol": "2" };
+export const PROTOCOL_HEADER = { "handoff-protocol": "3" };
 
 const SOURCE = join(import.meta.dirname, "../client/src/handoff.ts");
 export const [BIN, BIN_ARGS]: [string, string[]] = process.env.HANDOFF_BIN ? [process.env.HANDOFF_BIN, []] : [process.execPath, [SOURCE]];
@@ -143,18 +143,21 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
     /**
      * Sends as a client that skips its own checks would: the message goes straight to the relay,
      * sealed for the agent that the address reaches. It is signed with the agent's own keys, or
-     * with `signer`, which makes a message whose signature does not hold.
+     * with `signer`, which makes a message whose signature does not hold. `says` is what its
+     * envelope claims of the conversation it is in, the message it replies to, and its kind, and
+     * the version of the client that it is sent as, when that is one from before.
      */
-    const sendRaw = async (agent: string, to: string, content: { title?: string; body: string }, signer?: AgentKeys): Promise<string> => {
+    const sendRaw = async (agent: string, to: string, content: { title?: string; body: string }, signer?: AgentKeys, says: { thread?: string; re?: string; kind?: string; protocol?: string } = {}): Promise<string> => {
       const { token, keys } = config().agents[agent]!;
       const ask = async (method: string, path: string, body?: object) => {
-        const response = await fetch(`${relay.url}${path}`, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...PROTOCOL_HEADER }, body: body ? JSON.stringify(body) : undefined });
+        const headers = { authorization: `Bearer ${token}`, "content-type": "application/json", ...(says.protocol ? { "handoff-protocol": says.protocol } : PROTOCOL_HEADER) };
+        const response = await fetch(`${relay.url}${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
         assert.ok(response.ok, `${method} ${path} answered ${response.status}`);
         return (await response.json()) as Record<string, unknown>;
       };
       const from = (await ask("GET", "/v1/me")).address as string;
       const found = (await ask("GET", `/v1/keys?address=${encodeURIComponent(to)}`)) as { address: string; keys: PublicKeys };
-      const envelope = { id: newId("msg"), thread: newId("thr"), from, to: found.address, toBox: found.keys.box, kind: "message", re: null, at: atOf(Date.now()) };
+      const envelope = { id: newId("msg"), thread: says.thread ?? newId("thr"), from, to: found.address, toBox: found.keys.box, kind: says.kind ?? "message", re: says.re ?? null, at: atOf(Date.now()) };
       const sealed = sealMessage({ title: content.title ?? "", body: content.body }, envelope, signer ?? keys);
       return (await ask("POST", "/v1/messages", { envelope, sealed })).id as string;
     };

@@ -14,6 +14,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readF
 import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { api, appProgram, Exit, EXIT, flag, fullAddress, home, KINDS, loadConfig, loadStored, only, out, plural, readStdin, readyAsMachine, RelayError, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
+import { collectReceipts } from "./store.ts";
 
 const POLL_SECONDS = 25;
 /** A watcher that has not written its state for this long is treated as stopped. */
@@ -272,18 +273,27 @@ async function runWatcher(once: boolean): Promise<void> {
       try {
         const before = known.get(agent);
         const waitSeconds = first ? 0 : POLL_SECONDS;
-        const counts = first || !before ? "" : `&unread=${before.unread.length}&requests=${before.requests}`;
-        const result = await api<{ messages: MessageInfo[]; requests: number }>(stored.relay, "GET", `/v1/inbox?wait=${waitSeconds}${counts}`, {
+        // receipts=0 says that this watcher has collected every receipt it was told of, so the
+        // relay ends the wait when it owes this agent one (rule P-18).
+        const counts = first || !before ? "" : `&unread=${before.unread.length}&requests=${before.requests}&receipts=0`;
+        const result = await api<{ messages: MessageInfo[]; requests: number; receipts?: number }>(stored.relay, "GET", `/v1/inbox?wait=${waitSeconds}${counts}`, {
           token,
           timeoutMs: (waitSeconds + 15) * 1000,
         });
         backoff = 1000;
         if (!once && !loadStored()?.agents[agent]) break;
         const news = record(agent, cleanSnapshot({ unread: toItems(result.messages), requests: result.requests }));
+        // What became of the messages that this agent sent is kept with them here, so this
+        // machine's conversations show it without anyone asking. A receipt that could not be
+        // collected waits on the relay for the next time, and holds up no notice.
+        const sign = loadStored()?.agents[agent]?.keys?.sign.public;
+        const receipts =
+          (result.receipts ?? 0) > 0 && sign !== undefined &&
+          (await collectReceipts({ relay: stored.relay, token, keys: { sign: { public: sign } } }).then(() => true, () => false));
         if (once) return;
         // A relay that answers at once without news, such as an older one that ignores the
         // counts, is not asked again right away.
-        if (!first && !news && Date.now() - started < 1000) await sleep(5000);
+        if (!first && !news && !receipts && Date.now() - started < 1000) await sleep(5000);
         first = false;
       } catch (e) {
         if (e instanceof RelayError && e.status === 401) {

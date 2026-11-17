@@ -123,7 +123,7 @@ export async function keysAt(config: Config, address: string): Promise<KeyAnswer
 }
 
 /** The agent that holds a sign key now, as the relay answers it, or null when the relay knows none that this agent may write to. */
-async function keysOfKey(config: Config, sign: string): Promise<KeyAnswer | null> {
+export async function keysOfKey(config: Config, sign: string): Promise<KeyAnswer | null> {
   try {
     return keyAnswerOf(await api<unknown>(config.relay, "GET", `/v1/keys?key=${encodeURIComponent(sign)}`, { token: config.token }));
   } catch (e) {

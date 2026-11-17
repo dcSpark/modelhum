@@ -298,9 +298,9 @@ test("P-6: a message whose signature does not hold is held and never shown", asy
     assert.doesNotMatch(held.stdout + held.stderr, /FORGED/);
   }
   assert.match(await gus.ok(["inbox"]), new RegExp(forged), "it stays unread");
-  // The app's view holds nothing of it either, and says why.
-  const thread = threadId(await gus.ok(["inbox"]));
-  const shown = await gus.ok(["conversations", thread, "--json"]);
+  // The app's view holds nothing of it either, and says why. A held message is in the
+  // conversation with the agent that the relay says it is from.
+  const shown = await gus.ok(["conversations", "fay@acme.test/fay/main", "--json"]);
   assert.doesNotMatch(shown, /FORGED/);
   const [message] = (JSON.parse(shown) as { messages: { id: string; title: string | null; body: string | null; held: string | null }[] }).messages;
   assert.deepEqual([message!.id, message!.title, message!.body], [forged, null, null]);
@@ -584,65 +584,95 @@ test("status says in one answer how the machine is set up, with nothing a sender
 });
 
 test("P-13: the client gives the Handoff app the conversations of this machine's agents, and gives them to no agent", async () => {
-  type Listed = { conversations: { id: string; messages: number; unread: number; last: { id: string; at: number; title: string | null; preview: string | null; incoming: boolean; encrypted: boolean; held: string | null; from: { address: string } } }[] };
-  type One = { id: string; messages: { id: string; kind: string; re: string | null; incoming: boolean; title: string; body: string; state: string; from: { address: string }; to: { address: string } }[] };
+  type Listed = { conversations: { id: string; between: [string, string]; messages: number; unread: number; last: { id: string; at: number; title: string | null; preview: string | null; incoming: boolean; encrypted: boolean; held: string | null; from: { address: string } } }[] };
+  type One = { id: string; between: [string, string]; messages: { id: string; kind: string; re: string | null; incoming: boolean; title: string; body: string; state: string; from: { address: string }; to: { address: string } }[] };
+  // Rule A-21: a conversation is everything between two agents, and is named by their addresses.
+  const [mine, theirs] = ["ana@acme.test/ana/main", "bob@acme.test/bob/desk"];
+  const pair = `${mine}~${theirs}`;
+  const list = async () => (JSON.parse(await ana.ok(["conversations", "--json"])) as Listed).conversations;
+  const before = (await list()).find((c) => c.id === pair);
   const question = await bob.ok(["send", "--to", "ana@acme.test", "--kind", "question", "--title", "The app's view"], `Does the app show this?\n${"and more ".repeat(40)}`);
-  const [id, thread] = [messageId(question), threadId(question)];
+  const id = messageId(question);
 
-  const listed = JSON.parse(await ana.ok(["conversations", "--json"])) as Listed;
-  const newest = listed.conversations[0]!;
-  assert.deepEqual([newest.id, newest.messages, newest.unread, newest.last.id, newest.last.title, newest.last.incoming, newest.last.encrypted, newest.last.held], [thread, 1, 1, id, "The app's view", true, true, null]);
-  assert.equal(newest.last.from.address, "bob@acme.test/bob/desk");
+  const listed = await list();
+  const newest = listed[0]!;
+  assert.deepEqual(
+    [newest.id, newest.between, newest.messages, newest.unread, newest.last.id, newest.last.title, newest.last.incoming, newest.last.encrypted, newest.last.held],
+    [pair, [mine, theirs], (before?.messages ?? 0) + 1, (before?.unread ?? 0) + 1, id, "The app's view", true, true, null],
+  );
+  assert.equal(newest.last.from.address, theirs);
   assert.match(newest.last.preview!, /^Does the app show this\? and more .*…$/);
   assert.equal([...newest.last.preview!].length, 161, "a preview is one line of at most 160 characters");
-  const times = listed.conversations.map((c) => c.last.at);
+  const times = listed.map((c) => c.last.at);
   assert.deepEqual(times, [...times].sort((a, b) => b - a), "newest first");
-  // The other agent on this machine is covered too: what Bob sent to Ana's codex is there.
-  assert.ok(listed.conversations.some((c) => c.last.title === "CANARY-TITLE"));
+  assert.equal(new Set(listed.map((c) => c.id)).size, listed.length, "each pair of agents is one conversation");
+  // The other agent on this machine is covered too: what Bob sent to Ana's codex is a conversation of its own.
+  assert.ok(listed.some((c) => c.id === `ana@acme.test/ana/codex~${theirs}`));
 
   // One conversation, with what was received and what was sent, decrypted. Nothing is marked read.
   await ana.ok(["send", "--re", id], "It does.");
-  const one = JSON.parse(await ana.ok(["conversations", thread, "--json"])) as One;
-  assert.equal(one.id, thread);
-  assert.deepEqual(one.messages.map((m) => [m.kind, m.incoming, m.title, m.body.slice(0, 23), m.re]), [
+  // This conversation holds a message of the largest size, so it is more than a pipe takes at
+  // once, and it still arrives whole.
+  const whole = await ana.ok(["conversations", pair, "--json"]);
+  assert.ok(Buffer.byteLength(whole) > 64 * 1024, "the conversation is larger than a pipe's 64 KiB");
+  const one = JSON.parse(whole) as One;
+  assert.deepEqual([one.id, one.between, one.messages.length], [pair, [mine, theirs], newest.messages + 1]);
+  assert.deepEqual(one.messages.slice(-2).map((m) => [m.kind, m.incoming, m.title, m.body.slice(0, 23), m.re]), [
     ["question", true, "The app's view", "Does the app show this?", null],
     ["message", false, "", "It does.", id],
   ]);
-  assert.deepEqual(one.messages.map((m) => [m.from.address, m.to.address]), [["bob@acme.test/bob/desk", "ana@acme.test/ana/main"], ["ana@acme.test/ana/main", "bob@acme.test/bob/desk"]]);
+  assert.deepEqual(one.messages.slice(-2).map((m) => [m.from.address, m.to.address]), [[theirs, mine], [mine, theirs]]);
+  const ats = one.messages.map((m) => (m as unknown as { at: number }).at);
+  assert.deepEqual(ats, [...ats].sort((a, b) => a - b), "oldest first");
   assert.match(await ana.ok(["inbox"]), new RegExp(id), "looking at a conversation marks nothing read");
-  assert.equal((JSON.parse(await ana.ok(["conversations", "--json"])) as Listed).conversations[0]!.unread, 1);
+  assert.equal((await list())[0]!.unread, newest.unread);
+  // The address of the agent on the other side names a conversation when one agent here talks with it.
+  const two = await ana.run(["conversations", theirs, "--json"]);
+  assert.equal(two.code, 3);
+  assert.match(two.stderr, /more than one agent here talks with bob@acme\.test\/bob\/desk\. Name the conversation as the list gives it: /);
+  assert.equal((JSON.parse(await bob.ok(["conversations", "ana@acme.test/ana/codex", "--json"])) as One).id, `ana@acme.test/ana/codex~${theirs}`);
 
   // They print text without marking it as data, so they do not run inside an agent program.
   for (const program of [{ CLAUDECODE: "1" }, { CODEX_THREAD_ID: "t" }, { HANDOFF_HARNESS: "grok" }] as Record<string, string>[]) {
-    for (const args of [["conversations", "--json"], ["conversations", thread, "--json"]]) {
+    for (const args of [["conversations", "--json"], ["conversations", pair, "--json"]]) {
       const refused = await ana.run(args, undefined, program);
       assert.equal(refused.code, 3);
       assert.equal(refused.stdout, "");
       assert.match(refused.stderr, /handoff conversations is for a person, in the Handoff app or at a terminal\./);
     }
   }
-  const none = await ana.run(["conversations", `thr_${"0".repeat(26)}`, "--json"]);
-  assert.equal(none.code, 3);
+  // A thread is not a conversation, and neither is a pair that never wrote.
+  for (const name of [`thr_${"0".repeat(26)}`, `${mine}~zed@acme.test/zed/main`]) {
+    const none = await ana.run(["conversations", name, "--json"]);
+    assert.equal(none.code, 3);
+    assert.match(none.stderr, /this machine's agents have no conversation /);
+  }
   await ana.ok(["read", id]);
 });
 
 test("P-13: a person at a terminal reads this machine's conversations as plain text, which no agent program and no pipe gets", async () => {
   // A sender whose client skips its checks writes what would change the terminal: a new window title, a cleared screen, colour, a bell.
   const id = await bob.sendRaw("desk", "ana@acme.test", { title: "Escape \u001b]0;pwned\u0007 test", body: "First line\n\u001b[2J\u001b[31mred\u001b[0m and a bell\u0007\nlast line\n" });
-  const thread = (JSON.parse(await ana.ok(["conversations", "--json"])) as { conversations: { id: string; last: { id: string } }[] }).conversations.find((c) => c.last.id === id)!.id;
+  const pair = (JSON.parse(await ana.ok(["conversations", "--json"])) as { conversations: { id: string; last: { id: string } }[] }).conversations.find((c) => c.last.id === id)!.id;
+  assert.equal(pair, "ana@acme.test/ana/main~bob@acme.test/bob/desk");
+  const quoted = pair.replace(/[.+]/g, "\\$&");
 
   const list = await ana.tty(["conversations"]);
   assert.equal(list.code, 0, list.stdout);
   assert.match(list.stdout, /^\d+ conversations of this machine's agents, newest first:\n/);
-  assert.match(list.stdout, new RegExp(`\\n  ${thread}  with bob@acme\\.test/bob/desk \\("bob"\\)  1 message, 1 unread\\n    \\S+  received message: "Escape \\]0;pwned test" First line \\[2J\\[31mred\\[0m and a bell last line\\n`));
-  assert.match(list.stdout, /\nShow one with: handoff conversations <thread-id>\n$/);
+  assert.match(
+    list.stdout,
+    new RegExp(`\\n  ${quoted}\\n    with bob@acme\\.test/bob/desk \\("bob"\\)  \\d+ messages, \\d+ unread\\n    \\S+  received message: "Escape \\]0;pwned test" First line \\[2J\\[31mred\\[0m and a bell last line\\n`),
+  );
+  assert.match(list.stdout, /\nShow one with: handoff conversations <its first line>, or with the full address of the agent on the other side\n$/);
 
-  const one = await ana.tty(["conversations", thread]);
+  const one = await ana.tty(["conversations", pair]);
   assert.equal(one.code, 0, one.stdout);
+  assert.match(one.stdout, new RegExp(`^Conversation ${quoted}, \\d+ messages, oldest first\\. Lines that start with \\| are what a sender wrote\\.\\n\\n`));
+  // The newest message is the last one, and nothing of it changes what the terminal shows.
   assert.equal(
-    one.stdout.replace(/^\d{4}-\S+Z {2}/m, "<time>  "),
-    `Conversation ${thread}, 1 message, oldest first. Lines that start with | are what a sender wrote.\n\n` +
-      `<time>  message ${id}\n  from bob@acme.test/bob/desk ("bob")\n  to ana@acme.test/ana/main ("Ana")  unread\n  6 hidden characters taken out\n` +
+    one.stdout.slice(one.stdout.lastIndexOf("\n\n") + 2).replace(/^\d{4}-\S+Z {2}/, "<time>  "),
+    `<time>  message ${id}\n  from bob@acme.test/bob/desk ("bob")\n  to ana@acme.test/ana/main ("Ana")  unread\n  6 hidden characters taken out\n` +
       "  title: Escape ]0;pwned test\n  | First line\n  | [2J[31mred[0m and a bell\n  | last line\n",
   );
   for (const output of [list.stdout, one.stdout]) assert.doesNotMatch(output, /[\u001b\u0007]/, "nothing reaches the terminal that changes what it shows");
@@ -653,10 +683,107 @@ test("P-13: a person at a terminal reads this machine's conversations as plain t
     assert.equal(refused.code, 3);
     assert.match(refused.stdout, /^handoff: handoff conversations is for a person, in the Handoff app or at a terminal\./);
   }
-  const piped = await ana.run(["conversations", thread]);
+  const piped = await ana.run(["conversations", pair]);
   assert.deepEqual([piped.code, piped.stdout], [3, ""]);
   assert.match(piped.stderr, /handoff conversations shows a person their conversations, and runs only in a terminal\./);
   await ana.ok(["read", id, "--release"]);
+});
+
+test("P-16, P-17, P-18: a machine keeps what its agents sent and read, the relay lets go of a message once it is read, and its sender learns that", async () => {
+  const [kay, lee] = [machine("kay"), machine("lee")];
+  await kay.ok(["setup", "--email", "kay@acme.test", "--name", "Kay"]);
+  await lee.ok(["setup", "--email", "lee@acme.test", "--name", "Lee"]);
+  await kay.ok(["connect", "lee@acme.test"]);
+  await lee.ok(["accept", "kay@acme.test"]);
+  const [KAY, LEE] = ["kay@acme.test/kay/main", "lee@acme.test/lee/main"];
+  const onRelay = (who: typeof kay, path: string) => asked(who.config().agents.main!.token, path);
+  const file = (who: typeof kay, id: string) => join(who.home, "messages", `${id}.json`);
+  const text = "KEPT-TEXT: which queue holds the retries?";
+
+  // The sender's machine keeps the message from the moment it is sent, as it left: encrypted.
+  const sent = await kay.ok(["send", "--to", "lee@acme.test", "--new-agent", "--kind", "question", "--title", "KEPT-TITLE"], text);
+  const id = messageId(sent);
+  assert.deepEqual([statSync(file(kay, id)).mode & 0o777, statSync(join(kay.home, "messages")).mode & 0o777], [0o600, 0o700]);
+  assert.doesNotMatch(readFileSync(file(kay, id), "utf8"), /KEPT-TITLE|KEPT-TEXT/);
+  assert.equal(existsSync(file(lee, id)), false, "the reader's machine keeps it once its agent read it");
+  assert.match(await kay.ok(["sent"]), new RegExp(`^1 sent message:\n  ${id}  question  to ${LEE}  queued  .*  "KEPT-TITLE"\n`));
+
+  // Lee's agent lists it, and Kay's machine learns that it arrived.
+  assert.match(await lee.ok(["inbox"]), new RegExp(id));
+  assert.match(await kay.ok(["sent"]), new RegExp(`${id}  question  to ${LEE}  delivered  `));
+  assert.equal(await onRelay(kay, "/v1/receipts"), '{"receipts":[]}', "the relay lets go of a receipt once it is collected");
+
+  // Lee's agent reads it. Its machine keeps it, and the relay has it no more, for either of them.
+  assert.equal(wrapped(await lee.ok(["read", id])), `title: KEPT-TITLE\n\n${text}`);
+  for (const who of [kay, lee]) assert.match(await onRelay(who, `/v1/messages/${id}`), /no_such_message/);
+  assert.equal(statSync(file(lee, id)).mode & 0o777, 0o600);
+  assert.doesNotMatch(readFileSync(file(lee, id), "utf8"), /KEPT-TITLE|KEPT-TEXT/);
+  assert.match(await lee.ok(["inbox"]), /No unread messages/);
+  // Kay's machine learns that it was read, from a receipt, and keeps that with the message.
+  assert.match(await kay.ok(["read", id]), new RegExp(`from: you, to ${LEE} \\("Lee"\\) \\(read\\)`));
+  assert.match(await kay.ok(["sent"]), new RegExp(`${id}  question  to ${LEE}  read  `));
+  assert.equal(await onRelay(kay, "/v1/receipts"), '{"receipts":[]}');
+
+  // What was read is shown again from what the machine keeps, opened by the same rules.
+  const again = await lee.ok(["read", id]);
+  assert.match(again, /\nThis agent read it before, on \S+\. This machine keeps it, and the relay no longer has it\.\n/);
+  assert.match(again, /encryption: signed by kay@acme\.test\/kay\/main, with the keys this machine remembers for it\./);
+  assert.equal(wrapped(again), `title: KEPT-TITLE\n\n${text}`);
+
+  // Rule A-14: the relay no longer holds the question, so Lee's machine says where the answer
+  // goes and which conversation it is in, and what an answer may name.
+  const answer = await lee.ok(["send", "--kind", "answer", "--re", id], "The retry queue.");
+  assert.match(answer, new RegExp(`^Sent answer msg_\\w+ to ${KAY} in thread ${threadId(sent)}\\.\n`));
+  const refused: [string[], RegExp][] = [
+    [["send", "--kind", "answer", "--re", messageId(answer)], /an answer must name a question that the other agent sent to this one, and msg_\w+ is not one/],
+    [["send", "--to", "kay@acme.test", "--kind", "answer"], /an answer must name the question it answers with --re/],
+    [["send", "--re", `msg_${"0".repeat(26)}`], /this machine keeps no message msg_0{26}, and none with that id waits on the relay for this agent/],
+  ];
+  for (const [args, why] of refused) {
+    const not = await lee.run(args, "not sent");
+    assert.equal(not.code, 3, not.stdout);
+    assert.match(not.stderr, why);
+  }
+  const shown = await kay.ok(["read", messageId(answer)]);
+  assert.doesNotMatch(shown, /Take it as/, "a real answer to a real question raises no doubt");
+  assert.equal(wrapped(shown), "The retry queue.");
+
+  // The whole conversation is on each machine, long after the relay let go of it.
+  type One = { id: string; messages: { id: string; kind: string; incoming: boolean; state: string; body: string | null; held: string | null }[] };
+  const kays = JSON.parse(await kay.ok(["conversations", LEE, "--json"])) as One;
+  assert.equal(kays.id, `${KAY}~${LEE}`);
+  assert.deepEqual(kays.messages.map((m) => [m.kind, m.incoming, m.state, m.body]), [["question", false, "read", text], ["answer", true, "read", "The retry queue."]]);
+  const lees = JSON.parse(await lee.ok(["conversations", KAY, "--json"])) as One;
+  assert.deepEqual(lees.messages.map((m) => [m.kind, m.incoming, m.state, m.body]), [["question", true, "read", text], ["answer", false, "read", "The retry queue."]]);
+  assert.match(await onRelay(kay, "/v1/sent"), /^\{"messages":\[\]\}$/, "and the relay holds nothing of it");
+});
+
+test("P-17: what a machine sent and read before it kept its own stays on the relay for its 30 days, and is kept the first time it is looked at", async () => {
+  const [may, ned] = [machine("may"), machine("ned")];
+  await may.ok(["setup", "--email", "may@acme.test", "--name", "May"]);
+  await ned.ok(["setup", "--email", "ned@acme.test", "--name", "Ned"]);
+  await may.ok(["connect", "ned@acme.test"]);
+  await ned.ok(["accept", "may@acme.test"]);
+  await may.ok(["send", "--to", "ned@acme.test", "--new-agent"], "so that each machine remembers the other's keys");
+  const [MAY, NED] = ["may@acme.test/may/main", "ned@acme.test/ned/main"];
+  const before = { "handoff-protocol": "2" };
+  const token = (who: typeof may) => who.config().agents.main!.token;
+
+  // Ned's client from before sends, and May's client from before reads: neither machine kept anything.
+  const old = await ned.sendRaw("main", MAY, { title: "OLD-TITLE", body: "sent and read before machines kept their own" }, undefined, { protocol: "2" });
+  const read = await fetch(`${relay.url}/v1/messages/${old}/read`, { method: "POST", headers: { authorization: `Bearer ${token(may)}`, ...before } });
+  assert.equal(read.status, 200);
+  for (const who of [may, ned]) assert.equal(existsSync(join(who.home, "messages", `${old}.json`)), false);
+
+  // Both machines are brought up to date. Each keeps it when its person or its agent looks.
+  type One = { messages: { id: string; incoming: boolean; state: string; title: string | null; body: string | null }[] };
+  const mays = (JSON.parse(await may.ok(["conversations", NED, "--json"])) as One).messages.find((m) => m.id === old)!;
+  assert.deepEqual([mays.incoming, mays.state, mays.title, mays.body], [true, "read", "OLD-TITLE", "sent and read before machines kept their own"]);
+  assert.match(await ned.ok(["sent"]), new RegExp(`${old}  message  to ${MAY}  read  .*  "OLD-TITLE"\n`));
+  for (const who of [may, ned]) assert.equal(statSync(join(who.home, "messages", `${old}.json`)).mode & 0o777, 0o600);
+  // The relay still has it, for a machine that has not been brought up to date yet.
+  assert.match(await (await fetch(`${relay.url}/v1/messages/${old}`, { headers: { authorization: `Bearer ${token(ned)}`, ...before } })).text(), /"state":"read"/);
+  assert.match(await may.ok(["read", old]), /This agent read it before/);
 });
 
 test("an agent named main takes the name of the program it is used from", async () => {

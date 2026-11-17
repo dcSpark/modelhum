@@ -29,8 +29,27 @@ export class Exit extends Error {
   }
 }
 
+// How many lines are written and not yet taken by whoever reads them. A pipe takes a limited
+// amount at once, 64 KiB, and the rest is written later. Each write says when it is done, so a
+// command can leave only after the last one (see written, and leave in handoff.ts).
+let unwritten = 0;
+let whenWritten: (() => void) | null = null;
+
 export function out(line = ""): void {
-  process.stdout.write(`${line}\n`);
+  unwritten++;
+  process.stdout.write(`${line}\n`, () => {
+    if (--unwritten === 0) whenWritten?.();
+  });
+}
+
+/**
+ * Runs `then` once everything that out() wrote has left the process. The compiled client drops
+ * what is still waiting when it exits, and an empty write does not wait for the ones before it
+ * there, so a whole conversation printed for the app would end in the middle.
+ */
+export function written(then: () => void): void {
+  if (unwritten === 0) return then();
+  whenWritten = then;
 }
 
 // ---- arguments -----------------------------------------------------------------------------
@@ -635,8 +654,10 @@ export class RelayError extends Error {
  * The version of the requests and answers between this client and the relay. Each request
  * carries it in a header of this name, and so does each answer of a relay that speaks it. A
  * relay answers a request without it as one from a client from before devices and encryption.
+ * Version 3 says that this machine keeps its agents' messages (store.ts), so the relay lets go
+ * of a message once it is read, and leaves where a reply goes to this client.
  */
-const PROTOCOL = { header: "handoff-protocol", version: "2" } as const;
+const PROTOCOL = { header: "handoff-protocol", version: "3" } as const;
 
 export async function api<T>(relay: string, method: string, path: string, opts: { token?: string; body?: object; timeoutMs?: number } = {}): Promise<T> {
   let response: Response;

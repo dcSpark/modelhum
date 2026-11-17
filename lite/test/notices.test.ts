@@ -116,6 +116,16 @@ test("a running watcher learns of a message within seconds, and of a read too", 
   await nora.ok(["read", id]);
   await until(() => !watchState().unread.some((i) => i.id === id), "the read message to leave the watcher's state", 4000);
 
+  // Rule P-18: the watcher also collects what became of a message that this machine sent, and
+  // keeps it with the message, so nobody has to ask.
+  const mine = messageId(await nora.ok(["send", "--to", "omar@acme.test", "--new-agent"], "did it arrive?"));
+  const keptState = () => (JSON.parse(readFileSync(join(nora.home, "messages", `${mine}.json`), "utf8")) as { state: string }).state;
+  assert.equal(keptState(), "queued");
+  await omar.ok(["inbox"]);
+  await until(() => keptState() === "delivered", "the receipt that it was delivered", 8000);
+  await omar.ok(["read", mine]);
+  await until(() => keptState() === "read", "the receipt that it was read", 8000);
+
   await watcher.stop();
   assert.equal(watchState().heartbeat, 0, "a stopped watcher marks its state as stale");
 });
