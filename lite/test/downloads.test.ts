@@ -180,6 +180,7 @@ test("downloads: the relay's one line installs the newest release from the relay
   assert.match(done.out, /Installed handoff 9\.9\.9 at /);
   assert.equal(readFileSync(join(root, "home-latest", ".handoff", "bin", "handoff"), "utf8"), "#!/bin/sh\necho 9.9.9\n");
   assert.equal(readFileSync(join(root, "home-latest", ".claude", "skills", "handoff", "SKILL.md"), "utf8"), "# The skill of v9.9.9\n");
+  assert.equal(readFileSync(join(root, "home-latest", ".handoff", "SKILL.md"), "utf8"), "# The skill of v9.9.9\n", "the installer keeps the skill it checked (rule A-20)");
   // This relay makes an account from an email, so that is the next step.
   assert.match(done.out, /Next: \S+\/handoff setup --email <your email>\nThen: \S+\/handoff connect /);
 });

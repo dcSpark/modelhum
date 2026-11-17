@@ -17,7 +17,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { platform } from "node:os";
 import { join } from "node:path";
-import { api, enrollLocked, Exit, EXIT, home, loadStored, locked, newMachineId, out, PROGRAMS, RelayError, unmarked, who, writeAtomic, type NewAgents, type Stored } from "./lib.ts";
+import { api, enrollLocked, Exit, EXIT, giveSkill, home, loadStored, locked, newMachineId, out, PROGRAMS, RelayError, tellSkill, unmarked, who, writeAtomic, type NewAgents, type Stored } from "./lib.ts";
 
 /** An agent that the machine asks for, and the program on it that the agent is for. */
 export interface AskedAgent {
@@ -44,7 +44,7 @@ interface Link extends Asked {
 type Approved = { state: "approved"; email: string; name: string; device: string; agents: { agent: string; address: string; token: string }[] };
 type Answer = { state: "waiting"; expires: number } | Approved | { state: "declined" };
 /** Where a request stands for this setup: waiting, set up by this run, or done with by another setup on this machine. */
-type Outcome = { state: "waiting"; expires: number } | { state: "done"; made: Approved } | { state: "elsewhere" };
+type Outcome = { state: "waiting"; expires: number } | { state: "done"; made: Approved; skills: ReturnType<typeof giveSkill> } | { state: "elsewhere" };
 
 const linkPath = () => join(home(), "link.json");
 const POLL_MS = 2000;
@@ -148,7 +148,9 @@ async function settleLink(link: Link, machine: string): Promise<Outcome | null> 
       `this machine was set up as ${here.email}/${here.device ?? ""} while this request waited, and ${answer.email} approved this one as ${addresses}. ${all ? "Those agents were removed again." : `Nothing of them is kept on this machine. ${answer.email} can remove them with handoff agents remove, on a machine of theirs.`} For an agent of this machine, run: handoff agents add`,
     );
   }
-  return { state: "done", made: answer };
+  // Each program that got an agent gets the skill too, as one that came after the install has none (rule A-20).
+  const skills = giveSkill(Object.values(agents).flatMap((agent) => (agent.for ? [agent.for] : [])));
+  return { state: "done", made: answer, skills };
 }
 
 /** This machine's request for what is asked: the one that waits, or a new one, which `fresh` says. The page opens only for a new one. */
@@ -222,6 +224,7 @@ export async function setupInBrowser(relay: string, asked: Asked, wait: number |
   if (own) out(`Ready. You are ${who({ email: made.email, name: made.name, address: own.address })} on ${relay}.`);
   else out(`Ready. The person approved no agent for ${programName(mine)}, so this program has none yet. To add one, run: handoff agents add`);
   if (others.length > 0) out(`This machine also has ${listed(others)}.`);
+  tellSkill(ended.skills);
   if (made.device !== asked.device) {
     out(`This machine is the device ${made.device}, because ${asked.device} is another machine of yours. If ${asked.device} was this machine before it was set up again, remove it with handoff devices remove ${asked.device}, then take its name with handoff devices rename ${asked.device}`);
   }

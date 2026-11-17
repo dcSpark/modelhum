@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, identity, loadStored, NOT_SET_UP, only, out, pickAgent, plural, PROGRAMS, RelayError, settle, unmarked, VERSION, who, whoAmI, writeAtomic, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
+import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, plural, PROGRAMS, RelayError, settle, unmarked, VERSION, who, whoAmI, writeAtomic, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
 import { hooksState, launchdStart, run, watcherState, xml } from "./notices.ts";
 
 const MENU_LABEL = "io.dcspark.handoff.menu";
@@ -80,7 +80,7 @@ async function gather(): Promise<Status> {
     // after when no other agent here is bound to that program. This is how a command picks too.
     const bound = new Set(Object.values(stored.agents).map((entry) => entry.for));
     const device = stored.device ?? status.device;
-    Object.assign(status, { setUp: true, relay: stored.relay, email: stored.email, name: stored.name, device, you: pickAgent(stored) });
+    Object.assign(status, { setUp: true, relay: stored.relay, email: stored.email, name: stored.name, device, you: actingAgent(stored) });
     status.agents = Object.keys(stored.agents).map((name) => ({
       name,
       device,
@@ -96,10 +96,10 @@ async function gather(): Promise<Status> {
   local(before);
   try {
     const machine = (await settle())!;
-    const me = await whoAmI(identity(machine, pickAgent(machine)));
+    const me = await whoAmI(identity(machine, machineAgent(machine)));
     // A name that was changed from another machine is in config.json by now.
     const stored = loadStored()!;
-    const contacts = await api<{ contacts: (Party & { agents: AgentView[] })[]; incoming: Party[]; outgoing: { email: string }[] }>(stored.relay, "GET", "/v1/contacts", { token: stored.agents[pickAgent(stored)]!.token });
+    const contacts = await api<{ contacts: (Party & { agents: AgentView[] })[]; incoming: Party[]; outgoing: { email: string }[] }>(stored.relay, "GET", "/v1/contacts", { token: stored.agents[machineAgent(stored)]!.token });
     // What each agent on this machine has unread: from the watcher when it runs, else from the relay.
     for (const [name, entry] of Object.entries(stored.agents)) {
       if (ids.has(name) || !entry.registered) continue;

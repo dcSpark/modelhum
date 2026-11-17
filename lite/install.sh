@@ -159,6 +159,10 @@ mkdir -p "$DIR/bin"
 chmod 700 "$DIR"
 chmod 755 "$tmp/$asset"
 mv -f "$tmp/$asset" "$DIR/bin/handoff"
+# The skill as checked against the release. The client gives it to a program that gets an agent
+# later, such as one installed after this ran, so that it knows Handoff (rule A-20).
+cp "$tmp/SKILL.md" "$DIR/SKILL.md"
+chmod 644 "$DIR/SKILL.md"
 if [ -n "$app" ]; then
   # The archive holds Handoff.app. An older copy is replaced, and so is the menu bar program
   # that came before the app.

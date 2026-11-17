@@ -73,7 +73,11 @@ test("A-18: setup opens the relay's page with its code, and one approval gives e
   assert.deepEqual(seen.agents.map((a) => a.address), ["kim@acme.test/kim/claude", "kim@acme.test/kim/codex"]);
   const done = await waiting.done;
   assert.equal(done.code, 0, done.stderr);
-  assert.match(done.stdout, /\nReady\. You are kim@acme\.test\/kim\/claude \("Kim"\) on \S+\.\nThis machine also has kim@acme\.test\/kim\/codex for Codex\.\nNext: handoff connect /);
+  // No installer ran on this test machine, so it keeps no skill to give Codex (rule A-20).
+  assert.match(
+    done.stdout,
+    /\nReady\. You are kim@acme\.test\/kim\/claude \("Kim"\) on \S+\.\nThis machine also has kim@acme\.test\/kim\/codex for Codex\.\nThe Handoff skill is missing for Codex, and this machine keeps no copy of it\. To install it, run the Handoff install command again\.\nNext: handoff connect /,
+  );
   const { device, agents } = kim.config();
   assert.deepEqual([device, agents.claude!.for, agents.codex!.for, agents.claude!.registered, agents.codex!.registered], ["kim", "claude", "codex", true, true]);
   assert.match(await kim.ok(["whoami"], undefined, { CODEX_THREAD_ID: "t" }), /^kim@acme\.test\/kim\/codex /, "Codex has its agent without a setup of its own");
