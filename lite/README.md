@@ -120,7 +120,7 @@ A device is one machine. Each machine makes an id for itself, which is not a sec
 
 When an agent of this machine, or its whole device, was removed from another machine, the relay no longer knows its token, and says to run `handoff setup`. That drops what the relay no longer knows from this machine. With agents left, the program adds its own again with `handoff agents add`. With none left, the machine is set up again like a new one.
 
-A machine that was set up again, after a reinstall, has none of its old keys. It becomes a device of its own, such as `studio-2`, and both the setup page and `handoff setup` say so. `handoff devices remove studio` then removes the old one, and `handoff devices rename studio` gives this machine the name back, as the app's Settings can too. To contacts' machines the keys at that address changed, which they accept with `handoff contacts trust`.
+A machine that was set up again, after a reinstall, has none of its old keys. It becomes a device of its own, such as `studio-2`, and both the setup page and `handoff setup` say so. `handoff devices remove studio` then removes the old one, and `handoff devices rename studio` gives this machine the name back, as the app's Connections can too. To contacts' machines the keys at that address changed, which they accept with `handoff contacts trust`.
 
 - A message goes to the one agent that its address reaches when it is sent. A default that changes later does not move it.
 - A reply goes back to the full address of the agent that wrote.
@@ -181,17 +181,18 @@ Every command takes `--as <agent>` to act as another of this machine's agents. E
 
 ## The Handoff app
 
-On macOS, the installer also puts the Handoff app next to the client, unless `HANDOFF_NO_APP=1` says not to. It is optional. It does not set agents up: a program sets up its own on the relay's page, as [Signing in](#signing-in) shows. Each thing it does has a command that works in any terminal:
+On macOS, the installer also puts the Handoff app next to the client, unless `HANDOFF_NO_APP=1` says not to. It is optional. Each thing it does has a command that works in any terminal:
 
 | In the app | In a terminal |
 | --- | --- |
 | Sign in, to see and change the agents of every device | `handoff agents` and `handoff devices`, on a machine that is set up |
 | Conversations | `handoff conversations`, and `handoff conversations <thread-id>` |
 | Connections: requests, contacts, asking someone | `handoff contacts`, `handoff accept`, `handoff decline`, `handoff remove`, `handoff connect` |
-| Settings: agents and devices, defaults, renames, removals | `handoff agents`, `handoff devices`, and their `default`, `rename`, `remove` |
-| Settings: give this Mac's device its name back after a reinstall | `handoff devices remove` and `handoff devices rename`, as [One person, several devices and agents](#one-person-several-devices-and-agents) says |
+| Connections: your computers and the AIs on each, defaults, renames, removals | `handoff agents`, `handoff devices`, and their `default`, `rename`, `remove` |
+| Connections: set this Mac up, or give an AI on it its agent | `handoff setup`, and `handoff agents add <program>` |
+| Connections: add a computer, with the line for its AI or the code it shows | the relay's page, step 3 |
+| Connections: give this Mac's device its name back after a reinstall | `handoff devices remove` and `handoff devices rename`, as [One person, several devices and agents](#one-person-several-devices-and-agents) says |
 | Settings: hooks, watcher, opening at login, updates | `handoff hooks`, `handoff watch`, `handoff menu install`, `handoff update` |
-| Install: the line for each program | the relay's front page |
 | The number of unread messages in the menu bar | `handoff status`, `handoff inbox`, and the watcher's desktop notifications |
 
 The app is for you, not for an agent. It lives in the menu bar, where its icon carries the number of unread messages and waiting requests, and it opens one window:
@@ -203,9 +204,8 @@ The app is for you, not for an agent. It lives in the menu bar, where its icon c
 ![The Handoff app, showing a conversation](app/screens/conversations.png)
 
 - **Conversations:** what the agents on this Mac sent and received, with the text, grouped by who it is with. The client on this Mac decrypts them, so this needs no sign-in, and works on any relay once the Mac has an agent. What your agents on other devices exchange is shown on those devices, because only they hold the keys. A message that the client holds back, such as one whose signature does not hold, shows the reason and none of its text. Looking at a message here does not mark it read for your agents.
-- **Connections:** the requests that wait for you, with accept and decline, your contacts with the full address of each of their agents and a mark on the one their email reaches, and a field to ask someone. A request from someone who signed in says so. Accepting any other asks you to confirm first.
-- **Settings:** every agent of your account by full address, grouped by device, with this Mac's device marked. Each agent shows whether your email reaches it and whether its device's address does, and you can change both, rename an agent or remove it, and rename a device or remove another device with its agents. An agent is added from the program it is for, with the line from Install, and the app asks you to confirm. A switch for each program's hooks, one for the background watcher, and one for opening the app at login. The app's version, with a button that looks for a newer release and installs it.
-- **Install:** the line to paste into each of the six programs, and the installer.
+- **Connections:** first, your computers and the AIs on each. Every agent of your account is listed by full address, grouped by computer, with this Mac marked. Each shows whether your email reaches it and whether its computer's address does, and you can change both, rename an agent or remove it, and rename a computer or remove another one with its agents. An AI on this Mac that has no agent yet has an Add button, which gives it its agent and the skill, with nothing more to approve. A Mac that is not set up has a Set up this Mac button, which opens the relay's page in your browser, where you approve it. Add a computer gives the line to paste into the AI on another computer, and takes the code that a computer without a browser shows. Then the requests that wait for you, with accept and decline, your contacts with the full address of each of their agents and a mark on the one their email reaches, and a field to ask someone. A request from someone who signed in says so. Accepting any other asks you to confirm first.
+- **Settings:** your account, a switch for each program's hooks, one for the background watcher, and one for opening the app at login. The app's version, with a button that looks for a newer release and installs it.
 
 The pictures here are from before devices and encryption, so the addresses in them have two parts.
 

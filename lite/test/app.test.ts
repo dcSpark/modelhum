@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { newAgentKeys } from "../client/src/seal.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
-import { BIN, BIN_ARGS, messageId, relayAndMachines, wrapped } from "./harness.ts";
+import { BIN, BIN_ARGS, messageId, relayAndMachines, until, wrapped } from "./harness.ts";
 
 const APP = process.env.HANDOFF_APP ?? join(import.meta.dirname, "../../dist/Handoff.app");
 const PROGRAM = join(APP, "Contents", "MacOS", "Handoff");
@@ -51,11 +51,16 @@ interface Seen {
   contacts: { email: string; verified: boolean; agents: { address: string; default: boolean }[] }[];
   incoming: { email: string; verified: boolean }[];
   outgoing: string[];
-  /** The agents as Settings groups them, with this Mac's device first. */
+  /** The agents as Connections groups them, with this Mac's device first. */
   devices: { name: string; thisMac: boolean; agents: string[] }[];
   /** default and deviceDefault are null when the relay could not be asked. */
   agents: { name: string; device: string; address: string; here: boolean; program: string; default: boolean | null; deviceDefault: boolean | null }[];
   hooks: { program: string; on: boolean }[];
+  /** The AI programs on this Mac, and those of them that have no agent here yet. */
+  programs: string[];
+  unconnected: string[];
+  /** The code of this Mac's request that waits for the person, or "". */
+  asking: string;
   watcher: boolean;
   openAtLogin: boolean;
   /** Where the app stands with a newer release: "unknown", "available 9.9.9", "installed 9.9.9", "failed: …". */
@@ -126,10 +131,68 @@ test("signed in, the app shows the person's agents on this Mac's device, and ren
   const renamed = await press(ana, anaToken(), "rename-agent", "ana/codex", "codex-laptop");
   assert.deepEqual(renamed.agents.map((a) => a.address), ["ana@acme.test/ana/claude", "ana@acme.test/ana/codex-laptop"]);
   await press(ana, anaToken(), "rename-agent", "ana/codex-laptop", "codex");
-  // The app no longer gives a program an agent. A program sets itself up on the relay's page.
-  const gone = await run(ana, anaToken(), ["--do", "add-agent", "grok", "grok"]);
-  assert.equal(gone.code, 1);
-  assert.match(gone.err, /add-agent/);
+});
+
+test("connections: the person sets this Mac up, adds an AI that came later, and approves another computer's code", { skip }, async () => {
+  const fay = machine("fay");
+  const token = () => person("fay@acme.test", "Fay Lin");
+  for (const folder of [".claude", ".codex"]) mkdirSync(join(fay.userHome, folder), { recursive: true });
+  const before = await press(fay, token(), "show");
+  assert.deepEqual([before.agents, before.programs, before.unconnected], [[], ["claude", "codex"], ["claude", "codex"]]);
+
+  // Set up this Mac: the client opens the relay's page, which the test reads from the file that stands in for the browser.
+  const opened = fay.env({}).HANDOFF_OPEN_FILE!;
+  const settingUp = run(fay, token(), ["--do", "set-up"]);
+  const code = await until(() => (existsSync(opened) ? /\/link#([A-Z]{4}-[A-Z]{4})$/m.exec(readFileSync(opened, "utf8"))?.[1] : undefined), "the page with the code");
+  const seen = (await (await asPerson(token(), "/v1/links/look", { code })).json()) as { address: string; agents: { agent: string }[] };
+  assert.deepEqual(seen.agents.map((a) => a.agent), ["claude", "codex"], "the page asks for each AI on this Mac");
+  const answered = await asPerson(token(), "/v1/links/answer", { code, approve: true, address: seen.address, agents: ["claude", "codex"] });
+  assert.equal(answered.status, 200, await answered.clone().text());
+  const done = await settingUp;
+  assert.equal(done.code, 0, done.err + done.out);
+  const set = seenIn(done.out);
+  assert.deepEqual(set.agents.map((a) => [a.address, a.program]), [["fay@acme.test/fay/claude", "claude"], ["fay@acme.test/fay/codex", "codex"]]);
+  assert.deepEqual(set.unconnected, []);
+
+  // Hermes came later. Add gives it an agent, through the client, with no approval.
+  mkdirSync(join(fay.userHome, ".hermes"), { recursive: true });
+  assert.deepEqual((await press(fay, token(), "show")).unconnected, ["hermes"]);
+  const added = await press(fay, token(), "add-agent", "hermes");
+  assert.deepEqual(added.agents.map((a) => [a.address, a.program]).at(-1), ["fay@acme.test/fay/hermes", "hermes"]);
+  assert.deepEqual(added.unconnected, []);
+
+  // A computer without a browser shows a code. The app opens the page with it, however it was typed.
+  await press(fay, token(), "open-code", "wxyz qrst");
+  assert.equal(readFileSync(opened, "utf8").trim().split("\n").at(-1), `${relay.url}/link#WXYZ-QRST`);
+  // A code is eight letters. Anything else opens nothing.
+  const lines = readFileSync(opened, "utf8").trim().split("\n").length;
+  for (const typed of ["1234-5678", "ABC-DEF"]) {
+    const wrong = await run(fay, token(), ["--do", "open-code", typed]);
+    assert.equal(wrong.code, 1, `${typed}: ${wrong.out}`);
+  }
+  assert.equal(readFileSync(opened, "utf8").trim().split("\n").length, lines);
+});
+
+test("connections: a setup that an AI on this Mac started finishes in the app once the person approves", { skip }, async () => {
+  const gus = machine("gus");
+  const token = () => person("gus@acme.test", "Gus Park");
+  mkdirSync(join(gus.userHome, ".claude"), { recursive: true });
+  // An AI ran setup and stopped waiting, as it does after a minute.
+  const asked = await gus.run(["setup", "--wait", "0"], undefined, { CLAUDECODE: "1" });
+  const code = /enter the code ([A-Z]{4}-[A-Z]{4})\n/.exec(asked.stdout)![1]!;
+  const waiting = await press(gus, token(), "show");
+  assert.deepEqual([waiting.asking, waiting.agents], [code, []]);
+  // Connections opens the page for it.
+  const opened = gus.env({}).HANDOFF_OPEN_FILE!;
+  const before = existsSync(opened) ? readFileSync(opened, "utf8").trim().split("\n").length : 0;
+  await press(gus, token(), "open-waiting");
+  const lines = readFileSync(opened, "utf8").trim().split("\n");
+  assert.deepEqual([lines.length, lines.at(-1)], [before + 1, `${relay.url}/link#${code}`]);
+  // The person approves, and the app's next look sets this Mac up, with nothing more to do.
+  const seen = (await (await asPerson(token(), "/v1/links/look", { code })).json()) as { address: string };
+  assert.equal((await asPerson(token(), "/v1/links/answer", { code, approve: true, address: seen.address, agents: ["claude"] })).status, 200);
+  const done = await press(gus, token(), "show");
+  assert.deepEqual([done.asking, done.agents.map((a) => [a.address, a.program])], ["", [["gus@acme.test/gus/claude", "claude"]]]);
 });
 
 test("the app lists the person's agents that this Mac holds no key for, and the person removes one", { skip }, async () => {
@@ -303,7 +366,7 @@ test("settings: the switches change this Mac through the client", { skip }, asyn
 });
 
 test("the window draws each section", { skip }, async () => {
-  for (const section of ["conversations", "connections", "settings", "install"]) {
+  for (const section of ["conversations", "connections", "settings"]) {
     const file = join(ana.home, `${section}.png`);
     const result = await run(ana, anaToken(), ["--picture", file, "--section", section]);
     assert.equal(result.code, 0, `${section}: ${result.err}`);

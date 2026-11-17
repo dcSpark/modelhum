@@ -170,6 +170,39 @@ function request(relay: string, asked: Asked): Promise<{ link: Link; machine: st
   });
 }
 
+/** A request of this machine that still waits for the person: the page and the code to approve it with. */
+export interface Waiting {
+  code: string;
+  page: string;
+  expires: number;
+}
+
+/**
+ * Finishes a setup that the person approved after the setup that asked stopped waiting, as one
+ * that an agent program runs does after a minute. `handoff status` does this each time it looks,
+ * and the Handoff app runs it every 20 seconds, so a Mac with the app open sets itself up once
+ * the person approves, with no step after that (rule A-18). It asks for nothing new and opens
+ * no page. A request that was declined or that expired is dropped, and one that the relay could
+ * not be asked about stays for the next look. Returns the request that still waits, if any.
+ */
+export async function finishApproved(): Promise<Waiting | null> {
+  if (!kept()) return null;
+  return locked(async () => {
+    const file = kept();
+    let waiting: Link | null = null;
+    for (const link of file?.links ?? []) {
+      try {
+        const outcome = await settleLink(link, file!.machine);
+        if (outcome?.state === "waiting") waiting ??= link;
+      } catch {
+        // Declined, set up meanwhile as someone else, or the relay out of reach: settleLink
+        // dropped the first two, and the last waits for the next look.
+      }
+    }
+    return waiting && { code: waiting.code, page: waiting.page, expires: waiting.expires };
+  });
+}
+
 /**
  * Opens an address in the browser of the person at this machine. Not over SSH, where the
  * person is elsewhere, and not on a Linux machine without a display. Tests name a file in

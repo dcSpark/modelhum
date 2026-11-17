@@ -44,6 +44,13 @@ struct ClientStatus: Decodable {
     let service: Bool
   }
 
+  /// A request of this Mac that waits for the person to approve it on the relay's page.
+  struct Asking: Decodable, Hashable {
+    let code: String
+    let page: String
+    let expires: Double
+  }
+
   struct Menu: Decodable {
     let available: Bool
     let atLogin: Bool
@@ -68,6 +75,10 @@ struct ClientStatus: Decodable {
   let incoming: [Person]
   let outgoing: [Person]
   let hooks: [Hook]
+  /// The AI programs on this Mac, whether or not they have an agent. Nil from a client before 0.5.3.
+  let programs: [String]?
+  /// The request that waits for the person, which `handoff status` finishes once they approve.
+  let asking: Asking?
   let watcher: Watcher
   let menu: Menu
 }
@@ -179,7 +190,7 @@ enum ClientProblem: Error, Equatable {
   var message: String {
     switch self {
     case .notInstalled:
-      return "The handoff client is not installed on this Mac. The Install section has the command."
+      return "The handoff client is not installed on this Mac. Connections has the command that installs it."
     case .refused(let said):
       return said
     case .unreadable(let what):

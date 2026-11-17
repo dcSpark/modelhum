@@ -1,6 +1,6 @@
-// The window: a sidebar and four sections. Conversations is the person's own view of what the
-// agents on this Mac exchange, and Connections of whom they exchange it with. Settings and
-// Install change this Mac, and Settings also the person's agents and devices.
+// The window: a sidebar and three sections. Conversations is the person's own view of what the
+// agents on this Mac exchange. Connections has the person's computers and the AIs on each, which
+// it adds, renames and removes, and the people they exchange it with. Settings changes this Mac.
 //
 // Everything a sender wrote is drawn as plain text. Nothing in a message is a link, a command,
 // or markup to this app.
@@ -34,7 +34,6 @@ struct RootView: View {
           case .conversations: ConversationsView()
           case .connections: ConnectionsView()
           case .settings: SettingsView()
-          case .install: InstallView()
           }
         }
       }
@@ -218,7 +217,7 @@ struct ConversationsView: View {
     if let problem = model.clientProblem {
       Empty(icon: IconSVG.warning, title: "The handoff client gave no answer", text: problem.message)
     } else if !model.hasAgentHere {
-      Empty(icon: IconSVG.conversations, title: "No agent on this Mac yet", text: "Conversations are those of the agents on this Mac, which only this Mac can decrypt. They appear once a program here has its agent.", action: ("Open Install", { model.section = .install }))
+      Empty(icon: IconSVG.conversations, title: "No agent on this Mac yet", text: "Conversations are those of the agents on this Mac, which only this Mac can decrypt. They appear once an AI here has its agent, which you add in Connections.", action: ("Open Connections", { model.section = .connections }))
     } else if model.conversations.isEmpty, let problem = model.conversationsProblem {
       Empty(icon: IconSVG.warning, title: "The conversations could not be read", text: problem)
     } else if model.conversations.isEmpty {
@@ -348,7 +347,10 @@ struct ConnectionsView: View {
   @State private var removing: Person?
 
   var body: some View {
-    Page(title: "Connections", subtitle: "Messages flow only between people who both agreed.") {
+    Page(title: "Connections", subtitle: "Your computers and the AIs on them, and the people they reach. Messages flow only between people who both agreed.") {
+      ComputersCard()
+      AddComputerCard()
+
       Card {
         Text(model.people.incoming.isEmpty ? "No requests are waiting" : "Requests waiting for you").font(Theme.body(13, .semibold))
         ForEach(model.people.incoming) { person in
@@ -435,9 +437,16 @@ struct PersonLine: View {
   }
 }
 
-// ---- settings -----------------------------------------------------------------------------
+// ---- your computers and AIs --------------------------------------------------------------
 
-struct SettingsView: View {
+/// "Claude Code", "Claude Code and Codex", "Claude Code, Codex and Hermes".
+func spoken(_ names: [String]) -> String {
+  names.count < 2 ? names.joined() : names.dropLast().joined(separator: ", ") + " and " + names.last!
+}
+
+/// The person's computers with the AIs on each. On this Mac the person adds an AI that has no
+/// agent yet, or sets the Mac up. On any computer they rename, choose the defaults, and remove.
+struct ComputersCard: View {
   /// A change to an agent or a device that the person is asked about before it is made.
   private enum Change: Equatable {
     case renameAgent(AgentRow)
@@ -473,96 +482,29 @@ struct SettingsView: View {
   }
 
   var body: some View {
-    Page(title: "Settings") {
-      if let problem = model.clientProblem {
-        Card {
-          Text("The handoff client gave no answer").font(Theme.body(13, .semibold))
-          Text(verbatim: problem.message).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
-        }
+    Card {
+      Text("Your computers and AIs").font(Theme.body(13, .semibold))
+      Text(verbatim: "Each AI is an agent with its own address: your email, the computer, and its name. \(model.email ?? "Your email") alone reaches your default agent, and with a computer's name after it, that computer's default agent.")
+        .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+      if model.clientProblem == .notInstalled {
+        notInstalled
+      } else if model.status?.setUp != true {
+        notSetUp
       }
-
-      Card {
-        Text("Account").font(Theme.body(13, .semibold))
-        if let email = model.email {
-          HStack(spacing: 8) {
-            Text(verbatim: email).textSelection(.enabled)
-            if model.signedIn { Pill(text: "Signed in", color: Theme.success) }
-            Spacer()
-            if model.signedIn { Button("Sign out") { Task { await model.signOut() } }.buttonStyle(QuietButton()) }
-          }
-        } else {
-          Text("Handoff is not set up on this Mac yet.").foregroundStyle(Theme.textSecondary)
+      ForEach(model.devices) { device in
+        DeviceHeader(device: device, change: model.hasAgentHere ? ask : nil)
+        ForEach(device.agents) { agent in
+          AgentLine(agent: agent, onThisMac: device.thisMac, change: ask)
         }
-        if !model.signedIn, model.canSignIn {
-          Button("Sign in") { model.signingIn = true }.buttonStyle(PrimaryButton())
-        }
-      }
-
-      // Second, so that what a check for updates finds is on show without scrolling.
-      Card {
-        Text("Version").font(Theme.body(13, .semibold))
-        HStack(spacing: 8) {
-          UpdateLine(state: model.update)
-          Spacer()
-          switch model.update {
-          case .checking, .installing, .installed:
-            ProgressView().controlSize(.small)
-          case .available(let latest):
-            Button("Update to \(latest)") { Task { await model.installUpdate() } }.buttonStyle(PrimaryButton())
-          default:
-            Button("Check for updates") { Task { await model.checkForUpdates() } }.buttonStyle(QuietButton())
+        if device.thisMac {
+          ForEach(model.unconnectedHere, id: \.self) { program in
+            NotConnectedLine(program: program)
           }
         }
       }
-
-      Card {
-        Text("Agents").font(Theme.body(13, .semibold))
-        Text(verbatim: "Each of your AIs is an agent on one of your devices, and its address is your email, the device, and its name. \(model.email ?? "Your email") alone reaches your default agent, and with a device after it, that device's default agent.")
-          .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
-        ForEach(model.devices) { device in
-          DeviceHeader(device: device, change: model.hasAgentHere ? ask : nil)
-          ForEach(device.agents) { agent in
-            AgentLine(agent: agent, onThisMac: device.thisMac, change: ask)
-          }
-        }
-        if model.agentRows.isEmpty {
-          Text("No agents yet.").foregroundStyle(Theme.textTertiary)
-        } else if !model.hasAgentHere {
-          // The client makes these changes as one of this Mac's agents, and there is none yet.
-          Text("Once this Mac has an agent, you can rename the others here and choose the defaults.").foregroundStyle(Theme.textTertiary)
-        }
-        // An agent is set up from the program it is for, which opens the relay's page, where the person approves it.
-        HStack(spacing: 8) {
-          Text("To add one, paste the line from Install into the program it is for. It opens a page in your browser, where you approve it.").foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
-          Spacer()
-          Button("Open Install") { model.section = .install }.buttonStyle(QuietButton())
-        }
-      }
-
-      Card {
-        Text("Notices").font(Theme.body(13, .semibold))
-        Text("How your agents and you hear about a new message.").foregroundStyle(Theme.textSecondary)
-        ForEach((model.status?.hooks ?? []).filter(\.present)) { hook in
-          Toggle("Tell \(hook.name) sessions about new messages", isOn: Binding(get: { hook.on }, set: { on in Task { await model.setHook(hook, on: on) } }))
-        }
-        Toggle("Watch for messages in the background", isOn: Binding(get: { model.status?.watcher.service ?? false }, set: { on in Task { await model.setWatcher(on: on) } }))
-        if model.noticesOff, model.status?.watcher.service == true {
-          HStack(spacing: 8) {
-            Text("Notifications for Handoff are switched off in System Settings, so a new message shows only as a number in the menu bar.").foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
-            Spacer()
-            Button("Open System Settings") { Notices.openSettings() }.buttonStyle(QuietButton())
-          }
-        }
-        Toggle("Open Handoff at login", isOn: Binding(get: { model.status?.menu.atLogin ?? false }, set: { on in Task { await model.setOpenAtLogin(on: on) } }))
-      }
-      .toggleStyle(.switch)
-      .tint(Theme.brand)
-
-      Card {
-        Text("Relay").font(Theme.body(13, .semibold))
-        Text(verbatim: model.relay.absoluteString).font(Theme.mono()).textSelection(.enabled)
-        Text(verbatim: "Version \(model.config?.version ?? "unknown"). " + (model.relayHasSignIn ? "People sign in to make an account." : "Accounts are made without sign-in, so addresses are not verified."))
-          .foregroundStyle(Theme.textSecondary)
+      if !model.hasAgentHere, !model.agentRows.isEmpty {
+        // The client makes these changes as one of this Mac's agents, and there is none yet.
+        Text("Once this Mac is set up, you can rename your AIs here and choose the defaults.").foregroundStyle(Theme.textTertiary)
       }
     }
     .alert(renameTitle, isPresented: asking(rename: true)) {
@@ -601,10 +543,46 @@ struct SettingsView: View {
     }
   }
 
+  /// This Mac before it has an agent: what setting it up does, and the button that starts it.
+  @ViewBuilder private var notSetUp: some View {
+    HStack(spacing: 8) {
+      Text(verbatim: model.status?.device ?? "This Mac").font(Theme.body(12, .semibold)).foregroundStyle(Theme.textSecondary)
+      Pill(text: "this Mac, not set up", color: Theme.warning)
+      Spacer()
+    }
+    .padding(.top, 6)
+    let found = model.programsHere.compactMap(programName)
+    Text(found.isEmpty ? "No AI was found on this Mac. Setting it up gives it one agent, and an AI you install later shows up here." : "Setting this Mac up gives \(spoken(found)) an agent each. A page opens in your browser, where you sign in and approve this Mac.")
+      .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+    if model.settingUp {
+      HStack(spacing: 8) {
+        ProgressView().controlSize(.small)
+        Text("Approve this Mac on the page in your browser. This waits up to ten minutes.").foregroundStyle(Theme.textSecondary)
+      }
+    } else if let asking = model.status?.asking {
+      // An AI here asked, and stopped waiting. The app finishes it once the person approves.
+      Text(verbatim: "An AI here asked to set this Mac up, with the code \(asking.code). Approve it on the page, and this Mac finishes setting up by itself.")
+        .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+      Button("Open the page") { model.openWaitingRequest() }.buttonStyle(PrimaryButton())
+    } else if model.relayHasSignIn {
+      Button("Set up this Mac") { Task { await model.setUpThisMac() } }.buttonStyle(PrimaryButton())
+    } else {
+      Text("This relay makes accounts without sign-in. Set this Mac up in a terminal:").foregroundStyle(Theme.textSecondary)
+      CopyBox(text: "~/.handoff/bin/handoff setup --email <your email>")
+    }
+  }
+
+  /// This Mac without the client, which everything here goes through.
+  @ViewBuilder private var notInstalled: some View {
+    Text("Handoff's command-line client is not on this Mac yet. Install it in a terminal, then set this Mac up here.")
+      .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+    if let command = model.config?.install?.command { CopyBox(text: command) }
+  }
+
   private var renameTitle: String {
     switch change {
     case .renameAgent(let agent): "Rename the agent \(agent.name)"
-    case .renameDevice(let device): "Rename the device \(device)"
+    case .renameDevice(let device): "Rename the computer \(device)"
     default: ""
     }
   }
@@ -612,7 +590,7 @@ struct SettingsView: View {
   private var removeTitle: String {
     switch change {
     case .removeAgent(let agent): "Remove the agent \(agent.address)?"
-    case .removeDevice(let device): "Remove the device \(device) and its agents?"
+    case .removeDevice(let device): "Remove the computer \(device) and its agents?"
     default: ""
     }
   }
@@ -679,49 +657,161 @@ struct SettingsView: View {
       .padding(.vertical, 2)
     }
   }
-}
 
-// ---- install ------------------------------------------------------------------------------
+  /// An AI on this Mac that has no agent yet, with the button that gives it one.
+  private struct NotConnectedLine: View {
+    @EnvironmentObject var model: AppModel
+    let program: String
+    @State private var adding = false
 
-struct InstallView: View {
-  @EnvironmentObject var model: AppModel
-  @State private var chosen = "claude"
-
-  var body: some View {
-    Page(title: "Install", subtitle: "Give an agent program the Handoff skill by pasting one line into it.") {
-      if let install = model.config?.install {
-        Card {
-          HStack(spacing: 6) {
-            ForEach(install.prompts) { prompt in
-              Button { chosen = prompt.id } label: {
-                Text(verbatim: prompt.name).font(Theme.body(12, .medium)).padding(.horizontal, 11).padding(.vertical, 5)
-                  .foregroundStyle(chosen == prompt.id ? Theme.background : Theme.textSecondary)
-                  .background(chosen == prompt.id ? Theme.text : Color.clear)
-                  .clipShape(Capsule())
-                  .overlay(Capsule().stroke(chosen == prompt.id ? Color.clear : Theme.border))
-              }
-              .buttonStyle(.plain)
-            }
-          }
-          let prompt = install.prompts.first { $0.id == chosen } ?? install.prompts.first
-          Text("Paste this into \(prompt?.name ?? "the program"). The agent shows you the install command and runs it after you agree.").foregroundStyle(Theme.textSecondary)
-          CopyBox(text: prompt?.prompt ?? "", mono: false)
-        }
-        Card {
-          Text("Or run the installer yourself").font(Theme.body(13, .semibold))
-          CopyBox(text: install.command)
-          Button {
-            NSWorkspace.shared.open(model.relay.appendingPathComponent("install.sh"))
-          } label: {
-            HStack(spacing: 6) {
-              Icon(svg: IconSVG.install, size: 14)
-              Text("Download the installer")
+    var body: some View {
+      HStack(spacing: 8) {
+        Icon(svg: IconSVG.agent, size: 15).foregroundStyle(Theme.textTertiary)
+        Text(verbatim: programName(program) ?? program).font(Theme.body(13, .medium)).foregroundStyle(Theme.textSecondary)
+        Pill(text: "no agent yet")
+        Spacer()
+        if adding {
+          ProgressView().controlSize(.small)
+        } else {
+          Button("Add") {
+            adding = true
+            Task {
+              await model.addAgent(for: program)
+              adding = false
             }
           }
           .buttonStyle(QuietButton())
         }
+      }
+      .padding(.vertical, 2)
+    }
+  }
+}
+
+/// How another computer joins: the line to paste into an AI there, and, for one without a
+/// browser, the code it shows, which opens the page where the person approves it.
+struct AddComputerCard: View {
+  @EnvironmentObject var model: AppModel
+  @State private var chosen = "claude"
+  @State private var code = ""
+
+  var body: some View {
+    Card {
+      Text("Add a computer").font(Theme.body(13, .semibold))
+      if !model.relayHasSignIn, model.config != nil {
+        Text("This relay makes accounts without sign-in. To add a computer, run this in a terminal here with a name for it, and follow what it prints:")
+          .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+        CopyBox(text: "~/.handoff/bin/handoff agents invite <a name for that computer>")
+      } else if let install = model.config?.install, let first = install.prompts.first {
+        Text("On the other computer, paste this into the AI you use there. It installs Handoff and opens a page on that computer, where you approve it.")
+          .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 6) {
+          ForEach(install.prompts) { prompt in
+            Button { chosen = prompt.id } label: {
+              Text(verbatim: prompt.name).font(Theme.body(12, .medium)).padding(.horizontal, 11).padding(.vertical, 5)
+                .foregroundStyle(chosen == prompt.id ? Theme.background : Theme.textSecondary)
+                .background(chosen == prompt.id ? Theme.text : Color.clear)
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(chosen == prompt.id ? Color.clear : Theme.border))
+            }
+            .buttonStyle(.plain)
+          }
+        }
+        CopyBox(text: (install.prompts.first { $0.id == chosen } ?? first).prompt, mono: false)
+        Text("A computer without a browser, as over SSH, shows a code instead. Enter it here, and approve that computer on the page that opens.")
+          .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 8) {
+          TextField("ABCD-EFGH", text: $code)
+            .textFieldStyle(.plain).font(Theme.mono()).padding(8).background(Theme.input).clipShape(RoundedRectangle(cornerRadius: Theme.radius))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.border))
+          Button("Open the approval page") {
+            if let typed = AppModel.linkCode(code) {
+              model.approveCode(typed)
+              code = ""
+            }
+          }
+          .buttonStyle(QuietButton())
+          .disabled(AppModel.linkCode(code) == nil)
+        }
       } else {
-        Empty(icon: IconSVG.install, title: "The relay could not be reached", text: "The install prompts come from the relay. Check the connection and try again.")
+        Text("The relay could not be reached, so the line for another computer is not shown.").foregroundStyle(Theme.textTertiary)
+      }
+    }
+  }
+}
+
+// ---- settings -----------------------------------------------------------------------------
+
+struct SettingsView: View {
+  @EnvironmentObject var model: AppModel
+
+  var body: some View {
+    Page(title: "Settings") {
+      if let problem = model.clientProblem {
+        Card {
+          Text("The handoff client gave no answer").font(Theme.body(13, .semibold))
+          Text(verbatim: problem.message).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
+        }
+      }
+
+      Card {
+        Text("Account").font(Theme.body(13, .semibold))
+        if let email = model.email {
+          HStack(spacing: 8) {
+            Text(verbatim: email).textSelection(.enabled)
+            if model.signedIn { Pill(text: "Signed in", color: Theme.success) }
+            Spacer()
+            if model.signedIn { Button("Sign out") { Task { await model.signOut() } }.buttonStyle(QuietButton()) }
+          }
+        } else {
+          Text("Handoff is not set up on this Mac yet.").foregroundStyle(Theme.textSecondary)
+        }
+        if !model.signedIn, model.canSignIn {
+          Button("Sign in") { model.signingIn = true }.buttonStyle(PrimaryButton())
+        }
+      }
+
+      // Second, so that what a check for updates finds is on show without scrolling.
+      Card {
+        Text("Version").font(Theme.body(13, .semibold))
+        HStack(spacing: 8) {
+          UpdateLine(state: model.update)
+          Spacer()
+          switch model.update {
+          case .checking, .installing, .installed:
+            ProgressView().controlSize(.small)
+          case .available(let latest):
+            Button("Update to \(latest)") { Task { await model.installUpdate() } }.buttonStyle(PrimaryButton())
+          default:
+            Button("Check for updates") { Task { await model.checkForUpdates() } }.buttonStyle(QuietButton())
+          }
+        }
+      }
+
+      Card {
+        Text("Notices").font(Theme.body(13, .semibold))
+        Text("How your agents and you hear about a new message.").foregroundStyle(Theme.textSecondary)
+        ForEach((model.status?.hooks ?? []).filter(\.present)) { hook in
+          Toggle("Tell \(hook.name) sessions about new messages", isOn: Binding(get: { hook.on }, set: { on in Task { await model.setHook(hook, on: on) } }))
+        }
+        Toggle("Watch for messages in the background", isOn: Binding(get: { model.status?.watcher.service ?? false }, set: { on in Task { await model.setWatcher(on: on) } }))
+        if model.noticesOff, model.status?.watcher.service == true {
+          HStack(spacing: 8) {
+            Text("Notifications for Handoff are switched off in System Settings, so a new message shows only as a number in the menu bar.").foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button("Open System Settings") { Notices.openSettings() }.buttonStyle(QuietButton())
+          }
+        }
+        Toggle("Open Handoff at login", isOn: Binding(get: { model.status?.menu.atLogin ?? false }, set: { on in Task { await model.setOpenAtLogin(on: on) } }))
+      }
+      .toggleStyle(.switch)
+      .tint(Theme.brand)
+
+      Card {
+        Text("Relay").font(Theme.body(13, .semibold))
+        Text(verbatim: model.relay.absoluteString).font(Theme.mono()).textSelection(.enabled)
+        Text(verbatim: "Version \(model.config?.version ?? "unknown"). " + (model.relayHasSignIn ? "People sign in to make an account." : "Accounts are made without sign-in, so addresses are not verified."))
+          .foregroundStyle(Theme.textSecondary)
       }
     }
   }
