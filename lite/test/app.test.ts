@@ -162,8 +162,13 @@ test("connections: the person sets this Mac up, adds an AI that came later, and 
   // A computer without a browser shows a code. The app opens the page with it, however it was typed.
   await press(fay, token(), "open-code", "wxyz qrst");
   assert.equal(readFileSync(opened, "utf8").trim().split("\n").at(-1), `${relay.url}/link#WXYZ-QRST`);
-  const wrong = await run(fay, token(), ["--do", "open-code", "not-a-code"]);
-  assert.equal(wrong.code, 1);
+  // A code is eight letters. Anything else opens nothing.
+  const lines = readFileSync(opened, "utf8").trim().split("\n").length;
+  for (const typed of ["1234-5678", "ABC-DEF"]) {
+    const wrong = await run(fay, token(), ["--do", "open-code", typed]);
+    assert.equal(wrong.code, 1, `${typed}: ${wrong.out}`);
+  }
+  assert.equal(readFileSync(opened, "utf8").trim().split("\n").length, lines);
 });
 
 test("the app lists the person's agents that this Mac holds no key for, and the person removes one", { skip }, async () => {
