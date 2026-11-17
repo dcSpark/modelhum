@@ -61,19 +61,21 @@
 // commands.
 
 import { currentPins, openAs, receivedOf, whyHeld, type FullMessage, type Opened } from "./keys.ts";
-import { api, Exit, EXIT, flag, FULL_ADDRESS, fullAddress, harness, identities, iso, KINDS, markedBy, NOT_SET_UP, only, out, plural, settle, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
+import { api, Exit, EXIT, flag, FULL_ADDRESS, fullAddress, harness, identities, iso, KINDS, markedBy, NOT_SET_UP, only, out, plural, RelayError, settle, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
 import { INVISIBLE } from "./scan.ts";
 import { keep, keptMessage, keptMessages, syncSent, type Kept } from "./store.ts";
 import { emailOf, type Pins } from "./trust.ts";
 
 const PREVIEW_CHARS = 160;
 
-/** One message as this machine knows it: one that it keeps, or one that waits on the relay for an agent here. */
+/** One message as this machine knows it: one that it keeps, or one that the relay holds for an agent here. */
 interface Known {
   info: FullMessage;
   kept: Kept | null;
   /** The agent here that opens it: the one that sent it, or else the one it is for. Null when neither is on this machine any more. */
   opener: Config | null;
+  /** Whether the relay lists it as received by an agent here. */
+  inbox: boolean;
   /** Whether it waits on the relay, unread, for an agent here. */
   waiting: boolean;
   /** Who it is from and who it is for. */
@@ -125,7 +127,7 @@ function seen(one: Known, opened: Opened, boxes: Set<string>): Seen {
     const e = opened.envelope;
     return { one, opened, id: e.id, thread: e.thread, kind: e.kind, re: e.re, at: Date.parse(e.at), from: signedSide(e.from, info.from), to: signedSide(e.to, info.to), incoming: boxes.has(e.toBox) };
   }
-  return { one, opened, id: info.id, thread: info.thread, kind: KINDS.includes(info.kind) ? info.kind : "message", re: info.re, at: info.at, from: side(info.from), to: side(info.to), incoming: one.waiting };
+  return { one, opened, id: info.id, thread: info.thread, kind: KINDS.includes(info.kind) ? info.kind : "message", re: info.re, at: info.at, from: side(info.from), to: side(info.to), incoming: one.inbox };
 }
 
 function described(s: Seen) {
@@ -262,47 +264,61 @@ export async function conversations(args: Args): Promise<void> {
   // their own, stays on the relay for 30 days, and is kept now.
   const listed = await Promise.all(
     agents.map(async (config) => {
-      await syncSent(config);
+      const sent = await syncSent(config);
       const { messages } = await api<{ messages: MessageInfo[] }>(config.relay, "GET", "/v1/inbox?all=1", { token: config.token });
-      return messages.map((info) => ({ config, info }));
+      return { config, sent, inbox: messages };
     }),
   );
-  const waiting: Known[] = [];
+  // One entry for each message that the relay lists and this machine does not keep as read or
+  // as sent: opened as the agent it is for, or else as the agent that sent it. What is left of
+  // what an agent here sent is what this machine cannot keep, such as text from before
+  // encryption, which has no signature. It is shown while the relay holds it, as it was.
+  const wanted = new Map<string, { config: Config; info: MessageInfo; inbox: boolean }>();
+  for (const { config, inbox } of listed) for (const info of inbox) if (keptMessage(info.id)?.readAt == null) wanted.set(info.id, { config, info, inbox: true });
+  for (const { config, sent } of listed) for (const info of sent) if (!wanted.has(info.id) && !keptMessage(info.id)) wanted.set(info.id, { config, info, inbox: false });
   const fetched = await Promise.all(
-    listed.flat().map(async ({ config, info }) => {
-      const kept = keptMessage(info.id);
-      if (kept?.readAt != null) return null;
-      const message = await api<FullMessage>(config.relay, "GET", `/v1/messages/${encodeURIComponent(info.id)}`, { token: config.token });
-      // What the relay listed is what it says of the message, whatever it answered when the message was fetched.
-      return { config, info, message: { ...message, thread: info.thread, kind: info.kind, re: info.re, from: info.from, to: info.to } };
+    [...wanted.values()].map(async (one) => {
+      const { config, info } = one;
+      try {
+        const message = await api<FullMessage>(config.relay, "GET", `/v1/messages/${encodeURIComponent(info.id)}`, { token: config.token });
+        // What the relay listed is what it says of the message, whatever it answered when the message was fetched.
+        return { ...one, message: { ...message, thread: info.thread, kind: info.kind, re: info.re, from: info.from, to: info.to } };
+      } catch (e) {
+        // An agent here read it since the relay listed it, so the relay let go of it (rule
+        // P-17). It is among what this machine keeps, which is looked at below.
+        if (e instanceof RelayError && e.status === 404) return null;
+        throw e;
+      }
     }),
   );
   // Each is opened one after the other, since opening one can change what this machine remembers.
+  const relayed: Known[] = [];
   for (const one of fetched) {
     if (!one) continue;
-    const { config, info, message } = one;
+    const { config, info, message, inbox } = one;
     const opened = await openAs(config, message, info.id);
-    if (info.state === "read") {
-      if (opened.do !== "show") continue;
+    if (inbox && info.state === "read" && opened.do === "show") {
       const { signer } = opened;
       await keep(info.id, (before) =>
         before ? { ...before, signer, readAt: before.readAt ?? info.at, told: true, state: "read" } : { v: 1, message, sentWith: null, signer, readAt: info.at, told: true, state: "read", stateAt: info.at },
       );
       continue;
     }
+    // It stays on the relay: it is unread, or held, or it is text with no signature, which
+    // this machine shows and does not keep.
     const ends = (opened.do === "show" ? endsOf(currentPins(), message, opened.signer.sign) : null) ?? [said(info.from.address), said(info.to.address)];
-    waiting.push({ info: message, kept: null, opener: config, waiting: true, ends, at: opened.do === "show" ? Date.parse(opened.envelope.at) : info.at, opened });
+    relayed.push({ info: message, kept: null, opener: config, inbox, waiting: inbox && info.state !== "read", ends, at: opened.do === "show" ? Date.parse(opened.envelope.at) : info.at, opened });
   }
 
   // What this machine keeps. A message that waits and is kept too, as one that an agent here
   // sent to another agent here, is one message, and it waits.
   const pins = currentPins();
-  const unread = new Set(waiting.map((one) => one.info.id));
+  const onRelay = new Map(relayed.map((one) => [one.info.id, one]));
   const orphans: Kept[] = [];
-  const all: Known[] = [...waiting];
+  const all: Known[] = [...relayed];
   for (const kept of keptMessages()) {
-    if (unread.has(kept.message.id)) {
-      const one = waiting.find((w) => w.info.id === kept.message.id)!;
+    const one = onRelay.get(kept.message.id);
+    if (one) {
       one.kept = kept;
       continue;
     }
@@ -314,7 +330,7 @@ export async function conversations(args: Args): Promise<void> {
       continue;
     }
     const ends = endsOf(pins, kept.message, kept.sentWith ?? kept.signer?.sign ?? null)!;
-    all.push({ info: kept.message, kept, opener, waiting: false, ends, at: Date.parse(received.envelope.at) });
+    all.push({ info: kept.message, kept, opener, inbox: agents.some((config) => config.keys.box.public === received.envelope.toBox), waiting: false, ends, at: Date.parse(received.envelope.at) });
   }
   all.sort((a, b) => a.at - b.at || a.info.id.localeCompare(b.info.id));
   const now = addresses(pins, agents, all);

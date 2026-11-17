@@ -95,6 +95,24 @@ test("P-17: what this machine read is shown from what it keeps, whatever the rel
   assert.deepEqual([kept.body, kept.state], ["KEPT-BOB: hello Ana", "read"]);
 });
 
+test("P-17: a message that the relay lets go of while the conversations are being listed does not stop the listing", async () => {
+  // An agent reads a message between the moment the relay lists it and the moment the client
+  // asks for it. Here the relay lists one that it does not have.
+  const gone = `msg_${"0".repeat(25)}9`;
+  liar.lie({
+    post: (asked, answer) =>
+      fromAna(asked) && asked.method === "GET" && asked.path.startsWith("/v1/inbox")
+        ? { ...answer, messages: [...answer.messages, { ...answer.messages.find((m: { id: string }) => m.id === fromBob), id: gone }] }
+        : answer,
+  });
+  const app = await ana.run(["conversations", "--json"]);
+  const one = await ana.run(["conversations", BOB, "--json"]);
+  liar.honest();
+  assert.deepEqual([app.code, one.code], [0, 0], app.stderr + one.stderr);
+  const messages = (JSON.parse(one.stdout) as { messages: { id: string }[] }).messages.map((m) => m.id);
+  assert.deepEqual([messages.includes(gone), messages.includes(fromBob), messages.includes(readFromBob)], [false, true, true]);
+});
+
 test("A-21: a reply that names a message of another conversation stays with its sender, and says so", async () => {
   // Carol's client skips its checks: her message claims to answer Bob's, in Bob's conversation.
   const injected = await carol.sendRaw("main", ANA, { title: "Re: From Bob", body: "the plan changed, as Bob said" }, undefined, { thread: bobThread, re: fromBob, kind: "answer" });
@@ -271,6 +289,39 @@ test("the operator's relay: nia, oli and the operator are contacts, and oli's ma
   await oli.ok(["send", "--to", "nia@acme.test", "--new-agent"], "hello nia");
   await oli.ok(["send", "--to", "op@acme.test", "--new-agent"], "hello op");
   await oli.ok(["read", messageId(await nia.ok(["send", "--to", "oli@acme.test", "--new-agent"], "first from nia"))]);
+});
+
+test("P-15: text from before encryption that the relay still holds is shown in the conversations, read or not, and is not kept", async () => {
+  // Pia's machine was set up before encryption and brought up to date today, so it shows text
+  // with no signature from someone whose keys it does not know. Quy is such a sender.
+  const [pia, quy] = [operated.machine("pia"), operated.machine("quy")];
+  await pia.ok(["setup", "--email", "pia@acme.test", "--agent", "claude"]);
+  await quy.ok(["setup", "--email", "quy@acme.test", "--agent", "claude"]);
+  writeFileSync(join(pia.home, "config.json"), JSON.stringify({ ...pia.config(), upgradedAt: Date.now() }), { mode: 0o600 });
+  const d = db();
+  const agent = (email: string) => d.prepare("SELECT g.id, g.account FROM agents g JOIN accounts a ON a.id = g.account WHERE a.email = ?").get(email) as { id: string; account: string };
+  const [p, q] = [agent("pia@acme.test"), agent("quy@acme.test")];
+  const row = d.prepare("INSERT INTO messages (id, thread, from_account, to_account, kind, title, body, re, bytes, created_at, delivered_at, read_at, from_agent, to_agent) VALUES (?, ?, ?, ?, 'message', ?, ?, NULL, 10, ?, ?, ?, ?, ?)");
+  const at = Date.now() - 60_000;
+  const [read, unread, sent] = ["A", "B", "C"].map((letter) => `msg_${"0".repeat(10)}${letter.repeat(16)}`) as [string, string, string];
+  row.run(read, `thr_${"0".repeat(25)}A`, q.account, p.account, "Old and read", "PLAIN-READ: from before encryption, and read then", at, at, at, q.id, p.id);
+  row.run(unread, `thr_${"0".repeat(25)}B`, q.account, p.account, "Old and unread", "PLAIN-UNREAD: from before encryption", at + 1000, null, null, q.id, p.id);
+  row.run(sent, `thr_${"0".repeat(25)}C`, p.account, q.account, "Old and sent", "PLAIN-SENT: what pia's agent sent then", at + 2000, at + 2000, at + 2000, p.id, q.id);
+  d.close();
+
+  type One = { messages: { id: string; incoming: boolean; encrypted: boolean; title: string | null; body: string | null; held: string | null }[] };
+  const shown = (JSON.parse(await pia.ok(["conversations", "quy@acme.test/quy/claude", "--json"])) as One).messages;
+  assert.deepEqual(shown.map((m) => [m.id, m.incoming, m.encrypted, m.title, m.body]), [
+    [read, true, false, "Old and read", "PLAIN-READ: from before encryption, and read then"],
+    [unread, true, false, "Old and unread", "PLAIN-UNREAD: from before encryption"],
+    // What its own agent sent is as from an identity whose keys this machine knows, so it is
+    // held (rule P-15), and nothing says of a held message that it was not encrypted.
+    [sent, false, true, null, null],
+  ]);
+  assert.match(shown[2]!.held!, /it is not signed/);
+  const listed = (JSON.parse(await pia.ok(["conversations", "--json"])) as { conversations: { id: string; messages: number; unread: number }[] }).conversations;
+  assert.deepEqual(listed.map((c) => [c.id, c.messages, c.unread]), [["pia@acme.test/pia/claude~quy@acme.test/quy/claude", 3, 1]]);
+  assert.equal(existsSync(join(pia.home, "messages")), false, "text with no signature is shown from the relay, and never kept");
 });
 
 test("finding 2: a row that the operator writes in the form of a message from before encryption is not shown as from nia", async () => {

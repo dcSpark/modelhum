@@ -268,14 +268,16 @@ async function runWatcher(once: boolean): Promise<void> {
   async function follow(agent: string, token: string): Promise<void> {
     let first = true;
     let backoff = 1000;
+    /** How many receipts the relay holds for this agent that this watcher left there. */
+    let owed = 0;
     for (;;) {
       const started = Date.now();
       try {
         const before = known.get(agent);
         const waitSeconds = first ? 0 : POLL_SECONDS;
-        // receipts=0 says that this watcher has collected every receipt it was told of, so the
-        // relay ends the wait when it owes this agent one (rule P-18).
-        const counts = first || !before ? "" : `&unread=${before.unread.length}&requests=${before.requests}&receipts=0`;
+        // receipts says how many receipts this watcher knows that the relay holds: none once it
+        // has collected them, so the relay ends the wait when it owes this agent one (rule P-18).
+        const counts = first || !before ? "" : `&unread=${before.unread.length}&requests=${before.requests}&receipts=${owed}`;
         const result = await api<{ messages: MessageInfo[]; requests: number; receipts?: number }>(stored.relay, "GET", `/v1/inbox?wait=${waitSeconds}${counts}`, {
           token,
           timeoutMs: (waitSeconds + 15) * 1000,
@@ -287,9 +289,11 @@ async function runWatcher(once: boolean): Promise<void> {
         // machine's conversations show it without anyone asking. A receipt that could not be
         // collected waits on the relay for the next time, and holds up no notice.
         const sign = loadStored()?.agents[agent]?.keys?.sign.public;
-        const receipts =
-          (result.receipts ?? 0) > 0 && sign !== undefined &&
-          (await collectReceipts({ relay: stored.relay, token, keys: { sign: { public: sign } } }).then(() => true, () => false));
+        const held = result.receipts ?? 0;
+        // What is left there is a receipt for a message that a send is still about to keep.
+        // It is asked for again when the wait ends, which it does every half minute at the latest.
+        owed = held > 0 && sign !== undefined ? await collectReceipts({ relay: stored.relay, token, keys: { sign: { public: sign } } }).catch(() => held) : held;
+        const receipts = owed < held;
         if (once) return;
         // A relay that answers at once without news, such as an older one that ignores the
         // counts, is not asked again right away.

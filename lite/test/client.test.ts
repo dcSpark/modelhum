@@ -6,11 +6,11 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fitDeviceName } from "../client/src/lib.ts";
-import { keyCode, newAgentKeys, publicKeysOf, type PublicKeys } from "../client/src/seal.ts";
+import { keyCode, newAgentKeys, newId, publicKeysOf, type PublicKeys } from "../client/src/seal.ts";
 import { sqliteSql } from "../relay/src/node.ts";
 import { messageId, PROTOCOL_HEADER, relayAndMachines, threadId, wrapped } from "./harness.ts";
 
@@ -756,6 +756,39 @@ test("P-16, P-17, P-18: a machine keeps what its agents sent and read, the relay
   const lees = JSON.parse(await lee.ok(["conversations", KAY, "--json"])) as One;
   assert.deepEqual(lees.messages.map((m) => [m.kind, m.incoming, m.state, m.body]), [["question", true, "read", text], ["answer", false, "read", "The retry queue."]]);
   assert.match(await onRelay(kay, "/v1/sent"), /^\{"messages":\[\]\}$/, "and the relay holds nothing of it");
+});
+
+test("P-18: a receipt that comes before the sender's copy is kept waits on the relay until it is, and one for a message that is never kept is let go of", async () => {
+  const [pat, quin] = [machine("pat"), machine("quin")];
+  await pat.ok(["setup", "--email", "pat@acme.test", "--name", "Pat"]);
+  await quin.ok(["setup", "--email", "quin@acme.test", "--name", "Quin"]);
+  await pat.ok(["connect", "quin@acme.test"]);
+  await quin.ok(["accept", "pat@acme.test"]);
+  const owed = async () => (JSON.parse(await asked(pat.config().agents.main!.token, "/v1/receipts")) as { receipts: { id: string; state: string }[] }).receipts.map((r) => [r.id, r.state]);
+
+  // A watcher can be handed a receipt after the relay took a message and before the send kept
+  // its copy. Here the copy is taken away for that moment, and Quin's agent reads meanwhile,
+  // so the relay has let go of the message and the receipt is all that says it was read.
+  const id = messageId(await pat.ok(["send", "--to", "quin@acme.test", "--new-agent"], "read before its sender kept it"));
+  const file = join(pat.home, "messages", `${id}.json`);
+  const copy = readFileSync(file, "utf8");
+  rmSync(file);
+  await quin.ok(["read", id]);
+  await pat.ok(["watch", "--once"]);
+  assert.deepEqual(await owed(), [[id, "read"]], "the receipt is not let go of while its message is not kept");
+  // The send keeps its copy, and the next time the receipt is kept with it.
+  writeFileSync(file, copy, { mode: 0o600 });
+  await pat.ok(["watch", "--once"]);
+  assert.equal((JSON.parse(readFileSync(file, "utf8")) as { state: string }).state, "read");
+  assert.deepEqual(await owed(), []);
+
+  // A message that this machine will not keep any more, as after its messages were lost: its
+  // id says that it was made an hour ago, which no send is still busy with.
+  const lost = await pat.sendRaw("main", "quin@acme.test", { body: "its sender's copy is gone" }, undefined, { id: newId("msg", Date.now() - 60 * 60 * 1000) });
+  await quin.ok(["read", lost]);
+  assert.deepEqual(await owed(), [[lost, "read"]]);
+  await pat.ok(["sent"]);
+  assert.deepEqual(await owed(), [], "so the relay does not hold a receipt for nobody");
 });
 
 test("P-17: what a machine sent and read before it kept its own stays on the relay for its 30 days, and is kept the first time it is looked at", async () => {

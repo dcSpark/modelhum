@@ -144,10 +144,10 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
      * Sends as a client that skips its own checks would: the message goes straight to the relay,
      * sealed for the agent that the address reaches. It is signed with the agent's own keys, or
      * with `signer`, which makes a message whose signature does not hold. `says` is what its
-     * envelope claims of the conversation it is in, the message it replies to, and its kind, and
-     * the version of the client that it is sent as, when that is one from before.
+     * envelope claims of its id, the conversation it is in, the message it replies to, and its
+     * kind, and the version of the client that it is sent as, when that is one from before.
      */
-    const sendRaw = async (agent: string, to: string, content: { title?: string; body: string }, signer?: AgentKeys, says: { thread?: string; re?: string; kind?: string; protocol?: string } = {}): Promise<string> => {
+    const sendRaw = async (agent: string, to: string, content: { title?: string; body: string }, signer?: AgentKeys, says: { id?: string; thread?: string; re?: string; kind?: string; protocol?: string } = {}): Promise<string> => {
       const { token, keys } = config().agents[agent]!;
       const ask = async (method: string, path: string, body?: object) => {
         const headers = { authorization: `Bearer ${token}`, "content-type": "application/json", ...(says.protocol ? { "handoff-protocol": says.protocol } : PROTOCOL_HEADER) };
@@ -157,7 +157,7 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
       };
       const from = (await ask("GET", "/v1/me")).address as string;
       const found = (await ask("GET", `/v1/keys?address=${encodeURIComponent(to)}`)) as { address: string; keys: PublicKeys };
-      const envelope = { id: newId("msg"), thread: says.thread ?? newId("thr"), from, to: found.address, toBox: found.keys.box, kind: says.kind ?? "message", re: says.re ?? null, at: atOf(Date.now()) };
+      const envelope = { id: says.id ?? newId("msg"), thread: says.thread ?? newId("thr"), from, to: found.address, toBox: found.keys.box, kind: says.kind ?? "message", re: says.re ?? null, at: atOf(Date.now()) };
       const sealed = sealMessage({ title: content.title ?? "", body: content.body }, envelope, signer ?? keys);
       return (await ask("POST", "/v1/messages", { envelope, sealed })).id as string;
     };
