@@ -81,11 +81,13 @@ fi
 
 cmp -s lite/skill/SKILL.md "$work/home/.claude/skills/handoff/SKILL.md"
 cmp -s lite/skill/SKILL.md "$work/home/.agents/skills/handoff/SKILL.md"
+# The installer keeps the checked skill, which the client gives to a program that gets an agent later (rule A-20).
+cmp -s lite/skill/SKILL.md "$work/home/.handoff/SKILL.md"
 if [ -e "$work/home/.hermes" ]; then
   echo "FAILED: a skill folder was made for a program that is not on the machine" >&2
   exit 1
 fi
-echo "ok: the client and both skills were installed"
+echo "ok: the client and both skills were installed, and the installer kept the skill"
 
 # The skill goes where each program that is present reads it, and nowhere else.
 HOME="$work/home3" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh lite/install.sh >/dev/null
@@ -106,7 +108,7 @@ if HOME="$work/home2" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh lite/insta
   echo "FAILED: a tampered binary was installed" >&2
   exit 1
 fi
-if [ -e "$work/home2/.handoff/bin/handoff" ] || [ -e "$work/home2/.claude/skills/handoff/SKILL.md" ]; then
+if [ -e "$work/home2/.handoff/bin/handoff" ] || [ -e "$work/home2/.handoff/SKILL.md" ] || [ -e "$work/home2/.claude/skills/handoff/SKILL.md" ]; then
   echo "FAILED: a refused install left files behind" >&2
   exit 1
 fi

@@ -2,9 +2,9 @@
 
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname, platform } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type KeyPair, type PublicKeys, type Statement } from "./seal.ts";
 
 // Set at build time with --define. Unset when the source runs directly.
@@ -252,10 +252,14 @@ export const markedBy = (): string | null => MARKS.find(([, variables]) => varia
 export const unmarked = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([name]) => !MARKS.some(([, variables]) => variables.includes(name))));
 
 /**
- * Which of this machine's agents a command acts as: the one named with --as or HANDOFF_AGENT,
- * else the one that belongs to the program the command runs in, else the first one.
+ * Which of this machine's agents a command acts as (rule A-19): the one named with --as or
+ * HANDOFF_AGENT, else the one that belongs to the program the command runs in. A program with
+ * none of its own may act as an agent that belongs to no program, such as the one from before
+ * agents, and never as another program's, so that what it writes goes out under its own address.
+ * A command whose program the client cannot tell acts as the first agent. Null when the program
+ * has no agent here that it may act as.
  */
-export function pickAgent(stored: Stored): string {
+export function actingAgent(stored: Stored): string | null {
   const names = Object.keys(stored.agents);
   const asked = process.env.HANDOFF_AGENT?.trim().toLowerCase();
   if (asked) {
@@ -265,7 +269,85 @@ export function pickAgent(stored: Stored): string {
     return asked;
   }
   const program = harness();
-  return (program && (names.find((name) => stored.agents[name]!.for === program) ?? names.find((name) => name === program))) || names[0]!;
+  if (!program) return names[0]!;
+  const bound = (name: string) => stored.agents[name]!.for;
+  return (
+    names.find((name) => bound(name) === program) ??
+    names.find((name) => name === program && bound(name) === undefined) ??
+    names.find((name) => bound(name) === undefined && !(name in PROGRAMS)) ??
+    null
+  );
+}
+
+/** The agent a command acts as. A program with none of its own here is refused (rule A-19). */
+export function pickAgent(stored: Stored): string {
+  const own = actingAgent(stored);
+  if (own !== null) return own;
+  const program = harness()!;
+  throw new Exit(
+    EXIT.refused,
+    `this is ${PROGRAMS[program] ?? program}, and it has no agent of its own on this machine. It does not act as another program's agent, so that what it writes goes out under its own address. Give it one with: handoff agents add`,
+  );
+}
+
+/**
+ * The agent that a command for the whole machine acts as: the program's own, else the first one.
+ * Such a command, like adding a program's agent or installing the hooks, changes nothing that
+ * another program writes, so a program with no agent of its own may run it too.
+ */
+export const machineAgent = (stored: Stored): string => actingAgent(stored) ?? Object.keys(stored.agents)[0]!;
+
+/** Where each program reads its skills, under the home folder. The installer puts the skill in the same places. */
+const SKILL_FOLDERS: Record<string, string> = {
+  claude: ".claude/skills",
+  codex: ".agents/skills",
+  grok: ".agents/skills",
+  muse: ".agents/skills",
+  openclaw: ".agents/skills",
+  hermes: ".hermes/skills",
+};
+
+/** The skill as the installer checked it against its release's checksums. The installer keeps it here. */
+export const keptSkill = () => join(home(), "SKILL.md");
+
+/**
+ * Gives each of these programs the Handoff skill where it has none, from the copy the installer
+ * kept, so that a program that came after the install knows Handoff once it has an agent here
+ * (rule A-20). A skill that is there already stays as it is. The program that runs this command
+ * is left out: it runs Handoff already, and may have the skill from elsewhere, such as a plugin,
+ * which a second copy would repeat. `missing` names the programs that have none and could not
+ * get it, because this machine keeps no copy.
+ */
+export function giveSkill(programs: string[]): { given: string[]; missing: string[] } {
+  const given: string[] = [];
+  const missing: string[] = [];
+  const running = harness();
+  for (const program of new Set(programs)) {
+    const folder = SKILL_FOLDERS[program];
+    if (!folder || program === running) continue;
+    const file = join(homedir(), folder, "handoff", "SKILL.md");
+    if (existsSync(file)) continue;
+    if (!existsSync(keptSkill())) {
+      missing.push(program);
+      continue;
+    }
+    mkdirSync(dirname(file), { recursive: true });
+    copyFileSync(keptSkill(), file);
+    given.push(program);
+  }
+  return { given, missing };
+}
+
+/** "Claude Code", "Claude Code and Codex", "Claude Code, Codex and Hermes". */
+export const programList = (programs: string[]): string => {
+  const names = programs.map((program) => PROGRAMS[program] ?? program);
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+};
+
+/** Says which programs got the skill, and what gives it to those that could not. */
+export function tellSkill({ given, missing }: { given: string[]; missing: string[] }): void {
+  if (given.length > 0) out(`Gave the Handoff skill to ${programList(given)}, so that it knows how to use Handoff.`);
+  if (missing.length > 0) out(`The Handoff skill is missing for ${programList(missing)}, and this machine keeps no copy of it. To install it, run the Handoff install command again.`);
 }
 
 /** What a command says on a machine with no account yet. `handoff setup` knows what the relay needs. */
@@ -511,6 +593,13 @@ export async function ready(): Promise<Config> {
   const config = await loadConfig();
   if (!config) throw new Exit(EXIT.refused, NOT_SET_UP);
   return config;
+}
+
+/** The identity of a command for the whole machine, which a program with no agent of its own may run too. */
+export async function readyAsMachine(): Promise<Config> {
+  const machine = await settle();
+  if (!machine) throw new Exit(EXIT.refused, NOT_SET_UP);
+  return identity(machine, machineAgent(machine));
 }
 
 // ---- the relay -----------------------------------------------------------------------------

@@ -385,10 +385,10 @@ test("agents: one person has an agent in Claude Code and one in Codex on one mac
 
   // Set up from Claude Code, the first agent is named after it.
   assert.match(await claude(["setup", "--email", "cara@acme.test", "--name", "Cara"]), /You are cara@acme\.test\/cara\/claude \("Cara"\)/);
-  // Until Codex has an agent of its own, it acts as that one, and says so.
-  const borrowed = await codex(["whoami"]);
-  assert.match(borrowed, /^cara@acme\.test\/cara\/claude /);
-  assert.match(borrowed, /This is Codex, and here it acts as the agent claude\. To give it its own agent, run: handoff agents add/);
+  // Until Codex has an agent of its own, it acts as none, and says how to add one (rule A-19).
+  const borrowed = await cara.run(["whoami"], undefined, inCodex);
+  assert.equal(borrowed.code, 3);
+  assert.match(borrowed.stderr, /this is Codex, and it has no agent of its own on this machine\. It does not act as another program's agent, so that what it writes goes out under its own address\. Give it one with: handoff agents add/);
   assert.match(await codex(["agents", "add"]), /Added the agent cara@acme\.test\/cara\/codex\.\nCommands run from Codex on this machine now act as it\./);
   assert.match(await codex(["agents", "add"]), /already has the agent cara@acme\.test\/cara\/codex/);
   assert.equal(statSync(join(cara.home, "config.json")).mode & 0o777, 0o600);
@@ -685,7 +685,7 @@ test("a machine whose agent or device was removed from another machine sets them
   assert.equal(gone.code, 3);
   assert.match(gone.stderr, /run handoff setup again/);
   const again = await home.ok(["setup"], undefined, inCodex);
-  assert.match(again, /^Already set up\. You are rho@acme\.test\/rho\/claude .*\nThis is Codex, and here it acts as the agent claude\. To give it its own agent, run: handoff agents add\n/);
+  assert.match(again, /^Already set up for rho@acme\.test on \S+\.\nThis is Codex, and it has no agent of its own on this machine yet\. To give it one, run: handoff agents add\n/);
   assert.deepEqual(Object.keys(home.config().agents), ["claude"], "the removed agent is gone from config.json");
   assert.match(await home.ok(["agents", "add"], undefined, inCodex), /Added the agent rho@acme\.test\/rho\/codex\./);
   assert.match(await home.ok(["whoami"], undefined, inCodex), /^rho@acme\.test\/rho\/codex /);

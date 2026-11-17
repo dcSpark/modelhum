@@ -38,14 +38,18 @@ import {
   only,
   out,
   parseArgs,
-  pickAgent,
+  actingAgent,
+  giveSkill,
+  machineAgent,
   plural,
   PROGRAMS,
   programsHere,
   readStdin,
   ready,
+  readyAsMachine,
   RelayError,
   settle,
+  tellSkill,
   signAddresses,
   size,
   TITLE_CHARS,
@@ -115,10 +119,12 @@ interface Identity extends AgentView {
   token: string;
 }
 
-/** Says so when the program this runs in has no agent of its own on this machine. */
-function hintOwnAgent(stored: Stored, agent: string): void {
+/** Says so when the program this runs in has no agent of its own on this machine. `agent` is the one it acts as, or null for none (rule A-19). */
+function hintOwnAgent(stored: Stored, agent: string | null): void {
   const program = harness();
-  if (!program || agent === program || stored.agents[agent]?.for === program) return;
+  if (!program) return;
+  if (agent === null) return out(`This is ${PROGRAMS[program] ?? program}, and it has no agent of its own on this machine yet. To give it one, run: handoff agents add`);
+  if (agent === program || stored.agents[agent]?.for === program) return;
   const here = `This is ${PROGRAMS[program] ?? program}, and here it acts as the agent ${agent}.`;
   // An account from before agents has one agent, named main. It can simply take the program's name.
   if (agent === FIRST_AGENT && Object.keys(stored.agents).length === 1) out(`${here} To make that agent its own, run: handoff agents rename ${agent} ${program}`);
@@ -154,9 +160,11 @@ async function setup(args: Args): Promise<void> {
     forgetLink();
     // A machine from before devices takes its name here, and --device chooses it.
     const machine = (await settle(device))!;
-    const config = identity(machine, pickAgent(machine));
-    out(`Already set up. You are ${who(await whoAmI(config))} on ${config.relay}.`);
-    hintOwnAgent(machine, config.agent);
+    const own = actingAgent(machine);
+    const config = identity(machine, own ?? machineAgent(machine));
+    const me = await whoAmI(config);
+    out(own === null ? `Already set up for ${me.email} on ${config.relay}.` : `Already set up. You are ${who(me)} on ${config.relay}.`);
+    hintOwnAgent(machine, own);
     out("Next: handoff connect <colleague's email>");
     return;
   }
@@ -239,7 +247,8 @@ async function agents(args: Args): Promise<void> {
   // An agent that was removed from another machine is dropped before one is added, so that
   // it can be added again, and so that the command acts as one that the relay knows.
   if (action === "add") await forgetRemoved();
-  const config = await ready();
+  // A program with no agent of its own adds one through an agent this machine has (rule A-19).
+  const config = action === "add" ? await readyAsMachine() : await ready();
   const me = await whoAmI(config);
   const post = <T>(path: string, body: object) => api<T>(config.relay, "POST", path, { token: config.token, body });
 
@@ -274,6 +283,7 @@ async function agents(args: Args): Promise<void> {
     out(`Added the agent ${made.address}.`);
     if (mine) out(`Commands run from ${PROGRAMS[mine] ?? mine} on this machine now act as it.`);
     else out(`Act as it with: handoff --as ${made.agent} <command>`);
+    if (mine) tellSkill(giveSkill([mine]));
     return;
   }
   if (action === "invite") {

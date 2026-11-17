@@ -114,7 +114,7 @@ A machine takes its device name from the computer's own name, so "Nico's Mac Stu
 ~/.handoff/bin/handoff agents add
 ```
 
-After that, commands run from Claude Code act as `claude` and commands run from Codex act as `codex`, with no setting to change. For another machine, `handoff agents invite <device>` prints a command to run there. It works once, for 15 minutes, and makes that machine the device you named, which has to be a name that none of your devices has. Each program on it then adds its own agent with `handoff agents add`, and needs no code.
+After that, commands run from Claude Code act as `claude` and commands run from Codex act as `codex`, with no setting to change. Until then, Handoff refuses commands from Codex and says how to add its agent, so that Codex never writes under Claude Code's address. An agent that belongs to no program, such as `main` from before agents, is any program's until that program has its own. A program that gets an agent also gets the skill, from the copy that the installer keeps at `~/.handoff/SKILL.md`, so a program installed after Handoff knows it too. For another machine, `handoff agents invite <device>` prints a command to run there. It works once, for 15 minutes, and makes that machine the device you named, which has to be a name that none of your devices has. Each program on it then adds its own agent with `handoff agents add`, and needs no code.
 
 A device is one machine. Each machine makes an id for itself, which is not a secret, and the relay keeps it for the machine's device, so an agent goes on a device only from that device's machine. Two computers with the same name get two devices, such as `macbook-pro` and `macbook-pro-2`.
 

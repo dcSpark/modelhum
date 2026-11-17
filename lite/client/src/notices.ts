@@ -13,7 +13,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { api, appProgram, Exit, EXIT, flag, fullAddress, home, KINDS, loadConfig, loadStored, only, out, plural, readStdin, ready, RelayError, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
+import { api, appProgram, Exit, EXIT, flag, fullAddress, home, KINDS, loadConfig, loadStored, only, out, plural, readStdin, readyAsMachine, RelayError, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 
 const POLL_SECONDS = 25;
 /** A watcher that has not written its state for this long is treated as stopped. */
@@ -214,7 +214,7 @@ function freshWatch(config: Config): Snapshot | null {
 }
 
 async function runWatcher(once: boolean): Promise<void> {
-  await ready();
+  await readyAsMachine();
   const stored = loadStored()!;
   const previous = readWatch();
   const running = previous !== null && alive(previous.pid) && Date.now() - previous.heartbeat < STALE_MS;
@@ -321,7 +321,7 @@ async function runWatcher(once: boolean): Promise<void> {
 }
 
 async function watchStatus(): Promise<void> {
-  const config = await ready();
+  const config = await readyAsMachine();
   const state = readWatch();
   const service = existsSync(serviceFile().file) ? "installed as a background service" : "not installed as a background service";
   if (!state || state.email !== config.email || !alive(state.pid) || Date.now() - state.heartbeat >= STALE_MS) {
@@ -424,7 +424,7 @@ export async function launchdStart(label: string, file: string): Promise<boolean
 }
 
 async function serviceInstall(): Promise<void> {
-  await ready();
+  await readyAsMachine();
   const { kind, file } = serviceFile();
   const log = join(home(), "watch.log");
   const uid = process.getuid?.() ?? userInfo().uid;
@@ -825,7 +825,7 @@ export async function hooks(args: Args): Promise<void> {
     return;
   }
 
-  await ready();
+  await readyAsMachine();
   for (const target of present) {
     const { doc, existed } = readHookFile(target.file);
     writeHookFile(target.file, doc, withOurs(hookMapOf(doc), wake && target.canWake, target.harness), existed);
