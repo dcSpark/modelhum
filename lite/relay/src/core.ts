@@ -185,6 +185,11 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS receipts (
      message TEXT PRIMARY KEY, account TEXT NOT NULL, agent TEXT NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS receipts_for ON receipts (agent, at)`,
+  // One row for each message that an account sent in the last day, which holds the account to
+  // its daily limit. A message is gone once it is read (rule P-17), and it still counts. A row
+  // says that the account sent a message then, and nothing of whom it was for.
+  `CREATE TABLE IF NOT EXISTS sends (account TEXT NOT NULL, at INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS sends_by ON sends (account, at)`,
 ];
 
 /** The lines of install.sh that a relay rewrites: where the release files are, and that it makes accounts by sign-in. A test checks that the installer has them. */
@@ -788,6 +793,7 @@ export function createRelay(opts: RelayOptions): Relay {
     sql.run("DELETE FROM messages WHERE created_at < ?", t - LIMITS.keepDays * DAY);
     // A receipt that its sender's machine never collected ends like a message that was never read.
     sql.run("DELETE FROM receipts WHERE at < ?", t - LIMITS.keepDays * DAY);
+    sql.run("DELETE FROM sends WHERE at < ?", t - DAY);
     sql.run("DELETE FROM contact_requests WHERE state != 'pending' AND closed_at < ?", t - LIMITS.keepDays * DAY);
     sql.run("DELETE FROM agent_invites WHERE expires_at < ?", t);
     sql.run("DELETE FROM link_requests WHERE expires_at < ?", t);
@@ -1719,7 +1725,15 @@ export function createRelay(opts: RelayOptions): Relay {
     // or another agent took its name meanwhile. The sender's client looks again.
     if (envelope.toBox !== toKeys.box) throw new HttpError(409, "keys_changed", `${envelope.to} has other keys than the message was encrypted for; look its keys up again`);
 
-    const recent = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE from_account = ? AND created_at > ?", me.id, now() - DAY)[0]?.n ?? 0;
+    // The limit counts what the account sent in the last day, which sends holds, and not what
+    // the relay still has of it: a message that was read is gone (rule P-17), and reading
+    // would otherwise give its sender the place back. The messages are counted too, for the
+    // day after a relay is brought up to this, when it holds messages that sends does not know.
+    const since = now() - DAY;
+    const recent = Math.max(
+      sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM sends WHERE account = ? AND at > ?", me.id, since)[0]?.n ?? 0,
+      sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE from_account = ? AND created_at > ?", me.id, since)[0]?.n ?? 0,
+    );
     if (recent >= LIMITS.messagesPerDay) throw new HttpError(429, "rate_limited", "too many messages today");
     cleanup();
     // Rule P-3: no title and no text are stored, only what the sender encrypted.
@@ -1727,6 +1741,7 @@ export function createRelay(opts: RelayOptions): Relay {
       "INSERT INTO messages (id, thread, from_account, to_account, kind, title, body, re, bytes, created_at, from_agent, to_agent, sealed, envelope, kept) VALUES (?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?)",
       envelope.id, envelope.thread, me.id, to.id, envelope.kind, envelope.re, base64urlBytes(sealed.text), now(), me.agent.id, agent.id, JSON.stringify(sealed), JSON.stringify(envelope), kept ? 1 : 0,
     );
+    sql.run("INSERT INTO sends (account, at) VALUES (?, ?)", me.id, now());
     notify(to.id);
     const reader = { email: to.email, device: agent.device, agent: agent.name, address: fullAddress(to.email, agent) };
     // A machine that keeps the message also keeps who it is for, as a listing would name them.

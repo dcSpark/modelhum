@@ -2256,6 +2256,22 @@ test("P-17: a message is gone from the relay once it is read, when both machines
   for (const old of [fromBefore, toBefore]) assert.equal((await call("GET", `/v1/messages/${old}`, { token: bob })).status, 404);
 });
 
+test("limits: a message that was read, and is gone from the relay, still counts against its sender's day", async () => {
+  const { call, pair, tick } = start();
+  const { ana, bob } = await pair();
+  const kept = keeping(call);
+  for (let i = 0; i < LIMITS.messagesPerDay; i++) {
+    const sent = await sendSealed(kept, ana, { to: "bob@acme.test", body: `m${i}` });
+    assert.equal(sent.status, 201);
+    await kept("POST", `/v1/messages/${sent.body.id}/read`, { token: bob });
+  }
+  assert.deepEqual((await kept("GET", "/v1/sent", { token: ana })).body.messages, [], "the relay holds none of them");
+  const more = await sendSealed(kept, ana, { to: "bob@acme.test", body: "one too many" });
+  assert.deepEqual([more.status, more.body.error], [429, "rate_limited"], "reading a message gives its sender no place back");
+  tick(DAY + 1);
+  assert.equal((await sendSealed(kept, ana, { to: "bob@acme.test", body: "next day" })).status, 201);
+});
+
 test("P-17: an answer is in the version that the client asked in, and a version that the relay does not speak is told to update", async () => {
   const { relay, join } = start();
   const ana = await join("ana@acme.test");
