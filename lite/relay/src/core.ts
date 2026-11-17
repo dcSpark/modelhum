@@ -106,6 +106,8 @@ export const LIMITS = {
   waitSeconds: 30,
   keepDays: 30,
   listed: 50,
+  /** How many receipts one answer holds, and one request lets go of. */
+  receiptsListed: 200,
 } as const;
 
 export const KINDS = ["message", "briefing", "question", "answer"] as const;
@@ -167,14 +169,22 @@ const SCHEMA = [
   // sealed is the message as its sender encrypted and signed it, and envelope is what the
   // signature covers besides, both as JSON exactly as they came. id, thread, kind, and re are the
   // envelope's. Such a row has an empty title and body. A row from before encryption has its
-  // title and body in the clear and no sealed.
+  // title and body in the clear and no sealed. kept is 1 when the sender's machine keeps its
+  // own copy (rule P-16): such a message is gone from here once it is read.
   `CREATE TABLE IF NOT EXISTS messages (
      id TEXT PRIMARY KEY, thread TEXT NOT NULL, from_account TEXT NOT NULL, to_account TEXT NOT NULL,
      kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, re TEXT, bytes INTEGER NOT NULL,
      created_at INTEGER NOT NULL, delivered_at INTEGER, read_at INTEGER,
-     from_agent TEXT, to_agent TEXT, sealed TEXT, envelope TEXT)`,
+     from_agent TEXT, to_agent TEXT, sealed TEXT, envelope TEXT, kept INTEGER)`,
   `CREATE INDEX IF NOT EXISTS messages_to ON messages (to_account, read_at, created_at)`,
   `CREATE INDEX IF NOT EXISTS messages_from ON messages (from_account, created_at)`,
+  // What the relay still owes the agent that sent a message, once it holds the message no more
+  // or the agent it is for has listed it (rule P-18): delivered, read, or undelivered, and when.
+  // message is the message's id, and account and agent are its sender's. A receipt is gone once
+  // the sender's machine has collected it.
+  `CREATE TABLE IF NOT EXISTS receipts (
+     message TEXT PRIMARY KEY, account TEXT NOT NULL, agent TEXT NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS receipts_for ON receipts (agent, at)`,
 ];
 
 /** The lines of install.sh that a relay rewrites: where the release files are, and that it makes accounts by sign-in. A test checks that the installer has them. */
@@ -332,6 +342,8 @@ interface MessageRow {
   created_at: number;
   delivered_at: number | null;
   read_at: number | null;
+  /** 1 when the sender's machine keeps its own copy, so that the relay lets go of the message once it is read (rule P-16). */
+  kept: number | null;
 }
 
 interface LinkRow {
@@ -464,9 +476,13 @@ const updateRequired = (change: string) => new HttpError(426, "update_required",
 
 /**
  * The version of the requests and answers between an agent's client and the relay. The client
- * sends it with every request, and the relay with every answer, each in a header of this name.
+ * sends it with every request, in a header of this name, and the relay answers in the version
+ * it was asked in. A client that speaks 3 keeps its agents' messages on its own machine (rule
+ * P-16 in spec/privacy.md), so the relay lets go of what it sends once that is read. A client
+ * that speaks 2 is from before that and keeps nothing, so it is served as it was: what it
+ * sends and what it reads stays here for 30 days.
  */
-const PROTOCOL = { header: "handoff-protocol", version: "2" } as const;
+const PROTOCOL = { header: "handoff-protocol", spoken: ["2", "3"] as readonly string[], keeps: "3" } as const;
 
 /** The id that a machine made for itself, which keeps two machines of a person apart. It is not a secret. */
 function parseMachine(raw: unknown): string {
@@ -656,7 +672,7 @@ function parseName(raw: unknown, email: string): string {
 function json(status: number, body: object): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", [PROTOCOL.header]: PROTOCOL.version },
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", [PROTOCOL.header]: PROTOCOL.keeps },
   });
 }
 
@@ -713,6 +729,9 @@ export function createRelay(opts: RelayOptions): Relay {
   for (const column of ["from_agent", "to_agent", "sealed", "envelope"]) {
     if (!has(`SELECT ${column} FROM messages LIMIT 1`)) sql.run(`ALTER TABLE messages ADD COLUMN ${column} TEXT`);
   }
+  // A relay that started before machines kept their own messages gets the column that marks
+  // the ones a machine keeps. What it holds from before stays for its 30 days.
+  if (!has("SELECT kept FROM messages LIMIT 1")) sql.run("ALTER TABLE messages ADD COLUMN kept INTEGER");
   // An agent's statement of its address, as JSON, which its machine gives with its keys.
   if (!has("SELECT statement FROM agents LIMIT 1")) sql.run("ALTER TABLE agents ADD COLUMN statement TEXT");
   for (const column of ["sign_key", "box_key", "machine"]) {
@@ -767,6 +786,8 @@ export function createRelay(opts: RelayOptions): Relay {
     if (t - lastCleanup < 60 * 60 * 1000) return;
     lastCleanup = t;
     sql.run("DELETE FROM messages WHERE created_at < ?", t - LIMITS.keepDays * DAY);
+    // A receipt that its sender's machine never collected ends like a message that was never read.
+    sql.run("DELETE FROM receipts WHERE at < ?", t - LIMITS.keepDays * DAY);
     sql.run("DELETE FROM contact_requests WHERE state != 'pending' AND closed_at < ?", t - LIMITS.keepDays * DAY);
     sql.run("DELETE FROM agent_invites WHERE expires_at < ?", t);
     sql.run("DELETE FROM link_requests WHERE expires_at < ?", t);
@@ -858,7 +879,38 @@ export function createRelay(opts: RelayOptions): Relay {
   function retire(agent: Agent): void {
     sql.run("INSERT INTO former_agents (id, account, device, name, removed_at) VALUES (?, ?, ?, ?, ?)", agent.id, agent.account, agent.device, agent.name, now());
     sql.run("DELETE FROM agents WHERE id = ?", agent.id);
+    // What it had not read, nobody can read any more. A message whose sender's machine keeps its
+    // own copy ends here, and its sender is told (rules P-11 and P-18). What the removed agent
+    // was owed about its own messages has no machine left to collect it.
+    const unread = sql.all<MessageRow>("SELECT * FROM messages WHERE to_agent = ? AND read_at IS NULL AND kept = 1", agent.id);
+    for (const row of unread) {
+      owe(row, "undelivered");
+      sql.run("DELETE FROM messages WHERE id = ?", row.id);
+    }
+    sql.run("DELETE FROM receipts WHERE agent = ?", agent.id);
+    for (const account of new Set(unread.map((row) => row.from_account))) notify(account);
   }
+
+  /** Whether a request comes from a client whose machine keeps its agents' messages (rule P-16). */
+  const keeps = (call: Call) => call.request.headers.get(PROTOCOL.header) === PROTOCOL.keeps;
+
+  const RECEIPT_RANK: Record<string, number> = { delivered: 1, undelivered: 2, read: 3 };
+
+  /**
+   * Notes what the relay owes the sender of a message whose machine keeps its own copy (rule
+   * P-18): that the agent it is for listed it, read it, or was removed before reading it. One
+   * message has one receipt, which only moves forward. A message whose sending agent is gone
+   * has nobody to tell.
+   */
+  function owe(row: MessageRow, state: "delivered" | "read" | "undelivered"): void {
+    if (row.kept !== 1 || row.from_agent === null) return;
+    if (sql.all("SELECT id FROM agents WHERE id = ?", row.from_agent).length === 0) return;
+    const before = sql.all<{ state: string }>("SELECT state FROM receipts WHERE message = ?", row.id)[0];
+    if (before && RECEIPT_RANK[before.state]! >= RECEIPT_RANK[state]!) return;
+    sql.run("INSERT OR REPLACE INTO receipts (message, account, agent, state, at) VALUES (?, ?, ?, ?, ?)", row.id, row.from_account, row.from_agent, state, now());
+  }
+
+  const receiptsFor = (agent: string) => sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM receipts WHERE agent = ?", agent)[0]?.n ?? 0;
 
   /** The agent of this person that a body names by its device and its name. */
   function namedAgent(me: Account, body: Record<string, unknown>): Agent {
@@ -1630,8 +1682,16 @@ export function createRelay(opts: RelayOptions): Relay {
     // move it (rule A-3).
     const { account: to, agent } = reach(me, fullAddressIn(envelope.to));
 
+    // A client whose machine keeps its messages decides where a reply goes and which
+    // conversation it is in by itself, from what it holds (rule A-14): the relay has let go of
+    // the message that a reply names by the time it is written. A client from before that
+    // keeps nothing, so every message it can reply to is still here, and it is held to the
+    // rules as it was.
+    const kept = keeps(call);
     let parent: MessageRow | undefined;
-    if (envelope.re !== null) {
+    if (kept) {
+      // Nothing to check here.
+    } else if (envelope.re !== null) {
       parent = sql.all<MessageRow>("SELECT * FROM messages WHERE id = ?", envelope.re)[0];
       if (!parent || (parent.from_account !== me.id && parent.to_account !== me.id)) throw new HttpError(400, "bad_re", "--re must name a message that you sent or received");
       // Rule A-14: a reply goes to the agent that wrote the message it replies to, or, when this
@@ -1647,7 +1707,7 @@ export function createRelay(opts: RelayOptions): Relay {
     } else if (sql.all("SELECT id FROM messages WHERE thread = ? LIMIT 1", envelope.thread).length > 0) {
       throw new HttpError(409, "thread_taken", "a new conversation has a thread id of its own");
     }
-    if (envelope.kind === "answer" && !(parent && parent.kind === "question" && parent.from_account === to.id)) {
+    if (!kept && envelope.kind === "answer" && !(parent && parent.kind === "question" && parent.from_account === to.id)) {
       throw new HttpError(400, "bad_re", parent ? "an answer must name a question this contact sent you" : "an answer must name the question it answers with --re");
     }
 
@@ -1664,11 +1724,13 @@ export function createRelay(opts: RelayOptions): Relay {
     cleanup();
     // Rule P-3: no title and no text are stored, only what the sender encrypted.
     sql.run(
-      "INSERT INTO messages (id, thread, from_account, to_account, kind, title, body, re, bytes, created_at, from_agent, to_agent, sealed, envelope) VALUES (?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?)",
-      envelope.id, envelope.thread, me.id, to.id, envelope.kind, envelope.re, base64urlBytes(sealed.text), now(), me.agent.id, agent.id, JSON.stringify(sealed), JSON.stringify(envelope),
+      "INSERT INTO messages (id, thread, from_account, to_account, kind, title, body, re, bytes, created_at, from_agent, to_agent, sealed, envelope, kept) VALUES (?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?)",
+      envelope.id, envelope.thread, me.id, to.id, envelope.kind, envelope.re, base64urlBytes(sealed.text), now(), me.agent.id, agent.id, JSON.stringify(sealed), JSON.stringify(envelope), kept ? 1 : 0,
     );
     notify(to.id);
-    return json(201, { id: envelope.id, thread: envelope.thread, state: "queued", to: { email: to.email, device: agent.device, agent: agent.name, address: fullAddress(to.email, agent) } });
+    const reader = { email: to.email, device: agent.device, agent: agent.name, address: fullAddress(to.email, agent) };
+    // A machine that keeps the message also keeps who it is for, as a listing would name them.
+    return json(201, { id: envelope.id, thread: envelope.thread, state: "queued", to: kept ? { ...reader, name: to.name, verified: to.verified_at !== null } : reader });
   }
 
   async function inbox(call: Call): Promise<Response> {
@@ -1697,7 +1759,11 @@ export function createRelay(opts: RelayOptions): Relay {
     };
     const knownUnread = count("unread");
     const knownRequests = count("requests") ?? requests;
-    const nothingNew = () => (knownUnread !== null ? rows.length === knownUnread : rows.length === 0) && requests === knownRequests;
+    // A watcher that collects receipts says how many it knows of, which is none once it has
+    // collected them, and is woken by one for a message that this agent sent (rule P-18).
+    const knownReceipts = count("receipts");
+    const nothingNew = () =>
+      (knownUnread !== null ? rows.length === knownUnread : rows.length === 0) && requests === knownRequests && (knownReceipts === null || receiptsFor(me.agent.id) === knownReceipts);
     // Waiting requests are woken per account. An agent that was woken by mail for another of
     // the person's agents goes back to waiting for the time that is left.
     const until = Date.now() + Math.min(wait, maxWaitMs);
@@ -1710,10 +1776,16 @@ export function createRelay(opts: RelayOptions): Relay {
       requests = pending();
     }
     // Only what this answer holds is delivered. A message beyond the listing's limit stays queued.
-    const fresh = rows.filter((row) => row.delivered_at === null).map((row) => row.id);
-    if (fresh.length > 0) sql.run(`UPDATE messages SET delivered_at = ? WHERE id IN (${fresh.map(() => "?").join(", ")})`, now(), ...fresh);
+    const fresh = rows.filter((row) => row.delivered_at === null);
+    if (fresh.length > 0) {
+      sql.run(`UPDATE messages SET delivered_at = ? WHERE id IN (${fresh.map(() => "?").join(", ")})`, now(), ...fresh.map((row) => row.id));
+      // Each sender whose machine keeps its messages is owed the word that this one arrived.
+      for (const row of fresh) owe(row, "delivered");
+      for (const account of new Set(fresh.filter((row) => row.kept === 1).map((row) => row.from_account))) notify(account);
+    }
     // The listing carries neither text nor anything sealed. A message's content is served by readMessage.
-    return json(200, { messages: rows.reverse().map((row) => describe(row, me)), requests });
+    const listed = { messages: rows.reverse().map((row) => describe(row, me)), requests };
+    return json(200, keeps(call) ? { ...listed, receipts: receiptsFor(me.agent.id) } : listed);
   }
 
   function messageFor(me: Me, id: string): MessageRow {
@@ -1758,10 +1830,41 @@ export function createRelay(opts: RelayOptions): Relay {
     const me = authenticate(call);
     const row = messageFor(me, id);
     if (!receives(row, me)) throw new HttpError(403, "not_yours", row.to_account === me.id ? "this message is for another of your agents" : "");
-    sql.run("UPDATE messages SET read_at = COALESCE(read_at, ?), delivered_at = COALESCE(delivered_at, ?) WHERE id = ?", now(), now(), row.id);
-    // Wake this account's own waiting requests, so a watcher learns that the message was read.
+    // Rule P-17: a message is gone from the relay once it is read, when both machines keep
+    // their own copy: the sender's since it sent it, and the reader's now. Its sender is owed
+    // the word that it was read (rule P-18). When either machine is from before that, the
+    // message stays for its 30 days, as it did.
+    owe(row, "read");
+    if (row.kept === 1 && keeps(call)) sql.run("DELETE FROM messages WHERE id = ?", row.id);
+    else sql.run("UPDATE messages SET read_at = COALESCE(read_at, ?), delivered_at = COALESCE(delivered_at, ?) WHERE id = ?", now(), now(), row.id);
+    // Wake this account's own waiting requests, so a watcher learns that the message was read,
+    // and the sender's, so that its watcher collects the receipt.
     notify(me.id);
+    if (row.kept === 1 && row.from_account !== me.id) notify(row.from_account);
     return json(200, { state: "read" });
+  }
+
+  // Rule P-18: what the relay owes this agent about the messages it sent, oldest first.
+  function receipts(call: Call): Response {
+    const me = authenticate(call);
+    const rows = sql.all<{ message: string; state: string; at: number }>(`SELECT message, state, at FROM receipts WHERE agent = ? ORDER BY at, message LIMIT ${LIMITS.receiptsListed}`, me.agent.id);
+    return json(200, { receipts: rows.map((row) => ({ id: row.message, state: row.state, at: row.at })) });
+  }
+
+  // The agent's machine has kept these receipts, so the relay lets go of them. One that moved
+  // on meanwhile, as from delivered to read, stays for the next time.
+  function ackReceipts(call: Call): Response {
+    const me = authenticate(call);
+    const list = bodyOf(call).receipts;
+    const fits = (r: unknown): r is { id: string; state: string } => {
+      const receipt = r as { id?: unknown; state?: unknown } | null;
+      return typeof receipt?.id === "string" && ID_RE.test(receipt.id) && typeof receipt.state === "string" && Object.hasOwn(RECEIPT_RANK, receipt.state);
+    };
+    if (!Array.isArray(list) || list.length > LIMITS.receiptsListed || !list.every(fits)) {
+      throw new HttpError(400, "bad_receipts", `receipts is a list of at most ${LIMITS.receiptsListed} of { id, state }, as GET /v1/receipts gave them`);
+    }
+    for (const { id, state } of list) sql.run("DELETE FROM receipts WHERE message = ? AND agent = ? AND state = ?", id, me.agent.id, state);
+    return json(200, { receipts: receiptsFor(me.agent.id) });
   }
 
   // What this agent sent, or with all=1 what any of the person's agents sent. Each comes sealed,
@@ -1916,10 +2019,11 @@ export function createRelay(opts: RelayOptions): Relay {
   //             a message from before encryption, which stays in the clear until it is deleted.
   //
   // Every request under /v1/ but /v1/config, except one with the person's sign-in, carries the
-  // header handoff-protocol: 2, and every answer carries it back. A request without it is from a
-  // client from before devices and encryption, and is answered 426 update_required before
-  // anything is read or changed for it. So is a body from the app that names no device, and a
-  // send with its text in the clear.
+  // header handoff-protocol: 3, or 2 from a client from before machines kept their own
+  // messages, and every answer carries it back. A request without it is from a client from
+  // before devices and encryption, and is answered 426 update_required before anything is read
+  // or changed for it. So is a body from the app that names no device, and a send with its
+  // text in the clear. What differs for a client that asks in 2 is said below as "from before".
   //
   // MACHINE is the id that a machine's client made for itself. A request that puts an agent on a
   // device names it, and is answered 409 device_taken when that device is another machine, or
@@ -1964,17 +2068,31 @@ export function createRelay(opts: RelayOptions): Relay {
   //                              address_changed. to is a full address exactly as GET /v1/keys
   //                              answered it, or 400 full_address_required, and its agent's box
   //                              key is toBox, or 409 keys_changed. 409 duplicate for an id that
-  //                              was used. A reply is in the thread of the message it names, or
-  //                              400 bad_thread, and goes to the agent on the other side of it
-  //                              (rule A-14), or 409 not_the_writer. A new message has a thread
-  //                              that is not in use, or 409 thread_taken. 409 no_keys when the
+  //                              was used. The answer's to also has name and verified. A client
+  //                              decides where a reply goes (rule A-14). From before: a reply is
+  //                              in the thread of the message it names, or 400 bad_thread, and
+  //                              goes to the agent on the other side of it, or 409
+  //                              not_the_writer, a new message has a thread that is not in use,
+  //                              or 409 thread_taken, and to has no name. 409 no_keys when the
   //                              agent it is for has no keys, 409 keys_not_set when the caller
   //                              has none, 400 bad_envelope and bad_sealed for a wrong shape,
   //                              413 body_too_large for too much encrypted text.
-  //   GET  /v1/inbox             agent   ?all=1 ?wait=<seconds> ?unread=<n> ?requests=<n> -> { messages: MESSAGE[], requests }
+  //   GET  /v1/inbox             agent   ?all=1 ?wait=<seconds> ?unread=<n> ?requests=<n> ?receipts=<n> -> { messages: MESSAGE[], requests, receipts }
+  //                              receipts is how many receipts wait for the agent. A caller
+  //                              that says how many it knows of is woken by one. From before:
+  //                              the answer has no receipts.
   //   GET  /v1/sent              agent   ?all=1 -> { messages: (MESSAGE & (CONTENT | { sealed: null, title }))[] }
   //   GET  /v1/messages/<id>     agent   -> MESSAGE & (CONTENT | PLAIN)
   //   POST /v1/messages/<id>/read  agent -> { state: "read" }
+  //                              The message is gone from the relay then (rule P-17), and every
+  //                              request for it is answered 404 no_such_message. It stays, as
+  //                              read, when its sender or this reader is from before.
+  //   GET  /v1/receipts          agent   -> { receipts: [{ id, state: "delivered" | "read" | "undelivered", at }] }
+  //                              What became of the messages that this agent sent (rule P-18),
+  //                              oldest first, one for each message.
+  //   POST /v1/receipts/ack      agent   { receipts: [{ id, state }] } -> { receipts }
+  //                              The agent's machine has kept these, and the relay lets go of
+  //                              each that is still in that state. The answer is how many wait.
   //   GET  /v1/person            person  -> { email, name, agents: AGENT[] }
   //
   // A machine without an agent asks the person for one on a relay with sign-in (rule A-18), and
@@ -2018,7 +2136,7 @@ export function createRelay(opts: RelayOptions): Relay {
     // What a client from before devices and encryption would do with an answer, it could do
     // wrong: rewrite its config.json with names it misreads, or show what it cannot check. So
     // it gets no answer but this one.
-    if (path.startsWith("/v1/") && !signsIn(call) && request.headers.get(PROTOCOL.header) !== PROTOCOL.version) {
+    if (path.startsWith("/v1/") && !signsIn(call) && !PROTOCOL.spoken.includes(request.headers.get(PROTOCOL.header) ?? "")) {
       throw updateRequired("this relay puts every agent on a device and takes messages only encrypted");
     }
     if (method === "GET" && path === "/v1/person") return personProfile(call);
@@ -2050,6 +2168,8 @@ export function createRelay(opts: RelayOptions): Relay {
     if (method === "POST" && path === "/v1/messages") return sendMessage(call);
     if (method === "GET" && path === "/v1/inbox") return inbox(call);
     if (method === "GET" && path === "/v1/sent") return sent(call);
+    if (method === "GET" && path === "/v1/receipts") return receipts(call);
+    if (method === "POST" && path === "/v1/receipts/ack") return ackReceipts(call);
     if (method === "GET" && message && !message[2]) return readMessage(call, message[1]!);
     if (method === "POST" && message && message[2]) return markRead(call, message[1]!);
     throw new HttpError(404, "not_found");
@@ -2057,12 +2177,18 @@ export function createRelay(opts: RelayOptions): Relay {
 
   return {
     async handle(request: Request, from?: string): Promise<Response> {
+      // The answer is in the version that the client asked in, when the relay speaks it.
+      const asked = request.headers.get(PROTOCOL.header);
+      const inVersion = (response: Response) => {
+        if (asked !== null && PROTOCOL.spoken.includes(asked)) response.headers.set(PROTOCOL.header, asked);
+        return response;
+      };
       try {
-        return await route(await gather(request, from ? networkOf(from) : null));
+        return inVersion(await route(await gather(request, from ? networkOf(from) : null)));
       } catch (e) {
-        if (e instanceof HttpError) return json(e.status, { error: e.code, ...(e.detail ? { detail: e.detail } : {}) });
+        if (e instanceof HttpError) return inVersion(json(e.status, { error: e.code, ...(e.detail ? { detail: e.detail } : {}) }));
         console.error("relay: internal error:", e instanceof Error ? e.message : e);
-        return json(500, { error: "internal" });
+        return inVersion(json(500, { error: "internal" }));
       }
     },
     waiting: () => [...waiters.values()].reduce((n, set) => n + set.size, 0),

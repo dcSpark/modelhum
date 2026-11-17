@@ -7,7 +7,11 @@ import { sqliteSql } from "../relay/src/node.ts";
 import { b64, clerk, ISSUER, signedIn, strangerKey } from "./fake-clerk.ts";
 
 /** The id that the machine of a device made for itself. In these tests each device name of an identity is one machine. */
-/** The header that this version of the client sends with every request. */
+/**
+ * The header of a client from before machines kept their own messages, which the relay serves
+ * as it did (rule P-17). Most tests here call as that client, since most of what the relay does
+ * is the same for both. `keeping` calls as this version's client, whose machine keeps them.
+ */
 const PROTOCOL_HEADER = { "handoff-protocol": "2" };
 const machineOf = (device: string) => `machine-of-${device.toLowerCase()}`;
 
@@ -22,11 +26,11 @@ function start(options: Partial<RelayOptions> = {}) {
   const relay = createRelay({ sql: sqliteSql(":memory:"), now: () => clock, maxWaitMs: 1500, ...options });
   // A call is made as this version's client makes it, with the protocol header, unless a test
   // makes it as a client from before devices and encryption, with protocol: false.
-  const call = async (method: string, path: string, opts: { token?: string; body?: object; signal?: AbortSignal; protocol?: false; from?: string } = {}): Promise<Answer> => {
+  const call = async (method: string, path: string, opts: { token?: string; body?: object; signal?: AbortSignal; protocol?: false | string; from?: string } = {}): Promise<Answer> => {
     const response = await relay.handle(
       new Request(`https://relay.test${path}`, {
         method,
-        headers: { ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}), ...(opts.protocol === false ? {} : PROTOCOL_HEADER) },
+        headers: { ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}), ...(opts.protocol === false ? {} : typeof opts.protocol === "string" ? { "handoff-protocol": opts.protocol } : PROTOCOL_HEADER) },
         body: opts.body ? JSON.stringify(opts.body) : undefined,
         signal: opts.signal,
       }),
@@ -56,6 +60,9 @@ function start(options: Partial<RelayOptions> = {}) {
 // ---- what a client does around a message ------------------------------------------------------
 
 type Call = ReturnType<typeof start>["call"];
+
+/** The same calls, made as a client whose machine keeps its agents' messages (rule P-16). */
+const keeping = (call: Call): Call => (method, path, opts = {}) => call(method, path, { ...opts, protocol: "3" });
 
 interface Message {
   to?: string;
@@ -2208,4 +2215,159 @@ test("front page: settings are shown as text, a relay without the installer offe
   assert.match(steps, /makes an account when a person signs in[\s\S]*opens the relay's page in this machine's browser[\s\S]*each AI program on the machine[\s\S]*in a browser on any device[\s\S]*run it again/);
   assert.match(steps, /this relay cannot read them/);
   assert.match(steps, /--invite <code>/);
+});
+
+// ---- machines that keep their own messages (rules P-16 to P-18) -------------------------------
+
+const DAY = 24 * 60 * 60 * 1000;
+
+test("P-17: a message is gone from the relay once it is read, when both machines keep their own, and stays for its 30 days when either does not", async () => {
+  const { call, pair, tick } = start();
+  const { ana, bob } = await pair();
+  const kept = keeping(call);
+
+  // Both machines keep their own. The sender is told who it reached, as a listing would name them.
+  const sent = await sendSealed(kept, ana, { to: "bob@acme.test", body: "kept on both machines" });
+  assert.equal(sent.status, 201);
+  assert.deepEqual(sent.body.to, { email: "bob@acme.test", name: "Bob", device: "studio", agent: "main", address: "bob@acme.test/studio/main", verified: false });
+  const id = sent.body.id as string;
+  assert.equal((await open(kept, bob, id)).body, "kept on both machines");
+  assert.equal((await kept("GET", `/v1/messages/${id}`, { token: ana })).body.state, "queued", "until it is read, the relay holds it for both");
+  assert.deepEqual((await kept("POST", `/v1/messages/${id}/read`, { token: bob })).body, { state: "read" });
+  for (const token of [ana, bob]) assert.equal((await kept("GET", `/v1/messages/${id}`, { token })).body.error, "no_such_message");
+  assert.deepEqual([(await kept("GET", "/v1/sent", { token: ana })).body.messages, (await kept("GET", "/v1/inbox?all=1", { token: bob })).body.messages], [[], []], "no listing has it either");
+  assert.equal((await kept("POST", `/v1/messages/${id}/read`, { token: bob })).status, 404, "it is read once");
+
+  // Its sender's machine keeps nothing, so the relay keeps it, as it did.
+  const fromBefore = (await sendSealed(call, ana, { to: "bob@acme.test", body: "its sender keeps nothing" })).body.id as string;
+  await kept("POST", `/v1/messages/${fromBefore}/read`, { token: bob });
+  assert.equal((await open(call, ana, fromBefore)).body, "its sender keeps nothing");
+  assert.equal((await call("GET", `/v1/messages/${fromBefore}`, { token: ana })).body.state, "read");
+
+  // Its reader's machine keeps nothing, so the relay keeps it for that reader.
+  const toBefore = (await sendSealed(kept, ana, { to: "bob@acme.test", body: "its reader keeps nothing" })).body.id as string;
+  await call("POST", `/v1/messages/${toBefore}/read`, { token: bob });
+  assert.equal((await open(call, bob, toBefore)).body, "its reader keeps nothing");
+  assert.equal((await call("GET", "/v1/inbox?all=1", { token: bob })).body.messages.length, 2);
+
+  // What stays, stays for 30 days, like every message before.
+  tick(31 * DAY);
+  await sendSealed(kept, ana, { to: "bob@acme.test", body: "a month later" });
+  for (const old of [fromBefore, toBefore]) assert.equal((await call("GET", `/v1/messages/${old}`, { token: bob })).status, 404);
+});
+
+test("P-17: an answer is in the version that the client asked in, and a version that the relay does not speak is told to update", async () => {
+  const { relay, join } = start();
+  const ana = await join("ana@acme.test");
+  const ask = (version?: string) => relay.handle(new Request("https://relay.test/v1/me", { headers: { authorization: `Bearer ${ana}`, ...(version ? { "handoff-protocol": version } : {}) } }));
+  for (const version of ["2", "3"]) {
+    const answer = await ask(version);
+    assert.deepEqual([answer.status, answer.headers.get("handoff-protocol")], [200, version]);
+  }
+  for (const version of [undefined, "1", "4"]) {
+    const answer = await ask(version);
+    assert.deepEqual([answer.status, ((await answer.json()) as { error: string }).error], [426, "update_required"]);
+  }
+});
+
+test("P-18: the relay owes the sender of a kept message the word that it arrived, was read, or can no longer be read, until its machine collects that", async () => {
+  const { call, pair, tick } = start();
+  const { ana, bob } = await pair();
+  const kept = keeping(call);
+  const owed = async (token: string) => ((await kept("GET", "/v1/receipts", { token })).body.receipts as { id: string; state: string }[]).map((r) => [r.id, r.state]);
+  const ack = async (token: string, id: string, state: string) => (await kept("POST", "/v1/receipts/ack", { token, body: { receipts: [{ id, state }] } })).body;
+
+  const id = (await sendSealed(kept, ana, { to: "bob@acme.test", body: "one" })).body.id as string;
+  assert.deepEqual(await owed(ana), [], "nothing yet: the relay has it, and that is all");
+  // The agent it is for lists it: delivered.
+  const listed = (await kept("GET", "/v1/inbox", { token: bob })).body;
+  assert.deepEqual([listed.messages.length, listed.receipts], [1, 0]);
+  assert.deepEqual(await owed(ana), [[id, "delivered"]]);
+  assert.equal((await kept("GET", "/v1/inbox", { token: ana })).body.receipts, 1, "an inbox says how many receipts wait");
+  assert.equal("receipts" in (await call("GET", "/v1/inbox", { token: ana })).body, false, "and says nothing of them to a client from before");
+  assert.deepEqual(await owed(bob), [], "a receipt is for the agent that sent the message");
+  // It reads it: one receipt for one message, which moved on.
+  await kept("POST", `/v1/messages/${id}/read`, { token: bob });
+  assert.deepEqual(await owed(ana), [[id, "read"]]);
+  // The sender's machine tells the relay what it has kept. A receipt that moved on since stays.
+  assert.deepEqual(await ack(ana, id, "delivered"), { receipts: 1 });
+  assert.deepEqual(await ack(bob, id, "read"), { receipts: 0 }, "and nobody else's word lets go of it");
+  assert.deepEqual(await owed(ana), [[id, "read"]]);
+  assert.deepEqual(await ack(ana, id, "read"), { receipts: 0 });
+  assert.deepEqual(await owed(ana), []);
+  for (const receipts of [[{ id: "x", state: "read" }], [{ id, state: "queued" }], "all"]) {
+    assert.equal((await kept("POST", "/v1/receipts/ack", { token: ana, body: { receipts } })).body.error, "bad_receipts");
+  }
+
+  // Rule P-11: what an agent had not read when it was removed, nobody can read. The relay lets
+  // go of it, and its sender is told.
+  const codex = await addAgent(call, bob, "codex");
+  const lost = (await sendSealed(kept, ana, { to: "bob@acme.test/studio/codex", body: "codex never reads this" })).body.id as string;
+  assert.deepEqual(await inboxIds(kept, codex), [lost]);
+  // A message that codex sent, and that nobody collects a receipt for once it is gone.
+  const orphan = (await sendSealed(kept, codex, { to: "ana@acme.test", body: "from an agent that is removed next" })).body.id as string;
+  await kept("GET", "/v1/inbox", { token: ana });
+  assert.equal((await kept("POST", "/v1/agents/remove", { token: bob, body: { device: "studio", agent: "codex" } })).status, 200);
+  assert.deepEqual(await owed(ana), [[lost, "undelivered"]]);
+  assert.equal((await kept("GET", `/v1/messages/${lost}`, { token: ana })).status, 404);
+  assert.equal((await kept("GET", `/v1/messages/${orphan}`, { token: ana })).status, 200, "what a removed agent sent is still there for its reader");
+  await kept("POST", `/v1/messages/${orphan}/read`, { token: ana });
+  assert.deepEqual(await owed(bob), []);
+
+  // A message of a sender from before has no receipt: that sender asks the relay for its state.
+  const before = (await sendSealed(call, ana, { to: "bob@acme.test", body: "from before" })).body.id as string;
+  await kept("POST", `/v1/messages/${before}/read`, { token: bob });
+  assert.deepEqual(await owed(ana), [[lost, "undelivered"]]);
+  // A receipt that nobody collects ends after 30 days.
+  tick(31 * DAY);
+  await sendSealed(kept, ana, { to: "bob@acme.test", body: "a month later" });
+  assert.deepEqual(await owed(ana), []);
+});
+
+test("P-18: a watcher that has collected its receipts waits until the relay owes it one", async () => {
+  const { call, pair } = start({ maxWaitMs: 300 });
+  const { ana, bob } = await pair();
+  const kept = keeping(call);
+  const id = (await sendSealed(kept, ana, { to: "bob@acme.test", body: "one" })).body.id as string;
+
+  let started = Date.now();
+  const unchanged = await kept("GET", "/v1/inbox?wait=20&unread=0&requests=0&receipts=0", { token: ana });
+  assert.ok(Date.now() - started >= 280, "waited, because nothing changed");
+  assert.equal(unchanged.body.receipts, 0);
+
+  // Bob's agent lists the message, and Ana's watcher is woken for the receipt.
+  started = Date.now();
+  let waiting = kept("GET", "/v1/inbox?wait=20&unread=0&requests=0&receipts=0", { token: ana });
+  await kept("GET", "/v1/inbox", { token: bob });
+  assert.equal((await waiting).body.receipts, 1);
+  assert.ok(Date.now() - started < 250, "it did not wait the whole time");
+  await kept("POST", "/v1/receipts/ack", { token: ana, body: { receipts: [{ id, state: "delivered" }] } });
+
+  // And again when it is read.
+  waiting = kept("GET", "/v1/inbox?wait=20&unread=0&requests=0&receipts=0", { token: ana });
+  await kept("POST", `/v1/messages/${id}/read`, { token: bob });
+  assert.equal((await waiting).body.receipts, 1);
+  // A caller that does not collect receipts is not woken by one.
+  started = Date.now();
+  await kept("GET", "/v1/inbox?wait=20&unread=0&requests=0", { token: ana });
+  assert.ok(Date.now() - started >= 280);
+});
+
+test("A-14: the relay leaves where a reply goes to a client that keeps its messages, and holds a client from before to it", async () => {
+  const { call, pair } = start();
+  const { ana, bob } = await pair();
+  const kept = keeping(call);
+  const question = (await sendSealed(kept, ana, { to: "bob@acme.test", kind: "question", body: "which queue?" })).body.id as string;
+  const thread = (await kept("GET", `/v1/messages/${question}`, { token: bob })).body.thread as string;
+  await kept("POST", `/v1/messages/${question}/read`, { token: bob });
+
+  // The relay has let go of the question, so it cannot say where an answer to it goes. Bob's
+  // client decided that from what it keeps, and the relay takes the answer as it is signed.
+  const answer = await kept("POST", "/v1/messages", { token: bob, body: await draft(kept, bob, "ana@acme.test", { title: "", body: "the retry queue" }, { kind: "answer", re: question, thread }) });
+  assert.equal(answer.status, 201, JSON.stringify(answer.body));
+  // A client from before keeps nothing, so every message it may reply to is still here, and a
+  // reply that names one that is not is refused, as it was.
+  const refused = await call("POST", "/v1/messages", { token: bob, body: await draft(call, bob, "ana@acme.test", { title: "", body: "to nothing" }, { kind: "answer", re: question, thread }) });
+  assert.deepEqual([refused.status, refused.body.error], [400, "bad_re"]);
+  assert.equal((await call("POST", "/v1/messages", { token: bob, body: await draft(call, bob, "ana@acme.test", { title: "", body: "an answer to no question" }, { kind: "answer" }) })).body.error, "bad_re");
 });
