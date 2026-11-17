@@ -536,6 +536,35 @@ function answeredWith(text) {
   $("code").value = "";
   only("code-form");
   say("");
+  return line;
+}
+
+// An approval is done once the machine picks it up. A setup that an AI runs stops waiting after
+// a minute, so the line says what to do when the machine does not, and that it is set up once it is.
+async function follow(line, code, approved) {
+  const started = Date.now();
+  let told = false;
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    let state;
+    try {
+      state = (await ask("/v1/links/answered", { code })).state;
+    } catch (e) {
+      if (e.code === "no_such_code") {
+        line.textContent = approved + " That machine did not pick it up in time. Run setup on it again for a new code.";
+        return;
+      }
+      continue;
+    }
+    if (state === "collected") {
+      line.textContent = approved + " That machine is set up.";
+      return;
+    }
+    if (!told && Date.now() - started > 8000) {
+      told = true;
+      line.textContent = approved + " That machine has not picked it up yet. If an AI there said that it stopped waiting, tell it that you approved, and it finishes. A Mac with the Handoff app open finishes by itself. The approval holds for 10 minutes.";
+    }
+  }
 }
 
 async function answer(approve) {
@@ -543,8 +572,9 @@ async function answer(approve) {
   const agents = [...document.querySelectorAll("#choices input:checked")].map((box) => box.value);
   try {
     const done = await ask("/v1/links/answer", { code, approve, ...(approve ? { address: shown.address, agents } : {}) });
-    const them = done.state === "approved" && done.agents.length === 1 ? "it" : "them";
-    answeredWith(done.state === "approved" ? "Approved " + listed(done.agents) + ". The machine sets " + them + " up by itself." : "Declined. That machine gets no agent.");
+    if (done.state !== "approved") return void answeredWith("Declined. That machine gets no agent.");
+    const approved = "Approved " + listed(done.agents) + ".";
+    follow(answeredWith(approved + " Waiting for that machine to pick it up."), code, approved);
   } catch (e) {
     // The machine would get another device by now, so the person sees that one before they approve.
     if (e.code === "address_changed") return look(code, "This changed since you looked at it. Check the address again.");

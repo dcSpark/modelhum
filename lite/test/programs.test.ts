@@ -1,7 +1,8 @@
-// Which agent a program on a machine acts as (rule A-19), and the skill that each program gets
-// with its agent (rule A-20), on a relay with sign-in. These tests have a relay of their own,
-// because each machine that waits for the person counts against the one network address that
-// all test machines share.
+// How the AI programs on a machine get their agents on a relay with sign-in: a setup that stopped
+// waiting before the person approved (rule A-18), which agent a program acts as (rule A-19), and
+// the skill that each program gets with its agent (rule A-20). These tests have a relay of their
+// own, because each machine that waits for the person counts against the one network address
+// that all test machines share.
 
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -16,18 +17,26 @@ type Machine = ReturnType<typeof machine>;
 
 const CODE_SHOWN = /enter the code ([A-Z]{4}-[A-Z]{4})\n/;
 
-/** Runs setup, and approves the machine as the page does, with the agents the person ticked: all of them unless the test says. Returns what setup printed. */
-async function setUp(who: Machine, email: string, extra: Record<string, string> = {}, ticked?: string[]): Promise<string> {
-  const asking = who.start(["setup"], undefined, extra);
-  const code = await until(() => CODE_SHOWN.exec(asking.output().stdout)?.[1] ?? (asking.ended() && assert.fail(`setup ended: ${asking.output().stderr}`)), "the code");
-  const person = signedIn(Date.now, email, { name: "Person" });
+/** A request to the relay as the signed-in person whose email this is. */
+const asPerson = (email: string, path: string, body: object) =>
+  fetch(`${relay.url}${path}`, { method: "POST", headers: { authorization: `Bearer ${signedIn(Date.now, email, { name: "Person" })}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+
+/** Answers a machine's code as the page does: approves it with the agents the person ticked, all of them unless the test says, or declines it. */
+async function answer(email: string, code: string, approve = true, ticked?: string[]): Promise<void> {
   const ask = async (path: string, body: object) => {
-    const response = await fetch(`${relay.url}${path}`, { method: "POST", headers: { authorization: `Bearer ${person}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+    const response = await asPerson(email, path, body);
     assert.equal(response.status, 200, `${path}: ${await response.clone().text()}`);
     return (await response.json()) as { address: string; agents: { agent: string }[] };
   };
   const seen = await ask("/v1/links/look", { code });
-  await ask("/v1/links/answer", { code, approve: true, address: seen.address, agents: ticked ?? seen.agents.map((a) => a.agent) });
+  await ask("/v1/links/answer", approve ? { code, approve, address: seen.address, agents: ticked ?? seen.agents.map((a) => a.agent) } : { code, approve });
+}
+
+/** Runs setup, and approves the machine as the page does. Returns what setup printed. */
+async function setUp(who: Machine, email: string, extra: Record<string, string> = {}, ticked?: string[]): Promise<string> {
+  const asking = who.start(["setup"], undefined, extra);
+  const code = await until(() => CODE_SHOWN.exec(asking.output().stdout)?.[1] ?? (asking.ended() && assert.fail(`setup ended: ${asking.output().stderr}`)), "the code");
+  await answer(email, code, true, ticked);
   const done = await asking.done;
   assert.equal(done.code, 0, done.stderr);
   return done.stdout;
@@ -45,6 +54,45 @@ const write = (file: string, text: string) => {
 
 /** Where a program reads the Handoff skill: .claude for Claude Code, .agents for Codex, .hermes for Hermes. */
 const skillOf = (who: Machine, folder: string) => join(who.userHome, folder, "skills", "handoff", "SKILL.md");
+
+test("A-18: a setup that stopped waiting finishes when the machine's status is looked at, once the person approved", { skip }, async () => {
+  const kit = machine("kit");
+  withPrograms(kit, ".claude", ".codex");
+  // An AI runs setup, and it stops waiting before the person approves.
+  const asked = await kit.run(["setup", "--wait", "0"], undefined, { CLAUDECODE: "1" });
+  assert.equal(asked.code, 3);
+  const code = CODE_SHOWN.exec(asked.stdout)![1]!;
+  // Status names the request that waits, with the page and the code that approve it.
+  type Status = { setUp: boolean; asking: { code: string; page: string } | null; agents: { address: string; program: string | null }[] };
+  const before = JSON.parse(await kit.ok(["status", "--json"])) as Status;
+  assert.deepEqual([before.setUp, before.asking?.code, before.asking?.page], [false, code, `${relay.url}/link`]);
+  assert.ok(
+    (await kit.ok(["status"])).startsWith(
+      `This machine waits for the person to approve it: open ${relay.url}/link in a browser, sign in, and enter the code ${code}. Once they approve, handoff status or handoff setup finishes setting it up.\n`,
+    ),
+  );
+
+  // The person approves. The page learns that the machine has not picked it up yet.
+  await answer("kit@acme.test", code);
+  const answered = async (email: string) => {
+    const response = await asPerson(email, "/v1/links/answered", { code });
+    return response.ok ? ((await response.json()) as { state: string }).state : response.status;
+  };
+  assert.equal(await answered("kit@acme.test"), "approved");
+  // The next look sets the machine up, as the Handoff app's look every 20 seconds does.
+  const after = JSON.parse(await kit.ok(["status", "--json"])) as Status;
+  assert.deepEqual([after.setUp, after.asking, after.agents.map((a) => [a.address, a.program])], [true, null, [["kit@acme.test/kit/claude", "claude"], ["kit@acme.test/kit/codex", "codex"]]]);
+  assert.equal(await answered("kit@acme.test"), "collected", "the page says that the machine is set up");
+  assert.equal(await answered("someone@acme.test"), 404, "only the person who approved is told");
+
+  // A request that the person declined goes when status looks, and the machine stays as it was.
+  const lee = machine("lee");
+  const declined = CODE_SHOWN.exec((await lee.run(["setup", "--wait", "0"], undefined, { CLAUDECODE: "1" })).stdout)![1]!;
+  await answer("lee@acme.test", declined, false);
+  const gone = JSON.parse(await lee.ok(["status", "--json"])) as Status;
+  assert.deepEqual([gone.setUp, gone.asking], [false, null]);
+  assert.equal(existsSync(join(lee.home, "link.json")), false);
+});
 
 test("A-19: a program that the person unticked acts as no other program's agent, and can add its own", { skip }, async () => {
   const sam = machine("sam");

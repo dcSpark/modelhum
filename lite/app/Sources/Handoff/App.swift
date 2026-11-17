@@ -177,6 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   ///   add-agent <program>                           gives an AI on this Mac its agent
   ///   set-up                                        sets this Mac up, as the person approves it on the page
   ///   open-code <code>                              opens the page that approves another computer's code
+  ///   open-waiting                                  opens the page for this Mac's request that waits
   ///   rename-agent <device>/<agent> <new name>
   ///   remove-agent <device>/<agent>
   ///   default-agent <device>/<agent>                the person's email now reaches it
@@ -207,6 +208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     case "remove-contact": await model.remove(person(value(0)))
     case "add-agent": await model.addAgent(for: value(0))
     case "set-up": await model.setUpThisMac()
+    case "open-waiting": model.openWaitingRequest()
     case "open-code":
       guard let code = AppModel.linkCode(value(0)) else { return unknown("not a code: \(value(0))") }
       model.approveCode(code)
@@ -260,6 +262,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "agents": model.agentRows.map { ["name": $0.name, "device": $0.device, "address": $0.address, "here": $0.here, "program": $0.program ?? "", "default": flag($0.isDefault), "deviceDefault": flag($0.deviceDefault)] },
       "hooks": (model.status?.hooks ?? []).map { ["program": $0.program, "on": $0.on] },
       "programs": model.programsHere,
+      "asking": model.status?.asking?.code ?? "",
       "unconnected": model.unconnectedHere,
       "watcher": model.status?.watcher.service ?? false,
       "openAtLogin": model.status?.menu.atLogin ?? false,

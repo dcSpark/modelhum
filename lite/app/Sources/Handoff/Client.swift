@@ -44,6 +44,13 @@ struct ClientStatus: Decodable {
     let service: Bool
   }
 
+  /// A request of this Mac that waits for the person to approve it on the relay's page.
+  struct Asking: Decodable, Hashable {
+    let code: String
+    let page: String
+    let expires: Double
+  }
+
   struct Menu: Decodable {
     let available: Bool
     let atLogin: Bool
@@ -70,6 +77,8 @@ struct ClientStatus: Decodable {
   let hooks: [Hook]
   /// The AI programs on this Mac, whether or not they have an agent. Nil from a client before 0.5.3.
   let programs: [String]?
+  /// The request that waits for the person, which `handoff status` finishes once they approve.
+  let asking: Asking?
   let watcher: Watcher
   let menu: Menu
 }

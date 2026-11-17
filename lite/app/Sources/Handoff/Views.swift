@@ -559,6 +559,11 @@ struct ComputersCard: View {
         ProgressView().controlSize(.small)
         Text("Approve this Mac on the page in your browser. This waits up to ten minutes.").foregroundStyle(Theme.textSecondary)
       }
+    } else if let asking = model.status?.asking {
+      // An AI here asked, and stopped waiting. The app finishes it once the person approves.
+      Text(verbatim: "An AI here asked to set this Mac up, with the code \(asking.code). Approve it on the page, and this Mac finishes setting up by itself.")
+        .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+      Button("Open the page") { model.openWaitingRequest() }.buttonStyle(PrimaryButton())
     } else if model.relayHasSignIn {
       Button("Set up this Mac") { Task { await model.setUpThisMac() } }.buttonStyle(PrimaryButton())
     } else {

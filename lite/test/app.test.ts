@@ -59,6 +59,8 @@ interface Seen {
   /** The AI programs on this Mac, and those of them that have no agent here yet. */
   programs: string[];
   unconnected: string[];
+  /** The code of this Mac's request that waits for the person, or "". */
+  asking: string;
   watcher: boolean;
   openAtLogin: boolean;
   /** Where the app stands with a newer release: "unknown", "available 9.9.9", "installed 9.9.9", "failed: …". */
@@ -169,6 +171,28 @@ test("connections: the person sets this Mac up, adds an AI that came later, and 
     assert.equal(wrong.code, 1, `${typed}: ${wrong.out}`);
   }
   assert.equal(readFileSync(opened, "utf8").trim().split("\n").length, lines);
+});
+
+test("connections: a setup that an AI on this Mac started finishes in the app once the person approves", { skip }, async () => {
+  const gus = machine("gus");
+  const token = () => person("gus@acme.test", "Gus Park");
+  mkdirSync(join(gus.userHome, ".claude"), { recursive: true });
+  // An AI ran setup and stopped waiting, as it does after a minute.
+  const asked = await gus.run(["setup", "--wait", "0"], undefined, { CLAUDECODE: "1" });
+  const code = /enter the code ([A-Z]{4}-[A-Z]{4})\n/.exec(asked.stdout)![1]!;
+  const waiting = await press(gus, token(), "show");
+  assert.deepEqual([waiting.asking, waiting.agents], [code, []]);
+  // Connections opens the page for it.
+  const opened = gus.env({}).HANDOFF_OPEN_FILE!;
+  const before = existsSync(opened) ? readFileSync(opened, "utf8").trim().split("\n").length : 0;
+  await press(gus, token(), "open-waiting");
+  const lines = readFileSync(opened, "utf8").trim().split("\n");
+  assert.deepEqual([lines.length, lines.at(-1)], [before + 1, `${relay.url}/link#${code}`]);
+  // The person approves, and the app's next look sets this Mac up, with nothing more to do.
+  const seen = (await (await asPerson(token(), "/v1/links/look", { code })).json()) as { address: string };
+  assert.equal((await asPerson(token(), "/v1/links/answer", { code, approve: true, address: seen.address, agents: ["claude"] })).status, 200);
+  const done = await press(gus, token(), "show");
+  assert.deepEqual([done.asking, done.agents.map((a) => [a.address, a.program])], ["", [["gus@acme.test/gus/claude", "claude"]]]);
 });
 
 test("the app lists the person's agents that this Mac holds no key for, and the person removes one", { skip }, async () => {

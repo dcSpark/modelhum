@@ -526,6 +526,13 @@ final class AppModel: ObservableObject {
     return "\(letters.prefix(4))-\(letters.suffix(4))"
   }
 
+  /// Opens the page for this Mac's request that waits, with its code in it.
+  func openWaitingRequest() {
+    guard let asking = status?.asking, var page = URLComponents(string: asking.page) else { return }
+    page.fragment = asking.code
+    if let url = page.url { AppModel.openInBrowser(url) }
+  }
+
   /// Opens the relay's page with another computer's code in it, where the person approves that
   /// computer. The code goes after #, so it stays in the browser and reaches no server's log.
   func approveCode(_ code: String) {

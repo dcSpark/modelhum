@@ -67,9 +67,13 @@ test("A-18: in a browser, the page that setup opens has its code, and the person
     assert.deepEqual([await page.run(text("#approve")), await page.run("document.querySelector('#approve').disabled")], ["Tick an AI to approve", true]);
     await page.run(`for (const box of document.querySelectorAll(".choice input")) box.click()`);
     await page.run(`document.querySelector("#approve").click()`);
+    // The machine waits, so it picks the approval up, and the page says so.
     assert.equal(
-      await eventually(() => page.run<string>(text("#approved")), "the answer"),
-      "Approved kim@acme.test/kim/claude and kim@acme.test/kim/codex. The machine sets them up by itself.",
+      await eventually(async () => {
+        const said = await page.run<string>(text("#approved"));
+        return said.endsWith("set up.") && said;
+      }, "the machine set up"),
+      "Approved kim@acme.test/kim/claude and kim@acme.test/kim/codex. That machine is set up.",
     );
     assert.deepEqual(await page.run(`[...document.querySelectorAll(".step")].map((step) => step.dataset.state)`), ["done", "done", "current", "current"]);
     assert.equal(await page.run<boolean>(`document.querySelector("#more-slot").contains(document.querySelector("#code-form"))`), true, "the next code goes in the step for other machines");
@@ -155,8 +159,9 @@ test("A-18: in a browser, the person approves the machine that the page shows, a
     assert.equal(await page.run(text("#asks")), "A machine asks to be your device mia@acme.test/mia-shed, with an agent for each AI that you tick.");
     await page.run(`document.querySelector("#approve").click()`);
     await eventually(() => page.run<boolean>(`${stateOf("more")} === "current"`), "the step for other machines");
-    assert.equal(await page.run(text("#approved")), "Approved mia@acme.test/mia-shed/main. The machine sets it up by itself.");
+    assert.equal(await page.run(text("#approved")), "Approved mia@acme.test/mia-shed/main. Waiting for that machine to pick it up.");
     assert.match((await setups[1]!.done).stdout, /\nReady\. You are mia@acme\.test\/mia-shed\/main /);
+    await eventually(() => page.run<boolean>(`${text("#approved")} === "Approved mia@acme.test/mia-shed/main. That machine is set up."`), "the machine set up");
     assert.equal(setups[0]!.ended(), false, "the other machine still waits");
 
     // The other machine's code goes in the step for other machines.

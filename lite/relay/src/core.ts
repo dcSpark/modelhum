@@ -1355,6 +1355,19 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(200, { state: "approved", address: placed, agents: chosen.map((a) => fullAddress(me.email, { device, name: a.agent })) });
   }
 
+  /**
+   * Whether the machine picked up what the person answered. The page asks after an approval, so
+   * that it says when the machine is set up, and what to do when the setup that asked stopped
+   * waiting (rule A-18). Only the person who answered is told.
+   */
+  function answeredLink(call: Call): Response {
+    const me = authenticatePerson(call);
+    bodyOf(call);
+    const link = call.linkHash === null ? undefined : sql.all<LinkRow>("SELECT * FROM link_requests WHERE code_hash = ? AND account = ? AND expires_at >= ?", call.linkHash, me.id, now())[0];
+    if (!link) throw new HttpError(404, "no_such_code", "no request that you approved has this code any more");
+    return json(200, { state: link.answer, expires: link.expires_at });
+  }
+
   function collectLink(call: Call): Response {
     bodyOf(call);
     const link = call.pollHash === null ? undefined : sql.all<LinkRow>("SELECT * FROM link_requests WHERE poll_hash = ? AND expires_at >= ?", call.pollHash, now())[0];
@@ -1987,6 +2000,9 @@ export function createRelay(opts: RelayOptions): Relay {
   //                              Both: 404 no_such_code for a code that no request waits with,
   //                              which counts against the person, 429 too_many_tries after 10 of
   //                              those in 15 minutes, and 409 answered.
+  //   POST /v1/links/answered    person  { code: CODE } -> { state: "approved" | "collected", expires }
+  //                              For a request that this person approved: whether the machine
+  //                              collected it. 404 no_such_code once it expired.
   //   GET  /link                 anyone  the page where the person signs in, enters the code, and answers
   function route(call: Call): Response | Promise<Response> {
     const { request, url } = call;
@@ -2020,6 +2036,7 @@ export function createRelay(opts: RelayOptions): Relay {
     if (method === "POST" && path === "/v1/links/poll") return collectLink(call);
     if (method === "POST" && path === "/v1/links/look") return lookAtLink(call);
     if (method === "POST" && path === "/v1/links/answer") return answerLink(call);
+    if (method === "POST" && path === "/v1/links/answered") return answeredLink(call);
     if (method === "POST" && path === "/v1/agents/keys") return setKeys(call);
     if (method === "GET" && path === "/v1/keys") return keysFor(call);
     if (method === "POST" && path === "/v1/devices/default") return setDefault(call, "device");

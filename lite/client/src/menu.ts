@@ -12,6 +12,7 @@ import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, plural, PROGRAMS, programsHere, RelayError, settle, unmarked, VERSION, who, whoAmI, writeAtomic, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
 import { hooksState, launchdStart, run, watcherState, xml } from "./notices.ts";
+import { finishApproved, type Waiting } from "./link.ts";
 
 const MENU_LABEL = "io.dcspark.handoff.menu";
 const menuPlist = () => join(homedir(), "Library", "LaunchAgents", `${MENU_LABEL}.plist`);
@@ -48,11 +49,15 @@ interface Status {
   hooks: ReturnType<typeof hooksState>;
   /** The AI programs on this machine, by the folders they keep, whether or not they have an agent. */
   programs: string[];
+  /** This machine's request that waits for the person to approve it, with the page and the code. */
+  asking: Waiting | null;
   watcher: { running: boolean; service: boolean };
   menu: { available: boolean; atLogin: boolean };
 }
 
 async function gather(): Promise<Status> {
+  // A setup that stopped waiting finishes here once the person approved it (rule A-18).
+  const asking = await finishApproved().catch(() => null);
   const watcher = watcherState();
   const before = loadStored();
   const status: Status = {
@@ -72,6 +77,7 @@ async function gather(): Promise<Status> {
     outgoing: [],
     hooks: hooksState(),
     programs: programsHere(),
+    asking,
     watcher: { running: watcher.running, service: watcher.service },
     menu: { available: platform() === "darwin" && appProgram() !== null, atLogin: platform() === "darwin" && existsSync(menuPlist()) },
   };
@@ -135,8 +141,10 @@ export async function status(args: Args): Promise<void> {
   const s = await gather();
   if (flag(args, "json") === "true") return out(JSON.stringify(s, null, 2));
 
-  if (!s.setUp) out(NOT_SET_UP);
-  else {
+  if (!s.setUp) {
+    if (s.asking) out(`This machine waits for the person to approve it: open ${s.asking.page} in a browser, sign in, and enter the code ${s.asking.code}. Once they approve, handoff status or handoff setup finishes setting it up.`);
+    else out(NOT_SET_UP);
+  } else {
     out(`${who({ email: s.email!, name: s.name! })} on ${s.relay}`);
     if (s.problem) out(`The relay could not be asked: ${s.problem}`);
     out(`Device: ${s.device}`);
