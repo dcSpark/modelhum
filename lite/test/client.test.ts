@@ -819,6 +819,26 @@ test("P-17: what a machine sent and read before it kept its own stays on the rel
   assert.match(await may.ok(["read", old]), /This agent read it before/);
 });
 
+test("P-16: a message between two agents of one machine that its reader kept first is its sender's too", async () => {
+  const tess = machine("tess");
+  const [claude, codex] = [{ CLAUDECODE: "1" }, { CODEX_THREAD_ID: "t" }];
+  await tess.ok(["setup", "--email", "tess@acme.test", "--name", "Tess"], undefined, claude);
+  await tess.ok(["agents", "add"], undefined, codex);
+  // Claude's client was from before machines kept their own, so it kept nothing of what it sent.
+  const id = await tess.sendRaw("claude", "tess@acme.test/tess/codex", { title: "KEPT-BY-ITS-READER", body: "sent before this machine kept its messages" }, undefined, { protocol: "2" });
+  const file = join(tess.home, "messages", `${id}.json`);
+  type File = { sentWith: string | null; readAt: number | null; state: string };
+  const kept = () => JSON.parse(readFileSync(file, "utf8")) as File;
+
+  // Codex reads it, and the machine keeps it as what codex read.
+  await tess.ok(["read", id], undefined, codex);
+  assert.deepEqual([kept().sentWith, typeof kept().readAt], [null, "number"]);
+  // It is what claude sent too, by claude's signature, and claude's listing has it with its title.
+  assert.match(await tess.ok(["sent"], undefined, claude), new RegExp(`^1 sent message:\n  ${id}  message  to tess@acme\\.test/tess/codex  read  .*  "KEPT-BY-ITS-READER"\n`));
+  assert.deepEqual([kept().sentWith, typeof kept().readAt, kept().state], [tess.config().agents.claude!.keys.sign.public, "number", "read"], "and what codex read of it stays");
+  assert.match(await tess.ok(["read", id], undefined, claude), /from: you, to tess@acme\.test\/tess\/codex \("Tess"\) \(read\)/);
+});
+
 test("an agent named main takes the name of the program it is used from", async () => {
   const eli = machine("eli");
   const inClaude = { CLAUDECODE: "1" };

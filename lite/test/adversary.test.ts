@@ -321,6 +321,9 @@ test("P-15: text from before encryption that the relay still holds is shown in t
   assert.match(shown[2]!.held!, /it is not signed/);
   const listed = (JSON.parse(await pia.ok(["conversations", "--json"])) as { conversations: { id: string; messages: number; unread: number }[] }).conversations;
   assert.deepEqual(listed.map((c) => [c.id, c.messages, c.unread]), [["pia@acme.test/pia/claude~quy@acme.test/quy/claude", 3, 1]]);
+  // What its agent sent then is in its listing of what it sent, from the relay, without a title.
+  assert.match(await pia.ok(["sent"]), new RegExp(`^1 sent message:\n  ${sent}  message  to quy@acme\\.test/quy/claude  read  `));
+  assert.doesNotMatch(await pia.ok(["sent"]), /Old and sent|PLAIN-SENT/);
   assert.equal(existsSync(join(pia.home, "messages")), false, "text with no signature is shown from the relay, and never kept");
 });
 

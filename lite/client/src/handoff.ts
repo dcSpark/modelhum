@@ -564,7 +564,11 @@ async function send(args: Args): Promise<void> {
       state: "queued", contactSince: null, toYou: false, sealed, envelope, fromAnswer: null,
     };
     try {
-      await keep(envelope.id, (before) => before ?? { v: 1, message, sentWith: config.keys.sign.public, signer: null, readAt: null, told: true, state: "queued", stateAt: Date.now() });
+      // An agent of this machine that it is for may have read and kept it already. It is then
+      // this agent's too.
+      await keep(envelope.id, (before) =>
+        before ? { ...before, sentWith: before.sentWith ?? config.keys.sign.public } : { v: 1, message, sentWith: config.keys.sign.public, signer: null, readAt: null, told: true, state: "queued", stateAt: Date.now() },
+      );
     } catch (e) {
       out(`This machine could not keep its copy of it (${e instanceof Error ? e.message : "it could not be written"}), so it will not show in this machine's conversations.`);
     }
@@ -839,12 +843,13 @@ async function sent(args: Args): Promise<void> {
   const config = await ready();
   const all = flag(args, "all") === "true";
   // Rules P-16 and P-18: what this agent sent is kept on this machine, with what the relay said
-  // of it since. With --all, the relay adds what the person's agents on other machines sent and
-  // that still waits there.
+  // of it since. The relay adds what it lists and this machine does not keep: text from before
+  // encryption, which has no signature, and with --all what the person's agents on other
+  // machines sent and that still waits there.
   const listed = await syncSent(config, all);
   const kept = keptMessages().filter((k) => (all ? k.sentWith !== null : k.sentWith === config.keys.sign.public));
   const here = new Set(kept.map((k) => k.message.id));
-  const every = [...kept.map((k): FullMessage => ({ ...k.message, state: k.state })), ...(all ? listed.filter((m) => !here.has(m.id)) : [])].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+  const every = [...kept.map((k): FullMessage => ({ ...k.message, state: k.state })), ...listed.filter((m) => !here.has(m.id))].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
   const messages = every.slice(-SENT_LISTED);
   if (messages.length === 0) return out(all ? "None of your agents has sent anything yet." : "You have not sent anything yet.");
   out(every.length > messages.length ? `The newest ${messages.length} of ${plural(every.length, "sent message")}:` : `${plural(messages.length, "sent message")}:`);

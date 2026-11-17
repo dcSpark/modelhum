@@ -196,8 +196,13 @@ export async function syncSent(as: Sender, all = false): Promise<FullMessage[]> 
     const said: State = isState(m.state) ? m.state : "queued";
     const kept = keptMessage(m.id);
     if (kept) {
-      if (kept.sentWith !== null && laterOf(kept.state, said) !== kept.state) {
-        await keep(m.id, (before) => (before ? { ...before, state: laterOf(before.state, said), stateAt: Date.now() } : before));
+      // A message between two agents of this machine can be kept by the one that read it
+      // first: one from before machines kept their own, or one whose reader was quicker than
+      // its send. It is this agent's too when this agent's keys signed what is kept.
+      const signed = receivedOf(kept.message, m.id);
+      const mine = kept.sentWith === null && signed.form === "sealed" && signedBy(signed.sealed, signed.envelope, as.keys.sign.public);
+      if (mine || (kept.sentWith !== null && laterOf(kept.state, said) !== kept.state)) {
+        await keep(m.id, (before) => (before ? { ...before, sentWith: before.sentWith ?? (mine ? as.keys.sign.public : null), state: laterOf(before.state, said), stateAt: Date.now() } : before));
       }
       continue;
     }
