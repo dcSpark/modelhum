@@ -186,7 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   ///   remove-device <device>
   ///   hook <program> on|off, watcher on|off, open-at-login on|off
   ///   check-updates, update
-  ///   thread <thread-id>                            selects a conversation
+  ///   thread <conversation>                         selects a conversation, by the id that the client gives it
   ///
   /// The exit code is 3 when the action left a
   /// problem for the person, and 1 when the action or what it names is unknown.

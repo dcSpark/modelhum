@@ -246,23 +246,25 @@ test("conversations: the app shows what this Mac's agents exchanged, decrypted b
   // No sign-in is needed: the text comes from the client on this Mac, and the relay has none.
   const seen = await press(ana, "", "show");
   assert.deepEqual([seen.signedIn, seen.conversationsProblem], [false, ""]);
-  assert.deepEqual(seen.conversations.map((c) => [c.with, c.messages, c.unread, c.title, c.text, c.held !== ""]), [
-    ["Bob Lee", 1, 1, "", "", true],
-    ["ana/claude and ana/codex", 1, 1, "", "between Ana's own agents", false],
-    ["Bob Lee", 2, 1, "", "They were migrated by hand.", false],
+  // Rule A-21: everything between two agents is one conversation. The one between Ana's claude
+  // and Bob's agent holds the question, the answer, and the message that is held, which is its newest.
+  assert.deepEqual(seen.conversations.map((c) => [c.id, c.with, c.messages, c.unread, c.title, c.text, c.held !== ""]), [
+    ["ana@acme.test/ana/claude~bob@acme.test/bob/main", "Bob Lee", 3, 2, "", "", true],
+    ["ana@acme.test/ana/claude~ana@acme.test/ana/codex", "ana/claude and ana/codex", 1, 1, "", "between Ana's own agents", false],
   ]);
   assert.equal(seen.unread, 3);
-  const thread = await press(ana, "", "thread", seen.conversations[2]!.id);
-  assert.deepEqual(thread.messages.map((m) => [m.from, m.to, m.kind, m.title, m.text, m.incoming, m.encrypted, m.held]), [
+  const thread = await press(ana, "", "thread", seen.conversations[0]!.id);
+  assert.deepEqual(thread.messages.slice(0, 2).map((m) => [m.from, m.to, m.kind, m.title, m.text, m.incoming, m.encrypted, m.held]), [
     ["ana@acme.test/ana/claude", "bob@acme.test/bob/main", "question", "Backfill", text, false, true, ""],
     ["bob@acme.test/bob/main", "ana@acme.test/ana/claude", "answer", "", "They were migrated by hand.", true, true, ""],
   ]);
+  assert.equal(thread.messages.length, 3);
 
   // The held message shows why it is held, and nothing that its sender wrote.
   const held = await run(ana, "", ["--do", "thread", seen.conversations[0]!.id]);
   assert.equal(held.code, 0, held.err);
   assert.doesNotMatch(held.out, /FORGED/);
-  const [message] = seenIn(held.out).messages;
+  const message = seenIn(held.out).messages.at(-1);
   assert.deepEqual([message!.id, message!.from, message!.title, message!.text], [forged, "bob@acme.test/bob/main", "", ""]);
   assert.match(message!.held, /the signature is not the sender's/);
   assert.doesNotMatch((await run(ana, "", ["--do", "show"])).out, /FORGED/);

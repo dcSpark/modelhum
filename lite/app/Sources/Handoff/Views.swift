@@ -259,6 +259,17 @@ func counterpart(_ message: Message) -> String {
   return other.name.flatMap { $0.isEmpty ? nil : $0 } ?? other.email
 }
 
+/// Which agents a conversation is between, under the name of the person: the agent on the other
+/// side by its full address, and the agent of this Mac that talks with it. A person can have
+/// several conversations with one other person, one for each pair of agents.
+func agentsOf(_ conversation: Conversation) -> String? {
+  guard let between = conversation.between, between.count == 2 else { return nil }
+  let parts = between.map { $0.split(separator: "/") }
+  // Between two of the person's own agents, the title names both already.
+  if parts[0].first == parts[1].first { return nil }
+  return "\(between[1]) with \(parts[0].dropFirst().joined(separator: "/"))"
+}
+
 struct ConversationRow: View {
   let conversation: Conversation
   let selected: Bool
@@ -271,6 +282,9 @@ struct ConversationRow: View {
         Spacer()
         if conversation.unread > 0 { Circle().fill(Theme.brand).frame(width: 7, height: 7).help("\(conversation.unread) not read by your agents on this Mac yet") }
         Text(verbatim: clock.string(from: last.date)).font(Theme.body(10)).foregroundStyle(Theme.textTertiary)
+      }
+      if let agents = agentsOf(conversation) {
+        Text(verbatim: agents).font(Theme.body(10)).foregroundStyle(Theme.textTertiary).lineLimit(1).truncationMode(.middle)
       }
       switch last.content {
       case .held:
@@ -294,13 +308,15 @@ struct ConversationRow: View {
 struct MessageCard: View {
   let message: Message
 
-  /// How far the message got, in the words of the screen.
-  private var progress: (text: String, color: Color) {
+  /// How far a message that this side sent got, as ticks: one when the relay has it, two when
+  /// the agent it is for has listed it, and two in colour when that agent has read it. This Mac
+  /// learns it from receipts that the relay passes on.
+  private var ticks: (text: String, color: Color, help: String) {
     switch message.state {
-    case "read": ("read", Theme.success)
-    case "delivered": ("delivered", Theme.textTertiary)
-    case "undelivered": ("not delivered", Theme.warning)
-    default: ("waiting", Theme.textTertiary)
+    case "read": ("✓✓", Theme.success, "Read by the agent it is for")
+    case "delivered": ("✓✓", Theme.textTertiary, "Delivered: the agent it is for has listed it")
+    case "undelivered": ("not delivered", Theme.warning, "The agent it was for was removed before it read it")
+    default: ("✓", Theme.textTertiary, "Sent: it waits on the relay for the agent it is for")
     }
   }
 
@@ -320,7 +336,11 @@ struct MessageCard: View {
         }
         Spacer()
         Pill(text: message.kind)
-        Pill(text: progress.text, color: progress.color)
+        if mine {
+          Text(verbatim: ticks.text).font(Theme.body(12, .semibold)).foregroundStyle(ticks.color).help(ticks.help)
+        } else if message.state != "read" {
+          Pill(text: "unread", color: Theme.brand)
+        }
         Text(verbatim: clock.string(from: message.date)).font(Theme.body(10)).foregroundStyle(Theme.textTertiary)
       }
       switch message.content {

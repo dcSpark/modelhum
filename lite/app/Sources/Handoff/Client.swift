@@ -154,7 +154,10 @@ struct Message: Decodable, Identifiable, Hashable {
 }
 
 struct Conversation: Decodable, Identifiable, Hashable {
+  /// What the client names the conversation by: the full addresses of its two agents.
   let id: String
+  /// Its two agents by their full addresses: one of this Mac's first, then the agent on the other side.
+  let between: [String]?
   let messages: Int
   /// The messages for this Mac's agents that they have not read.
   let unread: Int
