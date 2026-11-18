@@ -343,7 +343,7 @@ test("conversations: the app shows what this Mac's agents exchanged, decrypted b
   // No sign-in is needed: the text comes from the client on this Mac, and the relay has none.
   const seen = await press(ana, "", "show");
   assert.deepEqual([seen.signedIn, seen.conversationsProblem], [false, ""]);
-  // Rule A-21: everything between two agents is one conversation. The one between Ana's claude
+  // Rule A-22: everything between two agents is one conversation. The one between Ana's claude
   // and Bob's agent holds the question, the answer, and the message that is held, which is its newest.
   assert.deepEqual(seen.conversations.map((c) => [c.id, c.with, c.messages, c.unread, c.title, c.text, c.held !== ""]), [
     ["ana@acme.test/ana/claude~bob@acme.test/bob/main", "Bob Lee", 3, 2, "", "", true],

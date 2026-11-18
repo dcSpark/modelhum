@@ -586,7 +586,7 @@ test("status says in one answer how the machine is set up, with nothing a sender
 test("P-13: the client gives the Handoff app the conversations of this machine's agents, and gives them to no agent", async () => {
   type Listed = { conversations: { id: string; between: [string, string]; messages: number; unread: number; last: { id: string; at: number; title: string | null; preview: string | null; incoming: boolean; encrypted: boolean; held: string | null; from: { address: string } } }[] };
   type One = { id: string; between: [string, string]; messages: { id: string; kind: string; re: string | null; incoming: boolean; title: string; body: string; state: string; from: { address: string }; to: { address: string } }[] };
-  // Rule A-21: a conversation is everything between two agents, and is named by their addresses.
+  // Rule A-22: a conversation is everything between two agents, and is named by their addresses.
   const [mine, theirs] = ["ana@acme.test/ana/main", "bob@acme.test/bob/desk"];
   const pair = `${mine}~${theirs}`;
   const list = async () => (JSON.parse(await ana.ok(["conversations", "--json"])) as Listed).conversations;

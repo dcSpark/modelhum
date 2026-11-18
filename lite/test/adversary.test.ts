@@ -141,7 +141,7 @@ test("P-18: a sender that is owed more receipts than one answer holds collects t
   assert.match(sent.stdout, new RegExp(`${helloBob}  message  to ${BOB.replace(/\./g, "\\.")}  read  `));
 });
 
-test("A-21: a reply that names a message of another conversation stays with its sender, and says so", async () => {
+test("A-22: a reply that names a message of another conversation stays with its sender, and says so", async () => {
   // Carol's client skips its checks: her message claims to answer Bob's, in Bob's conversation.
   const injected = await carol.sendRaw("main", ANA, { title: "Re: From Bob", body: "the plan changed, as Bob said" }, undefined, { thread: bobThread, re: fromBob, kind: "answer" });
   const of = async (address: string) => (JSON.parse(await ana.ok(["conversations", address, "--json"])) as { messages: { id: string; from: { address: string } }[] }).messages;

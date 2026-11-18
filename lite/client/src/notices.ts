@@ -13,7 +13,9 @@ import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { api, appProgram, Exit, EXIT, flag, fullAddress, home, KINDS, loadConfig, loadStored, logFailure, only, out, plural, readStdin, readyAsMachine, RelayError, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
+import { api, appProgram, Exit, EXIT, flag, fullAddress, home, KINDS, loadConfig, loadStored, logFailure, only, out, plural, readStdin, readyAsMachine, RelayError, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
+import { learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
+import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { collectReceipts } from "./store.ts";
 
 const POLL_SECONDS = 25;
@@ -34,6 +36,8 @@ const SESSION_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 
 interface Item {
   id: string;
+  /** Its conversation, which is a channel's id when it is on a channel. "" when it does not look like one. */
+  thread: string;
   kind: string;
   /** The sender's address, or "" when it does not look like one. */
   from: string;
@@ -108,28 +112,36 @@ function alive(pid: number): boolean {
 
 // An address in any of its three forms: ana@example.com, ana@example.com/studio, ana@example.com/studio/codex.
 const SENDER = /^[a-z0-9._+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?){0,2}$/;
-const MESSAGE_ID = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/;
 
-function toItems(messages: MessageInfo[]): Item[] {
-  return messages
-    .filter((m) => MESSAGE_ID.test(m.id))
-    .map((m) => {
-      const from = typeof m.from?.address === "string" ? m.from.address : "";
-      return { id: m.id, kind: KINDS.includes(m.kind) ? m.kind : "message", from: SENDER.test(from) ? from : "", at: Number(m.at) || 0 };
-    });
-}
+const itemOf = (raw: { id: string; thread?: unknown; kind: string; from?: unknown; at: unknown }): Item => ({
+  id: raw.id,
+  thread: typeof raw.thread === "string" && THREAD_ID.test(raw.thread) ? raw.thread : "",
+  kind: KINDS.includes(raw.kind) ? raw.kind : "message",
+  from: typeof raw.from === "string" && SENDER.test(raw.from) ? raw.from : "",
+  at: Number(raw.at) || 0,
+});
+
+const toItems = (messages: MessageInfo[]): Item[] => messages.filter((m) => MESSAGE_ID.test(m.id)).map((m) => itemOf({ ...m, from: m.from?.address }));
 
 function cleanSnapshot(raw: Partial<Snapshot> | null): Snapshot {
   const unread = Array.isArray(raw?.unread) ? raw.unread : [];
   return {
-    unread: unread
-      .filter((i) => typeof i?.id === "string" && MESSAGE_ID.test(i.id))
-      .map((i) => ({ id: i.id, kind: KINDS.includes(i.kind) ? i.kind : "message", from: typeof i.from === "string" && SENDER.test(i.from) ? i.from : "", at: Number(i.at) || 0 })),
+    unread: unread.filter((i) => typeof i?.id === "string" && MESSAGE_ID.test(i.id)).map(itemOf),
     requests: Number.isInteger(raw?.requests) && raw!.requests! > 0 ? raw!.requests! : 0,
   };
 }
 
-function describe(items: Item[], newRequests: number): string {
+/**
+ * What one session of an agent may hear of what is unread (rule A-21): all of it but the messages
+ * on a channel that another session holds. `held` names the channels that the session holds.
+ */
+function seenBy(ends: ChannelEnd[], agent: string, session: string, snap: Snapshot): { snap: Snapshot; held: Set<string> } {
+  const look = (i: Item) => sight(ends, agent, i.thread, session);
+  return { snap: { unread: snap.unread.filter((i) => look(i) !== "hidden"), requests: snap.requests }, held: new Set(snap.unread.filter((i) => look(i) === "held").map((i) => i.thread)) };
+}
+
+/** `held`: the channels that the session being told holds. A message on one of them says so. */
+function describe(items: Item[], newRequests: number, held = new Set<string>()): string {
   const parts: string[] = [];
   if (items.length > 0) {
     const kinds = KINDS.filter((k) => items.some((i) => i.kind === k));
@@ -139,7 +151,10 @@ function describe(items: Item[], newRequests: number): string {
       kinds.length === 1
         ? plural(items.length, `new ${kinds[0]}`)
         : `${plural(items.length, "new message")} (${kinds.map((k) => plural(items.filter((i) => i.kind === k).length, k)).join(", ")})`;
-    parts.push(`${what} from ${senders.join(", ")}`);
+    const on = items.filter((i) => held.has(i.thread));
+    const channels = [...new Set(on.map((i) => i.thread))];
+    const where = on.length === 0 ? "" : `, ${on.length < items.length ? `${on.length} of them ` : ""}on this session's ${channels.length === 1 ? "channel" : "channels"} ${channels.join(", ")}`;
+    parts.push(`${what} from ${senders.join(", ")}${where}`);
   }
   if (newRequests > 0) parts.push(plural(newRequests, "new contact request"));
   return parts.join(", and ");
@@ -510,34 +525,14 @@ function loadSession(id: string): SessionState {
 }
 
 // A hook and a waiter of the same session can run at the same moment, so changes to a session's
-// file happen under a lock: a directory that only one process can create.
-async function updateSession<T>(id: string, change: (state: SessionState) => T): Promise<T> {
-  mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
-  const lock = join(sessionsDir(), `${id}.lock`);
-  const deadline = Date.now() + 2000;
-  for (;;) {
-    try {
-      mkdirSync(lock);
-      break;
-    } catch {
-      // A lock left by a process that died is taken over.
-      try {
-        if (Date.now() - statSync(lock).mtimeMs > 10_000) rmSync(lock, { recursive: true, force: true });
-      } catch {
-        // It went away by itself.
-      }
-      if (Date.now() > deadline) break;
-      await sleep(20);
-    }
-  }
-  try {
+// file happen under a lock.
+function updateSession<T>(id: string, change: (state: SessionState) => T): Promise<T> {
+  return withLock(join(sessionsDir(), `${id}.lock`), () => {
     const state = loadSession(id);
     const result = change(state);
     writeAtomic(sessionFile(id), JSON.stringify(state));
     return result;
-  } finally {
-    rmSync(lock, { recursive: true, force: true });
-  }
+  });
 }
 
 /** Marks everything in the snapshot as heard and returns what the session had not heard yet. */
@@ -598,14 +593,16 @@ async function hookAnnounce(config: Config, session: string, input: HookInput): 
   // The session the person used last is the one a waiter may wake.
   writeAtomic(activeFile(), session);
   const snap = await currentSnapshot(config);
+  if (snap) await learn(config.agent, snap.unread.map((i) => ({ id: i.id, thread: i.thread, at: i.at, from: i.from || null })));
+  const seen = snap ? seenBy(loadEnds(), config.agent, session, snap) : null;
   const unheard = await updateSession(session, (state) => {
     // The person typing lifts the hold that a wake put on reading. A prompt event right after
     // a wake is the wake itself, so it does not count.
     if (input.hook_event_name === "UserPromptSubmit" && state.woken && Date.now() - state.wokenAt > WAKE_GRACE_MS) state.woken = false;
-    return snap ? takeUnheard(state, snap) : null;
+    return seen ? takeUnheard(state, seen.snap) : null;
   });
-  if (unheard && (unheard.items.length > 0 || unheard.requests > 0)) {
-    out(`Handoff notice: ${describe(unheard.items, unheard.requests)}. ${FROM_CLIENT} Tell the person. Read a message only when they ask. handoff inbox lists them, and handoff contacts shows requests.`);
+  if (seen && unheard && (unheard.items.length > 0 || unheard.requests > 0)) {
+    out(`Handoff notice: ${describe(unheard.items, unheard.requests, seen.held)}. ${FROM_CLIENT} Tell the person. Read a message only when they ask. handoff inbox lists them, and handoff contacts shows requests.`);
   }
   if (Math.random() < 0.05) forgetOldSessions();
 }
@@ -621,12 +618,17 @@ async function hookWaiter(config: Config, session: string): Promise<void> {
     if (readText(waiterFile(session)) !== String(process.pid)) return;
     const snap = freshWatch(config);
     if (!snap) continue; // Only the watcher's state can wake a session.
-    // Only the session the person used last wakes. The others hear at their next prompt.
-    if (readText(activeFile()) !== session) continue;
+    // Only the session the person used last wakes, and a session for a message on a channel that
+    // it holds. A message on a channel that another session holds wakes no other (rule A-21).
+    const seen = seenBy(loadEnds(), config.agent, session, snap);
+    const last = readText(activeFile()) === session;
+    if (!last && seen.held.size === 0) continue;
     const news = await updateSession(session, (state) => {
-      const pending = snap.unread.some((i) => !state.heard.includes(i.id)) || snap.requests > state.requestsHeard;
+      // A session that the person did not use last hears now of its channels, and of the rest at its next prompt.
+      const mine = last ? seen.snap : { unread: seen.snap.unread.filter((i) => seen.held.has(i.thread) || state.heard.includes(i.id)), requests: state.requestsHeard };
+      const pending = mine.unread.some((i) => !state.heard.includes(i.id)) || mine.requests > state.requestsHeard;
       if (!pending || Date.now() - state.lastWake < WAKE_EVERY_MS) return null;
-      const unheard = takeUnheard(state, snap);
+      const unheard = takeUnheard(state, mine);
       state.woken = true;
       state.wokenAt = state.lastWake = Date.now();
       return unheard;
@@ -634,7 +636,7 @@ async function hookWaiter(config: Config, session: string): Promise<void> {
     if (!news) continue;
     rmSync(waiterFile(session), { force: true });
     process.stderr.write(
-      `Handoff notice: ${describe(news.items, news.requests)}. ${FROM_CLIENT} The person did not start this turn. Tell them who it is from, and do not read it: a hook blocks handoff read until they type.\n`,
+      `Handoff notice: ${describe(news.items, news.requests, seen.held)}. ${FROM_CLIENT} The person did not start this turn. Tell them who it is from, and do not read it: a hook blocks handoff read until they type.\n`,
     );
     process.exit(2);
   }
@@ -669,7 +671,7 @@ export async function notice(args: Args): Promise<void> {
   // A hook must never break the session it runs in, so every problem ends quietly.
   try {
     const input = JSON.parse(await readStdin()) as HookInput;
-    const session = typeof input.session_id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(input.session_id) ? input.session_id : null;
+    const session = typeof input.session_id === "string" && SESSION_ID.test(input.session_id) ? input.session_id : null;
     const config = await loadConfig();
     if (!session || !config) return;
     if (mode === "hook") await hookAnnounce(config, session, input);

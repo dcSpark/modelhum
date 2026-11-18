@@ -4,7 +4,7 @@
 // agents sent and read (store.ts), and can open that, and nothing else.
 //
 // A conversation is everything between two agents: one of this machine's, and the agent on the
-// other side (rule A-21 in lite/spec/addresses.md). It is named by their two full addresses as
+// other side (rule A-22 in lite/spec/addresses.md). It is named by their two full addresses as
 // they are now, in alphabetical order with a ~ between them, such as
 // ana@example.com/studio/claude~bob@example.com/desk/main. This machine decides which
 // conversation a message is in, by the keys that signed it and the keys it was encrypted for.
@@ -209,7 +209,7 @@ const idOf = (between: [string, string]) => pair(...between).join("~");
 const said = (address: string): End => ({ who: `a:${address}`, said: address, at: "" });
 
 /**
- * The two agents of a message (rule A-21): its sender, by the keys that signed it, and the agent
+ * The two agents of a message (rule A-22): its sender, by the keys that signed it, and the agent
  * it is for, by the box key it was encrypted for. A message that is not in the sealed form, or
  * that no keys are known to have signed, is between the addresses it names.
  */

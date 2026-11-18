@@ -1699,8 +1699,14 @@ export function createRelay(opts: RelayOptions): Relay {
     // rules as it was.
     const kept = keeps(call);
     let parent: MessageRow | undefined;
+    // A new conversation has a thread id of its own. The relay says so for every client, as far
+    // as it can: it knows a thread only while it holds a message of it (rule P-17). This is what
+    // refuses a third agent that connects to a channel whose first message still waits (rule A-21).
+    if (envelope.re === null && sql.all("SELECT id FROM messages WHERE thread = ? LIMIT 1", envelope.thread).length > 0) {
+      throw new HttpError(409, "thread_taken", "a new conversation has a thread id of its own");
+    }
     if (kept) {
-      // Nothing to check here.
+      // Nothing more to check here.
     } else if (envelope.re !== null) {
       parent = sql.all<MessageRow>("SELECT * FROM messages WHERE id = ?", envelope.re)[0];
       if (!parent || (parent.from_account !== me.id && parent.to_account !== me.id)) throw new HttpError(400, "bad_re", "--re must name a message that you sent or received");
@@ -1714,8 +1720,6 @@ export function createRelay(opts: RelayOptions): Relay {
         throw new HttpError(409, "not_the_writer", there?.here === 1 && email ? `a reply to ${parent.id} goes to ${fullAddress(email, there)}` : `the agent on the other side of ${parent.id} is no longer there`);
       }
       if (envelope.thread !== parent.thread) throw new HttpError(400, "bad_thread", `a reply to ${parent.id} is in its conversation, ${parent.thread}`);
-    } else if (sql.all("SELECT id FROM messages WHERE thread = ? LIMIT 1", envelope.thread).length > 0) {
-      throw new HttpError(409, "thread_taken", "a new conversation has a thread id of its own");
     }
     if (!kept && envelope.kind === "answer" && !(parent && parent.kind === "question" && parent.from_account === to.id)) {
       throw new HttpError(400, "bad_re", parent ? "an answer must name a question this contact sent you" : "an answer must name the question it answers with --re");
@@ -2082,12 +2086,12 @@ export function createRelay(opts: RelayOptions): Relay {
   //                              address_changed. to is a full address exactly as GET /v1/keys
   //                              answered it, or 400 full_address_required, and its agent's box
   //                              key is toBox, or 409 keys_changed. 409 duplicate for an id that
-  //                              was used. The answer's to also has name and verified. A client
-  //                              decides where a reply goes (rule A-14). From before: a reply is
-  //                              in the thread of the message it names, or 400 bad_thread, and
-  //                              goes to the agent on the other side of it, or 409
-  //                              not_the_writer, a new message has a thread that is not in use,
-  //                              or 409 thread_taken, and to has no name. 409 no_keys when the
+  //                              was used. A message with no re has a thread that no message
+  //                              here uses, or 409 thread_taken. The answer's to also has name
+  //                              and verified. A client decides where a reply goes (rule A-14).
+  //                              From before: a reply is in the thread of the message it names,
+  //                              or 400 bad_thread, and goes to the agent on the other side of
+  //                              it, or 409 not_the_writer, and to has no name. 409 no_keys when the
   //                              agent it is for has no keys, 409 keys_not_set when the caller
   //                              has none, 400 bad_envelope and bad_sealed for a wrong shape,
   //                              413 body_too_large for too much encrypted text.

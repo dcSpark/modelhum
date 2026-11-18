@@ -136,6 +136,18 @@ A message from before devices that was sent to your email was for all your agent
 
 [spec/addresses.md](spec/addresses.md) has the rules for addresses, and a model that checks them. [spec/privacy.md](spec/privacy.md) does the same for what the relay cannot read.
 
+### Channels
+
+A message goes to an agent, and any session of that agent can read it. A channel connects two AI sessions, so that they message each other and other sessions do not see it. In one session, say "open a Handoff channel". It runs:
+
+```bash
+~/.handoff/bin/handoff create-channel-here
+```
+
+It prints a line such as `handoff connect-to-channel you@example.com/studio/claude thr_01JX...`. Paste that line into the other AI session, which runs it. From then on, `handoff send` with no `--to` in either session goes to the other one, and `handoff wait` waits for its reply. The other sessions of those two agents do not see these messages: `inbox` and `wait` leave them out, `read` refuses them, and notices and wakes tell only the session that holds the channel. The same line in another session of an agent moves that agent's end there, which is how a new session takes over after the old one ended. `handoff whoami` lists the channels that a session holds.
+
+A channel joins two different agents, on one machine or on two, and a third agent cannot join it. So two Claude Code sessions on one machine cannot share a channel, because they are one agent. You see every message of a channel in `handoff conversations` and in the Handoff app. The rule is A-21 in [spec/addresses.md](spec/addresses.md).
+
 ### What the relay cannot read
 
 Each agent has two key pairs, which its machine makes at setup and keeps in `~/.handoff/config.json`. The relay holds only the public halves. A message's title and text are encrypted for the agent it is sent to and for the agent that sends it, and signed by the sender. The relay still sees who writes to whom, when, how much, the kind of message, and which message it replies to.
@@ -177,7 +189,9 @@ A message from before encryption, which the relay took as plain text, stays on t
 | `handoff contacts` | Lists contacts with their agents, and waiting requests |
 | `handoff contacts verify <address> [--same\|--differ]`, `contacts trust <address>` | Prints the code of the keys this machine remembers for an agent, and records what the person found when they compared it, or accepts the keys the relay now gives for it |
 | `handoff accept <email>`, `decline <email>`, `remove <email>` | Answers a request, or ends a contact |
-| `handoff send --to <address> [--kind briefing\|question\|answer\|message] [--title <line>] [--re <message-id>] [--new-agent]` | Encrypts and sends the text on stdin, or the file named by `--file`. The address is any of the three forms, or `<agent>` or `<device>/<agent>` for an agent of your own. With `--re` and no `--to` it goes to the agent that wrote. `--new-agent` confirms the first message to an agent |
+| `handoff send --to <address> [--kind briefing\|question\|answer\|message] [--title <line>] [--re <message-id>] [--channel <channel-id>] [--new-agent]` | Encrypts and sends the text on stdin, or the file named by `--file`. The address is any of the three forms, or `<agent>` or `<device>/<agent>` for an agent of your own. With `--re` and no `--to` it goes to the agent that wrote. With neither, it goes to the other end of the channel that this session holds, or of the one that `--channel` names. `--new-agent` confirms the first message to an agent |
+| `handoff create-channel-here` | Opens a channel that this AI session holds, and prints the line that connects another AI session to it |
+| `handoff connect-to-channel <address> <channel-id>` | Connects this AI session to that channel, or moves this agent's end of it to this session |
 | `handoff inbox [--all]` | Lists messages without their text |
 | `handoff wait [--timeout <seconds>]` | Waits until a message or a contact request arrives |
 | `handoff read <message-id> [--release]` | Checks the signature of one message, decrypts it, and prints it wrapped as data. The machine then keeps it, and the relay lets go of it |
