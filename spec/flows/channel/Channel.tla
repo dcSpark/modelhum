@@ -10,9 +10,10 @@
 \* of its own message, and no third session hears of either.
 \*
 \* A third session that pastes the line: one of the first session's agent is refused, because
-\* the relay keeps the thread to the two agents of its first message. One of Codex's agent takes
-\* Codex's end over, which is how a new session continues after the one before ended. When both
-\* ends are sessions of one agent, a new session cannot take an end over yet.
+\* the relay keeps the thread to the two agents of its first message. A new session of the other
+\* AI continues the other session after it ended. With Codex it takes Codex's end over. With a
+\* second Claude Code session both ends are Claude's, so the client lists the two ends, with the
+\* messages that wait for each, and the person picks the one whose session ended (--end).
 
 VARIABLES
   other,     \* "codex" or "claude": the agent of the other session
@@ -26,7 +27,7 @@ VARIABLES
   yes,       \* the messages that the person said yes to
   told,      \* who was told of which message, as <<session, message>>
   third,     \* a third session of the first session's agent: "none", "refused"
-  takeover   \* a new session of the other agent pasted the line: "none", "worked", "refused"
+  takeover   \* a new session of the other agent pasted the line: "none", "choosing", "worked"
 
 vars == <<other, chan, holder, alive, outdated, toldOld, ping, pong, yes, told, third, takeover>>
 
@@ -131,18 +132,17 @@ TheOtherSessionEnds ==
   /\ UNCHANGED <<other, chan, holder, outdated, toldOld, ping, yes, told, third, takeover>>
 
 ANewSessionPastesTheLine ==
-  /\ holder # "none" /\ ~alive /\ takeover # "refused"
+  /\ holder # "none" /\ ~alive /\ takeover # "choosing"
   /\ IF other = "codex"
        THEN /\ holder' = "new" /\ alive' = TRUE /\ takeover' = "worked"
-       ELSE /\ takeover' = "refused" /\ UNCHANGED <<holder, alive>>
+       ELSE /\ takeover' = "choosing" /\ UNCHANGED <<holder, alive>>
   /\ UNCHANGED <<other, chan, outdated, toldOld, ping, pong, yes, told, third>>
 
-\* The person starts over with a new channel, after a new session could not take the end over.
-YouOpenANewChannel ==
-  /\ takeover = "refused"
-  /\ chan' = "open" /\ holder' = "none" /\ alive' = FALSE
-  /\ ping' = "none" /\ pong' = "none" /\ yes' = {} /\ told' = {} /\ third' = "none" /\ takeover' = "none"
-  /\ UNCHANGED <<other, outdated, toldOld>>
+\* Two ends of one agent: the person picks the end whose session ended, and its line moves it here.
+YouPickTheEnd ==
+  /\ takeover = "choosing"
+  /\ holder' = "new" /\ alive' = TRUE /\ takeover' = "worked"
+  /\ UNCHANGED <<other, chan, outdated, toldOld, ping, pong, yes, told, third>>
 
 Done ==
   /\ pong = "read"
@@ -152,7 +152,7 @@ Next ==
   \/ YouOpenAChannel \/ YouPasteTheLine \/ ItUpdates \/ AThirdSessionPastesTheLine
   \/ TheFirstAIWrites \/ YouSayNoToIt \/ YouSayYesToIt \/ TheOtherSessionIsTold \/ ItReadsIt
   \/ ItWritesAReply \/ YouSayNoToTheReply \/ YouSayYesToTheReply \/ TheFirstSessionIsTold \/ ItReadsTheReply
-  \/ TheOtherSessionEnds \/ ANewSessionPastesTheLine \/ YouOpenANewChannel \/ Done
+  \/ TheOtherSessionEnds \/ ANewSessionPastesTheLine \/ YouPickTheEnd \/ Done
 
 Spec == Init /\ [][Next]_vars
 
@@ -167,6 +167,7 @@ NeverToldOfItsOwn == <<"opener", "ping">> \notin told /\ <<"first", "pong">> \no
 \* No session but the two ends hears of a message on the channel.
 OnlyTheTwoEnds == \A t \in told : t[1] \in {"opener", "first", "new"}
 
-\* When the other session ends, a new session of its AI can take its place on the channel.
-ANewSessionCanTakeOver == takeover # "refused"
+\* When the other session ends, a new session of its AI can take its place on the channel: it
+\* holds the other end, or the person is picking which end it continues.
+ANewSessionCanTakeOver == (holder # "none" /\ ~alive /\ takeover = "worked") => holder = "new"
 ====

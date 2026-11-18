@@ -137,8 +137,28 @@ test("A-21: two sessions of one agent, such as two Claude Code sessions, talk on
 
   // A third Claude Code session and the Codex session see none of it, and the channel takes no third session.
   assert.match(await kai.ok(["inbox", "--all"], undefined, claude("third")), /Left out 3 messages on a channel that another session of this agent holds\.\n/);
+
+  // The right session ends while a message waits for it. A new session is told the two ends and
+  // what waits for each, and continues the one the person picks.
+  const waits = messageId(await kai.ok(["send"], "For the right session, which has ended", claude("left")));
+  const hidden = await kai.run(["read", waits], undefined, claude("third"));
+  assert.match(hidden.stdout, new RegExp(`It is for the session that joined the channel\\. To continue that session here, run: handoff connect-to-channel ${address} ${id} --end joined\\n`));
   const third = await kai.run(["connect-to-channel", address!, id!], undefined, claude("third"));
-  assert.equal(third.stderr, `handoff: the channel ${id} has its two ends already. Ask for a new line from handoff create-channel-here in the session to talk with.\n`);
+  assert.equal(third.code, 3);
+  assert.equal(
+    third.stdout,
+    `The channel ${id} is between two sessions of ${address}, and this session holds neither end. To continue one of them here, ask the person which session ended, and run its line:\n` +
+      `  handoff connect-to-channel ${address} ${id} --end opened    the session that opened it, 0 messages waiting for it\n` +
+      `  handoff connect-to-channel ${address} ${id} --end joined    the session that joined it, 1 message waiting for it\n`,
+  );
+  const tookOver = await kai.ok(["connect-to-channel", address!, id!, "--end", "joined"], undefined, claude("third"));
+  assert.match(tookOver, new RegExp(`^Moved the end of the channel ${id} that joined it to this session\\. This session holds this end\\.\\n`));
+  assert.match(await kai.ok(["inbox"], undefined, claude("third")), new RegExp(`^1 unread message:\\n {2}${waits}  .*  channel ${id}  `));
+  assert.equal(await kai.ok(["inbox"], undefined, claude("right")), "No unread messages.\nLeft out 1 message on a channel that another session of this agent holds.\n");
+  const fromThird = messageId(await kai.ok(["send"], "From the session that took over", claude("third")));
+  assert.match(await kai.ok(["inbox"], undefined, claude("left")), new RegExp(`^1 unread message:\\n {2}${fromThird}  `));
+  const fourth = await kai.run(["connect-to-channel", address!, id!, "--end", "sideways"], undefined, claude("fourth"));
+  assert.match(fourth.stderr, /^handoff: --end is opened or joined\./);
   const again = await kai.run(["connect-to-channel", address!, id!], undefined, claude("left"));
   assert.match(again.stderr, /^handoff: this session holds an end of the channel thr_\w{26} already\./);
   // A line that names another agent cannot move an end of a channel between two Claude Code sessions.

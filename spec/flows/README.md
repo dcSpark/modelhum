@@ -124,11 +124,9 @@ stateDiagram-v2
 
 ## A channel between two AI sessions: [channel/](channel/)
 
-The person types `/create-channel-here` in a Claude Code session and pastes the line into the other session: Codex, or a second Claude Code session. A Codex whose Handoff is older than the relay is told to update first. Each message is shown to the person and sent only on their yes. The other session is told of it, reads it, and replies the same way, and the first session is told of the reply. A third Claude Code session that pastes the line is refused.
+The person types `/create-channel-here` in a Claude Code session and pastes the line into the other session: Codex, or a second Claude Code session. A Codex whose Handoff is older than the relay is told to update first. Each message is shown to the person and sent only on their yes. The other session is told of it, reads it, and replies the same way, and the first session is told of the reply. A third Claude Code session that pastes the line is refused. When the other session ends, its messages wait, and a new session of that AI continues it: with Codex, the line moves Codex's end to the new session; with a second Claude Code session, both ends are Claude's, so the client lists the two ends with the messages that wait for each, and the person picks the one whose session ended.
 
-Rules that hold: nothing is sent without the person's yes; a session is never told of its own message; no session but the two ends hears of a message.
-
-The rule that breaks, on purpose, is the one limit that is left: when the other session ends and it was a second Claude Code session, a new Claude Code session cannot take its end over, and the person opens a new channel. With Codex, the new session takes the end over. The path is in [channel/report.md](channel/report.md), and the real client does the same at each step.
+Rules, all of which hold: nothing is sent without the person's yes; a session is never told of its own message; no session but the two ends hears of a message; a new session can take the place of one that ended.
 
 ```mermaid
 ---
@@ -140,14 +138,10 @@ stateDiagram-v2
     lg0: connect
     lg1: message
     lg2: reply
-    lg3: Breaks ANewSessionCanTakeOver
-    lg4: Path to the ANewSessionCanTakeOver bug
   }
   class lg0 blue
   class lg1 yellow
   class lg2 teal
-  class lg3 breaks
-  class lg4 bugPath
   state "At the same time" as all {
     state "The conversation" as r0 {
       s0: No channel
@@ -168,16 +162,11 @@ stateDiagram-v2
       s3 --> s2: you say no
       s3 --> s4: you say yes, and it is sent
       s4 --> s5: a notice or handoff wait tells the other session [when The other session is one of A new session holds the other end, Holds the other end]
-      s2 --> s1: you open a new channel [when The other session is Ended. A new session was refused and The other AI is A second Claude Code session]
       s5 --> s6: it reads it [when The other session is one of A new session holds the other end, Holds the other end]
-      s3 --> s1: you open a new channel [when The other session is Ended. A new session was refused and The other AI is A second Claude Code session]
       s6 --> s7: it writes a reply and shows it to you [when The other session is one of A new session holds the other end, Holds the other end]
-      s4 --> s1: you open a new channel [when The other session is Ended. A new session was refused and The other AI is A second Claude Code session]
       s7 --> s6: you say no or the other session ends
       s7 --> s8: you say yes, and it is sent
-      s5 --> s1: you open a new channel [when The other session is Ended. A new session was refused and The other AI is A second Claude Code session]
       s8 --> s9: a notice or handoff wait tells your first session
-      s6 --> s1: you open a new channel [when The other session is Ended. A new session was refused and The other AI is A second Claude Code session]
       s9 --> s10: it reads the reply
     }
     --
@@ -185,14 +174,14 @@ stateDiagram-v2
       s11: Not connected
       s12: Holds the other end
       s13: Ended, its messages wait
-      s14: Ended. A new session was refused
+      s14: Ended. A new session lists both ends, you pick
       s15: A new session holds the other end
       [*] --> s11
       s11 --> s12: you paste the line into the other session [when The conversation is Channel open in your Claude Code session, waiting for the other session and The other AI is one of A second Claude Code session, Codex, up to date]
       s12 --> s13: the other session ends [when The conversation is none of Reply sent, Your first session read the reply, Your first session was told of the reply]
       s13 --> s14: you paste the line into a new session of that AI [when The other AI is A second Claude Code session]
       s13 --> s15: you paste the line into a new session of that AI [when The other AI is Codex, up to date]
-      s14 --> s11: you open a new channel
+      s14 --> s15: you pick the end of the session that ended
       s15 --> s13: the other session ends [when The conversation is none of Reply sent, Your first session read the reply, Your first session was told of the reply]
     }
     --
@@ -213,16 +202,11 @@ stateDiagram-v2
       s21: Pasted the line, refused
       [*] --> s20
       s20 --> s21: you paste the line into a third Claude Code session [when The conversation is none of Channel open in your Claude Code session, waiting for the other session, No channel and The other session is not Not connected and The other AI is one of A second Claude Code session, Codex, up to date]
-      s21 --> s20: you open a new channel [when The conversation is none of Reply sent, The other AI wrote a reply, waiting for your yes, Your first session read the reply, Your first session was told of the reply and The other session is Ended. A new session was refused and The other AI is A second Claude Code session]
     }
   }
-  classDef breaks fill:#ffecee,stroke:#e72e3b,stroke-width:2.5px,color:#cd2834
   class s0 blue
-  class s0 bugPath
   class s1 blue
-  class s1 bugPath
   class s2 yellow
-  class s2 bugPath
   class s3 yellow
   class s4 yellow
   class s5 yellow
@@ -232,15 +216,8 @@ stateDiagram-v2
   class s9 teal
   class s10 teal
   class s11 blue
-  class s11 bugPath
-  class s12 bugPath
-  class s13 bugPath
-  class s14 breaks
-  class s14 bugPath
-  class s16 bugPath
   class s18 blue
   class s19 blue
-  class s20 bugPath
 ```
 
 ## Making them again
@@ -256,4 +233,4 @@ TLC alone checks the rules of a model: `java -jar tla2tools.jar -config Channel.
 
 ## How they relate to the Quint models
 
-The flows describe what the person sees, and are checked against themselves. The rules of channels are also in [../channels.qnt](../channels.qnt), and `test/channels-replay.test.ts` holds the client to that model: each step of random histories has to come out the same in the real client. That model found a line that could move an end of a channel between two Claude Code sessions to the session that ran it, which the client now refuses. Setup and approval are in [../addresses.qnt](../addresses.qnt), rule A-18.
+The flows describe what the person sees, and are checked against themselves. The rules of channels are also in [../channels.qnt](../channels.qnt), and `test/channels-replay.test.ts` holds the client to that model: each step of random histories has to come out the same in the real client. That model found a line that could move an end of a channel between two Claude Code sessions to the session that ran it, which the client now refuses. An earlier version of the channel chart showed that a new Claude Code session could not take over an end of a channel between two Claude Code sessions. `connect-to-channel --end` now does that, and both models check it. Setup and approval are in [../addresses.qnt](../addresses.qnt), rule A-18.

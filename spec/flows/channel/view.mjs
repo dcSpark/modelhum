@@ -16,7 +16,7 @@ const conversation = (v) => {
 
 const otherSession = (v) => {
   if (v.holder === "none") return "Not connected";
-  if (v.takeover === "refused") return "Ended. A new session was refused";
+  if (v.takeover === "choosing") return "Ended. A new session lists both ends, you pick";
   if (!v.alive) return "Ended, its messages wait";
   return v.holder === "new" ? "A new session holds the other end" : "Holds the other end";
 };
@@ -51,7 +51,7 @@ export const step = (action, from) => {
     case "ItReadsTheReply": return "it reads the reply";
     case "TheOtherSessionEnds": return "the other session ends";
     case "ANewSessionPastesTheLine": return "you paste the line into a new session of that AI";
-    case "YouOpenANewChannel": return "you open a new channel";
+    case "YouPickTheEnd": return "you pick the end of the session that ended";
     case "Done": return "the conversation goes on the same way";
     default: return action;
   }

@@ -33,7 +33,7 @@ type Machine = ReturnType<typeof machine>;
 const SESSIONS: Record<string, "claude" | "codex"> = { c1: "claude", c2: "claude", c3: "claude", x1: "codex", x2: "codex" };
 
 interface End { n: number; channel: string; agent: string; session: string; peer: string; sent: number[] }
-interface Msg { id: number; thread: string; from: string; to: string; by: string; read: boolean }
+interface Msg { id: number; thread: string; from: string; to: string; by: string; byEnd: number; read: boolean }
 interface State {
   ends: End[];
   messages: Msg[];
@@ -41,7 +41,7 @@ interface State {
   nextId: number;
   answer: string;
   "mbt::actionTaken": string;
-  "mbt::nondetPicks": { s?: string; x?: string; i?: number; m?: Msg };
+  "mbt::nondetPicks": { s?: string; x?: string; i?: number; pick?: string; m?: Msg };
 }
 
 // ITF writes a number as {"#bigint"}, a set as {"#set"}, a map as {"#map"}, and what was not
@@ -96,7 +96,8 @@ function answerOf(command: string, code: number, out: string): string {
   const said: [RegExp, string][] = [
     [/^Opened the channel /, "opened"],
     [/^Connected to the channel /, "connected"],
-    [/^Moved this agent's end /, "moved"],
+    [/^Moved (this agent's end|the end of the channel) /, "moved"],
+    [/this session holds neither end/, "choose"],
     [/has its two ends already/, "full"],
     [/holds an end of the channel .* already/, "already"],
     [/this machine has no channel /, "no_channel"],
@@ -108,7 +109,7 @@ function answerOf(command: string, code: number, out: string): string {
     [/which another session of this agent holds/, "hidden"],
   ];
   for (const [pattern, answer] of said) if (pattern.test(out)) return answer;
-  if (command === "send" && code === 1) return "usage";
+  if ((command === "send" || command === "connect") && code === 1) return "usage";
   if (command === "read" && code === 0) return "read";
   return `exit ${code}: ${out}`;
 }
@@ -135,7 +136,7 @@ async function replay(history: State[], n: number): Promise<void> {
     let args: string[];
     let stdin: string | undefined;
     if (action === "create") args = ["create-channel-here"];
-    else if (action === "connect") args = ["connect-to-channel", address(picks.x!), channels.get(`T${picks.i! + 1}`)!];
+    else if (action === "connect") args = ["connect-to-channel", address(picks.x!), channels.get(`T${picks.i! + 1}`)!, ...(picks.pick ? ["--end", picks.pick] : [])];
     else if (action === "send") [args, stdin] = [["send"], `step ${k}`];
     else if (action === "read") args = ["read", ids.get(picks.m!.id)!];
     else throw new Error(`no command for ${where}`);
@@ -173,7 +174,7 @@ test("A-21: each step of random histories of the channel model comes out the sam
   // A run that never met each answer would prove little about it.
   if (HISTORIES >= 100) {
     const answers = new Set(all.flatMap((history) => history.slice(1).map((state) => state.answer)));
-    for (const answer of ["opened", "connected", "moved", "full", "already", "no_channel", "wrong_line", "sent", "not_connected", "usage", "read", "mine", "hidden"]) {
+    for (const answer of ["opened", "connected", "moved", "choose", "full", "already", "no_channel", "wrong_line", "sent", "not_connected", "usage", "read", "mine", "hidden"]) {
       assert.ok(answers.has(answer), `no history had the answer ${answer} (seed ${SEED})`);
     }
   }

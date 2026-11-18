@@ -592,11 +592,14 @@ async function createChannelHere(args: Args): Promise<void> {
  * nothing is sent, which is how a new session takes over after the one that held it ended.
  */
 async function connectToChannel(args: Args): Promise<void> {
-  only(args, []);
-  const usage = "usage: handoff connect-to-channel <address> <channel-id>, the line that handoff create-channel-here prints in the other session";
+  only(args, ["end"]);
+  const usage = "usage: handoff connect-to-channel <address> <channel-id> [--end opened|joined], the line that handoff create-channel-here prints in the other session";
   const [given, channel, ...extra] = args.positional;
   if (given === undefined || channel === undefined || extra.length > 0) throw new Exit(EXIT.usage, usage);
   if (!THREAD_ID.test(channel)) throw new Exit(EXIT.usage, `a channel id is thr_ and 26 letters and digits. ${usage}`);
+  const pick = flag(args, "end");
+  if (pick !== undefined && pick !== "opened" && pick !== "joined") throw new Exit(EXIT.usage, `--end is opened or joined. ${usage}`);
+  const onlyBetweenSessions = `--end picks one of the two ends of a channel between two sessions of one agent, and this machine holds one end of the channel ${channel}. ${usage}`;
   const config = await ready();
   const me = (await whoAmI(config)).address;
   const other = await fullAddressOf(config, addressGiven(config, given, usage));
@@ -606,11 +609,21 @@ async function connectToChannel(args: Args): Promise<void> {
     // A channel between two sessions of this agent. The line comes from the session that opened it.
     if (own.length === 0) throw new Exit(EXIT.refused, `this machine has no channel ${channel} of ${me}. Ask for a new line from handoff create-channel-here in the session to talk with.`);
     if (own.some((end) => end.session !== null && end.session === session)) throw new Exit(EXIT.refused, `this session holds an end of the channel ${channel} already. Paste the line into the other session.`);
-    if (own.length > 1) throw new Exit(EXIT.refused, `the channel ${channel} has its two ends already. Ask for a new line from handoff create-channel-here in the session to talk with.`);
     if (session === null || own[0]!.session === null) {
       throw new Exit(EXIT.refused, "a channel between two sessions of one agent needs both sessions to have an id that their program gives handoff, as Claude Code and Codex do. Connect from a session of another agent instead.");
     }
+    // Both ends are held. A new session continues one of them, which the person picks: the one
+    // whose session ended. Messages that wait for an end show which one that is.
+    if (own.length > 1) {
+      if (pick === undefined) return askWhichEnd(config, me, channel, own);
+      await updateEnds((ends) => void Object.assign(endsOf(ends, channel, config.agent)[pick === "opened" ? 0 : 1]!, { session, at: Date.now() }));
+      out(`Moved the end of the channel ${channel} that ${pick === "opened" ? "opened it" : "joined it"} to this session. ${holding(config.agent, session)}`);
+      out("It talks with another session of this agent. Its messages that wait are this session's now: handoff inbox lists them.");
+      return;
+    }
+    if (pick !== undefined) throw new Exit(EXIT.usage, onlyBetweenSessions);
   } else {
+    if (pick !== undefined) throw new Exit(EXIT.usage, onlyBetweenSessions);
     // Both ends are sessions of this agent, so no line of this channel names another agent.
     if (own.length > 1) throw new Exit(EXIT.refused, `the channel ${channel} is between two sessions of ${me}, and this line names ${other}. Ask for a new line from handoff create-channel-here in the session to talk with.`);
     const moved = await updateEnds((ends) => {
@@ -649,6 +662,21 @@ async function connectToChannel(args: Args): Promise<void> {
   const with_ = other === me ? "another session of this agent" : sent.to;
   out(`Connected to the channel ${channel}, with ${with_}. ${holding(config.agent, session)}`);
   out("On the channel, handoff send with no --to goes to the other end, and handoff wait waits for its reply.");
+}
+
+/**
+ * Refuses a third session on a channel between two sessions of one agent, and gives the line
+ * that continues each end here, with the messages that wait for it: those on the channel that the
+ * other end sent and nobody has read.
+ */
+async function askWhichEnd(config: Config, me: string, channel: string, own: ChannelEnd[]): Promise<never> {
+  const { messages } = await api<Listing>(config.relay, "GET", "/v1/inbox", { token: config.token });
+  const waiting = (end: ChannelEnd, other: ChannelEnd) => messages.filter((m) => m.thread === channel && other.sent.includes(m.id) && !end.sent.includes(m.id)).length;
+  const [opened, joined] = [own[0]!, own[1]!];
+  out(`The channel ${channel} is between two sessions of ${me}, and this session holds neither end. To continue one of them here, ask the person which session ended, and run its line:`);
+  out(`  handoff connect-to-channel ${me} ${channel} --end opened    the session that opened it, ${plural(waiting(opened, joined), "message")} waiting for it`);
+  out(`  handoff connect-to-channel ${me} ${channel} --end joined    the session that joined it, ${plural(waiting(joined, opened), "message")} waiting for it`);
+  throw new Exit(EXIT.refused, "a channel between two sessions of one agent takes no third session");
 }
 
 /** An address that a command was given. A name without an @ is one of the person's own agents: codex on this device, or laptop/codex. */
@@ -818,6 +846,9 @@ async function read(args: Args): Promise<void> {
     out(`Message ${id} is on the channel ${m.thread}, which another session of this agent holds. Nothing of it was shown, and it stays unread.`);
     const ends = endsOf(loadEnds(), m.thread, config.agent);
     if (ends.length === 1) out(`To move the channel to this session, run: handoff connect-to-channel ${ends[0]!.peer ?? "<the other end's address>"} ${m.thread}`);
+    // A message between two sessions of this agent is for the end that did not send it.
+    const forEnd = ends.length === 2 ? (ends[0]!.sent.includes(m.id) ? "joined" : ends[1]!.sent.includes(m.id) ? "opened" : null) : null;
+    if (forEnd) out(`It is for the session that ${forEnd === "opened" ? "opened" : "joined"} the channel. To continue that session here, run: handoff connect-to-channel ${fullAddress(config)} ${m.thread} --end ${forEnd}`);
     throw new Exit(EXIT.refused, "a message on a channel is for the session that holds it");
   }
 
@@ -943,9 +974,10 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                With neither --to nor --re, it goes to the other end of this session's channel.
   handoff create-channel-here        open a channel that this AI session holds, and print the
                                      line that connects another AI session to it
-  handoff connect-to-channel <address> <channel-id>
+  handoff connect-to-channel <address> <channel-id> [--end opened|joined]
                                      connect this AI session to that channel, or move this
-                                     agent's end of it here
+                                     agent's end of it here. --end picks which end of a channel
+                                     between two sessions of one agent this session continues
   handoff inbox [--all]              list messages, without their text
   handoff wait [--timeout <seconds>] wait until a message arrives (default 100 seconds)
   handoff read <message-id> [--release]

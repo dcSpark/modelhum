@@ -26,8 +26,9 @@ module channels {
   // `peer` is the agent that connect-to-channel sent to, or "" for the end that opened it.
   type End = { n: int, channel: str, agent: str, session: str, peer: str, sent: Set[int] }
 
-  // A message on the relay. `by` is the session that sent it.
-  type Msg = { id: int, thread: str, from: str, to: str, by: str, read: bool }
+  // A message on the relay. `by` is the session that sent it, and `byEnd` the end it sent it
+  // from: the `n` of that end, or 0 when the session held no end of the thread.
+  type Msg = { id: int, thread: str, from: str, to: str, by: str, byEnd: int, read: bool }
 
   var ends: Set[End]
   var messages: Set[Msg]
@@ -100,7 +101,7 @@ module channels {
 
   // The first message of a channel, which connect-to-channel sends, and the end that it makes.
   action join(s: str, dest: str, t: str): bool = all {
-    messages' = messages.union(Set({ id: nextId, thread: t, from: agentOf(s), to: dest, by: s, read: false })),
+    messages' = messages.union(Set({ id: nextId, thread: t, from: agentOf(s), to: dest, by: s, byEnd: nextId, read: false })),
     ends' = ends.union(Set({ n: nextId, channel: t, agent: agentOf(s), session: s, peer: dest, sent: Set(nextId) })),
     nextId' = nextId + 1,
     answer' = "connected",
@@ -108,12 +109,14 @@ module channels {
 
   action refuse(why: str): bool = all { ends' = ends, messages' = messages, nextId' = nextId, answer' = why }
 
-  // handoff connect-to-channel <address> <channel-id>, from session s, with the address of agent x.
+  // handoff connect-to-channel <address> <channel-id> [--end opened|joined], from session s,
+  // with the address of agent x. pick is "" without --end.
   action connect = all {
     made > 0,
     nondet s = SESSIONS.keys().oneOf()
     nondet x = AGENTS.oneOf()
     nondet i = 0.to(made - 1).oneOf()
+    nondet pick = Set("", "opened", "joined").oneOf()
     val t = CHANNELS[i]
     val me = agentOf(s)
     val own = endsOf(ends, t, me)
@@ -122,11 +125,22 @@ module channels {
       if (x == me) {
         if (own.size() == 0) refuse("no_channel")
         else if (own.exists(e => e.session == s)) refuse("already")
-        else if (own.size() > 1) refuse("full")
+        // Both ends are held: a new session continues the one that the person picks.
+        else if (own.size() > 1) {
+          if (pick == "") refuse("choose")
+          else all {
+            ends' = ends.map(e => if (e.channel == t and e.agent == me and isFirst(e, own) == (pick == "opened")) { ...e, session: s } else e),
+            messages' = messages,
+            nextId' = nextId,
+            answer' = "moved",
+          }
+        }
+        else if (pick != "") refuse("usage")
         else if (threadUsed(messages, t)) refuse("full")
         else join(s, me, t)
       } else {
-        if (own.size() > 1) refuse("wrong_line")
+        if (pick != "") refuse("usage")
+        else if (own.size() > 1) refuse("wrong_line")
         else if (own.size() > 0) all {
           ends' = ends.map(e => if (e.channel == t and e.agent == me and isFirst(e, own)) { ...e, session: s } else e),
           messages' = messages,
@@ -152,7 +166,7 @@ module channels {
         val peer = peerOf(e, messages)
         if (peer == "") refuse("not_connected")
         else all {
-          messages' = messages.union(Set({ id: nextId, thread: e.channel, from: agentOf(s), to: peer, by: s, read: false })),
+          messages' = messages.union(Set({ id: nextId, thread: e.channel, from: agentOf(s), to: peer, by: s, byEnd: e.n, read: false })),
           ends' = ends.map(f => if (endFor(ends, e.channel, agentOf(s), s).contains(f)) { ...f, sent: f.sent.union(Set(nextId)) } else f),
           nextId' = nextId + 1,
           answer' = "sent",
@@ -198,8 +212,12 @@ module channels {
     owned == Set() or owned.exists(e => e.session == s)
   }))
 
-  // A-21: a session never sees a message that it sent.
-  val neverItsOwn = SESSIONS.keys().forall(s => unreadFor(ends, messages, s).forall(m => m.by != s))
+  // A-21: an end never sees a message that it sent. A session that takes an end over sees that
+  // end's messages, also one that it sent before from the other end, which is for this end. So
+  // the rule is about the ends, which the model knows from `byEnd`, and the client from the ids
+  // that each end keeps of what it sent.
+  val neverItsOwn = SESSIONS.keys().forall(s => unreadFor(ends, messages, s).forall(m =>
+    endFor(ends, m.thread, agentOf(s), s).forall(e => e.n != m.byEnd)))
 
   // A-21: every unread message has a session that sees it: on a channel, the end it is for.
   val everyMessageHasAReader = messages.filter(m => not(m.read)).forall(m =>
