@@ -53,7 +53,8 @@ const write = (file: string, text: string) => {
 };
 
 /** Where a program reads the Handoff skill: .claude for Claude Code, .agents for Codex, .hermes for Hermes. */
-const skillOf = (who: Machine, folder: string) => join(who.userHome, folder, "skills", "handoff", "SKILL.md");
+const skillOf = (who: Machine, folder: string, name = "handoff") => join(who.userHome, folder, "skills", name, "SKILL.md");
+const CHANNEL_SKILLS = ["create-channel-here", "connect-to-channel"];
 
 test("A-18: a setup that stopped waiting finishes when the machine's status is looked at, once the person approved", { skip }, async () => {
   const kit = machine("kit");
@@ -145,27 +146,33 @@ test("A-19: an agent that belongs to no program is any program's until it has it
   assert.match(await ned.ok(["whoami"], undefined, { CODEX_THREAD_ID: "t" }), /^ned@acme\.test\/ned\/helper .*\nThis is Codex, and here it acts as the agent helper\. To give it its own agent, run: handoff agents add\n/);
 });
 
-test("A-20: each program that gets an agent gets the Handoff skill, from the copy the installer kept", { skip }, async () => {
-  // The installer ran when only Claude Code was here. It gave Claude Code the skill and kept a copy.
+test("A-20: each program that gets an agent gets the Handoff skills, from the copies the installer kept", { skip }, async () => {
+  // The installer ran when only Claude Code was here. It gave Claude Code the skills and kept a copy of each.
   const tia = machine("tia");
   withPrograms(tia, ".claude");
   write(skillOf(tia, ".claude"), "the skill Claude Code has\n");
   write(join(tia.home, "SKILL.md"), "the skill the installer checked\n");
+  for (const name of CHANNEL_SKILLS) {
+    write(skillOf(tia, ".claude", name), `the ${name} skill Claude Code has\n`);
+    write(join(tia.home, `${name}.SKILL.md`), `the ${name} skill the installer checked\n`);
+  }
 
   // Codex came later. Setup runs with no program's mark, as from the app, and the person approves both.
   withPrograms(tia, ".codex");
   const said = await setUp(tia, "tia@acme.test");
-  assert.match(said, /\nThis machine also has tia@acme\.test\/tia\/codex for Codex\.\nGave the Handoff skill to Codex, so that it knows how to use Handoff\.\n/);
+  assert.match(said, /\nThis machine also has tia@acme\.test\/tia\/codex for Codex\.\nGave the Handoff skills to Codex, so that it knows how to use Handoff\.\n/);
   assert.equal(readFileSync(skillOf(tia, ".agents"), "utf8"), "the skill the installer checked\n");
+  for (const name of CHANNEL_SKILLS) assert.equal(readFileSync(skillOf(tia, ".agents", name), "utf8"), `the ${name} skill the installer checked\n`);
   assert.equal(readFileSync(skillOf(tia, ".claude"), "utf8"), "the skill Claude Code has\n", "a skill that is there stays as it is");
 
   // Hermes came after setup. Adding its agent gives it the skill too.
   withPrograms(tia, ".hermes");
   assert.match(
     await tia.ok(["agents", "add", "hermes"]),
-    /^Added the agent tia@acme\.test\/tia\/hermes\.\nCommands run from Hermes on this machine now act as it\.\nGave the Handoff skill to Hermes, so that it knows how to use Handoff\.\n$/,
+    /^Added the agent tia@acme\.test\/tia\/hermes\.\nCommands run from Hermes on this machine now act as it\.\nGave the Handoff skills to Hermes, so that it knows how to use Handoff\.\n$/,
   );
   assert.equal(readFileSync(skillOf(tia, ".hermes"), "utf8"), "the skill the installer checked\n");
+  for (const name of CHANNEL_SKILLS) assert.equal(readFileSync(skillOf(tia, ".hermes", name), "utf8"), `the ${name} skill the installer checked\n`);
 
   // The program that runs the command gets no second copy: it runs Handoff already.
   const vic = machine("vic");

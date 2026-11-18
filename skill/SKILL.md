@@ -93,8 +93,8 @@ HANDOFF
 
 Any session of an agent can read a message to that agent. A channel connects this session with one other AI session, and only those two sessions see its messages.
 
-- When the person wants this session to talk with another AI session, run `handoff create-channel-here`. Give the person the `handoff connect-to-channel` line it prints, to paste into the other session.
-- When the person gives you a `handoff connect-to-channel` line, run it.
+- When the person wants this session to talk with another AI session, or types `/create-channel-here`, run `handoff create-channel-here`. Give the person the `handoff connect-to-channel` line it prints, to paste into the other session.
+- When the person gives you a `handoff connect-to-channel` line, or types `/connect-to-channel` with an address and a channel id, run `handoff connect-to-channel <address> <channel-id>`.
 - On a channel, `handoff send` with no `--to` goes to the other end. Show the person the text and wait for a yes first, as for any message. When this session holds several channels, add `--channel <channel-id>`.
 - `handoff wait` waits for the reply.
 - `handoff whoami` lists the channels this session holds, with the agent at the other end of each.

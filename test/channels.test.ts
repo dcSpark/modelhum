@@ -86,14 +86,61 @@ test("A-21: two sessions talk on a channel with no --to, and the other sessions 
   const answered = await pia.ok(["send"], "From the new Claude session", claude("claude-b"));
   assert.match(answered, new RegExp(`to pia@acme\\.test/pia/codex on the channel ${id}\\.`));
 
-  // A third agent cannot join, and an agent cannot connect to its own channel.
+  // A third agent cannot join, and neither can a third session of an agent at one of its ends.
   await pia.ok(["agents", "add", "grok"]);
   const third = await pia.run(["connect-to-channel", "pia@acme.test/pia/claude", id!], undefined, grok);
   assert.equal(third.code, 3);
   assert.equal(third.stderr, `handoff: the channel ${id} has its two ends already. Ask for a new line from handoff create-channel-here in the session to talk with.\n`);
   const own = await pia.run(["connect-to-channel", address!, id!], undefined, claude("claude-c"));
   assert.equal(own.code, 3);
-  assert.match(own.stderr, /^handoff: a channel joins two different agents, and pia@acme\.test\/pia\/claude is the agent that this session acts as\./);
+  assert.equal(own.stderr, `handoff: the channel ${id} has its two ends already. Ask for a new line from handoff create-channel-here in the session to talk with.\n`);
+});
+
+test("A-21: two sessions of one agent, such as two Claude Code sessions, talk on a channel, and each hears only the other", async () => {
+  const kai = await claudeAndCodex("kai");
+  const [, address, id] = LINE.exec(await kai.ok(["create-channel-here"], undefined, claude("left")))!;
+  assert.equal(address, "kai@acme.test/kai/claude");
+  const joined = await kai.ok(["connect-to-channel", address!, id!], undefined, claude("right"));
+  assert.match(joined, new RegExp(`^Connected to the channel ${id}, with another session of this agent\\. This session holds this end\\.\n`));
+
+  // The connect message is for the session that opened the channel, and not for the one that sent it.
+  const connect = await kai.ok(["inbox"], undefined, claude("left"));
+  assert.match(connect, new RegExp(`^1 unread message:\n {2}msg_\\w{26}  from kai@acme\\.test/kai/claude .*  channel ${id}\n`));
+  assert.match(await kai.ok(["read", messageId(connect)], undefined, claude("left")), /connected to this channel from Claude Code\./);
+  assert.equal(await kai.ok(["inbox"], undefined, claude("right")), "No unread messages.\n");
+  assert.match(await kai.ok(["whoami"], undefined, claude("right")), new RegExp(`\nThis session holds the channel ${id}, with another session of this agent\\.\n`));
+
+  // Each sends with no --to, and only the other one hears it.
+  const fromLeft = messageId(await kai.ok(["send"], "From the left session", claude("left")));
+  // Notices tell the other session, and not the one that sent it.
+  await kai.ok(["watch", "--once"]);
+  const hook = (session: string) => kai.ok(["notice", "hook", "--harness", "claude"], hookInput(session, "UserPromptSubmit"));
+  assert.match(await hook("right"), new RegExp(`^Handoff notice: 1 new message from "kai@acme\\.test/kai/claude", on this session's channel ${id}\\. `));
+  assert.equal(await hook("left"), "");
+  assert.equal(await hook("third"), "");
+  assert.match(await kai.ok(["inbox"], undefined, claude("right")), new RegExp(`^1 unread message:\n {2}${fromLeft}  .*  channel ${id}  re msg_\\w{26}\n`));
+  assert.doesNotMatch(await kai.ok(["inbox"], undefined, claude("left")), new RegExp(fromLeft), "a session does not hear its own message");
+  const own = await kai.run(["read", fromLeft], undefined, claude("left"));
+  assert.equal(own.code, 3);
+  assert.match(own.stdout, new RegExp(`^Message ${fromLeft} is one that this session sent on the channel ${id}, to the other session of this agent\\.`));
+
+  const read = await kai.ok(["read", fromLeft], undefined, claude("right"));
+  assert.equal(wrapped(read), "From the left session");
+  assert.match(read, /\nfrom: kai@acme\.test\/kai\/claude \("kai"\), the other session on this channel\./);
+  assert.match(read, new RegExp(`To reply after the person agrees: handoff send --channel ${id}, with the text on stdin\\.`));
+
+  const waiting = kai.start(["wait", "--timeout", "20"], undefined, claude("left"));
+  const fromRight = messageId(await kai.ok(["send"], "From the right session", claude("right")));
+  const woke = await waiting.done;
+  assert.match(woke.stdout, new RegExp(`^1 unread message:\n {2}${fromRight}  .*  channel ${id}  re ${fromLeft}\n`));
+  assert.equal(wrapped(await kai.ok(["read", fromRight], undefined, claude("left"))), "From the right session");
+
+  // A third Claude Code session and the Codex session see none of it, and the channel takes no third session.
+  assert.match(await kai.ok(["inbox", "--all"], undefined, claude("third")), /Left out 3 messages on a channel that another session of this agent holds\.\n/);
+  const third = await kai.run(["connect-to-channel", address!, id!], undefined, claude("third"));
+  assert.equal(third.stderr, `handoff: the channel ${id} has its two ends already. Ask for a new line from handoff create-channel-here in the session to talk with.\n`);
+  const again = await kai.run(["connect-to-channel", address!, id!], undefined, claude("left"));
+  assert.match(again.stderr, /^handoff: this session holds an end of the channel thr_\w{26} already\./);
 });
 
 test("A-21: a send with no --to picks the one channel that the session holds, and --channel picks one of several", async () => {

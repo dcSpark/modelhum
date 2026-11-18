@@ -307,16 +307,20 @@ const SKILL_FOLDERS: Record<string, string> = {
   hermes: ".hermes/skills",
 };
 
-/** The skill as the installer checked it against its release's checksums. The installer keeps it here. */
-export const keptSkill = () => join(home(), "SKILL.md");
+/** The skills that the installer checks against its release and keeps in HANDOFF_HOME: the folder each goes in, and the file it is kept as. */
+const SKILLS = [
+  { name: "handoff", kept: "SKILL.md" },
+  { name: "create-channel-here", kept: "create-channel-here.SKILL.md" },
+  { name: "connect-to-channel", kept: "connect-to-channel.SKILL.md" },
+];
 
 /**
- * Gives each of these programs the Handoff skill where it has none, from the copy the installer
+ * Gives each of these programs the Handoff skills it has not got, from the copies the installer
  * kept, so that a program that came after the install knows Handoff once it has an agent here
  * (rule A-20). A skill that is there already stays as it is. The program that runs this command
- * is left out: it runs Handoff already, and may have the skill from elsewhere, such as a plugin,
- * which a second copy would repeat. `missing` names the programs that have none and could not
- * get it, because this machine keeps no copy.
+ * is left out: it runs Handoff already, and may have the skills from elsewhere, such as a plugin,
+ * which a second copy would repeat. `missing` names the programs that have no handoff skill and
+ * could not get it, because this machine keeps no copy.
  */
 export function giveSkill(programs: string[]): { given: string[]; missing: string[] } {
   const given: string[] = [];
@@ -325,15 +329,20 @@ export function giveSkill(programs: string[]): { given: string[]; missing: strin
   for (const program of new Set(programs)) {
     const folder = SKILL_FOLDERS[program];
     if (!folder || program === running) continue;
-    const file = join(homedir(), folder, "handoff", "SKILL.md");
-    if (existsSync(file)) continue;
-    if (!existsSync(keptSkill())) {
-      missing.push(program);
-      continue;
+    let gave = false;
+    for (const { name, kept } of SKILLS) {
+      const file = join(homedir(), folder, name, "SKILL.md");
+      const copy = join(home(), kept);
+      if (existsSync(file)) continue;
+      if (!existsSync(copy)) {
+        if (name === "handoff") missing.push(program);
+        continue;
+      }
+      mkdirSync(dirname(file), { recursive: true });
+      copyFileSync(copy, file);
+      gave = true;
     }
-    mkdirSync(dirname(file), { recursive: true });
-    copyFileSync(keptSkill(), file);
-    given.push(program);
+    if (gave) given.push(program);
   }
   return { given, missing };
 }
@@ -344,9 +353,9 @@ export const programList = (programs: string[]): string => {
   return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 };
 
-/** Says which programs got the skill, and what gives it to those that could not. */
+/** Says which programs got the skills, and what gives the handoff skill to those that could not. */
 export function tellSkill({ given, missing }: { given: string[]; missing: string[] }): void {
-  if (given.length > 0) out(`Gave the Handoff skill to ${programList(given)}, so that it knows how to use Handoff.`);
+  if (given.length > 0) out(`Gave the Handoff skills to ${programList(given)}, so that it knows how to use Handoff.`);
   if (missing.length > 0) out(`The Handoff skill is missing for ${programList(missing)}, and this machine keeps no copy of it. To install it, run the Handoff install command again.`);
 }
 

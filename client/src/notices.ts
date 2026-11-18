@@ -129,11 +129,12 @@ function cleanSnapshot(raw: Partial<Snapshot> | null): Snapshot {
 
 /**
  * What one session of an agent may hear of what is unread (rule A-21): all of it but the messages
- * on a channel that another session holds. `held` names the channels that the session holds.
+ * on a channel that another session holds, and its own on a channel with another session of its
+ * agent. `held` names the channels that the session holds.
  */
 function seenBy(ends: ChannelEnd[], agent: string, session: string, snap: Snapshot): { snap: Snapshot; held: Set<string> } {
-  const look = (i: Item) => sight(ends, agent, i.thread, session);
-  return { snap: { unread: snap.unread.filter((i) => look(i) !== "hidden"), requests: snap.requests }, held: new Set(snap.unread.filter((i) => look(i) === "held").map((i) => i.thread)) };
+  const look = (i: Item) => sight(ends, agent, i, session);
+  return { snap: { unread: snap.unread.filter((i) => look(i) === "held" || look(i) === "open"), requests: snap.requests }, held: new Set(snap.unread.filter((i) => look(i) === "held").map((i) => i.thread)) };
 }
 
 /** `held`: the channels that the session being told holds. A message on one of them says so. */

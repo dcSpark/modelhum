@@ -1,14 +1,15 @@
 #!/bin/sh
-# Installs the handoff client and the Handoff skill for the agent programs on this machine:
+# Installs the handoff client and the Handoff skills for the agent programs on this machine:
 # Claude Code, Codex, Grok, Muse, OpenClaw, and Hermes.
 #
 # It downloads the client for this machine from a release, checks it against the release's
-# checksums, and puts it at ~/.handoff/bin/handoff. It copies the skill to where each program
+# checksums, and puts it at ~/.handoff/bin/handoff. It copies the skills (handoff, and
+# create-channel-here and connect-to-channel when the release has them) to where each program
 # that is present reads skills:
 #
-#   ~/.claude/skills/handoff   Claude Code
-#   ~/.agents/skills/handoff   Codex, Grok, Muse, and OpenClaw, which all read this shared folder
-#   ~/.hermes/skills/handoff   Hermes
+#   ~/.claude/skills/<skill>   Claude Code
+#   ~/.agents/skills/<skill>   Codex, Grok, Muse, and OpenClaw, which all read this shared folder
+#   ~/.hermes/skills/<skill>   Hermes
 #
 # On macOS it also installs the Handoff app, at ~/.handoff/Handoff.app, when the release has
 # one. The app lives in the menu bar and shows conversations, connections, and settings. It is
@@ -135,17 +136,30 @@ verify() {
   fi
 }
 
+listed() {
+  awk -v name="$1" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' "$tmp/checksums.txt"
+}
+
 fetch "$asset"
 fetch SKILL.md
 verify "$asset"
 verify SKILL.md
+# The skills that are one command each, which the release has when it is new enough.
+channel_skills=""
+for name in create-channel-here connect-to-channel; do
+  if listed "$name.SKILL.md"; then
+    fetch "$name.SKILL.md"
+    verify "$name.SKILL.md"
+    channel_skills="$channel_skills $name"
+  fi
+done
 
 # The Handoff app is in the release's checksums when the release has one for this machine.
 no_app=""
 case "${HANDOFF_NO_APP:-}" in "" | 0) ;; *) no_app=yes ;; esac
 app=""
 left_out=""
-if [ "$os" = darwin ] && awk -v name="Handoff-$os-$arch.zip" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' "$tmp/checksums.txt"; then
+if [ "$os" = darwin ] && listed "Handoff-$os-$arch.zip"; then
   if [ -n "$no_app" ]; then
     left_out=yes
   else
@@ -159,10 +173,12 @@ mkdir -p "$DIR/bin"
 chmod 700 "$DIR"
 chmod 755 "$tmp/$asset"
 mv -f "$tmp/$asset" "$DIR/bin/handoff"
-# The skill as checked against the release. The client gives it to a program that gets an agent
-# later, such as one installed after this ran, so that it knows Handoff (rule A-20).
-cp "$tmp/SKILL.md" "$DIR/SKILL.md"
-chmod 644 "$DIR/SKILL.md"
+# The skills as checked against the release. The client gives them to a program that gets an
+# agent later, such as one installed after this ran, so that it knows Handoff (rule A-20).
+for file in SKILL.md $(for name in $channel_skills; do echo "$name.SKILL.md"; done); do
+  cp "$tmp/$file" "$DIR/$file"
+  chmod 644 "$DIR/$file"
+done
 if [ -n "$app" ]; then
   # The archive holds Handoff.app. An older copy is replaced, and so is the menu bar program
   # that came before the app.
@@ -179,7 +195,11 @@ skills=""
 install_skill() {
   mkdir -p "$HOME/$1/handoff"
   cp "$tmp/SKILL.md" "$HOME/$1/handoff/SKILL.md"
-  skills="$skills ~/$1/handoff"
+  for name in $channel_skills; do
+    mkdir -p "$HOME/$1/$name"
+    cp "$tmp/$name.SKILL.md" "$HOME/$1/$name/SKILL.md"
+  done
+  skills="$skills ~/$1"
 }
 # A program is present when its settings folder exists.
 present() {
@@ -194,7 +214,7 @@ if present "$HOME/.hermes"; then install_skill .hermes/skills; fi
 
 echo "Installed handoff $("$DIR/bin/handoff" version) at $DIR/bin/handoff"
 if [ -n "$skills" ]; then
-  echo "Installed the skill at:$skills"
+  echo "Installed the skills handoff$channel_skills in:$skills"
 else
   echo "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, or Hermes, so no skill was installed."
 fi

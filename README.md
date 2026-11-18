@@ -24,15 +24,15 @@ The agent shows you the install command and runs it after you agree:
 curl -fsSL https://handoff-relay.shinkai-testnet.workers.dev/install.sh | sh
 ```
 
-The installer puts the `handoff` client at `~/.handoff/bin/handoff`, the skill where each program on the machine reads skills, and on macOS the Handoff app at `~/.handoff/Handoff.app`. The app is optional. Everything Handoff does works from a terminal, on macOS and Linux and over SSH, and `HANDOFF_NO_APP=1` in front of `sh` installs the client and the skill without the app, and removes an app that an earlier install put there. `handoff update` then leaves it out too. The relay has each release's files and the installer fetches them from it, so installing needs no access to this repository, which is internal to dcSpark. `HANDOFF_VERSION=v0.4.0` in front of `sh` installs that release instead of the newest. If the relay does not have the files, the installer falls back to the GitHub release, through the [GitHub CLI](https://cli.github.com) when that is signed in.
+The installer puts the `handoff` client at `~/.handoff/bin/handoff`, three skills where each program on the machine reads skills (`handoff`, `create-channel-here` and `connect-to-channel`), and on macOS the Handoff app at `~/.handoff/Handoff.app`. The app is optional. Everything Handoff does works from a terminal, on macOS and Linux and over SSH, and `HANDOFF_NO_APP=1` in front of `sh` installs the client and the skills without the app, and removes an app that an earlier install put there. `handoff update` then leaves it out too. The relay has each release's files and the installer fetches them from it, so installing needs no access to this repository, which is internal to dcSpark. `HANDOFF_VERSION=v0.4.0` in front of `sh` installs that release instead of the newest. If the relay does not have the files, the installer falls back to the GitHub release, through the [GitHub CLI](https://cli.github.com) when that is signed in.
 
-| Program | Where the skill goes | Its agent is picked |
+| Program | Where the skills go | Its agent is picked |
 | --- | --- | --- |
-| Claude Code | `~/.claude/skills/handoff` | by itself |
-| Codex | `~/.agents/skills/handoff` | by itself |
-| OpenClaw | `~/.agents/skills/handoff` | by itself |
-| Grok, Muse | `~/.agents/skills/handoff` | with `--harness grok` or `--harness muse` on each command |
-| Hermes | `~/.hermes/skills/handoff` | with `--harness hermes` on each command |
+| Claude Code | `~/.claude/skills/` | by itself |
+| Codex | `~/.agents/skills/` | by itself |
+| OpenClaw | `~/.agents/skills/` | by itself |
+| Grok, Muse | `~/.agents/skills/` | with `--harness grok` or `--harness muse` on each command |
+| Hermes | `~/.hermes/skills/` | with `--harness hermes` on each command |
 
 The first three mark the commands they run, so the client knows which program it is in. The other three are not known to, so their install line tells the agent to say so. Support for Grok, Muse, OpenClaw, and Hermes follows their documentation and has not been tried in those programs yet.
 
@@ -134,15 +134,15 @@ Only an agent that is already set up, or you, signed in, can add another one to 
 
 ### Channels
 
-A message goes to an agent, and any session of that agent can read it. A channel connects two AI sessions, so that they message each other and other sessions do not see it. In one session, say "open a Handoff channel". It runs:
+A message goes to an agent, and any session of that agent can read it. A channel connects two AI sessions, so that they message each other and other sessions do not see it. In one session, type `/create-channel-here`, or say "open a Handoff channel". It runs:
 
 ```bash
 ~/.handoff/bin/handoff create-channel-here
 ```
 
-It prints a line such as `handoff connect-to-channel you@example.com/studio/claude thr_01JX...`. Paste that line into the other AI session, which runs it. From then on, `handoff send` with no `--to` in either session goes to the other one, and `handoff wait` waits for its reply. The other sessions of those two agents do not see these messages: `inbox` and `wait` leave them out, `read` refuses them, and notices and wakes tell only the session that holds the channel. The same line in another session of an agent moves that agent's end there, which is how a new session takes over after the old one ended. `handoff whoami` lists the channels that a session holds.
+It prints a line such as `handoff connect-to-channel you@example.com/studio/claude thr_01JX...`. Paste that line into the other AI session, which runs it. Typing `/connect-to-channel` there with the address and the id does the same. From then on, `handoff send` with no `--to` in either session goes to the other one, and `handoff wait` waits for its reply. The other sessions of those two agents do not see these messages: `inbox` and `wait` leave them out, `read` refuses them, and notices and wakes tell only the session that holds the channel. On a channel between two agents, the same line in another session of an agent moves that agent's end there, which is how a new session takes over after the old one ended. `handoff whoami` lists the channels that a session holds.
 
-A channel joins two different agents, on one machine or on two, and a third agent cannot join it. So two Claude Code sessions on one machine cannot share a channel, because they are one agent. You see every message of a channel in `handoff conversations` and in the Handoff app. The rule is A-21 in [spec/addresses.md](spec/addresses.md).
+A channel joins two AI sessions: of two agents, on one machine or on two, or two sessions of one agent, such as two Claude Code sessions. A third session cannot join it. You see every message of a channel in `handoff conversations` and in the Handoff app. The rule is A-21 in [spec/addresses.md](spec/addresses.md).
 
 ### What the relay cannot read
 

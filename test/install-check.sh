@@ -22,7 +22,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/release" "$work/home/.claude" "$work/home/.codex" "$work/home2/.claude" "$work/home3/.grok" "$work/home3/.hermes" "$work/home4/.config/muse" "$work/home5"
 cp "$binary" "$work/release/$asset"
-cp skill/SKILL.md "$work/release/SKILL.md"
+cp skill/SKILL.md skill/create-channel-here.SKILL.md skill/connect-to-channel.SKILL.md "$work/release/"
 if [ -n "$app" ]; then ditto -c -k --keepParent "$app" "$work/release/Handoff-$os-$arch.zip"; fi
 (cd "$work/release" && sha256 * > checksums.txt)
 
@@ -79,15 +79,17 @@ if [ "$os" = darwin ]; then
   echo "ok: HANDOFF_NO_APP installs the client without the app and removes an earlier one, and without it the app comes too"
 fi
 
-cmp -s skill/SKILL.md "$work/home/.claude/skills/handoff/SKILL.md"
-cmp -s skill/SKILL.md "$work/home/.agents/skills/handoff/SKILL.md"
-# The installer keeps the checked skill, which the client gives to a program that gets an agent later (rule A-20).
-cmp -s skill/SKILL.md "$work/home/.handoff/SKILL.md"
+for folder in .claude/skills .agents/skills; do
+  cmp -s skill/SKILL.md "$work/home/$folder/handoff/SKILL.md"
+  for name in create-channel-here connect-to-channel; do cmp -s "skill/$name.SKILL.md" "$work/home/$folder/$name/SKILL.md"; done
+done
+# The installer keeps the checked skills, which the client gives to a program that gets an agent later (rule A-20).
+for file in SKILL.md create-channel-here.SKILL.md connect-to-channel.SKILL.md; do cmp -s "skill/$file" "$work/home/.handoff/$file"; done
 if [ -e "$work/home/.hermes" ]; then
   echo "FAILED: a skill folder was made for a program that is not on the machine" >&2
   exit 1
 fi
-echo "ok: the client and both skills were installed, and the installer kept the skill"
+echo "ok: the client and the three skills were installed for both programs, and the installer kept the skills"
 
 # The skill goes where each program that is present reads it, and nowhere else.
 HOME="$work/home3" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh >/dev/null

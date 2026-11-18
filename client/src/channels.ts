@@ -1,10 +1,12 @@
 // Channels (spec/addresses.md, rule A-21). A message goes to an agent, and any session of
 // that agent can read it. A channel ties one conversation to one AI session at each end, so that
-// two sessions message each other and the other sessions of the same two agents do not see it.
+// two sessions message each other and the other sessions of the same agents do not see it.
 //
 // A channel is a thread: its id is the thread id that all its messages use. The relay keeps a
 // thread to the two agents of its first message (rule A-14). channels.json in the state folder
-// holds this machine's ends of channels, one for each channel and agent.
+// holds this machine's ends of channels. The two ends can be two sessions of one agent, such as
+// two Claude Code sessions. Their messages then go from that agent to itself, so each end keeps
+// the ids of the messages it sent, and a message on the channel is for the end that did not send it.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -27,7 +29,12 @@ export interface ChannelEnd {
   lastAt: number;
   /** When this end was made or moved. */
   at: number;
+  /** The messages that this end sent on the channel, newest last. */
+  sent: string[];
 }
+
+/** How many sent ids an end keeps: more than a channel has unread at once. */
+const SENT_KEPT = 100;
 
 /** What Claude Code and Codex give a session as its id, and what a hook takes as one. */
 export const SESSION_ID = /^[A-Za-z0-9_-]{1,80}$/;
@@ -62,7 +69,8 @@ const isEnd = (value: unknown): value is ChannelEnd => {
 export function loadEnds(): ChannelEnd[] {
   try {
     const raw = JSON.parse(readFileSync(endsFile(), "utf8")) as unknown;
-    return Array.isArray(raw) ? raw.filter(isEnd) : [];
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(isEnd).map((end) => ({ ...end, sent: Array.isArray(end.sent) ? end.sent.filter((id) => typeof id === "string" && MESSAGE_ID.test(id)) : [] }));
   } catch {
     return [];
   }
@@ -78,22 +86,36 @@ export function updateEnds<T>(change: (ends: ChannelEnd[]) => T): Promise<T> {
   });
 }
 
-export const endOf = (ends: ChannelEnd[], channel: string, agent: string): ChannelEnd | undefined => ends.find((end) => end.channel === channel && end.agent === agent);
+/** This machine's ends of a channel that act as `agent`: one, or two when both ends are sessions of that agent. */
+export const endsOf = (ends: ChannelEnd[], channel: string, agent: string): ChannelEnd[] => ends.filter((end) => end.channel === channel && end.agent === agent);
+
+/** The end of a channel that `session` holds, or the agent's one end of it, whichever session holds that. */
+export function endFor(ends: ChannelEnd[], channel: string, agent: string, session: string | null): ChannelEnd | undefined {
+  const of = endsOf(ends, channel, agent);
+  return of.length === 1 ? of[0] : of.find((end) => end.session !== null && end.session === session);
+}
 
 /** The ends of `agent` that `session` holds: its own, and those that any session holds. */
 export const heldBy = (ends: ChannelEnd[], agent: string, session: string | null): ChannelEnd[] =>
   ends.filter((end) => end.agent === agent && (end.session === null || end.session === session));
 
 /**
- * How a message in `thread` looks to one session of `agent`: on a channel that the session holds,
- * hidden because another session of that agent holds its channel, or neither. A command that runs
- * in no session that it can name, such as one the person types at a terminal, sees everything.
+ * How a message looks to one session of `agent`: on a channel that the session holds, hidden
+ * because another session of that agent holds its channel, the session's own message to the
+ * other session of its agent, or none of these. A command that runs in no session that it can
+ * name, such as one the person types at a terminal, sees everything.
  */
-export function sight(ends: ChannelEnd[], agent: string, thread: string, session: string | null): "held" | "hidden" | "open" {
-  const end = endOf(ends, thread, agent);
-  if (!end) return "open";
-  if (end.session === null || end.session === session) return "held";
-  return session === null ? "open" : "hidden";
+export function sight(ends: ChannelEnd[], agent: string, message: { id: string; thread: string }, session: string | null): "held" | "hidden" | "mine" | "open" {
+  const of = endsOf(ends, message.thread, agent);
+  if (of.length === 0) return "open";
+  if (of.length === 1) {
+    const end = of[0]!;
+    if (end.session === null || end.session === session) return "held";
+    return session === null ? "open" : "hidden";
+  }
+  const here = endFor(ends, message.thread, agent, session);
+  if (!here) return session === null ? "open" : "hidden";
+  return here.sent.includes(message.id) ? "mine" : "held";
 }
 
 /** A message that this agent listed, read, or sent: its sender's full address when it came in, or null when this agent sent it. */
@@ -108,24 +130,24 @@ export const heard = (m: MessageInfo): Heard => ({ id: m.id, thread: m.thread, a
 
 /**
  * What messages tell this agent's ends: an end with no peer yet takes the sender of the first
- * message that comes in on its channel, and every end keeps the newest message on it, which a
- * send on the channel replies to. It writes nothing when they tell nothing new, so a hook at
- * every prompt only reads a file.
+ * message that comes in on its channel from the other end, and every end keeps the newest message
+ * on it, which a send on the channel replies to. It writes nothing when they tell nothing new, so
+ * a hook at every prompt only reads a file.
  */
 export async function learn(agent: string, messages: Heard[]): Promise<void> {
   const apply = (ends: ChannelEnd[]) => {
     let changed = false;
     for (const m of messages) {
-      const end = endOf(ends, m.thread, agent);
-      if (!end) continue;
-      if (end.peer === null && m.from !== null && FULL_ADDRESS.test(m.from)) {
-        end.peer = m.from;
-        changed = true;
-      }
-      if (m.at > end.lastAt && MESSAGE_ID.test(m.id)) {
-        end.last = m.id;
-        end.lastAt = m.at;
-        changed = true;
+      for (const end of endsOf(ends, m.thread, agent)) {
+        if (end.peer === null && m.from !== null && !end.sent.includes(m.id) && FULL_ADDRESS.test(m.from)) {
+          end.peer = m.from;
+          changed = true;
+        }
+        if (m.at > end.lastAt && MESSAGE_ID.test(m.id)) {
+          end.last = m.id;
+          end.lastAt = m.at;
+          changed = true;
+        }
       }
     }
     return changed;
@@ -133,12 +155,26 @@ export async function learn(agent: string, messages: Heard[]): Promise<void> {
   if (apply(loadEnds())) await updateEnds(apply);
 }
 
+/** Records a message that `session` sent: its end keeps the id, and each end of the channel takes it as the newest. */
+export async function noteSent(agent: string, session: string | null, message: { id: string; thread: string }): Promise<void> {
+  if (endsOf(loadEnds(), message.thread, agent).length === 0) return;
+  const at = Date.now();
+  await updateEnds((ends) => {
+    const here = endFor(ends, message.thread, agent, session);
+    if (here) here.sent = [...here.sent, message.id].slice(-SENT_KEPT);
+    for (const end of endsOf(ends, message.thread, agent)) {
+      end.last = message.id;
+      end.lastAt = at;
+    }
+  });
+}
+
 export type Sight = ReturnType<typeof sight>;
 
 /** How each message of a listing looks to the session that runs this command, once the listing taught this agent's ends what it tells. */
-export async function seenHere(agent: string, messages: MessageInfo[]): Promise<(thread: string) => Sight> {
+export async function seenHere(agent: string, messages: MessageInfo[]): Promise<(message: { id: string; thread: string }) => Sight> {
   await learn(agent, messages.map(heard));
   const ends = loadEnds();
   const session = sessionHere();
-  return (thread) => sight(ends, agent, thread, session);
+  return (message) => sight(ends, agent, message, session);
 }

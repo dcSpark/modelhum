@@ -137,11 +137,11 @@ jobs:
           path: dist
           pattern: handoff-*
           merge-multiple: true
-      - name: Add the skill, the installer, and checksums
+      - name: Add the skills, the installer, and checksums
         run: |
-          cp skill/SKILL.md install.sh dist/
+          cp skill/*.md install.sh dist/
           cd dist
-          sha256sum handoff-* Handoff-*.zip SKILL.md install.sh > checksums.txt
+          sha256sum handoff-* Handoff-*.zip *.md install.sh > checksums.txt
           cat checksums.txt
       - name: Publish
         run: |
