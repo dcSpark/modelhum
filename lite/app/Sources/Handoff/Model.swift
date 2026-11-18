@@ -204,12 +204,11 @@ enum Section: String, CaseIterable, Identifiable {
 }
 
 /// What Devices shows over itself. One at a time, so two can never be on show together.
-enum DevicesSheet: String, Identifiable {
+enum DevicesSheet: String {
   /// How another computer joins, and the AIs on this Mac that have no agent yet.
   case addDevice
   /// Another computer's request, whose code the person entered.
   case approve
-  var id: String { rawValue }
 }
 
 /// A step of the setup screen, in the order of the relay's page.

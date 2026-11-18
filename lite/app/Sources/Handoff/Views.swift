@@ -520,14 +520,22 @@ struct DevicesView: View {
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
-    .sheet(item: Binding(get: { model.devicesSheet }, set: { if $0 == nil { model.closeDevicesSheet() } })) { sheet in
-      Group {
-        switch sheet {
-        case .addDevice: AddDeviceSheet()
-        case .approve: ApproveSheet()
-        }
-      }
-      .environmentObject(model)
+    // One sheet, whose content follows the model. A code entered in Add device turns it into
+    // Approve in place, so no sheet closes on the way, and closing one never clears the other.
+    .sheet(isPresented: Binding(get: { model.devicesSheet != nil }, set: { if !$0 { model.closeDevicesSheet() } })) {
+      DevicesSheetContent().environmentObject(model)
+    }
+  }
+}
+
+/// What the sheet over Devices shows: another computer's request to approve, or Add device.
+private struct DevicesSheetContent: View {
+  @EnvironmentObject var model: AppModel
+
+  var body: some View {
+    switch model.devicesSheet {
+    case .approve: ApproveSheet()
+    case .addDevice, nil: AddDeviceSheet()
     }
   }
 }
