@@ -11,7 +11,7 @@ You work in the Handoff repository on the person's Mac, and their Handoff is ins
 
 - Never read or print `~/.handoff/config.json`. It holds every agent's token and private keys. Check that it exists, and nothing more.
 - Never print a token, a key, or the value of an environment variable such as `HANDOFF_APP_PERSON_TOKEN`. Print names only.
-- Never start the Handoff app on this Mac: not with `open`, not by running `Handoff.app/Contents/MacOS/Handoff`, not through a test. `HANDOFF_APP_TESTS=1` is for CI only. To check a change to `lite/app`, push and read the "Handoff app (macOS)" job. `sh lite/build-app.sh` is fine, since it opens nothing.
+- Never start the Handoff app on this Mac: not with `open`, not by running `Handoff.app/Contents/MacOS/Handoff`, not through a test. `HANDOFF_APP_TESTS=1` is for CI only. To check a change to `app`, push and read the "Handoff app (macOS)" job. `sh build-app.sh` is fine, since it opens nothing.
 - Never open a browser with a window. Use headless Chrome when a page has to be loaded.
 - Never contact the deployed relay from a test or a repro. Never write to the real `~/.handoff` from one.
 - Never run `handoff conversations` or `handoff read` on the person's machine to see their messages. They are the person's.
@@ -49,13 +49,13 @@ Add a row when you find a new failure and its cause.
 
 ## Reproduce it in a temp home
 
-Reproduce against a local relay, with temp folders for `HOME` and `HANDOFF_HOME`, the way `lite/test/harness.ts` does. A minimal repro from the repository root:
+Reproduce against a local relay, with temp folders for `HOME` and `HANDOFF_HOME`, the way `test/harness.ts` does. A minimal repro from the repository root:
 
 ```sh
 root=$(mktemp -d)
-PORT=8799 HANDOFF_DB="$root/relay.db" node lite/relay/src/main.ts &   # a local relay, never the deployed one
+PORT=8799 HANDOFF_DB="$root/relay.db" node relay/src/main.ts &   # a local relay, never the deployed one
 run() { HOME="$root/home" HANDOFF_HOME="$root/hh" HANDOFF_DEVICE=studio HANDOFF_RELAY=http://127.0.0.1:8799 \
-  HANDOFF_OPEN_FILE="$root/asked.log" HANDOFF_NOTIFY_LOG="$root/notified.log" node lite/client/src/handoff.ts "$@"; }
+  HANDOFF_OPEN_FILE="$root/asked.log" HANDOFF_NOTIFY_LOG="$root/notified.log" node client/src/handoff.ts "$@"; }
 mkdir -p "$root/home"
 run setup --email ana@example.com --name Ana
 run logs
@@ -63,11 +63,11 @@ run logs
 
 Stop the relay with `kill %1` when you are done. `HANDOFF_OPEN_FILE` and `HANDOFF_NOTIFY_LOG` send browser pages and notifications to files, so nothing shows on the screen. To act as an AI, add its variable, such as `CLAUDECODE=1`, or say `--harness codex`.
 
-Turn a repro into a test in `lite/test/`. `relayAndMachines()` and `machine(name)` in `harness.ts` give each machine its own temp folders and the test file its own relay. A test of the app goes in `lite/test/app.test.ts`, which drives the app with `--do <action>` and runs only in CI.
+Turn a repro into a test in `test/`. `relayAndMachines()` and `machine(name)` in `harness.ts` give each machine its own temp folders and the test file its own relay. A test of the app goes in `test/app.test.ts`, which drives the app with `--do <action>` and runs only in CI.
 
 Run the tests with:
 
 ```sh
 npm run typecheck
-node --test 'lite/test/**/*.test.ts'
+node --test 'test/**/*.test.ts'
 ```

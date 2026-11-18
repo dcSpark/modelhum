@@ -16,12 +16,8 @@
     ]
   },
   "include": [
-    "packages/*/src/**/*.ts",
-    "packages/*/test/**/*.ts",
-    "harness/**/*.ts",
-    "lite/**/*.ts"
-  ],
-  "exclude": [
-    "harness/person-bot/**"
+    "client/**/*.ts",
+    "relay/**/*.ts",
+    "test/**/*.ts"
   ]
 }
