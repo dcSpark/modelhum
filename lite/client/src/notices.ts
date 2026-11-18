@@ -13,7 +13,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { api, appProgram, Exit, EXIT, flag, fullAddress, home, KINDS, loadConfig, loadStored, only, out, plural, readStdin, readyAsMachine, RelayError, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
+import { api, appProgram, Exit, EXIT, flag, fullAddress, home, KINDS, loadConfig, loadStored, only, out, plural, readStdin, readyAsMachine, RelayError, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 
 const POLL_SECONDS = 25;
 /** A watcher that has not written its state for this long is treated as stopped. */
@@ -496,34 +496,14 @@ function loadSession(id: string): SessionState {
 }
 
 // A hook and a waiter of the same session can run at the same moment, so changes to a session's
-// file happen under a lock: a directory that only one process can create.
-async function updateSession<T>(id: string, change: (state: SessionState) => T): Promise<T> {
-  mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
-  const lock = join(sessionsDir(), `${id}.lock`);
-  const deadline = Date.now() + 2000;
-  for (;;) {
-    try {
-      mkdirSync(lock);
-      break;
-    } catch {
-      // A lock left by a process that died is taken over.
-      try {
-        if (Date.now() - statSync(lock).mtimeMs > 10_000) rmSync(lock, { recursive: true, force: true });
-      } catch {
-        // It went away by itself.
-      }
-      if (Date.now() > deadline) break;
-      await sleep(20);
-    }
-  }
-  try {
+// file happen under a lock.
+function updateSession<T>(id: string, change: (state: SessionState) => T): Promise<T> {
+  return withLock(join(sessionsDir(), `${id}.lock`), () => {
     const state = loadSession(id);
     const result = change(state);
     writeAtomic(sessionFile(id), JSON.stringify(state));
     return result;
-  } finally {
-    rmSync(lock, { recursive: true, force: true });
-  }
+  });
 }
 
 /** Marks everything in the snapshot as heard and returns what the session had not heard yet. */
