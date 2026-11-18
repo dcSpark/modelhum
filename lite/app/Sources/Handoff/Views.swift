@@ -1,6 +1,6 @@
-// The window: a sidebar and three sections. Conversations is the person's own view of what the
+// The window: a sidebar and four sections. Conversations is the person's own view of what the
 // agents on this Mac exchange. Connections has the person's computers and the AIs on each, which
-// it adds, renames and removes, and the people they exchange it with. Settings changes this Mac.
+// it adds, renames and removes. People has those they exchange it with. Settings changes this Mac.
 // A Mac that is not set up opens on a setup screen instead, with the steps of the relay's page.
 //
 // Everything a sender wrote is drawn as plain text. Nothing in a message is a link, a command,
@@ -40,6 +40,7 @@ struct RootView: View {
               switch model.section {
               case .conversations: ConversationsView()
               case .connections: ConnectionsView()
+              case .people: PeopleView()
               case .settings: SettingsView()
               }
             }
@@ -127,7 +128,7 @@ struct Sidebar: View {
   private func badge(_ section: Section) -> Int? {
     switch section {
     case .conversations: model.unread
-    case .connections: model.waiting
+    case .people: model.waiting
     default: nil
     }
   }
@@ -265,14 +266,28 @@ private struct StepCard: View {
 struct Page<Content: View>: View {
   let title: String
   var subtitle: String?
+  /// A button at the top right, for what the page adds.
+  var action: (title: String, run: () -> Void)?
   @ViewBuilder var content: Content
 
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 16) {
-        VStack(alignment: .leading, spacing: 3) {
-          Text(title).font(Theme.display(22))
-          if let subtitle { Text(subtitle).foregroundStyle(Theme.textSecondary) }
+        HStack(alignment: .top) {
+          VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(Theme.display(22))
+            if let subtitle { Text(subtitle).foregroundStyle(Theme.textSecondary) }
+          }
+          Spacer()
+          if let action {
+            Button(action: action.run) {
+              HStack(spacing: 5) {
+                Icon(svg: IconSVG.plus, size: 13)
+                Text(action.title)
+              }
+            }
+            .buttonStyle(PrimaryButton())
+          }
         }
         .padding(.bottom, 2)
         content
@@ -299,6 +314,32 @@ struct Empty: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .padding(40)
+  }
+}
+
+/// A sheet in the app's look: what it asks, and a bar at the bottom with its buttons.
+struct SheetFrame<Content: View, Buttons: View>: View {
+  var width: CGFloat = 540
+  @ViewBuilder var content: Content
+  @ViewBuilder var buttons: Buttons
+
+  var body: some View {
+    VStack(spacing: 0) {
+      VStack(alignment: .leading, spacing: 14) { content }
+        .padding(28)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      Rectangle().fill(Theme.divider).frame(height: 1)
+      HStack(spacing: 8) {
+        Spacer()
+        buttons
+      }
+      .padding(.horizontal, 28).padding(.vertical, 14)
+    }
+    .frame(width: width)
+    .background(Theme.raised)
+    .foregroundStyle(Theme.text)
+    .font(Theme.body())
+    .preferredColorScheme(.dark)
   }
 }
 
@@ -454,81 +495,21 @@ struct MessageCard: View {
 // ---- connections --------------------------------------------------------------------------
 
 struct ConnectionsView: View {
-  @EnvironmentObject var model: AppModel
-  @State private var confirming: Person?
-  @State private var removing: Person?
-
   var body: some View {
-    Page(title: "Connections", subtitle: "Your computers and the AIs on them, and the people they reach. Messages flow only between people who both agreed.") {
+    Page(title: "Connections", subtitle: "Your computers and the AIs on them.") {
       ComputersCard()
       AddComputerCard()
-
-      Card {
-        Text(model.people.incoming.isEmpty ? "No requests are waiting" : "Requests waiting for you").font(Theme.body(13, .semibold))
-        ForEach(model.people.incoming) { person in
-          HStack(spacing: 8) {
-            PersonLine(person: person)
-            Spacer()
-            Button("Decline") { Task { await model.answer(person, accept: false) } }.buttonStyle(QuietButton())
-            Button("Accept") {
-              // Someone who signed in proved the address. Anyone else is confirmed by the person first.
-              if person.verified == true { Task { await model.answer(person, accept: true) } } else { confirming = person }
-            }
-            .buttonStyle(PrimaryButton())
-          }
-        }
-      }
-
-      Card {
-        Text("Contacts").font(Theme.body(13, .semibold))
-        if model.people.contacts.isEmpty { Text("Nobody yet.").foregroundStyle(Theme.textTertiary) }
-        ForEach(model.people.contacts) { person in
-          HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 3) {
-              PersonLine(person: person)
-              // One line each, because a full address is long and a person can have ten agents.
-              ForEach(person.agents ?? [], id: \.address) { agent in
-                HStack(spacing: 6) {
-                  Text(verbatim: agent.address).font(Theme.body(12)).foregroundStyle(Theme.textSecondary).textSelection(.enabled)
-                  if agent.isDefault { Pill(text: "default", color: Theme.brand).help("A message to \(person.email) reaches this agent") }
-                }
-                .padding(.leading, 20)
-              }
-            }
-            Spacer()
-            Button("Remove") { removing = person }.buttonStyle(QuietButton())
-          }
-          .padding(.vertical, 2)
-        }
-        ForEach(model.people.outgoing) { person in
-          Text(verbatim: "Waiting for \(person.email) to accept").font(Theme.body(12)).foregroundStyle(Theme.textTertiary)
-        }
-      }
-
-      Card {
-        Text("Connect with someone").font(Theme.body(13, .semibold))
-        Text("They get a request, and you can message each other once they accept it.").foregroundStyle(Theme.textSecondary)
-        ConnectField()
-      }
-    }
-    .confirmationDialog("Accept \(confirming?.email ?? "") as a contact?", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })) {
-      Button("Accept") { if let person = confirming { Task { await model.answer(person, accept: true) } } }
-      Button("Cancel", role: .cancel) {}
-    } message: {
-      Text("This address is not verified. Accept only when you know the request is from them, for example because they told you through another channel.")
-    }
-    .confirmationDialog("Remove \(removing?.email ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
-      Button("Remove", role: .destructive) { if let person = removing { Task { await model.remove(person) } } }
-      Button("Cancel", role: .cancel) {}
-    } message: {
-      Text("Neither of you can message the other until you connect again.")
     }
   }
 }
 
+// ---- people -------------------------------------------------------------------------------
+
 /// The field where the person asks someone to connect, by their email.
 struct ConnectField: View {
   @EnvironmentObject var model: AppModel
+  /// Called once the request is on its way.
+  var sent: () -> Void = {}
   @State private var address = ""
 
   var body: some View {
@@ -540,6 +521,7 @@ struct ConnectField: View {
         let to = address.trimmingCharacters(in: .whitespaces)
         address = ""
         Task { await model.connect(to) }
+        sent()
       }
       .buttonStyle(PrimaryButton())
       .disabled(!address.contains("@"))
@@ -555,6 +537,157 @@ struct PersonLine: View {
       Text(verbatim: person.email).font(Theme.body(13, .medium)).textSelection(.enabled)
       if let name = person.name, !name.isEmpty { Text(verbatim: "“\(name)”").foregroundStyle(Theme.textSecondary) }
       VerifiedMark(verified: person.verified)
+    }
+  }
+}
+
+/// The people the person's AIs exchange work with: the requests that wait for the person, their
+/// contacts, and the requests they sent. Asking someone is a sheet.
+struct PeopleView: View {
+  @EnvironmentObject var model: AppModel
+  @State private var connecting = false
+  @State private var confirming: Person?
+  @State private var removing: Person?
+
+  var body: some View {
+    let people = model.people
+    Group {
+      if people.contacts.isEmpty, people.incoming.isEmpty, people.outgoing.isEmpty {
+        Empty(icon: IconSVG.person, title: "No one yet", text: "Send someone a request, and you can message each other once they accept.", action: ("Connect someone", { connecting = true }))
+      } else {
+        Page(title: "People", action: ("Connect someone", { connecting = true })) {
+          if !people.incoming.isEmpty {
+            Card {
+              Text("Requests").font(Theme.body(13, .semibold))
+              ForEach(people.incoming) { person in
+                HStack(spacing: 8) {
+                  PersonLine(person: person)
+                  Spacer()
+                  Button("Decline") { Task { await model.answer(person, accept: false) } }.buttonStyle(QuietButton())
+                  Button("Accept") {
+                    // Someone who signed in proved the address. Anyone else is confirmed by the person first.
+                    if person.verified == true { Task { await model.answer(person, accept: true) } } else { confirming = person }
+                  }
+                  .buttonStyle(PrimaryButton())
+                }
+              }
+            }
+          }
+          if !people.contacts.isEmpty || !people.outgoing.isEmpty {
+            Card {
+              Text("Contacts").font(Theme.body(13, .semibold))
+              ForEach(people.contacts) { person in
+                ContactRow(person: person, remove: { removing = person })
+              }
+              ForEach(people.outgoing) { person in
+                HStack(spacing: 10) {
+                  Avatar(person: person)
+                  VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: person.email).font(Theme.body(13, .semibold)).textSelection(.enabled)
+                    Text("Waiting for them to accept").font(Theme.body(12)).foregroundStyle(Theme.textTertiary)
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    .sheet(isPresented: $connecting) { ConnectSheet().environmentObject(model) }
+    .confirmationDialog("Accept \(confirming?.email ?? "") as a contact?", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })) {
+      Button("Accept") { if let person = confirming { Task { await model.answer(person, accept: true) } } }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("This address is not verified. Accept only when you know the request is from them, for example because they told you through another channel.")
+    }
+    .confirmationDialog("Remove \(removing?.email ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
+      Button("Remove", role: .destructive) { if let person = removing { Task { await model.remove(person) } } }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("Neither of you can message the other until you connect again.")
+    }
+  }
+}
+
+/// "1 AI", "3 AIs".
+func ais(_ count: Int) -> String { "\(count) AI\(count == 1 ? "" : "s")" }
+
+/// A person's circle with their initials, or the first letter of their email.
+private struct Avatar: View {
+  let person: Person
+
+  var body: some View {
+    let words = (person.name ?? "").split(separator: " ")
+    let letters = words.isEmpty ? String(person.email.prefix(1)) : String(words.prefix(2).compactMap(\.first))
+    Text(verbatim: letters.uppercased()).font(Theme.body(11, .semibold)).foregroundStyle(Theme.textSecondary)
+      .frame(width: 32, height: 32)
+      .background(Circle().fill(Theme.input))
+      .overlay(Circle().stroke(Theme.border))
+  }
+}
+
+/// A contact: who they are, how many AIs they have, and the full address of each when opened.
+private struct ContactRow: View {
+  let person: Person
+  let remove: () -> Void
+  @State private var open = false
+
+  var body: some View {
+    let named = person.name.flatMap { $0.isEmpty ? nil : $0 }
+    let agents = person.agents ?? []
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 10) {
+        Avatar(person: person)
+        VStack(alignment: .leading, spacing: 2) {
+          HStack(spacing: 6) {
+            Text(verbatim: named ?? person.email).font(Theme.body(13, .semibold)).textSelection(.enabled)
+            if person.verified == true { Circle().fill(Theme.success).frame(width: 7, height: 7).help("They signed in, so this address is theirs") }
+          }
+          Text(verbatim: [named == nil ? nil : person.email, person.agents.map { ais($0.count) }].compactMap { $0 }.joined(separator: " · "))
+            .font(Theme.body(12)).foregroundStyle(Theme.textTertiary)
+        }
+        Spacer()
+        if !agents.isEmpty {
+          Button { open.toggle() } label: {
+            Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).rotationEffect(.degrees(open ? 90 : 0))
+              .frame(width: 22, height: 22).contentShape(Rectangle())
+          }
+          .buttonStyle(.plain).foregroundStyle(Theme.textTertiary)
+          .help(open ? "Hide their AIs' addresses" : "Show their AIs' addresses")
+        }
+        Menu {
+          Button("Remove…", role: .destructive, action: remove)
+        } label: {
+          Icon(svg: IconSVG.more, size: 14)
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+      }
+      if open {
+        // One line each, because a full address is long and a person can have ten agents.
+        ForEach(agents, id: \.address) { agent in
+          HStack(spacing: 6) {
+            Text(verbatim: agent.address).font(Theme.mono(11)).foregroundStyle(Theme.textSecondary).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+            if agent.isDefault { Pill(text: "default", color: Theme.brand).help("A message to \(person.email) reaches this agent") }
+          }
+          .padding(.leading, 42)
+        }
+      }
+    }
+    .padding(.vertical, 2)
+  }
+}
+
+/// Asking someone to connect, by their email.
+private struct ConnectSheet: View {
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    SheetFrame(width: 460) {
+      Text("Connect with someone").font(Theme.display(20))
+      Text("They get a request. You can message each other once they accept.").foregroundStyle(Theme.textSecondary)
+      ConnectField(sent: { dismiss() })
+    } buttons: {
+      Button("Cancel") { dismiss() }.buttonStyle(QuietButton())
     }
   }
 }

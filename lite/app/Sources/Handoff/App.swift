@@ -2,7 +2,7 @@
 //
 //   Handoff                      opens with its window
 //   Handoff --background         starts in the menu bar only, as it does at login
-//   Handoff --picture <file.png> [--section conversations|connections|settings] [--sign-in]
+//   Handoff --picture <file.png> [--section conversations|connections|people|settings] [--sign-in]
 //                                saves a picture of the window, drawn from the app's own
 //                                views, and exits. This is how the screens are checked. With
 //                                --sign-in the picture is of the sign-in sheet, and with

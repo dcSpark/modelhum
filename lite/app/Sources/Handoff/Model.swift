@@ -181,13 +181,14 @@ struct RelayProblem: LocalizedError {
 // ---- the model ----------------------------------------------------------------------------
 
 enum Section: String, CaseIterable, Identifiable {
-  case conversations, connections, settings
+  case conversations, connections, people, settings
   var id: String { rawValue }
 
   var title: String {
     switch self {
     case .conversations: "Conversations"
     case .connections: "Connections"
+    case .people: "People"
     case .settings: "Settings"
     }
   }
@@ -196,6 +197,7 @@ enum Section: String, CaseIterable, Identifiable {
     switch self {
     case .conversations: IconSVG.conversations
     case .connections: IconSVG.connections
+    case .people: IconSVG.person
     case .settings: IconSVG.settings
     }
   }

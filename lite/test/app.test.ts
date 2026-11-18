@@ -278,7 +278,7 @@ test("the app lists the person's agents that this Mac holds no key for, and the 
   assert.deepEqual(byAddress(await press(dan, token(), "remove-agent", "laptop/codex")), [["dan@acme.test/dan/claude", false, ""]]);
 });
 
-test("connections: the person asks, accepts, declines, and removes in the app", { skip }, async () => {
+test("people: the person asks, accepts, declines, and removes in the app", { skip }, async () => {
   await setUp(bob, bobToken(), "main");
   const asked = await press(ana, anaToken(), "connect", "bob@acme.test");
   assert.deepEqual(asked.outgoing, ["bob@acme.test"]);
@@ -430,7 +430,7 @@ test("settings: the switches change this Mac through the client", { skip }, asyn
 });
 
 test("the window draws each section", { skip }, async () => {
-  for (const section of ["conversations", "connections", "settings"]) {
+  for (const section of ["conversations", "connections", "people", "settings"]) {
     const file = SHOTS ? join(SHOTS, `section-${section}.png`) : join(ana.home, `${section}.png`);
     if (SHOTS) mkdirSync(SHOTS, { recursive: true });
     const result = await run(ana, anaToken(), ["--picture", file, "--section", section]);
