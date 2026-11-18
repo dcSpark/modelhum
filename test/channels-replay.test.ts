@@ -59,15 +59,34 @@ function plain(value: any): any {
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, plain(v)]));
 }
 
+const SPEC = join(import.meta.dirname, "../spec/channels.qnt");
+// Each answer of the model. A random history gives a rare one, such as choose, only now and then.
+const ANSWERS = ["opened", "connected", "moved", "choose", "full", "already", "no_channel", "wrong_line", "sent", "not_connected", "usage", "read", "mine", "hidden"];
+
 function histories(): State[][] {
   const dir = mkdtempSync(join(tmpdir(), "handoff-model-"));
   try {
     const run = quint([
-      "run", join(import.meta.dirname, "../spec/channels.qnt"), "--mbt", "--step=anyLength", `--max-steps=${STEPS}`,
+      "run", SPEC, "--mbt", "--step=anyLength", `--max-steps=${STEPS}`,
       `--max-samples=${HISTORIES}`, `--n-traces=${HISTORIES}`, `--seed=${SEED}`, `--out-itf=${join(dir, "h.itf.json")}`,
     ]);
     assert.equal(run.status, 0, run.stdout + run.stderr);
     return readdirSync(dir).map((file) => plain(JSON.parse(readFileSync(join(dir, file), "utf8")).states) as State[]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** A history of the model that ends in the answer: Quint's counterexample to "no step gives it". */
+function endingIn(answer: string): State[] {
+  const dir = mkdtempSync(join(tmpdir(), "handoff-model-"));
+  try {
+    const run = quint([
+      "run", SPEC, "--mbt", "--step=anyLength", `--max-steps=${STEPS}`, "--max-samples=100000",
+      `--invariant=answer != "${answer}"`, `--seed=${SEED}`, `--out-itf=${join(dir, "h.itf.json")}`,
+    ]);
+    assert.equal(run.status, 1, `the model gave no history that ends in ${answer} (seed ${SEED})\n${run.stdout}${run.stderr}`);
+    return plain(JSON.parse(readFileSync(join(dir, "h.itf.json"), "utf8")).states) as State[];
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -166,16 +185,11 @@ async function replay(history: State[], n: number): Promise<void> {
 }
 
 test("A-21: each step of random histories of the channel model comes out the same in the client", { skip, timeout: 30 * 60 * 1000 }, async () => {
-  const all = histories();
-  assert.equal(all.length, HISTORIES);
+  const random = histories();
+  assert.equal(random.length, HISTORIES);
+  // A run that never met an answer would prove nothing about it, so one history ends in each.
+  const all = [...random, ...ANSWERS.map(endingIn)];
   for (let i = 0; i < all.length; i += AT_ONCE) {
     await Promise.all(all.slice(i, i + AT_ONCE).map((history, j) => replay(history, i + j)));
-  }
-  // A run that never met each answer would prove little about it.
-  if (HISTORIES >= 100) {
-    const answers = new Set(all.flatMap((history) => history.slice(1).map((state) => state.answer)));
-    for (const answer of ["opened", "connected", "moved", "choose", "full", "already", "no_channel", "wrong_line", "sent", "not_connected", "usage", "read", "mine", "hidden"]) {
-      assert.ok(answers.has(answer), `no history had the answer ${answer} (seed ${SEED})`);
-    }
   }
 });
