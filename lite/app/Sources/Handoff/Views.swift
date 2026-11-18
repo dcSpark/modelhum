@@ -943,6 +943,15 @@ private struct AddDeviceSheet: View {
   }
 }
 
+/// The line that adds an AI on a computer that is set up: the installer, which gives the AI the
+/// skill, then its own agent. On such a computer the installer gives no next step that an AI
+/// would follow, so the line names the second one. An AI that cannot tell Handoff which program it
+/// is says so with --harness, as the relay's own lines say.
+func addAILine(_ prompt: InstallPrompt, install: String) -> String {
+  let harness = prompt.prompt.contains("--harness") ? " You are running in \(prompt.name), so add `--harness \(prompt.id)` to every handoff command." : ""
+  return "Set up Handoff for me on this computer. Run `\(install)`, then run `~/.handoff/bin/handoff agents add`, and follow what they print.\(harness)"
+}
+
 /// Adding an AI to the computer on show: the line to paste into that AI, for any of the programs
 /// Handoff knows, and on this Mac the AIs installed here that one click connects.
 private struct AddAISheet: View {
@@ -974,7 +983,7 @@ private struct AddAISheet: View {
           .buttonStyle(.plain)
         }
       }
-      if let shown { CopyBox(text: shown.prompt, mono: false) }
+      if let shown, let install = model.config?.install { CopyBox(text: addAILine(shown, install: install.command), mono: false) }
       if thisMac, model.status?.setUp == true, !model.unconnectedHere.isEmpty {
         Text("Or connect one that is installed here already:").font(Theme.body(13, .semibold)).foregroundStyle(Theme.textSecondary).padding(.top, 6)
         Card(padding: 0, spacing: 0) {
