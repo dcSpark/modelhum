@@ -10,7 +10,10 @@
 //   Handoff --do <action> [<value>...]
 //                                does what a button in the window does, prints what the app
 //                                then knows as JSON, and exits. This is how the buttons are
-//                                checked. The actions are listed in `perform` below.
+//                                checked. The actions are listed in `perform` below. With
+//                                --picture <file.png> [--section …] before --do, it also saves
+//                                a picture of the window after the action, which is how a screen
+//                                that only an action reaches is looked at.
 //   Handoff --notify <text>      shows a notification as the Handoff app and exits, without a
 //                                window or a menu bar item. The watcher runs it. See Notices.swift.
 //
@@ -142,8 +145,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     let arguments = CommandLine.arguments
     // At login the app lives in the menu bar until the person opens it. A run that only does
-    // one action for a test shows no window either.
-    if arguments.contains("--background") || arguments.contains("--do") {
+    // one action for a test shows no window either, unless it takes a picture of it.
+    if arguments.contains("--background") || (arguments.contains("--do") && !arguments.contains("--picture")) {
       DispatchQueue.main.async { NSApp.windows.filter { $0.identifier?.rawValue.contains("main") == true }.forEach { $0.close() } }
     } else {
       NSApp.activate(ignoringOtherApps: true)
@@ -154,7 +157,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       await AppDelegate.model.start()
       if let index = arguments.firstIndex(of: "--do"), index + 1 < arguments.count {
-        exit(await perform(arguments[index + 1], Array(arguments[(index + 2)...])))
+        let code = await perform(arguments[index + 1], Array(arguments[(index + 2)...]))
+        if let picture = arguments.firstIndex(of: "--picture"), picture < index, picture + 1 < arguments.count {
+          // Tall enough for Connections to show its cards, and laid out before it is drawn.
+          NSApp.windows.first { $0.identifier?.rawValue.contains("main") == true }?.setContentSize(NSSize(width: 1040, height: 1240))
+          try? await Task.sleep(nanoseconds: 1_200_000_000)
+          if !savePicture(to: arguments[picture + 1]) { exit(2) }
+        }
+        exit(code)
       }
       if let index = arguments.firstIndex(of: "--picture"), index + 1 < arguments.count {
         let signIn = arguments.contains("--sign-in")
@@ -178,6 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   ///   set-up                                        sets this Mac up, as the person approves it on the page
   ///   set-up-here                                   asks to set this Mac up, and shows the request to approve in the app
   ///   approve-here [<agent>...] | decline-here      answers this Mac's request in the app, with these agents or all
+  ///   review-code <code>                            shows another computer's request in the app, to approve
   ///   approve-code <code> [<agent>...]              approves another computer's request in the app
   ///   open-code <code>                              opens the page that approves another computer's code
   ///   open-waiting                                  opens the page for this Mac's request that waits
@@ -217,6 +228,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       guard model.approval != nil else { return unknown("no request of this Mac waits") }
       if !values.isEmpty { model.approval?.ticked = Set(values) }
       await model.answerHere(approve: action == "approve-here")
+    case "review-code":
+      guard let code = AppModel.linkCode(value(0)) else { return unknown("not a code: \(value(0))") }
+      await model.reviewCode(code)
     case "approve-code":
       guard let code = AppModel.linkCode(value(0)) else { return unknown("not a code: \(value(0))") }
       await model.reviewCode(code)

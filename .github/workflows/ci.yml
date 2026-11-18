@@ -87,6 +87,14 @@ jobs:
         run: node --test --test-reporter=spec lite/test/client.test.ts lite/test/notices.test.ts lite/test/signin.test.ts lite/test/update.test.ts lite/test/link-page.test.ts
         env:
           HANDOFF_BIN: ${{ github.workspace }}/dist/handoff-linux-x64
+          HANDOFF_SCREENSHOTS: ${{ runner.temp }}/screenshots
+      # The relay's page at each step of setup, in headless Chrome, for a person to review.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots-page
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: ignore
       - name: Check the installer
         run: sh lite/test/install-check.sh dist/handoff-linux-x64
 
@@ -120,7 +128,15 @@ jobs:
       - name: Run its tests against the client's source
         env:
           HANDOFF_APP_TESTS: "1"
+          HANDOFF_SCREENSHOTS: ${{ runner.temp }}/screenshots
         run: node --test --test-reporter=spec lite/test/app.test.ts
+      # The app's window at each step of the onboarding on a fresh Mac, for a person to review.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots-app
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: ignore
       - name: Have Apple notarize the app
         if: env.APPLE_SIGNING == 'yes'
         run: sh lite/notarize-app.sh dist/Handoff.app
