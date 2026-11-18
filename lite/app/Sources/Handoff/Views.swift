@@ -342,7 +342,6 @@ struct MessageCard: View {
 
 struct ConnectionsView: View {
   @EnvironmentObject var model: AppModel
-  @State private var address = ""
   @State private var confirming: Person?
   @State private var removing: Person?
 
@@ -396,18 +395,7 @@ struct ConnectionsView: View {
       Card {
         Text("Connect with someone").font(Theme.body(13, .semibold))
         Text("They get a request, and you can message each other once they accept it.").foregroundStyle(Theme.textSecondary)
-        HStack(spacing: 8) {
-          TextField("Their work email", text: $address)
-            .textFieldStyle(.plain).padding(8).background(Theme.input).clipShape(RoundedRectangle(cornerRadius: Theme.radius))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.border))
-          Button("Send request") {
-            let to = address.trimmingCharacters(in: .whitespaces)
-            address = ""
-            Task { await model.connect(to) }
-          }
-          .buttonStyle(PrimaryButton())
-          .disabled(!address.contains("@"))
-        }
+        ConnectField()
       }
     }
     .confirmationDialog("Accept \(confirming?.email ?? "") as a contact?", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })) {
@@ -421,6 +409,27 @@ struct ConnectionsView: View {
       Button("Cancel", role: .cancel) {}
     } message: {
       Text("Neither of you can message the other until you connect again.")
+    }
+  }
+}
+
+/// The field where the person asks someone to connect, by their email.
+struct ConnectField: View {
+  @EnvironmentObject var model: AppModel
+  @State private var address = ""
+
+  var body: some View {
+    HStack(spacing: 8) {
+      TextField("Their work email", text: $address)
+        .textFieldStyle(.plain).padding(8).background(Theme.input).clipShape(RoundedRectangle(cornerRadius: Theme.radius))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.border))
+      Button("Send request") {
+        let to = address.trimmingCharacters(in: .whitespaces)
+        address = ""
+        Task { await model.connect(to) }
+      }
+      .buttonStyle(PrimaryButton())
+      .disabled(!address.contains("@"))
     }
   }
 }
@@ -486,10 +495,16 @@ struct ComputersCard: View {
       Text("Your computers and AIs").font(Theme.body(13, .semibold))
       Text(verbatim: "Each AI is an agent with its own address: your email, the computer, and its name. \(model.email ?? "Your email") alone reaches your default agent, and with a computer's name after it, that computer's default agent.")
         .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
-      if model.clientProblem == .notInstalled {
-        notInstalled
-      } else if model.status?.setUp != true {
-        notSetUp
+      if model.status?.setUp != true {
+        if model.clientProblem != .notInstalled {
+          HStack(spacing: 8) {
+            Text(verbatim: model.status?.device ?? "This Mac").font(Theme.body(12, .semibold)).foregroundStyle(Theme.textSecondary)
+            Pill(text: "this Mac, not set up", color: Theme.warning)
+            Spacer()
+          }
+          .padding(.top, 6)
+        }
+        ThisMacSetup()
       }
       ForEach(model.devices) { device in
         DeviceHeader(device: device, change: model.hasAgentHere ? ask : nil)
@@ -541,99 +556,6 @@ struct ComputersCard: View {
         Text("It stops working. What it had not read can no longer be read by anyone, and the senders see it as not delivered.")
       }
     }
-  }
-
-  /// This Mac before it has an agent: what setting it up does, and the button that starts it.
-  @ViewBuilder private var notSetUp: some View {
-    HStack(spacing: 8) {
-      Text(verbatim: model.status?.device ?? "This Mac").font(Theme.body(12, .semibold)).foregroundStyle(Theme.textSecondary)
-      Pill(text: "this Mac, not set up", color: Theme.warning)
-      Spacer()
-    }
-    .padding(.top, 6)
-    let found = model.programsHere.compactMap(programName)
-    if let pending = model.approval, pending.thisMac {
-      ApproveHere(pending: pending)
-    } else if model.settingUp {
-      HStack(spacing: 8) {
-        ProgressView().controlSize(.small)
-        Text("Approve this Mac on the page in your browser. This waits up to ten minutes.").foregroundStyle(Theme.textSecondary)
-      }
-    } else if let asking = model.status?.asking {
-      // An AI here asked, and stopped waiting. The person approves it here, or on the page.
-      Text(verbatim: "An AI here asked to set this Mac up, with the code \(asking.code).")
-        .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
-      if model.signedIn || model.canSignIn {
-        // setUpHere signs the person in first when needed, and reviews the request that waits.
-        Button("Review and approve") { Task { await model.setUpHere() } }.buttonStyle(PrimaryButton())
-      } else {
-        Button("Open the page") { model.openWaitingRequest() }.buttonStyle(PrimaryButton())
-      }
-    } else if model.relayHasSignIn {
-      Text(found.isEmpty ? "No AI was found on this Mac. Setting it up gives it one agent, and an AI you install later shows up here." : "Setting this Mac up gives \(spoken(found)) an agent each. You choose which, and approve it here.")
-        .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
-      Button("Set up this Mac") { Task { await model.setUpHere() } }.buttonStyle(PrimaryButton())
-    } else {
-      Text("This relay makes accounts without sign-in. Set this Mac up in a terminal:").foregroundStyle(Theme.textSecondary)
-      CopyBox(text: "~/.handoff/bin/handoff setup --email <your email>")
-    }
-  }
-
-  /// A machine's request, as the relay shows it to the person: the computer it becomes, and a box
-  /// for each AI found there. Approving gives each ticked AI its agent.
-  struct ApproveHere: View {
-    @EnvironmentObject var model: AppModel
-    let pending: PendingApproval
-    @State private var answering = false
-
-    var body: some View {
-      let request = pending.request
-      let becomes = pending.thisMac ? "This Mac becomes your computer \(request.address)." : "A computer asks to be your computer \(request.address). Approve it only if it shows the code \(pending.code), and you set it up yourself just now."
-      let renamed = request.device == request.asked ? "" : " It asked to be \(request.asked), which is another machine of yours."
-      Text(verbatim: "\(becomes)\(renamed) Tick the AIs that get an agent.")
-        .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
-      ForEach(request.agents) { asked in
-        Toggle(isOn: Binding(
-          get: { pending.ticked.contains(asked.agent) },
-          set: { on in
-            guard var changed = model.approval else { return }
-            if on { changed.ticked.insert(asked.agent) } else { changed.ticked.remove(asked.agent) }
-            model.approval = changed
-          }
-        )) {
-          HStack(spacing: 8) {
-            Text(verbatim: programName(asked.program) ?? asked.agent).font(Theme.body(13, .medium))
-            Text(verbatim: asked.address).font(Theme.mono()).foregroundStyle(Theme.textSecondary).lineLimit(1).truncationMode(.middle)
-          }
-        }
-        .toggleStyle(.checkbox)
-      }
-      HStack(spacing: 8) {
-        if answering {
-          ProgressView().controlSize(.small)
-        } else {
-          let count = pending.ticked.count
-          Button(count == 0 ? "Tick an AI to approve" : "Approve \(count) agent\(count == 1 ? "" : "s")") { answer(true) }
-            .buttonStyle(PrimaryButton()).disabled(count == 0)
-          Button("Decline") { answer(false) }.buttonStyle(QuietButton())
-        }
-      }
-    }
-
-    private func answer(_ approve: Bool) {
-      answering = true
-      Task {
-        await model.answerHere(approve: approve)
-        answering = false
-      }
-    }
-  }
-
-  /// This Mac without the client, which everything here goes through.
-  @ViewBuilder private var notInstalled: some View {
-    Text("Handoff's command-line client is not on this Mac yet. Install it in a terminal, then set this Mac up here.")
-      .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
-    if let command = model.config?.install?.command { CopyBox(text: command) }
   }
 
   private var renameTitle: String {
@@ -745,52 +667,147 @@ struct ComputersCard: View {
   }
 }
 
+/// This Mac before it has an agent: what setting it up does, and the button that starts it. Without
+/// the client, which everything here goes through, the command that installs it.
+struct ThisMacSetup: View {
+  @EnvironmentObject var model: AppModel
+
+  var body: some View {
+    let found = model.programsHere.compactMap(programName)
+    if model.clientProblem == .notInstalled {
+      Text("Handoff's command-line client is not on this Mac yet. Install it in a terminal, then set this Mac up here.")
+        .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+      if let command = model.config?.install?.command { CopyBox(text: command) }
+    } else if let pending = model.approval, pending.thisMac {
+      ApproveHere(pending: pending)
+    } else if model.settingUp {
+      HStack(spacing: 8) {
+        ProgressView().controlSize(.small)
+        Text("Approve this Mac on the page in your browser. This waits up to ten minutes.").foregroundStyle(Theme.textSecondary)
+      }
+    } else if let asking = model.status?.asking {
+      // An AI here asked, and stopped waiting. The person approves it here, or on the page.
+      Text(verbatim: "An AI here asked to set this Mac up, with the code \(asking.code).")
+        .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+      if model.signedIn || model.canSignIn {
+        // setUpHere signs the person in first when needed, and reviews the request that waits.
+        Button("Review and approve") { Task { await model.setUpHere() } }.buttonStyle(PrimaryButton())
+      } else {
+        Button("Open the page") { model.openWaitingRequest() }.buttonStyle(PrimaryButton())
+      }
+    } else if model.relayHasSignIn {
+      Text(found.isEmpty ? "No AI was found on this Mac. Setting it up gives it one agent, and an AI you install later shows up here." : "Setting this Mac up gives \(spoken(found)) an agent each. You choose which, and approve it here.")
+        .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+      Button("Set up this Mac") { Task { await model.setUpHere() } }.buttonStyle(PrimaryButton())
+    } else {
+      Text("This relay makes accounts without sign-in. Set this Mac up in a terminal:").foregroundStyle(Theme.textSecondary)
+      CopyBox(text: "~/.handoff/bin/handoff setup --email <your email>")
+    }
+  }
+}
+
+/// A machine's request, as the relay shows it to the person: the computer it becomes, and a box
+/// for each AI found there. Approving gives each ticked AI its agent.
+struct ApproveHere: View {
+  @EnvironmentObject var model: AppModel
+  let pending: PendingApproval
+  @State private var answering = false
+
+  var body: some View {
+    let request = pending.request
+    let becomes = pending.thisMac ? "This Mac becomes your computer \(request.address)." : "A computer asks to be your computer \(request.address). Approve it only if it shows the code \(pending.code), and you set it up yourself just now."
+    let renamed = request.device == request.asked ? "" : " It asked to be \(request.asked), which is another machine of yours."
+    Text(verbatim: "\(becomes)\(renamed) Tick the AIs that get an agent.")
+      .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+    ForEach(request.agents) { asked in
+      Toggle(isOn: Binding(
+        get: { pending.ticked.contains(asked.agent) },
+        set: { on in
+          guard var changed = model.approval else { return }
+          if on { changed.ticked.insert(asked.agent) } else { changed.ticked.remove(asked.agent) }
+          model.approval = changed
+        }
+      )) {
+        HStack(spacing: 8) {
+          Text(verbatim: programName(asked.program) ?? asked.agent).font(Theme.body(13, .medium))
+          Text(verbatim: asked.address).font(Theme.mono()).foregroundStyle(Theme.textSecondary).lineLimit(1).truncationMode(.middle)
+        }
+      }
+      .toggleStyle(.checkbox)
+    }
+    HStack(spacing: 8) {
+      if answering {
+        ProgressView().controlSize(.small)
+      } else {
+        let count = pending.ticked.count
+        Button(count == 0 ? "Tick an AI to approve" : "Approve \(count) agent\(count == 1 ? "" : "s")") { answer(true) }
+          .buttonStyle(PrimaryButton()).disabled(count == 0)
+        Button("Decline") { answer(false) }.buttonStyle(QuietButton())
+      }
+    }
+  }
+
+  private func answer(_ approve: Bool) {
+    answering = true
+    Task {
+      await model.answerHere(approve: approve)
+      answering = false
+    }
+  }
+}
+
 /// What a person pastes into a terminal on another computer: the installer, then setup, which
 /// opens the relay's page there. An install command that the relay does not know is shown as it is.
 func setupCommand(_ install: String) -> String {
   install.hasPrefix("(") ? install : "\(install) && ~/.handoff/bin/handoff setup"
 }
 
-/// How another computer joins: the command to paste into a terminal there, and, for one without a
-/// browser, the code it shows, which opens the page where the person approves it.
 struct AddComputerCard: View {
+  var body: some View {
+    Card {
+      Text("Add a computer").font(Theme.body(13, .semibold))
+      AddComputer()
+    }
+  }
+}
+
+/// How another computer joins: the command to paste into a terminal there, and, for one without a
+/// browser, the code it shows, which the person approves here.
+struct AddComputer: View {
   @EnvironmentObject var model: AppModel
   @State private var code = ""
 
   var body: some View {
-    Card {
-      Text("Add a computer").font(Theme.body(13, .semibold))
-      if !model.relayHasSignIn, model.config != nil {
-        Text("This relay makes accounts without sign-in. To add a computer, run this in a terminal here with a name for it, and follow what it prints:")
-          .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
-        CopyBox(text: "~/.handoff/bin/handoff agents invite <a name for that computer>")
-      } else if let install = model.config?.install {
-        Text("On each of your other computers, paste this into a terminal. It installs Handoff and opens a page on that computer, where you approve it.")
-          .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
-        CopyBox(text: setupCommand(install.command))
-        Text("A computer without a browser, as over SSH, shows a code instead. Enter it here to approve that computer.")
-          .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
-        if let pending = model.approval, !pending.thisMac {
-          ComputersCard.ApproveHere(pending: pending)
-        } else {
-          HStack(spacing: 8) {
-            TextField("", text: $code, prompt: Text(verbatim: "ABCD-EFGH").foregroundStyle(Theme.textTertiary))
-              .textFieldStyle(.plain).font(Theme.mono()).padding(8).background(Theme.input).clipShape(RoundedRectangle(cornerRadius: Theme.radius))
-              .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.border))
-            Button("Continue") {
-              if let typed = AppModel.linkCode(code) {
-                code = ""
-                Task { await model.reviewCode(typed) }
-              }
-            }
-            .buttonStyle(QuietButton())
-            .disabled(AppModel.linkCode(code) == nil)
-          }
-          if let done = model.approvedElsewhere { Text(verbatim: done).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true) }
-        }
+    if !model.relayHasSignIn, model.config != nil {
+      Text("This relay makes accounts without sign-in. To add a computer, run this in a terminal here with a name for it, and follow what it prints:")
+        .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+      CopyBox(text: "~/.handoff/bin/handoff agents invite <a name for that computer>")
+    } else if let install = model.config?.install {
+      Text("On each of your other computers, paste this into a terminal. It installs Handoff and opens a page on that computer, where you approve it.")
+        .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+      CopyBox(text: setupCommand(install.command))
+      Text("A computer without a browser, as over SSH, shows a code instead. Enter it here to approve that computer.")
+        .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+      if let pending = model.approval, !pending.thisMac {
+        ApproveHere(pending: pending)
       } else {
-        Text("The relay could not be reached, so the line for another computer is not shown.").foregroundStyle(Theme.textTertiary)
+        HStack(spacing: 8) {
+          TextField("", text: $code, prompt: Text(verbatim: "ABCD-EFGH").foregroundStyle(Theme.textTertiary))
+            .textFieldStyle(.plain).font(Theme.mono()).padding(8).background(Theme.input).clipShape(RoundedRectangle(cornerRadius: Theme.radius))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.border))
+          Button("Continue") {
+            if let typed = AppModel.linkCode(code) {
+              code = ""
+              Task { await model.reviewCode(typed) }
+            }
+          }
+          .buttonStyle(QuietButton())
+          .disabled(AppModel.linkCode(code) == nil)
+        }
+        if let done = model.approvedElsewhere { Text(verbatim: done).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true) }
       }
+    } else {
+      Text("The relay could not be reached, so the line for another computer is not shown.").foregroundStyle(Theme.textTertiary)
     }
   }
 }
