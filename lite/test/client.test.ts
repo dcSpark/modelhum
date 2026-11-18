@@ -851,6 +851,30 @@ test("P-16: a message between two agents of one machine that its reader kept fir
   assert.doesNotMatch(everything, /FROM-CODEX/, "and it still shows no title of what another agent sent");
 });
 
+test("P-11, P-16: what an agent of this machine sent to another one still opens there after the sender is removed", async () => {
+  const vera = machine("vera");
+  const [claude, codex] = [{ CLAUDECODE: "1" }, { CODEX_THREAD_ID: "t" }];
+  await vera.ok(["setup", "--email", "vera@acme.test", "--name", "Vera"], undefined, claude);
+  await vera.ok(["agents", "add"], undefined, codex);
+  const text = "kept by the agent that read it";
+  const id = messageId(await vera.ok(["send", "--to", "codex", "--title", "FROM-A-REMOVED-AGENT"], text, claude));
+  assert.equal(wrapped(await vera.ok(["read", id], undefined, codex)), `title: FROM-A-REMOVED-AGENT\n\n${text}`);
+  const remembered = () => (JSON.parse(readFileSync(join(vera.home, "keys.json"), "utf8")) as { pins: { email: string; address: string | null }[] }).pins.map((pin) => [pin.email, pin.address]);
+  assert.deepEqual(remembered(), [], "an agent of this machine needs no entry there: its keys are in config.json");
+
+  // Claude's agent is removed, and its keys leave config.json. Their public halves stay among
+  // what this machine remembers, with no address, so its signature can still be checked.
+  await vera.ok(["agents", "remove", "claude"], undefined, codex);
+  assert.deepEqual(Object.keys(vera.config().agents), ["codex"]);
+  assert.deepEqual(remembered(), [["vera@acme.test", null]]);
+  const again = await vera.ok(["read", id], undefined, codex);
+  assert.equal(wrapped(again), `title: FROM-A-REMOVED-AGENT\n\n${text}`);
+  assert.match(again, /encryption: signed by vera@acme\.test\/vera\/claude, with keys that this machine remembers for that agent/);
+  type One = { messages: { id: string; body: string | null; held: string | null }[] };
+  const one = JSON.parse(await vera.ok(["conversations", "vera@acme.test/vera/claude", "--json"])) as One;
+  assert.deepEqual(one.messages.map((m) => [m.id, m.body, m.held]), [[id, text, null]]);
+});
+
 test("an agent named main takes the name of the program it is used from", async () => {
   const eli = machine("eli");
   const inClaude = { CLAUDECODE: "1" };

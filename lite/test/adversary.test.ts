@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
-import { atOf, newAgentKeys, publicKeysOf, sealMessage, signStatement } from "../client/src/seal.ts";
+import { atOf, newAgentKeys, newId, publicKeysOf, sealMessage, signStatement } from "../client/src/seal.ts";
 import { lyingRelay } from "./lying-relay.ts";
 import { messageId, relayAndMachines, threadId, until, wrapped, PROTOCOL_HEADER } from "./harness.ts";
 
@@ -41,6 +41,8 @@ let fromCarol = "";
 let carolThread = "";
 /** What Bob sent and Ana read, which her machine keeps and the relay has let go of. */
 let readFromBob = "";
+/** What Ana sent to Bob first, which her machine keeps. */
+let helloBob = "";
 
 test("an honest relay, and Ana's machine remembers the real keys of Bob's and Carol's agents", async () => {
   // From here on each machine of this group talks to the relay through the liar.
@@ -53,7 +55,7 @@ test("an honest relay, and Ana's machine remembers the real keys of Bob's and Ca
     await ana.ok(["connect", email]);
     await other.ok(["accept", "ana@adv.test"]);
   }
-  await ana.ok(["send", "--to", BOB, "--new-agent"], "hello Bob");
+  helloBob = messageId(await ana.ok(["send", "--to", BOB, "--new-agent"], "hello Bob"));
   await ana.ok(["send", "--to", CAROL, "--new-agent"], "hello Carol");
   readFromBob = messageId(await bob.ok(["send", "--to", ANA, "--new-agent", "--title", "Hello"], "KEPT-BOB: hello Ana"));
   const readFromCarol = messageId(await carol.ok(["send", "--to", ANA, "--new-agent"], "hello Ana"));
@@ -111,6 +113,32 @@ test("P-17: a message that the relay lets go of while the conversations are bein
   assert.deepEqual([app.code, one.code], [0, 0], app.stderr + one.stderr);
   const messages = (JSON.parse(one.stdout) as { messages: { id: string }[] }).messages.map((m) => m.id);
   assert.deepEqual([messages.includes(gone), messages.includes(fromBob), messages.includes(readFromBob)], [false, true, true]);
+});
+
+test("P-18: a sender that is owed more receipts than one answer holds collects them all before it lists what it sent", async () => {
+  // The relay gives the oldest receipts first. The first answer is full of receipts for
+  // messages that this machine keeps no more, and the one for a message that it keeps comes after.
+  const hour = 60 * 60 * 1000;
+  const forgotten = Array.from({ length: 200 }, (_, i) => ({ id: newId("msg", Date.now() - 2 * hour - i), state: "read", at: Date.now() - hour }));
+  const answers = [forgotten, [{ id: helloBob, state: "read", at: Date.now() }], []];
+  let asked = 0;
+  const letGo: number[] = [];
+  liar.lie({
+    pre: (request) => {
+      if (!fromAna(request)) return undefined;
+      if (request.method === "GET" && request.path === "/v1/receipts") return { receipts: answers[Math.min(asked++, answers.length - 1)] };
+      if (request.method === "POST" && request.path === "/v1/receipts/ack") {
+        letGo.push(request.body.receipts.length);
+        return { receipts: asked === 1 ? 1 : 0 };
+      }
+      return undefined;
+    },
+  });
+  const sent = await ana.run(["sent"]);
+  liar.honest();
+  assert.equal(sent.code, 0, sent.stderr);
+  assert.deepEqual(letGo, [200, 1], "it asked again, because the relay said that it held one more");
+  assert.match(sent.stdout, new RegExp(`${helloBob}  message  to ${BOB.replace(/\./g, "\\.")}  read  `));
 });
 
 test("A-21: a reply that names a message of another conversation stays with its sender, and says so", async () => {

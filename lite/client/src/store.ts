@@ -148,6 +148,9 @@ const isReceipt = (value: unknown): value is Receipt => {
  */
 const RECEIPT_GRACE_MS = 5 * 60 * 1000;
 
+/** How many answers of receipts one collection asks for at most, so that a relay that never runs out does not hold a command. */
+const RECEIPT_ANSWERS = 50;
+
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /** When a message's id was made: it starts with its sender's time, and this machine made the ids of what it sent. */
 const madeAt = (id: string) => [...id.slice("msg_".length, "msg_".length + 10)].reduce((ms, letter) => ms * 32 + CROCKFORD.indexOf(letter), 0);
@@ -159,28 +162,35 @@ const madeAt = (id: string) => [...id.slice("msg_".length, "msg_".length + 10)].
  * receipt. A receipt for a message that this machine does not keep yet stays on the relay for
  * the next time, because the send that will keep it may still be running. One for a message
  * that it will never keep, as after its state folder was lost, is let go of once the message
- * is older than a send takes. A receipt is the relay's word. Returns how many the relay still
- * holds afterwards.
+ * is older than a send takes. A receipt is the relay's word.
+ *
+ * The relay gives the oldest receipts first, some hundreds at a time, and says after each
+ * answer how many it still holds. So this asks again while it holds more than were left there
+ * on purpose, and stops when an answer brought nothing to keep. Returns how many the relay
+ * still holds afterwards.
  */
 export async function collectReceipts(as: Sender): Promise<number> {
-  const answer = await api<{ receipts?: unknown }>(as.relay, "GET", "/v1/receipts", { token: as.token });
-  const receipts = (Array.isArray(answer.receipts) ? answer.receipts : []).filter(isReceipt);
-  const done: Receipt[] = [];
-  for (const receipt of receipts) {
-    const kept = keptMessage(receipt.id);
-    if (!kept) {
-      if (Date.now() - madeAt(receipt.id) >= RECEIPT_GRACE_MS) done.push(receipt);
-      continue;
+  for (let answers = 1; ; answers++) {
+    const answer = await api<{ receipts?: unknown }>(as.relay, "GET", "/v1/receipts", { token: as.token });
+    const receipts = (Array.isArray(answer.receipts) ? answer.receipts : []).filter(isReceipt);
+    const done: Receipt[] = [];
+    for (const receipt of receipts) {
+      const kept = keptMessage(receipt.id);
+      if (!kept) {
+        if (Date.now() - madeAt(receipt.id) >= RECEIPT_GRACE_MS) done.push(receipt);
+        continue;
+      }
+      if (kept.sentWith === as.keys.sign.public && laterOf(kept.state, receipt.state) !== kept.state) {
+        await keep(receipt.id, (before) => (before && before.sentWith === as.keys.sign.public ? { ...before, state: laterOf(before.state, receipt.state), stateAt: receipt.at } : before));
+      }
+      done.push(receipt);
     }
-    if (kept.sentWith === as.keys.sign.public && laterOf(kept.state, receipt.state) !== kept.state) {
-      await keep(receipt.id, (before) => (before && before.sentWith === as.keys.sign.public ? { ...before, state: laterOf(before.state, receipt.state), stateAt: receipt.at } : before));
-    }
-    done.push(receipt);
+    const left = receipts.length - done.length;
+    if (done.length === 0) return left;
+    const told = await api<{ receipts?: unknown }>(as.relay, "POST", "/v1/receipts/ack", { token: as.token, body: { receipts: done.map(({ id, state }) => ({ id, state })) } });
+    const held = typeof told.receipts === "number" ? told.receipts : left;
+    if (held <= left || answers >= RECEIPT_ANSWERS) return held;
   }
-  if (done.length > 0) {
-    await api(as.relay, "POST", "/v1/receipts/ack", { token: as.token, body: { receipts: done.map(({ id, state }) => ({ id, state })) } });
-  }
-  return receipts.length - done.length;
 }
 
 /**

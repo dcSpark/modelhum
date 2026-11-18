@@ -9,7 +9,7 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { conversations } from "./conversations.ts";
-import { currentPins, decided, howToTrust, keysAt, keysOfKey, openAs, whyHeld, type FullMessage } from "./keys.ts";
+import { currentPins, decided, howToTrust, keysAt, keysOfKey, openAs, retiring, whyHeld, type FullMessage } from "./keys.ts";
 import { boxOf, collectReceipts, keep, keptMessage, keptMessages, sealedBytes, syncSent } from "./store.ts";
 import { decideCompared, decideSend, decideTrust, pinAt, reaches, type SendRefusal } from "./trust.ts";
 import {
@@ -155,7 +155,7 @@ async function setup(args: Args): Promise<void> {
   const device = flag(args, "device") === undefined ? undefined : word(flag(args, "device"), `${usage}. A device's name is one word, such as studio or laptop`);
   // An agent that was removed from another machine is dropped here. A machine with none left
   // is set up again like a new one, which is what the relay's refusal tells it to do.
-  const existing = await forgetRemoved();
+  const existing = await retiring(forgetRemoved);
   if (existing) {
     if (email && email !== existing.email) {
       throw new Exit(EXIT.refused, `this machine is already set up as ${existing.email}. To start over, delete ${configPath()} and run handoff setup again.`);
@@ -253,7 +253,7 @@ async function agents(args: Args): Promise<void> {
   };
   // An agent that was removed from another machine is dropped before one is added, so that
   // it can be added again, and so that the command acts as one that the relay knows.
-  if (action === "add") await forgetRemoved();
+  if (action === "add") await retiring(forgetRemoved);
   // A program with no agent of its own adds one through an agent this machine has (rule A-19).
   const config = action === "add" ? await readyAsMachine() : await ready();
   const me = await whoAmI(config);
@@ -325,7 +325,8 @@ async function agents(args: Args): Promise<void> {
       throw new Exit(EXIT.refused, `${gone.agent} is the agent this command acts as. Remove it from another agent, with: handoff --as <other agent> agents remove ${gone.agent}`);
     }
     await post("/v1/agents/remove", gone);
-    if (gone.device === config.device) await updateStored((stored) => void delete stored.agents[gone.agent]);
+    // Its public keys stay remembered here, so that what it sent to this machine's other agents still opens.
+    if (gone.device === config.device) await retiring(() => updateStored((stored) => void delete stored.agents[gone.agent]));
     out(`Removed the agent ${fullAddress({ email: config.email, ...gone })}. What it had not read can no longer be read by anyone, and its senders see it as not delivered.`);
     return;
   }

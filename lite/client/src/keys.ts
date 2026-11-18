@@ -81,6 +81,37 @@ function writePins(own: Pins, pins: Pins): void {
 }
 
 /**
+ * Makes a change that can take agents off this machine, and keeps the public keys of each agent
+ * that it took off among what this machine remembers. While an agent is on this machine, its
+ * keys count as pins from config.json, and keys.json does not hold them. Without this, they
+ * would be forgotten with the agent, and what it sent to another agent of this machine, which
+ * this machine keeps (rule P-16), could no longer be checked and would be held. What a removed
+ * agent sent stays readable by every machine that remembers its keys (rule P-11), and that
+ * goes for its own machine. They are remembered with no address, like keys that gave way to
+ * others at theirs.
+ */
+export async function retiring<T>(change: () => Promise<T>): Promise<T> {
+  const before = loadStored();
+  const result = await change();
+  if (!before) return result;
+  const keysOf = (stored: Stored | null) => Object.values(stored?.agents ?? {}).flatMap((agent) => (agent.keys ? [publicKeysOf(agent.keys)] : []));
+  const still = keysOf(loadStored());
+  const left = keysOf(before).filter((keys) => !still.some((other) => sameKeys(other, keys)));
+  if (left.length === 0) return result;
+  try {
+    await locked(async () => {
+      const own = ownPins(loadStored());
+      const kept = pinsWith(own, readPins());
+      const added = left.filter((keys) => !kept.some((pin) => pin.email === before.email && sameKeys(pin.keys, keys))).map((keys): Pin => ({ keys, email: before.email, address: null, compared: true, statedAt: "" }));
+      if (added.length > 0) writePins(own, [...kept, ...added]);
+    });
+  } catch {
+    // A keys.json that cannot be read stops what needs it, and says so there. The agent is off this machine either way.
+  }
+  return result;
+}
+
+/**
  * Runs one decision of the trust core on the pins as they are at that moment, under the lock
  * of config.json, and keeps the pins that it returns. When the core asks where the relay says
  * other keys are now, that is asked outside the lock and the decision is made again.
