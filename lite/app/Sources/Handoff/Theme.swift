@@ -129,13 +129,17 @@ struct Pill: View {
 struct CopyBox: View {
   let text: String
   var mono = true
+  /// Keeps the text on one line, cut in the middle, for a command that is copied rather than read.
+  var oneLine = false
   @State private var copied = false
 
   var body: some View {
-    HStack(alignment: .top, spacing: 10) {
+    HStack(alignment: oneLine ? .center : .top, spacing: 10) {
       Text(verbatim: text)
         .font(mono ? Theme.mono() : Theme.body())
         .foregroundStyle(Theme.text)
+        .lineLimit(oneLine ? 1 : nil)
+        .truncationMode(.middle)
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
       Button {
