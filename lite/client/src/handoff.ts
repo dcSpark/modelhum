@@ -8,7 +8,7 @@
 
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { endOf, heard, heldBy, learn, loadEnds, sessionHere, updateEnds, type ChannelEnd } from "./channels.ts";
+import { endOf, heard, heldBy, learn, loadEnds, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
 import { currentPins, decided, howToTrust, keysAt, openAs, THREAD_ID, whyHeld, type FullMessage } from "./keys.ts";
 import { decideCompared, decideSend, decideTrust, pinAt, reaches, type SendRefusal } from "./trust.ts";
@@ -76,14 +76,18 @@ import { INVISIBLE, mask, scanHidden, scanInbound, scanSecrets, type Finding } f
 /** What GET /v1/inbox answers. */
 type Listing = { messages: MessageInfo[]; requests: number };
 
-function printInbox(result: Listing, all: boolean): void {
-  const { messages, requests } = result;
+/** Lists messages, without those on a channel that another session of this agent holds (rule A-21). */
+function printInbox(result: Listing, all: boolean, seen: (thread: string) => Sight): void {
+  const messages = result.messages.filter((m) => seen(m.thread) !== "hidden");
+  const { requests } = result;
   if (messages.length === 0) out(all ? "No messages." : "No unread messages.");
   else out(`${plural(messages.length, all ? "message" : "unread message")}:`);
   for (const m of messages) {
     const read = all ? `  ${m.state === "read" ? "read" : "unread"}` : "";
-    out(`  ${m.id}  ${m.kind}  from ${who(m.from)}  ${size(m.bytes)}  ${iso(m.at)}${read}  thread ${m.thread}${m.re ? `  re ${m.re}` : ""}`);
+    out(`  ${m.id}  ${m.kind}  from ${who(m.from)}  ${size(m.bytes)}  ${iso(m.at)}${read}  ${seen(m.thread) === "held" ? "channel" : "thread"} ${m.thread}${m.re ? `  re ${m.re}` : ""}`);
   }
+  const left = result.messages.length - messages.length;
+  if (left > 0) out(`Left out ${plural(left, "message")} on a channel that another session of this agent holds.`);
   if (messages.length > 0) out("Read one with: handoff read <message-id>");
   if (requests > 0) out(`${plural(requests, "contact request")} waiting. See them with: handoff contacts`);
 }
@@ -238,6 +242,11 @@ async function whoami(args: Args): Promise<void> {
   out(`${who(me)} on ${config.relay}`);
   const others = me.agents.filter((agent) => agent.address !== me.address);
   if (others.length > 0) out(`Your other agents: ${others.map((agent) => agent.address).join(", ")}`);
+  // Rule A-21: a session that lost the id of its channel finds it here.
+  for (const end of heldBy(loadEnds(), config.agent, sessionHere())) {
+    const holds = `${end.session === null ? "Every session of this agent holds" : "This session holds"} the channel ${end.channel}`;
+    out(end.peer ? `${holds}, with ${end.peer}.` : `${holds}, and has not heard from its other end yet. The other session connects with: handoff connect-to-channel ${me.address} ${end.channel}`);
+  }
   const stored = loadStored();
   if (stored) hintOwnAgent(stored, config.agent);
 }
@@ -747,7 +756,8 @@ async function inbox(args: Args): Promise<void> {
   only(args, ["all"]);
   const config = await ready();
   const all = flag(args, "all") === "true";
-  printInbox(await api(config.relay, "GET", `/v1/inbox${all ? "?all=1" : ""}`, { token: config.token }), all);
+  const result = await api<Listing>(config.relay, "GET", `/v1/inbox${all ? "?all=1" : ""}`, { token: config.token });
+  printInbox(result, all, await seenHere(config.agent, result.messages));
 }
 
 async function wait(args: Args): Promise<void> {
@@ -757,16 +767,21 @@ async function wait(args: Args): Promise<void> {
   if (!Number.isFinite(seconds) || seconds < 1 || seconds > 3600) throw new Exit(EXIT.usage, "--timeout is a number of seconds between 1 and 3600");
   const deadline = Date.now() + seconds * 1000;
   let requestsAtStart: number | null = null;
+  // What the relay listed last. Messages on a channel that another session holds are unread too,
+  // so the next poll says how many it knows, and the relay waits for a change (rule A-21).
+  let known = "";
   for (;;) {
     const left = Math.ceil((deadline - Date.now()) / 1000);
     const poll = Math.max(0, Math.min(25, left));
-    const result = await api<Listing>(config.relay, "GET", `/v1/inbox?wait=${poll}`, {
+    const result = await api<Listing>(config.relay, "GET", `/v1/inbox?wait=${poll}${known}`, {
       token: config.token,
       timeoutMs: (poll + 15) * 1000,
     });
     requestsAtStart ??= result.requests;
-    if (result.messages.length > 0 || result.requests > requestsAtStart) return printInbox(result, false);
+    const seen = await seenHere(config.agent, result.messages);
+    if (result.messages.some((m) => seen(m.thread) !== "hidden") || result.requests > requestsAtStart) return printInbox(result, false, seen);
     if (left <= 0 || poll === 0) break;
+    known = `&unread=${result.messages.length}&requests=${result.requests}`;
     // A relay that answers early without news, such as one behind a proxy, gets a short pause.
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
@@ -779,6 +794,14 @@ async function read(args: Args): Promise<void> {
   if (!id || args.positional.length !== 1) throw new Exit(EXIT.usage, "usage: handoff read <message-id> [--release]");
   const config = await ready();
   const m = await api<FullMessage>(config.relay, "GET", `/v1/messages/${encodeURIComponent(id)}`, { token: config.token });
+
+  // Rule A-21: a message on a channel that another session of this agent holds is that session's.
+  const seen = (await seenHere(config.agent, [m]))(m.thread);
+  if (seen === "hidden") {
+    out(`Message ${id} is on the channel ${m.thread}, which another session of this agent holds. Nothing of it was shown, and it stays unread.`);
+    out(`To move the channel to this session, run: handoff connect-to-channel ${endOf(loadEnds(), m.thread, config.agent)?.peer ?? "<the other end's address>"} ${m.thread}`);
+    throw new Exit(EXIT.refused, "a message on a channel is for the session that holds it");
+  }
 
   // Rule P-6: the sender's keys and signature are checked before anything of the message is
   // looked at. One that fails is held, and no option shows it.
@@ -836,7 +859,8 @@ async function read(args: Args): Promise<void> {
     await api(config.relay, "POST", `/v1/messages/${encodeURIComponent(id)}/read`, { token: config.token });
     if (shown.from !== fullAddress(config)) {
       const writer = opened.do === "show" ? (opened.other?.address ?? shown.from) : m.from.address;
-      out(`To reply after the person agrees: handoff send --kind ${shown.kind === "question" ? "answer" : "message"} --re ${id}, with the text on stdin. It goes to the agent that wrote, ${writer}.`);
+      if (seen === "held") out(`To reply after the person agrees: handoff send --channel ${shown.thread}, with the text on stdin. It goes to the other end of the channel, ${writer}.`);
+      else out(`To reply after the person agrees: handoff send --kind ${shown.kind === "question" ? "answer" : "message"} --re ${id}, with the text on stdin. It goes to the agent that wrote, ${writer}.`);
     }
   }
 }
