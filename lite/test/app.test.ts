@@ -69,6 +69,8 @@ interface Seen {
   openAtLogin: boolean;
   /** Where the app stands with a newer release: "unknown", "available 9.9.9", "installed 9.9.9", "failed: …". */
   update: string;
+  /** Where Export logs put the file, or "". */
+  exportedLogs: string;
   prompts: string[];
   problem: string;
   /** Why the client on this Mac gave the app no answer it can use. */
@@ -484,6 +486,30 @@ test("on a relay without sign-in, the app works through the client, and shows th
   // The text of a conversation needs this Mac's keys and nobody's sign-in.
   await dan.ok(["send", "--to", "codex", "--title", "Note"], "no sign-in, and still private");
   assert.deepEqual((await press(dan, "", "show")).conversations.map((c) => [c.with, c.messages, c.unread, c.title, c.text, c.held]), [["dan/main and dan/codex", 1, 1, "Note", "no sign-in, and still private", ""]]);
+});
+
+test("an app opened from inside an AI is no AI: it shows the conversations, and keeps logs", { skip }, async () => {
+  const kim = plain.machine("kim");
+  await kim.ok(["setup", "--email", "kim@acme.test", "--name", "Kim"]);
+  await kim.ok(["agents", "add", "codex"], undefined, { CODEX_THREAD_ID: "t" });
+  await kim.ok(["send", "--to", "codex", "--title", "Note"], "read in the app");
+
+  // `open` from a shell inside Claude Code or Codex passes their variables on to the app.
+  const inside = await run(kim, "", ["--do", "export-logs"], { CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "cli", CODEX_THREAD_ID: "x" });
+  assert.equal(inside.code, 0, inside.err + inside.out);
+  const seen = seenIn(inside.out);
+  assert.equal(seen.conversationsProblem, "");
+  assert.deepEqual(seen.conversations.map((c) => [c.title, c.text]), [["Note", "read in the app"]]);
+
+  const logs = join(kim.home, "logs");
+  assert.match(readFileSync(join(logs, "app.log"), "utf8"), /launch: Handoff \S+, pid \d+, .*removed agent variables: CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, CODEX_THREAD_ID\n/);
+  const state = JSON.parse(readFileSync(join(logs, "app-state.json"), "utf8")) as { setUp: boolean; signedIn: boolean; lastRefresh: string };
+  assert.deepEqual([state.setUp, state.signedIn, typeof state.lastRefresh], [true, false, "string"]);
+  // Settings' Export logs: a machine without Downloads gets the file in the logs folder.
+  assert.equal(join(seen.exportedLogs, ".."), logs);
+  const exported = readFileSync(seen.exportedLogs, "utf8");
+  assert.match(exported, /## Handoff app processes/);
+  assert.ok(!exported.includes(kim.config().agents.main!.token), "the export holds no token");
 });
 
 test("the watcher's notification is shown by the app", { skip }, async () => {

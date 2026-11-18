@@ -1,0 +1,73 @@
+---
+name: handoff-dev
+description: Debug the person's own Handoff on this Mac, the client, the app, hooks and the watcher, from a Claude Code session in the Handoff repository. Use when the person says Handoff, the Handoff app, or a handoff command shows an error or misbehaves on their machine, or asks why.
+---
+
+# Debug Handoff on this Mac
+
+You work in the Handoff repository on the person's Mac, and their Handoff is installed in `~/.handoff`. Start from what Handoff itself recorded, not from a screenshot.
+
+## Never
+
+- Never read or print `~/.handoff/config.json`. It holds every agent's token and private keys. Check that it exists, and nothing more.
+- Never print a token, a key, or the value of an environment variable such as `HANDOFF_APP_PERSON_TOKEN`. Print names only.
+- Never start the Handoff app on this Mac: not with `open`, not by running `Handoff.app/Contents/MacOS/Handoff`, not through a test. `HANDOFF_APP_TESTS=1` is for CI only. To check a change to `lite/app`, push and read the "Handoff app (macOS)" job. `sh lite/build-app.sh` is fine, since it opens nothing.
+- Never open a browser with a window. Use headless Chrome when a page has to be loaded.
+- Never contact the deployed relay from a test or a repro. Never write to the real `~/.handoff` from one.
+- Never run `handoff conversations` or `handoff read` on the person's machine to see their messages. They are the person's.
+
+## Read the report first
+
+Run this, and read all of it before you form a theory:
+
+```sh
+~/.handoff/bin/handoff logs
+```
+
+It runs inside Claude Code. It prints these parts:
+
+- **This machine.** The client's version and how it runs, the app's version and where it is, the OS, `HANDOFF_HOME`, whether `config.json` exists (it is not read), the hooks of Claude Code and Codex, and whether the watcher runs and is installed as a service. A client and an app of different versions explain an app that cannot read the client's answers. `handoff update` brings both to the same release.
+- **Handoff app processes.** Each running app, with its start time and the names of the AI programs' variables (`CLAUDECODE`, `CLAUDE_CODE_*`, `CODEX_*`, `OPENCLAW_*`) and `HANDOFF_*` variables in its environment. An app that carries AI variables makes its client commands act as that AI.
+- **app-state.json.** What the app last knew: its version, the section on show, whether it is signed in, whether the Mac is set up, the client's version, the relay, the last refresh, and the last problem of each section with its time. A `lastRefresh` far in the past means the app hangs or stopped refreshing.
+- **app.log.** One line at each launch with the version, the arguments and the AI variables it removed, and one line for each client command that failed, with its exit code and the first 500 characters of what it said on stderr.
+- **client.log.** One line for each client command that ended with an error: time, version, command, harness, exit code and message. Errors that the hooks (`notice hook`, `notice waiter`, `notice gate`) swallow are here too, with exit 0. An unexpected error shows only its kind and where it was thrown, since its message can quote what it read.
+- **watch.log.** What the background watcher printed.
+
+`handoff logs --export` writes the same report to `~/Downloads/handoff-logs-<time>.txt` and prints the path. In the app it is **Export logs** in Settings. Ask the person for that file when they report from another machine.
+
+Exit codes in both logs: 1 usage error, 2 network or relay problem, 3 refused by a check.
+
+## Known failures
+
+| What the person sees | Cause | Fix |
+| --- | --- | --- |
+| Conversations: "The conversations could not be read ... does not run inside an agent program" | The app was started from a shell inside an AI, for example `open -n ~/.handoff/Handoff.app` from Claude Code. `open` passes the caller's environment on, so the app and every client it ran carried `CLAUDECODE`, and `handoff conversations` refuses inside an agent program. The report shows it under Handoff app processes. | Fixed in the release that removes AI variables at launch (PR "run the client without an AI's variables, and keep logs"). Before that release, the person quits Handoff from its menu bar item and opens it again from the Dock or the Finder. |
+| "This app could not read what the handoff client on this Mac answered" | The app and the client are of different versions. | `handoff update`. |
+| "The handoff client is not installed on this Mac" | `~/.handoff/bin/handoff` is missing. app.log says "could not start the client". | Run the installer again. |
+
+Add a row when you find a new failure and its cause.
+
+## Reproduce it in a temp home
+
+Reproduce against a local relay, with temp folders for `HOME` and `HANDOFF_HOME`, the way `lite/test/harness.ts` does. A minimal repro from the repository root:
+
+```sh
+root=$(mktemp -d)
+PORT=8799 HANDOFF_DB="$root/relay.db" node lite/relay/src/main.ts &   # a local relay, never the deployed one
+run() { HOME="$root/home" HANDOFF_HOME="$root/hh" HANDOFF_DEVICE=studio HANDOFF_RELAY=http://127.0.0.1:8799 \
+  HANDOFF_OPEN_FILE="$root/asked.log" HANDOFF_NOTIFY_LOG="$root/notified.log" node lite/client/src/handoff.ts "$@"; }
+mkdir -p "$root/home"
+run setup --email ana@example.com --name Ana
+run logs
+```
+
+Stop the relay with `kill %1` when you are done. `HANDOFF_OPEN_FILE` and `HANDOFF_NOTIFY_LOG` send browser pages and notifications to files, so nothing shows on the screen. To act as an AI, add its variable, such as `CLAUDECODE=1`, or say `--harness codex`.
+
+Turn a repro into a test in `lite/test/`. `relayAndMachines()` and `machine(name)` in `harness.ts` give each machine its own temp folders and the test file its own relay. A test of the app goes in `lite/test/app.test.ts`, which drives the app with `--do <action>` and runs only in CI.
+
+Run the tests with:
+
+```sh
+npm run typecheck
+node --test 'lite/test/**/*.test.ts'
+```
