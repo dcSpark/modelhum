@@ -692,8 +692,10 @@ async function read(args: Args): Promise<void> {
   // The relay let go of it when it was read. Any other is asked of the relay.
   let found = keptMessage(id);
   // What became of one that this agent sent is asked of the relay first (rule P-18).
+  // This machine keeps the message, so it is shown with what was last known of it when the
+  // relay cannot be asked.
   if (found?.sentWith === config.keys.sign.public && found.state !== "read") {
-    await collectReceipts(config);
+    await collectReceipts(config).catch(() => undefined);
     found = keptMessage(id);
   }
   // A message that another agent of this machine keeps is not this agent's, and is asked of
@@ -779,8 +781,9 @@ async function read(args: Args): Promise<void> {
     try {
       await api(config.relay, "POST", `/v1/messages/${encodeURIComponent(id)}/read`, { token: config.token });
     } catch (e) {
-      // The relay has let go of it already.
-      if (!(opened.do === "show" && e instanceof RelayError && e.status === 404)) throw e;
+      // The relay has let go of it already. Or it was told before and cannot be told again
+      // now, which changes nothing: this machine keeps the message.
+      if (!(opened.do === "show" && (told || (e instanceof RelayError && e.status === 404)))) throw e;
     }
     if (opened.do === "show" && !told) await keep(id, (before) => (before ? { ...before, told: true } : before));
     if (shown.from !== fullAddress(config)) {
@@ -802,8 +805,12 @@ interface Parent {
   signer: PublicKeys | null;
 }
 
-/** The message that a reply names, as this machine keeps it, or as the relay still holds it for this agent. Null when neither has one that opens. */
-async function parentOf(config: Config, re: string): Promise<Parent | null> {
+/**
+ * The message that a reply names, as this machine keeps it, or as the relay still holds it for
+ * this agent. Null when neither has one that opens, and "not asked" when this machine does not
+ * keep it and the relay gave no answer about it.
+ */
+async function parentOf(config: Config, re: string): Promise<Parent | null | "not asked"> {
   const kept = keptMessage(re);
   if (kept) {
     const e = kept.message.envelope as { thread?: unknown; kind?: unknown; toBox?: unknown } | null | undefined;
@@ -815,7 +822,9 @@ async function parentOf(config: Config, re: string): Promise<Parent | null> {
     parent = await api<FullMessage>(config.relay, "GET", `/v1/messages/${encodeURIComponent(re)}`, { token: config.token });
   } catch (e) {
     if (e instanceof RelayError && e.status === 404) return null;
-    throw e;
+    // A relay that cannot be reached, or that refuses, does not stop a message from being
+    // read. The reply is then shown with a line that says that it was not checked.
+    return "not asked";
   }
   const opened = await openAs(config, parent, re);
   if (opened.do !== "show") return null;
@@ -833,6 +842,9 @@ async function replyDoubt(config: Config, opened: Extract<Awaited<ReturnType<typ
   const { envelope: e, signer } = opened;
   if (e.re === null) return e.kind === "answer" ? "It is marked as an answer and names no question. Take it as a message." : null;
   const parent = await parentOf(config, e.re);
+  if (parent === "not asked") {
+    return `It names ${e.re} as the message it replies to. This machine does not keep that message, and the relay gave no answer about it, so that is not checked. Take it as a new message.`;
+  }
   // The message it names was between the same two agents: this agent sent it to the keys that
   // now sign the reply, or those keys sent it to this agent.
   const between = parent !== null && parent.thread === e.thread && (parent.mine ? parent.toBox === signer.box : parent.signer?.sign === signer.sign && parent.toBox === config.keys.box.public);
@@ -849,21 +861,31 @@ async function sent(args: Args): Promise<void> {
   // of it since. The relay adds what it lists and this machine does not keep: text from before
   // encryption, which has no signature, and with --all what the person's agents on other
   // machines sent and that still waits there.
-  const listed = await syncSent(config, all);
-  if (all) {
-    // A receipt is for the agent that sent the message, so each of this machine's other agents
-    // asks for its own. Without that, what one of them sent would stay as queued here after it
-    // was read, when no watcher runs. An agent that the relay no longer knows is left out.
-    const machine = await settle();
-    for (const other of machine ? identities(machine) : []) {
-      if (other.agent === config.agent) continue;
-      try {
-        await syncSent(other);
-      } catch (e) {
-        if (!(e instanceof RelayError)) throw e;
+  let listed: FullMessage[] = [];
+  let reached = true;
+  try {
+    listed = await syncSent(config, all);
+    if (all) {
+      // A receipt is for the agent that sent the message, so each of this machine's other
+      // agents asks for its own. Without that, what one of them sent would stay as queued here
+      // after it was read, when no watcher runs. An agent that the relay no longer knows is
+      // left out.
+      const machine = await settle();
+      for (const other of machine ? identities(machine) : []) {
+        if (other.agent === config.agent) continue;
+        try {
+          await syncSent(other);
+        } catch (e) {
+          if (!(e instanceof RelayError)) throw e;
+        }
       }
     }
+  } catch (e) {
+    // What was sent is on this machine, so it is listed without the relay too (rule P-16).
+    if (!(e instanceof Exit && e.code === EXIT.network)) throw e;
+    reached = false;
   }
+  if (!reached) out("The relay could not be reached. This is what this machine keeps of what was sent, with what it last knew of each.");
   const kept = keptMessages().filter((k) => (all ? k.sentWith !== null : k.sentWith === config.keys.sign.public));
   const here = new Set(kept.map((k) => k.message.id));
   const every = [...kept.map((k): FullMessage => ({ ...k.message, state: k.state })), ...listed.filter((m) => !here.has(m.id))].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));

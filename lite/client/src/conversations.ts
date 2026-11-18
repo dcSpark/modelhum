@@ -15,6 +15,8 @@
 //
 //   handoff conversations --json
 //     { "conversations": CONVERSATION[] }                      newest first
+//     Both forms add "offline": true when the relay could not be reached. The answer is then
+//     what this machine keeps, without what waits on the relay.
 //     CONVERSATION = { "id": string, "between": [address, address], "messages": 3, "unread": 1,
 //                      "last": MESSAGE & { "preview": string | null } }
 //                    between is the two full addresses of the id: an agent of this machine
@@ -67,6 +69,7 @@ import { keep, keptMessage, keptMessages, syncSent, type Kept } from "./store.ts
 import { emailOf, type Pins } from "./trust.ts";
 
 const PREVIEW_CHARS = 160;
+const OFFLINE = "The relay could not be reached. This is what this machine keeps, without what waits on the relay.";
 
 /** One message as this machine knows it: one that it keeps, or one that the relay holds for an agent here. */
 interface Known {
@@ -262,35 +265,46 @@ export async function conversations(args: Args): Promise<void> {
   // keeps, and what they received. Of that, what an agent here has not read waits, and is
   // asked for below. What it read while its machine kept nothing is from before machines kept
   // their own, stays on the relay for 30 days, and is kept now.
-  const listed = await Promise.all(
-    agents.map(async (config) => {
-      const sent = await syncSent(config);
-      const { messages } = await api<{ messages: MessageInfo[] }>(config.relay, "GET", "/v1/inbox?all=1", { token: config.token });
-      return { config, sent, inbox: messages };
-    }),
-  );
-  // One entry for each message that the relay lists and this machine does not keep as read or
-  // as sent: opened as the agent it is for, or else as the agent that sent it. What is left of
-  // what an agent here sent is what this machine cannot keep, such as text from before
-  // encryption, which has no signature. It is shown while the relay holds it, as it was.
-  const wanted = new Map<string, { config: Config; info: MessageInfo; inbox: boolean }>();
-  for (const { config, inbox } of listed) for (const info of inbox) if (keptMessage(info.id)?.readAt == null) wanted.set(info.id, { config, info, inbox: true });
-  for (const { config, sent } of listed) for (const info of sent) if (!wanted.has(info.id) && !keptMessage(info.id)) wanted.set(info.id, { config, info, inbox: false });
-  const fetched = await Promise.all(
-    [...wanted.values()].map(async (one) => {
-      const { config, info } = one;
-      try {
-        const message = await api<FullMessage>(config.relay, "GET", `/v1/messages/${encodeURIComponent(info.id)}`, { token: config.token });
-        // What the relay listed is what it says of the message, whatever it answered when the message was fetched.
-        return { ...one, message: { ...message, thread: info.thread, kind: info.kind, re: info.re, from: info.from, to: info.to } };
-      } catch (e) {
-        // An agent here read it since the relay listed it, so the relay let go of it (rule
-        // P-17). It is among what this machine keeps, which is looked at below.
-        if (e instanceof RelayError && e.status === 404) return null;
-        throw e;
-      }
-    }),
-  );
+  // What this machine keeps is shown without the relay too (rule P-16). When the relay cannot
+  // be reached, what waits on it is left out, and the answer says so.
+  let reached = true;
+  type Fetched = { config: Config; info: MessageInfo; inbox: boolean; message: FullMessage } | null;
+  let fetched: Fetched[] = [];
+  try {
+    const listed = await Promise.all(
+      agents.map(async (config) => {
+        const sent = await syncSent(config);
+        const { messages } = await api<{ messages: MessageInfo[] }>(config.relay, "GET", "/v1/inbox?all=1", { token: config.token });
+        return { config, sent, inbox: messages };
+      }),
+    );
+    // One entry for each message that the relay lists and this machine does not keep as read or
+    // as sent: opened as the agent it is for, or else as the agent that sent it. What is left of
+    // what an agent here sent is what this machine cannot keep, such as text from before
+    // encryption, which has no signature. It is shown while the relay holds it, as it was.
+    const wanted = new Map<string, { config: Config; info: MessageInfo; inbox: boolean }>();
+    for (const { config, inbox } of listed) for (const info of inbox) if (keptMessage(info.id)?.readAt == null) wanted.set(info.id, { config, info, inbox: true });
+    for (const { config, sent } of listed) for (const info of sent) if (!wanted.has(info.id) && !keptMessage(info.id)) wanted.set(info.id, { config, info, inbox: false });
+    fetched = await Promise.all(
+      [...wanted.values()].map(async (one) => {
+        const { config, info } = one;
+        try {
+          const message = await api<FullMessage>(config.relay, "GET", `/v1/messages/${encodeURIComponent(info.id)}`, { token: config.token });
+          // What the relay listed is what it says of the message, whatever it answered when the message was fetched.
+          return { ...one, message: { ...message, thread: info.thread, kind: info.kind, re: info.re, from: info.from, to: info.to } };
+        } catch (e) {
+          // An agent here read it since the relay listed it, so the relay let go of it (rule
+          // P-17). It is among what this machine keeps, which is looked at below.
+          if (e instanceof RelayError && e.status === 404) return null;
+          throw e;
+        }
+      }),
+    );
+  } catch (e) {
+    if (!(e instanceof Exit && e.code === EXIT.network)) throw e;
+    reached = false;
+    fetched = [];
+  }
   // Each is opened one after the other, since opening one can change what this machine remembers.
   const relayed: Known[] = [];
   for (const one of fetched) {
@@ -358,7 +372,9 @@ export async function conversations(args: Args): Promise<void> {
       messages.push({ ...described(s), body: bodyOf(s.opened) });
     }
     const between = sides(betweenOf(inThread.at(-1)!));
-    return json ? out(JSON.stringify({ id, between, messages }, null, 2)) : printThread(id, messages);
+    if (json) return out(JSON.stringify({ id, between, messages, ...(reached ? {} : { offline: true }) }, null, 2));
+    if (!reached) out(OFFLINE);
+    return printThread(id, messages);
   }
 
   const newest = [...threads].sort(([, a], [, b]) => b.at(-1)!.at - a.at(-1)!.at || b.at(-1)!.info.id.localeCompare(a.at(-1)!.info.id));
@@ -374,7 +390,8 @@ export async function conversations(args: Args): Promise<void> {
       last: { ...described(last), preview: body === null ? null : preview(body) },
     });
   }
-  if (json) return out(JSON.stringify({ conversations: result }, null, 2));
+  if (json) return out(JSON.stringify({ conversations: result, ...(reached ? {} : { offline: true }) }, null, 2));
+  if (!reached) out(OFFLINE);
   printList(result, here);
   if (orphans.length > 0) out(`This machine also keeps ${plural(orphans.length, "message")} of agents that are no longer set up on it. Their keys are gone, so nothing can open them.`);
 }

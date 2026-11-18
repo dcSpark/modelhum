@@ -875,6 +875,53 @@ test("P-11, P-16: what an agent of this machine sent to another one still opens 
   assert.deepEqual(one.messages.map((m) => [m.id, m.body, m.held]), [[id, text, null]]);
 });
 
+test("P-16: what a machine keeps is read, listed, and shown when the relay cannot be reached", async () => {
+  const [wes, xia] = [machine("wes"), machine("xia")];
+  await wes.ok(["setup", "--email", "wes@acme.test", "--name", "Wes"]);
+  await xia.ok(["setup", "--email", "xia@acme.test", "--name", "Xia"]);
+  await wes.ok(["connect", "xia@acme.test"]);
+  await xia.ok(["accept", "wes@acme.test"]);
+  const [WES, XIA] = ["wes@acme.test/wes/main", "xia@acme.test/xia/main"];
+  const first = messageId(await wes.ok(["send", "--to", "xia@acme.test", "--new-agent", "--kind", "question", "--title", "OFFLINE-TITLE"], "kept on both machines"));
+  await xia.ok(["read", first]);
+  const answer = messageId(await xia.ok(["send", "--kind", "answer", "--re", first], "an answer that wes read"));
+  await wes.ok(["read", answer]);
+  // One that Xia's agent has not read, so Wes's machine knows no more of it than that it was sent.
+  const waiting = messageId(await wes.ok(["send", "--to", "xia@acme.test"], "not read yet"));
+
+  // From here on the relay cannot be reached from Wes's machine.
+  const reachable = wes.config();
+  writeFileSync(join(wes.home, "config.json"), JSON.stringify({ ...reachable, relay: "http://127.0.0.1:9" }), { mode: 0o600 });
+  assert.equal((await wes.run(["inbox"])).code, 2, "what waits on the relay still needs the relay");
+
+  // A message that it sent is shown with what it last knew of it, and one that it read, as it was read.
+  const own = await wes.ok(["read", waiting]);
+  assert.match(own, /from: you, to xia@acme\.test\/xia\/main \("Xia"\) \(queued\)/);
+  assert.equal(wrapped(own), "not read yet");
+  const again = await wes.ok(["read", answer]);
+  assert.match(again, /\nThis agent read it before, on \S+\. This machine keeps it, and the relay no longer has it\.\n/);
+  assert.doesNotMatch(again, /Take it as/);
+  assert.equal(wrapped(again), "an answer that wes read");
+
+  const sent = await wes.ok(["sent"]);
+  assert.match(sent, /^The relay could not be reached\. This is what this machine keeps of what was sent, with what it last knew of each\.\n2 sent messages:\n/);
+  assert.match(sent, new RegExp(`\n  ${first}  question  to ${XIA}  \\w+  .*  "OFFLINE-TITLE"\n  ${waiting}  message  to ${XIA}  queued  `));
+
+  type One = { offline?: boolean; messages: { id: string; body: string | null }[] };
+  const one = JSON.parse(await wes.ok(["conversations", XIA, "--json"])) as One;
+  assert.deepEqual([one.offline, one.messages.map((m) => [m.id, m.body])], [true, [[first, "kept on both machines"], [answer, "an answer that wes read"], [waiting, "not read yet"]]]);
+  type Listed = { offline?: boolean; conversations: { id: string; messages: number; unread: number }[] };
+  const listed = JSON.parse(await wes.ok(["conversations", "--json"])) as Listed;
+  assert.deepEqual([listed.offline, listed.conversations.map((c) => [c.id, c.messages, c.unread])], [true, [[`${WES}~${XIA}`, 3, 0]]]);
+  const terminal = await wes.tty(["conversations"]);
+  assert.match(terminal.stdout, /^The relay could not be reached\. This is what this machine keeps, without what waits on the relay\.\n1 conversation of this machine's agents/);
+
+  // With the relay back, nothing says otherwise.
+  writeFileSync(join(wes.home, "config.json"), JSON.stringify(reachable), { mode: 0o600 });
+  assert.equal("offline" in (JSON.parse(await wes.ok(["conversations", "--json"])) as Listed), false);
+  assert.doesNotMatch(await wes.ok(["sent"]), /could not be reached/);
+});
+
 test("an agent named main takes the name of the program it is used from", async () => {
   const eli = machine("eli");
   const inClaude = { CLAUDECODE: "1" };
