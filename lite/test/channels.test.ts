@@ -96,6 +96,35 @@ test("A-21: two sessions talk on a channel with no --to, and the other sessions 
   assert.match(own.stderr, /^handoff: a channel joins two different agents, and pia@acme\.test\/pia\/claude is the agent that this session acts as\./);
 });
 
+test("A-21: once a channel's messages are read, the relay no longer knows its thread, and each end keeps the channel to its other end", async () => {
+  const zoe = await claudeAndCodex("zoe");
+  const id = await channel(zoe, claude("claude-a"), codex("codex-a"));
+  // The session that holds the channel reads its first message, and the relay lets go of it (rule P-17).
+  const first = messageId(await zoe.ok(["inbox"], undefined, claude("claude-a")));
+  await zoe.ok(["read", first], undefined, claude("claude-a"));
+  assert.equal(await zoe.ok(["inbox", "--all"], undefined, claude("claude-b")), "No messages.\nLeft out 1 message on a channel that another session of this agent holds.\n");
+
+  // The relay holds nothing of the thread now, so it takes a third agent's first message in it.
+  await zoe.ok(["agents", "add", "grok"]);
+  assert.match(await zoe.ok(["connect-to-channel", "zoe@acme.test/zoe/claude", id], undefined, grok), new RegExp(`^Connected to the channel ${id}, with zoe@acme\\.test/zoe/claude\\.`));
+  // That message is in the thread and not on the channel: it is an ordinary message, which every
+  // session of the agent sees, and reading it says so.
+  const listed = await zoe.ok(["inbox"], undefined, claude("claude-b"));
+  assert.match(listed, new RegExp(`^1 unread message:\\n {2}msg_\\w{26}  message  from zoe@acme\\.test/zoe/grok .*  thread ${id}\\n`));
+  assert.match(await zoe.ok(["notice", "hook"], hookInput("claude-a", "UserPromptSubmit"), claude("claude-a")), /^Handoff notice: 1 new message from "zoe@acme\.test\/zoe\/grok"\. /);
+  const shown = await zoe.ok(["read", messageId(listed)], undefined, claude("claude-b"));
+  assert.match(shown, new RegExp(`\\nIt is in the thread of the channel ${id}, which is between this agent and zoe@acme\\.test/zoe/codex, and it is from another agent\\. It is not on the channel\\. Take it as a new message\\.\\n`));
+  assert.match(shown, new RegExp(`\\nTo reply after the person agrees: handoff send --kind message --re ${messageId(listed)}, with the text on stdin\\. It goes to the agent that wrote, zoe@acme\\.test/zoe/grok\\.\\n$`));
+  // A reply to it goes to the agent that wrote, and is not on the channel either.
+  assert.match(await zoe.ok(["send", "--re", messageId(listed)], "Not on the channel", claude("claude-b")), new RegExp(`^Sent message msg_\\w{26} to zoe@acme\\.test/zoe/grok in thread ${id}\\.\\n`));
+
+  // The channel is as it was: it goes to its other end, as a reply to the newest message on it.
+  assert.match(await zoe.ok(["whoami"], undefined, claude("claude-a")), new RegExp(`\\nThis session holds the channel ${id}, with zoe@acme\\.test/zoe/codex\\.\\n`));
+  const onIt = await zoe.ok(["send"], "Still for Codex", claude("claude-a"));
+  assert.match(onIt, new RegExp(`^Sent message msg_\\w{26} to zoe@acme\\.test/zoe/codex on the channel ${id}\\.\\n`));
+  assert.match(await zoe.ok(["inbox"], undefined, codex("codex-a")), new RegExp(`^1 unread message:\\n {2}${messageId(onIt)}  message  from zoe@acme\\.test/zoe/claude .*  channel ${id}  re ${first}\\n`));
+});
+
 test("A-21: a send with no --to picks the one channel that the session holds, and --channel picks one of several", async () => {
   const ivy = await claudeAndCodex("ivy");
   const first = await channel(ivy, claude("claude-a"), codex("codex-a"));

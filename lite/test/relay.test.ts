@@ -2389,6 +2389,26 @@ test("P-18: a watcher that has collected its receipts waits until the relay owes
   assert.ok(Date.now() - started >= 280);
 });
 
+test("A-21: the relay refuses a new conversation on a thread id while it holds a message of that thread, and no longer", async () => {
+  const { call, pair } = start();
+  const { ana, bob } = await pair();
+  const kept = keeping(call);
+  const first = (await sendSealed(kept, ana, { to: "bob@acme.test", body: "the first message of a channel" })).body;
+  const inThread = async (envelope: Partial<Envelope>) => kept("POST", "/v1/messages", { token: bob, body: await draft(kept, bob, "ana@acme.test", { title: "", body: "x" }, { thread: first.thread, ...envelope }) });
+  // The check is the relay's for every client, also for one that keeps its messages.
+  const taken = await inThread({});
+  assert.deepEqual([taken.status, taken.body.error], [409, "thread_taken"]);
+  // A reply is in the thread of what it replies to, and is no new conversation.
+  const reply = await inThread({ re: first.id });
+  assert.equal(reply.status, 201, JSON.stringify(reply.body));
+
+  // Once both are read, the relay holds nothing of the thread and knows it no more (rule P-17).
+  // From then on the two ends of a channel keep it to themselves (client/src/channels.ts).
+  await kept("POST", `/v1/messages/${first.id}/read`, { token: bob });
+  await kept("POST", `/v1/messages/${reply.body.id}/read`, { token: ana });
+  assert.equal((await inThread({})).status, 201);
+});
+
 test("A-14: the relay leaves where a reply goes to a client that keeps its messages, and holds a client from before to it", async () => {
   const { call, pair } = start();
   const { ana, bob } = await pair();

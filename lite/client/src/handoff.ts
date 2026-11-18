@@ -8,7 +8,7 @@
 
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { endOf, heard, heldBy, learn, loadEnds, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
+import { endOf, heard, heldBy, learn, loadEnds, onChannel, seenHere, sessionHere, sidesOf, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
 import { currentPins, decided, howToTrust, keysAt, keysOfKey, openAs, retiring, THREAD_ID, whyHeld, type FullMessage } from "./keys.ts";
 import { boxOf, collectReceipts, keep, keptMessage, keptMessages, sealedBytes, syncSent } from "./store.ts";
@@ -85,14 +85,14 @@ const INBOX_LISTED = 50;
 type Listing = { messages: MessageInfo[]; requests: number };
 
 /** Lists messages, without those on a channel that another session of this agent holds (rule A-21). */
-function printInbox(result: Listing, all: boolean, seen: (thread: string) => Sight): void {
-  const messages = result.messages.filter((m) => seen(m.thread) !== "hidden");
+function printInbox(result: Listing, all: boolean, seen: (m: MessageInfo) => Sight): void {
+  const messages = result.messages.filter((m) => seen(m) !== "hidden");
   const { requests } = result;
   if (messages.length === 0) out(all ? "No messages." : "No unread messages.");
   else out(`${plural(messages.length, all ? "message" : "unread message")}:`);
   for (const m of messages) {
     const read = all ? `  ${m.state === "read" ? "read" : "unread"}` : "";
-    out(`  ${m.id}  ${m.kind}  from ${who(m.from)}  ${size(m.bytes)}  ${iso(m.at)}${read}  ${seen(m.thread) === "held" ? "channel" : "thread"} ${m.thread}${m.re ? `  re ${m.re}` : ""}`);
+    out(`  ${m.id}  ${m.kind}  from ${who(m.from)}  ${size(m.bytes)}  ${iso(m.at)}${read}  ${seen(m) === "held" ? "channel" : "thread"} ${m.thread}${m.re ? `  re ${m.re}` : ""}`);
   }
   const left = result.messages.length - messages.length;
   if (left > 0) out(`Left out ${plural(left, "message")} on a channel that another session of this agent holds.`);
@@ -530,7 +530,7 @@ async function send(args: Args): Promise<void> {
   // Rule A-21: with neither --to nor --re, the message goes on a channel, as a reply in it.
   const end = given === undefined && re === null ? await channelToSend(config, channel, usage) : null;
   const sent = await deliver(config, draft, end ? { to: end.peer, re: end.last, newAgent } : { to: given === undefined ? undefined : addressGiven(config, given, usage), re, newAgent });
-  await learn(config.agent, [{ id: sent.id, thread: sent.thread, at: Date.now(), from: null }]);
+  await learn(config.agent, [{ id: sent.id, thread: sent.thread, at: Date.now(), from: null, sides: [sent.to] }]);
   out(`Sent ${kind} ${sent.id} to ${sent.to} ${end ? "on the channel" : "in thread"} ${sent.thread}.`);
   out("See whether it arrived with: handoff sent");
   if (end) out("Wait for the reply with: handoff wait");
@@ -841,7 +841,7 @@ async function wait(args: Args): Promise<void> {
     });
     requestsAtStart ??= result.requests;
     const seen = await seenHere(config.agent, result.messages);
-    if (result.messages.some((m) => seen(m.thread) !== "hidden") || result.requests > requestsAtStart) return printInbox(result, false, seen);
+    if (result.messages.some((m) => seen(m) !== "hidden") || result.requests > requestsAtStart) return printInbox(result, false, seen);
     if (left <= 0 || poll === 0) break;
     known = `&unread=${result.messages.length}&requests=${result.requests}`;
     // A relay that answers early without news, such as one behind a proxy, gets a short pause.
@@ -872,7 +872,10 @@ async function read(args: Args): Promise<void> {
   const m: FullMessage = here ? { ...kept.message, state: kept.state } : await api<FullMessage>(config.relay, "GET", `/v1/messages/${encodeURIComponent(id)}`, { token: config.token });
 
   // Rule A-21: a message on a channel that another session of this agent holds is that session's.
-  const seen = (await seenHere(config.agent, [m]))(m.thread);
+  const seen = (await seenHere(config.agent, [m]))(m);
+  // A message that another agent sent into a channel's thread is not on the channel.
+  const end = endOf(loadEnds(), m.thread, config.agent);
+  const beside = end !== undefined && !onChannel(end, sidesOf(m)) ? end : null;
   if (seen === "hidden") {
     out(`Message ${id} is on the channel ${m.thread}, which another session of this agent holds. Nothing of it was shown, and it stays unread.`);
     out(`To move the channel to this session, run: handoff connect-to-channel ${endOf(loadEnds(), m.thread, config.agent)?.peer ?? "<the other end's address>"} ${m.thread}`);
@@ -916,6 +919,7 @@ async function read(args: Args): Promise<void> {
     const doubt = await replyDoubt(config, opened);
     if (doubt) out(doubt);
   }
+  if (incoming && beside) out(`It is in the thread of the channel ${beside.channel}, which is between this agent and ${beside.peer}, and it is from another agent. It is not on the channel. Take it as a new message.`);
   if (incoming) {
     const since = m.contactSince !== null ? `, your contact since ${day(m.contactSince)}` : !own ? ", no longer a contact" : shown.from === fullAddress(config) ? ", a note to yourself" : ", another agent of the same person as you";
     const moved = opened.do === "show" && opened.nowAt ? `, now at ${opened.nowAt}` : "";

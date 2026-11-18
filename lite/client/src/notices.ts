@@ -133,14 +133,16 @@ function cleanSnapshot(raw: Partial<Snapshot> | null): Snapshot {
 
 /**
  * What one session of an agent may hear of what is unread (rule A-21): all of it but the messages
- * on a channel that another session holds. `held` names the channels that the session holds.
+ * on a channel that another session holds. `held` names the messages on a channel that the
+ * session holds, by their ids: a message that another agent sent into a channel's thread is not
+ * on the channel.
  */
 function seenBy(ends: ChannelEnd[], agent: string, session: string, snap: Snapshot): { snap: Snapshot; held: Set<string> } {
-  const look = (i: Item) => sight(ends, agent, i.thread, session);
-  return { snap: { unread: snap.unread.filter((i) => look(i) !== "hidden"), requests: snap.requests }, held: new Set(snap.unread.filter((i) => look(i) === "held").map((i) => i.thread)) };
+  const look = (i: Item) => sight(ends, agent, i.thread, session, [i.from]);
+  return { snap: { unread: snap.unread.filter((i) => look(i) !== "hidden"), requests: snap.requests }, held: new Set(snap.unread.filter((i) => look(i) === "held").map((i) => i.id)) };
 }
 
-/** `held`: the channels that the session being told holds. A message on one of them says so. */
+/** `held`: the messages on a channel that the session being told holds. Such a message says so. */
 function describe(items: Item[], newRequests: number, held = new Set<string>()): string {
   const parts: string[] = [];
   if (items.length > 0) {
@@ -151,7 +153,7 @@ function describe(items: Item[], newRequests: number, held = new Set<string>()):
       kinds.length === 1
         ? plural(items.length, `new ${kinds[0]}`)
         : `${plural(items.length, "new message")} (${kinds.map((k) => plural(items.filter((i) => i.kind === k).length, k)).join(", ")})`;
-    const on = items.filter((i) => held.has(i.thread));
+    const on = items.filter((i) => held.has(i.id));
     const channels = [...new Set(on.map((i) => i.thread))];
     const where = on.length === 0 ? "" : `, ${on.length < items.length ? `${on.length} of them ` : ""}on this session's ${channels.length === 1 ? "channel" : "channels"} ${channels.join(", ")}`;
     parts.push(`${what} from ${senders.join(", ")}${where}`);
@@ -625,7 +627,7 @@ async function hookWaiter(config: Config, session: string): Promise<void> {
     if (!last && seen.held.size === 0) continue;
     const news = await updateSession(session, (state) => {
       // A session that the person did not use last hears now of its channels, and of the rest at its next prompt.
-      const mine = last ? seen.snap : { unread: seen.snap.unread.filter((i) => seen.held.has(i.thread) || state.heard.includes(i.id)), requests: state.requestsHeard };
+      const mine = last ? seen.snap : { unread: seen.snap.unread.filter((i) => seen.held.has(i.id) || state.heard.includes(i.id)), requests: state.requestsHeard };
       const pending = mine.unread.some((i) => !state.heard.includes(i.id)) || mine.requests > state.requestsHeard;
       if (!pending || Date.now() - state.lastWake < WAKE_EVERY_MS) return null;
       const unheard = takeUnheard(state, mine);

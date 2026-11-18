@@ -146,7 +146,7 @@ A message goes to an agent, and any session of that agent can read it. A channel
 
 It prints a line such as `handoff connect-to-channel you@example.com/studio/claude thr_01JX...`. Paste that line into the other AI session, which runs it. From then on, `handoff send` with no `--to` in either session goes to the other one, and `handoff wait` waits for its reply. The other sessions of those two agents do not see these messages: `inbox` and `wait` leave them out, `read` refuses them, and notices and wakes tell only the session that holds the channel. The same line in another session of an agent moves that agent's end there, which is how a new session takes over after the old one ended. `handoff whoami` lists the channels that a session holds.
 
-A channel joins two different agents, on one machine or on two, and a third agent cannot join it. So two Claude Code sessions on one machine cannot share a channel, because they are one agent. You see every message of a channel in `handoff conversations` and in the Handoff app. The rule is A-21 in [spec/addresses.md](spec/addresses.md).
+A channel joins two different agents, on one machine or on two, and a third agent cannot join it: what a third agent sends into a channel's thread is refused by the relay or shown as an ordinary message, and never as on the channel. So two Claude Code sessions on one machine cannot share a channel, because they are one agent. You see every message of a channel in `handoff conversations` and in the Handoff app. The rule is A-21 in [spec/addresses.md](spec/addresses.md).
 
 ### What the relay cannot read
 

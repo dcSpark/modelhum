@@ -2,9 +2,11 @@
 // that agent can read it. A channel ties one conversation to one AI session at each end, so that
 // two sessions message each other and the other sessions of the same two agents do not see it.
 //
-// A channel is a thread: its id is the thread id that all its messages use. The relay keeps a
-// thread to the two agents of its first message (rule A-14). channels.json in the state folder
-// holds this machine's ends of channels, one for each channel and agent.
+// A channel is a thread: its id is the thread id that all its messages use. The relay refuses a
+// new conversation on a thread id while it holds a message of that thread, and it lets go of a
+// message once it is read (rule P-17). So each end keeps its channel to its other end by itself:
+// see onChannel. channels.json in the state folder holds this machine's ends of channels, one
+// for each channel and agent.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -84,14 +86,32 @@ export const endOf = (ends: ChannelEnd[], channel: string, agent: string): Chann
 export const heldBy = (ends: ChannelEnd[], agent: string, session: string | null): ChannelEnd[] =>
   ends.filter((end) => end.agent === agent && (end.session === null || end.session === session));
 
+/** The full addresses that a message is from and to, as far as they are known. */
+export type Sides = readonly (string | null | undefined)[];
+
+export const sidesOf = (m: MessageInfo): Sides => [m.from?.address, m.to?.address];
+
+/**
+ * Whether a message in a channel's thread is on the channel: it is between this end's agent and
+ * the agent at the other end. The relay cannot say so once it has let go of the thread's
+ * messages, and then it takes a third agent's message into the thread. That message is not on
+ * the channel. It is an ordinary message, which every session of the agent sees. An end that has
+ * not heard from its other end yet takes every message in its thread, since the first one says
+ * who the other end is. So does a message whose sides are not known.
+ */
+export function onChannel(end: ChannelEnd, sides: Sides): boolean {
+  const known = sides.filter((side): side is string => typeof side === "string" && side !== "");
+  return end.peer === null || known.length === 0 || known.includes(end.peer);
+}
+
 /**
  * How a message in `thread` looks to one session of `agent`: on a channel that the session holds,
  * hidden because another session of that agent holds its channel, or neither. A command that runs
  * in no session that it can name, such as one the person types at a terminal, sees everything.
  */
-export function sight(ends: ChannelEnd[], agent: string, thread: string, session: string | null): "held" | "hidden" | "open" {
+export function sight(ends: ChannelEnd[], agent: string, thread: string, session: string | null, sides: Sides = []): "held" | "hidden" | "open" {
   const end = endOf(ends, thread, agent);
-  if (!end) return "open";
+  if (!end || !onChannel(end, sides)) return "open";
   if (end.session === null || end.session === session) return "held";
   return session === null ? "open" : "hidden";
 }
@@ -102,22 +122,25 @@ export interface Heard {
   thread: string;
   at: number;
   from: string | null;
+  /** Who it is from and to, which says whether it is on a channel. Without them, its sender is all that is known. */
+  sides?: Sides;
 }
 
-export const heard = (m: MessageInfo): Heard => ({ id: m.id, thread: m.thread, at: Number(m.at) || 0, from: m.toYou ? (m.from?.address ?? null) : null });
+export const heard = (m: MessageInfo): Heard => ({ id: m.id, thread: m.thread, at: Number(m.at) || 0, from: m.toYou ? (m.from?.address ?? null) : null, sides: sidesOf(m) });
 
 /**
  * What messages tell this agent's ends: an end with no peer yet takes the sender of the first
  * message that comes in on its channel, and every end keeps the newest message on it, which a
- * send on the channel replies to. It writes nothing when they tell nothing new, so a hook at
- * every prompt only reads a file.
+ * send on the channel replies to. A message in the thread that is not on the channel tells an
+ * end nothing. It writes nothing when they tell nothing new, so a hook at every prompt only
+ * reads a file.
  */
 export async function learn(agent: string, messages: Heard[]): Promise<void> {
   const apply = (ends: ChannelEnd[]) => {
     let changed = false;
     for (const m of messages) {
       const end = endOf(ends, m.thread, agent);
-      if (!end) continue;
+      if (!end || !onChannel(end, m.sides ?? [m.from])) continue;
       if (end.peer === null && m.from !== null && FULL_ADDRESS.test(m.from)) {
         end.peer = m.from;
         changed = true;
@@ -136,9 +159,9 @@ export async function learn(agent: string, messages: Heard[]): Promise<void> {
 export type Sight = ReturnType<typeof sight>;
 
 /** How each message of a listing looks to the session that runs this command, once the listing taught this agent's ends what it tells. */
-export async function seenHere(agent: string, messages: MessageInfo[]): Promise<(thread: string) => Sight> {
+export async function seenHere(agent: string, messages: MessageInfo[]): Promise<(m: MessageInfo) => Sight> {
   await learn(agent, messages.map(heard));
   const ends = loadEnds();
   const session = sessionHere();
-  return (thread) => sight(ends, agent, thread, session);
+  return (m) => sight(ends, agent, m.thread, session, sidesOf(m));
 }
