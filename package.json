@@ -1,19 +1,13 @@
 {
-  "name": "handoff-workspace",
+  "name": "handoff",
   "private": true,
   "type": "module",
-  "workspaces": [
-    "packages/*"
-  ],
   "scripts": {
-    "test": "node --test --test-reporter=spec 'packages/*/test/**/*.test.ts' 'lite/test/**/*.test.ts'",
-    "test:lite": "node --test --test-reporter=spec 'lite/test/**/*.test.ts'",
+    "test": "node --test --test-reporter=spec 'test/**/*.test.ts'",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "relay": "node lite/relay/src/main.ts",
-    "build:client": "sh lite/build-client.sh",
-    "build:app": "sh lite/build-app.sh",
-    "proof": "node harness/run.ts --agent scripted",
-    "proof:claude": "node harness/run.ts --agent claude"
+    "relay": "node relay/src/main.ts",
+    "build:client": "sh build-client.sh",
+    "build:app": "sh build-app.sh"
   },
   "devDependencies": {
     "typescript": "5.9.3",
