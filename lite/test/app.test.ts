@@ -48,6 +48,8 @@ interface Seen {
   /** The messages of the conversation that is selected, oldest first. */
   messages: (Shown & { id: string; from: string; to: string; kind: string; incoming: boolean; encrypted: boolean })[];
   conversationsProblem: string;
+  /** Whether the client could not reach the relay, so that the conversations are only what this Mac keeps. */
+  conversationsOffline: boolean;
   contacts: { email: string; verified: boolean; agents: { address: string; default: boolean }[] }[];
   incoming: { email: string; verified: boolean }[];
   outgoing: string[];
@@ -488,6 +490,42 @@ test("on a relay without sign-in, the app works through the client, and shows th
   // The text of a conversation needs this Mac's keys and nobody's sign-in.
   await dan.ok(["send", "--to", "codex", "--title", "Note"], "no sign-in, and still private");
   assert.deepEqual((await press(dan, "", "show")).conversations.map((c) => [c.with, c.messages, c.unread, c.title, c.text, c.held]), [["dan/main and dan/codex", 1, 1, "Note", "no sign-in, and still private", ""]]);
+});
+
+test("conversations: with the relay out of reach, the app shows what this Mac keeps, and says that this is all it shows", { skip }, async () => {
+  const [lou, mia] = [plain.machine("lou"), plain.machine("mia")];
+  await lou.ok(["setup", "--email", "lou@acme.test", "--name", "Lou"]);
+  await mia.ok(["setup", "--email", "mia@acme.test", "--name", "Mia"]);
+  await lou.ok(["connect", "mia@acme.test"]);
+  await mia.ok(["accept", "lou@acme.test"]);
+  // Lou's Mac keeps what its agent sent. What Mia's agent sent waits on the relay until Lou's agent reads it.
+  await lou.ok(["send", "--to", "mia@acme.test", "--new-agent", "--title", "Kept"], "sent from this Mac");
+  await mia.ok(["send", "--to", "lou@acme.test", "--new-agent", "--title", "Waiting"], "not read yet");
+  const listed = (seen: Seen) => seen.conversations.map((c) => [c.with, c.messages, c.unread, c.title]);
+  const reached = await press(lou, "", "show");
+  assert.deepEqual([reached.conversationsOffline, listed(reached)], [false, [["Mia", 2, 1, "Waiting"]]]);
+
+  // From here on the client on Lou's Mac cannot reach the relay. It gives what the Mac keeps, and
+  // the app says that what waits on the relay is missing, since the list alone looks complete.
+  const reachable = lou.config();
+  writeFileSync(join(lou.home, "config.json"), JSON.stringify({ ...reachable, relay: "http://127.0.0.1:9" }), { mode: 0o600 });
+  const offline = await press(lou, "", "show");
+  assert.deepEqual([offline.conversationsOffline, offline.conversationsProblem, listed(offline)], [true, "", [["Mia", 1, 0, "Kept"]]]);
+  assert.deepEqual(offline.messages.map((m) => [m.title, m.text, m.incoming]), [["Kept", "sent from this Mac", false]]);
+  const state = JSON.parse(readFileSync(join(lou.home, "logs", "app-state.json"), "utf8")) as { lastProblems: Record<string, { message: string }> };
+  assert.match(state.lastProblems.conversations!.message, /^The relay could not be reached\. These are the messages that this Mac keeps\./);
+
+  // A Mac that keeps nothing says the same, and not that there are no conversations.
+  const nia = plain.machine("nia");
+  await nia.ok(["setup", "--email", "nia@acme.test", "--name", "Nia"]);
+  writeFileSync(join(nia.home, "config.json"), JSON.stringify({ ...nia.config(), relay: "http://127.0.0.1:9" }), { mode: 0o600 });
+  const nothing = await press(nia, "", "show");
+  assert.deepEqual([nothing.conversationsOffline, nothing.conversationsProblem, nothing.conversations], [true, "", []]);
+
+  // With the relay back, the app shows all of it again and says nothing.
+  writeFileSync(join(lou.home, "config.json"), JSON.stringify(reachable), { mode: 0o600 });
+  const back = await press(lou, "", "show");
+  assert.deepEqual([back.conversationsOffline, listed(back)], [false, [["Mia", 2, 1, "Waiting"]]]);
 });
 
 test("an app opened from inside an AI is no AI: it shows the conversations, and keeps logs", { skip }, async () => {

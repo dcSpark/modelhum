@@ -287,6 +287,11 @@ final class AppModel: ObservableObject {
   @Published var messages: [Message] = []
   /// Why the client could not give the conversations, when it could not.
   @Published var conversationsProblem: String? { didSet { noted(conversationsProblem, in: .conversations) } }
+  /// Whether the client could not reach the relay when it gave the conversations. They are then
+  /// only what this Mac keeps: what waits on the relay, unread, is not among them.
+  @Published var conversationsOffline = false { didSet { if conversationsOffline { noted(AppModel.keptOnly, in: .conversations) } } }
+  /// What the screen says over conversations that are only what this Mac keeps.
+  static let keptOnly = "The relay could not be reached. These are the messages that this Mac keeps. A message that waits on the relay for an agent here, and that the agent has not read yet, is shown once the relay answers."
   @Published var people = ContactList(contacts: [], incoming: [], outgoing: [])
   @Published var status: ClientStatus?
   /// Why there is no status, when the client gave none. Settings shows it.
@@ -588,20 +593,26 @@ final class AppModel: ObservableObject {
 
   /// Reads the conversations of this Mac's agents from the client, which decrypts them. It needs
   /// no sign-in, and a Mac without an agent has none. When the client cannot give them, what was
-  /// on show stays, with the reason.
+  /// on show stays, with the reason. When the client could not reach the relay, it gives what
+  /// this Mac keeps and says so, and the screen says so too.
   func loadConversations() async {
     guard hasAgentHere else {
       conversations = []
       messages = []
       selectedThread = nil
       conversationsProblem = nil
+      conversationsOffline = false
       return
     }
-    struct Listed: Decodable { let conversations: [Conversation] }
+    struct Listed: Decodable {
+      let conversations: [Conversation]
+      let offline: Bool?
+    }
     switch await tool.json(Listed.self, ["conversations", "--json"]) {
     case .success(let listed):
       conversations = listed.conversations
       conversationsProblem = nil
+      conversationsOffline = listed.offline == true
     case .failure(let why):
       conversationsProblem = why.message
       return
@@ -616,13 +627,18 @@ final class AppModel: ObservableObject {
       messages = []
       return
     }
-    struct Detail: Decodable { let messages: [Message] }
+    struct Detail: Decodable {
+      let messages: [Message]
+      let offline: Bool?
+    }
     let answer = await tool.json(Detail.self, ["conversations", id, "--json"])
     // The person may have selected another conversation while the client was asked.
     guard selectedThread == id else { return }
     switch answer {
     case .success(let detail):
       messages = detail.messages
+      // The relay can go out of reach between the list and the messages of one conversation.
+      if detail.offline == true { conversationsOffline = true }
     case .failure(let why):
       messages = []
       conversationsProblem = why.message

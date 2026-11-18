@@ -309,6 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "conversations": model.conversations.map { shown($0.last).merging(["id": $0.id, "messages": $0.messages, "unread": $0.unread, "with": counterpart($0.last)]) { $1 } },
       "messages": model.messages.map { shown($0).merging(["id": $0.id, "from": $0.from.address, "to": $0.to.address, "kind": $0.kind, "incoming": $0.incoming, "encrypted": $0.encrypted]) { $1 } },
       "conversationsProblem": model.conversationsProblem ?? "",
+      "conversationsOffline": model.conversationsOffline,
       "contacts": model.people.contacts.map { ["email": $0.email, "verified": $0.verified ?? false, "agents": ($0.agents ?? []).map { ["address": $0.address, "default": $0.isDefault] }] },
       "incoming": model.people.incoming.map { ["email": $0.email, "verified": $0.verified ?? false] },
       "outgoing": model.people.outgoing.map(\.email),

@@ -392,6 +392,9 @@ struct ConversationsView: View {
       Empty(icon: IconSVG.conversations, title: "No agent on this Mac yet", text: "Conversations are those of the agents on this Mac, which only this Mac can decrypt. They appear once an AI here has its agent, which you add in Devices.", action: ("Open Devices", { model.section = .devices }))
     } else if model.conversations.isEmpty, let problem = model.conversationsProblem {
       Empty(icon: IconSVG.warning, title: "The conversations could not be read", text: problem)
+    } else if model.conversations.isEmpty, model.conversationsOffline {
+      // Not "No conversations yet": messages may wait on the relay, and this Mac cannot tell.
+      Empty(icon: IconSVG.warning, title: "The relay could not be reached", text: "This Mac keeps no messages of its agents yet. A message that waits on the relay for an agent here is shown once the relay answers.")
     } else if model.conversations.isEmpty {
       Empty(icon: IconSVG.conversations, title: "No conversations yet", text: "When an agent on this Mac sends or receives a message, it appears here. What your agents on other devices send and receive is shown on those devices.")
     } else {
@@ -399,7 +402,7 @@ struct ConversationsView: View {
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 2) {
             Text(onlyThisMac).font(Theme.body(11)).foregroundStyle(Theme.textTertiary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 10).padding(.bottom, 6)
-            if let problem = model.conversationsProblem {
+            if let problem = model.conversationsProblem ?? (model.conversationsOffline ? AppModel.keptOnly : nil) {
               Text(verbatim: problem).font(Theme.body(11)).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 10).padding(.bottom, 6)
             }
             ForEach(model.conversations) { conversation in
