@@ -236,9 +236,9 @@ const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${name
  * program gets its turn back to tell the person. When the code stops working is the relay's to
  * say, so this machine's clock only counts the wait.
  */
-export async function setupInBrowser(relay: string, asked: Asked, wait: number | undefined): Promise<void> {
+export async function setupInBrowser(relay: string, asked: Asked, wait: number | undefined, browser = true): Promise<void> {
   const { link, machine, outcome, fresh } = await request(relay, asked);
-  const ended = outcome.state === "waiting" ? await approval(link, machine, outcome.expires, fresh, wait) : outcome;
+  const ended = outcome.state === "waiting" ? await approval(link, machine, outcome.expires, fresh && browser, wait) : outcome;
   const mine = asked.agents[0]!;
   if (ended.state === "elsewhere") {
     // Another setup on this machine collected the request, or saw it end.

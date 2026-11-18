@@ -6,11 +6,15 @@
 //                                saves a picture of the window, drawn from the app's own
 //                                views, and exits. This is how the screens are checked. With
 //                                --sign-in the picture is of the sign-in sheet, and with
-//                                --menu-bar it is of the app's item in the menu bar.
+//                                --menu-bar it is of the app's item in the menu bar. A Mac that
+//                                is not set up shows its setup screen instead of a section.
 //   Handoff --do <action> [<value>...]
 //                                does what a button in the window does, prints what the app
 //                                then knows as JSON, and exits. This is how the buttons are
-//                                checked. The actions are listed in `perform` below.
+//                                checked. The actions are listed in `perform` below. With
+//                                --picture <file.png> [--section …] before --do, it also saves
+//                                a picture of the window after the action, which is how a screen
+//                                that only an action reaches is looked at.
 //   Handoff --notify <text>      shows a notification as the Handoff app and exits, without a
 //                                window or a menu bar item. The watcher runs it. See Notices.swift.
 //
@@ -142,8 +146,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     let arguments = CommandLine.arguments
     // At login the app lives in the menu bar until the person opens it. A run that only does
-    // one action for a test shows no window either.
-    if arguments.contains("--background") || arguments.contains("--do") {
+    // one action for a test shows no window either, unless it takes a picture of it.
+    if arguments.contains("--background") || (arguments.contains("--do") && !arguments.contains("--picture")) {
       DispatchQueue.main.async { NSApp.windows.filter { $0.identifier?.rawValue.contains("main") == true }.forEach { $0.close() } }
     } else {
       NSApp.activate(ignoringOtherApps: true)
@@ -154,15 +158,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       await AppDelegate.model.start()
       if let index = arguments.firstIndex(of: "--do"), index + 1 < arguments.count {
-        exit(await perform(arguments[index + 1], Array(arguments[(index + 2)...])))
+        let code = await perform(arguments[index + 1], Array(arguments[(index + 2)...]))
+        if let picture = arguments.firstIndex(of: "--picture"), picture < index, picture + 1 < arguments.count {
+          // Open and in front, as a run with --picture alone is, and laid out before it is drawn.
+          // A window that is not ready yet gets a few more tries.
+          AppDelegate.showWindow()
+          var saved = false
+          for _ in 0..<4 where !saved {
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            saved = savePicture(to: arguments[picture + 1])
+          }
+          if !saved { exit(2) }
+        }
+        exit(code)
       }
       if let index = arguments.firstIndex(of: "--picture"), index + 1 < arguments.count {
         let signIn = arguments.contains("--sign-in")
+        let menuBar = arguments.contains("--menu-bar")
+        if !menuBar { AppDelegate.showWindow() }
         if signIn { AppDelegate.model.signingIn = true }
         // Give the views a moment to lay out what was just loaded. The sign-in sheet asks
         // the sign-in service what it offers first, which takes longer.
         try? await Task.sleep(nanoseconds: signIn ? 4_000_000_000 : 900_000_000)
-        exit(savePicture(to: arguments[index + 1], sheet: signIn, menuBar: arguments.contains("--menu-bar")) ? 0 : 2)
+        exit(savePicture(to: arguments[index + 1], sheet: signIn, menuBar: menuBar) ? 0 : 2)
       }
       // With the watcher on, its notifications are shown as this app. macOS asks the person
       // about that once.
@@ -176,6 +194,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   ///   accept | decline | connect | remove-contact <email>
   ///   add-agent <program>                           gives an AI on this Mac its agent
   ///   set-up                                        sets this Mac up, as the person approves it on the page
+  ///   set-up-here                                   asks to set this Mac up, and shows the request to approve in the app
+  ///   approve-here [<agent>...] | decline-here      answers this Mac's request in the app, with these agents or all
+  ///   review-code <code>                            shows another computer's request in the app, to approve
+  ///   approve-code <code> [<agent>...]              approves another computer's request in the app
   ///   open-code <code>                              opens the page that approves another computer's code
   ///   open-waiting                                  opens the page for this Mac's request that waits
   ///   rename-agent <device>/<agent> <new name>
@@ -187,6 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   ///   hook <program> on|off, watcher on|off, open-at-login on|off
   ///   check-updates, update
   ///   thread <thread-id>                            selects a conversation
+  ///   finish-onboarding                             leaves the setup screen for Connections
   ///
   /// The exit code is 3 when the action left a
   /// problem for the person, and 1 when the action or what it names is unknown.
@@ -208,6 +231,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     case "remove-contact": await model.remove(person(value(0)))
     case "add-agent": await model.addAgent(for: value(0))
     case "set-up": await model.setUpThisMac()
+    case "set-up-here": await model.setUpHere()
+    case "approve-here", "decline-here":
+      if model.approval == nil { await model.reviewWaitingRequest() }
+      guard model.approval != nil else { return unknown("no request of this Mac waits") }
+      if !values.isEmpty { model.approval?.ticked = Set(values) }
+      await model.answerHere(approve: action == "approve-here")
+    case "review-code":
+      guard let code = AppModel.linkCode(value(0)) else { return unknown("not a code: \(value(0))") }
+      await model.reviewCode(code)
+    case "approve-code":
+      guard let code = AppModel.linkCode(value(0)) else { return unknown("not a code: \(value(0))") }
+      await model.reviewCode(code)
+      if model.approval != nil {
+        if values.count > 1 { model.approval?.ticked = Set(values.dropFirst()) }
+        await model.answerHere(approve: true)
+      }
     case "open-waiting": model.openWaitingRequest()
     case "open-code":
       guard let code = AppModel.linkCode(value(0)) else { return unknown("not a code: \(value(0))") }
@@ -235,6 +274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     case "thread":
       model.selectedThread = value(0)
       await model.loadThread()
+    case "finish-onboarding": model.finishOnboarding()
     default:
       return unknown("unknown action \(action)")
     }
@@ -263,6 +303,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "hooks": (model.status?.hooks ?? []).map { ["program": $0.program, "on": $0.on] },
       "programs": model.programsHere,
       "asking": model.status?.asking?.code ?? "",
+      "approval": model.approval.map { ["code": $0.code, "address": $0.request.address, "agents": $0.request.agents.map(\.agent), "thisMac": $0.thisMac] as [String: Any] } ?? [:],
+      "approvedElsewhere": model.approvedElsewhere ?? "",
       "unconnected": model.unconnectedHere,
       "watcher": model.status?.watcher.service ?? false,
       "openAtLogin": model.status?.menu.atLogin ?? false,
@@ -272,6 +314,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "clientProblem": model.clientProblem?.message ?? "",
       "notice": model.notice ?? "",
       "signInRefused": model.signInRefused ?? "",
+      "onboarding": model.onboarding,
+      "steps": Dictionary(uniqueKeysWithValues: model.onboardingSteps.map { ($0.rawValue, model.state(of: $0).rawValue) }),
+      "section": model.section.rawValue,
     ]
     if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) { print(String(decoding: data, as: UTF8.self)) }
     return model.problem == nil ? 0 : 3
@@ -280,16 +325,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// Keeps running in the menu bar when the window is closed.
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
-  /// Draws the app's own window into a file. Nothing else on the screen is captured.
+  /// Draws the app's own window into a file. Nothing else on the screen is captured. Says on
+  /// standard error why it could not, which is all a test on another machine has to go by.
   @MainActor private func savePicture(to path: String, sheet: Bool = false, menuBar: Bool = false) -> Bool {
+    let why = { (reason: String) -> Bool in
+      let seen = NSApp.windows.map { "\($0.className) \($0.isVisible ? "shown" : "hidden") \(Int($0.frame.width))x\(Int($0.frame.height))" }.joined(separator: ", ")
+      FileHandle.standardError.write(Data("picture: \(reason). Windows: \(seen)\n".utf8))
+      return false
+    }
     // The item in the menu bar is a small window of its own.
     let windows = menuBar ? NSApp.windows.filter { $0.className.contains("StatusBar") } : NSApp.windows.filter { $0.isVisible && $0.frame.height > 300 && (!sheet || $0.isSheet) }
-    guard let window = windows.max(by: { $0.frame.width < $1.frame.width }),
-          let view = window.contentView,
-          let image = view.bitmapImageRepForCachingDisplay(in: view.bounds)
-    else { return false }
+    guard let window = windows.max(by: { $0.frame.width < $1.frame.width }) else { return why("no window to draw") }
+    guard let view = window.contentView, view.bounds.width > 0, view.bounds.height > 0, let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return why("the window has nothing to draw") }
     view.cacheDisplay(in: view.bounds, to: image)
-    guard let data = image.representation(using: .png, properties: [:]) else { return false }
-    return (try? data.write(to: URL(fileURLWithPath: path))) != nil
+    guard let data = image.representation(using: .png, properties: [:]) else { return why("the drawing could not be made into a PNG") }
+    do {
+      try data.write(to: URL(fileURLWithPath: path))
+      return true
+    } catch {
+      return why("the file could not be written: \(error.localizedDescription)")
+    }
   }
 }
