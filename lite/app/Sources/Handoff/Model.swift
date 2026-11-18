@@ -274,7 +274,7 @@ final class AppModel: ObservableObject {
     return built.flatMap { $0.isEmpty ? nil : $0 } ?? "https://handoff-relay.shinkai-testnet.workers.dev"
   }()
 
-  @Published var section: Section = .conversations
+  @Published var section: Section = .conversations { didSet { saveState() } }
   @Published var relay: URL
   @Published var config: RelayConfig?
   @Published var loaded = false
@@ -286,12 +286,15 @@ final class AppModel: ObservableObject {
   @Published var selectedThread: String?
   @Published var messages: [Message] = []
   /// Why the client could not give the conversations, when it could not.
-  @Published var conversationsProblem: String?
+  @Published var conversationsProblem: String? { didSet { noted(conversationsProblem, in: .conversations) } }
   @Published var people = ContactList(contacts: [], incoming: [], outgoing: [])
   @Published var status: ClientStatus?
-  /// Why there is no status, when the client gave none.
-  @Published var clientProblem: ClientProblem?
-  @Published var problem: String?
+  /// Why there is no status, when the client gave none. Settings shows it.
+  @Published var clientProblem: ClientProblem? { didSet { noted(clientProblem?.message, in: .settings) } }
+  /// A problem on show over whichever section is open.
+  @Published var problem: String? { didSet { noted(problem, in: section) } }
+  /// Where the person's last export of the logs went.
+  @Published var exportedLogs: String?
   @Published var notice: String?
   /// Whether Clerk's sign-in is on show. Any "Sign in" button sets it.
   @Published var signingIn = false
@@ -326,6 +329,9 @@ final class AppModel: ObservableObject {
   /// Whether the problem on show came from loading, which the next good load clears. One that
   /// came from something the person did stays until they have seen it.
   private var loadingFailed = false
+  /// The last problem each section showed and when, and when the app last refreshed, for app-state.json.
+  private var lastProblems: [String: [String: String]] = [:]
+  private var lastRefresh: Date?
 
   /// Whether this relay knows people by sign-in.
   var relayHasSignIn: Bool { config?.signUp == "sign-in" }
@@ -543,6 +549,39 @@ final class AppModel: ObservableObject {
       people = ContactList(contacts: status.contacts, incoming: status.incoming, outgoing: status.outgoing)
     }
     await loadConversations()
+    lastRefresh = Date()
+    saveState()
+  }
+
+  // ---- what the app keeps for a look into a problem ----
+
+  private func noted(_ problem: String?, in section: Section) {
+    guard let problem, lastProblems[section.rawValue]?["message"] != problem else { return }
+    lastProblems[section.rawValue] = ["message": problem, "at": Date().ISO8601Format()]
+    saveState()
+  }
+
+  /// Writes app-state.json. It holds nothing secret and nothing that a message says.
+  private func saveState() {
+    AppLog.saveState([
+      "version": AppModel.version,
+      "pid": Int(ProcessInfo.processInfo.processIdentifier),
+      "section": section.rawValue,
+      "onboarding": onboarding,
+      "signedIn": signedIn,
+      "setUp": status.map { $0.setUp as Any } ?? NSNull(),
+      "clientVersion": status?.version ?? NSNull(),
+      "relay": relay.absoluteString,
+      "lastRefresh": lastRefresh?.ISO8601Format() ?? NSNull(),
+      "lastProblems": lastProblems,
+    ])
+  }
+
+  /// Has the client write `handoff logs` into a file, which Settings then points to.
+  func exportLogs() async {
+    let result = await tool.run(["logs", "--export"])
+    let file = result.out.trimmingCharacters(in: .whitespacesAndNewlines)
+    if result.code == 0, !file.isEmpty { exportedLogs = file } else { problem = result.complaint }
   }
 
   // ---- conversations ----
@@ -837,6 +876,8 @@ final class AppModel: ObservableObject {
     reopen.executableURL = URL(fileURLWithPath: "/usr/bin/open")
     // -n, because macOS would otherwise only bring this old one to the front.
     reopen.arguments = ["-n", FileManager.default.fileExists(atPath: installed) ? installed : Bundle.main.bundlePath]
+    // `open` passes its environment on to the app it opens.
+    reopen.environment = AgentVariables.without(ProcessInfo.processInfo.environment)
     try? reopen.run()
     try? await Task.sleep(nanoseconds: 700_000_000)
     NSApp.terminate(nil)
