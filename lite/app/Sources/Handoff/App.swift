@@ -159,10 +159,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if let index = arguments.firstIndex(of: "--do"), index + 1 < arguments.count {
         let code = await perform(arguments[index + 1], Array(arguments[(index + 2)...]))
         if let picture = arguments.firstIndex(of: "--picture"), picture < index, picture + 1 < arguments.count {
-          // In front, as a run with --picture alone is, and laid out before it is drawn. A window
-          // that is not ready yet gets a few more tries.
-          NSApp.activate(ignoringOtherApps: true)
-          NSApp.windows.first { $0.identifier?.rawValue.contains("main") == true }?.makeKeyAndOrderFront(nil)
+          // Open and in front, as a run with --picture alone is, and laid out before it is drawn.
+          // A window that is not ready yet gets a few more tries.
+          AppDelegate.showWindow()
           var saved = false
           for _ in 0..<4 where !saved {
             try? await Task.sleep(nanoseconds: 900_000_000)
@@ -174,11 +173,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       if let index = arguments.firstIndex(of: "--picture"), index + 1 < arguments.count {
         let signIn = arguments.contains("--sign-in")
+        let menuBar = arguments.contains("--menu-bar")
+        if !menuBar { AppDelegate.showWindow() }
         if signIn { AppDelegate.model.signingIn = true }
         // Give the views a moment to lay out what was just loaded. The sign-in sheet asks
         // the sign-in service what it offers first, which takes longer.
         try? await Task.sleep(nanoseconds: signIn ? 4_000_000_000 : 900_000_000)
-        exit(savePicture(to: arguments[index + 1], sheet: signIn, menuBar: arguments.contains("--menu-bar")) ? 0 : 2)
+        exit(savePicture(to: arguments[index + 1], sheet: signIn, menuBar: menuBar) ? 0 : 2)
       }
       // With the watcher on, its notifications are shown as this app. macOS asks the person
       // about that once.
