@@ -207,7 +207,7 @@ elif [ -n "$left_out" ]; then
 fi
 if [ -e "$DIR/config.json" ]; then
   # An update. The account and its agents are already here.
-  echo "This machine is already set up, so there is nothing else to do."
+  echo "This machine is already set up. An AI on it that has no agent of its own yet gets one with: $DIR/bin/handoff agents add"
 else
   if [ -z "$SIGN_IN_RELAY" ]; then
     echo "Next: $DIR/bin/handoff setup --email <your email>"

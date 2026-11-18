@@ -190,7 +190,7 @@ enum ClientProblem: Error, Equatable {
   var message: String {
     switch self {
     case .notInstalled:
-      return "The handoff client is not installed on this Mac. Connections has the command that installs it."
+      return "The handoff client is not installed on this Mac. Devices has the command that installs it."
     case .refused(let said):
       return said
     case .unreadable(let what):

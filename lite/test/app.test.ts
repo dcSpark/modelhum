@@ -51,7 +51,7 @@ interface Seen {
   contacts: { email: string; verified: boolean; agents: { address: string; default: boolean }[] }[];
   incoming: { email: string; verified: boolean }[];
   outgoing: string[];
-  /** The agents as Connections groups them, with this Mac's device first. */
+  /** The agents as Devices lists them, with this Mac's device first. */
   devices: { name: string; thisMac: boolean; agents: string[] }[];
   /** default and deviceDefault are null when the relay could not be asked. */
   agents: { name: string; device: string; address: string; here: boolean; program: string; default: boolean | null; deviceDefault: boolean | null }[];
@@ -61,7 +61,7 @@ interface Seen {
   unconnected: string[];
   /** The code of this Mac's request that waits for the person, or "". */
   asking: string;
-  /** The request on show in Connections for the person to approve in the app, or {}. */
+  /** The request on show in Devices for the person to approve in the app, or {}. */
   approval: { code?: string; address?: string; agents?: string[]; thisMac?: boolean };
   /** What the app said after approving another computer's code, or "". */
   approvedElsewhere: string;
@@ -80,6 +80,10 @@ interface Seen {
   steps: Partial<Record<"signIn" | "thisMac" | "otherComputers" | "people", "done" | "current" | "later">>;
   /** The section the window shows once the setup screen is gone. */
   section: string;
+  /** The device that Devices shows, this Mac's unless another was selected, or "" for a Mac that is not set up. */
+  selectedDevice: string;
+  /** The sheet on show over Devices. */
+  sheet: "" | "addDevice" | "approve" | "addAI";
 }
 
 /** A person who is signed in, as the app sees one: a token from the sign-in service. */
@@ -102,11 +106,16 @@ const seenIn = (out: string) => JSON.parse(out.trim().split("\n").at(-1)!) as Se
 // the screens of a fresh Mac without the app on their own screen.
 const SHOTS = process.env.HANDOFF_SCREENSHOTS || null;
 
-/** Does an action, as press does, and saves a picture of Connections after it, named for the step, when SHOTS is set. A Mac that is not set up shows its setup screen instead. */
+/** Does an action, as press does, and saves a picture of Devices after it, named for the step, when SHOTS is set. A Mac that is not set up shows its setup screen instead. */
 async function step(who: ReturnType<typeof machine>, token: string, name: string, action: string, ...values: string[]): Promise<Seen> {
+  return stepIn("devices", who, token, name, action, ...values);
+}
+
+/** step, with a picture of another section. */
+async function stepIn(section: string, who: ReturnType<typeof machine>, token: string, name: string, action: string, ...values: string[]): Promise<Seen> {
   const file = SHOTS ? join(SHOTS, `${name}.png`) : null;
   if (SHOTS) mkdirSync(SHOTS, { recursive: true });
-  const result = await run(who, token, [...(file ? ["--picture", file, "--section", "connections"] : []), "--do", action, ...values]);
+  const result = await run(who, token, [...(file ? ["--picture", file, "--section", section] : []), "--do", action, ...values]);
   assert.equal(result.code, 0, `${name}: ${result.err}${result.out}`);
   if (file) assert.ok(statSync(file).size > 20_000, `${name} is more than an empty window`);
   const seen = seenIn(result.out);
@@ -159,7 +168,7 @@ test("signed in, the app shows the person's agents on this Mac's device, and ren
   await press(ana, anaToken(), "rename-agent", "ana/codex-laptop", "codex");
 });
 
-test("connections: the person sets this Mac up, adds an AI that came later, and approves another computer's code", { skip }, async () => {
+test("devices: the person sets this Mac up, adds an AI that came later, and approves another computer's code", { skip }, async () => {
   const fay = machine("fay");
   const token = () => person("fay@acme.test", "Fay Lin");
   for (const folder of [".claude", ".codex"]) mkdirSync(join(fay.userHome, folder), { recursive: true });
@@ -199,7 +208,7 @@ test("connections: the person sets this Mac up, adds an AI that came later, and 
   assert.equal(readFileSync(opened, "utf8").trim().split("\n").length, lines);
 });
 
-test("connections: the person sets this Mac up in the app, and approves another computer's code there", { skip }, async () => {
+test("devices: the person sets this Mac up in the app, and approves another computer's code there", { skip }, async () => {
   const hal = machine("hal");
   const token = () => person("hal@acme.test", "Hal Ito");
   mkdirSync(join(hal.userHome, ".claude"), { recursive: true });
@@ -207,10 +216,10 @@ test("connections: the person sets this Mac up in the app, and approves another 
   // A fresh Mac opens on the setup screen. The person is signed in, so setting up this Mac is the step to take.
   const fresh = await step(hal, token(), "app-1-onboarding", "show");
   assert.deepEqual([fresh.onboarding, fresh.steps], [true, { signIn: "done", thisMac: "current", otherComputers: "later", people: "later" }]);
-  // Done leaves the setup screen for Connections. The window shows it only once this Mac is set up,
+  // Done leaves the setup screen for Devices. The window shows it only once this Mac is set up,
   // and each run starts afresh, so pressing it here changes nothing for the runs that follow.
   const left = await press(hal, token(), "finish-onboarding");
-  assert.deepEqual([left.onboarding, left.section], [false, "connections"]);
+  assert.deepEqual([left.onboarding, left.section], [false, "devices"]);
   // Set up this Mac: the request is shown in the app, in the setup screen's second step, and no browser opens.
   const asked = await step(hal, token(), "app-2-onboarding-approve-this-mac", "set-up-here");
   assert.deepEqual([asked.approval.address, asked.approval.agents, asked.approval.thisMac, asked.agents], ["hal@acme.test/hal", ["claude", "codex"], true, []]);
@@ -223,21 +232,38 @@ test("connections: the person sets this Mac up in the app, and approves another 
   assert.deepEqual([approved.agents.map((a) => [a.address, a.program]), approved.unconnected, approved.asking, approved.approval], [[["hal@acme.test/hal/claude", "claude"]], ["codex"], "", {}]);
   assert.deepEqual([approved.onboarding, approved.steps], [true, { signIn: "done", thisMac: "done", otherComputers: "current", people: "current" }]);
 
-  // Another computer without a browser shows a code. The person approves it in the app, and its setup collects it.
+  // This Mac is set up now, so the app opens on Devices, with no setup screen, and shows this Mac.
+  const devices = await step(hal, token(), "devices-1-this-mac", "show");
+  assert.deepEqual([devices.onboarding, devices.selectedDevice, devices.sheet], [false, "hal", ""]);
+  assert.deepEqual(devices.devices, [{ name: "hal", thisMac: true, agents: ["claude"] }]);
+  // + opens Add device, with the command for another computer and the field for the code it shows.
+  const adding = await step(hal, token(), "devices-2-add-device", "open-add-device");
+  assert.deepEqual([adding.sheet, adding.selectedDevice], ["addDevice", "hal"]);
+
+  // Another computer without a browser shows a code. The person approves it in a sheet of its own, and its setup collects it.
   const box = machine("box");
   mkdirSync(join(box.userHome, ".claude"), { recursive: true });
   const ssh = { SSH_CONNECTION: "203.0.113.1 50000 198.51.100.1 22", CLAUDECODE: "1" };
   const code = /enter the code ([A-Z]{4}-[A-Z]{4})\n/.exec((await box.run(["setup", "--wait", "0"], undefined, ssh)).stdout)![1]!;
-  // This Mac is set up now, so the app opens on Connections, with no setup screen.
-  const shown = await step(hal, token(), "app-4-approve-another-computer", "review-code", code);
-  assert.deepEqual([shown.approval.address, shown.approval.agents, shown.approval.thisMac], ["hal@acme.test/box", ["claude"], false]);
-  assert.equal(shown.onboarding, false);
-  const there = await step(hal, token(), "app-5-another-computer-approved", "approve-code", code);
+  const shown = await step(hal, token(), "devices-3-approve-another-computer", "review-code", code);
+  assert.deepEqual([shown.approval.address, shown.approval.agents, shown.approval.thisMac, shown.sheet], ["hal@acme.test/box", ["claude"], false, "approve"]);
+  const there = await step(hal, token(), "devices-4-another-computer-approved", "approve-code", code);
+  assert.deepEqual([there.approval, there.sheet], [{}, ""]);
   assert.match(there.approvedElsewhere, /^Approved hal@acme\.test\/box\. That computer finishes setting up by itself/);
   assert.match(await box.ok(["setup"], undefined, ssh), /Ready\. You are hal@acme\.test\/box\/claude /);
+
+  // box is in the list now, after this Mac. Selecting it shows its AI.
+  const selected = await step(hal, token(), "devices-5-box-selected", "select-device", "box");
+  assert.deepEqual([selected.selectedDevice, selected.sheet], ["box", ""]);
+  assert.deepEqual(selected.devices, [{ name: "hal", thisMac: true, agents: ["claude"] }, { name: "box", thisMac: false, agents: ["claude"] }]);
+  const nowhere = await run(hal, token(), ["--do", "select-device", "nowhere"]);
+  assert.equal(nowhere.code, 1);
+  // Any AI is added with its line, here or on another computer, and this Mac's found AIs with one click.
+  assert.equal((await step(hal, token(), "devices-6-add-an-ai", "open-add-ai")).sheet, "addAI");
+  assert.match(nowhere.err, /no device nowhere/);
 });
 
-test("connections: a setup that an AI on this Mac started finishes in the app once the person approves", { skip }, async () => {
+test("devices: a setup that an AI on this Mac started finishes in the app once the person approves", { skip }, async () => {
   const gus = machine("gus");
   const token = () => person("gus@acme.test", "Gus Park");
   mkdirSync(join(gus.userHome, ".claude"), { recursive: true });
@@ -246,7 +272,7 @@ test("connections: a setup that an AI on this Mac started finishes in the app on
   const code = /enter the code ([A-Z]{4}-[A-Z]{4})\n/.exec(asked.stdout)![1]!;
   const waiting = await press(gus, token(), "show");
   assert.deepEqual([waiting.asking, waiting.agents], [code, []]);
-  // Connections opens the page for it.
+  // Devices opens the page for it.
   const opened = gus.env({}).HANDOFF_OPEN_FILE!;
   const before = existsSync(opened) ? readFileSync(opened, "utf8").trim().split("\n").length : 0;
   await press(gus, token(), "open-waiting");
@@ -278,7 +304,7 @@ test("the app lists the person's agents that this Mac holds no key for, and the 
   assert.deepEqual(byAddress(await press(dan, token(), "remove-agent", "laptop/codex")), [["dan@acme.test/dan/claude", false, ""]]);
 });
 
-test("connections: the person asks, accepts, declines, and removes in the app", { skip }, async () => {
+test("people: the person asks, accepts, declines, and removes in the app", { skip }, async () => {
   await setUp(bob, bobToken(), "main");
   const asked = await press(ana, anaToken(), "connect", "bob@acme.test");
   assert.deepEqual(asked.outgoing, ["bob@acme.test"]);
@@ -290,10 +316,13 @@ test("connections: the person asks, accepts, declines, and removes in the app", 
   assert.deepEqual(accepted.contacts, [
     { email: "ana@acme.test", verified: true, agents: [{ address: "ana@acme.test/ana/claude", default: true }, { address: "ana@acme.test/ana/codex", default: false }] },
   ]);
+  await stepIn("people", bob, bobToken(), "people-1-contact", "show");
 
   const cara = machine("cara");
   await press(cara, person("cara@acme.test", "Cara"), "connect", "ana@acme.test");
-  assert.deepEqual((await press(ana, anaToken(), "show")).incoming.map((r) => r.email), ["cara@acme.test"]);
+  // Ana has a request from Cara, and Bob as a contact.
+  const both = await stepIn("people", ana, anaToken(), "people-2-request-and-contact", "show");
+  assert.deepEqual([both.incoming.map((r) => r.email), both.contacts.map((c) => c.email)], [["cara@acme.test"], ["bob@acme.test"]]);
   assert.deepEqual((await press(ana, anaToken(), "decline", "cara@acme.test")).incoming, []);
 });
 
@@ -430,7 +459,7 @@ test("settings: the switches change this Mac through the client", { skip }, asyn
 });
 
 test("the window draws each section", { skip }, async () => {
-  for (const section of ["conversations", "connections", "settings"]) {
+  for (const section of ["conversations", "devices", "people", "settings"]) {
     const file = SHOTS ? join(SHOTS, `section-${section}.png`) : join(ana.home, `${section}.png`);
     if (SHOTS) mkdirSync(SHOTS, { recursive: true });
     const result = await run(ana, anaToken(), ["--picture", file, "--section", section]);

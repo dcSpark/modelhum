@@ -11,7 +11,7 @@ import pathlib, re, sys
 # name in the app -> component in the design system
 WANTED = {
     "conversations": "MessageIcon",
-    "connections": "DecentralizedAgentsIcon",
+    "devices": "DecentralizedAgentsIcon",
     "agents": "AgentsIcon",
     "agent": "AIAgentIcon",
     "person": "UserIcon",

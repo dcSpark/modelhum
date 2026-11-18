@@ -76,10 +76,11 @@ struct Icon: View {
 /// A raised panel with the design system's border and corner radius.
 struct Card<Content: View>: View {
   var padding: CGFloat = 16
+  var spacing: CGFloat = 10
   @ViewBuilder var content: Content
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 10) { content }
+    VStack(alignment: .leading, spacing: spacing) { content }
       .padding(padding)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(Theme.raised)
@@ -88,8 +89,12 @@ struct Card<Content: View>: View {
   }
 }
 
+// Both kinds of button are dimmed while they are disabled, which a style of its own does not do.
+
 struct PrimaryButton: ButtonStyle {
   var danger = false
+  @Environment(\.isEnabled) private var isEnabled
+
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .font(Theme.body(13, .medium))
@@ -97,10 +102,13 @@ struct PrimaryButton: ButtonStyle {
       .foregroundStyle(Theme.brandText)
       .background(configuration.isPressed ? Theme.brandHover : (danger ? Theme.danger : Theme.brand))
       .clipShape(RoundedRectangle(cornerRadius: Theme.radius))
+      .opacity(isEnabled ? 1 : 0.45)
   }
 }
 
 struct QuietButton: ButtonStyle {
+  @Environment(\.isEnabled) private var isEnabled
+
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .font(Theme.body(13, .medium))
@@ -109,6 +117,7 @@ struct QuietButton: ButtonStyle {
       .background(configuration.isPressed ? Theme.input : Theme.raised)
       .clipShape(RoundedRectangle(cornerRadius: Theme.radius))
       .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.border))
+      .opacity(isEnabled ? 1 : 0.45)
   }
 }
 
@@ -129,13 +138,17 @@ struct Pill: View {
 struct CopyBox: View {
   let text: String
   var mono = true
+  /// Keeps the text on one line, cut in the middle, for a command that is copied rather than read.
+  var oneLine = false
   @State private var copied = false
 
   var body: some View {
-    HStack(alignment: .top, spacing: 10) {
+    HStack(alignment: oneLine ? .center : .top, spacing: 10) {
       Text(verbatim: text)
         .font(mono ? Theme.mono() : Theme.body())
         .foregroundStyle(Theme.text)
+        .lineLimit(oneLine ? 1 : nil)
+        .truncationMode(.middle)
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
       Button {
