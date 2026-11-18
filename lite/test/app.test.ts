@@ -61,6 +61,10 @@ interface Seen {
   unconnected: string[];
   /** The code of this Mac's request that waits for the person, or "". */
   asking: string;
+  /** The request on show in Connections for the person to approve in the app, or {}. */
+  approval: { code?: string; address?: string; agents?: string[]; thisMac?: boolean };
+  /** What the app said after approving another computer's code, or "". */
+  approvedElsewhere: string;
   watcher: boolean;
   openAtLogin: boolean;
   /** Where the app stands with a newer release: "unknown", "available 9.9.9", "installed 9.9.9", "failed: …". */
@@ -71,6 +75,11 @@ interface Seen {
   clientProblem: string;
   notice: string;
   signInRefused: string;
+  /** Whether the setup screen fills the window, and where each of its steps stands. A relay without sign-in has no signIn step. */
+  onboarding: boolean;
+  steps: Partial<Record<"signIn" | "thisMac" | "otherComputers" | "people", "done" | "current" | "later">>;
+  /** The section the window shows once the setup screen is gone. */
+  section: string;
 }
 
 /** A person who is signed in, as the app sees one: a token from the sign-in service. */
@@ -87,6 +96,23 @@ function run(who: ReturnType<typeof machine>, token: string, args: string[], ext
 }
 
 const seenIn = (out: string) => JSON.parse(out.trim().split("\n").at(-1)!) as Seen;
+
+// With HANDOFF_SCREENSHOTS set to a folder, the onboarding saves a picture of the window at each
+// step there, as browser.ts does for the relay's page. CI uploads them, so that a person reviews
+// the screens of a fresh Mac without the app on their own screen.
+const SHOTS = process.env.HANDOFF_SCREENSHOTS || null;
+
+/** Does an action, as press does, and saves a picture of Connections after it, named for the step, when SHOTS is set. A Mac that is not set up shows its setup screen instead. */
+async function step(who: ReturnType<typeof machine>, token: string, name: string, action: string, ...values: string[]): Promise<Seen> {
+  const file = SHOTS ? join(SHOTS, `${name}.png`) : null;
+  if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+  const result = await run(who, token, [...(file ? ["--picture", file, "--section", "connections"] : []), "--do", action, ...values]);
+  assert.equal(result.code, 0, `${name}: ${result.err}${result.out}`);
+  if (file) assert.ok(statSync(file).size > 20_000, `${name} is more than an empty window`);
+  const seen = seenIn(result.out);
+  assert.equal(seen.clientProblem, "", `${name}: the app could not use the client`);
+  return seen;
+}
 
 async function press(who: ReturnType<typeof machine>, token: string, action: string, ...values: string[]): Promise<Seen> {
   const result = await run(who, token, ["--do", action, ...values]);
@@ -171,6 +197,44 @@ test("connections: the person sets this Mac up, adds an AI that came later, and 
     assert.equal(wrong.code, 1, `${typed}: ${wrong.out}`);
   }
   assert.equal(readFileSync(opened, "utf8").trim().split("\n").length, lines);
+});
+
+test("connections: the person sets this Mac up in the app, and approves another computer's code there", { skip }, async () => {
+  const hal = machine("hal");
+  const token = () => person("hal@acme.test", "Hal Ito");
+  mkdirSync(join(hal.userHome, ".claude"), { recursive: true });
+  mkdirSync(join(hal.userHome, ".codex"), { recursive: true });
+  // A fresh Mac opens on the setup screen. The person is signed in, so setting up this Mac is the step to take.
+  const fresh = await step(hal, token(), "app-1-onboarding", "show");
+  assert.deepEqual([fresh.onboarding, fresh.steps], [true, { signIn: "done", thisMac: "current", otherComputers: "later", people: "later" }]);
+  // Done leaves the setup screen for Connections. The window shows it only once this Mac is set up,
+  // and each run starts afresh, so pressing it here changes nothing for the runs that follow.
+  const left = await press(hal, token(), "finish-onboarding");
+  assert.deepEqual([left.onboarding, left.section], [false, "connections"]);
+  // Set up this Mac: the request is shown in the app, in the setup screen's second step, and no browser opens.
+  const asked = await step(hal, token(), "app-2-onboarding-approve-this-mac", "set-up-here");
+  assert.deepEqual([asked.approval.address, asked.approval.agents, asked.approval.thisMac, asked.agents], ["hal@acme.test/hal", ["claude", "codex"], true, []]);
+  assert.equal(asked.approval.code, asked.asking);
+  assert.deepEqual([asked.onboarding, asked.steps.thisMac], [true, "current"]);
+  assert.equal(existsSync(hal.env({}).HANDOFF_OPEN_FILE!), false, "no page was opened");
+  // The person ticks Claude Code alone and approves. This Mac is set up when the app looks again,
+  // and the setup screen stays, with the next steps and Done, until the person leaves it.
+  const approved = await step(hal, token(), "app-3-onboarding-this-mac-set-up", "approve-here", "claude");
+  assert.deepEqual([approved.agents.map((a) => [a.address, a.program]), approved.unconnected, approved.asking, approved.approval], [[["hal@acme.test/hal/claude", "claude"]], ["codex"], "", {}]);
+  assert.deepEqual([approved.onboarding, approved.steps], [true, { signIn: "done", thisMac: "done", otherComputers: "current", people: "current" }]);
+
+  // Another computer without a browser shows a code. The person approves it in the app, and its setup collects it.
+  const box = machine("box");
+  mkdirSync(join(box.userHome, ".claude"), { recursive: true });
+  const ssh = { SSH_CONNECTION: "203.0.113.1 50000 198.51.100.1 22", CLAUDECODE: "1" };
+  const code = /enter the code ([A-Z]{4}-[A-Z]{4})\n/.exec((await box.run(["setup", "--wait", "0"], undefined, ssh)).stdout)![1]!;
+  // This Mac is set up now, so the app opens on Connections, with no setup screen.
+  const shown = await step(hal, token(), "app-4-approve-another-computer", "review-code", code);
+  assert.deepEqual([shown.approval.address, shown.approval.agents, shown.approval.thisMac], ["hal@acme.test/box", ["claude"], false]);
+  assert.equal(shown.onboarding, false);
+  const there = await step(hal, token(), "app-5-another-computer-approved", "approve-code", code);
+  assert.match(there.approvedElsewhere, /^Approved hal@acme\.test\/box\. That computer finishes setting up by itself/);
+  assert.match(await box.ok(["setup"], undefined, ssh), /Ready\. You are hal@acme\.test\/box\/claude /);
 });
 
 test("connections: a setup that an AI on this Mac started finishes in the app once the person approves", { skip }, async () => {
@@ -369,7 +433,8 @@ test("settings: the switches change this Mac through the client", { skip }, asyn
 
 test("the window draws each section", { skip }, async () => {
   for (const section of ["conversations", "connections", "settings"]) {
-    const file = join(ana.home, `${section}.png`);
+    const file = SHOTS ? join(SHOTS, `section-${section}.png`) : join(ana.home, `${section}.png`);
+    if (SHOTS) mkdirSync(SHOTS, { recursive: true });
     const result = await run(ana, anaToken(), ["--picture", file, "--section", section]);
     assert.equal(result.code, 0, `${section}: ${result.err}`);
     assert.ok(statSync(file).size > 20_000, `${section} is more than an empty window`);

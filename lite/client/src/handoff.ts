@@ -148,7 +148,7 @@ function waitFlag(args: Args): number | undefined {
 }
 
 async function setup(args: Args): Promise<void> {
-  only(args, ["email", "name", "relay", "join-code", "agent", "invite", "wait", "device"]);
+  only(args, ["email", "name", "relay", "join-code", "agent", "invite", "wait", "device", "no-browser"]);
   const usage =
     "usage: handoff setup on a relay where people sign in, handoff setup --email <your email> [--name <display name>] [--join-code <code>] on one without, or handoff setup --email <your email> --invite <code> on either. Each takes [--agent <agent name>] [--device <device name>] [--relay <address>]";
   const email = flag(args, "email")?.toLowerCase();
@@ -189,7 +189,8 @@ async function setup(args: Args): Promise<void> {
       const programs = [...new Set([program, ...programsHere()].filter((p) => p !== null))].slice(0, 6);
       const agents =
         flag(args, "agent") !== undefined || programs.length === 0 ? [{ agent: agent ?? FIRST_AGENT, program }] : programs.map((p) => ({ agent: p, program: p }));
-      return setupInBrowser(relay, { agents, device: device ?? deviceName(), chosen: device !== undefined }, waitFlag(args));
+      // --no-browser opens no page. The Handoff app shows the approval itself, as the person who is signed in there.
+      return setupInBrowser(relay, { agents, device: device ?? deviceName(), chosen: device !== undefined }, waitFlag(args), flag(args, "no-browser") !== "true");
     }
   }
   if (!email) throw new Exit(EXIT.usage, usage);

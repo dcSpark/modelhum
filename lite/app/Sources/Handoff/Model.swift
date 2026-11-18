@@ -95,6 +95,33 @@ struct DeviceGroup: Identifiable, Hashable {
   var id: String { name }
 }
 
+/// What this Mac's request asks for, as the relay shows it to the signed-in person (rule A-18):
+/// the computer it becomes, and an agent for each AI program found here.
+struct LinkRequest: Decodable, Equatable {
+  struct Asked: Decodable, Equatable, Identifiable {
+    let agent: String
+    let program: String?
+    let address: String
+    var id: String { agent }
+  }
+
+  /// The computer's address that the person approves.
+  let address: String
+  /// The computer's name, and the one it asked for, which differ when another machine has that name.
+  let device: String
+  let asked: String
+  let agents: [Asked]
+}
+
+/// A machine's request on show in Connections, with the AIs the person has ticked: this Mac's, or
+/// another computer's that the person entered the code of.
+struct PendingApproval: Equatable {
+  let code: String
+  let request: LinkRequest
+  var ticked: Set<String>
+  let thisMac: Bool
+}
+
 /// Which of the two short addresses an agent is made the default of (rule A-7).
 enum DefaultOf {
   /// The person's email.
@@ -174,6 +201,25 @@ enum Section: String, CaseIterable, Identifiable {
   }
 }
 
+/// A step of the setup screen, in the order of the relay's page.
+enum OnboardingStep: String, CaseIterable {
+  case signIn, thisMac, otherComputers, people
+
+  var title: String {
+    switch self {
+    case .signIn: "Sign in"
+    case .thisMac: "Set up this Mac"
+    case .otherComputers: "Your other computers"
+    case .people: "People"
+    }
+  }
+}
+
+/// Where a step of the setup screen stands.
+enum StepState: String {
+  case done, current, later
+}
+
 /// Where the app stands with a newer release.
 enum UpdateState: Equatable {
   /// Nobody has looked yet.
@@ -245,6 +291,15 @@ final class AppModel: ObservableObject {
   @Published var update: UpdateState = .unknown
   /// Whether the client is setting this Mac up, and waits for the person to approve it in the browser.
   @Published var settingUp = false
+  /// A request shown in Connections for the signed-in person to approve here.
+  @Published var approval: PendingApproval?
+  /// What the person last approved for another computer, which that computer picks up by itself.
+  @Published var approvedElsewhere: String?
+  /// Whether the setup screen fills the window. It does from the start on a Mac that is not set
+  /// up, and stays until the person presses Done, also once the Mac is set up.
+  @Published var onboarding = false
+  /// Whether the person pressed Set up this Mac before signing in, so that it goes on once they have.
+  private var setUpAfterSignIn = false
 
   let tool = ClientTool.find()
   private(set) var session: PersonSession = NoSession()
@@ -277,6 +332,28 @@ final class AppModel: ObservableObject {
   }
   /// What this Mac's agents have not read, as the client counts it.
   var unread: Int { status?.unread ?? 0 }
+
+  /// The steps of the setup screen. A relay without sign-in has no step for it.
+  var onboardingSteps: [OnboardingStep] { OnboardingStep.allCases.filter { $0 != .signIn || relayHasSignIn } }
+
+  /// Where a step of the setup screen stands, from what the app knows. This Mac is set up after
+  /// sign-in, unless the person cannot sign in here, and the rest needs a Mac that is set up.
+  func state(of step: OnboardingStep) -> StepState {
+    let setUp = status?.setUp == true
+    switch step {
+    case .signIn: return signedIn ? .done : .current
+    case .thisMac:
+      if setUp { return .done }
+      return signedIn || !canSignIn || clientProblem == .notInstalled ? .current : .later
+    case .otherComputers, .people: return setUp ? .current : .later
+    }
+  }
+
+  /// Leaves the setup screen for the window's sections, on the person's computers.
+  func finishOnboarding() {
+    onboarding = false
+    section = .connections
+  }
 
   /// Every agent of the person. The client lists them all once this Mac has an agent. Before
   /// that, a signed-in person's come from the relay. An agent's key lives only on the machine
@@ -320,6 +397,9 @@ final class AppModel: ObservableObject {
   func start() async {
     // A Mac that is already set up says which relay it uses.
     await readStatus()
+    // A client that gave no answer the app can read may be on a Mac that is set up, so only a Mac
+    // that says it is not, or has no client, opens on the setup screen.
+    onboarding = status.map { !$0.setUp } ?? (clientProblem == .notInstalled)
     if ProcessInfo.processInfo.environment["HANDOFF_RELAY"] == nil, let known = status?.relay, let url = URL(string: known) { relay = url }
     do {
       let fetched: RelayConfig = try await get("/v1/config", person: false)
@@ -356,8 +436,13 @@ final class AppModel: ObservableObject {
     if !signedIn {
       email = nil
       accountAgents = []
+      approval = nil
     }
     await refresh()
+    if signedIn, setUpAfterSignIn {
+      setUpAfterSignIn = false
+      await setUpHere()
+    }
   }
 
   func signOut() async {
@@ -506,6 +591,81 @@ final class AppModel: ObservableObject {
   /// A-20). The client adds it as an agent this Mac already has, so nothing more is approved (rule A-13).
   func addAgent(for program: String) async {
     await runClient(["agents", "add", program])
+  }
+
+  /// Sets this Mac up in the app (rule A-18). The client asks the relay for an agent for each AI
+  /// program here and opens no page. The app shows what it asked for to the person, who is signed in
+  /// here, to tick and approve. Before sign-in, it signs the person in first. Where this run may not
+  /// use the person's sign-in, it is set up in the browser instead.
+  func setUpHere() async {
+    guard signedIn else {
+      if canSignIn {
+        setUpAfterSignIn = true
+        signingIn = true
+      } else {
+        await setUpThisMac()
+      }
+      return
+    }
+    if status?.asking == nil {
+      // The client makes the request and stops waiting at once. status --json names it then.
+      let made = await tool.run(["setup", "--no-browser", "--wait", "0"])
+      await readStatus()
+      if status?.asking == nil {
+        problem = made.code == 0 ? "This Mac is set up already." : made.complaint
+        return await refresh()
+      }
+    }
+    await reviewWaitingRequest()
+  }
+
+  /// Shows this Mac's waiting request for the person to approve here: what the relay says it asks for.
+  func reviewWaitingRequest() async {
+    guard let code = status?.asking?.code else { return }
+    await review(code, thisMac: true)
+  }
+
+  /// Shows the request of another computer whose code the person entered, to approve here. Without
+  /// a sign-in that this run may use, the relay's page opens with the code instead.
+  func reviewCode(_ code: String) async {
+    guard signedIn else { return approveCode(code) }
+    approvedElsewhere = nil
+    await review(code, thisMac: false)
+  }
+
+  private func review(_ code: String, thisMac: Bool) async {
+    do {
+      let request: LinkRequest = try await post("/v1/links/look", ["code": code])
+      approval = PendingApproval(code: code, request: request, ticked: Set(request.agents.map(\.agent)), thisMac: thisMac)
+    } catch {
+      problem = error.localizedDescription
+    }
+  }
+
+  /// Approves this Mac with the AIs the person ticked, or declines it. The look that follows
+  /// collects what was approved, so this Mac is set up when it returns.
+  func answerHere(approve: Bool) async {
+    guard let pending = approval else { return }
+    do {
+      struct Answered: Decodable { let state: String }
+      let body: [String: Any] = approve
+        ? ["code": pending.code, "approve": true, "address": pending.request.address, "agents": pending.request.agents.map(\.agent).filter(pending.ticked.contains)]
+        : ["code": pending.code, "approve": false]
+      let _: Answered = try await post("/v1/links/answer", body)
+      approval = nil
+      if !pending.thisMac {
+        approvedElsewhere = approve
+          ? "Approved \(pending.request.address). That computer finishes setting up by itself, or when its setup runs again, within 10 minutes."
+          : "Declined. That computer gets no agent."
+      }
+    } catch let refused as RelayProblem where refused.code == "address_changed" {
+      // Another machine took the name meanwhile. The person sees the new address before approving.
+      await review(pending.code, thisMac: pending.thisMac)
+      problem = refused.message
+    } catch {
+      problem = error.localizedDescription
+    }
+    await refresh()
   }
 
   /// Sets this Mac up. The client opens the relay's page in the browser, where the person signs in
@@ -661,7 +821,7 @@ final class AppModel: ObservableObject {
     }
   }
 
-  private func request(_ path: String, method: String, body: [String: String]?, person: Bool) async throws -> Data {
+  private func request(_ path: String, method: String, body: [String: Any]?, person: Bool) async throws -> Data {
     var request = URLRequest(url: relay.appendingPathComponent(path))
     request.httpMethod = method
     request.timeoutInterval = 20
@@ -686,7 +846,7 @@ final class AppModel: ObservableObject {
     try JSONDecoder().decode(T.self, from: try await request(path, method: "GET", body: nil, person: person))
   }
 
-  private func post<T: Decodable>(_ path: String, _ body: [String: String]) async throws -> T {
+  private func post<T: Decodable>(_ path: String, _ body: [String: Any]) async throws -> T {
     try JSONDecoder().decode(T.self, from: try await request(path, method: "POST", body: body, person: true))
   }
 }
