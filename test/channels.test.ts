@@ -141,6 +141,10 @@ test("A-21: two sessions of one agent, such as two Claude Code sessions, talk on
   assert.equal(third.stderr, `handoff: the channel ${id} has its two ends already. Ask for a new line from handoff create-channel-here in the session to talk with.\n`);
   const again = await kai.run(["connect-to-channel", address!, id!], undefined, claude("left"));
   assert.match(again.stderr, /^handoff: this session holds an end of the channel thr_\w{26} already\./);
+  // A line that names another agent cannot move an end of a channel between two Claude Code sessions.
+  const wrong = await kai.run(["connect-to-channel", "kai@acme.test/kai/codex", id!], undefined, claude("right"));
+  assert.equal(wrong.stderr, `handoff: the channel ${id} is between two sessions of kai@acme.test/kai/claude, and this line names kai@acme.test/kai/codex. Ask for a new line from handoff create-channel-here in the session to talk with.\n`);
+  assert.match(await kai.ok(["whoami"], undefined, claude("left")), new RegExp(`\\nThis session holds the channel ${id}, with another session of this agent\\.\\n`));
 });
 
 test("A-21: a send with no --to picks the one channel that the session holds, and --channel picks one of several", async () => {

@@ -1,0 +1,105 @@
+---
+title: "Installing Handoff and setting it up"
+---
+stateDiagram-v2
+  direction LR
+  state "Legend" as legend {
+    lg0: install
+    lg1: setup
+    lg2: ready
+  }
+  class lg0 blue
+  class lg1 yellow
+  class lg2 teal
+  state "At the same time" as all {
+    state "This Mac" as r0 {
+      s0: No Handoff
+      s1: The AI shows the install command, and waits for your yes
+      s2: Checking every file of the release
+      s3: Installed, not set up
+      s4: Stopped: a file failed its check, nothing installed
+      s5: Waiting for you on the sign-in page
+      s6: Installed. Setup was told the relay is not updated yet
+      s7: Set up
+      s8: Not set up: you declined
+      s9: Not set up: the code ran out
+      [*] --> s0
+      s0 --> s1: you paste the install line into Claude Code or Codex
+      s1 --> s0: you say no
+      s1 --> s2: you say yes
+      s2 --> s3: every file passes
+      s2 --> s4: a file fails its check
+      s3 --> s5: the AI runs setup [when The relay is Up to date]
+      s4 --> s2: you install again
+      s3 --> s6: the AI runs setup [when The relay is Older than this Handoff]
+      s5 --> s7: you approve
+      s5 --> s8: you decline
+      s5 --> s9: 10 minutes pass
+      s6 --> s3: whoever runs the relay updates it
+      s8 --> s5: setup runs again
+      s9 --> s5: setup runs again
+    }
+    --
+    state "Claude Code" as r1 {
+      s10: No Handoff
+      s11: Has the skills
+      s12: Has the skills and its agent
+      [*] --> s10
+      s10 --> s11: every file passes [when This Mac is Checking every file of the release]
+      s11 --> s12: you approve [when This Mac is Waiting for you on the sign-in page and Codex is not Has the skills and The relay is Up to date]
+    }
+    --
+    state "Codex" as r2 {
+      s13: No Handoff
+      s14: Has the skills
+      s15: Has the skills, ticked on the page
+      s16: Has the skills and its agent
+      s17: Has the skills, unticked on the page
+      [*] --> s13
+      s13 --> s14: every file passes [when This Mac is Checking every file of the release]
+      s14 --> s15: the AI runs setup [when This Mac is Installed, not set up and Claude Code is Has the skills and An AI installed later, such as Grok is Not installed and The relay is Up to date]
+      s15 --> s16: you approve
+      s15 --> s14: you decline or 10 minutes pass
+      s15 --> s17: you untick Codex
+      s14 --> s15: setup runs again [when This Mac is one of Not set up: the code ran out, Not set up: you declined and Claude Code is Has the skills and An AI installed later, such as Grok is Not installed and The relay is Up to date]
+      s17 --> s15: you tick Codex
+      s17 --> s14: you approve or you decline or 10 minutes pass
+      s14 --> s16: you press Add for Codex in the app [when This Mac is Set up and Claude Code is Has the skills and its agent and The relay is Up to date]
+    }
+    --
+    state "An AI installed later, such as Grok" as r3 {
+      s18: Not installed
+      s19: Installed, no Handoff
+      s20: Has the skills and its agent
+      [*] --> s18
+      s18 --> s19: you install another AI [when This Mac is Set up and Claude Code is Has the skills and its agent and Codex is one of Has the skills, Has the skills and its agent and The relay is Up to date]
+      s19 --> s20: you press Add for it, or paste the Add an AI line into it
+    }
+    --
+    state "The relay" as r4 {
+      s21: Up to date
+      s22: Older than this Handoff
+      [*] --> s21
+      [*] --> s22
+      s22 --> s21: whoever runs the relay updates it
+    }
+  }
+  class s0 blue
+  class s1 blue
+  class s2 blue
+  class s3 yellow
+  class s4 blue
+  class s5 yellow
+  class s6 yellow
+  class s7 teal
+  class s8 yellow
+  class s9 yellow
+  class s10 blue
+  class s11 yellow
+  class s12 teal
+  class s13 blue
+  class s15 yellow
+  class s16 teal
+  class s17 yellow
+  class s19 teal
+  class s20 teal

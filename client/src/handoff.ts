@@ -611,6 +611,8 @@ async function connectToChannel(args: Args): Promise<void> {
       throw new Exit(EXIT.refused, "a channel between two sessions of one agent needs both sessions to have an id that their program gives handoff, as Claude Code and Codex do. Connect from a session of another agent instead.");
     }
   } else {
+    // Both ends are sessions of this agent, so no line of this channel names another agent.
+    if (own.length > 1) throw new Exit(EXIT.refused, `the channel ${channel} is between two sessions of ${me}, and this line names ${other}. Ask for a new line from handoff create-channel-here in the session to talk with.`);
     const moved = await updateEnds((ends) => {
       const end = endsOf(ends, channel, config.agent)[0];
       if (end) Object.assign(end, { session, at: Date.now() });

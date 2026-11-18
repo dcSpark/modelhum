@@ -36,7 +36,7 @@ jobs:
       - run: npm test
       # Every history of the rules in spec/addresses.md and privacy.md. The checker needs Java 21,
       # which the runner has next to its default Java.
-      - name: Check the models of addresses and keys
+      - name: Check the models of addresses, keys and channels
         run: |
           if [ -z "${JAVA_HOME_21_X64:-}" ]; then
             echo "::error::This runner has no Java 21, which the model checker needs."
@@ -47,6 +47,8 @@ jobs:
           # Deeper than every history can be checked: random ones of 12 steps.
           npx --yes @informalsystems/quint@0.33.1 run spec/addresses.qnt --invariant=allRules --step=anyLength --max-steps=12 --max-samples=100000
           npx --yes @informalsystems/quint@0.33.1 verify spec/keys.qnt --invariant=allRules --backend=tlc
+          npx --yes @informalsystems/quint@0.33.1 verify spec/channels.qnt --invariant=allRules --backend=tlc
+          npx --yes @informalsystems/quint@0.33.1 run spec/channels.qnt --invariant=allRules --step=anyLength --max-steps=12 --max-samples=100000
           # A relay that lies from the first message does read. The model must keep showing that.
           if npx --yes @informalsystems/quint@0.33.1 run spec/keys.qnt --invariant=relayNeverReadsOrForges > /dev/null 2>&1; then
             echo "::error::The model no longer finds the first-use attack that spec/privacy.md describes."
@@ -66,6 +68,13 @@ jobs:
           QUINT: npx --yes @informalsystems/quint@0.33.1
           HANDOFF_MODEL_HISTORIES: "5000"
         run: node --test --test-reporter=spec test/addresses-replay.test.ts
+      # The same for the client's channels: each step of 300 random histories of the channel
+      # model has to give the model's answer, and each session has to list what the model says.
+      - name: Run the channel model's histories against the client
+        env:
+          QUINT: npx --yes @informalsystems/quint@0.33.1
+          HANDOFF_MODEL_HISTORIES: "300"
+        run: node --test --test-reporter=spec test/channels-replay.test.ts
 
   client:
     name: Client binary
