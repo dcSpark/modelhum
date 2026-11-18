@@ -202,6 +202,27 @@ enum ClientProblem: Error, Equatable {
   }
 }
 
+/// The variables that AI programs set for the commands they run. The app is no AI program,
+/// whatever started it, yet an app opened with `open` from a shell inside Claude Code carries
+/// that shell's variables, and a client it runs with them takes itself for one and refuses
+/// `handoff conversations`. So the app removes them from its own environment at launch and from
+/// every program it starts. The names cover MARKS in lite/client/src/lib.ts, which is how the
+/// client tells an agent program.
+enum AgentVariables {
+  static func isOne(_ name: String) -> Bool {
+    name == "CLAUDECODE" || ["CLAUDE_CODE_", "CODEX_", "OPENCLAW_"].contains { name.hasPrefix($0) }
+  }
+
+  static func without(_ environment: [String: String]) -> [String: String] { environment.filter { !isOne($0.key) } }
+
+  /// Removes them from this process, and gives the names of those it removed.
+  static func removeFromThisApp() -> [String] {
+    let names = ProcessInfo.processInfo.environment.keys.filter(isOne).sorted()
+    names.forEach { unsetenv($0) }
+    return names
+  }
+}
+
 /// Runs the handoff client that is installed on this Mac.
 struct ClientTool {
   let command: [String]
@@ -228,9 +249,10 @@ struct ClientTool {
         process.standardOutput = out
         process.standardError = err
         process.standardInput = input == nil ? FileHandle.nullDevice : stdin
-        var environment = ProcessInfo.processInfo.environment
-        // The app is neither Claude Code nor Codex, whatever it was started from. This is also
-        // what lets `handoff conversations` run, which refuses inside an agent program.
+        var environment = AgentVariables.without(ProcessInfo.processInfo.environment)
+        // The app is neither Claude Code nor Codex, whatever it was started from. The client
+        // acts as no program's agent, and `handoff conversations`, which refuses inside an agent
+        // program, sees none of their variables.
         environment["HANDOFF_HARNESS"] = "none"
         environment["NODE_NO_WARNINGS"] = "1"
         // Changing "open at login" from inside the app only writes or removes the definition.
@@ -239,6 +261,7 @@ struct ClientTool {
         do {
           try process.run()
         } catch {
+          AppLog.write("could not start the client \(command[0]): \(error.localizedDescription)")
           continuation.resume(returning: Output(code: 127, out: "", err: ClientProblem.notInstalled.message, launched: false))
           return
         }
@@ -249,7 +272,10 @@ struct ClientTool {
         let outData = out.fileHandleForReading.readDataToEndOfFile()
         let errData = err.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        continuation.resume(returning: Output(code: process.terminationStatus, out: String(decoding: outData, as: UTF8.self), err: String(decoding: errData, as: UTF8.self)))
+        let said = String(decoding: errData, as: UTF8.self)
+        // What it printed on standard output is left out of the log: that is where message text goes.
+        if process.terminationStatus != 0 { AppLog.write("handoff \(arguments.joined(separator: " ")) ended with \(process.terminationStatus): \(said.prefix(500))") }
+        continuation.resume(returning: Output(code: process.terminationStatus, out: String(decoding: outData, as: UTF8.self), err: said))
       }
     }
   }
@@ -262,7 +288,9 @@ struct ClientTool {
     do {
       return .success(try JSONDecoder().decode(type, from: Data(result.out.utf8)))
     } catch {
-      return .failure(.unreadable(what: ClientTool.unreadablePart(error)))
+      let part = ClientTool.unreadablePart(error)
+      AppLog.write("handoff \(arguments.joined(separator: " ")) answered what the app cannot read: \(part)")
+      return .failure(.unreadable(what: part))
     }
   }
 

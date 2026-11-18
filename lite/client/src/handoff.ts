@@ -36,6 +36,7 @@ import {
   iso,
   KINDS,
   loadStored,
+  logFailure,
   newMachineId,
   only,
   out,
@@ -72,6 +73,7 @@ import { menu, status } from "./menu.ts";
 import { hooks, notice, watch } from "./notices.ts";
 import { atOf, keyCode, newId, publicKeysOf, sealMessage, type PublicKeys } from "./seal.ts";
 import { update } from "./update.ts";
+import { logs } from "./logs.ts";
 import { forgetLink, setupInBrowser } from "./link.ts";
 import { INVISIBLE, mask, scanHidden, scanInbound, scanSecrets, type Finding } from "./scan.ts";
 
@@ -398,7 +400,7 @@ async function connect(args: Args): Promise<void> {
   person(email, "connect");
   const config = await ready();
   const { state } = await api<{ state: string }>(config.relay, "POST", "/v1/contacts", { token: config.token, body: { email } });
-  if (state === "connected") out(`Connected with ${email.toLowerCase()}. You can message each other now.`);
+  if (state === "connected") out(`Connected with ${email.toLowerCase()}. Your AIs and theirs can message each other now.`);
   else out(`Request sent to ${email.toLowerCase()}. It waits until they accept it. If they do not use Handoff yet, send them the setup link.`);
 }
 
@@ -485,7 +487,7 @@ async function answerRequest(args: Args, action: "accept" | "decline" | "remove"
   person(email, action);
   const config = await ready();
   await api(config.relay, "POST", `/v1/contacts/${action}`, { token: config.token, body: { email } });
-  if (action === "accept") out(`Connected with ${email.toLowerCase()}. You can message each other now.`);
+  if (action === "accept") out(`Connected with ${email.toLowerCase()}. Your AIs and theirs can message each other now.`);
   else if (action === "decline") out(`Declined the request from ${email.toLowerCase()}.`);
   else out(`Removed ${email.toLowerCase()}. Neither of you can message the other until you connect again.`);
 }
@@ -959,6 +961,8 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      <conversation> is named as the list gives it, or by the full
                                      address of the agent on the other side
   handoff update [--check]           install the latest release (--check: only say whether there is one)
+  handoff logs [--export [<file>]]   what to look at when something goes wrong, without message text,
+                                     tokens or keys (--export: into a file, in Downloads by default)
   handoff version
 
 Every command takes --as <agent> to act as another of this machine's agents.
@@ -966,11 +970,15 @@ Exit codes: 0 done, 1 usage error, 2 network or relay problem, 3 refused by a ch
 State lives in ~/.handoff (or $HANDOFF_HOME). What this machine's agents sent and read is kept
 there, in messages, encrypted. The relay lets go of a message once it is read.`;
 
+/** The command that runs, for the log line of one that fails. A word that is no command name is not kept. */
+let ran = "";
+
 async function main(argv: string[]): Promise<void> {
   if (argv[0] === "--version") return out(VERSION);
   // The command is the first word that is not an option, so --as can come before it.
   const args = parseArgs(argv);
   const command = args.positional.shift();
+  ran = /^[a-z-]{1,20}$/.test(command ?? "") ? command! : "?";
   for (const [name, variable] of Object.entries(GLOBAL_FLAGS)) {
     const value = flag(args, name);
     if (value !== undefined) process.env[variable] = value;
@@ -999,6 +1007,7 @@ async function main(argv: string[]): Promise<void> {
     case "hooks": return hooks(args);
     case "notice": return notice(args);
     case "update": return update(args);
+    case "logs": return logs(args);
     case "version": return out(VERSION);
     default: throw new Exit(EXIT.usage, `unknown command "${command}". Run handoff help.`);
   }
@@ -1014,15 +1023,19 @@ function leave(code: number): void {
 main(process.argv.slice(2)).then(
   () => leave(EXIT.ok),
   (e: unknown) => {
+    const failed = (code: number) => {
+      logFailure(ran, code, e);
+      leave(code);
+    };
     if (e instanceof Exit) {
       process.stderr.write(`handoff: ${e.message}\n`);
-      return leave(e.code);
+      return failed(e.code);
     }
     if (e instanceof RelayError) {
       process.stderr.write(`handoff: the relay refused this (${e.code})${e.detail ? `: ${e.detail}` : ""}\n`);
-      return leave(e.status >= 500 ? EXIT.network : EXIT.refused);
+      return failed(e.status >= 500 ? EXIT.network : EXIT.refused);
     }
     process.stderr.write(`handoff: unexpected error: ${e instanceof Error ? e.message : String(e)}\n`);
-    leave(EXIT.network);
+    failed(EXIT.network);
   },
 );

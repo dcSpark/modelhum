@@ -30,10 +30,13 @@ import SwiftUI
 @main
 enum Start {
   static func main() {
+    // First, so that nothing the app starts carries an AI program's variables. See AgentVariables.
+    let removed = AgentVariables.removeFromThisApp()
     let arguments = CommandLine.arguments
     if let index = arguments.firstIndex(of: "--notify") {
       Notices.show(index + 1 < arguments.count ? arguments[index + 1] : "")
     }
+    AppLog.write("launch: Handoff \(AppModel.version), pid \(ProcessInfo.processInfo.processIdentifier), arguments [\(arguments.dropFirst().joined(separator: " "))], removed agent variables: \(removed.isEmpty ? "none" : removed.joined(separator: ", "))")
     HandoffApp.main()
   }
 }
@@ -209,6 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   ///   remove-device <device>
   ///   hook <program> on|off, watcher on|off, open-at-login on|off
   ///   check-updates, update
+  ///   export-logs                                   has the client write `handoff logs` into a file
   ///   thread <conversation>                         selects a conversation, by the id that the client gives it
   ///   finish-onboarding                             leaves the setup screen for Devices
   ///   open-add-device                               opens Add device, in Devices
@@ -278,6 +282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     case "thread":
       model.selectedThread = value(0)
       await model.loadThread()
+    case "export-logs": await model.exportLogs()
     case "finish-onboarding": model.finishOnboarding()
     case "open-add-device": model.addingDevice = true
     case "open-add-ai": model.addingAI = true
@@ -318,6 +323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "watcher": model.status?.watcher.service ?? false,
       "openAtLogin": model.status?.menu.atLogin ?? false,
       "update": model.update.summary,
+      "exportedLogs": model.exportedLogs ?? "",
       "prompts": (model.config?.install?.prompts ?? []).map(\.id),
       "problem": model.problem ?? "",
       "clientProblem": model.clientProblem?.message ?? "",

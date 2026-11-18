@@ -2,7 +2,7 @@
 
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname, platform } from "node:os";
 import { dirname, join } from "node:path";
 import { newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type KeyPair, type PublicKeys, type Statement } from "./seal.ts";
@@ -59,7 +59,7 @@ export interface Args {
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(["all", "release", "help", "once", "wake", "json", "check", "key", "new-agent", "same", "differ", "browser", "no-browser"]);
+const BOOLEAN_FLAGS = new Set(["all", "export", "release", "help", "once", "wake", "json", "check", "key", "new-agent", "same", "differ", "browser", "no-browser"]);
 /** Options every command takes. main() applies them and removes them before the command sees its own. */
 export const GLOBAL_FLAGS = { as: "HANDOFF_AGENT", harness: "HANDOFF_HARNESS" } as const;
 
@@ -257,7 +257,8 @@ export function harness(): string | null {
 
 // The variables that each of these programs sets for the commands it runs. One started from
 // inside another carries both marks. The inner one is more likely the one with fewer users on a
-// machine, so the order is Codex, OpenClaw, then Claude Code.
+// machine, so the order is Codex, OpenClaw, then Claude Code. The Handoff app removes these from
+// its environment (AgentVariables in lite/app/Sources/Handoff/Client.swift), so a new mark goes there too.
 const MARKS: [string, string[]][] = [
   ["codex", ["CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_SANDBOX"]],
   ["openclaw", ["OPENCLAW_SHELL"]],
@@ -812,4 +813,32 @@ export async function readStdin(): Promise<string> {
   const chunks: Buffer[] = [];
   for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk as Uint8Array));
   return Buffer.concat(chunks).toString("utf8");
+}
+
+// ---- the client's log ----------------------------------------------------------------------
+
+/** Where the client and the Handoff app keep their logs, which `handoff logs` gathers. */
+export const logsFolder = () => join(home(), "logs");
+
+/**
+ * Adds a line to logs/client.log for a command that ended with an error, and never throws. An
+ * error of the client's own says what was refused. Any other error may quote what it was given,
+ * as Node's JSON errors quote their input, which can be a message, so it is logged by its kind
+ * and where it was thrown, without its message.
+ */
+export function logFailure(command: string, code: number, e: unknown): void {
+  try {
+    const said =
+      e instanceof Exit ? e.message
+      : e instanceof RelayError ? `the relay refused this (${e.code})${e.detail ? `: ${e.detail}` : ""}`
+      : `unexpected ${e instanceof Error ? `${e.name} ${e.stack?.split("\n")[1]?.trim() ?? ""}` : typeof e}`;
+    const file = join(logsFolder(), "client.log");
+    mkdirSync(logsFolder(), { recursive: true, mode: 0o700 });
+    // Past about 1 MB the log moves to client.log.1, so that the two together stay small.
+    if (existsSync(file) && statSync(file).size > 1_000_000) renameSync(file, `${file}.1`);
+    const line = `${new Date().toISOString()} ${VERSION} ${command || "-"} harness=${harness() ?? "none"} exit=${code} ${said.replace(/\s+/g, " ").slice(0, 500)}\n`;
+    appendFileSync(file, line, { mode: 0o600 });
+  } catch {
+    // A log that cannot be written is left out. It never changes how a command ends.
+  }
 }

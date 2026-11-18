@@ -1157,7 +1157,7 @@ struct PeopleView: View {
     let people = model.people
     Group {
       if people.contacts.isEmpty, people.incoming.isEmpty, people.outgoing.isEmpty {
-        Empty(icon: IconSVG.person, title: "No one yet", text: "Send someone a request, and you can message each other once they accept.", action: ("Connect someone", { connecting = true }))
+        Empty(icon: IconSVG.person, title: "No one yet", text: "Send someone a request. Once they accept, your AIs and theirs can message each other.", action: ("Connect someone", { connecting = true }))
       } else {
         Page(title: "People", action: ("Connect someone", { connecting = true })) {
           if !people.incoming.isEmpty {
@@ -1288,7 +1288,7 @@ private struct ConnectSheet: View {
   var body: some View {
     SheetFrame(width: 460) {
       Text("Connect with someone").font(Theme.display(20))
-      Text("They get a request. You can message each other once they accept.").foregroundStyle(Theme.textSecondary)
+      Text("They get a request. Once they accept, your AIs and theirs can message each other.").foregroundStyle(Theme.textSecondary)
       ConnectField(sent: { dismiss() })
     } buttons: {
       Button("Cancel") { dismiss() }.buttonStyle(QuietButton())
@@ -1531,6 +1531,22 @@ struct SettingsView: View {
         Text(verbatim: model.relay.absoluteString).font(Theme.mono()).textSelection(.enabled)
         Text(verbatim: "Version \(model.config?.version ?? "unknown"). " + (model.relayHasSignIn ? "People sign in to make an account." : "Accounts are made without sign-in, so addresses are not verified."))
           .foregroundStyle(Theme.textSecondary)
+      }
+
+      Card {
+        Text("Logs").font(Theme.body(13, .semibold))
+        Text("When something goes wrong, export a report for whoever helps you. It says what Handoff on this Mac did, and has none of your messages, tokens or keys.")
+          .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 8) {
+          if let file = model.exportedLogs {
+            Text(verbatim: file).font(Theme.mono()).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+          }
+          Spacer()
+          if let file = model.exportedLogs {
+            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)]) }.buttonStyle(QuietButton())
+          }
+          Button("Export logs") { Task { await model.exportLogs() } }.buttonStyle(QuietButton())
+        }
       }
     }
   }
