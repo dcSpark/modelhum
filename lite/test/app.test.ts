@@ -75,6 +75,11 @@ interface Seen {
   clientProblem: string;
   notice: string;
   signInRefused: string;
+  /** Whether the setup screen fills the window, and where each of its steps stands. A relay without sign-in has no signIn step. */
+  onboarding: boolean;
+  steps: Partial<Record<"signIn" | "thisMac" | "otherComputers" | "people", "done" | "current" | "later">>;
+  /** The section the window shows once the setup screen is gone. */
+  section: string;
 }
 
 /** A person who is signed in, as the app sees one: a token from the sign-in service. */
@@ -97,7 +102,7 @@ const seenIn = (out: string) => JSON.parse(out.trim().split("\n").at(-1)!) as Se
 // the screens of a fresh Mac without the app on their own screen.
 const SHOTS = process.env.HANDOFF_SCREENSHOTS || null;
 
-/** Does an action, as press does, and saves a picture of Connections after it, named for the step, when SHOTS is set. */
+/** Does an action, as press does, and saves a picture of Connections after it, named for the step, when SHOTS is set. A Mac that is not set up shows its setup screen instead. */
 async function step(who: ReturnType<typeof machine>, token: string, name: string, action: string, ...values: string[]): Promise<Seen> {
   const file = SHOTS ? join(SHOTS, `${name}.png`) : null;
   if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -199,24 +204,34 @@ test("connections: the person sets this Mac up in the app, and approves another 
   const token = () => person("hal@acme.test", "Hal Ito");
   mkdirSync(join(hal.userHome, ".claude"), { recursive: true });
   mkdirSync(join(hal.userHome, ".codex"), { recursive: true });
-  // A fresh Mac. Connections offers to set it up.
-  await step(hal, token(), "app-1-this-mac-not-set-up", "show");
-  // Set up this Mac: the request is shown in the app, and no browser opens.
-  const asked = await step(hal, token(), "app-2-approve-this-mac", "set-up-here");
+  // A fresh Mac opens on the setup screen. The person is signed in, so setting up this Mac is the step to take.
+  const fresh = await step(hal, token(), "app-1-onboarding", "show");
+  assert.deepEqual([fresh.onboarding, fresh.steps], [true, { signIn: "done", thisMac: "current", otherComputers: "later", people: "later" }]);
+  // Done leaves the setup screen for Connections. The window shows it only once this Mac is set up,
+  // and each run starts afresh, so pressing it here changes nothing for the runs that follow.
+  const left = await press(hal, token(), "finish-onboarding");
+  assert.deepEqual([left.onboarding, left.section], [false, "connections"]);
+  // Set up this Mac: the request is shown in the app, in the setup screen's second step, and no browser opens.
+  const asked = await step(hal, token(), "app-2-onboarding-approve-this-mac", "set-up-here");
   assert.deepEqual([asked.approval.address, asked.approval.agents, asked.approval.thisMac, asked.agents], ["hal@acme.test/hal", ["claude", "codex"], true, []]);
   assert.equal(asked.approval.code, asked.asking);
+  assert.deepEqual([asked.onboarding, asked.steps.thisMac], [true, "current"]);
   assert.equal(existsSync(hal.env({}).HANDOFF_OPEN_FILE!), false, "no page was opened");
-  // The person ticks Claude Code alone and approves. This Mac is set up when the app looks again.
-  const approved = await step(hal, token(), "app-3-this-mac-set-up", "approve-here", "claude");
+  // The person ticks Claude Code alone and approves. This Mac is set up when the app looks again,
+  // and the setup screen stays, with the next steps and Done, until the person leaves it.
+  const approved = await step(hal, token(), "app-3-onboarding-this-mac-set-up", "approve-here", "claude");
   assert.deepEqual([approved.agents.map((a) => [a.address, a.program]), approved.unconnected, approved.asking, approved.approval], [[["hal@acme.test/hal/claude", "claude"]], ["codex"], "", {}]);
+  assert.deepEqual([approved.onboarding, approved.steps], [true, { signIn: "done", thisMac: "done", otherComputers: "current", people: "current" }]);
 
   // Another computer without a browser shows a code. The person approves it in the app, and its setup collects it.
   const box = machine("box");
   mkdirSync(join(box.userHome, ".claude"), { recursive: true });
   const ssh = { SSH_CONNECTION: "203.0.113.1 50000 198.51.100.1 22", CLAUDECODE: "1" };
   const code = /enter the code ([A-Z]{4}-[A-Z]{4})\n/.exec((await box.run(["setup", "--wait", "0"], undefined, ssh)).stdout)![1]!;
+  // This Mac is set up now, so the app opens on Connections, with no setup screen.
   const shown = await step(hal, token(), "app-4-approve-another-computer", "review-code", code);
   assert.deepEqual([shown.approval.address, shown.approval.agents, shown.approval.thisMac], ["hal@acme.test/box", ["claude"], false]);
+  assert.equal(shown.onboarding, false);
   const there = await step(hal, token(), "app-5-another-computer-approved", "approve-code", code);
   assert.match(there.approvedElsewhere, /^Approved hal@acme\.test\/box\. That computer finishes setting up by itself/);
   assert.match(await box.ok(["setup"], undefined, ssh), /Ready\. You are hal@acme\.test\/box\/claude /);
