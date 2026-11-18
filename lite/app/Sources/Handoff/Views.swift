@@ -15,6 +15,12 @@ let programs: [(id: String, name: String)] = [
   ("claude", "Claude Code"), ("codex", "Codex"), ("grok", "Grok"), ("muse", "Muse"), ("openclaw", "OpenClaw"), ("hermes", "Hermes"),
 ]
 
+/// What an AI is called: its program, or, for one the relay lists without its program, the
+/// program its name is, else the name itself. An agent named claude on another device is Claude Code.
+func aiName(program: String?, agent: String) -> String {
+  programName(program) ?? programs.first { $0.id == agent }?.name ?? agent
+}
+
 func programName(_ id: String?) -> String? {
   guard let id else { return nil }
   return programs.first { $0.id == id }?.name ?? id
@@ -250,7 +256,7 @@ private struct StepCard: View {
   /// This Mac's address, and the AIs here that have an agent.
   private var thisMacSetUp: String {
     let computer = [model.status?.email ?? model.email, model.status?.device].compactMap { $0 }.joined(separator: "/")
-    let here = (model.status?.agents ?? []).filter(\.here).map { programName($0.program) ?? $0.name }
+    let here = (model.status?.agents ?? []).filter(\.here).map { aiName(program: $0.program, agent: $0.name) }
     return here.isEmpty ? "This Mac is your computer \(computer)." : "This Mac is your computer \(computer), with agents for \(spoken(here))."
   }
 
@@ -793,7 +799,7 @@ private struct AgentLine: View {
     HStack(spacing: 12) {
       VStack(alignment: .leading, spacing: 3) {
         HStack(spacing: 6) {
-          Text(verbatim: programName(agent.program) ?? agent.name).font(Theme.body(14, .semibold))
+          Text(verbatim: aiName(program: agent.program, agent: agent.name)).font(Theme.body(14, .semibold))
           if onThisMac, !agent.here { Pill(text: "no key on this Mac", color: Theme.warning) }
           if let unread = agent.unread, unread > 0 { Pill(text: "\(unread) unread", color: Theme.brand) }
         }

@@ -108,9 +108,14 @@ const SHOTS = process.env.HANDOFF_SCREENSHOTS || null;
 
 /** Does an action, as press does, and saves a picture of Devices after it, named for the step, when SHOTS is set. A Mac that is not set up shows its setup screen instead. */
 async function step(who: ReturnType<typeof machine>, token: string, name: string, action: string, ...values: string[]): Promise<Seen> {
+  return stepIn("devices", who, token, name, action, ...values);
+}
+
+/** step, with a picture of another section. */
+async function stepIn(section: string, who: ReturnType<typeof machine>, token: string, name: string, action: string, ...values: string[]): Promise<Seen> {
   const file = SHOTS ? join(SHOTS, `${name}.png`) : null;
   if (SHOTS) mkdirSync(SHOTS, { recursive: true });
-  const result = await run(who, token, [...(file ? ["--picture", file, "--section", "devices"] : []), "--do", action, ...values]);
+  const result = await run(who, token, [...(file ? ["--picture", file, "--section", section] : []), "--do", action, ...values]);
   assert.equal(result.code, 0, `${name}: ${result.err}${result.out}`);
   if (file) assert.ok(statSync(file).size > 20_000, `${name} is more than an empty window`);
   const seen = seenIn(result.out);
@@ -309,10 +314,13 @@ test("people: the person asks, accepts, declines, and removes in the app", { ski
   assert.deepEqual(accepted.contacts, [
     { email: "ana@acme.test", verified: true, agents: [{ address: "ana@acme.test/ana/claude", default: true }, { address: "ana@acme.test/ana/codex", default: false }] },
   ]);
+  await stepIn("people", bob, bobToken(), "people-1-contact", "show");
 
   const cara = machine("cara");
   await press(cara, person("cara@acme.test", "Cara"), "connect", "ana@acme.test");
-  assert.deepEqual((await press(ana, anaToken(), "show")).incoming.map((r) => r.email), ["cara@acme.test"]);
+  // Ana has a request from Cara, and Bob as a contact.
+  const both = await stepIn("people", ana, anaToken(), "people-2-request-and-contact", "show");
+  assert.deepEqual([both.incoming.map((r) => r.email), both.contacts.map((c) => c.email)], [["cara@acme.test"], ["bob@acme.test"]]);
   assert.deepEqual((await press(ana, anaToken(), "decline", "cara@acme.test")).incoming, []);
 });
 
