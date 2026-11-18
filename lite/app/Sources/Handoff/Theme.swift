@@ -76,10 +76,11 @@ struct Icon: View {
 /// A raised panel with the design system's border and corner radius.
 struct Card<Content: View>: View {
   var padding: CGFloat = 16
+  var spacing: CGFloat = 10
   @ViewBuilder var content: Content
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 10) { content }
+    VStack(alignment: .leading, spacing: spacing) { content }
       .padding(padding)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(Theme.raised)

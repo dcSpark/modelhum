@@ -2,7 +2,7 @@
 //
 //   Handoff                      opens with its window
 //   Handoff --background         starts in the menu bar only, as it does at login
-//   Handoff --picture <file.png> [--section conversations|connections|people|settings] [--sign-in]
+//   Handoff --picture <file.png> [--section conversations|devices|people|settings] [--sign-in]
 //                                saves a picture of the window, drawn from the app's own
 //                                views, and exits. This is how the screens are checked. With
 //                                --sign-in the picture is of the sign-in sheet, and with
@@ -210,7 +210,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   ///   hook <program> on|off, watcher on|off, open-at-login on|off
   ///   check-updates, update
   ///   thread <thread-id>                            selects a conversation
-  ///   finish-onboarding                             leaves the setup screen for Connections
+  ///   finish-onboarding                             leaves the setup screen for Devices
+  ///   open-add-device                               opens Add device, in Devices
+  ///   select-device <device>                        shows that device in Devices
   ///
   /// The exit code is 3 when the action left a
   /// problem for the person, and 1 when the action or what it names is unknown.
@@ -276,6 +278,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       model.selectedThread = value(0)
       await model.loadThread()
     case "finish-onboarding": model.finishOnboarding()
+    case "open-add-device": model.addingDevice = true
+    case "select-device":
+      guard model.devices.contains(where: { $0.name == value(0) }) else { return unknown("no device \(value(0))") }
+      model.selectedDevice = value(0)
     default:
       return unknown("unknown action \(action)")
     }
@@ -318,6 +324,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "onboarding": model.onboarding,
       "steps": Dictionary(uniqueKeysWithValues: model.onboardingSteps.map { ($0.rawValue, model.state(of: $0).rawValue) }),
       "section": model.section.rawValue,
+      // The device that Devices shows, and the sheet on show over it: addDevice, approve, or "".
+      "selectedDevice": model.shownDevice?.name ?? "",
+      "sheet": model.devicesSheet?.rawValue ?? "",
     ]
     if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) { print(String(decoding: data, as: UTF8.self)) }
     return model.problem == nil ? 0 : 3

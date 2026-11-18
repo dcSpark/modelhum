@@ -86,7 +86,7 @@ struct AgentRow: Identifiable, Hashable {
   var onDevice: String { "\(device)/\(name)" }
 }
 
-/// A device with its agents, as the settings list groups them.
+/// A device with its agents, as Devices lists them.
 struct DeviceGroup: Identifiable, Hashable {
   let name: String
   /// Whether it is this Mac, which is so once this Mac holds an agent on it.
@@ -113,7 +113,7 @@ struct LinkRequest: Decodable, Equatable {
   let agents: [Asked]
 }
 
-/// A machine's request on show in Connections, with the AIs the person has ticked: this Mac's, or
+/// A machine's request on show in Devices, with the AIs the person has ticked: this Mac's, or
 /// another computer's that the person entered the code of.
 struct PendingApproval: Equatable {
   let code: String
@@ -181,13 +181,13 @@ struct RelayProblem: LocalizedError {
 // ---- the model ----------------------------------------------------------------------------
 
 enum Section: String, CaseIterable, Identifiable {
-  case conversations, connections, people, settings
+  case conversations, devices, people, settings
   var id: String { rawValue }
 
   var title: String {
     switch self {
     case .conversations: "Conversations"
-    case .connections: "Connections"
+    case .devices: "Devices"
     case .people: "People"
     case .settings: "Settings"
     }
@@ -196,11 +196,20 @@ enum Section: String, CaseIterable, Identifiable {
   var icon: String {
     switch self {
     case .conversations: IconSVG.conversations
-    case .connections: IconSVG.connections
+    case .devices: IconSVG.devices
     case .people: IconSVG.person
     case .settings: IconSVG.settings
     }
   }
+}
+
+/// What Devices shows over itself. One at a time, so two can never be on show together.
+enum DevicesSheet: String, Identifiable {
+  /// How another computer joins, and the AIs on this Mac that have no agent yet.
+  case addDevice
+  /// Another computer's request, whose code the person entered.
+  case approve
+  var id: String { rawValue }
 }
 
 /// A step of the setup screen, in the order of the relay's page.
@@ -293,10 +302,15 @@ final class AppModel: ObservableObject {
   @Published var update: UpdateState = .unknown
   /// Whether the client is setting this Mac up, and waits for the person to approve it in the browser.
   @Published var settingUp = false
-  /// A request shown in Connections for the signed-in person to approve here.
+  /// A request shown in Devices for the signed-in person to approve here.
   @Published var approval: PendingApproval?
   /// What the person last approved for another computer, which that computer picks up by itself.
   @Published var approvedElsewhere: String?
+  /// The device that the person selected in Devices, by its name. Nil, or a name that no device
+  /// has any more, is this Mac.
+  @Published var selectedDevice: String?
+  /// Whether the person opened Add device.
+  @Published var addingDevice = false
   /// Whether the setup screen fills the window. It does from the start on a Mac that is not set
   /// up, and stays until the person presses Done, also once the Mac is set up.
   @Published var onboarding = false
@@ -354,7 +368,7 @@ final class AppModel: ObservableObject {
   /// Leaves the setup screen for the window's sections, on the person's computers.
   func finishOnboarding() {
     onboarding = false
-    section = .connections
+    section = .devices
   }
 
   /// Every agent of the person. The client lists them all once this Mac has an agent. Before
@@ -373,6 +387,33 @@ final class AppModel: ObservableObject {
     let byDevice = Dictionary(grouping: agentRows, by: \.device)
     return byDevice.keys.sorted { $0 == mine || ($1 != mine && $0 < $1) }.map { DeviceGroup(name: $0, thisMac: $0 == mine, agents: byDevice[$0] ?? []) }
   }
+
+  /// The device that Devices shows: the one selected, else this Mac's. Nil when that is this Mac
+  /// and it is not set up, which shows how to set it up.
+  var shownDevice: DeviceGroup? {
+    let all = devices
+    return all.first { $0.name == selectedDevice } ?? all.first(where: \.thisMac)
+  }
+
+  /// The sheet on show in Devices. Another computer's request comes first, also when its code was
+  /// entered in Add device.
+  var devicesSheet: DevicesSheet? {
+    if approval?.thisMac == false { return .approve }
+    return addingDevice ? .addDevice : nil
+  }
+
+  /// Closes the sheet on show in Devices. A request closed this way is not answered, and its code
+  /// can be entered again.
+  func closeDevicesSheet() {
+    switch devicesSheet {
+    case .approve: approval = nil
+    case .addDevice: addingDevice = false
+    case nil: break
+    }
+  }
+
+  /// Whether this Mac is not set up and its request waits for the person, which Devices marks.
+  var thisMacWaits: Bool { status?.setUp != true && status?.asking != nil }
 
   /// Whether this Mac holds an agent, which is what the client needs to act for the person.
   var hasAgentHere: Bool { (status?.agents ?? []).contains(where: \.here) }
@@ -633,6 +674,8 @@ final class AppModel: ObservableObject {
     guard signedIn else { return approveCode(code) }
     approvedElsewhere = nil
     await review(code, thisMac: false)
+    // The request takes the place of Add device, which does not come back once it is answered.
+    if approval != nil { addingDevice = false }
   }
 
   private func review(_ code: String, thisMac: Bool) async {
