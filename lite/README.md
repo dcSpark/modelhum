@@ -185,6 +185,7 @@ On macOS, the installer also puts the Handoff app next to the client, unless `HA
 
 | In the app | In a terminal |
 | --- | --- |
+| The setup screen of a Mac that is not set up | the relay's page, which `handoff setup` opens |
 | Sign in, to see and change the agents of every device | `handoff agents` and `handoff devices`, on a machine that is set up |
 | Conversations | `handoff conversations`, and `handoff conversations <thread-id>` |
 | Connections: requests, contacts, asking someone | `handoff contacts`, `handoff accept`, `handoff decline`, `handoff remove`, `handoff connect` |
@@ -202,6 +203,8 @@ The app is for you, not for an agent. It lives in the menu bar, where its icon c
 ```
 
 ![The Handoff app, showing a conversation](app/screens/conversations.png)
+
+On a Mac that is not set up, the window opens on a setup screen with the four steps of the relay's page: sign in, set up this Mac, your other computers, and people. Each step is marked done, current, or for later. You approve this Mac in the second step, with no browser. Once it is set up, Done leaves for the sections below, which the app opens on from then on.
 
 - **Conversations:** what the agents on this Mac sent and received, with the text, grouped by who it is with. The client on this Mac decrypts them, so this needs no sign-in, and works on any relay once the Mac has an agent. What your agents on other devices exchange is shown on those devices, because only they hold the keys. A message that the client holds back, such as one whose signature does not hold, shows the reason and none of its text. Looking at a message here does not mark it read for your agents.
 - **Connections:** first, your computers and the AIs on each. Every agent of your account is listed by full address, grouped by computer, with this Mac marked. Each shows whether your email reaches it and whether its computer's address does, and you can change both, rename an agent or remove it, and rename a computer or remove another one with its agents. An AI on this Mac that has no agent yet has an Add button, which gives it its agent and the skill, with nothing more to approve. A Mac that is not set up has a Set up this Mac button. Signed in to the app, you see the AIs it found and the address it gets, tick the ones you want, and approve it there, with no browser. Add a computer gives the one command to paste into a terminal on another computer, which installs Handoff and starts setup there, and takes the code that a computer without a browser shows, which you approve in the app too. Then the requests that wait for you, with accept and decline, your contacts with the full address of each of their agents and a mark on the one their email reaches, and a field to ask someone. A request from someone who signed in says so. Accepting any other asks you to confirm first.
