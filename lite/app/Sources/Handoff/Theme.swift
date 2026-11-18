@@ -88,8 +88,12 @@ struct Card<Content: View>: View {
   }
 }
 
+// Both kinds of button are dimmed while they are disabled, which a style of its own does not do.
+
 struct PrimaryButton: ButtonStyle {
   var danger = false
+  @Environment(\.isEnabled) private var isEnabled
+
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .font(Theme.body(13, .medium))
@@ -97,10 +101,13 @@ struct PrimaryButton: ButtonStyle {
       .foregroundStyle(Theme.brandText)
       .background(configuration.isPressed ? Theme.brandHover : (danger ? Theme.danger : Theme.brand))
       .clipShape(RoundedRectangle(cornerRadius: Theme.radius))
+      .opacity(isEnabled ? 1 : 0.45)
   }
 }
 
 struct QuietButton: ButtonStyle {
+  @Environment(\.isEnabled) private var isEnabled
+
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .font(Theme.body(13, .medium))
@@ -109,6 +116,7 @@ struct QuietButton: ButtonStyle {
       .background(configuration.isPressed ? Theme.input : Theme.raised)
       .clipShape(RoundedRectangle(cornerRadius: Theme.radius))
       .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.border))
+      .opacity(isEnabled ? 1 : 0.45)
   }
 }
 
