@@ -201,6 +201,25 @@ enum Section: String, CaseIterable, Identifiable {
   }
 }
 
+/// A step of the setup screen, in the order of the relay's page.
+enum OnboardingStep: String, CaseIterable {
+  case signIn, thisMac, otherComputers, people
+
+  var title: String {
+    switch self {
+    case .signIn: "Sign in"
+    case .thisMac: "Set up this Mac"
+    case .otherComputers: "Your other computers"
+    case .people: "People"
+    }
+  }
+}
+
+/// Where a step of the setup screen stands.
+enum StepState: String {
+  case done, current, later
+}
+
 /// Where the app stands with a newer release.
 enum UpdateState: Equatable {
   /// Nobody has looked yet.
@@ -276,6 +295,9 @@ final class AppModel: ObservableObject {
   @Published var approval: PendingApproval?
   /// What the person last approved for another computer, which that computer picks up by itself.
   @Published var approvedElsewhere: String?
+  /// Whether the setup screen fills the window. It does from the start on a Mac that is not set
+  /// up, and stays until the person presses Done, also once the Mac is set up.
+  @Published var onboarding = false
   /// Whether the person pressed Set up this Mac before signing in, so that it goes on once they have.
   private var setUpAfterSignIn = false
 
@@ -310,6 +332,28 @@ final class AppModel: ObservableObject {
   }
   /// What this Mac's agents have not read, as the client counts it.
   var unread: Int { status?.unread ?? 0 }
+
+  /// The steps of the setup screen. A relay without sign-in has no step for it.
+  var onboardingSteps: [OnboardingStep] { OnboardingStep.allCases.filter { $0 != .signIn || relayHasSignIn } }
+
+  /// Where a step of the setup screen stands, from what the app knows. This Mac is set up after
+  /// sign-in, unless the person cannot sign in here, and the rest needs a Mac that is set up.
+  func state(of step: OnboardingStep) -> StepState {
+    let setUp = status?.setUp == true
+    switch step {
+    case .signIn: return signedIn ? .done : .current
+    case .thisMac:
+      if setUp { return .done }
+      return signedIn || !canSignIn || clientProblem == .notInstalled ? .current : .later
+    case .otherComputers, .people: return setUp ? .current : .later
+    }
+  }
+
+  /// Leaves the setup screen for the window's sections, on the person's computers.
+  func finishOnboarding() {
+    onboarding = false
+    section = .connections
+  }
 
   /// Every agent of the person. The client lists them all once this Mac has an agent. Before
   /// that, a signed-in person's come from the relay. An agent's key lives only on the machine
@@ -353,6 +397,9 @@ final class AppModel: ObservableObject {
   func start() async {
     // A Mac that is already set up says which relay it uses.
     await readStatus()
+    // A client that gave no answer the app can read may be on a Mac that is set up, so only a Mac
+    // that says it is not, or has no client, opens on the setup screen.
+    onboarding = status.map { !$0.setUp } ?? (clientProblem == .notInstalled)
     if ProcessInfo.processInfo.environment["HANDOFF_RELAY"] == nil, let known = status?.relay, let url = URL(string: known) { relay = url }
     do {
       let fetched: RelayConfig = try await get("/v1/config", person: false)

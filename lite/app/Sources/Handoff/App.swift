@@ -6,7 +6,8 @@
 //                                saves a picture of the window, drawn from the app's own
 //                                views, and exits. This is how the screens are checked. With
 //                                --sign-in the picture is of the sign-in sheet, and with
-//                                --menu-bar it is of the app's item in the menu bar.
+//                                --menu-bar it is of the app's item in the menu bar. A Mac that
+//                                is not set up shows its setup screen instead of a section.
 //   Handoff --do <action> [<value>...]
 //                                does what a button in the window does, prints what the app
 //                                then knows as JSON, and exits. This is how the buttons are
@@ -208,6 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   ///   hook <program> on|off, watcher on|off, open-at-login on|off
   ///   check-updates, update
   ///   thread <thread-id>                            selects a conversation
+  ///   finish-onboarding                             leaves the setup screen for Connections
   ///
   /// The exit code is 3 when the action left a
   /// problem for the person, and 1 when the action or what it names is unknown.
@@ -272,6 +274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     case "thread":
       model.selectedThread = value(0)
       await model.loadThread()
+    case "finish-onboarding": model.finishOnboarding()
     default:
       return unknown("unknown action \(action)")
     }
@@ -311,6 +314,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "clientProblem": model.clientProblem?.message ?? "",
       "notice": model.notice ?? "",
       "signInRefused": model.signInRefused ?? "",
+      "onboarding": model.onboarding,
+      "steps": Dictionary(uniqueKeysWithValues: model.onboardingSteps.map { ($0.rawValue, model.state(of: $0).rawValue) }),
+      "section": model.section.rawValue,
     ]
     if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) { print(String(decoding: data, as: UTF8.self)) }
     return model.problem == nil ? 0 : 3

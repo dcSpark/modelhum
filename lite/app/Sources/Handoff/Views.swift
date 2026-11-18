@@ -1,6 +1,7 @@
 // The window: a sidebar and three sections. Conversations is the person's own view of what the
 // agents on this Mac exchange. Connections has the person's computers and the AIs on each, which
 // it adds, renames and removes, and the people they exchange it with. Settings changes this Mac.
+// A Mac that is not set up opens on a setup screen instead, with the steps of the relay's page.
 //
 // Everything a sender wrote is drawn as plain text. Nothing in a message is a link, a command,
 // or markup to this app.
@@ -23,24 +24,32 @@ struct RootView: View {
   @Environment(Clerk.self) private var clerk
 
   var body: some View {
-    HStack(spacing: 0) {
-      Sidebar()
-      Rectangle().fill(Theme.divider).frame(width: 1).ignoresSafeArea()
-      Group {
-        if !model.loaded {
-          ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-          switch model.section {
-          case .conversations: ConversationsView()
-          case .connections: ConnectionsView()
-          case .settings: SettingsView()
+    Group {
+      if model.onboarding, model.loaded {
+        OnboardingView()
+          .padding(.top, 28)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else {
+        HStack(spacing: 0) {
+          Sidebar()
+          Rectangle().fill(Theme.divider).frame(width: 1).ignoresSafeArea()
+          Group {
+            if !model.loaded {
+              ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+              switch model.section {
+              case .conversations: ConversationsView()
+              case .connections: ConnectionsView()
+              case .settings: SettingsView()
+              }
+            }
           }
+          // The window has no title bar of its own, so the content starts below where one would be.
+          .padding(.top, 28)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .background(Theme.background.ignoresSafeArea())
         }
       }
-      // The window has no title bar of its own, so the content starts below where one would be.
-      .padding(.top, 28)
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .background(Theme.background.ignoresSafeArea())
     }
     .background(Theme.background.ignoresSafeArea())
     .frame(minWidth: 940, minHeight: 620)
@@ -144,6 +153,110 @@ struct Sidebar: View {
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+// ---- setup --------------------------------------------------------------------------------
+
+/// The window of a Mac that is not set up: the steps of the relay's page, a card each, until the
+/// person presses Done.
+struct OnboardingView: View {
+  @EnvironmentObject var model: AppModel
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 16) {
+        BrandMark(size: 40)
+        VStack(alignment: .leading, spacing: 6) {
+          Text("Set up Handoff").font(Theme.display(26))
+          Text("Your AI can hand work to another AI, on your other computer or a colleague's. Messages are encrypted on this Mac, so the relay in between can't read them.")
+            .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.bottom, 4)
+        ForEach(Array(model.onboardingSteps.enumerated()), id: \.element) { index, step in
+          StepCard(number: index + 1, step: step, state: model.state(of: step))
+        }
+        if model.state(of: .thisMac) == .done {
+          Button("Done") { model.finishOnboarding() }.buttonStyle(PrimaryButton())
+        }
+      }
+      .padding(.horizontal, 28).padding(.top, 20).padding(.bottom, 36)
+      .frame(maxWidth: 640, alignment: .leading)
+      .frame(maxWidth: .infinity)
+    }
+  }
+}
+
+/// One step of the setup screen: its number, or a check once it is done, its title, and what it
+/// says in its state. A step for later is dimmed, with one line.
+private struct StepCard: View {
+  @EnvironmentObject var model: AppModel
+  let number: Int
+  let step: OnboardingStep
+  let state: StepState
+
+  var body: some View {
+    Card {
+      HStack(spacing: 10) {
+        mark
+        Text(step.title).font(Theme.body(15, .semibold))
+      }
+      content
+    }
+    .overlay(RoundedRectangle(cornerRadius: Theme.radius * 1.5).stroke(state == .current ? Theme.border : Color.clear))
+    .opacity(state == .later ? 0.5 : 1)
+  }
+
+  @ViewBuilder private var mark: some View {
+    if state == .done {
+      Icon(svg: IconSVG.check, size: 24).foregroundStyle(Theme.success)
+    } else {
+      Text(verbatim: "\(number)").font(Theme.body(12, .semibold))
+        .foregroundStyle(state == .current ? Theme.brandText : Theme.textSecondary)
+        .frame(width: 24, height: 24)
+        .background(Circle().fill(state == .current ? Theme.brand : Color.clear))
+        .overlay(Circle().stroke(state == .current ? Theme.brand : Theme.border))
+    }
+  }
+
+  @ViewBuilder private var content: some View {
+    switch (step, state) {
+    case (.signIn, .done):
+      line(model.email.map { "Signed in as \($0)." } ?? "Signed in.")
+    case (.signIn, _):
+      line("Sign in with your work email. Handoff knows you by it.")
+      if model.canSignIn {
+        Button("Sign in") { model.signingIn = true }.buttonStyle(PrimaryButton())
+      } else if let why = model.signInRefused {
+        Text(verbatim: why).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
+      }
+    case (.thisMac, .done):
+      line(thisMacSetUp)
+    case (.thisMac, .current):
+      ThisMacSetup()
+    case (.thisMac, .later):
+      line("Sign in first.")
+    case (.otherComputers, .later):
+      line("Once this Mac is set up, add your other computers here.")
+    case (.otherComputers, _):
+      AddComputer()
+    case (.people, .later):
+      line("Once this Mac is set up, connect with the people you work with.")
+    case (.people, _):
+      line("Tell your AI whom to reach, such as: \"Connect me on Handoff with ana@example.com.\" Or send them a request here.")
+      ConnectField()
+    }
+  }
+
+  /// This Mac's address, and the AIs here that have an agent.
+  private var thisMacSetUp: String {
+    let computer = [model.status?.email ?? model.email, model.status?.device].compactMap { $0 }.joined(separator: "/")
+    let here = (model.status?.agents ?? []).filter(\.here).map { programName($0.program) ?? $0.name }
+    return here.isEmpty ? "This Mac is your computer \(computer)." : "This Mac is your computer \(computer), with agents for \(spoken(here))."
+  }
+
+  private func line(_ text: String) -> some View {
+    Text(verbatim: text).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
   }
 }
 
@@ -696,7 +809,7 @@ struct ThisMacSetup: View {
         Button("Open the page") { model.openWaitingRequest() }.buttonStyle(PrimaryButton())
       }
     } else if model.relayHasSignIn {
-      Text(found.isEmpty ? "No AI was found on this Mac. Setting it up gives it one agent, and an AI you install later shows up here." : "Setting this Mac up gives \(spoken(found)) an agent each. You choose which, and approve it here.")
+      Text(found.isEmpty ? "No AI was found on this Mac. Setting it up gives it one agent, and an AI you install later shows up here." : "Handoff found \(spoken(found)) on this Mac. Each AI you approve gets its own address.")
         .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
       Button("Set up this Mac") { Task { await model.setUpHere() } }.buttonStyle(PrimaryButton())
     } else {
