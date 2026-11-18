@@ -35,6 +35,13 @@ export interface InstallPrompt {
  * The line a person pastes into each program. A program that cannot tell the client which one
  * it is gets told to say so, so that its messages come from its own agent.
  */
+/**
+ * What a person pastes into a terminal on another computer: the installer, then setup, which
+ * opens the relay's page on that computer. An install command that the relay does not know is
+ * shown as it is.
+ */
+export const setupCommand = (install: string): string => (install.startsWith("(") ? install : `${install} && ~/.handoff/bin/handoff setup`);
+
 export function installPrompts(install: string): InstallPrompt[] {
   return HARNESSES.map((harness) => ({
     id: harness.id,
@@ -317,6 +324,7 @@ export interface LinkFacts extends PageFacts {
 export function linkHtml(facts: LinkFacts, nonce: string): string {
   const programs = Object.fromEntries(HARNESSES.map((harness) => [harness.id, harness.name]));
   const prompt = installPrompts(facts.install)[0]!.prompt;
+  const command = setupCommand(facts.install);
   const invite = `I use Handoff, so that our AI agents can pass work to each other. To set it up, paste this into your AI: ${prompt}`;
   const copyButton = (target: string, label: string) =>
     `<button class="icon-button" type="button" data-copy="${target}" aria-label="${escape(label)}">${ICON.copy}<span>Copy</span></button>`;
@@ -373,8 +381,8 @@ export function linkHtml(facts: LinkFacts, nonce: string): string {
     <li class="step" id="step-more" data-state="later">
       <h2>${number(3)}Your other machines</h2>
       <div class="body" id="more-slot">
-        <p>On each of your other computers, paste this into an AI there. It installs Handoff and opens this page on that computer, where you approve it the same way. For an AI other than Claude Code and Codex, take the line for it from the <a href="/">front page</a>.</p>
-        <div class="box"><p id="prompt">${escape(prompt)}</p>${copyButton("prompt", "Copy the line for your AI")}</div>
+        <p>On each of your other computers, paste this into a terminal. It installs Handoff and opens this page on that computer, where you approve it the same way.</p>
+        <div class="box"><p id="prompt">${escape(command)}</p>${copyButton("prompt", "Copy the command")}</div>
         <p>A computer without a browser, as over SSH, shows a code instead. Enter it here.</p>
       </div>
     </li>

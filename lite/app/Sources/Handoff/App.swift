@@ -176,6 +176,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   ///   accept | decline | connect | remove-contact <email>
   ///   add-agent <program>                           gives an AI on this Mac its agent
   ///   set-up                                        sets this Mac up, as the person approves it on the page
+  ///   set-up-here                                   asks to set this Mac up, and shows the request to approve in the app
+  ///   approve-here [<agent>...] | decline-here      answers this Mac's request in the app, with these agents or all
+  ///   approve-code <code> [<agent>...]              approves another computer's request in the app
   ///   open-code <code>                              opens the page that approves another computer's code
   ///   open-waiting                                  opens the page for this Mac's request that waits
   ///   rename-agent <device>/<agent> <new name>
@@ -208,6 +211,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     case "remove-contact": await model.remove(person(value(0)))
     case "add-agent": await model.addAgent(for: value(0))
     case "set-up": await model.setUpThisMac()
+    case "set-up-here": await model.setUpHere()
+    case "approve-here", "decline-here":
+      if model.approval == nil { await model.reviewWaitingRequest() }
+      guard model.approval != nil else { return unknown("no request of this Mac waits") }
+      if !values.isEmpty { model.approval?.ticked = Set(values) }
+      await model.answerHere(approve: action == "approve-here")
+    case "approve-code":
+      guard let code = AppModel.linkCode(value(0)) else { return unknown("not a code: \(value(0))") }
+      await model.reviewCode(code)
+      if model.approval != nil {
+        if values.count > 1 { model.approval?.ticked = Set(values.dropFirst()) }
+        await model.answerHere(approve: true)
+      }
     case "open-waiting": model.openWaitingRequest()
     case "open-code":
       guard let code = AppModel.linkCode(value(0)) else { return unknown("not a code: \(value(0))") }
@@ -263,6 +279,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "hooks": (model.status?.hooks ?? []).map { ["program": $0.program, "on": $0.on] },
       "programs": model.programsHere,
       "asking": model.status?.asking?.code ?? "",
+      "approval": model.approval.map { ["code": $0.code, "address": $0.request.address, "agents": $0.request.agents.map(\.agent), "thisMac": $0.thisMac] as [String: Any] } ?? [:],
+      "approvedElsewhere": model.approvedElsewhere ?? "",
       "unconnected": model.unconnectedHere,
       "watcher": model.status?.watcher.service ?? false,
       "openAtLogin": model.status?.menu.atLogin ?? false,

@@ -20,7 +20,8 @@ const skip = process.env.HANDOFF_TEST_RELAY ? "needs the test's own relay, with 
 
 const clerkScript = await standInClerk();
 after(() => clerkScript.close());
-const { relay, machine } = relayAndMachines({ clerk: clerkAt(clerkScript.url) });
+// The relay serves an installer, so the page gives the command that runs it.
+const { relay, machine } = relayAndMachines({ clerk: clerkAt(clerkScript.url), installScript: "#!/bin/sh\n" });
 
 const CODE_SHOWN = /enter the code ([A-Z]{4}-[A-Z]{4})\n/;
 
@@ -77,7 +78,7 @@ test("A-18: in a browser, the page that setup opens has its code, and the person
     );
     assert.deepEqual(await page.run(`[...document.querySelectorAll(".step")].map((step) => step.dataset.state)`), ["done", "done", "current", "current"]);
     assert.equal(await page.run<boolean>(`document.querySelector("#more-slot").contains(document.querySelector("#code-form"))`), true, "the next code goes in the step for other machines");
-    assert.match(await page.run<string>(text("#prompt")), /^Set up Handoff for me\. Run `.+` and follow what it prints\.$/);
+    assert.match(await page.run<string>(text("#prompt")), /^curl -fsSL \S+\/install\.sh \| sh && ~\/\.handoff\/bin\/handoff setup$/, "the box holds only what goes into a terminal");
     assert.match(await page.run<string>(text("#invite")), /^I use Handoff, so that our AI agents can pass work to each other\. To set it up, paste this into your AI: Set up Handoff for me\./);
     await page.picture("3-what-comes-next");
     assert.deepEqual(page.problems, [], "the page threw nothing, and the browser refused nothing that it loads");

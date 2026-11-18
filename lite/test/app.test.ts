@@ -61,6 +61,10 @@ interface Seen {
   unconnected: string[];
   /** The code of this Mac's request that waits for the person, or "". */
   asking: string;
+  /** The request on show in Connections for the person to approve in the app, or {}. */
+  approval: { code?: string; address?: string; agents?: string[]; thisMac?: boolean };
+  /** What the app said after approving another computer's code, or "". */
+  approvedElsewhere: string;
   watcher: boolean;
   openAtLogin: boolean;
   /** Where the app stands with a newer release: "unknown", "available 9.9.9", "installed 9.9.9", "failed: …". */
@@ -171,6 +175,30 @@ test("connections: the person sets this Mac up, adds an AI that came later, and 
     assert.equal(wrong.code, 1, `${typed}: ${wrong.out}`);
   }
   assert.equal(readFileSync(opened, "utf8").trim().split("\n").length, lines);
+});
+
+test("connections: the person sets this Mac up in the app, and approves another computer's code there", { skip }, async () => {
+  const hal = machine("hal");
+  const token = () => person("hal@acme.test", "Hal Ito");
+  mkdirSync(join(hal.userHome, ".claude"), { recursive: true });
+  mkdirSync(join(hal.userHome, ".codex"), { recursive: true });
+  // Set up this Mac: the request is shown in the app, and no browser opens.
+  const asked = await press(hal, token(), "set-up-here");
+  assert.deepEqual([asked.approval.address, asked.approval.agents, asked.approval.thisMac, asked.agents], ["hal@acme.test/hal", ["claude", "codex"], true, []]);
+  assert.equal(asked.approval.code, asked.asking);
+  assert.equal(existsSync(hal.env({}).HANDOFF_OPEN_FILE!), false, "no page was opened");
+  // The person ticks Claude Code alone and approves. This Mac is set up when the app looks again.
+  const approved = await press(hal, token(), "approve-here", "claude");
+  assert.deepEqual([approved.agents.map((a) => [a.address, a.program]), approved.unconnected, approved.asking, approved.approval], [[["hal@acme.test/hal/claude", "claude"]], ["codex"], "", {}]);
+
+  // Another computer without a browser shows a code. The person approves it in the app, and its setup collects it.
+  const box = machine("box");
+  mkdirSync(join(box.userHome, ".claude"), { recursive: true });
+  const ssh = { SSH_CONNECTION: "203.0.113.1 50000 198.51.100.1 22", CLAUDECODE: "1" };
+  const code = /enter the code ([A-Z]{4}-[A-Z]{4})\n/.exec((await box.run(["setup", "--wait", "0"], undefined, ssh)).stdout)![1]!;
+  const there = await press(hal, token(), "approve-code", code);
+  assert.match(there.approvedElsewhere, /^Approved hal@acme\.test\/box\. That computer finishes setting up by itself/);
+  assert.match(await box.ok(["setup"], undefined, ssh), /Ready\. You are hal@acme\.test\/box\/claude /);
 });
 
 test("connections: a setup that an AI on this Mac started finishes in the app once the person approves", { skip }, async () => {

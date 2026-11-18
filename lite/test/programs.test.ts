@@ -94,6 +94,16 @@ test("A-18: a setup that stopped waiting finishes when the machine's status is l
   assert.equal(existsSync(join(lee.home, "link.json")), false);
 });
 
+test("A-18: setup --no-browser asks without opening a page, for the Handoff app to show the request", { skip }, async () => {
+  const ivy = machine("ivy");
+  withPrograms(ivy, ".claude");
+  const asked = await ivy.run(["setup", "--no-browser", "--wait", "0"]);
+  assert.equal(asked.code, 3);
+  assert.match(asked.stdout, new RegExp(`^To set up Claude Code on this machine, the person signs in at \\S+ and approves it\\.\\nOpen ${relay.url}/link in a browser, on this or any other device, sign in, and enter the code [A-Z]{4}-[A-Z]{4}\\n`));
+  assert.equal(existsSync(ivy.env({}).HANDOFF_OPEN_FILE!), false, "no page was opened");
+  assert.match((JSON.parse(await ivy.ok(["status", "--json"])) as { asking: { code: string } | null }).asking?.code ?? "", /^[A-Z]{4}-[A-Z]{4}$/);
+});
+
 test("A-19: a program that the person unticked acts as no other program's agent, and can add its own", { skip }, async () => {
   const sam = machine("sam");
   withPrograms(sam, ".claude", ".codex");
