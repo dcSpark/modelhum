@@ -209,6 +209,8 @@ enum DevicesSheet: String {
   case addDevice
   /// Another computer's request, whose code the person entered.
   case approve
+  /// The line that gives any AI the skill and its own agent, on the computer on show.
+  case addAI
 }
 
 /// A step of the setup screen, in the order of the relay's page.
@@ -310,6 +312,8 @@ final class AppModel: ObservableObject {
   @Published var selectedDevice: String?
   /// Whether the person opened Add device.
   @Published var addingDevice = false
+  /// Whether Add an AI is open, for the computer on show in Devices.
+  @Published var addingAI = false
   /// Whether the setup screen fills the window. It does from the start on a Mac that is not set
   /// up, and stays until the person presses Done, also once the Mac is set up.
   @Published var onboarding = false
@@ -398,7 +402,8 @@ final class AppModel: ObservableObject {
   /// entered in Add device.
   var devicesSheet: DevicesSheet? {
     if approval?.thisMac == false { return .approve }
-    return addingDevice ? .addDevice : nil
+    if addingDevice { return .addDevice }
+    return addingAI ? .addAI : nil
   }
 
   /// Closes the sheet on show in Devices. A request closed this way is not answered, and its code
@@ -407,6 +412,7 @@ final class AppModel: ObservableObject {
     switch devicesSheet {
     case .approve: approval = nil
     case .addDevice: addingDevice = false
+    case .addAI: addingAI = false
     case nil: break
     }
   }

@@ -83,7 +83,7 @@ interface Seen {
   /** The device that Devices shows, this Mac's unless another was selected, or "" for a Mac that is not set up. */
   selectedDevice: string;
   /** The sheet on show over Devices. */
-  sheet: "" | "addDevice" | "approve";
+  sheet: "" | "addDevice" | "approve" | "addAI";
 }
 
 /** A person who is signed in, as the app sees one: a token from the sign-in service. */
@@ -258,6 +258,8 @@ test("devices: the person sets this Mac up in the app, and approves another comp
   assert.deepEqual(selected.devices, [{ name: "hal", thisMac: true, agents: ["claude"] }, { name: "box", thisMac: false, agents: ["claude"] }]);
   const nowhere = await run(hal, token(), ["--do", "select-device", "nowhere"]);
   assert.equal(nowhere.code, 1);
+  // Any AI is added with its line, here or on another computer, and this Mac's found AIs with one click.
+  assert.equal((await step(hal, token(), "devices-6-add-an-ai", "open-add-ai")).sheet, "addAI");
   assert.match(nowhere.err, /no device nowhere/);
 });
 

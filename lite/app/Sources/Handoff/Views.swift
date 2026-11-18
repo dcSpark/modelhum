@@ -541,6 +541,7 @@ private struct DevicesSheetContent: View {
   var body: some View {
     switch model.devicesSheet {
     case .approve: ApproveSheet()
+    case .addAI: AddAISheet()
     case .addDevice, nil: AddDeviceSheet()
     }
   }
@@ -554,15 +555,8 @@ private struct DeviceList: View {
     let shown = model.shownDevice
     ScrollView {
       VStack(alignment: .leading, spacing: 2) {
-        HStack {
-          Text("Devices").font(Theme.display(22))
-          Spacer()
-          Button { model.addingDevice = true } label: {
-            Icon(svg: IconSVG.plus, size: 16).frame(width: 26, height: 26).contentShape(Rectangle())
-          }
-          .buttonStyle(.plain).foregroundStyle(Theme.textSecondary).help("Add a device")
-        }
-        .padding(.leading, 10).padding(.bottom, 10)
+        Text("Devices").font(Theme.display(22))
+          .padding(.leading, 10).padding(.bottom, 10)
         if let done = model.approvedElsewhere {
           HStack(alignment: .top, spacing: 8) {
             Text(verbatim: done).font(Theme.body(12)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
@@ -585,9 +579,39 @@ private struct DeviceList: View {
           }
           .buttonStyle(.plain)
         }
+        // Adding a device is what this list is for, so it is a row of the list that says so, under
+        // the computers, rather than a small mark beside the title.
+        Button { model.addingDevice = true } label: { AddRow(title: "Add a device", detail: "Set up Handoff on another computer") }
+          .buttonStyle(.plain)
+          .padding(.top, 6)
       }
       .padding(12)
     }
+  }
+}
+
+/// A row that opens a sheet to add something: a dashed outline, as an empty place in its list,
+/// with what can be added.
+private struct AddRow: View {
+  let title: String
+  let detail: String
+
+  var body: some View {
+    HStack(spacing: 10) {
+      Icon(svg: IconSVG.plus, size: 15)
+        .foregroundStyle(Theme.brandText)
+        .frame(width: 28, height: 28)
+        .background(Circle().fill(Theme.brand))
+      VStack(alignment: .leading, spacing: 2) {
+        Text(verbatim: title).font(Theme.body(13, .semibold)).foregroundStyle(Theme.text)
+        Text(verbatim: detail).font(Theme.body(11)).foregroundStyle(Theme.textSecondary)
+      }
+      Spacer(minLength: 0)
+    }
+    .padding(.horizontal, 10).padding(.vertical, 9)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+    .contentShape(Rectangle())
   }
 }
 
@@ -700,6 +724,12 @@ private struct DeviceDetail: View {
               RowDivider()
               NotConnectedLine(program: program)
             }
+          }
+          // Any AI, found here or not, on this computer or another: its install line gives it the
+          // skill and, on a computer that is set up, its own agent.
+          if model.config?.install != nil {
+            Button { model.addingAI = true } label: { AddRow(title: "Add an AI", detail: "Claude Code, Codex, Grok, or another, with a line to paste into it") }
+              .buttonStyle(.plain)
           }
         }
         if device.thisMac {
@@ -887,61 +917,75 @@ private struct ThisMacToSetUp: View {
 }
 
 /// Adding a device: the command that sets up another computer, and the code of one without a
-/// browser, or an AI on this Mac that has no agent yet.
+/// browser. An AI is added in the computer's own pane.
 private struct AddDeviceSheet: View {
   @EnvironmentObject var model: AppModel
-  private enum Kind: String, CaseIterable {
-    case computer = "Another computer"
-    case aiHere = "An AI on this Mac"
-  }
-  @State private var kind = Kind.computer
 
   var body: some View {
     SheetFrame {
-      Text("Add a device").font(Theme.display(20))
-      Picker("", selection: $kind) {
-        ForEach(Kind.allCases, id: \.self) { Text($0.rawValue) }
-      }
-      .pickerStyle(.segmented).labelsHidden().fixedSize()
-      .padding(.bottom, 6)
-      switch kind {
-      case .computer: anotherComputer
-      case .aiHere: aiHere
+      Text("Add a device").font(Theme.display(20)).padding(.bottom, 6)
+      if !model.relayHasSignIn, model.config != nil {
+        InviteWithoutSignIn()
+      } else if let install = model.config?.install {
+        SheetStep(number: 1, title: "Run this in a terminal on the other computer", current: true) {
+          CopyBox(text: setupCommand(install.command), oneLine: true)
+          Text("It installs Handoff and opens a page on that computer, where you approve it.").font(Theme.body(12)).foregroundStyle(Theme.textTertiary)
+        }
+        SheetStep(number: 2, title: "No browser on it, as over SSH? Enter the code it shows.") {
+          CodeField()
+        }
+      } else {
+        Text("The relay could not be reached, so the line for another computer is not shown.").foregroundStyle(Theme.textTertiary)
       }
     } buttons: {
       Button("Done") { model.addingDevice = false }.buttonStyle(QuietButton())
     }
   }
+}
 
-  @ViewBuilder private var anotherComputer: some View {
-    if !model.relayHasSignIn, model.config != nil {
-      InviteWithoutSignIn()
-    } else if let install = model.config?.install {
-      SheetStep(number: 1, title: "Run this in a terminal on the other computer", current: true) {
-        CopyBox(text: setupCommand(install.command), oneLine: true)
-        Text("It installs Handoff and opens a page on that computer, where you approve it.").font(Theme.body(12)).foregroundStyle(Theme.textTertiary)
-      }
-      SheetStep(number: 2, title: "No browser on it, as over SSH? Enter the code it shows.") {
-        CodeField()
-      }
-    } else {
-      Text("The relay could not be reached, so the line for another computer is not shown.").foregroundStyle(Theme.textTertiary)
-    }
-  }
+/// Adding an AI to the computer on show: the line to paste into that AI, for any of the programs
+/// Handoff knows, and on this Mac the AIs installed here that one click connects.
+private struct AddAISheet: View {
+  @EnvironmentObject var model: AppModel
+  @State private var chosen: String?
 
-  @ViewBuilder private var aiHere: some View {
-    let found = model.unconnectedHere
-    if model.status?.setUp != true {
-      Text("This Mac is not set up yet. Setting it up gives an agent to each AI here that you approve.").foregroundStyle(Theme.textSecondary)
-    } else if found.isEmpty {
-      Text("Every AI found on this Mac has an agent.").foregroundStyle(Theme.textSecondary)
-    } else {
-      Card(padding: 0, spacing: 0) {
-        ForEach(Array(found.enumerated()), id: \.element) { index, program in
-          if index > 0 { RowDivider() }
-          NotConnectedLine(program: program)
+  var body: some View {
+    let device = model.shownDevice
+    let thisMac = device?.thisMac ?? true
+    let name = thisMac ? "this Mac" : device?.name ?? "this computer"
+    let prompts = model.config?.install?.prompts ?? []
+    // The first AI that this computer has no agent for, unless the person picked one.
+    let taken = Set((device?.agents ?? []).compactMap { agent in agent.program ?? (programs.contains { $0.id == agent.name } ? agent.name : nil) })
+    let shown = prompts.first { $0.id == chosen } ?? prompts.first { !taken.contains($0.id) } ?? prompts.first
+    SheetFrame {
+      Text(verbatim: "Add an AI to \(name)").font(Theme.display(20))
+      Text(verbatim: "Paste this into the AI you want to add, on \(name). It installs the Handoff skill, and the AI gives itself its own address. There is nothing more to approve.")
+        .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+      HStack(spacing: 6) {
+        ForEach(prompts) { prompt in
+          let on = prompt.id == shown?.id
+          Button { chosen = prompt.id } label: {
+            Text(verbatim: prompt.name).font(Theme.body(12, .medium)).padding(.horizontal, 11).padding(.vertical, 5)
+              .foregroundStyle(on ? Theme.background : Theme.textSecondary)
+              .background(on ? Theme.text : Color.clear)
+              .clipShape(Capsule())
+              .overlay(Capsule().stroke(on ? Color.clear : Theme.border))
+          }
+          .buttonStyle(.plain)
         }
       }
+      if let shown { CopyBox(text: shown.prompt, mono: false) }
+      if thisMac, model.status?.setUp == true, !model.unconnectedHere.isEmpty {
+        Text("Or connect one that is installed here already:").font(Theme.body(13, .semibold)).foregroundStyle(Theme.textSecondary).padding(.top, 6)
+        Card(padding: 0, spacing: 0) {
+          ForEach(Array(model.unconnectedHere.enumerated()), id: \.element) { index, program in
+            if index > 0 { RowDivider() }
+            NotConnectedLine(program: program)
+          }
+        }
+      }
+    } buttons: {
+      Button("Done") { model.addingAI = false }.buttonStyle(QuietButton())
     }
   }
 }

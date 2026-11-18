@@ -212,6 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   ///   thread <thread-id>                            selects a conversation
   ///   finish-onboarding                             leaves the setup screen for Devices
   ///   open-add-device                               opens Add device, in Devices
+  ///   open-add-ai                                   opens Add an AI, for the computer on show
   ///   select-device <device>                        shows that device in Devices
   ///
   /// The exit code is 3 when the action left a
@@ -279,6 +280,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       await model.loadThread()
     case "finish-onboarding": model.finishOnboarding()
     case "open-add-device": model.addingDevice = true
+    case "open-add-ai": model.addingAI = true
     case "select-device":
       guard model.devices.contains(where: { $0.name == value(0) }) else { return unknown("no device \(value(0))") }
       model.selectedDevice = value(0)
