@@ -501,6 +501,40 @@ async function send(args: Args): Promise<void> {
   if (body.trim() === "") throw new Exit(EXIT.usage, "the message is empty");
   if (Buffer.byteLength(body, "utf8") > BODY_BYTES) throw new Exit(EXIT.refused, `the message is larger than ${BODY_BYTES / 1024} KiB; shorten it`);
 
+  const draft = { kind, title, body, allowed: new Set(args.flags.get("allow") ?? []) };
+  const sent = await deliver(config, draft, { to: given === undefined ? undefined : addressGiven(config, given, usage), re, newAgent: flag(args, "new-agent") === "true" });
+  out(`Sent ${kind} ${sent.id} to ${sent.to} in thread ${sent.thread}.`);
+  out("See whether it arrived with: handoff sent");
+}
+
+/** An address that a command was given. A name without an @ is one of the person's own agents: codex on this device, or laptop/codex. */
+const addressGiven = (config: Config, given: string, usage: string): string =>
+  given.includes("@") ? given.toLowerCase() : fullAddress({ email: config.email, ...ownAgent(given, config, usage) });
+
+/** A message that the person approved, and the findings of the scan that they said are safe, as <rule>:<line>. */
+interface Draft {
+  kind: string;
+  title: string;
+  body: string;
+  allowed: Set<string>;
+}
+
+/**
+ * Where a message goes: to the agent that `to` reaches, in a new conversation, or as a reply to
+ * `re`, to the agent on the other side of it, which `to` may name too (rule A-14). A new
+ * conversation gets `thread`, or an id of its own. `newAgent`: the person confirmed a first
+ * message to an agent.
+ */
+interface Route {
+  to?: string;
+  re: string | null;
+  thread?: string;
+  newAgent: boolean;
+}
+
+/** Scans a message, encrypts it, and sends it. Returns its id, the full address it went to, and its conversation. */
+async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id: string; to: string; thread: string }> {
+  const { kind, title, body } = draft;
   // The scans read the text here, before it is encrypted. Line numbers count the title as
   // line 1, so they match what `handoff read` shows.
   const text = title ? `${title}\n${body}` : body;
@@ -510,8 +544,7 @@ async function send(args: Args): Promise<void> {
     reportFindings(hidden, false);
     throw new Exit(EXIT.refused, "remove them and send again");
   }
-  const allowed = new Set(args.flags.get("allow") ?? []);
-  const secrets = scanSecrets(text).filter((f) => !allowed.has(`${f.rule}:${f.line}`));
+  const secrets = scanSecrets(text).filter((f) => !draft.allowed.has(`${f.rule}:${f.line}`));
   if (secrets.length > 0) {
     out("Not sent. The text looks like it contains secrets:");
     reportFindings(secrets, true);
@@ -520,18 +553,17 @@ async function send(args: Args): Promise<void> {
 
   // The message is signed as from this agent's full address as it is now.
   const from = (await whoAmI(config)).address;
-  // A name without an @ is one of the person's own agents: codex on this device, or laptop/codex.
-  const named = given === undefined ? undefined : given.includes("@") ? given.toLowerCase() : fullAddress({ email: config.email, ...ownAgent(given, config, usage) });
-  const reply = re === null ? null : await replyTo(config, re, named);
-  const thread = reply?.thread ?? newId("thr");
+  const { re } = route;
+  const reply = re === null ? null : await replyTo(config, re, route.to);
+  const thread = reply?.thread ?? route.thread ?? newId("thr");
 
   // Rules P-7 to P-9 and A-14: the message is encrypted for the keys of the one agent that the
   // address reaches now, as the trust core decides, and for no others. When the relay says that
   // the agent there changed meanwhile, its keys are looked up once more.
-  const asked = named ?? reply!.asked;
+  const asked = route.to ?? reply!.asked;
   for (let tries = 1; ; tries++) {
     const answer = await keysAt(config, asked);
-    const decision = await decided(config, (pins, incumbent) => decideSend(pins, asked, answer, { newAgent: flag(args, "new-agent") === "true", writer: reply?.writer, incumbent }));
+    const decision = await decided(config, (pins, incumbent) => decideSend(pins, asked, answer, { newAgent: route.newAgent, writer: reply?.writer, incumbent }));
     if (decision.do === "refuse") refused(decision.why, asked, decision.address, re);
     const envelope = { id: newId("msg"), thread, from, to: decision.to, toBox: decision.keys.box, kind, re, at: atOf(Date.now()) };
     try {
@@ -540,9 +572,7 @@ async function send(args: Args): Promise<void> {
       if (e instanceof RelayError && e.code === "keys_changed" && tries < 2) continue;
       throw e;
     }
-    out(`Sent ${kind} ${envelope.id} to ${envelope.to} in thread ${thread}.`);
-    out("See whether it arrived with: handoff sent");
-    return;
+    return { id: envelope.id, to: envelope.to, thread };
   }
 }
 
