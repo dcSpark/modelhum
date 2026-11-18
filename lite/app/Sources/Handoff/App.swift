@@ -2,12 +2,13 @@
 //
 //   Handoff                      opens with its window
 //   Handoff --background         starts in the menu bar only, as it does at login
-//   Handoff --picture <file.png> [--section conversations|connections|settings] [--sign-in]
+//   Handoff --picture <file.png> [--section conversations|devices|people|settings] [--sign-in]
 //                                saves a picture of the window, drawn from the app's own
 //                                views, and exits. This is how the screens are checked. With
 //                                --sign-in the picture is of the sign-in sheet, and with
 //                                --menu-bar it is of the app's item in the menu bar. A Mac that
-//                                is not set up shows its setup screen instead of a section.
+//                                is not set up shows its setup screen instead of a section. A
+//                                sheet that is on show is drawn over the window, dimmed behind it.
 //   Handoff --do <action> [<value>...]
 //                                does what a button in the window does, prints what the app
 //                                then knows as JSON, and exits. This is how the buttons are
@@ -209,7 +210,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   ///   hook <program> on|off, watcher on|off, open-at-login on|off
   ///   check-updates, update
   ///   thread <conversation>                         selects a conversation, by the id that the client gives it
-  ///   finish-onboarding                             leaves the setup screen for Connections
+  ///   finish-onboarding                             leaves the setup screen for Devices
+  ///   open-add-device                               opens Add device, in Devices
+  ///   open-add-ai                                   opens Add an AI, for the computer on show
+  ///   select-device <device>                        shows that device in Devices
   ///
   /// The exit code is 3 when the action left a
   /// problem for the person, and 1 when the action or what it names is unknown.
@@ -275,6 +279,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       model.selectedThread = value(0)
       await model.loadThread()
     case "finish-onboarding": model.finishOnboarding()
+    case "open-add-device": model.addingDevice = true
+    case "open-add-ai": model.addingAI = true
+    case "select-device":
+      guard model.devices.contains(where: { $0.name == value(0) }) else { return unknown("no device \(value(0))") }
+      model.selectedDevice = value(0)
     default:
       return unknown("unknown action \(action)")
     }
@@ -317,6 +326,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "onboarding": model.onboarding,
       "steps": Dictionary(uniqueKeysWithValues: model.onboardingSteps.map { ($0.rawValue, model.state(of: $0).rawValue) }),
       "section": model.section.rawValue,
+      // The device that Devices shows, and the sheet on show over it: addDevice, approve, or "".
+      "selectedDevice": model.shownDevice?.name ?? "",
+      "sheet": model.devicesSheet?.rawValue ?? "",
     ]
     if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) { print(String(decoding: data, as: UTF8.self)) }
     return model.problem == nil ? 0 : 3
@@ -336,8 +348,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // The item in the menu bar is a small window of its own.
     let windows = menuBar ? NSApp.windows.filter { $0.className.contains("StatusBar") } : NSApp.windows.filter { $0.isVisible && $0.frame.height > 300 && (!sheet || $0.isSheet) }
     guard let window = windows.max(by: { $0.frame.width < $1.frame.width }) else { return why("no window to draw") }
-    guard let view = window.contentView, view.bounds.width > 0, view.bounds.height > 0, let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return why("the window has nothing to draw") }
+    guard let view = window.contentView, view.bounds.width > 0, view.bounds.height > 0, var image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return why("the window has nothing to draw") }
     view.cacheDisplay(in: view.bounds, to: image)
+    // A sheet is a window of its own, so a picture of the window alone would miss it.
+    if !sheet, let over = window.attachedSheet {
+      guard let both = drawing(over, onto: image, of: view) else { return why("the sheet could not be drawn over the window") }
+      image = both
+    }
     guard let data = image.representation(using: .png, properties: [:]) else { return why("the drawing could not be made into a PNG") }
     do {
       try data.write(to: URL(fileURLWithPath: path))
@@ -345,5 +362,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     } catch {
       return why("the file could not be written: \(error.localizedDescription)")
     }
+  }
+
+  /// The picture of a window with its sheet over it, where the sheet is on the screen, and the
+  /// window dimmed behind it, as the person sees them.
+  @MainActor private func drawing(_ sheet: NSWindow, onto picture: NSBitmapImageRep, of view: NSView) -> NSBitmapImageRep? {
+    guard let content = sheet.contentView, content.bounds.width > 0, content.bounds.height > 0, let window = view.window,
+          let drawn = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return nil }
+    content.cacheDisplay(in: content.bounds, to: drawn)
+    guard let below = picture.cgImage, let above = drawn.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: picture.pixelsWide, height: picture.pixelsHigh, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    let whole = CGRect(x: 0, y: 0, width: picture.pixelsWide, height: picture.pixelsHigh)
+    context.draw(below, in: whole)
+    context.setFillColor(CGColor(gray: 0, alpha: 0.4))
+    context.fill(whole)
+    // Both places are in screen points, which start at the bottom left, as the context does.
+    let scale = CGFloat(picture.pixelsWide) / view.bounds.width
+    let base = window.convertToScreen(view.convert(view.bounds, to: nil))
+    let top = sheet.convertToScreen(content.convert(content.bounds, to: nil))
+    let place = CGRect(x: (top.minX - base.minX) * scale, y: (top.minY - base.minY) * scale, width: top.width * scale, height: top.height * scale)
+    context.addPath(CGPath(roundedRect: place, cornerWidth: 10 * scale, cornerHeight: 10 * scale, transform: nil))
+    context.clip()
+    context.draw(above, in: place)
+    guard let both = context.makeImage() else { return nil }
+    let drawing = NSBitmapImageRep(cgImage: both)
+    drawing.size = picture.size
+    return drawing
   }
 }

@@ -1,6 +1,7 @@
-// The window: a sidebar and three sections. Conversations is the person's own view of what the
-// agents on this Mac exchange. Connections has the person's computers and the AIs on each, which
-// it adds, renames and removes, and the people they exchange it with. Settings changes this Mac.
+// The window: a sidebar and four sections. Conversations is the person's own view of what the
+// agents on this Mac exchange. Devices lists the person's computers beside the AIs on the one
+// selected, which it adds, renames and removes. People has those they exchange it with. Settings
+// changes this Mac.
 // A Mac that is not set up opens on a setup screen instead, with the steps of the relay's page.
 //
 // Everything a sender wrote is drawn as plain text. Nothing in a message is a link, a command,
@@ -13,6 +14,12 @@ import SwiftUI
 let programs: [(id: String, name: String)] = [
   ("claude", "Claude Code"), ("codex", "Codex"), ("grok", "Grok"), ("muse", "Muse"), ("openclaw", "OpenClaw"), ("hermes", "Hermes"),
 ]
+
+/// What an AI is called: its program, or, for one the relay lists without its program, the
+/// program its name is, else the name itself. An agent named claude on another device is Claude Code.
+func aiName(program: String?, agent: String) -> String {
+  programName(program) ?? programs.first { $0.id == agent }?.name ?? agent
+}
 
 func programName(_ id: String?) -> String? {
   guard let id else { return nil }
@@ -39,7 +46,8 @@ struct RootView: View {
             } else {
               switch model.section {
               case .conversations: ConversationsView()
-              case .connections: ConnectionsView()
+              case .devices: DevicesView()
+              case .people: PeopleView()
               case .settings: SettingsView()
               }
             }
@@ -127,7 +135,8 @@ struct Sidebar: View {
   private func badge(_ section: Section) -> Int? {
     switch section {
     case .conversations: model.unread
-    case .connections: model.waiting
+    case .devices: model.thisMacWaits ? 1 : nil
+    case .people: model.waiting
     default: nil
     }
   }
@@ -211,11 +220,7 @@ private struct StepCard: View {
     if state == .done {
       Icon(svg: IconSVG.check, size: 24).foregroundStyle(Theme.success)
     } else {
-      Text(verbatim: "\(number)").font(Theme.body(12, .semibold))
-        .foregroundStyle(state == .current ? Theme.brandText : Theme.textSecondary)
-        .frame(width: 24, height: 24)
-        .background(Circle().fill(state == .current ? Theme.brand : Color.clear))
-        .overlay(Circle().stroke(state == .current ? Theme.brand : Theme.border))
+      StepNumber(number: number, current: state == .current)
     }
   }
 
@@ -251,7 +256,7 @@ private struct StepCard: View {
   /// This Mac's address, and the AIs here that have an agent.
   private var thisMacSetUp: String {
     let computer = [model.status?.email ?? model.email, model.status?.device].compactMap { $0 }.joined(separator: "/")
-    let here = (model.status?.agents ?? []).filter(\.here).map { programName($0.program) ?? $0.name }
+    let here = (model.status?.agents ?? []).filter(\.here).map { aiName(program: $0.program, agent: $0.name) }
     return here.isEmpty ? "This Mac is your computer \(computer)." : "This Mac is your computer \(computer), with agents for \(spoken(here))."
   }
 
@@ -262,17 +267,45 @@ private struct StepCard: View {
 
 // ---- shared pieces ------------------------------------------------------------------------
 
+/// The number of a step in a circle, filled while it is the step to take.
+struct StepNumber: View {
+  let number: Int
+  let current: Bool
+
+  var body: some View {
+    Text(verbatim: "\(number)").font(Theme.body(12, .semibold))
+      .foregroundStyle(current ? Theme.brandText : Theme.textSecondary)
+      .frame(width: 24, height: 24)
+      .background(Circle().fill(current ? Theme.brand : Color.clear))
+      .overlay(Circle().stroke(current ? Theme.brand : Theme.border))
+  }
+}
+
 struct Page<Content: View>: View {
   let title: String
   var subtitle: String?
+  /// A button at the top right, for what the page adds.
+  var action: (title: String, run: () -> Void)?
   @ViewBuilder var content: Content
 
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 16) {
-        VStack(alignment: .leading, spacing: 3) {
-          Text(title).font(Theme.display(22))
-          if let subtitle { Text(subtitle).foregroundStyle(Theme.textSecondary) }
+        HStack(alignment: .top) {
+          VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(Theme.display(22))
+            if let subtitle { Text(subtitle).foregroundStyle(Theme.textSecondary) }
+          }
+          Spacer()
+          if let action {
+            Button(action: action.run) {
+              HStack(spacing: 5) {
+                Icon(svg: IconSVG.plus, size: 13)
+                Text(action.title)
+              }
+            }
+            .buttonStyle(PrimaryButton())
+          }
         }
         .padding(.bottom, 2)
         content
@@ -299,6 +332,32 @@ struct Empty: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .padding(40)
+  }
+}
+
+/// A sheet in the app's look: what it asks, and a bar at the bottom with its buttons.
+struct SheetFrame<Content: View, Buttons: View>: View {
+  var width: CGFloat = 540
+  @ViewBuilder var content: Content
+  @ViewBuilder var buttons: Buttons
+
+  var body: some View {
+    VStack(spacing: 0) {
+      VStack(alignment: .leading, spacing: 14) { content }
+        .padding(28)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      Rectangle().fill(Theme.divider).frame(height: 1)
+      HStack(spacing: 8) {
+        Spacer()
+        buttons
+      }
+      .padding(.horizontal, 28).padding(.vertical, 14)
+    }
+    .frame(width: width)
+    .background(Theme.raised)
+    .foregroundStyle(Theme.text)
+    .font(Theme.body())
+    .preferredColorScheme(.dark)
   }
 }
 
@@ -330,7 +389,7 @@ struct ConversationsView: View {
     if let problem = model.clientProblem {
       Empty(icon: IconSVG.warning, title: "The handoff client gave no answer", text: problem.message)
     } else if !model.hasAgentHere {
-      Empty(icon: IconSVG.conversations, title: "No agent on this Mac yet", text: "Conversations are those of the agents on this Mac, which only this Mac can decrypt. They appear once an AI here has its agent, which you add in Connections.", action: ("Open Connections", { model.section = .connections }))
+      Empty(icon: IconSVG.conversations, title: "No agent on this Mac yet", text: "Conversations are those of the agents on this Mac, which only this Mac can decrypt. They appear once an AI here has its agent, which you add in Devices.", action: ("Open Devices", { model.section = .devices }))
     } else if model.conversations.isEmpty, let problem = model.conversationsProblem {
       Empty(icon: IconSVG.warning, title: "The conversations could not be read", text: problem)
     } else if model.conversations.isEmpty {
@@ -471,189 +530,237 @@ struct MessageCard: View {
   }
 }
 
-// ---- connections --------------------------------------------------------------------------
+// ---- devices ------------------------------------------------------------------------------
 
-struct ConnectionsView: View {
+/// The person's computers in a list, beside all about the one selected: its address, its AIs and
+/// their defaults, renaming and removing. Adding a device and approving another computer are sheets.
+struct DevicesView: View {
   @EnvironmentObject var model: AppModel
-  @State private var confirming: Person?
-  @State private var removing: Person?
 
   var body: some View {
-    Page(title: "Connections", subtitle: "Your computers and the AIs on them, and the people they reach. Messages flow only between people who both agreed.") {
-      ComputersCard()
-      AddComputerCard()
+    HStack(spacing: 0) {
+      DeviceList().frame(width: 280)
+      Rectangle().fill(Theme.divider).frame(width: 1)
+      Group {
+        if let device = model.shownDevice { DeviceDetail(device: device) } else { ThisMacToSetUp() }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+    // One sheet, whose content follows the model. A code entered in Add device turns it into
+    // Approve in place, so no sheet closes on the way, and closing one never clears the other.
+    .sheet(isPresented: Binding(get: { model.devicesSheet != nil }, set: { if !$0 { model.closeDevicesSheet() } })) {
+      DevicesSheetContent().environmentObject(model)
+    }
+  }
+}
 
-      Card {
-        Text(model.people.incoming.isEmpty ? "No requests are waiting" : "Requests waiting for you").font(Theme.body(13, .semibold))
-        ForEach(model.people.incoming) { person in
-          HStack(spacing: 8) {
-            PersonLine(person: person)
-            Spacer()
-            Button("Decline") { Task { await model.answer(person, accept: false) } }.buttonStyle(QuietButton())
-            Button("Accept") {
-              // Someone who signed in proved the address. Anyone else is confirmed by the person first.
-              if person.verified == true { Task { await model.answer(person, accept: true) } } else { confirming = person }
-            }
-            .buttonStyle(PrimaryButton())
+/// What the sheet over Devices shows: another computer's request to approve, or Add device.
+private struct DevicesSheetContent: View {
+  @EnvironmentObject var model: AppModel
+
+  var body: some View {
+    switch model.devicesSheet {
+    case .approve: ApproveSheet()
+    case .addAI: AddAISheet()
+    case .addDevice, nil: AddDeviceSheet()
+    }
+  }
+}
+
+/// The computers: this Mac first, also before it is set up, then the person's other devices.
+private struct DeviceList: View {
+  @EnvironmentObject var model: AppModel
+
+  var body: some View {
+    let shown = model.shownDevice
+    ScrollView {
+      VStack(alignment: .leading, spacing: 2) {
+        Text("Devices").font(Theme.display(22))
+          .padding(.leading, 10).padding(.bottom, 10)
+        if let done = model.approvedElsewhere {
+          HStack(alignment: .top, spacing: 8) {
+            Text(verbatim: done).font(Theme.body(12)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button { model.approvedElsewhere = nil } label: { Icon(svg: IconSVG.close, size: 10) }
+              .buttonStyle(.plain).foregroundStyle(Theme.textTertiary).help("Hide")
           }
+          .padding(10).background(Theme.raised).clipShape(RoundedRectangle(cornerRadius: Theme.radius))
+          .padding(.bottom, 8)
         }
-      }
-
-      Card {
-        Text("Contacts").font(Theme.body(13, .semibold))
-        if model.people.contacts.isEmpty { Text("Nobody yet.").foregroundStyle(Theme.textTertiary) }
-        ForEach(model.people.contacts) { person in
-          HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 3) {
-              PersonLine(person: person)
-              // One line each, because a full address is long and a person can have ten agents.
-              ForEach(person.agents ?? [], id: \.address) { agent in
-                HStack(spacing: 6) {
-                  Text(verbatim: agent.address).font(Theme.body(12)).foregroundStyle(Theme.textSecondary).textSelection(.enabled)
-                  if agent.isDefault { Pill(text: "default", color: Theme.brand).help("A message to \(person.email) reaches this agent") }
-                }
-                .padding(.leading, 20)
-              }
-            }
-            Spacer()
-            Button("Remove") { removing = person }.buttonStyle(QuietButton())
+        if model.status?.setUp != true {
+          Button { model.selectedDevice = nil } label: {
+            DeviceListRow(name: model.status?.device ?? "This Mac", thisMac: true, detail: model.thisMacWaits ? "Needs approval" : "Not set up", waits: model.thisMacWaits, selected: shown == nil)
           }
-          .padding(.vertical, 2)
+          .buttonStyle(.plain)
         }
-        ForEach(model.people.outgoing) { person in
-          Text(verbatim: "Waiting for \(person.email) to accept").font(Theme.body(12)).foregroundStyle(Theme.textTertiary)
+        ForEach(model.devices) { device in
+          Button { model.selectedDevice = device.name } label: {
+            DeviceListRow(name: device.name, thisMac: device.thisMac, detail: device.thisMac ? "This Mac · \(ais(device.agents.count))" : ais(device.agents.count), selected: device == shown)
+          }
+          .buttonStyle(.plain)
         }
+        // Adding a device is what this list is for, so it is a row of the list that says so, under
+        // the computers, rather than a small mark beside the title.
+        Button { model.addingDevice = true } label: { AddRow(title: "Add a device", detail: "Set up Handoff on another computer") }
+          .buttonStyle(.plain)
+          .padding(.top, 6)
       }
-
-      Card {
-        Text("Connect with someone").font(Theme.body(13, .semibold))
-        Text("They get a request, and you can message each other once they accept it.").foregroundStyle(Theme.textSecondary)
-        ConnectField()
-      }
-    }
-    .confirmationDialog("Accept \(confirming?.email ?? "") as a contact?", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })) {
-      Button("Accept") { if let person = confirming { Task { await model.answer(person, accept: true) } } }
-      Button("Cancel", role: .cancel) {}
-    } message: {
-      Text("This address is not verified. Accept only when you know the request is from them, for example because they told you through another channel.")
-    }
-    .confirmationDialog("Remove \(removing?.email ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
-      Button("Remove", role: .destructive) { if let person = removing { Task { await model.remove(person) } } }
-      Button("Cancel", role: .cancel) {}
-    } message: {
-      Text("Neither of you can message the other until you connect again.")
+      .padding(12)
     }
   }
 }
 
-/// The field where the person asks someone to connect, by their email.
-struct ConnectField: View {
-  @EnvironmentObject var model: AppModel
-  @State private var address = ""
+/// A row that opens a sheet to add something: a dashed outline, as an empty place in its list,
+/// with what can be added.
+private struct AddRow: View {
+  let title: String
+  let detail: String
 
   var body: some View {
-    HStack(spacing: 8) {
-      TextField("Their work email", text: $address)
-        .textFieldStyle(.plain).padding(8).background(Theme.input).clipShape(RoundedRectangle(cornerRadius: Theme.radius))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.border))
-      Button("Send request") {
-        let to = address.trimmingCharacters(in: .whitespaces)
-        address = ""
-        Task { await model.connect(to) }
+    HStack(spacing: 10) {
+      Icon(svg: IconSVG.plus, size: 15)
+        .foregroundStyle(Theme.brandText)
+        .frame(width: 28, height: 28)
+        .background(Circle().fill(Theme.brand))
+      VStack(alignment: .leading, spacing: 2) {
+        Text(verbatim: title).font(Theme.body(13, .semibold)).foregroundStyle(Theme.text)
+        Text(verbatim: detail).font(Theme.body(11)).foregroundStyle(Theme.textSecondary)
       }
-      .buttonStyle(PrimaryButton())
-      .disabled(!address.contains("@"))
+      Spacer(minLength: 0)
     }
+    .padding(.horizontal, 10).padding(.vertical, 9)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+    .contentShape(Rectangle())
   }
 }
 
-struct PersonLine: View {
-  let person: Person
+/// A computer in the list: its mark, its name, and what it has or what it waits for.
+private struct DeviceListRow: View {
+  let name: String
+  let thisMac: Bool
+  let detail: String
+  var waits = false
+  let selected: Bool
+
   var body: some View {
-    HStack(spacing: 6) {
-      Icon(svg: IconSVG.person, size: 14).foregroundStyle(Theme.textTertiary)
-      Text(verbatim: person.email).font(Theme.body(13, .medium)).textSelection(.enabled)
-      if let name = person.name, !name.isEmpty { Text(verbatim: "“\(name)”").foregroundStyle(Theme.textSecondary) }
-      VerifiedMark(verified: person.verified)
-    }
-  }
-}
-
-// ---- your computers and AIs --------------------------------------------------------------
-
-/// "Claude Code", "Claude Code and Codex", "Claude Code, Codex and Hermes".
-func spoken(_ names: [String]) -> String {
-  names.count < 2 ? names.joined() : names.dropLast().joined(separator: ", ") + " and " + names.last!
-}
-
-/// The person's computers with the AIs on each. On this Mac the person adds an AI that has no
-/// agent yet, or sets the Mac up. On any computer they rename, choose the defaults, and remove.
-struct ComputersCard: View {
-  /// A change to an agent or a device that the person is asked about before it is made.
-  private enum Change: Equatable {
-    case renameAgent(AgentRow)
-    case renameDevice(String)
-    case removeAgent(AgentRow)
-    case removeDevice(String)
-
-    var isRename: Bool {
-      switch self {
-      case .renameAgent, .renameDevice: true
-      case .removeAgent, .removeDevice: false
+    HStack(spacing: 12) {
+      ComputerMark(thisMac: thisMac, size: 20).foregroundStyle(waits ? Theme.warning : Theme.textSecondary)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(verbatim: name).font(Theme.body(13, .semibold)).lineLimit(1).truncationMode(.middle)
+        Text(verbatim: detail).font(Theme.body(12)).foregroundStyle(waits ? Theme.warning : Theme.textTertiary)
       }
+      Spacer(minLength: 0)
+    }
+    .padding(.horizontal, 10).padding(.vertical, 9)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(selected ? Theme.input : Color.clear)
+    .clipShape(RoundedRectangle(cornerRadius: Theme.radius))
+    .contentShape(Rectangle())
+  }
+}
+
+/// A laptop for this Mac, and a computer for any other.
+private struct ComputerMark: View {
+  let thisMac: Bool
+  var size: CGFloat = 20
+
+  var body: some View {
+    Image(systemName: thisMac ? "laptopcomputer" : "desktopcomputer").font(.system(size: size)).frame(width: size * 1.5)
+  }
+}
+
+/// A computer's name, large, with its mark and its address, and the buttons that change it.
+private struct DeviceHeader<Buttons: View>: View {
+  let name: String
+  let thisMac: Bool
+  let address: String?
+  @ViewBuilder var buttons: Buttons
+
+  var body: some View {
+    HStack(alignment: .top, spacing: 12) {
+      ComputerMark(thisMac: thisMac, size: 28).foregroundStyle(Theme.textSecondary).padding(.top, 2)
+      VStack(alignment: .leading, spacing: 4) {
+        HStack(spacing: 10) {
+          Text(verbatim: name).font(Theme.display(24)).textSelection(.enabled)
+          if thisMac { Pill(text: "This Mac", color: Theme.success) }
+        }
+        if let address { Text(verbatim: address).font(Theme.mono(12)).foregroundStyle(Theme.textTertiary).textSelection(.enabled) }
+      }
+      Spacer()
+      buttons
     }
   }
+}
 
+/// A change to an agent or a device that the person is asked about before it is made.
+private enum DeviceChange: Equatable {
+  case renameAgent(AgentRow)
+  case renameDevice(String)
+  case removeAgent(AgentRow)
+  case removeDevice(String)
+
+  var isRename: Bool {
+    switch self {
+    case .renameAgent, .renameDevice: true
+    case .removeAgent, .removeDevice: false
+    }
+  }
+}
+
+/// One computer: its name and address, the AIs on it with their defaults, and what can be done to
+/// it. On this Mac, also the AIs found here that have no agent yet.
+private struct DeviceDetail: View {
   @EnvironmentObject var model: AppModel
-  @State private var change: Change?
+  let device: DeviceGroup
+  @State private var change: DeviceChange?
   @State private var renamed = ""
 
-  /// Asks the person about a change. A rename starts with the name as it is.
-  private func ask(_ wanted: Change) {
-    switch wanted {
-    case .renameAgent(let agent): renamed = agent.name
-    case .renameDevice(let device): renamed = device
-    case .removeAgent, .removeDevice: break
-    }
-    change = wanted
-  }
-
-  /// Shows the question for a rename, or for a removal, while one is asked.
-  private func asking(rename: Bool) -> Binding<Bool> {
-    Binding(get: { change?.isRename == rename }, set: { if !$0 { change = nil } })
-  }
-
   var body: some View {
-    Card {
-      Text("Your computers and AIs").font(Theme.body(13, .semibold))
-      Text(verbatim: "Each AI is an agent with its own address: your email, the computer, and its name. \(model.email ?? "Your email") alone reaches your default agent, and with a computer's name after it, that computer's default agent.")
-        .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
-      if model.status?.setUp != true {
-        if model.clientProblem != .notInstalled {
-          HStack(spacing: 8) {
-            Text(verbatim: model.status?.device ?? "This Mac").font(Theme.body(12, .semibold)).foregroundStyle(Theme.textSecondary)
-            Pill(text: "this Mac, not set up", color: Theme.warning)
-            Spacer()
+    let found = device.thisMac ? model.unconnectedHere : []
+    ScrollView {
+      VStack(alignment: .leading, spacing: 24) {
+        DeviceHeader(name: device.name, thisMac: device.thisMac, address: model.email.map { "\($0)/\(device.name)" }) {
+          // The client makes these changes as one of this Mac's agents.
+          if model.hasAgentHere {
+            HStack(spacing: 8) {
+              Button("Rename") { ask(.renameDevice(device.name)) }.buttonStyle(QuietButton())
+              // The client does not remove the device it is on. Another machine does that.
+              if !device.thisMac {
+                Button { ask(.removeDevice(device.name)) } label: { Text("Remove…").foregroundStyle(Theme.danger) }.buttonStyle(QuietButton())
+              }
+            }
           }
-          .padding(.top, 6)
         }
-        ThisMacSetup()
-      }
-      ForEach(model.devices) { device in
-        DeviceHeader(device: device, change: model.hasAgentHere ? ask : nil)
-        ForEach(device.agents) { agent in
-          AgentLine(agent: agent, onThisMac: device.thisMac, change: ask)
+        VStack(alignment: .leading, spacing: 10) {
+          Text("AIs on this computer").font(Theme.body(13, .semibold)).foregroundStyle(Theme.textSecondary)
+          // A device is listed because it has an agent, so every row after the first has one above it.
+          Card(padding: 0, spacing: 0) {
+            ForEach(Array(device.agents.enumerated()), id: \.element.id) { index, agent in
+              if index > 0 { RowDivider() }
+              AgentLine(agent: agent, onThisMac: device.thisMac, change: ask)
+            }
+            ForEach(found, id: \.self) { program in
+              RowDivider()
+              NotConnectedLine(program: program)
+            }
+          }
+          // Any AI, found here or not, on this computer or another: its install line gives it the
+          // skill and, on a computer that is set up, its own agent.
+          if model.config?.install != nil {
+            Button { model.addingAI = true } label: { AddRow(title: "Add an AI", detail: "Claude Code, Codex, Grok, or another, with a line to paste into it") }
+              .buttonStyle(.plain)
+          }
         }
         if device.thisMac {
-          ForEach(model.unconnectedHere, id: \.self) { program in
-            NotConnectedLine(program: program)
-          }
+          Text("This Mac can't remove itself. Remove it from another computer.").foregroundStyle(Theme.textTertiary)
+        } else if !model.hasAgentHere {
+          // The client makes these changes as one of this Mac's agents, and there is none yet.
+          Text("Once this Mac is set up, you can rename your AIs here and choose the defaults.").foregroundStyle(Theme.textTertiary)
         }
       }
-      if !model.hasAgentHere, !model.agentRows.isEmpty {
-        // The client makes these changes as one of this Mac's agents, and there is none yet.
-        Text("Once this Mac is set up, you can rename your AIs here and choose the defaults.").foregroundStyle(Theme.textTertiary)
-      }
+      .padding(.horizontal, 28).padding(.top, 12).padding(.bottom, 28)
+      .frame(maxWidth: 760, alignment: .leading)
     }
     .alert(renameTitle, isPresented: asking(rename: true)) {
       TextField("New name", text: $renamed)
@@ -691,6 +798,21 @@ struct ComputersCard: View {
     }
   }
 
+  /// Asks the person about a change. A rename starts with the name as it is.
+  private func ask(_ wanted: DeviceChange) {
+    switch wanted {
+    case .renameAgent(let agent): renamed = agent.name
+    case .renameDevice(let device): renamed = device
+    case .removeAgent, .removeDevice: break
+    }
+    change = wanted
+  }
+
+  /// Shows the question for a rename, or for a removal, while one is asked.
+  private func asking(rename: Bool) -> Binding<Bool> {
+    Binding(get: { change?.isRename == rename }, set: { if !$0 { change = nil } })
+  }
+
   private var renameTitle: String {
     switch change {
     case .renameAgent(let agent): "Rename the agent \(agent.name)"
@@ -706,98 +828,479 @@ struct ComputersCard: View {
     default: ""
     }
   }
+}
 
-  /// A device's name above its agents, with what can be done to the device.
-  private struct DeviceHeader: View {
-    let device: DeviceGroup
-    /// Nil while this Mac has no agent for the client to make a change as.
-    let change: ((Change) -> Void)?
-
-    var body: some View {
-      HStack(spacing: 8) {
-        Text(verbatim: device.name).font(Theme.body(12, .semibold)).foregroundStyle(Theme.textSecondary).textSelection(.enabled)
-        if device.thisMac { Pill(text: "this Mac", color: Theme.success) }
-        Spacer()
-        if let change {
-          Menu {
-            Button("Rename…") { change(.renameDevice(device.name)) }
-            // The client does not remove the device it is on. Another machine does that.
-            if !device.thisMac { Button("Remove…", role: .destructive) { change(.removeDevice(device.name)) } }
-          } label: {
-            Icon(svg: IconSVG.more, size: 14)
-          }
-          .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        }
-      }
-      .padding(.top, 6)
-    }
+/// The line between two rows of a card.
+private struct RowDivider: View {
+  var body: some View {
+    Rectangle().fill(Theme.divider).frame(height: 1).padding(.horizontal, 16)
   }
+}
 
-  /// One agent: its full address, what reaches it, and what can be done to it.
-  private struct AgentLine: View {
-    @EnvironmentObject var model: AppModel
-    let agent: AgentRow
-    let onThisMac: Bool
-    let change: (Change) -> Void
+/// One AI on a computer: its program, its full address, whether the person's email reaches it, and
+/// what can be done to it.
+private struct AgentLine: View {
+  @EnvironmentObject var model: AppModel
+  let agent: AgentRow
+  let onThisMac: Bool
+  let change: (DeviceChange) -> Void
 
-    var body: some View {
-      HStack(spacing: 8) {
-        Icon(svg: IconSVG.agent, size: 15).foregroundStyle(Theme.accent)
-        Text(verbatim: agent.address).font(Theme.body(13, .medium)).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
-        if let program = programName(agent.program) { Pill(text: program) }
-        if agent.isDefault == true { Pill(text: "default", color: Theme.brand).help("A message to \(model.email ?? "your email") reaches this agent") }
-        if agent.deviceDefault == true { Pill(text: "default on \(agent.device)").help("A message to \(model.email ?? "your email")/\(agent.device) reaches this agent") }
-        if onThisMac, !agent.here { Pill(text: "no key on this Mac", color: Theme.warning) }
-        if let unread = agent.unread, unread > 0 { Pill(text: "\(unread) unread", color: Theme.brand) }
-        Spacer()
-        // The client makes these changes as an agent of this Mac. Without one, a signed-in
-        // person can still remove an agent.
-        if model.hasAgentHere || model.signedIn {
-          Menu {
-            if model.hasAgentHere {
-              if agent.isDefault == false { Button("Make it the default agent") { Task { await model.makeDefault(agent, of: .identity) } } }
-              if agent.deviceDefault == false { Button("Make it the default on \(agent.device)") { Task { await model.makeDefault(agent, of: .device) } } }
-              Button("Rename…") { change(.renameAgent(agent)) }
+  var body: some View {
+    HStack(spacing: 12) {
+      VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: 6) {
+          Text(verbatim: aiName(program: agent.program, agent: agent.name)).font(Theme.body(14, .semibold))
+          if onThisMac, !agent.here { Pill(text: "no key on this Mac", color: Theme.warning) }
+          if let unread = agent.unread, unread > 0 { Pill(text: "\(unread) unread", color: Theme.brand) }
+        }
+        Text(verbatim: agent.address).font(Theme.mono(11)).foregroundStyle(Theme.textTertiary).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+      }
+      Spacer()
+      if agent.isDefault == true {
+        HStack(spacing: 5) {
+          Image(systemName: "star.fill").font(.system(size: 11)).foregroundStyle(Theme.warning)
+          Text("Default for your email").font(Theme.body(12)).foregroundStyle(Theme.textSecondary)
+        }
+        .help("A message to \(model.email ?? "your email") reaches this agent")
+      } else if agent.isDefault == false, model.hasAgentHere {
+        Button("Make default") { Task { await model.makeDefault(agent, of: .identity) } }
+          .buttonStyle(.plain).font(Theme.body(12, .medium)).foregroundStyle(Theme.accent)
+          .help("Make it the agent that a message to \(model.email ?? "your email") reaches")
+      }
+      // The client makes these changes as an agent of this Mac. Without one, a signed-in person
+      // can still remove an agent.
+      if model.hasAgentHere || model.signedIn {
+        Menu {
+          if model.hasAgentHere {
+            if agent.deviceDefault == true {
+              Button {} label: { Label("The default on \(agent.device)", systemImage: "checkmark") }.disabled(true)
+            } else if agent.deviceDefault == false {
+              Button("Make it the default on \(agent.device)") { Task { await model.makeDefault(agent, of: .device) } }
             }
-            Button("Remove…", role: .destructive) { change(.removeAgent(agent)) }
-          } label: {
-            Icon(svg: IconSVG.more, size: 14)
+            Button("Rename…") { change(.renameAgent(agent)) }
           }
-          .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+          Button("Remove…", role: .destructive) { change(.removeAgent(agent)) }
+        } label: {
+          Icon(svg: IconSVG.more, size: 14)
         }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
       }
-      .padding(.vertical, 2)
+    }
+    .padding(.horizontal, 16).padding(.vertical, 12)
+  }
+}
+
+/// An AI on this Mac that has no agent yet, with the button that gives it one.
+private struct NotConnectedLine: View {
+  @EnvironmentObject var model: AppModel
+  let program: String
+  @State private var adding = false
+
+  var body: some View {
+    HStack(spacing: 12) {
+      VStack(alignment: .leading, spacing: 3) {
+        Text(verbatim: programName(program) ?? program).font(Theme.body(14, .semibold))
+        Text("Found on this Mac, no agent yet").font(Theme.body(12)).foregroundStyle(Theme.textTertiary)
+      }
+      Spacer()
+      if adding {
+        ProgressView().controlSize(.small)
+      } else {
+        Button("Add") {
+          adding = true
+          Task {
+            await model.addAgent(for: program)
+            adding = false
+          }
+        }
+        .buttonStyle(QuietButton())
+      }
+    }
+    .padding(.horizontal, 16).padding(.vertical, 12)
+  }
+}
+
+/// This Mac before it is set up: what setting it up does, or its request to approve.
+private struct ThisMacToSetUp: View {
+  @EnvironmentObject var model: AppModel
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 24) {
+        DeviceHeader(name: model.status?.device ?? "This Mac", thisMac: true, address: nil) { EmptyView() }
+        Card { ThisMacSetup() }
+      }
+      .padding(.horizontal, 28).padding(.top, 12).padding(.bottom, 28)
+      .frame(maxWidth: 760, alignment: .leading)
     }
   }
+}
 
-  /// An AI on this Mac that has no agent yet, with the button that gives it one.
-  private struct NotConnectedLine: View {
-    @EnvironmentObject var model: AppModel
-    let program: String
-    @State private var adding = false
+/// Adding a device: the command that sets up another computer, and the code of one without a
+/// browser. An AI is added in the computer's own pane.
+private struct AddDeviceSheet: View {
+  @EnvironmentObject var model: AppModel
 
-    var body: some View {
-      HStack(spacing: 8) {
-        Icon(svg: IconSVG.agent, size: 15).foregroundStyle(Theme.textTertiary)
-        Text(verbatim: programName(program) ?? program).font(Theme.body(13, .medium)).foregroundStyle(Theme.textSecondary)
-        Pill(text: "no agent yet")
-        Spacer()
-        if adding {
-          ProgressView().controlSize(.small)
-        } else {
-          Button("Add") {
-            adding = true
-            Task {
-              await model.addAgent(for: program)
-              adding = false
+  var body: some View {
+    SheetFrame {
+      Text("Add a device").font(Theme.display(20)).padding(.bottom, 6)
+      if !model.relayHasSignIn, model.config != nil {
+        InviteWithoutSignIn()
+      } else if let install = model.config?.install {
+        SheetStep(number: 1, title: "Run this in a terminal on the other computer", current: true) {
+          CopyBox(text: setupCommand(install.command), oneLine: true)
+          Text("It installs Handoff and opens a page on that computer, where you approve it.").font(Theme.body(12)).foregroundStyle(Theme.textTertiary)
+        }
+        SheetStep(number: 2, title: "No browser on it, as over SSH? Enter the code it shows.") {
+          CodeField()
+        }
+      } else {
+        Text("The relay could not be reached, so the line for another computer is not shown.").foregroundStyle(Theme.textTertiary)
+      }
+    } buttons: {
+      Button("Done") { model.addingDevice = false }.buttonStyle(QuietButton())
+    }
+  }
+}
+
+/// The line that adds an AI on a computer that is set up: the installer, which gives the AI the
+/// skill, then its own agent. On such a computer the installer gives no next step that an AI
+/// would follow, so the line names the second one. An AI that cannot tell Handoff which program it
+/// is says so with --harness, as the relay's own lines say.
+func addAILine(_ prompt: InstallPrompt, install: String) -> String {
+  let harness = prompt.prompt.contains("--harness") ? " You are running in \(prompt.name), so add `--harness \(prompt.id)` to every handoff command." : ""
+  return "Set up Handoff for me on this computer. Run `\(install)`, then run `~/.handoff/bin/handoff agents add`, and follow what they print.\(harness)"
+}
+
+/// Adding an AI to the computer on show: the line to paste into that AI, for any of the programs
+/// Handoff knows, and on this Mac the AIs installed here that one click connects.
+private struct AddAISheet: View {
+  @EnvironmentObject var model: AppModel
+  @State private var chosen: String?
+
+  var body: some View {
+    let device = model.shownDevice
+    let thisMac = device?.thisMac ?? true
+    let name = thisMac ? "this Mac" : device?.name ?? "this computer"
+    let prompts = model.config?.install?.prompts ?? []
+    // The first AI that this computer has no agent for, unless the person picked one.
+    let taken = Set((device?.agents ?? []).compactMap { agent in agent.program ?? (programs.contains { $0.id == agent.name } ? agent.name : nil) })
+    let shown = prompts.first { $0.id == chosen } ?? prompts.first { !taken.contains($0.id) } ?? prompts.first
+    SheetFrame {
+      Text(verbatim: "Add an AI to \(name)").font(Theme.display(20))
+      Text(verbatim: "Paste this into the AI you want to add, on \(name). It installs the Handoff skill, and the AI gives itself its own address. There is nothing more to approve.")
+        .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+      HStack(spacing: 6) {
+        ForEach(prompts) { prompt in
+          let on = prompt.id == shown?.id
+          Button { chosen = prompt.id } label: {
+            Text(verbatim: prompt.name).font(Theme.body(12, .medium)).padding(.horizontal, 11).padding(.vertical, 5)
+              .foregroundStyle(on ? Theme.background : Theme.textSecondary)
+              .background(on ? Theme.text : Color.clear)
+              .clipShape(Capsule())
+              .overlay(Capsule().stroke(on ? Color.clear : Theme.border))
+          }
+          .buttonStyle(.plain)
+        }
+      }
+      if let shown, let install = model.config?.install { CopyBox(text: addAILine(shown, install: install.command), mono: false) }
+      if thisMac, model.status?.setUp == true, !model.unconnectedHere.isEmpty {
+        Text("Or connect one that is installed here already:").font(Theme.body(13, .semibold)).foregroundStyle(Theme.textSecondary).padding(.top, 6)
+        Card(padding: 0, spacing: 0) {
+          ForEach(Array(model.unconnectedHere.enumerated()), id: \.element) { index, program in
+            if index > 0 { RowDivider() }
+            NotConnectedLine(program: program)
+          }
+        }
+      }
+    } buttons: {
+      Button("Done") { model.addingAI = false }.buttonStyle(QuietButton())
+    }
+  }
+}
+
+/// A numbered step in a sheet: its title, and what it holds under the title.
+private struct SheetStep<Content: View>: View {
+  let number: Int
+  let title: String
+  var current = false
+  @ViewBuilder var content: Content
+
+  var body: some View {
+    HStack(alignment: .top, spacing: 12) {
+      StepNumber(number: number, current: current)
+      VStack(alignment: .leading, spacing: 10) {
+        Text(verbatim: title).font(Theme.body(14, .semibold)).fixedSize(horizontal: false, vertical: true).padding(.top, 3)
+        content
+      }
+    }
+  }
+}
+
+/// Another computer's request, whose code the person entered: the computer it becomes, the code it
+/// shows, and a box for each AI found there. Approving gives each ticked AI its agent.
+private struct ApproveSheet: View {
+  @EnvironmentObject var model: AppModel
+  /// The request as it was first on show, which stays drawn while the sheet closes.
+  @State private var opened: PendingApproval?
+  @State private var answering = false
+
+  var body: some View {
+    Group {
+      if let pending = model.approval ?? opened { sheet(pending) }
+    }
+    .onAppear { opened = model.approval }
+  }
+
+  private func sheet(_ pending: PendingApproval) -> some View {
+    let request = pending.request
+    return SheetFrame(width: 560) {
+      VStack(spacing: 6) {
+        ComputerMark(thisMac: false, size: 30).foregroundStyle(Theme.textSecondary).padding(.bottom, 6)
+        Text(verbatim: "Add \(request.device) to your devices?").font(Theme.display(22)).multilineTextAlignment(.center)
+        Text(verbatim: request.address).font(Theme.body(12)).foregroundStyle(Theme.textTertiary).textSelection(.enabled)
+        if request.device != request.asked {
+          Text(verbatim: "It asked to be \(request.asked), which is another machine of yours.").font(Theme.body(12)).foregroundStyle(Theme.textTertiary)
+        }
+      }
+      .frame(maxWidth: .infinity)
+      VStack(spacing: 10) {
+        Text(verbatim: "Check that \(request.device) shows this code:").foregroundStyle(Theme.textSecondary)
+        Text(verbatim: pending.code).font(.system(size: 34, weight: .semibold, design: .monospaced)).textSelection(.enabled)
+          .padding(.horizontal, 36).padding(.vertical, 14)
+          .background(Theme.sunken).clipShape(RoundedRectangle(cornerRadius: Theme.radius * 1.5))
+          .overlay(RoundedRectangle(cornerRadius: Theme.radius * 1.5).stroke(Theme.divider))
+      }
+      .frame(maxWidth: .infinity)
+      .padding(.vertical, 6)
+      Text(verbatim: "AIs that get an agent on \(request.device)").font(Theme.body(13, .semibold)).foregroundStyle(Theme.textSecondary)
+      Card(padding: 0, spacing: 0) {
+        ForEach(Array(request.agents.enumerated()), id: \.element.id) { index, asked in
+          if index > 0 { RowDivider() }
+          Toggle(isOn: ticked(asked.agent, in: model)) {
+            HStack(spacing: 8) {
+              Text(verbatim: programName(asked.program) ?? asked.agent).font(Theme.body(13, .semibold))
+              Spacer()
+              Text(verbatim: asked.address).font(Theme.mono(11)).foregroundStyle(Theme.textTertiary).lineLimit(1).truncationMode(.middle)
             }
           }
-          .buttonStyle(QuietButton())
+          .toggleStyle(.checkbox)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, 16).padding(.vertical, 11)
         }
       }
-      .padding(.vertical, 2)
+      Text("Didn't start this yourself? Choose \"Not me\". Don't approve it to make it go away.")
+        .font(Theme.body(12)).foregroundStyle(Theme.warning).multilineTextAlignment(.center).frame(maxWidth: .infinity)
+    } buttons: {
+      if answering { ProgressView().controlSize(.small) }
+      Button("Not me") { answer(false) }.buttonStyle(QuietButton()).disabled(answering)
+      Button("Approve") { answer(true) }.buttonStyle(PrimaryButton()).disabled(answering || pending.ticked.isEmpty)
     }
   }
+
+  private func answer(_ approve: Bool) {
+    answering = true
+    Task {
+      await model.answerHere(approve: approve)
+      answering = false
+    }
+  }
+}
+
+// ---- people -------------------------------------------------------------------------------
+
+/// The field where the person asks someone to connect, by their email.
+struct ConnectField: View {
+  @EnvironmentObject var model: AppModel
+  /// Called once the request is on its way.
+  var sent: () -> Void = {}
+  @State private var address = ""
+
+  var body: some View {
+    HStack(spacing: 8) {
+      TextField("Their work email", text: $address)
+        .textFieldStyle(.plain).padding(8).background(Theme.input).clipShape(RoundedRectangle(cornerRadius: Theme.radius))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.border))
+      Button("Send request") {
+        let to = address.trimmingCharacters(in: .whitespaces)
+        address = ""
+        Task { await model.connect(to) }
+        sent()
+      }
+      .buttonStyle(PrimaryButton())
+      .disabled(!address.contains("@"))
+    }
+  }
+}
+
+struct PersonLine: View {
+  let person: Person
+  var body: some View {
+    HStack(spacing: 6) {
+      Icon(svg: IconSVG.person, size: 14).foregroundStyle(Theme.textTertiary)
+      Text(verbatim: person.email).font(Theme.body(13, .medium)).textSelection(.enabled)
+      if let name = person.name, !name.isEmpty { Text(verbatim: "“\(name)”").foregroundStyle(Theme.textSecondary) }
+      VerifiedMark(verified: person.verified)
+    }
+  }
+}
+
+/// The people the person's AIs exchange work with: the requests that wait for the person, their
+/// contacts, and the requests they sent. Asking someone is a sheet.
+struct PeopleView: View {
+  @EnvironmentObject var model: AppModel
+  @State private var connecting = false
+  @State private var confirming: Person?
+  @State private var removing: Person?
+
+  var body: some View {
+    let people = model.people
+    Group {
+      if people.contacts.isEmpty, people.incoming.isEmpty, people.outgoing.isEmpty {
+        Empty(icon: IconSVG.person, title: "No one yet", text: "Send someone a request, and you can message each other once they accept.", action: ("Connect someone", { connecting = true }))
+      } else {
+        Page(title: "People", action: ("Connect someone", { connecting = true })) {
+          if !people.incoming.isEmpty {
+            Card {
+              Text("Requests").font(Theme.body(13, .semibold))
+              ForEach(people.incoming) { person in
+                HStack(spacing: 8) {
+                  PersonLine(person: person)
+                  Spacer()
+                  Button("Decline") { Task { await model.answer(person, accept: false) } }.buttonStyle(QuietButton())
+                  Button("Accept") {
+                    // Someone who signed in proved the address. Anyone else is confirmed by the person first.
+                    if person.verified == true { Task { await model.answer(person, accept: true) } } else { confirming = person }
+                  }
+                  .buttonStyle(PrimaryButton())
+                }
+              }
+            }
+          }
+          if !people.contacts.isEmpty || !people.outgoing.isEmpty {
+            Card {
+              Text("Contacts").font(Theme.body(13, .semibold))
+              ForEach(people.contacts) { person in
+                ContactRow(person: person, remove: { removing = person })
+              }
+              ForEach(people.outgoing) { person in
+                HStack(spacing: 10) {
+                  Avatar(person: person)
+                  VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: person.email).font(Theme.body(13, .semibold)).textSelection(.enabled)
+                    Text("Waiting for them to accept").font(Theme.body(12)).foregroundStyle(Theme.textTertiary)
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    .sheet(isPresented: $connecting) { ConnectSheet().environmentObject(model) }
+    .confirmationDialog("Accept \(confirming?.email ?? "") as a contact?", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })) {
+      Button("Accept") { if let person = confirming { Task { await model.answer(person, accept: true) } } }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("This address is not verified. Accept only when you know the request is from them, for example because they told you through another channel.")
+    }
+    .confirmationDialog("Remove \(removing?.email ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
+      Button("Remove", role: .destructive) { if let person = removing { Task { await model.remove(person) } } }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("Neither of you can message the other until you connect again.")
+    }
+  }
+}
+
+/// "1 AI", "3 AIs".
+func ais(_ count: Int) -> String { "\(count) AI\(count == 1 ? "" : "s")" }
+
+/// A person's circle with their initials, or the first letter of their email.
+private struct Avatar: View {
+  let person: Person
+
+  var body: some View {
+    let words = (person.name ?? "").split(separator: " ")
+    let letters = words.isEmpty ? String(person.email.prefix(1)) : String(words.prefix(2).compactMap(\.first))
+    Text(verbatim: letters.uppercased()).font(Theme.body(11, .semibold)).foregroundStyle(Theme.textSecondary)
+      .frame(width: 32, height: 32)
+      .background(Circle().fill(Theme.input))
+      .overlay(Circle().stroke(Theme.border))
+  }
+}
+
+/// A contact: who they are, how many AIs they have, and the full address of each when opened.
+private struct ContactRow: View {
+  let person: Person
+  let remove: () -> Void
+  @State private var open = false
+
+  var body: some View {
+    let named = person.name.flatMap { $0.isEmpty ? nil : $0 }
+    let agents = person.agents ?? []
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 10) {
+        Avatar(person: person)
+        VStack(alignment: .leading, spacing: 2) {
+          HStack(spacing: 6) {
+            Text(verbatim: named ?? person.email).font(Theme.body(13, .semibold)).textSelection(.enabled)
+            if person.verified == true { Circle().fill(Theme.success).frame(width: 7, height: 7).help("They signed in, so this address is theirs") }
+          }
+          Text(verbatim: [named == nil ? nil : person.email, person.agents.map { ais($0.count) }].compactMap { $0 }.joined(separator: " · "))
+            .font(Theme.body(12)).foregroundStyle(Theme.textTertiary)
+        }
+        Spacer()
+        if !agents.isEmpty {
+          Button { open.toggle() } label: {
+            Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).rotationEffect(.degrees(open ? 90 : 0))
+              .frame(width: 22, height: 22).contentShape(Rectangle())
+          }
+          .buttonStyle(.plain).foregroundStyle(Theme.textTertiary)
+          .help(open ? "Hide their AIs' addresses" : "Show their AIs' addresses")
+        }
+        Menu {
+          Button("Remove…", role: .destructive, action: remove)
+        } label: {
+          Icon(svg: IconSVG.more, size: 14)
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+      }
+      if open {
+        // One line each, because a full address is long and a person can have ten agents.
+        ForEach(agents, id: \.address) { agent in
+          HStack(spacing: 6) {
+            Text(verbatim: agent.address).font(Theme.mono(11)).foregroundStyle(Theme.textSecondary).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+            if agent.isDefault { Pill(text: "default", color: Theme.brand).help("A message to \(person.email) reaches this agent") }
+          }
+          .padding(.leading, 42)
+        }
+      }
+    }
+    .padding(.vertical, 2)
+  }
+}
+
+/// Asking someone to connect, by their email.
+private struct ConnectSheet: View {
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    SheetFrame(width: 460) {
+      Text("Connect with someone").font(Theme.display(20))
+      Text("They get a request. You can message each other once they accept.").foregroundStyle(Theme.textSecondary)
+      ConnectField(sent: { dismiss() })
+    } buttons: {
+      Button("Cancel") { dismiss() }.buttonStyle(QuietButton())
+    }
+  }
+}
+
+// ---- this Mac and other computers --------------------------------------------------------
+
+/// "Claude Code", "Claude Code and Codex", "Claude Code, Codex and Hermes".
+func spoken(_ names: [String]) -> String {
+  names.count < 2 ? names.joined() : names.dropLast().joined(separator: ", ") + " and " + names.last!
 }
 
 /// This Mac before it has an agent: what setting it up does, and the button that starts it. Without
@@ -853,14 +1356,7 @@ struct ApproveHere: View {
     Text(verbatim: "\(becomes)\(renamed) Tick the AIs that get an agent.")
       .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
     ForEach(request.agents) { asked in
-      Toggle(isOn: Binding(
-        get: { pending.ticked.contains(asked.agent) },
-        set: { on in
-          guard var changed = model.approval else { return }
-          if on { changed.ticked.insert(asked.agent) } else { changed.ticked.remove(asked.agent) }
-          model.approval = changed
-        }
-      )) {
+      Toggle(isOn: ticked(asked.agent, in: model)) {
         HStack(spacing: 8) {
           Text(verbatim: programName(asked.program) ?? asked.agent).font(Theme.body(13, .medium))
           Text(verbatim: asked.address).font(Theme.mono()).foregroundStyle(Theme.textSecondary).lineLimit(1).truncationMode(.middle)
@@ -889,32 +1385,30 @@ struct ApproveHere: View {
   }
 }
 
+/// Whether an AI of the request on show is ticked, as its box shows and changes it.
+@MainActor func ticked(_ agent: String, in model: AppModel) -> Binding<Bool> {
+  Binding(
+    get: { model.approval?.ticked.contains(agent) == true },
+    set: { on in
+      if on { model.approval?.ticked.insert(agent) } else { model.approval?.ticked.remove(agent) }
+    }
+  )
+}
+
 /// What a person pastes into a terminal on another computer: the installer, then setup, which
 /// opens the relay's page there. An install command that the relay does not know is shown as it is.
 func setupCommand(_ install: String) -> String {
   install.hasPrefix("(") ? install : "\(install) && ~/.handoff/bin/handoff setup"
 }
 
-struct AddComputerCard: View {
-  var body: some View {
-    Card {
-      Text("Add a computer").font(Theme.body(13, .semibold))
-      AddComputer()
-    }
-  }
-}
-
 /// How another computer joins: the command to paste into a terminal there, and, for one without a
 /// browser, the code it shows, which the person approves here.
 struct AddComputer: View {
   @EnvironmentObject var model: AppModel
-  @State private var code = ""
 
   var body: some View {
     if !model.relayHasSignIn, model.config != nil {
-      Text("This relay makes accounts without sign-in. To add a computer, run this in a terminal here with a name for it, and follow what it prints:")
-        .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
-      CopyBox(text: "~/.handoff/bin/handoff agents invite <a name for that computer>")
+      InviteWithoutSignIn()
     } else if let install = model.config?.install {
       Text("On each of your other computers, paste this into a terminal. It installs Handoff and opens a page on that computer, where you approve it.")
         .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
@@ -924,23 +1418,43 @@ struct AddComputer: View {
       if let pending = model.approval, !pending.thisMac {
         ApproveHere(pending: pending)
       } else {
-        HStack(spacing: 8) {
-          TextField("", text: $code, prompt: Text(verbatim: "ABCD-EFGH").foregroundStyle(Theme.textTertiary))
-            .textFieldStyle(.plain).font(Theme.mono()).padding(8).background(Theme.input).clipShape(RoundedRectangle(cornerRadius: Theme.radius))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.border))
-          Button("Continue") {
-            if let typed = AppModel.linkCode(code) {
-              code = ""
-              Task { await model.reviewCode(typed) }
-            }
-          }
-          .buttonStyle(QuietButton())
-          .disabled(AppModel.linkCode(code) == nil)
-        }
+        CodeField()
         if let done = model.approvedElsewhere { Text(verbatim: done).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true) }
       }
     } else {
       Text("The relay could not be reached, so the line for another computer is not shown.").foregroundStyle(Theme.textTertiary)
+    }
+  }
+}
+
+/// On a relay without sign-in, how another computer joins: an invite made here, in a terminal.
+struct InviteWithoutSignIn: View {
+  var body: some View {
+    Text("This relay makes accounts without sign-in. To add a computer, run this in a terminal here with a name for it, and follow what it prints:")
+      .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+    CopyBox(text: "~/.handoff/bin/handoff agents invite <a name for that computer>")
+  }
+}
+
+/// The field for the code that a computer without a browser shows, whose request the person then
+/// reviews here.
+struct CodeField: View {
+  @EnvironmentObject var model: AppModel
+  @State private var code = ""
+
+  var body: some View {
+    HStack(spacing: 8) {
+      TextField("", text: $code, prompt: Text(verbatim: "ABCD-EFGH").foregroundStyle(Theme.textTertiary))
+        .textFieldStyle(.plain).font(Theme.mono()).padding(8).background(Theme.input).clipShape(RoundedRectangle(cornerRadius: Theme.radius))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.border))
+      Button("Continue") {
+        if let typed = AppModel.linkCode(code) {
+          code = ""
+          Task { await model.reviewCode(typed) }
+        }
+      }
+      .buttonStyle(QuietButton())
+      .disabled(AppModel.linkCode(code) == nil)
     }
   }
 }
