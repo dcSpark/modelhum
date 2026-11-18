@@ -34,47 +34,61 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-      # Every history of the rules in spec/addresses.md and privacy.md. The checker needs Java 21,
-      # which the runner has next to its default Java.
-      - name: Check the models of addresses, keys and channels
+
+  # Each model of spec/ in a job of its own, so that they run at once. The checker needs Java 21,
+  # which the runner has next to its default Java.
+  models:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The rules in spec/addresses.md. Its histories run against the relay: each step has to
+          # get the model's answer, and leave the relay holding what the model holds.
+          - { name: Address model, model: addresses, random: true, replay: test/addresses-replay.test.ts, histories: 5000 }
+          # The rules in spec/privacy.md. Its histories run against the client's trust core.
+          - { name: Key model, model: keys, random: false, replay: test/trust-replay.test.ts, histories: 5000 }
+          # Rule A-21. Its histories run against the client, and besides the random ones, one
+          # history ends in each answer of the model, so 100 random ones are enough.
+          - { name: Channel model, model: channels, random: true, replay: test/channels-replay.test.ts, histories: 100 }
+    env:
+      QUINT: npx --yes @informalsystems/quint@0.33.1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - name: Use Java 21
         run: |
           if [ -z "${JAVA_HOME_21_X64:-}" ]; then
             echo "::error::This runner has no Java 21, which the model checker needs."
             exit 1
           fi
-          export JAVA_HOME="$JAVA_HOME_21_X64" PATH="$JAVA_HOME_21_X64/bin:$PATH"
-          npx --yes @informalsystems/quint@0.33.1 verify spec/addresses.qnt --invariant=allRules --backend=tlc
-          # Deeper than every history can be checked: random ones of 12 steps.
-          npx --yes @informalsystems/quint@0.33.1 run spec/addresses.qnt --invariant=allRules --step=anyLength --max-steps=12 --max-samples=100000
-          npx --yes @informalsystems/quint@0.33.1 verify spec/keys.qnt --invariant=allRules --backend=tlc
-          npx --yes @informalsystems/quint@0.33.1 verify spec/channels.qnt --invariant=allRules --backend=tlc
-          npx --yes @informalsystems/quint@0.33.1 run spec/channels.qnt --invariant=allRules --step=anyLength --max-steps=12 --max-samples=100000
-          # A relay that lies from the first message does read. The model must keep showing that.
-          if npx --yes @informalsystems/quint@0.33.1 run spec/keys.qnt --invariant=relayNeverReadsOrForges > /dev/null 2>&1; then
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+      - name: Check every history of the model
+        run: $QUINT verify spec/${{ matrix.model }}.qnt --invariant=allRules --backend=tlc
+      # Deeper than every history can be checked: random ones of 12 steps.
+      - name: Check random histories of 12 steps
+        if: matrix.random
+        run: $QUINT run spec/${{ matrix.model }}.qnt --invariant=allRules --step=anyLength --max-steps=12 --max-samples=100000
+      # A relay that lies from the first message does read. The model must keep showing that.
+      - name: Check that the model still finds the first-use attack
+        if: matrix.model == 'keys'
+        run: |
+          if $QUINT run spec/keys.qnt --invariant=relayNeverReadsOrForges > /dev/null 2>&1; then
             echo "::error::The model no longer finds the first-use attack that spec/privacy.md describes."
             exit 1
           fi
-      # The model proves its rules about itself. This holds the client's trust core to the model:
-      # each step of 5,000 random histories has to come out the same in both.
-      - name: Run the key model's histories against the client
+      # The model proves its rules about itself. Each step of its histories has to come out the
+      # same in the code.
+      - name: Run the model's histories against the code
         env:
-          QUINT: npx --yes @informalsystems/quint@0.33.1
-          HANDOFF_MODEL_HISTORIES: "5000"
-        run: node --test --test-reporter=spec test/trust-replay.test.ts
-      # The same for the relay: each step of 5,000 random histories of the address model has to
-      # get the model's answer from the relay, and leave the relay holding what the model holds.
-      - name: Run the address model's histories against the relay
-        env:
-          QUINT: npx --yes @informalsystems/quint@0.33.1
-          HANDOFF_MODEL_HISTORIES: "5000"
-        run: node --test --test-reporter=spec test/addresses-replay.test.ts
-      # The same for the client's channels: each step of 300 random histories of the channel
-      # model has to give the model's answer, and each session has to list what the model says.
-      - name: Run the channel model's histories against the client
-        env:
-          QUINT: npx --yes @informalsystems/quint@0.33.1
-          HANDOFF_MODEL_HISTORIES: "300"
-        run: node --test --test-reporter=spec test/channels-replay.test.ts
+          HANDOFF_MODEL_HISTORIES: ${{ matrix.histories }}
+        run: node --test --test-reporter=spec ${{ matrix.replay }}
 
   client:
     name: Client binary

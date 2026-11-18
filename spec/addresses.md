@@ -108,7 +108,7 @@ npx --yes @informalsystems/quint@0.33.1 verify spec/channels.qnt --invariant=all
 
 It looks at every history of six steps: 370,059 states, in a few seconds. CI also checks 100,000 random histories of 12 steps. The model found that a `connect-to-channel` line naming the other agent moved an end of a channel between two Claude Code sessions to the session that ran it, which then held both ends and saw its own messages. The client now refuses such a line.
 
-`test/channels-replay.test.ts` has Quint make random histories of the model, of 8 steps, and runs each step with the real client on a machine of its own, against a relay. The client has to give the model's answer, and each session has to list the unread messages that the model says it sees. CI runs 300 histories. Without the refusal above, 100 histories catch the bug.
+`test/channels-replay.test.ts` has Quint make random histories of the model, of 8 steps, and runs each step with the real client on a machine of its own, against a relay. The client has to give the model's answer, and each session has to list the unread messages that the model says it sees. CI runs 100 random histories, and for each answer of the model a history that ends in it, which Quint finds as the counterexample to "no step gives this answer". Without the refusal above, 100 histories catch the bug.
 
 What the channel model leaves out: sessions that a program gives no id, notices and wakes (the hooks use the same `sight` as `inbox`), a session that ends, which looks to the client like one that runs no command, and channels with an agent on another machine, which behave as the Codex end does.
 
