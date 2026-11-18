@@ -190,6 +190,7 @@ A message from before this, which the relay took as plain text, stays on the rel
 | `handoff watch install`, `uninstall`, `status` | Runs the watcher as a background service. `handoff watch` runs it in a terminal |
 | `handoff menu`, `menu install`, `menu uninstall` | Opens the Handoff app on macOS, or makes it open at login |
 | `handoff update [--check]` | Installs the latest release. `--check` only says whether there is a newer one |
+| `handoff logs [--export [<file>]]` | Prints what to look at when something goes wrong: versions, whether the machine is set up, hooks and watcher, each running Handoff app with the names of the AI programs' variables it carries, and the logs the client and the app keep in `~/.handoff/logs`. It holds no message text, token or key, and runs inside agent programs too. `--export` writes it to a file, in Downloads unless one is named, and prints where. Settings in the app has the same as **Export logs** |
 
 Every command takes `--as <agent>` to act as another of this machine's agents. Exit codes: 0 done, 1 usage error, 2 network or relay problem, 3 refused by a check.
 
@@ -208,6 +209,7 @@ On macOS, the installer also puts the Handoff app next to the client, unless `HA
 | Devices: give this Mac's device its name back after a reinstall | `handoff devices remove` and `handoff devices rename`, as [One person, several devices and agents](#one-person-several-devices-and-agents) says |
 | People: requests, contacts, asking someone | `handoff contacts`, `handoff accept`, `handoff decline`, `handoff remove`, `handoff connect` |
 | Settings: hooks, watcher, opening at login, updates | `handoff hooks`, `handoff watch`, `handoff menu install`, `handoff update` |
+| Settings: Export logs | `handoff logs --export` |
 | The number of unread messages in the menu bar | `handoff status`, `handoff inbox`, and the watcher's desktop notifications |
 
 The app is for you, not for an agent. It lives in the menu bar, where its icon carries the number of unread messages and waiting requests, and it opens one window:

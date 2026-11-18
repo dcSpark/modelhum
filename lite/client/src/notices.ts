@@ -13,7 +13,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { api, appProgram, Exit, EXIT, flag, fullAddress, home, KINDS, loadConfig, loadStored, only, out, plural, readStdin, readyAsMachine, RelayError, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
+import { api, appProgram, Exit, EXIT, flag, fullAddress, home, KINDS, loadConfig, loadStored, logFailure, only, out, plural, readStdin, readyAsMachine, RelayError, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 import { learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 
@@ -663,8 +663,9 @@ export async function notice(args: Args): Promise<void> {
     if (mode === "hook") await hookAnnounce(config, session, input);
     else if (mode === "waiter") await hookWaiter(config, session);
     else hookGate(session, input);
-  } catch {
-    // Quiet on purpose.
+  } catch (e) {
+    // Quiet on purpose, and in the log, which is the only place it shows.
+    logFailure(`notice ${mode}`, 0, e);
   }
 }
 
