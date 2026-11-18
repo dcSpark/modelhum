@@ -135,8 +135,8 @@ async function keysOfKey(config: Config, sign: string): Promise<KeyAnswer | null
 /** What GET /v1/messages/<id> and GET /v1/sent give for a message. */
 export type FullMessage = MessageInfo & { sealed?: unknown; envelope?: unknown; fromAnswer?: unknown; title?: unknown; body?: unknown };
 
-const MESSAGE_ID = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/;
-const THREAD_ID = /^thr_[0-9A-HJKMNP-TV-Z]{26}$/;
+export const MESSAGE_ID = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/;
+export const THREAD_ID = /^thr_[0-9A-HJKMNP-TV-Z]{26}$/;
 
 // An envelope's parts are printed, so they have to be of their form and nothing else.
 function envelopeOf(raw: unknown): Envelope | null {
