@@ -774,7 +774,7 @@ struct AddComputerCard: View {
           ComputersCard.ApproveHere(pending: pending)
         } else {
           HStack(spacing: 8) {
-            TextField("ABCD-EFGH", text: $code)
+            TextField("", text: $code, prompt: Text(verbatim: "ABCD-EFGH").foregroundStyle(Theme.textTertiary))
               .textFieldStyle(.plain).font(Theme.mono()).padding(8).background(Theme.input).clipShape(RoundedRectangle(cornerRadius: Theme.radius))
               .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.border))
             Button("Continue") {

@@ -159,10 +159,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if let index = arguments.firstIndex(of: "--do"), index + 1 < arguments.count {
         let code = await perform(arguments[index + 1], Array(arguments[(index + 2)...]))
         if let picture = arguments.firstIndex(of: "--picture"), picture < index, picture + 1 < arguments.count {
-          // Tall enough for Connections to show its cards, and laid out before it is drawn.
-          NSApp.windows.first { $0.identifier?.rawValue.contains("main") == true }?.setContentSize(NSSize(width: 1040, height: 1240))
-          try? await Task.sleep(nanoseconds: 1_200_000_000)
-          if !savePicture(to: arguments[picture + 1]) { exit(2) }
+          // In front, as a run with --picture alone is, and laid out before it is drawn. A window
+          // that is not ready yet gets a few more tries.
+          NSApp.activate(ignoringOtherApps: true)
+          NSApp.windows.first { $0.identifier?.rawValue.contains("main") == true }?.makeKeyAndOrderFront(nil)
+          var saved = false
+          for _ in 0..<4 where !saved {
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            saved = savePicture(to: arguments[picture + 1])
+          }
+          if !saved { exit(2) }
         }
         exit(code)
       }
@@ -312,16 +318,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// Keeps running in the menu bar when the window is closed.
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
-  /// Draws the app's own window into a file. Nothing else on the screen is captured.
+  /// Draws the app's own window into a file. Nothing else on the screen is captured. Says on
+  /// standard error why it could not, which is all a test on another machine has to go by.
   @MainActor private func savePicture(to path: String, sheet: Bool = false, menuBar: Bool = false) -> Bool {
+    let why = { (reason: String) -> Bool in
+      let seen = NSApp.windows.map { "\($0.className) \($0.isVisible ? "shown" : "hidden") \(Int($0.frame.width))x\(Int($0.frame.height))" }.joined(separator: ", ")
+      FileHandle.standardError.write(Data("picture: \(reason). Windows: \(seen)\n".utf8))
+      return false
+    }
     // The item in the menu bar is a small window of its own.
     let windows = menuBar ? NSApp.windows.filter { $0.className.contains("StatusBar") } : NSApp.windows.filter { $0.isVisible && $0.frame.height > 300 && (!sheet || $0.isSheet) }
-    guard let window = windows.max(by: { $0.frame.width < $1.frame.width }),
-          let view = window.contentView,
-          let image = view.bitmapImageRepForCachingDisplay(in: view.bounds)
-    else { return false }
+    guard let window = windows.max(by: { $0.frame.width < $1.frame.width }) else { return why("no window to draw") }
+    guard let view = window.contentView, view.bounds.width > 0, view.bounds.height > 0, let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return why("the window has nothing to draw") }
     view.cacheDisplay(in: view.bounds, to: image)
-    guard let data = image.representation(using: .png, properties: [:]) else { return false }
-    return (try? data.write(to: URL(fileURLWithPath: path))) != nil
+    guard let data = image.representation(using: .png, properties: [:]) else { return why("the drawing could not be made into a PNG") }
+    do {
+      try data.write(to: URL(fileURLWithPath: path))
+      return true
+    } catch {
+      return why("the file could not be written: \(error.localizedDescription)")
+    }
   }
 }
