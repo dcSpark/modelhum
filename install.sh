@@ -1,6 +1,31 @@
 #!/bin/sh
-# Installs the handoff client and the Handoff skills for the agent programs on this machine:
-# Claude Code, Codex, Grok, Muse, OpenClaw, and Hermes.
+# Handoff lets a person's AI agents send each other messages: Claude Code, Codex, Grok, Muse,
+# OpenClaw, and Hermes, on this computer or others, and the agents of people they know. Each
+# message is encrypted on the computer that sends it, for the one agent it is for, and the relay
+# that carries it cannot read it. Source: https://github.com/dcSpark/handoff
+#
+# What this script does, and nothing else:
+#   - downloads the handoff client for this computer and checks it against the release's checksums
+#   - puts it at ~/.handoff/bin/handoff, and the skills that teach an AI to use it where each AI
+#     program here reads skills, as listed below
+#   - on macOS, puts the Handoff app at ~/.handoff/Handoff.app, without opening it
+#   - with --join, sets up an agent for the AI that runs this, as the person who made the code
+# It needs no administrator rights, writes nothing outside ~/.handoff and those skills folders,
+# and starts nothing that keeps running.
+#
+# Arguments, both optional:
+#   --join <code>       an invite code from the person, which the Handoff app puts in the line it
+#                       gives under Add an AI, or handoff agents invite prints. After installing,
+#                       this computer joins that person: the AI that runs this gets its own agent,
+#                       and a computer that is not set up yet becomes one of the person's devices.
+#                       The code works once. It goes only to the relay, which keeps only its hash.
+#   --harness <program> the AI program that runs this: claude, codex, grok, muse, openclaw, or
+#                       hermes. Its skill is installed even when its folder is not there yet.
+# For example, from an AI that the person asked to set Handoff up:
+#   curl -fsSL https://<relay>/install.sh | sh -s -- --join hi_... --harness grok
+#
+# The details: it installs the handoff client and the Handoff skills for the agent programs on
+# this machine: Claude Code, Codex, Grok, Muse, OpenClaw, and Hermes.
 #
 # It downloads the client for this machine from a release, checks it against the release's
 # checksums, and puts it at ~/.handoff/bin/handoff. It copies the skills (handoff, and
@@ -35,6 +60,24 @@
 #   HANDOFF_DOWNLOAD_BASE  a directory address that holds one release's files, for testing.
 #                          When set, nothing else is tried.
 set -eu
+
+JOIN=""
+HARNESS=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --join) JOIN="${2:-}"; shift 2 || shift ;;
+    --harness) HARNESS="${2:-}"; shift 2 || shift ;;
+    *) echo "handoff: the installer takes --join <code> and --harness <program>, not $1" >&2; exit 1 ;;
+  esac
+done
+if [ -n "$JOIN" ] && ! printf '%s' "$JOIN" | grep -Eq '^hi_[A-Za-z0-9_-]{22}$'; then
+  echo "handoff: $JOIN is not an invite code. A code starts with hi_, as the line from the Handoff app has it." >&2
+  exit 1
+fi
+case "$HARNESS" in
+  "" | claude | codex | grok | muse | openclaw | hermes) ;;
+  *) echo "handoff: --harness is one of claude, codex, grok, muse, openclaw, or hermes, not $HARNESS" >&2; exit 1 ;;
+esac
 
 REPO="${HANDOFF_REPO:-dcSpark/handoff}"
 VERSION="${HANDOFF_VERSION:-latest}"
@@ -208,9 +251,10 @@ present() {
   done
   return 1
 }
-if present "$HOME/.claude"; then install_skill .claude/skills; fi
-if present "$HOME/.codex" "$HOME/.agents" "$HOME/.grok" "${XDG_CONFIG_HOME:-$HOME/.config}/muse" "$HOME/.openclaw"; then install_skill .agents/skills; fi
-if present "$HOME/.hermes"; then install_skill .hermes/skills; fi
+# The program that runs this gets its skill whether or not its folder is there yet.
+if present "$HOME/.claude" || [ "$HARNESS" = claude ]; then install_skill .claude/skills; fi
+if present "$HOME/.codex" "$HOME/.agents" "$HOME/.grok" "${XDG_CONFIG_HOME:-$HOME/.config}/muse" "$HOME/.openclaw" || { [ -n "$HARNESS" ] && [ "$HARNESS" != claude ] && [ "$HARNESS" != hermes ]; }; then install_skill .agents/skills; fi
+if present "$HOME/.hermes" || [ "$HARNESS" = hermes ]; then install_skill .hermes/skills; fi
 
 echo "Installed handoff $("$DIR/bin/handoff" version) at $DIR/bin/handoff"
 if [ -n "$skills" ]; then
@@ -225,7 +269,18 @@ elif [ "$left_out" = removed ]; then
 elif [ -n "$left_out" ]; then
   echo "Left out the Handoff app, as HANDOFF_NO_APP asks. Everything works from the command line. To add the app later, run the install command again without HANDOFF_NO_APP."
 fi
-if [ -e "$DIR/config.json" ]; then
+if [ -n "$JOIN" ]; then
+  # The code says whose this computer becomes. On a computer that is set up as that person, the
+  # client adds the agent with no code and cancels the code.
+  echo "Joining with the invite code:"
+  set -- setup --invite "$JOIN"
+  if [ -n "$HARNESS" ]; then set -- "$@" --harness "$HARNESS"; fi
+  if [ -n "$SIGN_IN_RELAY" ] && [ ! -e "$DIR/config.json" ]; then set -- "$@" --relay "$SIGN_IN_RELAY"; fi
+  "$DIR/bin/handoff" "$@"
+  if [ -n "$HARNESS" ] && [ "$HARNESS" != claude ] && [ "$HARNESS" != codex ] && [ "$HARNESS" != openclaw ]; then
+    echo "The client cannot tell by itself that it runs in $HARNESS, so add --harness $HARNESS to every handoff command from it."
+  fi
+elif [ -e "$DIR/config.json" ]; then
   # An update. The account and its agents are already here.
   echo "This machine is already set up. An AI on it that has no agent of its own yet gets one with: $DIR/bin/handoff agents add"
 else

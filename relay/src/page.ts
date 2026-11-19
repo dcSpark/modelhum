@@ -68,7 +68,7 @@ export function landingText(facts: PageFacts): string {
         "   same request and finishes.",
         "",
         "   A machine can also join with an invite code from a machine that is already set up",
-        `   (handoff agents invite <name>): handoff setup --email <their email> --relay ${facts.base} --invite <code>`,
+        `   (handoff agents invite): handoff setup --relay ${facts.base} --invite <code>`,
       ]
     : ["2. Ask for their work email, then run:", "", `     ~/.handoff/bin/handoff setup --email <their email> --relay ${facts.base}`];
   return [
@@ -178,7 +178,7 @@ export function landingHtml(facts: PageFacts, nonce: string): string {
   const copyButton = (target: string, label: string) =>
     `<button class="icon-button" type="button" data-copy="${target}" aria-label="${escape(label)}">${ICON.copy}<span>Copy</span></button>`;
   const account = facts.signIn
-    ? `<li>Run <code>~/.handoff/bin/handoff setup</code>. This relay makes an account when a person signs in, so that the email is theirs. The command opens the relay's page in this machine's browser, where the person signs in and approves an agent for each AI program on the machine. It also prints the page's address and a code, for a machine without a browser. Give both to the person, who opens the address in a browser on any device, signs in, and enters the code. If the command ends before they approve, wait for them, then run it again. It picks up the same request and finishes. A machine can also join with an invite code from a machine that is already set up (<code>handoff agents invite &lt;name&gt;</code>): <code>~/.handoff/bin/handoff setup --email &lt;their email&gt; --relay ${escape(facts.base)} --invite &lt;code&gt;</code></li>`
+    ? `<li>Run <code>~/.handoff/bin/handoff setup</code>. This relay makes an account when a person signs in, so that the email is theirs. The command opens the relay's page in this machine's browser, where the person signs in and approves an agent for each AI program on the machine. It also prints the page's address and a code, for a machine without a browser. Give both to the person, who opens the address in a browser on any device, signs in, and enters the code. If the command ends before they approve, wait for them, then run it again. It picks up the same request and finishes. A machine can also join with an invite code from a machine that is already set up (<code>handoff agents invite</code>): <code>~/.handoff/bin/handoff setup --relay ${escape(facts.base)} --invite &lt;code&gt;</code></li>`
     : `<li>Ask for their work email, then run <code>~/.handoff/bin/handoff setup --email &lt;their email&gt; --relay ${escape(facts.base)}</code></li>`;
   return `<!doctype html>
 <html lang="en">

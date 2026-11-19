@@ -37,6 +37,22 @@ struct InstallPrompt: Decodable, Identifiable, Hashable {
   let prompt: String
 }
 
+/// An invite code that the app made for the line in Add an AI (rule A-13). id is null when the
+/// client made it, on a relay where the person does not sign in.
+struct InviteCode: Decodable {
+  let code: String
+  let id: String?
+  let expires: Double?
+}
+
+/// An invite code that waits to be used, as the relay lists it. The code itself is not kept.
+struct WaitingCode: Decodable, Identifiable, Hashable {
+  let id: String
+  let device: String?
+  let expires: Double?
+  let made: Double
+}
+
 /// One of a person's agents, as the relay lists it and as the client lists a contact's.
 struct AgentAddress: Decodable, Hashable {
   let device: String
@@ -317,6 +333,11 @@ final class AppModel: ObservableObject {
   @Published var addingDevice = false
   /// Whether Add an AI is open, for the computer on show in Devices.
   @Published var addingAI = false
+  /// The invite code that the line in Add an AI carries, how many minutes a new one lasts (nil:
+  /// until it is used), and the codes that wait to be used (rule A-13).
+  @Published var aiCode: InviteCode?
+  @Published var aiCodeMinutes: Int? = 15
+  @Published var waitingCodes: [WaitingCode] = []
   /// Whether the setup screen fills the window. It does from the start on a Mac that is not set
   /// up, and stays until the person presses Done, also once the Mac is set up.
   @Published var onboarding = false
@@ -910,6 +931,56 @@ final class AppModel: ObservableObject {
     } else {
       await runClient(client)
     }
+  }
+
+  /// Makes the code for the line in Add an AI, lasting as long as the person chose. The code
+  /// names no device, so it joins whatever computer the AI runs on. The one it replaces is
+  /// cancelled, so that it does not wait on.
+  func makeAICode() async {
+    if let old = aiCode?.id { await cancelCode(old) }
+    aiCode = nil
+    if signedIn {
+      do {
+        aiCode = try await post("/v1/agents/invites", ["minutes": aiCodeMinutes.map { $0 as Any } ?? NSNull()])
+      } catch {
+        problem = error.localizedDescription
+      }
+      await loadWaitingCodes()
+    } else {
+      let result = await tool.run(["agents", "invite", "--expires", aiCodeMinutes.map { "\($0)m" } ?? "never"])
+      if result.code != 0 { problem = result.complaint; return }
+      if let found = result.out.range(of: #"hi_[A-Za-z0-9_-]{22}"#, options: .regularExpression) {
+        aiCode = InviteCode(code: String(result.out[found]), id: nil, expires: nil)
+      }
+    }
+  }
+
+  /// The codes that wait, which the relay lists to the person who is signed in. A code on show
+  /// that was used, cancelled, or ran out is not shown any more.
+  func loadWaitingCodes() async {
+    guard signedIn else { return }
+    struct Listed: Decodable { let invites: [WaitingCode] }
+    do {
+      let listed: Listed = try await get("/v1/agents/invites")
+      waitingCodes = listed.invites
+      if let id = aiCode?.id, !waitingCodes.contains(where: { $0.id == id }) { aiCode = nil }
+    } catch {
+      problem = error.localizedDescription
+    }
+  }
+
+  func cancelCode(_ id: String) async {
+    guard signedIn else { return }
+    struct Done: Decodable { let state: String? }
+    do {
+      let _: Done = try await post("/v1/agents/invites/cancel", ["id": id])
+    } catch let refused as RelayProblem where refused.code == "no_such_invite" {
+      // It was used or ran out meanwhile.
+    } catch {
+      problem = error.localizedDescription
+    }
+    if aiCode?.id == id { aiCode = nil }
+    await loadWaitingCodes()
   }
 
   private func request(_ path: String, method: String, body: [String: Any]?, person: Bool) async throws -> Data {

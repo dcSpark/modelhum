@@ -28,6 +28,13 @@ module addresses {
   // made is the agents it became.
   type Request = { machine: str, device: str, chosen: bool, names: List[str], state: str, placed: str, shown: str, made: Set[int] }
 
+  // An invite code that waits to be used (A-13). n tells the codes that wait apart: the first of
+  // 1, 2, ... that no code that waits has, so that two codes made in either order are the same
+  // state. device is the device that
+  // its machine becomes, or "" when the code names none and the machine names itself. A code
+  // that is lasting never ends by time; the others do, after the minutes the person chose.
+  type Invite = { n: int, device: str, lasting: bool }
+
   // nico@example.com, nico@example.com/studio, nico@example.com/studio/claude
   type Address = Bare | Short(str) | Full({ device: str, name: str })
 
@@ -188,8 +195,8 @@ module addresses {
   var identity: Identity
   var requests: int -> Request
   var nextRequest: int
-  // The devices that an invite code waits for (A-13).
-  var invites: Set[str]
+  // The invite codes that wait to be used (A-13).
+  var invites: Set[Invite]
   // For each request that the person looked at in the browser, the device that the page showed.
   var seen: int -> str
   // What the relay answered the last request: ok, or the error that it refused with.
@@ -215,7 +222,7 @@ module addresses {
     }
   }
 
-  action become(i: Identity, rs: int -> Request, inv: Set[str], said: str): bool = all {
+  action become(i: Identity, rs: int -> Request, inv: Set[Invite], said: str): bool = all {
     identity' = i,
     requests' = rs,
     invites' = inv,
@@ -262,7 +269,7 @@ module addresses {
     all {
       if (there == Set()) refuse("no_such_device")
       else if (byAgent and there == identity.agents) refuse("last_agent")
-      else become(withAgents(identity, identity.agents.exclude(there)), requests, invites.exclude(Set(device)), "ok"),
+      else become(withAgents(identity, identity.agents.exclude(there)), requests, invites.filter(x => x.device != device), "ok"),
       seen' = seen,
       nextRequest' = nextRequest,
     },
@@ -334,27 +341,59 @@ module addresses {
     },
   }
 
-  // A code for a machine that holds no agent yet, for a device that the identity does not have (A-13).
+  // A code for a machine that holds no agent yet (A-13). It names a device that the identity does
+  // not have, or none. A new code for a device takes the place of the one before for it. The
+  // identity has at most as many codes waiting as it has places for agents.
   action invite = {
-    nondet device = NAMED.oneOf()
+    // A device that the identity may have, one that it does not, or none. Only a code for none
+    // lasts until it is used here, as the Handoff app makes them. The relay takes both kinds
+    // for both, and the model is smaller.
+    nondet device = Set("studio", "laptop", "").oneOf()
+    nondet picked = Set(true, false).oneOf()
+    val lasting = picked and device == ""
+    val others = invites.filter(x => device == "" or x.device != device)
+    val n = 1.to(LIMIT).filter(k => not(others.exists(x => x.n == k))).fold(LIMIT + 1, (m, k) => if (k < m) k else m)
     all {
-      if (deviceExists(identity, requests, device)) refuse("device_taken")
+      if (device != "" and deviceExists(identity, requests, device)) refuse("device_taken")
       else if (full(identity, requests, 0, 1)) refuse("too_many_agents")
-      else become(identity, requests, invites.union(Set(device)), "ok"),
+      else if (others.size() >= LIMIT) refuse("too_many_invites")
+      else become(identity, requests, others.union(Set({ n: n, device: device, lasting: lasting })), "ok"),
       seen' = seen,
       nextRequest' = nextRequest,
     }
   }
 
-  // A code that is refused is not used up.
+  // The device that a machine becomes with a code that names none: the name it chose, or the
+  // computer's own name, and when another machine has that, the first of its numbers that none has (A-15).
+  pure def placeFor(i: Identity, rs: int -> Request, machine: str, names: List[str]): str = {
+    val first = names.foldl("", (got, d) => if (got == "" and not(deviceTaken(i, rs, d, machine, 0, 0))) d else got)
+    if (first == "") names[0] else first
+  }
+
+  // The code says whose identity it is, so the machine names no email. A code that is refused is
+  // not used up.
   action claim = all {
     invites != Set(),
-    nondet device = invites.oneOf()
+    nondet code = invites.oneOf()
     nondet machine = MACHINES.oneOf()
     nondet name = NAMES.oneOf()
+    nondet chosen = Set(true, false).oneOf()
+    nondet named = NAMED.oneOf()
+    val device = if (code.device != "") code.device else placeFor(identity, requests, machine, if (chosen) [named] else NUMBERED)
     val said = admit(identity, requests, device, [name], machine, 0)
     all {
-      if (said == "ok") become(withAgent(identity, device, name, machine), requests, invites.exclude(Set(device)), said) else refuse(said),
+      if (said == "ok") become(withAgent(identity, device, name, machine), requests, invites.exclude(Set(code)), said) else refuse(said),
+      seen' = seen,
+      nextRequest' = nextRequest,
+    },
+  }
+
+  // The person, or one of their agents, cancels a code that waits.
+  action cancel = all {
+    invites != Set(),
+    nondet code = invites.oneOf()
+    all {
+      become(identity, requests, invites.exclude(Set(code)), "ok"),
       seen' = seen,
       nextRequest' = nextRequest,
     },
@@ -436,17 +475,17 @@ module addresses {
     },
   }
 
-  // Every code and request ends: none lasts more than 20 minutes.
+  // Every request ends, and so does every code but the lasting ones.
   action timePasses = all {
-    or { requests != Map(), invites != Set() },
-    become(identity, Map(), Set(), "ok"),
+    or { requests != Map(), invites.exists(x => not(x.lasting)) },
+    become(identity, Map(), invites.filter(x => x.lasting), "ok"),
     seen' = Map(),
     nextRequest' = nextRequest,
   }
 
   action request = any {
     addAgent, removeAgent, removeDevice, setDefault, setDeviceDefault, renameAgent, renameDevice, move,
-    invite, claim, ask, look, approve, decline, collect, timePasses,
+    invite, claim, cancel, ask, look, approve, decline, collect, timePasses,
   }
 
   action step = all { steps < STEPS, steps' = steps + 1, request }

@@ -90,7 +90,10 @@ export const LIMITS = {
   nameChars: 40,
   agentChars: 24,
   agentsPerAccount: 10,
+  /** How long an invite code lasts when the person does not choose (rule A-13). */
   inviteMinutes: 15,
+  /** The longest a code can be made to last, other than until it is used. */
+  inviteLongestMinutes: 365 * 24 * 60,
   /** How long a machine's request for an agent waits for the person, and then for the machine to collect the agent (rule A-18). */
   linkMinutes: 10,
   linkMisses: 10,
@@ -130,6 +133,12 @@ const AGENT_TABLES = [
   `CREATE UNIQUE INDEX IF NOT EXISTS agents_device_default ON agents (account, device) WHERE device_default = 1`,
 ];
 
+// An invite code (rule A-13). device is the device that its machine becomes, or null when the
+// machine names itself. expires_at is null for a code that the person made to last until it is
+// used or cancelled.
+const INVITES_TABLE = `CREATE TABLE IF NOT EXISTS agent_invites (
+     code_hash TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT, expires_at INTEGER, made_at INTEGER NOT NULL)`;
+
 const SCHEMA = [
   // token_hash dates from when an account held one token. Tokens now belong to agents, and
   // this column only holds a marker that is different for every account.
@@ -143,8 +152,7 @@ const SCHEMA = [
   // The address a removed agent had, kept while a message can still name that agent.
   `CREATE TABLE IF NOT EXISTS former_agents (
      id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, name TEXT NOT NULL, removed_at INTEGER NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS agent_invites (
-     code_hash TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
+  INVITES_TABLE,
   // A machine's request for its agents, which its person approves in a browser (rule A-18). The
   // person enters the code, and the machine collects the agents with the poll secret. agents is
   // a JSON list of the agents it asks for, each with its program, and after the approval of the
@@ -694,6 +702,16 @@ export function createRelay(opts: RelayOptions): Relay {
   // that shape, and a request now asks for several (rule A-18). A request lasts minutes, so the
   // ones that wait end here, and the table is made again below.
   if (has("SELECT agent FROM link_requests LIMIT 1") && !has("SELECT agents FROM link_requests LIMIT 1")) sql.run("DROP TABLE link_requests");
+  // A relay from before codes could name no device or last until used has every code with both.
+  // They are kept, made when they were.
+  if (has("SELECT device FROM agent_invites LIMIT 1") && !has("SELECT made_at FROM agent_invites LIMIT 1")) {
+    sql.tx(() => {
+      sql.run("ALTER TABLE agent_invites RENAME TO agent_invites_before");
+      sql.run(INVITES_TABLE);
+      sql.run(`INSERT INTO agent_invites (code_hash, account, device, expires_at, made_at) SELECT code_hash, account, device, expires_at, expires_at - ${LIMITS.inviteMinutes * 60 * 1000} FROM agent_invites_before`);
+      sql.run("DROP TABLE agent_invites_before");
+    });
+  }
   for (const statement of SCHEMA) sql.run(statement);
 
   // A relay that started before agents existed gets the two agent columns on its messages, and
@@ -767,7 +785,7 @@ export function createRelay(opts: RelayOptions): Relay {
     lastCleanup = t;
     sql.run("DELETE FROM messages WHERE created_at < ?", t - LIMITS.keepDays * DAY);
     sql.run("DELETE FROM contact_requests WHERE state != 'pending' AND closed_at < ?", t - LIMITS.keepDays * DAY);
-    sql.run("DELETE FROM agent_invites WHERE expires_at < ?", t);
+    sql.run("DELETE FROM agent_invites WHERE expires_at IS NOT NULL AND expires_at < ?", t);
     sql.run("DELETE FROM link_requests WHERE expires_at < ?", t);
     sql.run("DELETE FROM link_misses WHERE at < ?", t - LIMITS.linkMissMinutes * 60 * 1000);
     // Every message that names a removed agent is older than the day it was removed.
@@ -1194,40 +1212,92 @@ export function createRelay(opts: RelayOptions): Relay {
   }
 
   // For a machine that holds no token of the account yet: an agent that is set up, or the
-  // person, makes a code for a device, and the machine trades the code for its first agent's
-  // token. The code works once and for a short time. The machine becomes a device of its own,
-  // so the code names a device that the identity does not have.
+  // person, makes a code, and the machine trades the code for its first agent's token (rule
+  // A-13). The code works once. It lasts the minutes that its maker chose, 15 unless they chose,
+  // or until it is used or cancelled when they chose null. It names the device that its machine
+  // becomes, which the identity does not have yet, or none, and the machine then names itself.
   function inviteDevice(call: Call): Response {
     const me = authenticateEither(call);
-    const device = deviceIn(bodyOf(call));
-    if (deviceExists(me.id, device)) {
+    const body = bodyOf(call);
+    const device = body.device === undefined || body.device === null ? null : parseDevice(body.device);
+    const minutes = inviteMinutesIn(body);
+    if (device !== null && deviceExists(me.id, device)) {
       throw new HttpError(409, "device_taken", `this identity has a device named ${device} already, and a device is one machine. Name the new machine something else: handoff agents invite <name>`);
     }
     if (full(me.id)) throw tooManyAgents();
+    // A new code for a device takes the place of the one before for it.
+    const others = openInvites(me.id).filter((i) => device === null || i.device !== device);
+    if (others.length >= agentLimit) {
+      throw new HttpError(409, "too_many_invites", `this identity has ${others.length} invite codes that wait to be used, which is as many as it may have. Cancel one first: handoff agents invites`);
+    }
     const { value: code, hash: codeHash } = fresh(call).invite;
-    const expires = now() + LIMITS.inviteMinutes * 60 * 1000;
+    const made = now();
+    const expires = minutes === null ? null : made + minutes * 60 * 1000;
     sql.tx(() => {
-      sql.run("DELETE FROM agent_invites WHERE account = ? AND device = ?", me.id, device);
-      sql.run("INSERT INTO agent_invites (code_hash, account, device, expires_at) VALUES (?, ?, ?, ?)", codeHash, me.id, device, expires);
+      if (device !== null) sql.run("DELETE FROM agent_invites WHERE account = ? AND device = ?", me.id, device);
+      sql.run("INSERT INTO agent_invites (code_hash, account, device, expires_at, made_at) VALUES (?, ?, ?, ?, ?)", codeHash, me.id, device, expires, made);
     });
-    return json(201, { email: me.email, device, code, expires });
+    return json(201, { email: me.email, device, code, id: codeHash, expires });
   }
 
+  /** How long a new code lasts: the minutes that the body gives, 15 when it gives none, or null for until it is used. */
+  function inviteMinutesIn(body: Record<string, unknown>): number | null {
+    const minutes = body.minutes;
+    if (minutes === undefined) return LIMITS.inviteMinutes;
+    if (minutes === null) return null;
+    if (typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < 1 || minutes > LIMITS.inviteLongestMinutes) {
+      throw new HttpError(400, "bad_minutes", `minutes is how long the code lasts, a whole number from 1 to ${LIMITS.inviteLongestMinutes}, or null for until it is used`);
+    }
+    return minutes;
+  }
+
+  type InviteRow = { code_hash: string; device: string | null; expires_at: number | null; made_at: number };
+  const openInvites = (account: string) =>
+    sql.all<InviteRow>("SELECT code_hash, device, expires_at, made_at FROM agent_invites WHERE account = ? AND (expires_at IS NULL OR expires_at >= ?) ORDER BY made_at, rowid", account, now());
+
+  /** The codes that wait to be used. A code itself is not kept, so each is told by its id. */
+  function listInvites(call: Call): Response {
+    const me = authenticateEither(call);
+    const invites = openInvites(me.id).map((i) => ({ id: i.code_hash, device: i.device, expires: i.expires_at, made: i.made_at }));
+    return json(200, { invites });
+  }
+
+  function cancelInvite(call: Call): Response {
+    const me = authenticateEither(call);
+    const id = bodyOf(call).id;
+    if (typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id)) throw new HttpError(400, "bad_id", "id is the id of a code, as handoff agents invites lists it");
+    if (!openInvites(me.id).some((i) => i.code_hash === id)) throw new HttpError(404, "no_such_invite", "no code with that id waits to be used");
+    sql.run("DELETE FROM agent_invites WHERE account = ? AND code_hash = ?", me.id, id);
+    return json(200, { state: "cancelled" });
+  }
+
+  // The code says whose identity it is. A machine that sends the email too, as clients before
+  // codes without a device did, has to send that identity's.
   function claimAgent(call: Call): Response {
     const body = bodyOf(call);
-    const email = parseEmail(body.email);
+    const email = body.email === undefined ? null : parseEmail(body.email);
     const agent = parseAgent(body.agent);
     const machine = parseMachine(body.machine);
     const bad = new HttpError(403, "bad_invite", "this invite code is not valid any more; make a new one with handoff agents invite");
     const codeHash = call.claimHash;
     if (codeHash === null) throw bad;
     const { value: token, hash: tokenHash } = fresh(call).token;
-    const invite = sql.all<{ account: string; device: string; expires_at: number }>("SELECT account, device, expires_at FROM agent_invites WHERE code_hash = ?", codeHash)[0];
+    const invite = sql.all<InviteRow & { account: string }>("SELECT * FROM agent_invites WHERE code_hash = ?", codeHash)[0];
     const account = invite ? accountById(invite.account) : undefined;
-    if (!invite || !account || account.email !== email || invite.expires_at < now()) throw bad;
+    if (!invite || !account || (email !== null && account.email !== email) || (invite.expires_at !== null && invite.expires_at < now())) throw bad;
+    const chosen = body.chosen === true;
+    let device: string;
+    if (invite.device !== null) {
+      if (chosen && body.device !== invite.device) {
+        throw new HttpError(400, "bad_device", `this code is for the device ${invite.device}, which was named when the code was made. Leave out --device.`);
+      }
+      device = invite.device;
+    } else {
+      device = place(account, deviceIn(body), chosen, machine);
+    }
     // A code that is refused here, for a taken name or a full identity, is not used up.
     const made = sql.tx(() => {
-      const made = addAgent(account, invite.device, agent, tokenHash, machine);
+      const made = addAgent(account, device, agent, tokenHash, machine);
       sql.run("DELETE FROM agent_invites WHERE code_hash = ?", codeHash);
       return made;
     });
@@ -1300,13 +1370,18 @@ export function createRelay(opts: RelayOptions): Relay {
    * the identity cannot take there, by the checks that every new agent passes.
    */
   function placeLink(me: Account, link: LinkRow, names: string[]): string {
-    const agents = agentsOf(me.id);
-    const held = heldFor(me.id, link.code_hash);
-    const free = (device: string) => !agents.some((a) => a.device === device && keepsOff(a, link.machine)) && !held.some((h) => h.placed === device && h.machine !== link.machine);
-    const devices = link.chosen === 1 ? [link.device] : Array.from({ length: agentLimit + 1 }, (_, i) => numbered(link.device, i + 1));
-    const device = devices.find(free) ?? link.device;
+    const device = place(me, link.device, link.chosen === 1, link.machine, link.code_hash);
     admit(me, device, names, link.machine, link.code_hash);
     return device;
+  }
+
+  /** The device that a machine that names `asked` joins as: that name when it was chosen, or else the first of it, -2, -3, and so on that no other machine has (rule A-15). */
+  function place(me: Account, asked: string, chosen: boolean, machine: string, link: string | null = null): string {
+    const agents = agentsOf(me.id);
+    const held = heldFor(me.id, link);
+    const free = (device: string) => !agents.some((a) => a.device === device && keepsOff(a, machine)) && !held.some((h) => h.placed === device && h.machine !== machine);
+    const devices = chosen ? [asked] : Array.from({ length: agentLimit + 1 }, (_, i) => numbered(asked, i + 1));
+    return devices.find(free) ?? asked;
   }
 
   const deviceAddress = (email: string, device: string) => `${email}/${device}`;
@@ -1922,14 +1997,20 @@ export function createRelay(opts: RelayOptions): Relay {
   //
   //   GET  /v1/config            anyone  -> { version, signUp, clerk, install, downloads }
   //   POST /v1/accounts          anyone  { email, name?, device, machine: MACHINE, agent?, joinCode? } -> 201 { id, email, name, ...AGENT, token }
-  //   POST /v1/agents/claim      anyone  { email, code, agent, machine: MACHINE } -> 201 { id, email, name, ...AGENT, token }
+  //   POST /v1/agents/claim      anyone  { code, agent, machine: MACHINE, device?, chosen?, email? } -> 201 { id, email, name, ...AGENT, token }
+  //                              device and chosen name the device for a code that names none;
+  //                              email, when given, has to be the code's identity's.
   //   GET  /v1/me                agent   -> { id, email, name, verified_at, ...AGENT, keys: KEYS | null, statement: STATEMENT | null, machine: MACHINE | null, agents: AGENT[] }
   //                              keys and statement are what the relay holds for the calling
   //                              agent, and machine the machine its device is.
   //   GET  /v1/agents            either  -> { you: AGENT | null, agents: AGENT[] }
   //   POST /v1/agents            either  { device, agent, machine: MACHINE } -> 201 { email, name, ...AGENT, token }
   //                              the person may leave machine out, and the agent joins the device's.
-  //   POST /v1/agents/invites    either  { device } -> 201 { email, device, code, expires }   409 device_taken for a device that exists
+  //   POST /v1/agents/invites    either  { device?, minutes? } -> 201 { email, device, code, id, expires }   409 device_taken for a device that exists
+  //                              minutes is 15 when left out, and null for until the code is used.
+  //                              device and expires are null when the code names none, or does not end.
+  //   GET  /v1/agents/invites    either  -> { invites: [{ id, device, expires, made }] }   the codes that wait
+  //   POST /v1/agents/invites/cancel either { id } -> { state: "cancelled" }   404 no_such_invite
   //   POST /v1/agents/remove     either  { device, agent } -> { state: "removed" }
   //   POST /v1/agents/rename     either  { device, agent, to } -> { state: "renamed", ...AGENT }
   //   POST /v1/agents/default    either  { device, agent } -> { state: "default", ...AGENT }   the email now reaches it
@@ -2026,6 +2107,8 @@ export function createRelay(opts: RelayOptions): Relay {
     if (method === "POST" && path === "/v1/agents/default") return setDefault(call, "identity");
     if (method === "POST" && path === "/v1/agents/move") return moveAgent(call);
     if (method === "POST" && path === "/v1/agents/invites") return inviteDevice(call);
+    if (method === "GET" && path === "/v1/agents/invites") return listInvites(call);
+    if (method === "POST" && path === "/v1/agents/invites/cancel") return cancelInvite(call);
     if (method === "POST" && path === "/v1/agents/claim") return claimAgent(call);
     if (method === "POST" && path === "/v1/links") return requestLink(call);
     if (method === "POST" && path === "/v1/links/poll") return collectLink(call);

@@ -939,13 +939,26 @@ private struct AddDeviceSheet: View {
   }
 }
 
-/// The line that adds an AI on a computer that is set up: the installer, which gives the AI the
-/// skill, then its own agent. On such a computer the installer gives no next step that an AI
-/// would follow, so the line names the second one. An AI that cannot tell Handoff which program it
-/// is says so with --harness, as the relay's own lines say.
-func addAILine(_ prompt: InstallPrompt, install: String) -> String {
-  let harness = prompt.prompt.contains("--harness") ? " You are running in \(prompt.name), so add `--harness \(prompt.id)` to every handoff command." : ""
-  return "Set up Handoff for me on this computer. Run `\(install)`, then run `~/.handoff/bin/handoff agents add`, and follow what they print.\(harness)"
+/// The line that adds an AI wherever it runs: the installer, which gives the AI the skill and
+/// then joins with the code, so the AI gets its own agent with nothing more to approve (rule
+/// A-13). A computer that is set up as the person needs no code, and the client cancels it. One
+/// that is not becomes another of the person's devices. An AI that cannot tell Handoff which
+/// program it is says so with --harness, as the relay's own lines say.
+func addAILine(_ prompt: InstallPrompt, install: String, code: String) -> String {
+  let command = install.hasSuffix("| sh")
+    ? "\(install) -s -- --join \(code) --harness \(prompt.id)"
+    : "\(install) && ~/.handoff/bin/handoff setup --invite \(code) --harness \(prompt.id)"
+  let harness = prompt.prompt.contains("--harness") ? " After that, add `--harness \(prompt.id)` to every handoff command you run." : ""
+  return "Handoff lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address with the invite code in this command: `\(command)`. Tell me what it prints.\(harness)"
+}
+
+/// How long the code in a new line lasts, as the person picks it. nil is until it is used.
+let codeLifetimes: [(label: String, minutes: Int?)] = [("15 minutes", 15), ("1 hour", 60), ("1 day", 24 * 60), ("7 days", 7 * 24 * 60), ("until it is used", nil)]
+
+/// When a code was made, and until when it works.
+func codeSummary(_ code: WaitingCode) -> String {
+  let time = { (ms: Double) in Date(timeIntervalSince1970: ms / 1000).formatted(date: .abbreviated, time: .shortened) }
+  return "Made \(time(code.made)), " + (code.expires.map { "works until \(time($0))" } ?? "works until it is used")
 }
 
 /// Adding an AI to the computer on show: the line to paste into that AI, for any of the programs
@@ -963,8 +976,8 @@ private struct AddAISheet: View {
     let taken = Set((device?.agents ?? []).compactMap { agent in agent.program ?? (programs.contains { $0.id == agent.name } ? agent.name : nil) })
     let shown = prompts.first { $0.id == chosen } ?? prompts.first { !taken.contains($0.id) } ?? prompts.first
     SheetFrame {
-      Text(verbatim: "Add an AI to \(name)").font(Theme.display(20))
-      Text(verbatim: "Paste this into the AI you want to add, on \(name). It installs the Handoff skill, and the AI gives itself its own address. There is nothing more to approve.")
+      Text("Add an AI").font(Theme.display(20))
+      Text(verbatim: "Paste this into the AI you want to add, on \(name) or on a computer of its own. It installs Handoff, and the invite code in it gives the AI its own address. There is nothing more to approve.")
         .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
       HStack(spacing: 6) {
         ForEach(prompts) { prompt in
@@ -979,7 +992,43 @@ private struct AddAISheet: View {
           .buttonStyle(.plain)
         }
       }
-      if let shown, let install = model.config?.install { CopyBox(text: addAILine(shown, install: install.command), mono: false) }
+      if let shown, let install = model.config?.install {
+        if let code = model.aiCode {
+          CopyBox(text: addAILine(shown, install: install.command, code: code.code), mono: false)
+        } else {
+          HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text("Making the invite code…").foregroundStyle(Theme.textSecondary)
+          }
+        }
+        HStack(spacing: 6) {
+          Text("The code works once, and lasts").foregroundStyle(Theme.textSecondary)
+          // A new lifetime makes a new code, and the one before is cancelled.
+          let lifetime = Binding(get: { model.aiCodeMinutes }, set: { minutes in
+            model.aiCodeMinutes = minutes
+            Task { await model.makeAICode() }
+          })
+          Picker("", selection: lifetime) {
+            ForEach(codeLifetimes, id: \.label) { lifetime in Text(lifetime.label).tag(lifetime.minutes) }
+          }
+          .labelsHidden().fixedSize()
+        }
+        .font(Theme.body(12))
+      }
+      if !model.waitingCodes.isEmpty {
+        Text("Codes that wait to be used").font(Theme.body(13, .semibold)).foregroundStyle(Theme.textSecondary).padding(.top, 6)
+        Card(padding: 0, spacing: 0) {
+          ForEach(Array(model.waitingCodes.enumerated()), id: \.element.id) { index, code in
+            if index > 0 { RowDivider() }
+            HStack(spacing: 12) {
+              Text(verbatim: codeSummary(code) + (code.id == model.aiCode?.id ? ", the one in the line" : "")).font(Theme.body(12)).foregroundStyle(Theme.textSecondary)
+              Spacer()
+              Button("Cancel") { Task { await model.cancelCode(code.id) } }.buttonStyle(QuietButton())
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8)
+          }
+        }
+      }
       if thisMac, model.status?.setUp == true, !model.unconnectedHere.isEmpty {
         Text("Or connect one that is installed here already:").font(Theme.body(13, .semibold)).foregroundStyle(Theme.textSecondary).padding(.top, 6)
         Card(padding: 0, spacing: 0) {
@@ -991,6 +1040,11 @@ private struct AddAISheet: View {
       }
     } buttons: {
       Button("Done") { model.addingAI = false }.buttonStyle(QuietButton())
+    }
+    .task {
+      // A line is ready when the sheet opens. A code that was used or ran out is made again.
+      await model.loadWaitingCodes()
+      if model.aiCode == nil { await model.makeAICode() }
     }
   }
 }
