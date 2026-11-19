@@ -12,3 +12,11 @@ The person works on this Mac while you do. Do not open a window, a menu bar item
 ## Tests never touch the real setup
 
 Use a temp directory for `HOME` and `HANDOFF_HOME`. Never read or write the real `~/.handoff`. Never contact the deployed relay from a test or a repro.
+
+## Comments
+
+When a comment explains surprising behavior in code we own, first try a clearer name, type, or function boundary. Delete narration, section banners, commented-out code, and explanations made redundant by the change.
+
+Keep license notices, tool directives, and comments consumed as data. For example, the archived model documentation reads invariant descriptions from TLA+ comments. Keep public API contracts and short explanations of external constraints that a reader could miss. Name the platform, protocol, or dependency that imposes the constraint and link to the relevant issue or specification when it explains why.
+
+Treat a lint or TypeScript suppression as a finding. Fix the underlying type or behavior when the rule protects correctness or safety. Keep a narrow suppression only for a demonstrable false positive or a style-only exception. When a comment says “do not remove,” trace what depends on it and use a type, test, or runtime check when the project can enforce the requirement.
