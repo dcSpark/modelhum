@@ -21,8 +21,8 @@ export interface Pin {
    * with these keys are still shown. They get an address again with a newer statement.
    */
   address: string | null;
-  /** Whether the two people compared the codes of these keys and they matched (rule P-10). */
-  compared: boolean;
+  /** The person's comparison of these keys, independent of their current address (P-10). */
+  comparison: "unchecked" | "matched" | "mismatched";
   /** The time of the newest statement seen from these keys. An older one is not believed. The empty text is older than any. */
   statedAt: string;
 }
@@ -61,7 +61,7 @@ export function reaches(asked: string, address: string): boolean {
  *   older    they are remembered, and the statement is older than one seen from them before.
  *   look up  other keys are remembered there. Where the relay says those are now decides it.
  */
-type Placed = { state: "known" | "first"; pins: Pins } | { state: "changed" | "older" } | { state: "look up"; keys: PublicKeys };
+type Placed = { state: "known" | "first"; pins: Pins } | { state: "changed" | "older" | "mismatched" } | { state: "look up"; keys: PublicKeys };
 
 /**
  * `incumbent` is the relay's answer for the keys that are remembered at the address, asked by
@@ -76,6 +76,7 @@ function place(pins: Pins, answer: KeyAnswer, incumbent: KeyAnswer | null | unde
   const email = emailOf(address);
   const self = pins.find((pin) => pin.email === email && sameKeys(pin.keys, keys));
   if (self && statement.at < self.statedAt) return { state: "older" };
+  if (self?.comparison === "mismatched") return { state: "mismatched" };
   const holder = pins.find((pin) => pin.address === address && pin !== self);
   let moved = pins;
   if (holder) {
@@ -92,7 +93,7 @@ function place(pins: Pins, answer: KeyAnswer, incumbent: KeyAnswer | null | unde
     moved = pins.map((pin) => (pin === holder ? { ...pin, address: incumbent.address, statedAt: incumbent.statement.at } : pin));
   }
   if (self) return { state: "known", pins: moved.map((pin) => (pin === self ? { ...pin, address, statedAt: statement.at } : pin)) };
-  return { state: "first", pins: [...moved, { keys, email, address, compared: false, statedAt: statement.at }] };
+  return { state: "first", pins: [...moved, { keys, email, address, comparison: "unchecked", statedAt: statement.at }] };
 }
 
 // ---- sending -------------------------------------------------------------------------------
@@ -107,7 +108,7 @@ function place(pins: Pins, answer: KeyAnswer, incumbent: KeyAnswer | null | unde
  *   first use       this machine has no keys for that agent yet (rule P-9).
  *   changed         it remembers other keys there (rule P-8).
  */
-export type SendRefusal = "wrong address" | "bad statement" | "not the writer" | "first use" | "changed";
+export type SendRefusal = "wrong address" | "bad statement" | "not the writer" | "first use" | "changed" | "mismatched";
 
 export type SendDecision =
   | { do: "send"; to: string; keys: PublicKeys; pins: Pins; first: boolean }
@@ -135,7 +136,8 @@ export function decideSend(pins: Pins, asked: string, answer: KeyAnswer, opts: S
     case "older":
       return refuse("bad statement");
     case "changed":
-      return refuse("changed");
+    case "mismatched":
+      return refuse(placed.state);
     case "first":
       return opts.newAgent ? { do: "send", to: answer.address, keys: answer.keys, pins: placed.pins, first: true } : refuse("first use");
     case "known":
@@ -193,7 +195,7 @@ export type Signer = "this agent" | "pinned" | "remembered" | "first use";
  *   unsigned         from before encryption, on a machine that does not show such messages.
  *   unsigned, known  from before encryption, as from someone whose keys this machine knows.
  */
-export type HoldReason = "unknown form" | "relabelled" | "not for this" | "no keys" | "wrong address" | "bad statement" | "forged" | "changed" | "does not open" | "unsigned" | "unsigned, known";
+export type HoldReason = "unknown form" | "relabelled" | "not for this" | "no keys" | "wrong address" | "bad statement" | "forged" | "changed" | "does not open" | "unsigned" | "unsigned, known" | "mismatched";
 
 export type OpenDecision =
   | {
@@ -271,6 +273,7 @@ export function decideOpen(pins: Pins, me: Reader, m: Received, opts: OpenOption
   const pin = remembered.find((candidate) => signedBy(sealed, e, candidate.keys.sign));
   if (pin) {
     const at = pin.address ?? e.from;
+    if (pin.comparison === "mismatched") return hold("mismatched", at);
     return open("to", pin.keys, pin.address === null ? "remembered" : "pinned", pin.address !== null && pin.address !== e.from ? pin.address : null, { address: at, keys: pin.keys }, pins);
   }
 
@@ -286,7 +289,8 @@ export function decideOpen(pins: Pins, me: Reader, m: Received, opts: OpenOption
     case "older":
       return hold("bad statement", answer.address);
     case "changed":
-      return hold("changed", answer.address);
+    case "mismatched":
+      return hold(placed.state, answer.address);
     case "first":
     case "known":
       return open("to", answer.keys, placed.state === "first" ? "first use" : "pinned", answer.address !== e.from ? answer.address : null, { address: answer.address, keys: answer.keys }, placed.pins);
@@ -295,7 +299,7 @@ export function decideOpen(pins: Pins, me: Reader, m: Received, opts: OpenOption
 
 // ---- the person's word ---------------------------------------------------------------------
 
-export type TrustDecision = { do: "trust"; address: string; keys: PublicKeys; already: boolean; pins: Pins } | { do: "refuse"; why: "wrong address" | "bad statement"; address: string };
+export type TrustDecision = { do: "trust"; address: string; keys: PublicKeys; already: boolean; pins: Pins } | { do: "refuse"; why: "wrong address" | "bad statement" | "mismatched"; address: string };
 
 /**
  * `handoff contacts trust`: the person accepts the keys that the relay gives for an address now
@@ -309,8 +313,9 @@ export function decideTrust(pins: Pins, asked: string, answer: KeyAnswer): Trust
   const email = emailOf(address);
   const self = pins.find((pin) => pin.email === email && sameKeys(pin.keys, keys));
   if (self && statement.at < self.statedAt) return { do: "refuse", why: "bad statement", address };
+  if (self?.comparison === "mismatched") return { do: "refuse", why: "mismatched", address };
   const others = pins.filter((pin) => pin !== self).map((pin) => (pin.address === address ? { ...pin, address: null } : pin));
-  const trusted = self ? { ...self, address, statedAt: statement.at } : { keys, email, address, compared: false, statedAt: statement.at };
+  const trusted: Pin = self ? { ...self, address, statedAt: statement.at } : { keys, email, address, comparison: "unchecked", statedAt: statement.at };
   return { do: "trust", address, keys, already: self?.address === address, pins: [...others, trusted] };
 }
 
@@ -322,7 +327,8 @@ export const pinAt = (pins: Pins, address: string): Pin | undefined => pins.find
  * agent's own machine shows, and says whether they matched (rule P-10). Null when no keys are
  * remembered there.
  */
-export function decideCompared(pins: Pins, address: string, matches: boolean): Pins | null {
-  if (!pinAt(pins, address)) return null;
-  return pins.map((pin) => (pin.address === address ? { ...pin, compared: matches } : pin));
+export function decideCompared(pins: Pins, address: string, matches: boolean, expected?: PublicKeys): Pins | null {
+  const current = pinAt(pins, address);
+  if (!current || (expected && !sameKeys(current.keys, expected))) return null;
+  return pins.map((pin) => (pin === current ? { ...pin, comparison: matches ? "matched" : "mismatched" } : pin));
 }

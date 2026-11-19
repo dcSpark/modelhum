@@ -3,7 +3,7 @@
 // the core's types, and the one step that runs a decision of the core and keeps the pins it
 // returns. The decisions themselves are all in trust.ts.
 //
-// keys.json in the state folder holds the pins, as { "v": 2, "pins": Pin[] }. It holds public
+// keys.json in the state folder holds the pins, as { "v": 3, "pins": Pin[] }. It holds public
 // keys only. The keys of this machine's own agents are in config.json, and count as pins here.
 
 import { readFileSync } from "node:fs";
@@ -22,7 +22,7 @@ const isPin = (value: unknown): value is Pin => {
     isPublicKeys(pin?.keys) &&
     typeof pin.email === "string" &&
     (pin.address === null || (typeof pin.address === "string" && FULL_ADDRESS.test(pin.address))) &&
-    typeof pin.compared === "boolean" &&
+    (pin.comparison === "unchecked" || pin.comparison === "matched" || pin.comparison === "mismatched") &&
     typeof pin.statedAt === "string" &&
     (pin.statedAt === "" || AT.test(pin.statedAt))
   );
@@ -46,8 +46,17 @@ function readPins(): Pin[] {
   } catch {
     throw unreadable();
   }
-  if (parsed?.v !== 2 || !Array.isArray(parsed.pins) || !parsed.pins.every(isPin)) throw unreadable();
-  return parsed.pins.map((pin) => ({ keys: { sign: pin.keys.sign, box: pin.keys.box }, email: pin.email, address: pin.address, compared: pin.compared, statedAt: pin.statedAt }));
+  if ((parsed?.v !== 2 && parsed?.v !== 3) || !Array.isArray(parsed.pins)) throw unreadable();
+  return parsed.pins.map((raw: unknown) => {
+    let pin = raw;
+    if (parsed.v === 2) {
+      const old = raw as { compared?: unknown } | null;
+      if (typeof old?.compared !== "boolean") throw unreadable();
+      pin = { ...old, comparison: old.compared ? "matched" : "unchecked" };
+    }
+    if (!isPin(pin)) throw unreadable();
+    return { keys: { sign: pin.keys.sign, box: pin.keys.box }, email: pin.email, address: pin.address, comparison: pin.comparison, statedAt: pin.statedAt };
+  });
 }
 
 const unreadable = () =>
@@ -61,7 +70,7 @@ function ownPins(stored: Stored | null): Pin[] {
   if (!stored?.device) return [];
   const device = stored.device;
   return Object.entries(stored.agents).flatMap(([agent, entry]) =>
-    entry.keys ? [{ keys: publicKeysOf(entry.keys), email: stored.email, address: fullAddress({ email: stored.email, device, agent }), compared: true, statedAt: "" }] : [],
+    entry.keys ? [{ keys: publicKeysOf(entry.keys), email: stored.email, address: fullAddress({ email: stored.email, device, agent }), comparison: "matched", statedAt: "" }] : [],
   );
 }
 
@@ -70,14 +79,15 @@ const isOwn = (own: Pins, pin: Pin) => own.some((mine) => mine.email === pin.ema
 /** The pins that a decision is made on: this machine's own agents, and what keys.json holds. */
 function pinsWith(own: Pins, kept: Pins): Pins {
   const taken = new Set(own.map((pin) => pin.address));
-  return [...own, ...kept.filter((pin) => !isOwn(own, pin)).map((pin) => (pin.address !== null && taken.has(pin.address) ? { ...pin, address: null } : pin))];
+  const local = own.map((pin): Pin => kept.some((p) => p.comparison === "mismatched" && p.email === pin.email && sameKeys(p.keys, pin.keys)) ? { ...pin, comparison: "mismatched" } : pin);
+  return [...local, ...kept.filter((pin) => !isOwn(own, pin)).map((pin) => (pin.address !== null && taken.has(pin.address) ? { ...pin, address: null } : pin))];
 }
 
 /** What this machine remembers now, for a command that only looks. */
 export const currentPins = (): Pins => pinsWith(ownPins(loadStored()), readPins());
 
 function writePins(own: Pins, pins: Pins): void {
-  writeAtomic(pinsFile(), `${JSON.stringify({ v: 2, pins: pins.filter((pin) => !isOwn(own, pin)) }, null, 2)}\n`);
+  writeAtomic(pinsFile(), `${JSON.stringify({ v: 3, pins: pins.filter((pin) => pin.comparison === "mismatched" || !isOwn(own, pin)) }, null, 2)}\n`);
 }
 
 /**
@@ -209,6 +219,8 @@ export function whyHeld(held: Extract<Opened, { do: "hold" }>): string {
       return `it does not open as a message from ${about} to this agent: the signature is not the sender's`;
     case "changed":
       return `the relay now gives other keys for ${about} than this machine remembers. ${howToTrust(about)}`;
+    case "mismatched":
+      return `the person reported a different key code for ${about}. Compare the codes again before accepting these keys`;
     case "does not open":
       return "it does not open with this agent's keys. Only the agent that sent a message and the agent it is for can open it";
     case "unsigned":

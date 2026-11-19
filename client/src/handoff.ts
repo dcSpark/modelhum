@@ -513,6 +513,7 @@ async function contacts(args: Args): Promise<void> {
     const answer = await keysAt(config, target.toLowerCase());
     const trusted = await decided(config, (pins) => decideTrust(pins, target, answer));
     if (trusted.do === "refuse") {
+      if (trusted.why === "mismatched") throw new Exit(EXIT.refused, `the person reported a different key code for ${trusted.address}. Compare the codes again with handoff contacts verify.`);
       out(trusted.why === "wrong address" ? `The relay answered for ${target.toLowerCase()} with ${trusted.address}, which that address does not reach.` : `The keys that the relay gives for ${trusted.address} did not sign that they are at that address now.`);
       throw new Exit(EXIT.refused, `nothing was accepted. ${NOT_EXPECTED}`);
     }
@@ -533,7 +534,11 @@ async function contacts(args: Args): Promise<void> {
       out(`It is the right agent's when its own machine shows the same code with: handoff whoami --key. The two people compare the codes away from Handoff. Then, as the person says, run: handoff contacts verify ${full} --same, or --differ`);
       return;
     }
-    await decided(config, (pins) => ({ do: "compared", pins: decideCompared(pins, full, said) ?? pins }));
+    await decided(config, (pins) => {
+      const compared = decideCompared(pins, full, said, pin.keys);
+      if (!compared) throw new Exit(EXIT.refused, `the remembered keys for ${full} changed during the comparison. Compare the current code again.`);
+      return { do: "compared", pins: compared };
+    });
     if (said) return out(`This machine now knows that the person compared the code of the keys it has for ${full}, and that it was the same.`);
     out(`The code of the keys that this machine has for ${full} differs from the one that agent's machine shows, so they are not that agent's keys.`);
     throw new Exit(EXIT.refused, NOT_EXPECTED);
@@ -857,6 +862,8 @@ function refused(why: SendRefusal, asked: string, address: string, re: string | 
     case "not the writer":
       out(`Not sent. A reply to ${re} goes to the agent on the other side of it, and ${asked} reaches another agent, ${address}. Leave out --to, or name that agent.`);
       throw new Exit(EXIT.refused, "a reply goes to the agent that wrote");
+    case "mismatched":
+      throw new Exit(EXIT.refused, `the person reported a different key code for ${address}. Compare the codes again before sending.`);
     case "first use":
       out(`Not sent. This would be the first message from this machine to ${reaching}.`);
       out("Tell the person which agent it is. To send to it, repeat the command with --new-agent.");

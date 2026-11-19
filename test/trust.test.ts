@@ -24,7 +24,7 @@ const T3 = "2026-11-15T12:00:00Z";
 
 /** What an honest relay answers for an agent: the statement its machine signed. */
 const answer = (keys: AgentKeys, address: string, at: string, signer = keys): KeyAnswer => ({ address, keys: publicKeysOf(keys), statement: signStatement(signer, address, at) });
-const pin = (keys: AgentKeys, address: string | null, statedAt: string, email = "bob@acme.test"): Pin => ({ keys: publicKeysOf(keys), email, address, compared: false, statedAt });
+const pin = (keys: AgentKeys, address: string | null, statedAt: string, email = "bob@acme.test"): Pin => ({ keys: publicKeysOf(keys), email, address, comparison: "unchecked", statedAt });
 const where = (pins: Pins) => Object.fromEntries(pins.map((p) => [p.keys.sign === claude.sign.public ? "claude" : p.keys.sign === helper.sign.public ? "helper" : p.keys.sign === fresh.sign.public ? "fresh" : "other", p.address]));
 const send = (pins: Pins, asked: string, a: KeyAnswer, opts: { newAgent?: boolean; incumbent?: KeyAnswer | null; writer?: AgentKeys } = {}) =>
   decideSend(pins, asked, a, { newAgent: opts.newAgent ?? false, incumbent: opts.incumbent, writer: opts.writer ? publicKeysOf(opts.writer) : undefined });
@@ -76,7 +76,7 @@ test("P-8: other keys at an address are refused until the person accepts them, a
   if (trusted.do !== "trust") return;
   assert.equal(trusted.already, false);
   assert.deepEqual(where(trusted.pins), { claude: null, helper: HELPER, fresh: BOB });
-  assert.equal(trusted.pins.find((p) => p.address === BOB)!.compared, false);
+  assert.equal(trusted.pins.find((p) => p.address === BOB)!.comparison, "unchecked");
   assert.equal(send(trusted.pins, BOB, reinstalled).do, "send");
   // A message that the old keys signed before is shown, as signed with keys this machine used to trust.
   const old = decideOpen(trusted.pins, me, message(claude, BOB), { plainAllowed: false });
@@ -222,10 +222,10 @@ test("P-4: an agent opens what it sent and what was encrypted for it, also at an
 
 test("P-10: the person's comparison of codes is kept for the keys at that address, and a trust of other keys starts over", () => {
   const compared = decideCompared(known, BOB, true)!;
-  assert.deepEqual(compared.map((p) => [p.address, p.compared]), [[BOB, true], [HELPER, false]]);
+  assert.deepEqual(compared.map((p) => [p.address, p.comparison]), [[BOB, "matched"], [HELPER, "unchecked"]]);
   assert.equal(decideCompared(known, "bob@acme.test/nowhere/x", true), null);
   const trusted = decideTrust(compared, BOB, answer(fresh, BOB, T2));
-  assert.deepEqual(trusted.do === "trust" && trusted.pins.map((p) => [p.address, p.compared]), [[null, true], [HELPER, false], [BOB, false]]);
+  assert.deepEqual(trusted.do === "trust" && trusted.pins.map((p) => [p.address, p.comparison]), [[null, "matched"], [HELPER, "unchecked"], [BOB, "unchecked"]]);
 });
 
 test("P-10: a mismatch follows the key through a rename and replacement until the person confirms it", () => {
