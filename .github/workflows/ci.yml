@@ -109,14 +109,20 @@ jobs:
         if: steps.mark.outputs.cache-hit == 'true'
         run: echo "Every history of this text was checked at commit $(cat .model-checked/${{ matrix.model }}), and passed."
       # A relay that lies from the first message does read. The model must keep showing that.
-      # The histories that show it are random, so this runs every time.
+      # The histories that show it are random, so this runs every time. A run that failed for
+      # another reason, such as a checker that did not start, has shown nothing, so the output
+      # has to say that the rule was broken.
       - name: Check that the model still finds the first-use attack
         if: matrix.model == 'keys'
         run: |
-          if $QUINT run spec/keys.qnt --invariant=relayNeverReadsOrForges > /dev/null 2>&1; then
-            echo "::error::The model no longer finds the first-use attack that spec/privacy.md describes."
-            exit 1
-          fi
+          out=$($QUINT run spec/keys.qnt --invariant=relayNeverReadsOrForges 2>&1) || true
+          case "$out" in
+            *"Invariant violated"*) ;;
+            *)
+              printf '%s\n' "$out" | tail -n 20
+              echo "::error::The model no longer finds the first-use attack that spec/privacy.md describes."
+              exit 1 ;;
+          esac
 
   # The second way is deeper than every history can be checked: random ones of 12 steps. They
   # are new ones in every run, so no run skips them. Every history of the key model is 6 steps
