@@ -142,6 +142,26 @@ test("retrying a join after losing its committed response finishes the same conn
   assert.match(await m.ok(["inbox"], undefined, left), new RegExp("re " + first));
 });
 
+test("recovering a self-channel join from a third session asks which end to take over", async (t) => {
+  const proxy = lyingRelay();
+  await proxy.start(relay.url);
+  t.after(() => proxy.stop());
+  const m = machine("retry-self");
+  await m.ok(["setup", "--email", "self@example.test", "--relay", proxy.url], undefined, left);
+  const [address, id] = line(await m.ok(["create-channel-here"], undefined, left));
+  const args = ["connect-to-channel", address, id];
+  proxy.lie({ post: (req, answer) => req.path === "/v1/messages" ? undefined : answer });
+  assert.equal((await m.run(args, undefined, other)).code, 2);
+  proxy.honest();
+  const third = claude("third");
+  const resumed = await m.run(args, undefined, third);
+  assert.equal(resumed.code, 3);
+  assert.match(resumed.stdout, /this session holds neither end/);
+  assert.match(await m.ok(["whoami"], undefined, other), new RegExp(id));
+  assert.doesNotMatch(await m.ok(["whoami"], undefined, third), new RegExp(id));
+  assert.match(await m.ok([...args, "--end", "joined"], undefined, third), /Moved the end/);
+});
+
 test("wait reports the first contact request that arrives while it is blocked", async () => {
   const a = machine("contact-writer"), b = machine("contact-reader");
   await a.ok(["setup", "--email", "writer@example.test"]);

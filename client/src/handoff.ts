@@ -745,7 +745,9 @@ async function connectToChannel(args: Args): Promise<void> {
       }
     }
   }
-  await finishJoin(config, session, intent.id, sent);
+  await finishJoin(config, intent.session, intent.id, sent);
+  // A different session can finish a lost join, then takes over through the normal end-selection rule.
+  if (intent.session !== session) return connectToChannel(args);
   const with_ = other === me ? "another session of this agent" : sent.to;
   out(`Connected to the channel ${channel}, with ${with_}. ${holding(config.agent, session)}`);
   out("On the channel, handoff send with no --to goes to the other end, and handoff wait waits for its reply.");

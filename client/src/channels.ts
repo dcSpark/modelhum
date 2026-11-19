@@ -160,16 +160,16 @@ export async function bindLegacyChannelOwners(): Promise<void> {
 const ownsEnd = (end: ChannelEnd, config: Config) => end.owner === config.keys.sign.public;
 
 /** Reserve a message id before asking the relay to connect the two ends. */
-export function reserveJoin(config: Config, channel: string, peer: string, session: string | null): Promise<{ id: string; retry: boolean }> {
+export function reserveJoin(config: Config, channel: string, peer: string, session: string | null): Promise<{ id: string; retry: boolean; session: string | null }> {
   return updateEnds((ends) => {
     const before = ends.find((end) => end.joining && end.channel === channel && ownsEnd(end, config));
     if (before) {
       if (before.peer !== peer) throw new Exit(EXIT.refused, `a connection to this channel is already pending for ${before.peer}`);
-      return { id: before.last!, retry: true };
+      return { id: before.last!, retry: true, session: before.session };
     }
     const id = newId("msg");
     ends.push({ channel, agent: config.agent, owner: config.keys.sign.public, session, peer, last: id, lastAt: 0, at: Date.now(), sent: [id], joining: true });
-    return { id, retry: false };
+    return { id, retry: false, session };
   });
 }
 
