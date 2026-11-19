@@ -347,20 +347,91 @@ private let clock: DateFormatter = {
   return formatter
 }()
 
-private let onlyThisMac = "These are the conversations of the agents on this Mac. What your agents on other devices send and receive is shown on those devices."
+
+private let onlyThisMac = "Conversations of the agents on this Mac. Your other devices show their own."
+
+private let timeOnly: DateFormatter = {
+  let formatter = DateFormatter()
+  formatter.dateStyle = .none
+  formatter.timeStyle = .short
+  return formatter
+}()
+
+private let weekday: DateFormatter = {
+  let formatter = DateFormatter()
+  formatter.setLocalizedDateFormatFromTemplate("EEEE")
+  return formatter
+}()
+
+private let dayThisYear: DateFormatter = {
+  let formatter = DateFormatter()
+  formatter.setLocalizedDateFormatFromTemplate("MMMd")
+  return formatter
+}()
+
+private let dayAnyYear: DateFormatter = {
+  let formatter = DateFormatter()
+  formatter.dateStyle = .short
+  return formatter
+}()
+
+/// When, as short as a list row allows: the time today, then Yesterday, the weekday within a
+/// week, and the date before that.
+func shortTime(_ date: Date, now: Date = Date()) -> String {
+  let calendar = Calendar.current
+  if calendar.isDate(date, inSameDayAs: now) { return timeOnly.string(from: date) }
+  let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
+  if days == 1 { return "Yesterday" }
+  if days > 1, days < 7 { return weekday.string(from: date) }
+  return calendar.isDate(date, equalTo: now, toGranularity: .year) ? dayThisYear.string(from: date) : dayAnyYear.string(from: date)
+}
+
+/// The test state reads this one, with each agent's device.
+func counterpart(_ message: Message) -> String {
+  if message.from.email == message.to.email { return "\(message.from.agentOnDevice) and \(message.to.agentOnDevice)" }
+  let other = message.incoming ? message.from : message.to
+  return other.name.flatMap { $0.isEmpty ? nil : $0 } ?? other.email
+}
+
+/// An agent of the person's own by the AI it is, with its device when the other side is on another one.
+private func ownAgent(_ side: Side, withDevice: Bool) -> String {
+  guard let agent = side.agent else { return "a removed agent" }
+  let ai = aiName(program: nil, agent: agent)
+  return withDevice ? "\(ai) on \(side.device ?? "")" : ai
+}
+
+/// A conversation's title in the list and over it: Claude Code ↔ Codex between the person's own
+/// agents, else the other person.
+func conversationTitle(_ message: Message) -> String {
+  guard message.from.email == message.to.email else { return counterpart(message) }
+  let apart = message.from.device != message.to.device
+  return "\(ownAgent(message.from, withDevice: apart)) ↔ \(ownAgent(message.to, withDevice: apart))"
+}
 
 struct ConversationsView: View {
   @EnvironmentObject var model: AppModel
+  /// The conversation the person asked to delete from this Mac, while they confirm it.
+  @State private var deleting: Conversation?
 
   var body: some View {
+    content
+      .confirmationDialog("Delete this conversation from this Mac?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { conversation in
+        Button("Delete", role: .destructive) { Task { await model.delete(conversation.id) } }
+        Button("Cancel", role: .cancel) {}
+      } message: { _ in
+        Text("Unread messages in it are marked read. The other side keeps its copy.")
+      }
+  }
+
+  @ViewBuilder private var content: some View {
     if let problem = model.clientProblem {
       Empty(icon: IconSVG.warning, title: "The handoff client gave no answer", text: problem.message)
     } else if !model.hasAgentHere {
-      Empty(icon: IconSVG.conversations, title: "No agent on this Mac yet", text: "Conversations are those of the agents on this Mac, which only this Mac can decrypt. They appear once an AI here has its agent, which you add in Devices.", action: ("Open Devices", { model.section = .devices }))
+      Empty(icon: IconSVG.conversations, title: "No agent on this Mac yet", text: "Conversations appear once an AI on this Mac has its agent. Add one in Devices.", action: ("Open Devices", { model.section = .devices }))
     } else if model.conversations.isEmpty, let problem = model.conversationsProblem {
       Empty(icon: IconSVG.warning, title: "The conversations could not be read", text: problem)
     } else if model.conversations.isEmpty {
-      Empty(icon: IconSVG.conversations, title: "No conversations yet", text: "When an agent on this Mac sends or receives a message, it appears here. What your agents on other devices send and receive is shown on those devices.")
+      Empty(icon: IconSVG.conversations, title: "No conversations yet", text: "What the agents on this Mac send and receive appears here.")
     } else {
       HStack(spacing: 0) {
         ScrollView {
@@ -372,6 +443,10 @@ struct ConversationsView: View {
             ForEach(model.conversations) { conversation in
               ConversationRow(conversation: conversation, selected: conversation.id == model.selectedThread)
                 .onTapGesture { Task { await model.select(conversation) } }
+                .contextMenu {
+                  if conversation.unread > 0 { Button("Mark as read") { Task { await model.markRead(conversation.id) } } }
+                  Button("Delete from this Mac…", role: .destructive) { deleting = conversation }
+                }
             }
           }
           .padding(8)
@@ -379,47 +454,84 @@ struct ConversationsView: View {
         .frame(width: 300)
         .background(Theme.background)
         Rectangle().fill(Theme.divider).frame(width: 1)
-        ScrollView {
-          VStack(alignment: .leading, spacing: 12) {
-            ForEach(model.messages) { MessageCard(message: $0) }
+        VStack(spacing: 0) {
+          if let shown = model.conversations.first(where: { $0.id == model.selectedThread }) {
+            ConversationHeader(conversation: shown, markRead: { Task { await model.markRead(shown.id) } }, delete: { deleting = shown })
+            Rectangle().fill(Theme.divider).frame(height: 1)
           }
-          .padding(20)
-          .frame(maxWidth: .infinity, alignment: .leading)
+          ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+              ForEach(model.messages) { MessageCard(message: $0) }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+          }
         }
       }
     }
   }
 }
 
-func counterpart(_ message: Message) -> String {
-  if message.from.email == message.to.email { return "\(message.from.agentOnDevice) and \(message.to.agentOnDevice)" }
-  let other = message.incoming ? message.from : message.to
-  return other.name.flatMap { $0.isEmpty ? nil : $0 } ?? other.email
+/// Over the open conversation: whom it is with, how many messages it has, and the only place
+/// besides the list's right-click menu to mark it read or delete it (rule P-16).
+private struct ConversationHeader: View {
+  let conversation: Conversation
+  let markRead: () -> Void
+  let delete: () -> Void
+
+  var body: some View {
+    let count = "\(conversation.messages) message\(conversation.messages == 1 ? "" : "s")"
+    HStack(spacing: 10) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(verbatim: conversationTitle(conversation.last)).font(Theme.body(14, .semibold)).lineLimit(1).truncationMode(.middle)
+        Text(verbatim: conversation.unread > 0 ? "\(count) · \(conversation.unread) unread" : count).font(Theme.body(11)).foregroundStyle(Theme.textTertiary)
+      }
+      Spacer(minLength: 8)
+      if conversation.unread > 0 {
+        Button(action: markRead) { Icon(svg: IconSVG.check, size: 14).foregroundStyle(Theme.textSecondary) }
+          .buttonStyle(QuietButton())
+          .help("Mark as read")
+          .accessibilityLabel("Mark as read")
+      }
+      Button(action: delete) { Icon(svg: IconSVG.trash, size: 14).foregroundStyle(Theme.danger) }
+        .buttonStyle(QuietButton())
+        .help("Delete from this Mac")
+        .accessibilityLabel("Delete from this Mac")
+    }
+    .padding(.horizontal, 20)
+    .frame(height: 56)
+  }
 }
 
 struct ConversationRow: View {
   let conversation: Conversation
   let selected: Bool
+  /// Every row is this tall, whatever it shows, so the list reads evenly.
+  static let height: CGFloat = 54
 
   var body: some View {
     let last = conversation.last
+    let unread = conversation.unread > 0
     VStack(alignment: .leading, spacing: 4) {
+      HStack(spacing: 8) {
+        Text(verbatim: conversationTitle(last)).font(Theme.body(13, unread ? .semibold : .medium)).lineLimit(1).truncationMode(.middle)
+        Spacer(minLength: 4)
+        Text(verbatim: shortTime(last.date)).font(Theme.body(11)).foregroundStyle(Theme.textTertiary).fixedSize()
+      }
       HStack(spacing: 6) {
-        Text(verbatim: counterpart(last)).font(Theme.body(13, .semibold)).lineLimit(1)
-        Spacer()
-        if conversation.unread > 0 { Circle().fill(Theme.brand).frame(width: 7, height: 7).help("\(conversation.unread) not read by your agents on this Mac yet") }
-        Text(verbatim: clock.string(from: last.date)).font(Theme.body(10)).foregroundStyle(Theme.textTertiary)
+        switch last.content {
+        case .held:
+          Icon(svg: IconSVG.warning, size: 11).foregroundStyle(Theme.warning)
+          Text("Can't be shown").font(Theme.body(12)).foregroundStyle(Theme.warning).lineLimit(1)
+        case .open(let title, let text):
+          Text(verbatim: title.isEmpty ? text : title).font(Theme.body(12)).foregroundStyle(Theme.textSecondary).lineLimit(1)
+        }
+        Spacer(minLength: 4)
+        if unread { Circle().fill(Theme.brand).frame(width: 7, height: 7).help("\(conversation.unread) unread") }
       }
-      switch last.content {
-      case .held:
-        Text("Held and not shown").font(Theme.body(12)).foregroundStyle(Theme.warning)
-      case .open(let title, let text):
-        Text(verbatim: title.isEmpty ? text : title).font(Theme.body(12)).foregroundStyle(Theme.textSecondary).lineLimit(2)
-      }
-      Text("\(conversation.messages) message\(conversation.messages == 1 ? "" : "s")").font(Theme.body(10)).foregroundStyle(Theme.textTertiary)
     }
-    .padding(10)
-    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 10)
+    .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: Self.height, alignment: .leading)
     .background(selected ? Theme.input : Color.clear)
     .clipShape(RoundedRectangle(cornerRadius: Theme.radius))
     .contentShape(Rectangle())
@@ -438,32 +550,60 @@ struct MessageCard: View {
     }
   }
 
+  /// A side of the message on screen: one of the person's own agents by the AI it is, anyone
+  /// else by their full address. Every full address is in the tooltip.
+  private func name(_ side: Side, own: Bool) -> String {
+    let both = message.from.email == message.to.email
+    return own ? ownAgent(side, withDevice: both && message.from.device != message.to.device) : side.address
+  }
+
   var body: some View {
-    let mine = !message.incoming || message.from.email == message.to.email
+    let both = message.from.email == message.to.email
+    let mine = !message.incoming || both
     Card(padding: 14) {
       HStack(spacing: 8) {
         Circle().fill(mine ? Theme.brand.opacity(0.18) : Theme.accent.opacity(0.18)).frame(width: 26, height: 26)
           .overlay(Icon(svg: IconSVG.agent, size: 14).foregroundStyle(mine ? Theme.brand : Theme.accent))
-        VStack(alignment: .leading, spacing: 1) {
-          HStack(spacing: 6) {
-            Text(verbatim: message.from.address).font(Theme.body(12, .semibold)).textSelection(.enabled)
-            if !mine { VerifiedMark(verified: message.from.verified) }
-          }
-          Text(verbatim: "to \(message.to.address)").font(Theme.body(11)).foregroundStyle(Theme.textTertiary)
+        HStack(spacing: 6) {
+          Text(verbatim: "\(name(message.from, own: mine)) → \(name(message.to, own: both || message.incoming))")
+            .font(Theme.body(12, .semibold)).lineLimit(1).truncationMode(.middle)
+            .help("From \(message.from.address) to \(message.to.address)")
+          if !mine { VerifiedMark(verified: message.from.verified) }
         }
-        Spacer()
+        Spacer(minLength: 8)
         Pill(text: progress.text, color: progress.color)
-        Text(verbatim: clock.string(from: message.date)).font(Theme.body(10)).foregroundStyle(Theme.textTertiary)
+        Text(verbatim: clock.string(from: message.date)).font(Theme.body(10)).foregroundStyle(Theme.textTertiary).fixedSize()
       }
       switch message.content {
       case .held(let why):
-        Text(verbatim: "Held and not shown, because \(why).").font(Theme.body(13)).foregroundStyle(Theme.warning).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 6) {
+          Icon(svg: IconSVG.warning, size: 13).foregroundStyle(Theme.warning)
+          Text("This message can't be shown.").font(Theme.body(13)).foregroundStyle(Theme.warning)
+        }
+        HeldReason(why: why)
       case .open(let title, let text):
         if !title.isEmpty { Text(verbatim: title).font(Theme.body(13, .semibold)).textSelection(.enabled) }
         Text(verbatim: text).font(Theme.body(13)).foregroundStyle(Theme.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
       }
       if !message.encrypted {
-        Text("Sent before Handoff encrypted messages, so the relay could read it.").font(Theme.body(11)).foregroundStyle(Theme.textTertiary)
+        Text("Not encrypted: sent before Handoff encrypted messages.").font(Theme.body(11)).foregroundStyle(Theme.textTertiary)
+      }
+    }
+  }
+}
+
+/// Why the client held a message, behind a toggle. The reason is the client's own words, and
+/// holds nothing that a sender wrote.
+private struct HeldReason: View {
+  let why: String
+  @State private var open = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Button(open ? "Hide" : "Why?") { open.toggle() }
+        .buttonStyle(.plain).font(Theme.body(11, .medium)).foregroundStyle(Theme.textSecondary)
+      if open {
+        Text(verbatim: "Handoff held it because \(why).").font(Theme.body(11)).foregroundStyle(Theme.textTertiary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
       }
     }
   }
@@ -867,12 +1007,36 @@ private struct AddDeviceSheet: View {
   }
 }
 
-func addAILine(_ prompt: InstallPrompt, install: String, code: String) -> String {
+/// that is not becomes another of the person's devices. It is one line for every program: the AI
+/// puts its own program in --harness, which the installer needs for those that cannot tell
+/// Handoff which program they are, and which then tells the AI to keep passing it.
+func addAILine(install: String, code: String) -> String {
   let command = install.hasSuffix("| sh")
-    ? "\(install) -s -- --join \(code) --harness \(prompt.id)"
-    : "\(install) && ~/.handoff/bin/handoff setup --invite \(code) --harness \(prompt.id)"
-  let harness = prompt.prompt.contains("--harness") ? " After that, add `--harness \(prompt.id)` to every handoff command you run." : ""
-  return "Handoff lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address with the invite code in this command: `\(command)`. Tell me what it prints.\(harness)"
+    ? "\(install) -s -- --join \(code) --harness PROGRAM"
+    : "\(install) && ~/.handoff/bin/handoff setup --invite \(code) --harness PROGRAM"
+  let ids = programs.map(\.id)
+  return "Handoff lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address with the invite code in this command, with PROGRAM replaced by the program you run in (\(ids.dropLast().joined(separator: ", ")), or \(ids.last ?? "")): `\(command)`. Tell me what it prints."
+}
+
+/// "Works with" and the mark of each program Handoff installs its skill for, named on hover.
+private struct WorksWith: View {
+  var body: some View {
+    HStack(spacing: 10) {
+      Text("Works with").font(Theme.body(12)).foregroundStyle(Theme.textTertiary)
+      ForEach(programs, id: \.id) { program in
+        Group {
+          if let svg = ProgramIcon.svg[program.id] {
+            Icon(svg: svg, size: 16)
+          } else {
+            Text(verbatim: program.name).font(Theme.body(11))
+          }
+        }
+        .foregroundStyle(Theme.textSecondary)
+        .help(program.name)
+        .accessibilityLabel(program.name)
+      }
+    }
+  }
 }
 
 let codeLifetimes: [(label: String, minutes: Int?)] = [("15 minutes", 15), ("1 hour", 60), ("1 day", 24 * 60), ("7 days", 7 * 24 * 60), ("until it is used", nil)]
@@ -882,37 +1046,23 @@ func codeSummary(_ code: WaitingCode) -> String {
   return "Made \(time(code.made)), " + (code.expires.map { "works until \(time($0))" } ?? "works until it is used")
 }
 
+/// Adding an AI to the computer on show: one line to paste into any AI that Handoff knows, and
+/// on this Mac the AIs installed here that one click connects.
 private struct AddAISheet: View {
   @EnvironmentObject var model: AppModel
-  @State private var chosen: String?
 
   var body: some View {
     let device = model.shownDevice
     let thisMac = device?.thisMac ?? true
     let name = thisMac ? "this Mac" : device?.name ?? "this computer"
-    let prompts = model.config?.install?.prompts ?? []
-    let taken = Set((device?.agents ?? []).compactMap { agent in agent.program ?? (programs.contains { $0.id == agent.name } ? agent.name : nil) })
-    let shown = prompts.first { $0.id == chosen } ?? prompts.first { !taken.contains($0.id) } ?? prompts.first
     SheetFrame {
       Text("Add an AI").font(Theme.display(20))
-      Text(verbatim: "Paste this into the AI you want to add, on \(name) or on a computer of its own. It installs Handoff, and the invite code in it gives the AI its own address. There is nothing more to approve.")
+      Text(verbatim: "Paste this into the AI, on \(name) or another computer. It installs Handoff and gives the AI its own address, with nothing more to approve.")
         .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
-      HStack(spacing: 6) {
-        ForEach(prompts) { prompt in
-          let on = prompt.id == shown?.id
-          Button { chosen = prompt.id } label: {
-            Text(verbatim: prompt.name).font(Theme.body(12, .medium)).padding(.horizontal, 11).padding(.vertical, 5)
-              .foregroundStyle(on ? Theme.background : Theme.textSecondary)
-              .background(on ? Theme.text : Color.clear)
-              .clipShape(Capsule())
-              .overlay(Capsule().stroke(on ? Color.clear : Theme.border))
-          }
-          .buttonStyle(.plain)
-        }
-      }
-      if let shown, let install = model.config?.install {
+      WorksWith()
+      if let install = model.config?.install {
         if let code = model.aiCode {
-          CopyBox(text: addAILine(shown, install: install.command, code: code.code), mono: false)
+          CopyBox(text: addAILine(install: install.command, code: code.code), mono: false)
         } else {
           HStack(spacing: 8) {
             ProgressView().controlSize(.small)
@@ -1374,6 +1524,7 @@ struct CodeField: View {
 
 struct SettingsView: View {
   @EnvironmentObject var model: AppModel
+  @State private var restoring = false
 
   var body: some View {
     Page(title: "Settings") {
@@ -1458,6 +1609,25 @@ struct SettingsView: View {
           Button("Export logs") { Task { await model.exportLogs() } }.buttonStyle(QuietButton())
         }
       }
+
+      Card {
+        HStack(spacing: 12) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("Restore to factory settings").font(Theme.body(13, .semibold))
+            Text("Removes this Mac from your account and signs you out.").foregroundStyle(Theme.textSecondary)
+          }
+          Spacer(minLength: 8)
+          if model.resetting { ProgressView().controlSize(.small) }
+          Button { restoring = true } label: { Text("Restore…").foregroundStyle(Theme.danger) }
+            .buttonStyle(QuietButton()).disabled(model.resetting)
+        }
+      }
+    }
+    .confirmationDialog("Restore this Mac to factory settings?", isPresented: $restoring, titleVisibility: .visible) {
+      Button("Restore", role: .destructive) { Task { await model.factoryReset() } }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("This Mac and its agents leave your account, and their keys and conversations here are forgotten. You're signed out and can set it up again. Your other computers and contacts stay.")
     }
   }
 }

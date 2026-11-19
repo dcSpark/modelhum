@@ -80,8 +80,11 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
 
+  # A job's name here has no matrix in it. GitHub leaves out what a matrix would put in the name
+  # of a job that is skipped, and shows the expression as it is written, so it names each job
+  # by its matrix values itself: Tests (1), Tests (2), Tests (3). The jobs below do the same.
   test:
-    name: Tests (${{ matrix.part }} of ${{ strategy.job-total }})
+    name: Tests
     runs-on: [self-hosted, linux]
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -105,17 +108,16 @@ jobs:
       - run: node --test --test-reporter=spec --test-shard=${{ matrix.part }}/${{ strategy.job-total }} 'test/**/*.test.ts'
 
   model:
-    name: "${{ matrix.name }}: every history"
+    name: Every history of a model
     runs-on: [self-hosted, linux]
     needs: changes
     if: needs.changes.outputs.models == 'true'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: Address model, model: addresses }
-          - { name: Key model, model: keys }
-          - { name: Channel model, model: channels }
+        # addresses has the rules in spec/addresses.md, keys those in spec/privacy.md, and
+        # channels rule A-21.
+        model: [addresses, keys, channels]
     env:
       QUINT: npx --yes @informalsystems/quint@0.33.1
     steps:
@@ -165,16 +167,14 @@ jobs:
           esac
 
   model-random:
-    name: "${{ matrix.name }}: random histories"
+    name: Random histories of a model
     runs-on: [self-hosted, linux]
     needs: changes
     if: needs.changes.outputs.models == 'true'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: Address model, model: addresses }
-          - { name: Channel model, model: channels }
+        model: [addresses, channels]
     env:
       QUINT: npx --yes @informalsystems/quint@0.33.1
     steps:
@@ -187,19 +187,15 @@ jobs:
         run: $QUINT run spec/${{ matrix.model }}.qnt --invariant=allRules --step=anyLength --max-steps=12 --max-samples=100000
 
   model-replay:
-    name: "${{ matrix.name }}"
+    name: A model's histories against the code
     runs-on: [self-hosted, linux]
     needs: changes
     if: needs.changes.outputs.replay == 'true'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: "Address model: histories against the relay", replay: test/addresses-replay.test.ts, histories: 5000 }
-          - { name: "Key model: histories against the client", replay: test/trust-replay.test.ts, histories: 5000 }
-          - { name: "Channel model: histories against the client (1 of 3)", replay: test/channels-replay.test.ts, histories: 34 }
-          - { name: "Channel model: histories against the client (2 of 3)", replay: test/channels-replay.test.ts, histories: 34 }
-          - { name: "Channel model: histories against the client (3 of 3)", replay: test/channels-replay.test.ts, histories: 34 }
+        # The step below says what each one runs.
+        model: [addresses, keys, "channels, 1 of 3", "channels, 2 of 3", "channels, 3 of 3"]
     env:
       QUINT: npx --yes @informalsystems/quint@0.33.1
     steps:
@@ -212,8 +208,21 @@ jobs:
       - run: npm ci
       - name: Run the model's histories against the code
         env:
-          HANDOFF_MODEL_HISTORIES: ${{ matrix.histories }}
-        run: node --test --test-reporter=spec ${{ matrix.replay }}
+          MODEL: ${{ matrix.model }}
+        run: |
+          case "$MODEL" in
+            # Each step has to get the model's answer, and leave the relay holding what the model
+            # holds.
+            addresses) file=test/addresses-replay.test.ts; histories=5000 ;;
+            # Against the client's trust core.
+            keys) file=test/trust-replay.test.ts; histories=5000 ;;
+            # Besides the random ones, one history ends in each answer of the model, so 100
+            # random ones are enough. Each history runs the client some 20 times, which is slow,
+            # so three jobs run 34 each. Each job draws its own seed, so they are not the same 34.
+            channels*) file=test/channels-replay.test.ts; histories=34 ;;
+            *) echo "::error::No histories to run for the model $MODEL."; exit 1 ;;
+          esac
+          HANDOFF_MODEL_HISTORIES=$histories node --test --test-reporter=spec "$file"
 
   client:
     name: Client binary

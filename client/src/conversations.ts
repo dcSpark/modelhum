@@ -9,6 +9,11 @@
 //     { "id": "thr_…", "messages": (MESSAGE & { "body": string | null })[] }      oldest first
 //     Exit code 3 when this machine's agents have no message in that thread.
 //
+//   handoff conversations mark-read <thread-id>|<message-id> --json
+//   handoff conversations delete <thread-id>|<message-id> --json
+//     { "read": ["msg_…"], "deleted": ["msg_…"] }
+//     Exit code 3 when this machine's agents have no such message, or none in that thread.
+//
 //   MESSAGE = {
 //     "id": "msg_…", "thread": "thr_…",
 //     "re": "msg_…" | null,          the message it replies to
@@ -35,18 +40,39 @@
 // (its id, conversation, the message it replies to, its time, and who it is from and for)
 // is what its sender signed. Looking at a conversation this way marks nothing read.
 //
+// mark-read and delete are how a person puts a message away, a held one too, which no agent
+// can open and so never marks read (rule P-16). mark-read tells the relay, as the agent here that
+// the message is for, so it leaves that agent's inbox and its sender sees it read. delete does
+// the same for what was not read, and this machine keeps the ids it deleted in deleted.json and
+// leaves them out from then on. Only this machine's view changes. A new message in the
+// conversation shows it again, with that message alone.
+//
 // These commands print message text in bulk, without the lines that tell an agent that the text
 // is data. So they refuse to run inside an agent program, whatever --harness and
 // HANDOFF_HARNESS say. The app runs them with none of the variables that such a program sets.
 // The text form also refuses when its input is not a terminal, which is how agent programs run
-// commands.
+// commands. mark-read and delete print no message text, and run without a terminal, but not inside
+// an agent program either: what an agent did not read, and what is held, are for the person.
 
-import { openAndUpdatePins, whyHeld, type FullMessage, type Opened } from "./keys.ts";
-import { api, Exit, EXIT, flag, harness, identities, iso, markedBy, NOT_SET_UP, only, out, plural, settle, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { MESSAGE_ID, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
+import { api, Exit, EXIT, flag, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, settle, withLock, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
 import { INVISIBLE } from "./scan.ts";
 
-const THREAD_ID = /^thr_[0-9A-HJKMNP-TV-Z]{26}$/;
 const PREVIEW_CHARS = 160;
+
+/** The ids of the messages that the person deleted from this machine's view (rule P-16). */
+export const deletedFile = () => join(home(), "deleted.json");
+
+function loadDeleted(): Set<string> {
+  try {
+    const raw = JSON.parse(readFileSync(deletedFile(), "utf8")) as { ids?: unknown };
+    return new Set(Array.isArray(raw.ids) ? raw.ids.filter((id): id is string => typeof id === "string" && MESSAGE_ID.test(id)) : []);
+  } catch {
+    return new Set();
+  }
+}
 
 interface Known {
   info: MessageInfo;
@@ -146,6 +172,7 @@ function printList(listed: Listed[]): void {
     out(`    ${iso(last.at)}  ${last.incoming ? "received" : "sent"}: ${what}`);
   }
   out("Show one with: handoff conversations <thread-id>");
+  out("Put one away with: handoff conversations mark-read <thread-id>, or handoff conversations delete <thread-id>");
 }
 
 function printThread(id: string, messages: Shown[]): void {
@@ -167,12 +194,71 @@ function printThread(id: string, messages: Shown[]): void {
   }
 }
 
+/**
+ * Marks read what an agent here has not read of one message, or of a conversation, and with
+ * delete also leaves those messages out of this machine's view from then on (rule P-16).
+ */
+async function putAway(action: "mark-read" | "delete", target: string | undefined, json: boolean): Promise<void> {
+  if (target === undefined || !(THREAD_ID.test(target) || MESSAGE_ID.test(target))) {
+    throw new Exit(EXIT.usage, `usage: handoff conversations ${action} <thread-id>|<message-id> [--json]`);
+  }
+  const machine = await settle();
+  if (!machine) throw new Exit(EXIT.refused, NOT_SET_UP);
+  // What was deleted before the relay is asked. Only those ids may be dropped below.
+  const deleted = loadDeleted();
+  const listed = await known(identities(machine));
+  // The thread and id are the relay's word. A message whose envelope says otherwise is held, and
+  // then the conversations list shows it under the relay's word too.
+  const chosen = [...listed.values()].filter((one) => !deleted.has(one.info.id) && (one.info.id === target || one.info.thread === target));
+  if (chosen.length === 0) {
+    throw new Exit(EXIT.refused, THREAD_ID.test(target) ? `this machine's agents have no message in the conversation ${target}` : `this machine's agents have no message ${target}`);
+  }
+  // Each is marked read as the agent here that it is for, which is what the relay takes.
+  const unread = chosen.filter((one) => one.reader !== undefined && one.info.state !== "read");
+  for (const one of unread) {
+    await api(one.reader!.relay, "POST", `/v1/messages/${encodeURIComponent(one.info.id)}/read`, { token: one.reader!.token });
+  }
+  const gone = action === "delete" ? chosen.map((one) => one.info.id) : [];
+  if (gone.length > 0) {
+    await withLock(join(home(), "deleted.lock"), () => {
+      // The relay lists the newest messages, so one that was deleted before it was asked, and
+      // that it no longer lists, cannot come back, and its id need not be kept. An id that
+      // another command added meanwhile may be newer than this listing, and stays.
+      const kept = [...loadDeleted()].filter((id) => listed.has(id) || !deleted.has(id));
+      writeAtomic(deletedFile(), `${JSON.stringify({ v: 1, ids: [...new Set([...kept, ...gone])] })}\n`);
+    });
+  }
+  const read = unread.map((one) => one.info.id);
+  if (json) return out(JSON.stringify({ read, deleted: gone }, null, 2));
+  const them = (n: number) => (n === 1 ? "it" : "them");
+  if (action === "delete") {
+    out(`Deleted ${plural(gone.length, "message")} from this machine's conversations. Only this machine stops showing ${them(gone.length)}.`);
+    if (read.length > 0) out(`${read.length} of them had not been read by an agent here, and ${read.length === 1 ? "is" : "are"} now marked read, so the sender sees ${them(read.length)} as read.`);
+  } else if (read.length > 0) {
+    out(`Marked ${plural(read.length, "message")} read. The agents here no longer find ${them(read.length)} in their inbox, and the sender sees ${them(read.length)} as read.`);
+  } else {
+    out("Nothing to mark: no message there waits to be read by an agent on this machine.");
+  }
+}
+
 export async function conversations(args: Args): Promise<void> {
   only(args, ["json"]);
   const json = flag(args, "json") === "true";
-  const [thread, ...extra] = args.positional;
+  const [first, ...extra] = args.positional;
+  const action = first === "mark-read" || first === "delete" ? first : null;
+  if (action !== null) {
+    if (extra.length > 1) throw new Exit(EXIT.usage, `usage: handoff conversations ${action} <thread-id>|<message-id> [--json]`);
+    if (markedBy() !== null || harness() !== null) {
+      throw new Exit(
+        EXIT.refused,
+        `handoff conversations ${action} is for a person, in the Handoff app or at a terminal. What an agent has not read, and a message that is held, are the person's to put away, so it does not run inside an agent program.`,
+      );
+    }
+    return putAway(action, extra[0], json);
+  }
+  const thread = first;
   if (extra.length > 0 || (thread !== undefined && !THREAD_ID.test(thread))) {
-    throw new Exit(EXIT.usage, "usage: handoff conversations [<thread-id>] [--json]");
+    throw new Exit(EXIT.usage, "usage: handoff conversations [<thread-id>] [--json], or handoff conversations mark-read|delete <thread-id>|<message-id> [--json]");
   }
   if (markedBy() !== null || harness() !== null) {
     throw new Exit(
@@ -187,7 +273,9 @@ export async function conversations(args: Args): Promise<void> {
   if (!machine) throw new Exit(EXIT.refused, NOT_SET_UP);
   const agents = identities(machine);
   const boxes = new Set(agents.map((config) => config.keys.box.public));
-  const knownHere = [...(await known(agents)).values()];
+  // What the person deleted here is not fetched or opened again (rule P-16).
+  const deleted = loadDeleted();
+  const knownHere = [...(await known(agents)).values()].filter((one) => !deleted.has(one.info.id));
   const got = await Promise.all(knownHere.map(fetched));
   const all: Seen[] = [];
   for (const [i, one] of knownHere.entries()) {

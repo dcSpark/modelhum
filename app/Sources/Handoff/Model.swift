@@ -271,6 +271,8 @@ final class AppModel: ObservableObject {
   @Published var aiCodeMinutes: Int? = 15
   @Published var waitingCodes: [WaitingCode] = []
   @Published var onboarding = false
+  /// Whether Restore to factory settings is under way.
+  @Published var resetting = false
   private var setUpAfterSignIn = false
 
   let tool = ClientTool.find()
@@ -534,6 +536,87 @@ final class AppModel: ObservableObject {
     selectedThread = conversation.id
     await loadThread()
   }
+
+  /// Marks read what this Mac's agents have not read of a conversation or of one message, a held
+  /// one too, which no agent can open (rule P-16). `target` is a thread id or a message id.
+  func markRead(_ target: String) async {
+    await putAway("mark-read", target)
+  }
+
+  /// Deletes a conversation or one message from this Mac's view, and marks read what of it this
+  /// Mac's agents had not read (rule P-16). The other side keeps its copy.
+  func delete(_ target: String) async {
+    await putAway("delete", target)
+  }
+
+  private func putAway(_ action: String, _ target: String) async {
+    let result = await tool.run(["conversations", action, target, "--json"])
+    if result.code != 0 { problem = result.complaint }
+    await refresh()
+  }
+
+  // ---- factory settings ----
+
+  /// Puts this Mac back to how the installer left it, and the app back to its setup screen
+  /// (rule A-22). The client removes this Mac's devices on the relay, as its own agents, and
+  /// forgets the setup. When the relay keeps them because they hold all of the person's agents,
+  /// the person's sign-in removes them: only the devices the relay named, and only when the
+  /// person signed in is the one this Mac was set up for. Then the person is signed out. When
+  /// the client cannot reset, nothing changes, and the person is told why.
+  func factoryReset() async {
+    resetting = true
+    defer { resetting = false }
+    // Whose Mac this was, before the client forgets it.
+    let setUpFor = status?.setUp == true ? status?.email?.lowercased() : nil
+    struct Reset: Decodable {
+      let relay: String
+      let devices: [String]
+      let kept: String?
+    }
+    switch await tool.json(Reset.self, ["reset", "--yes", "--json"]) {
+    case .failure(let why):
+      problem = why.message
+      return await refresh()
+    case .success(let done):
+      notice = done.kept
+      if done.relay == "kept", signedIn, let setUpFor, email?.lowercased() == setUpFor {
+        struct Done: Decodable { let state: String? }
+        var removed = true
+        for device in done.devices {
+          do {
+            let _: Done = try await post("/v1/devices/remove", ["device": device])
+          } catch {
+            removed = false
+          }
+        }
+        if removed { notice = nil }
+      }
+    }
+    await session.signOut()
+    // A token given from outside is not the person's sign-in any more either.
+    if session is GivenSession { session = NoSession() }
+    setUpAfterSignIn = false
+    email = nil
+    name = nil
+    accountAgents = []
+    people = ContactList(contacts: [], incoming: [], outgoing: [])
+    conversations = []
+    messages = []
+    selectedThread = nil
+    conversationsProblem = nil
+    approval = nil
+    approvedElsewhere = nil
+    selectedDevice = nil
+    addingDevice = false
+    addingAI = false
+    aiCode = nil
+    waitingCodes = []
+    exportedLogs = nil
+    section = .conversations
+    onboarding = true
+    await sessionChanged()
+  }
+
 
   func answer(_ person: Person, accept: Bool) async {
     await change(relayPath: "/v1/contacts/\(accept ? "accept" : "decline")", body: ["email": person.email], client: [accept ? "accept" : "decline", person.email])
