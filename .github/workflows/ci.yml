@@ -233,7 +233,7 @@ jobs:
       - name: Check the installer
         run: sh test/install-check.sh dist/handoff-linux-x64
 
-  # dcSpark's own Mac. Its tests start the real app, which shows on that Mac's screen.
+  # dcSpark's own Mac. The app is built there. Its tests run there only when asked: see the step.
   app:
     name: Handoff app (macOS)
     runs-on: [self-hosted, macos]
@@ -283,11 +283,19 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
       - name: Build the app
         run: sh build-app.sh "" dist
+      # The tests start the real app, which shows on the screen of whoever is at the Mac, and
+      # AGENTS.md says never to do that on a person's machine. GitHub's runner is nobody's.
+      # dcSpark's own Mac may be somebody's, so there they run only when the repository variable
+      # HANDOFF_APP_TESTS_ON_OWN_MAC is "yes". Without it the job says that they did not run.
       - name: Run its tests against the client's source
+        if: runner.environment == 'github-hosted' || vars.HANDOFF_APP_TESTS_ON_OWN_MAC == 'yes'
         env:
           HANDOFF_APP_TESTS: "1"
           HANDOFF_SCREENSHOTS: ${{ runner.temp }}/screenshots
         run: node --test --test-reporter=spec test/app.test.ts
+      - name: Say that the app's tests did not run
+        if: runner.environment != 'github-hosted' && vars.HANDOFF_APP_TESTS_ON_OWN_MAC != 'yes'
+        run: echo "::warning::The app was built, and its tests did not run, because they start the real app on this Mac's screen. To run them here, set the repository variable HANDOFF_APP_TESTS_ON_OWN_MAC to yes."
       # The app's window at each step of the onboarding on a fresh Mac, for a person to review.
       - uses: actions/upload-artifact@v7
         if: always()
