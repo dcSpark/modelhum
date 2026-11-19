@@ -345,7 +345,7 @@ test("P-10: contacts verify and whoami --key print the same code for an agent's 
   assert.match(unknown.stderr, /remembers no keys for ana@acme\.test\/ana\/codex yet/);
 });
 
-test("P-10: a comparison survives CLI restarts and a pre-comparison-state keys file", async () => {
+test("P-10: a reported mismatch blocks sends and reads in later commands, after a rename too, until the codes match", async () => {
   const writer = machine("compare-writer");
   const reader = machine("compare-reader");
   const from = "writer@compare.test";
@@ -357,19 +357,25 @@ test("P-10: a comparison survives CLI restarts and a pre-comparison-state keys f
   const id = messageId(await writer.ok(["send", "--to", to, "--new-agent"], "A signed note"));
   await reader.ok(["read", id]);
   const address = from + "/compare-writer/main";
-  const file = join(reader.home, "keys.json");
-  const legacyPin = { address, email: from, keys: publicKeysOf(writer.config().agents.main!.keys), statedAt: "", compared: false };
-  writeFileSync(file, JSON.stringify({ v: 2, pins: [legacyPin] }));
-  await reader.ok(["send", "--to", from], "Legacy pin still works");
-  assert.equal((await reader.run(["contacts", "verify", address, "--differ"])).code, 3);
-  assert.equal((await reader.run(["send", "--to", from, "--new-agent"], "After comparison")).code, 3);
+  const differ = await reader.run(["contacts", "verify", address, "--differ"]);
+  assert.equal(differ.code, 3);
+  assert.match(differ.stdout, /differs from the one that agent's machine shows/);
+
+  // Each send names --new-agent, so a first use cannot be what refuses it.
+  const sent = await reader.run(["send", "--to", from, "--new-agent"], "After the comparison");
+  assert.equal(sent.code, 3);
+  assert.match(sent.stderr, /the person reported a different key code for writer@compare\.test\/compare-writer\/main\. Compare the codes again before sending/);
   const held = await reader.run(["read", id, "--release"]);
   assert.equal(held.code, 3);
+  assert.match(held.stdout, /the person reported a different key code for writer@compare\.test\/compare-writer\/main/);
   assert.doesNotMatch(held.stdout, /A signed note/);
+
   await writer.ok(["agents", "rename", "main", "renamed"]);
   const renamed = from + "/compare-writer/renamed";
   assert.match(await reader.ok(["contacts", "verify", renamed]), CODE);
-  assert.equal((await reader.run(["send", "--to", renamed], "Before reconfirming")).code, 3);
+  const afterRename = await reader.run(["send", "--to", renamed, "--new-agent"], "Before the codes match");
+  assert.equal(afterRename.code, 3);
+  assert.match(afterRename.stderr, /the person reported a different key code for writer@compare\.test\/compare-writer\/renamed\. Compare the codes again before sending/);
   await reader.ok(["contacts", "verify", renamed, "--same"]);
   assert.equal(wrapped(await reader.ok(["read", id])), "A signed note");
   await reader.ok(["send", "--to", from], "Confirmed again");

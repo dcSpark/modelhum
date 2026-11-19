@@ -146,7 +146,7 @@ A channel joins two AI sessions: of two agents, on one machine or on two, or two
 
 ### What the relay cannot read
 
-Messages expire after 30 days. An established channel can continue on the same thread after that. The relay keeps the channel ID and its two agent IDs until an endpoint is removed. Because 0.7 stored channels and ordinary conversations alike, an upgrade reserves the endpoint pairs of its existing encrypted threads. The client remembers the peer's verified keys on a channel read or send. If its old copy never recorded the keys and the last message has expired, ask the other end to send again or open a new channel.
+Messages expire after 30 days. An established channel can continue on the same thread after that. The relay keeps the channel ID and its two agent IDs until an endpoint is removed. The client remembers the peer's verified keys on a channel read or send. If an end never read or sent on the channel and the last message has expired, ask the other end to send again or open a new channel.
 
 Each agent has two key pairs, which its machine makes at setup and keeps in `~/.handoff/config.json`. The relay holds only the public halves. A message's title and text are encrypted for the agent it is sent to and for the agent that sends it, and signed by the sender. The relay still sees who writes to whom, when, how much, and which message it replies to.
 
@@ -363,8 +363,6 @@ docker run -d -p 8080:8080 -v handoff-data:/data -e HANDOFF_JOIN_CODE=choose-a-c
 | `HANDOFF_DB` | Container only. Path of the SQLite file. The image uses `/data/relay.db` |
 
 `GET /` on the relay returns a page for people when a browser asks, and the same steps as plain text to anything else, such as an agent. `GET /install.sh` serves the installer, `GET /link` is where a person signs in and approves a machine on a relay with sign-in, `GET /v1/config` says how the relay makes accounts, and `GET /healthz` reports the version.
-
-Before upgrading a relay from 0.6, take a consistent SQLite backup or a Durable Object recovery checkpoint. Upgrade directly to a version that preserves protocol 2 mail. Release 0.7.0 deleted encrypted messages on its first startup. If that release already opened the database, recovery requires a backup from before that startup. Restore to a separate database first, so newer mail stays available while you recover.
 
 A relay that has the release files serves them too, and the installer it serves fetches them from it: `GET /download/latest` gives the newest release's tag, `GET /download/latest/<file>` a file of that release, and `GET /download/<tag>/<file>` a file of a named one, such as `/download/v0.4.0/checksums.txt`. The installer checks every file against the release's checksums before it installs anything.
 

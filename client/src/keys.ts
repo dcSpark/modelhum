@@ -46,17 +46,8 @@ function readPins(): Pin[] {
   } catch {
     throw unreadable();
   }
-  if ((parsed?.v !== 2 && parsed?.v !== 3) || !Array.isArray(parsed.pins)) throw unreadable();
-  return parsed.pins.map((raw: unknown) => {
-    let pin = raw;
-    if (parsed.v === 2) {
-      const old = raw as { compared?: unknown } | null;
-      if (typeof old?.compared !== "boolean") throw unreadable();
-      pin = { ...old, comparison: old.compared ? "matched" : "unchecked" };
-    }
-    if (!isPin(pin)) throw unreadable();
-    return { keys: { sign: pin.keys.sign, box: pin.keys.box }, email: pin.email, address: pin.address, comparison: pin.comparison, statedAt: pin.statedAt };
-  });
+  if (parsed?.v !== 3 || !Array.isArray(parsed.pins) || !parsed.pins.every(isPin)) throw unreadable();
+  return parsed.pins.map((pin) => ({ keys: { sign: pin.keys.sign, box: pin.keys.box }, email: pin.email, address: pin.address, comparison: pin.comparison, statedAt: pin.statedAt }));
 }
 
 const unreadable = () =>
@@ -149,9 +140,8 @@ export const MESSAGE_ID = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/;
 export const THREAD_ID = /^thr_[0-9A-HJKMNP-TV-Z]{26}$/;
 
 // An envelope's parts are printed, so they have to be of their form and nothing else.
-function envelopeOf(raw: unknown, version: 2 | 3): Envelope | null {
+function envelopeOf(raw: unknown): Envelope | null {
   const e = raw as Partial<Envelope> | null;
-  if (version === 2 && !["message", "briefing", "question", "answer"].includes(e?.kind ?? "")) return null;
   const fits =
     typeof e?.id === "string" && MESSAGE_ID.test(e.id) &&
     typeof e.thread === "string" && THREAD_ID.test(e.thread) &&
@@ -160,7 +150,7 @@ function envelopeOf(raw: unknown, version: 2 | 3): Envelope | null {
     isKey(e.toBox) &&
     (e.re === null || (typeof e.re === "string" && MESSAGE_ID.test(e.re))) &&
     typeof e.at === "string" && AT.test(e.at);
-  return fits ? { id: e.id!, thread: e.thread!, from: e.from!, to: e.to!, toBox: e.toBox!, re: e.re!, at: e.at!, ...(version === 2 ? { kind: e.kind } : {}) } : null;
+  return fits ? { id: e.id!, thread: e.thread!, from: e.from!, to: e.to!, toBox: e.toBox!, re: e.re!, at: e.at! } : null;
 }
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
@@ -169,9 +159,8 @@ const text = (value: unknown) => (typeof value === "string" ? value : "");
 export function receivedOf(m: FullMessage, id: string): Received {
   const relaySays: RelaySays = { id, thread: text(m.thread), re: typeof m.re === "string" ? m.re : null, from: text(m.from?.address), to: text(m.to?.address) };
   if (m.sealed === null) return { form: "plain", content: { title: text(m.title), body: text(m.body) }, relaySays };
-  if (!isSealed(m.sealed)) return { form: "unknown", relaySays };
-  const envelope = envelopeOf(m.envelope, m.sealed.v);
-  if (!envelope) return { form: "unknown", relaySays };
+  const envelope = envelopeOf(m.envelope);
+  if (!isSealed(m.sealed) || !envelope) return { form: "unknown", relaySays };
   return { form: "sealed", sealed: m.sealed, envelope, relaySays, fromAnswer: keyAnswerOf(m.fromAnswer) };
 }
 

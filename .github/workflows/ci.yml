@@ -61,8 +61,8 @@ jobs:
       - uses: ./.github/actions/own-home
       # test/rollout.test.ts runs the relay and the client from before devices against this
       # code, and takes them from this commit, which a shallow checkout does not have.
-      - name: Fetch the releases used by the rollout tests
-        run: git fetch --no-tags --depth=1 origin c94899e2e36a5e35e61382d6233a7e3e7c05e61a 3032ceb68cbafa116aee44962021caa76ee4e52b
+      - name: Fetch the code from before devices
+        run: git fetch --no-tags --depth=1 origin c94899e2e36a5e35e61382d6233a7e3e7c05e61a
       - uses: actions/setup-node@v7
         with:
           node-version: 26

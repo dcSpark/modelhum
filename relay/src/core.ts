@@ -182,6 +182,9 @@ const SCHEMA = [
      from_agent TEXT, to_agent TEXT, sealed TEXT, envelope TEXT)`,
   `CREATE INDEX IF NOT EXISTS messages_to ON messages (to_account, read_at, created_at)`,
   `CREATE INDEX IF NOT EXISTS messages_from ON messages (from_account, created_at)`,
+  // The two agents of a channel, by its thread, kept after its messages expire and until one of
+  // them is removed.
+  `CREATE TABLE IF NOT EXISTS channel_routes (thread TEXT PRIMARY KEY, first_agent TEXT NOT NULL, second_agent TEXT NOT NULL)`,
 ];
 
 /** The lines of install.sh that a relay rewrites: where the release files are, and that it makes accounts by sign-in. A test checks that the installer has them. */
@@ -345,7 +348,7 @@ type Participants = Pick<MessageRow, "from_account" | "from_agent" | "to_account
 const addressedTo = (row: Participants, account: string, agent: string) =>
   row.to_account === account && (row.to_agent === agent || row.to_agent === null);
 
-export function replyTarget(parent: Participants, account: string, agent: string): { account: string; agent: string | null } | null {
+function replyTarget(parent: Participants, account: string, agent: string): { account: string; agent: string | null } | null {
   if (parent.from_account === account && parent.from_agent === agent) return { account: parent.to_account, agent: parent.to_agent };
   if (addressedTo(parent, account, agent)) return { account: parent.from_account, agent: parent.from_agent };
   return null;
@@ -745,8 +748,14 @@ export function createRelay(opts: RelayOptions): Relay {
   for (const [column, type] of [["verified_at", "INTEGER"], ["clerk_sub", "TEXT"]] as const) {
     if (!has(`SELECT ${column} FROM accounts LIMIT 1`)) sql.run(`ALTER TABLE accounts ADD COLUMN ${column} ${type}`);
   }
-  // Protocol 2 signed the kind inside the stored envelope. Its separate column is no longer needed.
-  if (has("SELECT kind FROM messages LIMIT 1")) sql.run("ALTER TABLE messages DROP COLUMN kind");
+  // Since protocol 3 a message is signed without a kind. No client opens one signed before, so
+  // those go, and so does the column.
+  if (has("SELECT kind FROM messages LIMIT 1")) {
+    sql.tx(() => {
+      sql.run("DELETE FROM messages WHERE sealed IS NOT NULL");
+      sql.run("ALTER TABLE messages DROP COLUMN kind");
+    });
+  }
   const tokensOf = (account: string) => `agents:${account}`;
   const before = sql.all<{ id: string; token_hash: string; created_at: number }>("SELECT id, token_hash, created_at FROM accounts WHERE token_hash NOT LIKE 'agents:%'");
   if (before.length > 0) {
@@ -759,19 +768,6 @@ export function createRelay(opts: RelayOptions): Relay {
         sql.run("UPDATE accounts SET token_hash = ? WHERE id = ?", tokensOf(account.id), account.id);
         sql.run("UPDATE messages SET from_agent = ? WHERE from_account = ?", agent, account.id);
       }
-    });
-  }
-
-  // Older relays could not distinguish a channel from any other protocol 3 thread.
-  // Reserve their existing endpoint pairs once. Newly created routes are only for channels.
-  if (!has("SELECT thread FROM channel_routes LIMIT 0")) {
-    sql.tx(() => {
-      sql.run("CREATE TABLE channel_routes (thread TEXT PRIMARY KEY, first_agent TEXT NOT NULL, second_agent TEXT NOT NULL)");
-      sql.run(`INSERT OR IGNORE INTO channel_routes (thread, first_agent, second_agent)
-        SELECT m.thread, m.from_agent, m.to_agent FROM messages m
-        JOIN agents a ON a.id = m.from_agent JOIN agents b ON b.id = m.to_agent
-        WHERE m.sealed IS NOT NULL AND json_extract(m.sealed, '$.v') = 3
-        ORDER BY (m.re IS NULL) DESC, m.created_at, m.rowid`);
     });
   }
 
@@ -1712,7 +1708,7 @@ export function createRelay(opts: RelayOptions): Relay {
   // full address of an agent that is there now and holds the box key it names. Otherwise the
   // reader's client would refuse a message that nobody changed, or it would reach an agent that
   // cannot open it.
-  function sendMessage(call: Call, resuming: boolean): Response {
+  function sendMessage(call: Call): Response {
     const me = authenticate(call);
     const body = bodyOf(call);
     const sealed = sealedIn(body);
@@ -1720,7 +1716,6 @@ export function createRelay(opts: RelayOptions): Relay {
     const channel = body.channel;
     if (channel !== undefined && channel !== "join" && channel !== "resume") throw new HttpError(400, "bad_channel");
     if (channel === "join" && envelope.re !== null) throw new HttpError(400, "bad_channel", "a channel starts with a new conversation");
-    if (resuming !== (channel === "resume" && envelope.re === null)) throw new HttpError(400, "bad_channel", "resume an expired parent at /v1/channels/resume");
 
     const from = fullAddress(me.email, me.agent);
     if (envelope.from !== from) throw new HttpError(409, "address_changed", `this agent's full address is ${from}, and a message is signed as from that address`);
@@ -2071,8 +2066,12 @@ export function createRelay(opts: RelayOptions): Relay {
   //   POST /v1/contacts/decline  either  { email } -> { state: "declined" }
   //   POST /v1/contacts/remove   either  { email } -> { state: "removed" }
   //   POST /v1/messages          agent   { envelope: ENVELOPE, sealed: SEALED, channel?: "join" | "resume" } -> 201 { id, thread, state: "queued", to: { email, device, agent, address } }
-  //   POST /v1/channels/resume   agent   A channel send with re: null after the parent expires. Requires both recorded endpoints.
   //                              The ENVELOPE that was signed, and the message sealed under it.
+  //                              channel "join" starts a channel, with re null, or 400
+  //                              bad_channel. "resume" sends on one, with re null once the
+  //                              parent expired, or 409 channel_expired when the relay knows no
+  //                              channel of that thread. A send on a channel is between its two
+  //                              agents, or 409 not_channel_peer.
   //                              from is the calling agent's full address, or 409
   //                              address_changed. to is a full address exactly as GET /v1/keys
   //                              answered it, or 400 full_address_required, and its agent's box
@@ -2162,7 +2161,7 @@ export function createRelay(opts: RelayOptions): Relay {
     if (method === "POST" && path === "/v1/contacts/accept") return answerContact(call, true);
     if (method === "POST" && path === "/v1/contacts/decline") return answerContact(call, false);
     if (method === "POST" && path === "/v1/contacts/remove") return removeContact(call);
-    if (method === "POST" && (path === "/v1/messages" || path === "/v1/channels/resume")) return sql.tx(() => sendMessage(call, path === "/v1/channels/resume"));
+    if (method === "POST" && path === "/v1/messages") return sql.tx(() => sendMessage(call));
     if (method === "GET" && path === "/v1/inbox") return inbox(call);
     if (method === "GET" && path === "/v1/sent") return sent(call);
     if (method === "GET" && message && !message[2]) return readMessage(call, message[1]!);
