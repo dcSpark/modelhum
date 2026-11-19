@@ -17,12 +17,47 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Every job starts at once, so a run takes as long as its longest job, and what does not need
+# the same runner is in a job of its own.
+#
+# The Linux jobs run on dcSpark's own runners, which a job asks for by their labels. Those are
+# several runners on one machine that a person also works on. So each of these jobs first takes a home
+# directory of its own (.github/actions/own-home), gets Java and Chrome from a step where it
+# needs them (.github/actions/chrome), and counts on no port that another job could hold. The
+# macOS job runs on dcSpark's own Mac, and leaves that Mac as it found it.
+#
+# That keeps a job out of the person's way. It does not fence the code in: the tests run as the
+# runners' account, and reach what that account reaches. So these jobs run only what someone who
+# can push to this repository put there. All are skipped for a pull request from a fork, also if
+# the repository's settings are one day changed to run workflows for those.
 jobs:
-  test:
-    name: Typecheck and tests
-    runs-on: ubuntu-latest
+  typecheck:
+    name: Typecheck
+    runs-on: [self-hosted, linux, x64]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/own-home
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+
+  # The test files are dealt out over the jobs of this list. --test-shard deals out whatever the
+  # pattern finds, a new file included.
+  test:
+    name: Tests (${{ matrix.part }} of ${{ strategy.job-total }})
+    runs-on: [self-hosted, linux, x64]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/own-home
       # test/rollout.test.ts runs the relay and the client from before devices against this
       # code, and takes them from this commit, which a shallow checkout does not have.
       - name: Fetch the code from before devices
@@ -32,59 +67,135 @@ jobs:
           node-version: 26
           cache: npm
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
+      - uses: ./.github/actions/chrome
+      - run: node --test --test-reporter=spec --test-shard=${{ matrix.part }}/${{ strategy.job-total }} 'test/**/*.test.ts'
 
-  # Each model of spec/ in a job of its own, so that they run at once. The checker needs Java 21,
-  # which the runner has next to its default Java.
-  models:
-    name: ${{ matrix.name }}
-    runs-on: ubuntu-latest
+  # The models of spec/ are checked in three ways, and none needs another's result. The jobs
+  # below are one for each way and each model.
+  #
+  # The first way is every history of the model. Its answer depends on the model's text and on
+  # nothing else in the repository, and for the key model it takes ten minutes. So a text that
+  # passed is not checked again: the job leaves a mark in the cache, under the hash of the text
+  # and of this file, and a run that finds the mark skips the check. A pull request finds the
+  # marks that main left, and its own.
+  model:
+    name: "${{ matrix.name }}: every history"
+    runs-on: [self-hosted, linux, x64]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
         include:
-          # The rules in spec/addresses.md. Its histories run against the relay: each step has to
-          # get the model's answer, and leave the relay holding what the model holds.
-          - { name: Address model, model: addresses, random: true, replay: test/addresses-replay.test.ts, histories: 5000 }
-          # The rules in spec/privacy.md. Its histories run against the client's trust core.
-          - { name: Key model, model: keys, random: false, replay: test/trust-replay.test.ts, histories: 5000 }
-          # Rule A-21. Its histories run against the client, and besides the random ones, one
-          # history ends in each answer of the model, so 100 random ones are enough.
-          - { name: Channel model, model: channels, random: true, replay: test/channels-replay.test.ts, histories: 100 }
+          # The rules in spec/addresses.md.
+          - { name: Address model, model: addresses }
+          # The rules in spec/privacy.md.
+          - { name: Key model, model: keys }
+          # Rule A-21.
+          - { name: Channel model, model: channels }
     env:
       QUINT: npx --yes @informalsystems/quint@0.33.1
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/own-home
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Look for the mark of a check of this text
+        id: mark
+        uses: actions/cache@v6
+        with:
+          path: .model-checked
+          key: model-checked-${{ matrix.model }}-${{ hashFiles(format('spec/{0}.qnt', matrix.model), '.github/workflows/ci.yml') }}
+      # The checker needs Java 21.
+      - uses: actions/setup-java@v6
+        if: steps.mark.outputs.cache-hit != 'true'
+        with:
+          distribution: temurin
+          java-version: 21
+      # The checker starts a server, by default on port 8822, and uses one that already answers
+      # there. The models are checked at once on one machine, so each takes a port that is free.
+      # The mark is saved when the job ends, and only when all of it passed.
+      - name: Check every history of the model
+        if: steps.mark.outputs.cache-hit != 'true'
+        run: |
+          port=$(node -e 'const s = require("node:net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); })')
+          $QUINT verify spec/${{ matrix.model }}.qnt --invariant=allRules --backend=tlc --server-endpoint=localhost:$port
+          mkdir -p .model-checked
+          echo "$GITHUB_SHA" > .model-checked/${{ matrix.model }}
+      - name: Say which commit checked this text
+        if: steps.mark.outputs.cache-hit == 'true'
+        run: echo "Every history of this text was checked at commit $(cat .model-checked/${{ matrix.model }}), and passed."
+      # A relay that lies from the first message does read. The model must keep showing that.
+      # The histories that show it are random, so this runs every time. A run that failed for
+      # another reason, such as a checker that did not start, has shown nothing, so the output
+      # has to say that the rule was broken.
+      - name: Check that the model still finds the first-use attack
+        if: matrix.model == 'keys'
+        run: |
+          out=$($QUINT run spec/keys.qnt --invariant=relayNeverReadsOrForges 2>&1) || true
+          case "$out" in
+            *"Invariant violated"*) ;;
+            *)
+              printf '%s\n' "$out" | tail -n 20
+              echo "::error::The model no longer finds the first-use attack that spec/privacy.md describes."
+              exit 1 ;;
+          esac
+
+  # The second way is deeper than every history can be checked: random ones of 12 steps. They
+  # are new ones in every run, so no run skips them. Every history of the key model is 6 steps
+  # long, so it has none.
+  model-random:
+    name: "${{ matrix.name }}: random histories"
+    runs-on: [self-hosted, linux, x64]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Address model, model: addresses }
+          - { name: Channel model, model: channels }
+    env:
+      QUINT: npx --yes @informalsystems/quint@0.33.1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/own-home
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Check random histories of 12 steps
+        run: $QUINT run spec/${{ matrix.model }}.qnt --invariant=allRules --step=anyLength --max-steps=12 --max-samples=100000
+
+  # The third way holds the code to the model. The model proves its rules about itself, so each
+  # step of its histories has to come out the same in the code.
+  model-replay:
+    name: "${{ matrix.name }}"
+    runs-on: [self-hosted, linux, x64]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Each step has to get the model's answer, and leave the relay holding what the model
+          # holds.
+          - { name: "Address model: histories against the relay", replay: test/addresses-replay.test.ts, histories: 5000 }
+          # Against the client's trust core.
+          - { name: "Key model: histories against the client", replay: test/trust-replay.test.ts, histories: 5000 }
+          # Besides the random ones, one history ends in each answer of the model, so 100 random
+          # ones are enough. Each history runs the client some 20 times, which is slow, so three
+          # jobs run 34 each. Each job draws its own seed, so they are not the same 34.
+          - { name: "Channel model: histories against the client (1 of 3)", replay: test/channels-replay.test.ts, histories: 34 }
+          - { name: "Channel model: histories against the client (2 of 3)", replay: test/channels-replay.test.ts, histories: 34 }
+          - { name: "Channel model: histories against the client (3 of 3)", replay: test/channels-replay.test.ts, histories: 34 }
+    env:
+      QUINT: npx --yes @informalsystems/quint@0.33.1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/own-home
       - uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: npm
       - run: npm ci
-      - name: Use Java 21
-        run: |
-          if [ -z "${JAVA_HOME_21_X64:-}" ]; then
-            echo "::error::This runner has no Java 21, which the model checker needs."
-            exit 1
-          fi
-          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
-          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
-      - name: Check every history of the model
-        run: $QUINT verify spec/${{ matrix.model }}.qnt --invariant=allRules --backend=tlc
-      # Deeper than every history can be checked: random ones of 12 steps.
-      - name: Check random histories of 12 steps
-        if: matrix.random
-        run: $QUINT run spec/${{ matrix.model }}.qnt --invariant=allRules --step=anyLength --max-steps=12 --max-samples=100000
-      # A relay that lies from the first message does read. The model must keep showing that.
-      - name: Check that the model still finds the first-use attack
-        if: matrix.model == 'keys'
-        run: |
-          if $QUINT run spec/keys.qnt --invariant=relayNeverReadsOrForges > /dev/null 2>&1; then
-            echo "::error::The model no longer finds the first-use attack that spec/privacy.md describes."
-            exit 1
-          fi
-      # The model proves its rules about itself. Each step of its histories has to come out the
-      # same in the code.
       - name: Run the model's histories against the code
         env:
           HANDOFF_MODEL_HISTORIES: ${{ matrix.histories }}
@@ -92,9 +203,11 @@ jobs:
 
   client:
     name: Client binary
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/own-home
       - uses: actions/setup-node@v7
         with:
           node-version: 26
@@ -104,6 +217,7 @@ jobs:
       # The file name matches a release build, so anything that depends on the name is tested here.
       - name: Build the client for this runner
         run: sh build-client.sh "" dist/handoff-linux-x64
+      - uses: ./.github/actions/chrome
       - name: Run the end-to-end tests against the binary
         run: node --test --test-reporter=spec test/client.test.ts test/notices.test.ts test/signin.test.ts test/update.test.ts test/link-page.test.ts
         env:
@@ -119,23 +233,46 @@ jobs:
       - name: Check the installer
         run: sh test/install-check.sh dist/handoff-linux-x64
 
+  # dcSpark's own Mac. The app is built there. Its tests run there only when asked: see the step.
   app:
     name: Handoff app (macOS)
-    runs-on: macos-latest
+    runs-on: [self-hosted, macos]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    defaults:
+      run:
+        # The Mac's runner is in a folder whose name has a space, and the runner gives a step's
+        # script to the shell by its path with no quotes around it. This is the shell that a step
+        # gets when it names none, with the quotes.
+        shell: bash -e "{0}"
     env:
       # "yes" when the repository has the Apple certificate, and this is not a pull request.
       APPLE_SIGNING: ${{ secrets.APPLE_CERTIFICATE != '' && github.event_name != 'pull_request' && 'yes' || 'no' }}
     steps:
+      # The app's package needs Xcode 26 or later. A machine can carry several, named as GitHub's
+      # image names them, and then the newest is used. The choice is for this job alone: the
+      # machine's own stays as it is. This is the first step because, on a Mac where no Xcode is
+      # chosen, git and xcodebuild each ask on its screen to install the developer tools. The step
+      # ends the job before either runs.
+      - name: Use the newest released Xcode
+        run: |
+          newest=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
+          chosen=$(xcode-select -p 2>/dev/null || true)
+          if [ -n "$newest" ]; then
+            export DEVELOPER_DIR="$newest/Contents/Developer"
+          elif [ "${chosen%.app/Contents/Developer}" != "$chosen" ]; then
+            : # The machine's own choice is an Xcode.
+          elif [ -d /Applications/Xcode.app ]; then
+            export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+          else
+            echo "::error::This Mac has no Xcode in /Applications. The app's package needs Xcode 26 or later."
+            exit 1
+          fi
+          if [ -n "${DEVELOPER_DIR:-}" ]; then echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"; fi
+          xcodebuild -version
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-      # The app's package needs Xcode 26 or later. A runner image can carry several.
-      - name: Use the newest released Xcode
-        run: |
-          newest=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
-          if [ -n "$newest" ]; then sudo xcode-select -s "$newest"; fi
-          xcodebuild -version
       # Sets HANDOFF_SIGNING_IDENTITY, which the app's build signs with.
       - name: Put the Apple certificate in a keychain
         if: env.APPLE_SIGNING == 'yes'
@@ -146,11 +283,19 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
       - name: Build the app
         run: sh build-app.sh "" dist
+      # The tests start the real app, which shows on the screen of whoever is at the Mac, and
+      # AGENTS.md says never to do that on a person's machine. GitHub's runner is nobody's.
+      # dcSpark's own Mac may be somebody's, so there they run only when the repository variable
+      # HANDOFF_APP_TESTS_ON_OWN_MAC is "yes". Without it the job says that they did not run.
       - name: Run its tests against the client's source
+        if: runner.environment == 'github-hosted' || vars.HANDOFF_APP_TESTS_ON_OWN_MAC == 'yes'
         env:
           HANDOFF_APP_TESTS: "1"
           HANDOFF_SCREENSHOTS: ${{ runner.temp }}/screenshots
         run: node --test --test-reporter=spec test/app.test.ts
+      - name: Say that the app's tests did not run
+        if: runner.environment != 'github-hosted' && vars.HANDOFF_APP_TESTS_ON_OWN_MAC != 'yes'
+        run: echo "::warning::The app was built, and its tests did not run, because they start the real app on this Mac's screen. To run them here, set the repository variable HANDOFF_APP_TESTS_ON_OWN_MAC to yes."
       # The app's window at each step of the onboarding on a fresh Mac, for a person to review.
       - uses: actions/upload-artifact@v7
         if: always()
@@ -174,3 +319,11 @@ jobs:
           path: dist/Handoff-darwin-arm64.zip
           retention-days: 7
           if-no-files-found: error
+      # The runner is a Mac that keeps its folders, and its account's keychains, from job to job.
+      # A built Handoff.app left here is one that macOS can start in place of an installed one.
+      - name: Take the built app and the certificate off this machine
+        if: always()
+        run: |
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$PWD/dist/Handoff.app" > /dev/null 2>&1 || true
+          rm -rf dist/Handoff.app
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" > /dev/null 2>&1 || true
