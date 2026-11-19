@@ -45,7 +45,7 @@ fi
 # On a relay that makes accounts by sign-in, the next step is the relay's page, with or without the app.
 mkdir -p "$work/home6/.claude"
 said=$(HOME="$work/home6" HANDOFF_SIGN_IN_RELAY="https://relay.example.com" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh)
-echo "$said" | grep "Next: .*/handoff setup$" >/dev/null
+echo "$said" | grep -F "Next: $work/home6/.handoff/bin/handoff setup --relay https://relay.example.com" >/dev/null
 echo "$said" | grep "It opens the relay's page in this machine's browser, where you sign in and approve an agent for each AI program here." >/dev/null
 echo "$said" | grep "Over SSH it shows an address and a code instead." >/dev/null
 if echo "$said" | grep 'setup --email <your email>$' >/dev/null; then

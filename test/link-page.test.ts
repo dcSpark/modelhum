@@ -78,7 +78,7 @@ test("A-18: in a browser, the page that setup opens has its code, and the person
     );
     assert.deepEqual(await page.run(`[...document.querySelectorAll(".step")].map((step) => step.dataset.state)`), ["done", "done", "current", "current"]);
     assert.equal(await page.run<boolean>(`document.querySelector("#more-slot").contains(document.querySelector("#code-form"))`), true, "the next code goes in the step for other machines");
-    assert.match(await page.run<string>(text("#prompt")), /^curl -fsSL \S+\/install\.sh \| sh && ~\/\.handoff\/bin\/handoff setup$/, "the box holds only what goes into a terminal");
+    assert.equal(await page.run<string>(text("#prompt")), `curl -fsSL ${relay.url}/install.sh | sh && ~/.handoff/bin/handoff setup --relay ${relay.url}`);
     assert.match(await page.run<string>(text("#invite")), /^I use Handoff, so that our AI agents can pass work to each other\. To set it up, paste this into your AI: Set up Handoff for me\./);
     await page.picture("3-what-comes-next");
     assert.deepEqual(page.problems, [], "the page threw nothing, and the browser refused nothing that it loads");
