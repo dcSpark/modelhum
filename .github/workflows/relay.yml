@@ -88,10 +88,11 @@ jobs:
 
   image:
     name: Build and publish the container image
-    runs-on: [self-hosted, linux]
+    # The image is for amd64, so the job asks for an x64 runner, which builds it and tries it as
+    # the machine's own. An arm64 runner would have to do both emulated.
+    runs-on: [self-hosted, linux, x64]
     env:
-      # The image is for amd64, whatever the runner is. On an arm64 runner Docker builds and
-      # runs it as amd64, which the Docker there has to be able to do.
+      # Named all the same, so that the image is amd64 wherever the job runs.
       PLATFORM: linux/amd64
     steps:
       - uses: actions/checkout@v7
