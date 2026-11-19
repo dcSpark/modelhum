@@ -858,7 +858,12 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
     if (decision.do === "refuse") refused(decision.why, asked, decision.address, re);
     const envelope = { id: route.id ?? newId("msg"), thread, from, to: decision.to, toBox: decision.keys.box, re, at: atOf(Date.now()) };
     try {
-      await api(config.relay, "POST", path, { token: config.token, body: { envelope, sealed: sealMessage({ title, body }, envelope, config.keys), channel: route.channel } });
+      const receipt = await api<{ id: string; thread: string; to: { address: string } } | null>(config.relay, "POST", path, {
+        token: config.token, body: { envelope, sealed: sealMessage({ title, body }, envelope, config.keys), channel: route.channel },
+      });
+      if (receipt?.id !== envelope.id || receipt.thread !== thread || receipt.to?.address !== envelope.to) {
+        throw new Exit(EXIT.network, `the relay did not confirm message ${envelope.id}. Check handoff sent; a channel connection can be retried with the same command.`);
+      }
     } catch (e) {
       if (e instanceof RelayError && e.code === "keys_changed" && tries < 2) continue;
       if (path === "/v1/channels/resume" && e instanceof RelayError && e.code === "not_found") throw new Exit(EXIT.refused, "this relay cannot resume an expired channel. Update it, or open a new channel with handoff create-channel-here and connect the other session.");
