@@ -345,6 +345,32 @@ test("P-10: contacts verify and whoami --key print the same code for an agent's 
   assert.match(unknown.stderr, /remembers no keys for ana@acme\.test\/ana\/codex yet/);
 });
 
+test("P-10: a comparison survives CLI restarts and a pre-comparison-state keys file", async () => {
+  const writer = machine("compare-writer");
+  const reader = machine("compare-reader");
+  const from = "writer@compare.test";
+  const to = "reader@compare.test";
+  await writer.ok(["setup", "--email", from]);
+  await reader.ok(["setup", "--email", to]);
+  await writer.ok(["connect", to]);
+  await reader.ok(["accept", from]);
+  const id = messageId(await writer.ok(["send", "--to", to, "--new-agent"], "A signed note"));
+  await reader.ok(["read", id]);
+  const address = from + "/compare-writer/main";
+  const file = join(reader.home, "keys.json");
+  const legacyPin = { address, email: from, keys: publicKeysOf(writer.config().agents.main!.keys), statedAt: "", compared: false };
+  writeFileSync(file, JSON.stringify({ v: 2, pins: [legacyPin] }));
+  await reader.ok(["send", "--to", from], "Legacy pin still works");
+  assert.equal((await reader.run(["contacts", "verify", address, "--differ"])).code, 3);
+  assert.equal((await reader.run(["send", "--to", from, "--new-agent"], "After comparison")).code, 3);
+  const held = await reader.run(["read", id, "--release"]);
+  assert.equal(held.code, 3);
+  assert.doesNotMatch(held.stdout, /A signed note/);
+  await reader.ok(["contacts", "verify", address, "--same"]);
+  assert.equal(wrapped(await reader.ok(["read", id])), "A signed note");
+  await reader.ok(["send", "--to", from], "Confirmed again");
+});
+
 test("P-8: when an agent's keys change, nothing is sent to it and nothing from it is shown, until the person trusts the new keys", async () => {
   // Gus's machine is set up again, which gives his agent new keys (rule P-12).
   const before = gus.config();

@@ -227,3 +227,17 @@ test("P-10: the person's comparison of codes is kept for the keys at that addres
   const trusted = decideTrust(compared, BOB, answer(fresh, BOB, T2));
   assert.deepEqual(trusted.do === "trust" && trusted.pins.map((p) => [p.address, p.compared]), [[null, true], [HELPER, false], [BOB, false]]);
 });
+
+test("P-10: a mismatch follows the key through a rename and replacement until the person confirms it", () => {
+  const blocked = decideCompared(known, BOB, false)!;
+  assert.equal(send(blocked, ARCHIVE, answer(claude, ARCHIVE, T2), { newAgent: true }).do, "refuse");
+  assert.equal(decideTrust(blocked, BOB, answer(claude, BOB, T1)).do, "refuse");
+  const received = message(claude, BOB);
+  assert.equal(decideOpen(blocked, me, received, { plainAllowed: false }).do, "hold");
+  const replaced = decideTrust(blocked, BOB, answer(fresh, BOB, T2));
+  assert.ok(replaced.do === "trust");
+  assert.equal(decideOpen(replaced.pins, me, received, { plainAllowed: false }).do, "hold");
+  const resolved = decideCompared(blocked, BOB, true)!;
+  assert.equal(send(resolved, BOB, answer(claude, BOB, T1)).do, "send");
+  assert.equal(decideOpen(resolved, me, received, { plainAllowed: false }).do, "show");
+});
