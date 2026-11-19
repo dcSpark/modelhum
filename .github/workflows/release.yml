@@ -162,7 +162,10 @@ jobs:
         run: |
           /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$PWD/dist/Handoff.app" > /dev/null 2>&1 || true
           rm -rf dist/Handoff.app
-          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" > /dev/null 2>&1 || true
+          if [ -n "${HANDOFF_SIGNING_KEYCHAIN:-}" ]; then
+            security delete-keychain "$HANDOFF_SIGNING_KEYCHAIN" > /dev/null 2>&1 || true
+            rm -rf "$(dirname "$HANDOFF_SIGNING_KEYCHAIN")"
+          fi
 
   release:
     name: Publish the release

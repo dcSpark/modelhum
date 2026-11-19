@@ -319,6 +319,19 @@ jobs:
           path: dist/Handoff-darwin-arm64.zip
           retention-days: 7
           if-no-files-found: error
+      # A failed signing says little. This says where it ran, and which keychains held what.
+      - name: Say what the signing had to work with
+        if: failure() && env.APPLE_SIGNING == 'yes'
+        run: |
+          echo "Session: $(launchctl managername 2>/dev/null || echo unknown)"
+          echo "The job's keychain: ${HANDOFF_SIGNING_KEYCHAIN:-none}"
+          security list-keychains -d user | while IFS= read -r listed; do
+            listed=$(printf '%s' "$listed" | sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*$//')
+            valid=$(security find-identity -v -p codesigning "$listed" 2>/dev/null | grep -c "Developer ID Application" || true)
+            echo "$valid valid Developer ID Application identities in $(basename "$listed")"
+          done
+          authorities=$(security find-certificate -a -c "Developer ID Certification Authority" 2>/dev/null | grep -c '"labl"' || true)
+          echo "$authorities certificates of Apple's Developer ID authority in the keychains that are searched"
       # The runner is a Mac that keeps its folders, and its account's keychains, from job to job.
       # A built Handoff.app left here is one that macOS can start in place of an installed one.
       - name: Take the built app and the certificate off this machine
@@ -326,4 +339,7 @@ jobs:
         run: |
           /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$PWD/dist/Handoff.app" > /dev/null 2>&1 || true
           rm -rf dist/Handoff.app
-          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" > /dev/null 2>&1 || true
+          if [ -n "${HANDOFF_SIGNING_KEYCHAIN:-}" ]; then
+            security delete-keychain "$HANDOFF_SIGNING_KEYCHAIN" > /dev/null 2>&1 || true
+            rm -rf "$(dirname "$HANDOFF_SIGNING_KEYCHAIN")"
+          fi

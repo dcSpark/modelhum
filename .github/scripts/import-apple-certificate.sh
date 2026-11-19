@@ -4,7 +4,7 @@
 # steps that follow. These are the steps that shinkai-apps and mcp-dockmaster use.
 #
 # The runner can be a Mac that a person uses too. The keychains that its account searches stay
-# in the list, after this one. The job removes this one when it ends: security delete-keychain.
+# in the list, after this one. The job removes this one, and its folder, when it ends.
 #
 #   APPLE_CERTIFICATE           the certificate and its private key, a .p12 file, in base64
 #   APPLE_CERTIFICATE_PASSWORD  the password of that file
@@ -14,8 +14,11 @@ set -eu
 : "${APPLE_CERTIFICATE:?set APPLE_CERTIFICATE}" "${APPLE_CERTIFICATE_PASSWORD:?set APPLE_CERTIFICATE_PASSWORD}"
 : "${RUNNER_TEMP:?this runs on a GitHub runner}" "${GITHUB_ENV:?this runs on a GitHub runner}"
 
-certificate="$RUNNER_TEMP/certificate.p12"
-keychain="$RUNNER_TEMP/signing.keychain-db"
+# In the system's temporary folder, on the system's disk. The runner's own folder can be on an
+# external disk. HANDOFF_SIGNING_KEYCHAIN names the keychain for the steps that follow.
+folder=$(mktemp -d "${TMPDIR:-/tmp}/handoff-signing.XXXXXX")
+certificate="$folder/certificate.p12"
+keychain="$folder/signing.keychain-db"
 # The keychain lives only as long as this job, so its password does too.
 password=$(openssl rand -hex 24)
 
@@ -29,10 +32,10 @@ security import "$certificate" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pk
 # are public, and they go into this job's keychain only. One that the file above brought with it
 # is already there.
 while read -r sum name; do
-  curl --fail --silent --show-error --location --output "$RUNNER_TEMP/$name" "https://www.apple.com/certificateauthority/$name"
-  echo "$sum  $RUNNER_TEMP/$name" | shasum -a 256 --check --quiet
-  security import "$RUNNER_TEMP/$name" -k "$keychain" > /dev/null 2>&1 || true
-  rm -f "$RUNNER_TEMP/$name"
+  curl --fail --silent --show-error --location --output "$folder/$name" "https://www.apple.com/certificateauthority/$name"
+  echo "$sum  $folder/$name" | shasum -a 256 --check --quiet
+  security import "$folder/$name" -k "$keychain" > /dev/null 2>&1 || true
+  rm -f "$folder/$name"
 done <<APPLE
 7afc9d01a62f03a2de9637936d4afe68090d2de18d03f29c88cfb0b1ba63587f DeveloperIDCA.cer
 f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a DeveloperIDG2CA.cer
@@ -63,4 +66,5 @@ if [ -z "$identity" ]; then
   exit 1
 fi
 echo "HANDOFF_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
+echo "HANDOFF_SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
 echo "The certificate is in place."

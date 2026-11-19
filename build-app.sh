@@ -89,8 +89,14 @@ PLIST
 # code is its one program, and the rest of the bundle is sealed as its resources.
 identity="${HANDOFF_SIGNING_IDENTITY:-}"
 if [ -n "$identity" ]; then
-  # Apple notarizes only a signature that carries a secure timestamp.
-  codesign --force --options runtime --timestamp --sign "$identity" "$app"
+  # Apple notarizes only a signature that carries a secure timestamp. HANDOFF_SIGNING_KEYCHAIN,
+  # when set, is the one keychain to take the identity from: a Mac can hold the same certificate
+  # in another one, with a key that it may not use without asking.
+  if [ -n "${HANDOFF_SIGNING_KEYCHAIN:-}" ]; then
+    codesign --force --options runtime --timestamp --keychain "$HANDOFF_SIGNING_KEYCHAIN" --sign "$identity" "$app"
+  else
+    codesign --force --options runtime --timestamp --sign "$identity" "$app"
+  fi
   signed="signed with the Developer ID"
 else
   codesign --force --options runtime --sign - "$app" 2>/dev/null
