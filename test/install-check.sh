@@ -103,6 +103,27 @@ if [ -e "$work/home3/.claude" ] || [ -e "$work/home4/.claude" ] || [ -e "$work/h
 fi
 HOME="$work/home5" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh | grep -q "so no skill was installed"
 echo "ok: Grok, Muse and Hermes get the skill where they read it, and a machine with none gets only the client"
+# --harness names the program that runs the installer, whose skill is installed even when its
+# folder is not there yet, as on a computer that an AI such as Grok runs on.
+mkdir -p "$work/home9"
+said=$(HOME="$work/home9" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh --harness grok)
+if [ ! -e "$work/home9/.agents/skills/handoff/SKILL.md" ] || [ -e "$work/home9/.claude/skills" ]; then
+  echo "FAILED: --harness grok did not install the skill where Grok reads it, alone" >&2
+  exit 1
+fi
+echo "$said" | grep -q "Next: $work/home9/.handoff/bin/handoff setup"
+echo "ok: --harness installs the skill of the program that runs the installer"
+# A code that is not one, or an argument that the installer does not take, is refused before
+# anything is downloaded.
+for wrong in "--join letmein" "--harness clippy" "--yes"; do
+  # shellcheck disable=SC2086
+  if HOME="$work/home10" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh $wrong 2>/dev/null || [ -e "$work/home10/.handoff" ]; then
+    echo "FAILED: the installer took $wrong" >&2
+    exit 1
+  fi
+done
+echo "ok: the installer refuses a code that is not one, and arguments it does not take"
+
 
 # A file that does not match the release's checksums installs nothing.
 echo tampered >> "$work/release/$asset"
@@ -115,3 +136,4 @@ if [ -e "$work/home2/.handoff/bin/handoff" ] || [ -e "$work/home2/.handoff/SKILL
   exit 1
 fi
 echo "ok: a tampered binary was refused and nothing was installed"
+

@@ -217,6 +217,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   ///   finish-onboarding                             leaves the setup screen for Devices
   ///   open-add-device                               opens Add device, in Devices
   ///   open-add-ai                                   opens Add an AI, for the computer on show
+  ///   make-ai-code <minutes>|never                  makes the code for Add an AI's line, lasting that long
+  ///   cancel-codes                                  cancels every invite code that waits to be used
   ///   select-device <device>                        shows that device in Devices
   ///
   /// The exit code is 3 when the action left a
@@ -286,6 +288,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     case "finish-onboarding": model.finishOnboarding()
     case "open-add-device": model.addingDevice = true
     case "open-add-ai": model.addingAI = true
+    case "make-ai-code":
+      if value(0) == "never" { model.aiCodeMinutes = nil } else if let minutes = Int(value(0)), minutes > 0 { model.aiCodeMinutes = minutes } else { return unknown("make-ai-code takes minutes or never, not \(value(0))") }
+      await model.makeAICode()
+    case "cancel-codes":
+      await model.loadWaitingCodes()
+      for code in model.waitingCodes { await model.cancelCode(code.id) }
     case "select-device":
       guard model.devices.contains(where: { $0.name == value(0) }) else { return unknown("no device \(value(0))") }
       model.selectedDevice = value(0)
@@ -335,6 +343,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // The device that Devices shows, and the sheet on show over it: addDevice, approve, or "".
       "selectedDevice": model.shownDevice?.name ?? "",
       "sheet": model.devicesSheet?.rawValue ?? "",
+      // The line in Add an AI for the first program, with its code, and the codes that wait.
+      "aiLine": model.aiCode.flatMap { code in model.config?.install.flatMap { install in install.prompts.first.map { addAILine($0, install: install.command, code: code.code) } } } ?? "",
+      "waitingCodes": model.waitingCodes.map { ["device": $0.device ?? "", "lasting": $0.expires == nil] },
     ]
     if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) { print(String(decoding: data, as: UTF8.self)) }
     return model.problem == nil ? 0 : 3
