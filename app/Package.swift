@@ -1,9 +1,4 @@
 // swift-tools-version: 6.2
-// The Handoff app for macOS: a menu bar item and a window with conversations, devices, people,
-// and settings. People sign in with Clerk.
-//
-// Build it with build-app.sh, which uses Xcode's build system so that the resources of
-// Clerk's kit are compiled, and puts the result together as Handoff.app.
 
 import PackageDescription
 
@@ -17,7 +12,6 @@ let package = Package(
   targets: [
     .executableTarget(
       name: "Handoff",
-      // Only the part of Clerk's kit that signs people in. The sign-in screen is the app's own.
       dependencies: [
         .product(name: "ClerkKit", package: "clerk-ios"),
       ],

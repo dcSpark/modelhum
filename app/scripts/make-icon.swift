@@ -1,15 +1,5 @@
-// Draws the Handoff app's icon and writes it as an .icns file, which build-app.sh puts
-// into the app. Run it again only when the drawing below changes:
-//
-//   swift app/scripts/make-icon.swift app/Handoff.icns [preview.png]
-//
-// The icon is a rounded tile in the app's brand colour with two arrows that pass each other,
-// the same idea as the app's item in the menu bar. The arrows are drawn here, line by line,
-// and are not taken from a symbol font.
-
 import AppKit
 
-/// One size of the icon. Everything is laid out on a 1024-point canvas and scaled.
 func picture(_ pixels: Int) -> NSBitmapImageRep {
   let image = NSBitmapImageRep(
     bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8, samplesPerPixel: 4,
@@ -22,7 +12,6 @@ func picture(_ pixels: Int) -> NSBitmapImageRep {
   let context = NSGraphicsContext.current!.cgContext
   context.scaleBy(x: CGFloat(pixels) / 1024, y: CGFloat(pixels) / 1024)
 
-  // The tile: the size and corner that macOS icons use, with room around it for its shadow.
   let tile = CGPath(roundedRect: CGRect(x: 100, y: 100, width: 824, height: 824), cornerWidth: 186, cornerHeight: 186, transform: nil)
   context.saveGState()
   context.setShadow(offset: CGSize(width: 0, height: -12), blur: 28, color: CGColor(gray: 0, alpha: 0.28))
@@ -31,7 +20,6 @@ func picture(_ pixels: Int) -> NSBitmapImageRep {
   context.fillPath()
   context.restoreGState()
 
-  // The brand colour, a little lighter at the top than at the bottom.
   context.saveGState()
   context.addPath(tile)
   context.clip()
@@ -40,7 +28,6 @@ func picture(_ pixels: Int) -> NSBitmapImageRep {
   context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: 924), end: CGPoint(x: 0, y: 100), options: [])
   context.restoreGState()
 
-  // Two arrows: the upper one points right, the lower one left.
   context.setStrokeColor(CGColor(gray: 1, alpha: 1))
   context.setLineWidth(58)
   context.setLineCap(.round)
@@ -74,7 +61,6 @@ guard arguments.count >= 2 else {
 let set = FileManager.default.temporaryDirectory.appendingPathComponent("Handoff-\(ProcessInfo.processInfo.processIdentifier).iconset")
 try FileManager.default.createDirectory(at: set, withIntermediateDirectories: true)
 defer { try? FileManager.default.removeItem(at: set) }
-// The sizes an .icns file holds, each also at twice the pixels.
 for points in [16, 32, 128, 256, 512] {
   try save(points, to: set.appendingPathComponent("icon_\(points)x\(points).png"))
   try save(points * 2, to: set.appendingPathComponent("icon_\(points)x\(points)@2x.png"))

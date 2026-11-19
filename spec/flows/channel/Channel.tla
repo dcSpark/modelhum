@@ -1,33 +1,18 @@
 ---- MODULE Channel ----
-\* A conversation on a channel between two AI sessions, as the code does it (rule A-21).
-\* The first session is a Claude Code session. The other is a Codex session, or a second Claude
-\* Code session, which is the same agent as the first.
-\*
-\* The person types /create-channel-here in the first session and pastes the line it prints into
-\* the other. A Handoff older than the relay is told to update and does nothing until it does.
-\* Each message is shown to the person, and sent only on their yes. The other session is told of
-\* it by a notice or by handoff wait, reads it, and replies the same way. A session never hears
-\* of its own message, and no third session hears of either.
-\*
-\* A third session that pastes the line: one of the first session's agent is refused, because
-\* the relay keeps the thread to the two agents of its first message. A new session of the other
-\* AI continues the other session after it ended. With Codex it takes Codex's end over. With a
-\* second Claude Code session both ends are Claude's, so the client lists the two ends, with the
-\* messages that wait for each, and the person picks the one whose session ended (--end).
 
 VARIABLES
-  other,     \* "codex" or "claude": the agent of the other session
-  chan,      \* "none", "open", "connected"
-  holder,    \* who holds the other end: "none", "first", "new" (a new session that took it over)
-  alive,     \* the session that holds the other end is running
-  outdated,  \* the other session's Handoff is older than the relay
-  toldOld,   \* it was told to update
-  ping,      \* the first message: "none", "draft", "sent", "read"
-  pong,      \* the reply: "none", "draft", "sent", "read"
-  yes,       \* the messages that the person said yes to
-  told,      \* who was told of which message, as <<session, message>>
-  third,     \* a third session of the first session's agent: "none", "refused"
-  takeover   \* a new session of the other agent pasted the line: "none", "choosing", "worked"
+  other,
+  chan,
+  holder,
+  alive,
+  outdated,
+  toldOld,
+  ping,
+  pong,
+  yes,
+  told,
+  third,
+  takeover
 
 vars == <<other, chan, holder, alive, outdated, toldOld, ping, pong, yes, told, third, takeover>>
 
@@ -44,7 +29,6 @@ Init ==
   /\ third = "none"
   /\ takeover = "none"
 
-\* The session that a message is for: the end that did not send it.
 OtherEnd == holder
 
 YouOpenAChannel ==
@@ -68,8 +52,6 @@ AThirdSessionPastesTheLine ==
   /\ chan = "connected" /\ third = "none"
   /\ third' = "refused"
   /\ UNCHANGED <<other, chan, holder, alive, outdated, toldOld, ping, pong, yes, told, takeover>>
-
-\* ---- the first message ----
 
 TheFirstAIWrites ==
   /\ chan = "connected" /\ ping = "none"
@@ -96,8 +78,6 @@ ItReadsIt ==
   /\ ping' = "read"
   /\ UNCHANGED <<other, chan, holder, alive, outdated, toldOld, pong, yes, told, third, takeover>>
 
-\* ---- the reply ----
-
 ItWritesAReply ==
   /\ ping = "read" /\ pong = "none" /\ alive
   /\ pong' = "draft"
@@ -123,8 +103,6 @@ ItReadsTheReply ==
   /\ pong' = "read"
   /\ UNCHANGED <<other, chan, holder, alive, outdated, toldOld, ping, yes, told, third, takeover>>
 
-\* ---- a session ends ----
-
 TheOtherSessionEnds ==
   /\ holder # "none" /\ alive /\ pong \notin {"sent", "read"}
   /\ alive' = FALSE
@@ -138,7 +116,6 @@ ANewSessionPastesTheLine ==
        ELSE /\ takeover' = "choosing" /\ UNCHANGED <<holder, alive>>
   /\ UNCHANGED <<other, chan, outdated, toldOld, ping, pong, yes, told, third>>
 
-\* Two ends of one agent: the person picks the end whose session ended, and its line moves it here.
 YouPickTheEnd ==
   /\ takeover = "choosing"
   /\ holder' = "new" /\ alive' = TRUE /\ takeover' = "worked"
@@ -156,18 +133,11 @@ Next ==
 
 Spec == Init /\ [][Next]_vars
 
-\* ---- the rules ----
-
-\* Nothing is sent without the person's yes.
 NothingSentWithoutYes == (ping \in {"sent", "read"} => "ping" \in yes) /\ (pong \in {"sent", "read"} => "pong" \in yes)
 
-\* A session is never told of its own message.
 NeverToldOfItsOwn == <<"opener", "ping">> \notin told /\ <<"first", "pong">> \notin told /\ <<"new", "pong">> \notin told
 
-\* No session but the two ends hears of a message on the channel.
 OnlyTheTwoEnds == \A t \in told : t[1] \in {"opener", "first", "new"}
 
-\* When the other session ends, a new session of its AI can take its place on the channel: it
-\* holds the other end, or the person is picking which end it continues.
 ANewSessionCanTakeOver == (holder # "none" /\ ~alive /\ takeover = "worked") => holder = "new"
 ====

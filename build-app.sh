@@ -1,6 +1,4 @@
 #!/bin/sh
-# Builds the Handoff app for macOS and puts it together as Handoff.app.
-#
 #   sh build-app.sh [arch] [outdir]
 #
 # arch is arm64 or x64, or empty for this machine. The app lands in outdir (default dist).
@@ -10,7 +8,6 @@
 # "Developer ID Application: Example Inc (ABCDE12345)". With it the app is signed for
 # distribution, and notarize-app.sh can then have Apple notarize it. Without it the app
 # gets a local signature, which is enough to run and test it on the machine that built it.
-#
 # It uses Xcode's build system rather than `swift build`, because only that compiles the colours,
 # images and translations that Clerk's kit ships as resources.
 set -eu
@@ -31,7 +28,6 @@ case "$arch" in
   *) echo "usage: sh build-app.sh [arm64|x64] [outdir]" >&2; exit 1 ;;
 esac
 
-# Resources from an earlier build of a package the app no longer uses would be copied below.
 rm -rf app/.xcbuild/Build/Products/Release/*.bundle
 (cd app && xcodebuild -scheme Handoff -destination "platform=macOS,arch=$machine" -configuration Release -derivedDataPath .xcbuild build -quiet)
 products="app/.xcbuild/Build/Products/Release"
@@ -40,9 +36,7 @@ app="$out/Handoff.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$products/Handoff" "$app/Contents/MacOS/Handoff"
-# The resources of the packages the app uses, where a bundled app looks for them.
 cp -R "$products"/*.bundle "$app/Contents/Resources/"
-# The app's icon, which also shows on its notifications. app/scripts/make-icon.swift draws it.
 cp app/Handoff.icns "$app/Contents/Resources/Handoff.icns"
 
 # A bundle version is numbers and dots, so a development build is 0.0.0.

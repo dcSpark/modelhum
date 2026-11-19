@@ -1,17 +1,3 @@
-// Starts a relay that trusts the tests' stand-in for Clerk, fills it with a small example, and
-// prints what the Handoff app needs to show it: the relay's address, a token for the person,
-// and the state folder of the Mac that the example is seen from.
-//
-//   PORT=8797 node test/app-fixture.ts > fixture.json
-//
-// The app shows the example when it is started with these from fixture.json in its environment:
-//
-//   HANDOFF_RELAY=<relay>  HANDOFF_APP_PERSON_TOKEN=<person>  HANDOFF_HOME=<home>  HANDOFF_BIN=<bin>
-//
-// The relay cannot read a message, so the example's messages are sent and read by the real
-// client, one state folder for each machine in it. It keeps running until it is stopped. It is
-// for looking at the app.
-
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -24,7 +10,6 @@ import { BIN, BIN_ARGS, messageId, PROTOCOL_HEADER } from "./harness.ts";
 const root = mkdtempSync(join(tmpdir(), "handoff-app-"));
 const sql = sqliteSql(join(root, "relay.db"));
 
-// One account from before sign-in, so that the example has an address that is not verified.
 const before = serve({ sql });
 await before.relay.handle(new Request("http://relay/v1/accounts", { method: "POST", headers: PROTOCOL_HEADER, body: JSON.stringify({ email: "dana@example.com", name: "Dana Ortiz", device: "laptop", machine: "dana-laptop" }) })).then(async (r) => {
   const dana = ((await r.json()) as { token: string }).token;
@@ -44,7 +29,6 @@ async function call<T>(token: string, method: string, path: string, body?: objec
   return parsed;
 }
 
-/** One machine of the example: the real client with a state folder of its own, on a device of that name. */
 function machine(device: string) {
   const home = join(root, device);
   const userHome = join(root, `${device}-userhome`);
@@ -55,12 +39,10 @@ function machine(device: string) {
     HANDOFF_HOME: home,
     HANDOFF_DEVICE: device,
     HANDOFF_RELAY: address,
-    // Nothing here is to open the app or show a notification.
     HANDOFF_OPEN_FILE: join(root, `${device}-asked.log`),
     HANDOFF_NOTIFY_LOG: join(root, `${device}-notifications.log`),
     NODE_NO_WARNINGS: "1",
   };
-  /** Runs one command as one of the machine's agents, with the text of a message on stdin. */
   const run = (agent: string | null, args: string[], stdin = "", extra: Record<string, string> = {}): Promise<string> =>
     new Promise((resolve, reject) => {
       const child = execFile(BIN, [...BIN_ARGS, ...(agent ? ["--as", agent] : []), ...args], { env: { ...env, ...extra } as NodeJS.ProcessEnv, encoding: "utf8" }, (error, out, err) =>
@@ -68,7 +50,6 @@ function machine(device: string) {
       );
       child.stdin!.end(stdin);
     });
-  /** The person makes an invite code for this machine's device, and setup uses it to give the machine its first agent. */
   const setUp = async (who: { token: string; email: string }, agent: string, extra: Record<string, string> = {}) => {
     const { code } = await call<{ code: string }>(who.token, "POST", "/v1/agents/invites", { device });
     await run(null, ["setup", "--email", who.email, "--invite", code, "--agent", agent], "", extra);
@@ -77,7 +58,6 @@ function machine(device: string) {
 }
 
 const pause = () => new Promise((resolve) => setTimeout(resolve, 15));
-/** Sends a message with the client and gives its id. The first message to an agent needs --new-agent, which a later one may carry too. */
 async function send(from: ReturnType<typeof machine>, agent: string, args: string[], text: string): Promise<string> {
   await pause();
   return messageId(await from.run(agent, ["send", ...args, "--new-agent"], text));
@@ -87,8 +67,6 @@ const ana = { token: person("ana@example.com", "Ana Pérez"), email: "ana@exampl
 const bob = { token: person("bob@example.com", "Bob Lee"), email: "bob@example.com", name: "Bob Lee" };
 const erin = person("erin@example.com", "Erin Novak");
 
-// Ana's Mac is the device studio, with an agent in Claude Code and one in Codex. She has a
-// third agent on a laptop, which the app lists and holds no key for.
 const studio = machine("studio");
 await studio.setUp(ana, "claude", { CLAUDECODE: "1" });
 await studio.run(null, ["agents", "add", "codex"]);

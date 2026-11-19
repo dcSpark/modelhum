@@ -1,5 +1,3 @@
-// Request and response bodies of the relay API (specs/mvp.md, Relay API). Both sides import
-// these, so a field rename breaks the type check on both at once.
 import type { AccountId, DeviceId, MessageId, PasskeyId, RequestId } from "./ids.ts";
 import type { Email } from "./email.ts";
 import type { Approval } from "./approval.ts";

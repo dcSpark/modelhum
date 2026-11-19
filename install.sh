@@ -82,9 +82,7 @@ esac
 REPO="${HANDOFF_REPO:-dcSpark/handoff}"
 VERSION="${HANDOFF_VERSION:-latest}"
 DIR="${HANDOFF_HOME:-$HOME/.handoff}"
-# A relay that serves this script and has the release files rewrites the next line.
 DOWNLOADS="${HANDOFF_DOWNLOADS:-}"
-# A relay that serves this script and makes accounts by sign-in rewrites the next line.
 SIGN_IN_RELAY="${HANDOFF_SIGN_IN_RELAY:-}"
 
 case "$(uname -s)" in
@@ -113,8 +111,6 @@ from_github_cli() {
   fi
 }
 
-# Every file has to come from the same release, so the place that has the release's checksums
-# is the place the other files come from too.
 source=""
 base=""
 if [ -n "${HANDOFF_DOWNLOAD_BASE:-}" ]; then
@@ -123,7 +119,6 @@ if [ -n "${HANDOFF_DOWNLOAD_BASE:-}" ]; then
 else
   if [ -n "$DOWNLOADS" ]; then
     release="$VERSION"
-    # "latest" is settled once, here, in case a new release is published during this install.
     if [ "$release" = latest ]; then release=$(curl -fsSL "$DOWNLOADS/latest" 2>/dev/null | tr -d '[:space:]'); fi
     case "$release" in
       *[!A-Za-z0-9.-]*) ;;
@@ -187,7 +182,6 @@ fetch "$asset"
 fetch SKILL.md
 verify "$asset"
 verify SKILL.md
-# The skills that are one command each, which the release has when it is new enough.
 channel_skills=""
 for name in create-channel-here connect-to-channel; do
   if listed "$name.SKILL.md"; then
@@ -197,7 +191,6 @@ for name in create-channel-here connect-to-channel; do
   fi
 done
 
-# The Handoff app is in the release's checksums when the release has one for this machine.
 no_app=""
 case "${HANDOFF_NO_APP:-}" in "" | 0) ;; *) no_app=yes ;; esac
 app=""
@@ -216,20 +209,15 @@ mkdir -p "$DIR/bin"
 chmod 700 "$DIR"
 chmod 755 "$tmp/$asset"
 mv -f "$tmp/$asset" "$DIR/bin/handoff"
-# The skills as checked against the release. The client gives them to a program that gets an
-# agent later, such as one installed after this ran, so that it knows Handoff (rule A-20).
 for file in SKILL.md $(for name in $channel_skills; do echo "$name.SKILL.md"; done); do
   cp "$tmp/$file" "$DIR/$file"
   chmod 644 "$DIR/$file"
 done
 if [ -n "$app" ]; then
-  # The archive holds Handoff.app. An older copy is replaced, and so is the menu bar program
-  # that came before the app.
   rm -rf "${DIR:?}/Handoff.app"
   rm -f "${DIR:?}/bin/handoff-menu"
   ditto -x -k "$tmp/$app" "$DIR"
 elif [ -n "$no_app" ] && [ -e "$DIR/Handoff.app" ]; then
-  # An app left from an earlier install would still be asked to set agents up, and updated.
   rm -rf "${DIR:?}/Handoff.app"
   left_out=removed
 fi
@@ -244,14 +232,12 @@ install_skill() {
   done
   skills="$skills ~/$1"
 }
-# A program is present when its settings folder exists.
 present() {
   for folder in "$@"; do
     if [ -d "$folder" ]; then return 0; fi
   done
   return 1
 }
-# The program that runs this gets its skill whether or not its folder is there yet.
 if present "$HOME/.claude" || [ "$HARNESS" = claude ]; then install_skill .claude/skills; fi
 if present "$HOME/.codex" "$HOME/.agents" "$HOME/.grok" "${XDG_CONFIG_HOME:-$HOME/.config}/muse" "$HOME/.openclaw" || { [ -n "$HARNESS" ] && [ "$HARNESS" != claude ] && [ "$HARNESS" != hermes ]; }; then install_skill .agents/skills; fi
 if present "$HOME/.hermes" || [ "$HARNESS" = hermes ]; then install_skill .hermes/skills; fi
@@ -270,8 +256,6 @@ elif [ -n "$left_out" ]; then
   echo "Left out the Handoff app, as HANDOFF_NO_APP asks. Everything works from the command line. To add the app later, run the install command again without HANDOFF_NO_APP."
 fi
 if [ -n "$JOIN" ]; then
-  # The code says whose this computer becomes. On a computer that is set up as that person, the
-  # client adds the agent with no code and cancels the code.
   echo "Joining with the invite code:"
   set -- setup --invite "$JOIN"
   if [ -n "$HARNESS" ]; then set -- "$@" --harness "$HARNESS"; fi
@@ -281,7 +265,6 @@ if [ -n "$JOIN" ]; then
     echo "The client cannot tell by itself that it runs in $HARNESS, so add --harness $HARNESS to every handoff command from it."
   fi
 elif [ -e "$DIR/config.json" ]; then
-  # An update. The account and its agents are already here.
   echo "This machine is already set up. An AI on it that has no agent of its own yet gets one with: $DIR/bin/handoff agents add"
 else
   if [ -z "$SIGN_IN_RELAY" ]; then
@@ -294,7 +277,6 @@ else
   echo "Then: $DIR/bin/handoff connect <colleague's email>"
   echo "Optional, to hear about new messages without asking: $DIR/bin/handoff hooks install, and $DIR/bin/handoff watch install"
 fi
-# A watcher that was running before this install still runs the old client.
 if [ -e "$HOME/Library/LaunchAgents/io.dcspark.handoff.watch.plist" ] || [ -e "$HOME/.config/systemd/user/handoff-watch.service" ]; then
   echo "The background watcher still runs the version from before. Restart it with: $DIR/bin/handoff watch install"
 fi

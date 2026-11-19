@@ -6,7 +6,6 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends tini=0.19.0-1+b3 procps=2:4.0.2-3 \
  && rm -rf /var/lib/apt/lists/*
 
-# The person bot reads mail written by the relay, which runs as uid 1000.
 RUN userdel -r node \
  && useradd -m -u 1000 -s /bin/bash person \
  && useradd -m -u 1001 -s /bin/bash dev \

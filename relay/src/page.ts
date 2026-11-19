@@ -1,9 +1,3 @@
-// The relay's pages for people. The front page: a browser gets what Handoff is, the installer,
-// and the one line to paste into each agent program, and anything else, such as an agent that
-// fetches the address as text, gets the same steps in plain text. And on a relay with sign-in,
-// the page where a person signs in and gives a machine its agent (rule A-18).
-
-/** The agent programs Handoff installs its skill for, in the order they are shown. */
 export const HARNESSES = [
   { id: "claude", name: "Claude Code", knowsItself: true },
   { id: "codex", name: "Codex", knowsItself: true },
@@ -14,14 +8,10 @@ export const HARNESSES = [
 ] as const;
 
 export interface PageFacts {
-  /** The address people reach this relay at. */
   base: string;
-  /** The one command that installs the client and the skill. */
   install: string;
   version: string;
-  /** Whether people sign in to make an account, instead of giving an email to an agent. */
   signIn: boolean;
-  /** Whether this relay serves the installer itself, at /install.sh. */
   hasInstaller: boolean;
 }
 
@@ -31,15 +21,6 @@ export interface InstallPrompt {
   prompt: string;
 }
 
-/**
- * The line a person pastes into each program. A program that cannot tell the client which one
- * it is gets told to say so, so that its messages come from its own agent.
- */
-/**
- * What a person pastes into a terminal on another computer: the installer, then setup, which
- * opens the relay's page on that computer. An install command that the relay does not know is
- * shown as it is.
- */
 export const setupCommand = (install: string): string => (install.startsWith("(") ? install : `${install} && ~/.handoff/bin/handoff setup`);
 
 export function installPrompts(install: string): InstallPrompt[] {
@@ -107,7 +88,6 @@ export function landingText(facts: PageFacts): string {
 
 const escape = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 
-// Small line icons, drawn for this page.
 const ICON = {
   copy: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>',
   check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
@@ -118,8 +98,6 @@ const ICON = {
   mark: '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 12h17m0 0l-5-5m5 5l-5 5M26 21H9m0 0l5-5m-5 5l5 5"/></svg>',
 };
 
-// The palette, type and corner radius follow the product's design system: neutral greys, a rose
-// brand colour, a cyan accent, in a dark theme first with a light one for people who ask for it.
 const STYLE = `
 :root{color-scheme:dark light;
 --bg:hsl(0 0% 12%);--bg-raised:hsl(0 1% 15%);--bg-sunken:hsl(0 2% 8%);--bg-input:hsl(0 2% 13%);
@@ -306,20 +284,11 @@ input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #message{min-height:1.500em;margin:1rem 0 0}
 `;
 
-/** Where Clerk's script is, and the key it signs people in to the relay's Clerk application with. Both are public. */
 export interface LinkFacts extends PageFacts {
   publishableKey: string;
-  /** The Clerk application's Frontend API, which serves its script and signs its tokens. */
   clerkAt: string;
 }
 
-/**
- * The page where a person sets Handoff up (rule A-18), in four steps. They sign in with Clerk's
- * script. They approve the machine that opened the page, with the code that `handoff setup` put
- * after # in its address, or one they enter, and tick the AI programs on it that get an agent.
- * Then the page shows how to set up their other machines, whose codes they can enter here too,
- * and how to reach people. Everything the relay answers is set as text, never as markup.
- */
 export function linkHtml(facts: LinkFacts, nonce: string): string {
   const programs = Object.fromEntries(HARNESSES.map((harness) => [harness.id, harness.name]));
   const prompt = installPrompts(facts.install)[0]!.prompt;
@@ -399,19 +368,14 @@ export function linkHtml(facts: LinkFacts, nonce: string): string {
 <script nonce="${nonce}" async crossorigin="anonymous" data-clerk-publishable-key="${escape(facts.publishableKey)}" src="${escape(facts.clerkAt)}/npm/@clerk/clerk-js@5/dist/clerk.browser.js"></script>
 <script nonce="${nonce}">
 const PROGRAMS = ${JSON.stringify(programs)};
-// A request that the person's account cannot take. The machine would wait for nothing, so the page offers to decline it.
 const CANNOT = ["device_taken", "agent_taken", "too_many_agents"];
 const $ = (id) => document.getElementById(id);
-// What the person entered last, and what the relay answered for it. Approve and Decline answer
-// for that code and the device that is shown, and for nothing else.
 let entered = "";
 let shown = null;
 let signedIn = null;
 let mounted = false;
 let answered = false;
 
-// The code that handoff setup put after # in this page's address. It is kept for this tab
-// through a sign-in that leaves the page, and taken out of the address bar.
 const CODE_KEY = "handoff-code";
 let linked = (() => {
   const given = decodeURIComponent(location.hash.slice(1));
@@ -472,7 +436,6 @@ function render() {
   $("code").focus();
 }
 
-// The approve button says how many agents the ticked programs get, and is off with none ticked.
 function count() {
   const n = document.querySelectorAll("#choices input:checked").length;
   $("approve").disabled = n === 0;
@@ -483,7 +446,6 @@ async function look(code, note) {
   entered = code;
   shown = null;
   say(note);
-  // An answer for a code that the person has replaced since is dropped.
   const current = () => entered === code;
   try {
     const found = await ask("/v1/links/look", { code });
@@ -512,7 +474,6 @@ async function look(code, note) {
     only("confirm");
   } catch (e) {
     if (!current()) return;
-    // A code from the page's address that the relay refused is not tried again on a reload, since each miss counts against the person.
     if (code === linked) forgetLinked();
     only("code-form");
     say(e.message);
@@ -525,7 +486,6 @@ $("code-form").addEventListener("submit", (event) => {
   look($("code").value, "");
 });
 
-// After the first answer, the panel moves to the step for other machines, ready for their codes.
 function answeredWith(text) {
   answered = true;
   forgetLinked();
@@ -546,8 +506,6 @@ function answeredWith(text) {
   return line;
 }
 
-// An approval is done once the machine picks it up. A setup that an AI runs stops waiting after
-// a minute, so the line says what to do when the machine does not, and that it is set up once it is.
 async function follow(line, code, approved) {
   const started = Date.now();
   let told = false;
@@ -583,7 +541,6 @@ async function answer(approve) {
     const approved = "Approved " + listed(done.agents) + ".";
     follow(answeredWith(approved + " Waiting for that machine to pick it up."), code, approved);
   } catch (e) {
-    // The machine would get another device by now, so the person sees that one before they approve.
     if (e.code === "address_changed") return look(code, "This changed since you looked at it. Check the address again.");
     say(e.message);
   }

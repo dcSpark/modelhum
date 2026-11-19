@@ -1,13 +1,3 @@
-// `handoff update` brings this machine to the latest release: the client, the skill, and on
-// macOS the Handoff app when the machine has it. `handoff update --check` only says whether
-// there is a newer one.
-//
-// The relay this machine uses says which release is the latest, and serves the installer the
-// machine was installed with. The update runs that installer for that release, so it does what
-// installing again would do: it downloads the release's files, checks them against the
-// release's checksums, and puts them in place. Then it restarts the background watcher, which
-// would otherwise keep running the old client.
-
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,14 +5,9 @@ import { join } from "node:path";
 import { api, appProgram, BUILT_IN_RELAY, checkRelayUrl, Exit, EXIT, flag, home, loadStored, only, out, VERSION, type Args } from "./lib.ts";
 import { watcherState } from "./notices.ts";
 
-// A release's tag, such as v0.4.2, or v0.5.0-rc.1 for one that is not final.
 const TAG = /^v(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.]+)?$/;
 const INSTALL_MINUTES = 15;
 
-/**
- * Whether the release with tag `latest` is newer than the version `current` that is installed.
- * A build that carries no release number, such as one run from the source, counts as older.
- */
 export function isNewer(latest: string, current: string): boolean {
   const there = TAG.exec(latest);
   const here = TAG.exec(current.startsWith("v") ? current : `v${current}`);
@@ -32,7 +17,6 @@ export function isNewer(latest: string, current: string): boolean {
     const difference = Number(there[part]) - Number(here[part]);
     if (difference !== 0) return difference > 0;
   }
-  // With the same numbers, a release is newer than a build on the way to it, such as 0.4.2-dev.
   return there[4] === undefined && here[4] !== undefined;
 }
 
@@ -49,9 +33,7 @@ async function text(url: string, what: string): Promise<string> {
 
 interface Found {
   relay: string;
-  /** The version on this machine, such as 0.4.1. */
   current: string;
-  /** The latest release, without the v of its tag. */
   latest: string;
   available: boolean;
 }
@@ -62,7 +44,6 @@ async function look(): Promise<Found> {
   if (typeof config.downloads !== "string" || config.downloads === "") {
     throw new Exit(EXIT.refused, `the relay at ${relay} does not hold Handoff's releases, so it cannot say which one is the latest. To update, run the install command again.`);
   }
-  // The files are asked from the relay itself, whatever address it gives for them.
   const tag = (await text(`${relay}/download/latest`, "the latest release")).trim();
   if (!TAG.test(tag)) throw new Exit(EXIT.network, `the relay at ${relay} named a latest release that does not look like one`);
   return { relay, current: VERSION, latest: tag.slice(1), available: isNewer(tag, VERSION) };
@@ -85,7 +66,6 @@ export async function update(args: Args): Promise<void> {
   try {
     const file = join(folder, "install.sh");
     writeFileSync(file, script, { mode: 0o700 });
-    // The installer is told which release to install, so that it is the one that was found.
     const env = { ...process.env, HANDOFF_VERSION: `v${latest}`, HANDOFF_HOME: home(), ...(appProgram() === null ? { HANDOFF_NO_APP: "1" } : {}) };
     const ran = spawnSync("sh", [file], { env, encoding: "utf8", timeout: INSTALL_MINUTES * 60_000 });
     if (ran.status !== 0) {
@@ -96,7 +76,6 @@ export async function update(args: Args): Promise<void> {
     rmSync(folder, { recursive: true, force: true });
   }
 
-  // A watcher that runs as a background service is still the old client. The new one restarts it.
   let watcher = "";
   const installed = join(home(), "bin", "handoff");
   if (watcherState().service && existsSync(installed)) {

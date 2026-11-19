@@ -1,6 +1,3 @@
-// The few parts of the Cloudflare Workers runtime that worker.ts uses, declared here so the
-// project typechecks without Cloudflare's type packages. The runtime provides the real module.
-
 // Wrangler turns an imported .sh file into its text (rules in wrangler.jsonc).
 declare module "*.sh" {
   const text: string;
@@ -34,7 +31,6 @@ declare module "cloudflare:workers" {
     get(id: DurableObjectId): { fetch(request: Request): Promise<Response> };
   }
 
-  /** What is known about an object in an R2 bucket. */
   export interface R2Object {
     readonly size: number;
     /** The entity tag, quoted as an HTTP header wants it. */

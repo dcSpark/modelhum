@@ -1,35 +1,17 @@
-// `handoff setup` on a relay where people sign in (rule A-18 in spec/addresses.md). The
-// machine asks the relay for an agent for each AI program on it, opens the relay's page in this
-// machine's browser, and shows the person the code. The person signs in there, or in a browser
-// on any other device with the code, ticks the programs they want, and approves. The machine
-// then collects the agents and makes their keys.
-//
-// The request is kept in link.json until it is collected. A setup that stopped waiting, as one
-// that an agent program runs does after a minute, picks the same request up when it runs again,
-// so the code the person has stays the one that counts. So does a setup that another program on
-// this machine runs meanwhile, when the request asks for its agent too.
-//
-// The agents are collected once, by whichever setup that waits looks first, and under the lock
-// of config.json, so that two setups never collect the same request. A device is one machine
-// (rule A-15), so link.json also holds the one id that this machine asks with.
-
 import { spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { platform } from "node:os";
 import { join } from "node:path";
 import { api, enrollLocked, Exit, EXIT, giveSkill, home, loadStored, locked, newMachineId, out, PROGRAMS, RelayError, tellSkill, unmarked, who, writeAtomic, type NewAgents, type Stored } from "./lib.ts";
 
-/** An agent that the machine asks for, and the program on it that the agent is for. */
 export interface AskedAgent {
   agent: string;
   program: string | null;
 }
 
 export interface Asked {
-  /** The agents asked for. The first is for the program that runs setup. */
   agents: AskedAgent[];
   device: string;
-  /** Whether the person named the device with --device. A name that the computer gave can take a number instead (rule A-15). */
   chosen: boolean;
 }
 
@@ -43,13 +25,11 @@ interface Link extends Asked {
 
 type Approved = { state: "approved"; email: string; name: string; device: string; agents: { agent: string; address: string; token: string }[] };
 type Answer = { state: "waiting"; expires: number } | Approved | { state: "declined" };
-/** Where a request stands for this setup: waiting, set up by this run, or done with by another setup on this machine. */
 type Outcome = { state: "waiting"; expires: number } | { state: "done"; made: Approved; skills: ReturnType<typeof giveSkill> } | { state: "elsewhere" };
 
 const linkPath = () => join(home(), "link.json");
 const POLL_MS = 2000;
 
-/** link.json: the id that this machine asks with, and its requests that wait. */
 interface Kept {
   machine: string;
   links: Link[];
@@ -68,12 +48,10 @@ function kept(): Kept | null {
       link.agents.every((a) => text(a?.agent));
     if (text(file.machine) && Array.isArray(file.links) && file.links.every(whole)) return file as Kept;
   } catch {
-    // No request, or a file that cannot be read, which a new request replaces.
   }
   return null;
 }
 
-/** Every request of this machine, for a machine that is set up and asks for nothing more. */
 export const forgetLink = (): void => rmSync(linkPath(), { force: true });
 
 function keep(machine: string, links: Link[]): void {
@@ -82,7 +60,6 @@ function keep(machine: string, links: Link[]): void {
   writeAtomic(linkPath(), `${JSON.stringify({ machine, links }, null, 2)}\n`);
 }
 
-/** link.json without one request, for a caller that holds the lock. The file goes with its last request. */
 function drop(link: Link): void {
   const file = kept();
   if (file) keep(file.machine, file.links.filter((other) => other.poll !== link.poll));
@@ -90,7 +67,6 @@ function drop(link: Link): void {
 
 const isKept = (link: Link) => kept()?.links.some((other) => other.poll === link.poll) === true;
 
-/** A request that waits for the same device, and asks for the agent that this setup is for. */
 const covers = (link: Link, relay: string, asked: Asked) =>
   link.relay === relay && link.device === asked.device && link.chosen === asked.chosen && link.agents.some((a) => a.agent === asked.agents[0]!.agent);
 
@@ -106,12 +82,6 @@ async function poll(link: Link): Promise<Answer | null> {
   }
 }
 
-/**
- * Asks the relay about a request, for a caller that holds the lock. Once the person approved it,
- * this collects the agents and sets the machine up with them, before link.json forgets it, so a
- * run that is cut off in between leaves a request that the next run collects again. Null is the
- * answer for a request that expired.
- */
 async function settleLink(link: Link, machine: string): Promise<Outcome | null> {
   const answer = await poll(link);
   if (!answer) {
@@ -125,10 +95,6 @@ async function settleLink(link: Link, machine: string): Promise<Outcome | null> 
   if (answer.state === "waiting") return answer;
   const programOf = (agent: string) => link.agents.find((a) => a.agent === agent)?.program ?? null;
   const agents: NewAgents = Object.fromEntries(answer.agents.map((a) => [a.agent, { token: a.token, ...(programOf(a.agent) ? { for: programOf(a.agent)! } : {}) }]));
-  // The machine can have been set up meanwhile, as with an invite code. The agents join what is
-  // there only when it is of the same person and on the same device. Any others the person
-  // approved by mistake, or somebody else did. Their tokens are kept nowhere, and they are
-  // removed on the relay, except the account's last agent, which the relay keeps.
   const fits = (stored: Stored) => stored.relay === link.relay && stored.email === answer.email && (stored.device === undefined || stored.device === answer.device);
   const joined = await enrollLocked({ relay: link.relay, email: answer.email, name: answer.name, device: answer.device, machine, agents: {} }, agents, fits);
   drop(link);
@@ -148,12 +114,10 @@ async function settleLink(link: Link, machine: string): Promise<Outcome | null> 
       `this machine was set up as ${here.email}/${here.device ?? ""} while this request waited, and ${answer.email} approved this one as ${addresses}. ${all ? "Those agents were removed again." : `Nothing of them is kept on this machine. ${answer.email} can remove them with handoff agents remove, on a machine of theirs.`} For an agent of this machine, run: handoff agents add`,
     );
   }
-  // Each program that got an agent gets the skill too, as one that came after the install has none (rule A-20).
   const skills = giveSkill(Object.values(agents).flatMap((agent) => (agent.for ? [agent.for] : [])));
   return { state: "done", made: answer, skills };
 }
 
-/** This machine's request for what is asked: the one that waits, or a new one, which `fresh` says. The page opens only for a new one. */
 function request(relay: string, asked: Asked): Promise<{ link: Link; machine: string; outcome: Outcome; fresh: boolean }> {
   return locked(async () => {
     const file = kept();
@@ -170,21 +134,12 @@ function request(relay: string, asked: Asked): Promise<{ link: Link; machine: st
   });
 }
 
-/** A request of this machine that still waits for the person: the page and the code to approve it with. */
 export interface Waiting {
   code: string;
   page: string;
   expires: number;
 }
 
-/**
- * Finishes a setup that the person approved after the setup that asked stopped waiting, as one
- * that an agent program runs does after a minute. `handoff status` does this each time it looks,
- * and the Handoff app runs it every 20 seconds, so a Mac with the app open sets itself up once
- * the person approves, with no step after that (rule A-18). It asks for nothing new and opens
- * no page. A request that was declined or that expired is dropped, and one that the relay could
- * not be asked about stays for the next look. Returns the request that still waits, if any.
- */
 export async function finishApproved(): Promise<Waiting | null> {
   if (!kept()) return null;
   return locked(async () => {
@@ -195,19 +150,12 @@ export async function finishApproved(): Promise<Waiting | null> {
         const outcome = await settleLink(link, file!.machine);
         if (outcome?.state === "waiting") waiting ??= link;
       } catch {
-        // Declined, set up meanwhile as someone else, or the relay out of reach: settleLink
-        // dropped the first two, and the last waits for the next look.
       }
     }
     return waiting && { code: waiting.code, page: waiting.page, expires: waiting.expires };
   });
 }
 
-/**
- * Opens an address in the browser of the person at this machine. Not over SSH, where the
- * person is elsewhere, and not on a Linux machine without a display. Tests name a file in
- * HANDOFF_OPEN_FILE, which gets the address instead, so that no test opens a browser.
- */
 function openInBrowser(address: string): boolean {
   if (process.env.SSH_CONNECTION || process.env.SSH_TTY) return false;
   const file = process.env.HANDOFF_OPEN_FILE;
@@ -229,19 +177,11 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 const programName = (a: AskedAgent) => (a.program ? (Object.hasOwn(PROGRAMS, a.program) ? PROGRAMS[a.program]! : a.program) : `the agent ${a.agent}`);
 const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
-/**
- * Asks for this machine's agents, or picks up the request that this machine made before, and
- * waits up to `wait` seconds for the person to approve it. Without `wait` it waits as long as
- * the code works when the command runs in a terminal, and a minute otherwise, so that an agent
- * program gets its turn back to tell the person. When the code stops working is the relay's to
- * say, so this machine's clock only counts the wait.
- */
 export async function setupInBrowser(relay: string, asked: Asked, wait: number | undefined, browser = true): Promise<void> {
   const { link, machine, outcome, fresh } = await request(relay, asked);
   const ended = outcome.state === "waiting" ? await approval(link, machine, outcome.expires, fresh && browser, wait) : outcome;
   const mine = asked.agents[0]!;
   if (ended.state === "elsewhere") {
-    // Another setup on this machine collected the request, or saw it end.
     const stored = loadStored();
     if (!stored) throw new Exit(EXIT.refused, "the request ended in another handoff setup on this machine before it set anything up. To ask again, run: handoff setup");
     if (!stored.agents[mine.agent]) {

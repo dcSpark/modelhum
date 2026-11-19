@@ -76,7 +76,6 @@ export function createRelay(opts: RelayOptions): { server: Server; notify: (devi
     for (const wake of set) wake();
   }
 
-  // MVP-OPS-3: a fixed window counter. The same key shape is used whether or not an email has an account.
   function limit(key: string, max: number, windowMs: number) {
     const start = Math.floor(now() / windowMs) * windowMs;
     run("INSERT INTO rate (key, window_start, count) VALUES (?, ?, 1) ON CONFLICT (key, window_start) DO UPDATE SET count = count + 1", key, start);
@@ -113,8 +112,6 @@ export function createRelay(opts: RelayOptions): { server: Server; notify: (devi
     }));
   }
 
-  // MVP-ID-5: the relay rebuilds the approved object from the request, checks the passkey
-  // ceremony, refuses a reused nonce, and keeps a record of what it checked (MVP-OPS-5).
   function requireApproval(c: Caller, raw: unknown, action: ApprovalAction, fields: object, maxAgeMs = TEN_MINUTES) {
     const approval = parseApproval(raw);
     if (approval.device !== c.device) throw new HttpError(403, "approval_refused", { reason: "wrong_device" });
@@ -144,7 +141,6 @@ export function createRelay(opts: RelayOptions): { server: Server; notify: (devi
     run("UPDATE messages SET state = ?, reason = ?, updated_at = ? WHERE id = ?", state, reason, now(), id);
   }
 
-  // MVP-ID-3: queued envelopes for a revoked device become undeliverable at once.
   function revokeDevice(device: DeviceId) {
     run("UPDATE devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", now(), device);
     for (const q of all<{ message: string }>("SELECT message FROM queue WHERE device = ? AND fetched_at IS NULL", device)) {
@@ -210,7 +206,6 @@ export function createRelay(opts: RelayOptions): { server: Server; notify: (devi
         } catch {
           throw new HttpError(400, "invalid_email");
         }
-        // MVP-ID-1: a wrong code and an email with no pending code take the same path and answer.
         const pending = one<{ code_mac: string; expires_at: number; attempts: number }>("SELECT code_mac, expires_at, attempts FROM codes WHERE email = ?", email);
         const expected = pending ? Buffer.from(pending.code_mac, "hex") : mac("", "dummy");
         const given = mac(email, typeof body.code === "string" ? body.code : "");
@@ -317,7 +312,6 @@ export function createRelay(opts: RelayOptions): { server: Server; notify: (devi
         const approval = requireApproval(c, body.approval, "contact_request", { email });
         limit(`contact:${c.account}`, 20, DAY);
         return tx(db, () => {
-          // MVP-CON-1: the answer is the same bytes whether or not the email has an account.
           const existing = one<{ id: RequestId }>("SELECT id FROM contact_requests WHERE from_account = ? AND to_email = ? AND state = 'pending'", c.account, email);
           if (existing) return ok({}, 202);
           const pendingOut = one<{ n: number }>("SELECT count(*) AS n FROM contact_requests WHERE from_account = ? AND state = 'pending'", c.account)!;
@@ -355,7 +349,6 @@ export function createRelay(opts: RelayOptions): { server: Server; notify: (devi
           createdAt: iso(r.created_at as number),
           expiresAt: iso(r.expires_at as number),
         }));
-        // The requester sees declined requests as pending until they expire (MVP-CON-2).
         const outgoing = all<Row>("SELECT * FROM contact_requests WHERE from_account = ? ORDER BY created_at", c.account).map((r) => {
           const state = r.state === "declined" ? "pending" : r.state;
           const accepted = state === "accepted" && r.accepted_by;
@@ -468,7 +461,6 @@ export function createRelay(opts: RelayOptions): { server: Server; notify: (devi
         if (envelopeBytes(envelope) > LIMITS.envelopeBytes) throw new HttpError(413, "too_large");
         if (envelope.from.account !== c.account || envelope.from.device !== c.device) throw new HttpError(403, "wrong_sender");
         const hash = sha256Hex(canonicalJson(envelope));
-        // MVP-MSG-6: a repeated envelope gets the first answer; the same id with other bytes is refused.
         const existing = one<{ envelope_hash: string; state: string }>("SELECT envelope_hash, state FROM messages WHERE id = ?", envelope.id);
         if (existing) {
           if (existing.envelope_hash !== hash) throw new HttpError(409, "id_reused");
@@ -498,7 +490,6 @@ export function createRelay(opts: RelayOptions): { server: Server; notify: (devi
             now(),
             now(),
           );
-          // MVP-CON-3: a block answers as if accepted and drops the envelope.
           if (!blocked) {
             for (const k of envelope.keys) {
               run("INSERT INTO queue (message, device, envelope, queued_at) VALUES (?, ?, ?, ?)", envelope.id, k.id, JSON.stringify(envelope), now());

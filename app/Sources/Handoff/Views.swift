@@ -1,22 +1,10 @@
-// The window: a sidebar and four sections. Conversations is the person's own view of what the
-// agents on this Mac exchange. Devices lists the person's computers beside the AIs on the one
-// selected, which it adds, renames and removes. People has those they exchange it with. Settings
-// changes this Mac.
-// A Mac that is not set up opens on a setup screen instead, with the steps of the relay's page.
-//
-// Everything a sender wrote is drawn as plain text. Nothing in a message is a link, a command,
-// or markup to this app.
-
 import ClerkKit
 import SwiftUI
 
-/// The programs Handoff installs its skill for, and what people call them.
 let programs: [(id: String, name: String)] = [
   ("claude", "Claude Code"), ("codex", "Codex"), ("grok", "Grok"), ("muse", "Muse"), ("openclaw", "OpenClaw"), ("hermes", "Hermes"),
 ]
 
-/// What an AI is called: its program, or, for one the relay lists without its program, the
-/// program its name is, else the name itself. An agent named claude on another device is Claude Code.
 func aiName(program: String?, agent: String) -> String {
   programName(program) ?? programs.first { $0.id == agent }?.name ?? agent
 }
@@ -52,7 +40,6 @@ struct RootView: View {
               }
             }
           }
-          // The window has no title bar of its own, so the content starts below where one would be.
           .padding(.top, 28)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           .background(Theme.background.ignoresSafeArea())
@@ -61,12 +48,10 @@ struct RootView: View {
     }
     .background(Theme.background.ignoresSafeArea())
     .frame(minWidth: 940, minHeight: 620)
-    // The design system is dark first, and so is the app.
     .preferredColorScheme(.dark)
     .foregroundStyle(Theme.text)
     .font(Theme.body())
     .sheet(isPresented: $model.signingIn) { SignInView().environmentObject(model).environment(clerk) }
-    // Signing in or out with Clerk changes who the relay answers as.
     .onChange(of: clerk.user?.id) { _, _ in Task { await model.sessionChanged() } }
     .alert("Handoff could not do that", isPresented: Binding(get: { model.problem != nil && model.loaded }, set: { if !$0 { model.problem = nil } })) {
       Button("OK") { model.problem = nil }
@@ -80,8 +65,6 @@ struct RootView: View {
     }
   }
 }
-
-// ---- sidebar ------------------------------------------------------------------------------
 
 struct BrandMark: View {
   var size: CGFloat = 28
@@ -165,10 +148,6 @@ struct Sidebar: View {
   }
 }
 
-// ---- setup --------------------------------------------------------------------------------
-
-/// The window of a Mac that is not set up: the steps of the relay's page, a card each, until the
-/// person presses Done.
 struct OnboardingView: View {
   @EnvironmentObject var model: AppModel
 
@@ -196,8 +175,6 @@ struct OnboardingView: View {
   }
 }
 
-/// One step of the setup screen: its number, or a check once it is done, its title, and what it
-/// says in its state. A step for later is dimmed, with one line.
 private struct StepCard: View {
   @EnvironmentObject var model: AppModel
   let number: Int
@@ -253,7 +230,6 @@ private struct StepCard: View {
     }
   }
 
-  /// This Mac's address, and the AIs here that have an agent.
   private var thisMacSetUp: String {
     let computer = [model.status?.email ?? model.email, model.status?.device].compactMap { $0 }.joined(separator: "/")
     let here = (model.status?.agents ?? []).filter(\.here).map { aiName(program: $0.program, agent: $0.name) }
@@ -265,9 +241,6 @@ private struct StepCard: View {
   }
 }
 
-// ---- shared pieces ------------------------------------------------------------------------
-
-/// The number of a step in a circle, filled while it is the step to take.
 struct StepNumber: View {
   let number: Int
   let current: Bool
@@ -284,7 +257,6 @@ struct StepNumber: View {
 struct Page<Content: View>: View {
   let title: String
   var subtitle: String?
-  /// A button at the top right, for what the page adds.
   var action: (title: String, run: () -> Void)?
   @ViewBuilder var content: Content
 
@@ -335,7 +307,6 @@ struct Empty: View {
   }
 }
 
-/// A sheet in the app's look: what it asks, and a bar at the bottom with its buttons.
 struct SheetFrame<Content: View, Buttons: View>: View {
   var width: CGFloat = 540
   @ViewBuilder var content: Content
@@ -376,10 +347,6 @@ private let clock: DateFormatter = {
   return formatter
 }()
 
-// ---- conversations ------------------------------------------------------------------------
-
-/// What the screen says about whose conversations these are. Only this Mac holds the keys that
-/// open them, so the relay cannot show a person the rest.
 private let onlyThisMac = "These are the conversations of the agents on this Mac. What your agents on other devices send and receive is shown on those devices."
 
 struct ConversationsView: View {
@@ -424,7 +391,6 @@ struct ConversationsView: View {
   }
 }
 
-/// Who a conversation is with: the other person, or between which of the person's own agents.
 func counterpart(_ message: Message) -> String {
   if message.from.email == message.to.email { return "\(message.from.agentOnDevice) and \(message.to.agentOnDevice)" }
   let other = message.incoming ? message.from : message.to
@@ -463,7 +429,6 @@ struct ConversationRow: View {
 struct MessageCard: View {
   let message: Message
 
-  /// How far the message got, in the words of the screen.
   private var progress: (text: String, color: Color) {
     switch message.state {
     case "read": ("read", Theme.success)
@@ -474,7 +439,6 @@ struct MessageCard: View {
   }
 
   var body: some View {
-    // A message between the person's own agents is theirs on both sides.
     let mine = !message.incoming || message.from.email == message.to.email
     Card(padding: 14) {
       HStack(spacing: 8) {
@@ -493,7 +457,6 @@ struct MessageCard: View {
       }
       switch message.content {
       case .held(let why):
-        // The reason is the client's own words, and holds nothing that a sender wrote.
         Text(verbatim: "Held and not shown, because \(why).").font(Theme.body(13)).foregroundStyle(Theme.warning).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
       case .open(let title, let text):
         if !title.isEmpty { Text(verbatim: title).font(Theme.body(13, .semibold)).textSelection(.enabled) }
@@ -506,10 +469,6 @@ struct MessageCard: View {
   }
 }
 
-// ---- devices ------------------------------------------------------------------------------
-
-/// The person's computers in a list, beside all about the one selected: its address, its AIs and
-/// their defaults, renaming and removing. Adding a device and approving another computer are sheets.
 struct DevicesView: View {
   @EnvironmentObject var model: AppModel
 
@@ -522,15 +481,12 @@ struct DevicesView: View {
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
-    // One sheet, whose content follows the model. A code entered in Add device turns it into
-    // Approve in place, so no sheet closes on the way, and closing one never clears the other.
     .sheet(isPresented: Binding(get: { model.devicesSheet != nil }, set: { if !$0 { model.closeDevicesSheet() } })) {
       DevicesSheetContent().environmentObject(model)
     }
   }
 }
 
-/// What the sheet over Devices shows: another computer's request to approve, or Add device.
 private struct DevicesSheetContent: View {
   @EnvironmentObject var model: AppModel
 
@@ -543,7 +499,6 @@ private struct DevicesSheetContent: View {
   }
 }
 
-/// The computers: this Mac first, also before it is set up, then the person's other devices.
 private struct DeviceList: View {
   @EnvironmentObject var model: AppModel
 
@@ -575,8 +530,6 @@ private struct DeviceList: View {
           }
           .buttonStyle(.plain)
         }
-        // Adding a device is what this list is for, so it is a row of the list that says so, under
-        // the computers, rather than a small mark beside the title.
         Button { model.addingDevice = true } label: { AddRow(title: "Add a device", detail: "Set up Handoff on another computer") }
           .buttonStyle(.plain)
           .padding(.top, 6)
@@ -586,8 +539,6 @@ private struct DeviceList: View {
   }
 }
 
-/// A row that opens a sheet to add something: a dashed outline, as an empty place in its list,
-/// with what can be added.
 private struct AddRow: View {
   let title: String
   let detail: String
@@ -611,7 +562,6 @@ private struct AddRow: View {
   }
 }
 
-/// A computer in the list: its mark, its name, and what it has or what it waits for.
 private struct DeviceListRow: View {
   let name: String
   let thisMac: Bool
@@ -636,7 +586,6 @@ private struct DeviceListRow: View {
   }
 }
 
-/// A laptop for this Mac, and a computer for any other.
 private struct ComputerMark: View {
   let thisMac: Bool
   var size: CGFloat = 20
@@ -646,7 +595,6 @@ private struct ComputerMark: View {
   }
 }
 
-/// A computer's name, large, with its mark and its address, and the buttons that change it.
 private struct DeviceHeader<Buttons: View>: View {
   let name: String
   let thisMac: Bool
@@ -669,7 +617,6 @@ private struct DeviceHeader<Buttons: View>: View {
   }
 }
 
-/// A change to an agent or a device that the person is asked about before it is made.
 private enum DeviceChange: Equatable {
   case renameAgent(AgentRow)
   case renameDevice(String)
@@ -684,8 +631,6 @@ private enum DeviceChange: Equatable {
   }
 }
 
-/// One computer: its name and address, the AIs on it with their defaults, and what can be done to
-/// it. On this Mac, also the AIs found here that have no agent yet.
 private struct DeviceDetail: View {
   @EnvironmentObject var model: AppModel
   let device: DeviceGroup
@@ -697,11 +642,9 @@ private struct DeviceDetail: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 24) {
         DeviceHeader(name: device.name, thisMac: device.thisMac, address: model.email.map { "\($0)/\(device.name)" }) {
-          // The client makes these changes as one of this Mac's agents.
           if model.hasAgentHere {
             HStack(spacing: 8) {
               Button("Rename") { ask(.renameDevice(device.name)) }.buttonStyle(QuietButton())
-              // The client does not remove the device it is on. Another machine does that.
               if !device.thisMac {
                 Button { ask(.removeDevice(device.name)) } label: { Text("Remove…").foregroundStyle(Theme.danger) }.buttonStyle(QuietButton())
               }
@@ -710,7 +653,6 @@ private struct DeviceDetail: View {
         }
         VStack(alignment: .leading, spacing: 10) {
           Text("AIs on this computer").font(Theme.body(13, .semibold)).foregroundStyle(Theme.textSecondary)
-          // A device is listed because it has an agent, so every row after the first has one above it.
           Card(padding: 0, spacing: 0) {
             ForEach(Array(device.agents.enumerated()), id: \.element.id) { index, agent in
               if index > 0 { RowDivider() }
@@ -721,8 +663,6 @@ private struct DeviceDetail: View {
               NotConnectedLine(program: program)
             }
           }
-          // Any AI, found here or not, on this computer or another: its install line gives it the
-          // skill and, on a computer that is set up, its own agent.
           if model.config?.install != nil {
             Button { model.addingAI = true } label: { AddRow(title: "Add an AI", detail: "Claude Code, Codex, Grok, or another, with a line to paste into it") }
               .buttonStyle(.plain)
@@ -731,7 +671,6 @@ private struct DeviceDetail: View {
         if device.thisMac {
           Text("This Mac can't remove itself. Remove it from another computer.").foregroundStyle(Theme.textTertiary)
         } else if !model.hasAgentHere {
-          // The client makes these changes as one of this Mac's agents, and there is none yet.
           Text("Once this Mac is set up, you can rename your AIs here and choose the defaults.").foregroundStyle(Theme.textTertiary)
         }
       }
@@ -774,7 +713,6 @@ private struct DeviceDetail: View {
     }
   }
 
-  /// Asks the person about a change. A rename starts with the name as it is.
   private func ask(_ wanted: DeviceChange) {
     switch wanted {
     case .renameAgent(let agent): renamed = agent.name
@@ -784,7 +722,6 @@ private struct DeviceDetail: View {
     change = wanted
   }
 
-  /// Shows the question for a rename, or for a removal, while one is asked.
   private func asking(rename: Bool) -> Binding<Bool> {
     Binding(get: { change?.isRename == rename }, set: { if !$0 { change = nil } })
   }
@@ -806,15 +743,12 @@ private struct DeviceDetail: View {
   }
 }
 
-/// The line between two rows of a card.
 private struct RowDivider: View {
   var body: some View {
     Rectangle().fill(Theme.divider).frame(height: 1).padding(.horizontal, 16)
   }
 }
 
-/// One AI on a computer: its program, its full address, whether the person's email reaches it, and
-/// what can be done to it.
 private struct AgentLine: View {
   @EnvironmentObject var model: AppModel
   let agent: AgentRow
@@ -843,8 +777,6 @@ private struct AgentLine: View {
           .buttonStyle(.plain).font(Theme.body(12, .medium)).foregroundStyle(Theme.accent)
           .help("Make it the agent that a message to \(model.email ?? "your email") reaches")
       }
-      // The client makes these changes as an agent of this Mac. Without one, a signed-in person
-      // can still remove an agent.
       if model.hasAgentHere || model.signedIn {
         Menu {
           if model.hasAgentHere {
@@ -866,7 +798,6 @@ private struct AgentLine: View {
   }
 }
 
-/// An AI on this Mac that has no agent yet, with the button that gives it one.
 private struct NotConnectedLine: View {
   @EnvironmentObject var model: AppModel
   let program: String
@@ -896,7 +827,6 @@ private struct NotConnectedLine: View {
   }
 }
 
-/// This Mac before it is set up: what setting it up does, or its request to approve.
 private struct ThisMacToSetUp: View {
   @EnvironmentObject var model: AppModel
 
@@ -912,8 +842,6 @@ private struct ThisMacToSetUp: View {
   }
 }
 
-/// Adding a device: the command that sets up another computer, and the code of one without a
-/// browser. An AI is added in the computer's own pane.
 private struct AddDeviceSheet: View {
   @EnvironmentObject var model: AppModel
 
@@ -939,11 +867,6 @@ private struct AddDeviceSheet: View {
   }
 }
 
-/// The line that adds an AI wherever it runs: the installer, which gives the AI the skill and
-/// then joins with the code, so the AI gets its own agent with nothing more to approve (rule
-/// A-13). A computer that is set up as the person needs no code, and the client cancels it. One
-/// that is not becomes another of the person's devices. An AI that cannot tell Handoff which
-/// program it is says so with --harness, as the relay's own lines say.
 func addAILine(_ prompt: InstallPrompt, install: String, code: String) -> String {
   let command = install.hasSuffix("| sh")
     ? "\(install) -s -- --join \(code) --harness \(prompt.id)"
@@ -952,17 +875,13 @@ func addAILine(_ prompt: InstallPrompt, install: String, code: String) -> String
   return "Handoff lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address with the invite code in this command: `\(command)`. Tell me what it prints.\(harness)"
 }
 
-/// How long the code in a new line lasts, as the person picks it. nil is until it is used.
 let codeLifetimes: [(label: String, minutes: Int?)] = [("15 minutes", 15), ("1 hour", 60), ("1 day", 24 * 60), ("7 days", 7 * 24 * 60), ("until it is used", nil)]
 
-/// When a code was made, and until when it works.
 func codeSummary(_ code: WaitingCode) -> String {
   let time = { (ms: Double) in Date(timeIntervalSince1970: ms / 1000).formatted(date: .abbreviated, time: .shortened) }
   return "Made \(time(code.made)), " + (code.expires.map { "works until \(time($0))" } ?? "works until it is used")
 }
 
-/// Adding an AI to the computer on show: the line to paste into that AI, for any of the programs
-/// Handoff knows, and on this Mac the AIs installed here that one click connects.
 private struct AddAISheet: View {
   @EnvironmentObject var model: AppModel
   @State private var chosen: String?
@@ -972,7 +891,6 @@ private struct AddAISheet: View {
     let thisMac = device?.thisMac ?? true
     let name = thisMac ? "this Mac" : device?.name ?? "this computer"
     let prompts = model.config?.install?.prompts ?? []
-    // The first AI that this computer has no agent for, unless the person picked one.
     let taken = Set((device?.agents ?? []).compactMap { agent in agent.program ?? (programs.contains { $0.id == agent.name } ? agent.name : nil) })
     let shown = prompts.first { $0.id == chosen } ?? prompts.first { !taken.contains($0.id) } ?? prompts.first
     SheetFrame {
@@ -1003,7 +921,6 @@ private struct AddAISheet: View {
         }
         HStack(spacing: 6) {
           Text("The code works once, and lasts").foregroundStyle(Theme.textSecondary)
-          // A new lifetime makes a new code, and the one before is cancelled.
           let lifetime = Binding(get: { model.aiCodeMinutes }, set: { minutes in
             model.aiCodeMinutes = minutes
             Task { await model.makeAICode() }
@@ -1042,14 +959,12 @@ private struct AddAISheet: View {
       Button("Done") { model.addingAI = false }.buttonStyle(QuietButton())
     }
     .task {
-      // A line is ready when the sheet opens. A code that was used or ran out is made again.
       await model.loadWaitingCodes()
       if model.aiCode == nil { await model.makeAICode() }
     }
   }
 }
 
-/// A numbered step in a sheet: its title, and what it holds under the title.
 private struct SheetStep<Content: View>: View {
   let number: Int
   let title: String
@@ -1067,11 +982,8 @@ private struct SheetStep<Content: View>: View {
   }
 }
 
-/// Another computer's request, whose code the person entered: the computer it becomes, the code it
-/// shows, and a box for each AI found there. Approving gives each ticked AI its agent.
 private struct ApproveSheet: View {
   @EnvironmentObject var model: AppModel
-  /// The request as it was first on show, which stays drawn while the sheet closes.
   @State private var opened: PendingApproval?
   @State private var answering = false
 
@@ -1137,12 +1049,8 @@ private struct ApproveSheet: View {
   }
 }
 
-// ---- people -------------------------------------------------------------------------------
-
-/// The field where the person asks someone to connect, by their email.
 struct ConnectField: View {
   @EnvironmentObject var model: AppModel
-  /// Called once the request is on its way.
   var sent: () -> Void = {}
   @State private var address = ""
 
@@ -1175,8 +1083,6 @@ struct PersonLine: View {
   }
 }
 
-/// The people the person's AIs exchange work with: the requests that wait for the person, their
-/// contacts, and the requests they sent. Asking someone is a sheet.
 struct PeopleView: View {
   @EnvironmentObject var model: AppModel
   @State private var connecting = false
@@ -1199,7 +1105,6 @@ struct PeopleView: View {
                   Spacer()
                   Button("Decline") { Task { await model.answer(person, accept: false) } }.buttonStyle(QuietButton())
                   Button("Accept") {
-                    // Someone who signed in proved the address. Anyone else is confirmed by the person first.
                     if person.verified == true { Task { await model.answer(person, accept: true) } } else { confirming = person }
                   }
                   .buttonStyle(PrimaryButton())
@@ -1243,10 +1148,8 @@ struct PeopleView: View {
   }
 }
 
-/// "1 AI", "3 AIs".
 func ais(_ count: Int) -> String { "\(count) AI\(count == 1 ? "" : "s")" }
 
-/// A person's circle with their initials, or the first letter of their email.
 private struct Avatar: View {
   let person: Person
 
@@ -1260,7 +1163,6 @@ private struct Avatar: View {
   }
 }
 
-/// A contact: who they are, how many AIs they have, and the full address of each when opened.
 private struct ContactRow: View {
   let person: Person
   let remove: () -> Void
@@ -1297,7 +1199,6 @@ private struct ContactRow: View {
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
       }
       if open {
-        // One line each, because a full address is long and a person can have ten agents.
         ForEach(agents, id: \.address) { agent in
           HStack(spacing: 6) {
             Text(verbatim: agent.address).font(Theme.mono(11)).foregroundStyle(Theme.textSecondary).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
@@ -1311,7 +1212,6 @@ private struct ContactRow: View {
   }
 }
 
-/// Asking someone to connect, by their email.
 private struct ConnectSheet: View {
   @Environment(\.dismiss) private var dismiss
 
@@ -1326,15 +1226,10 @@ private struct ConnectSheet: View {
   }
 }
 
-// ---- this Mac and other computers --------------------------------------------------------
-
-/// "Claude Code", "Claude Code and Codex", "Claude Code, Codex and Hermes".
 func spoken(_ names: [String]) -> String {
   names.count < 2 ? names.joined() : names.dropLast().joined(separator: ", ") + " and " + names.last!
 }
 
-/// This Mac before it has an agent: what setting it up does, and the button that starts it. Without
-/// the client, which everything here goes through, the command that installs it.
 struct ThisMacSetup: View {
   @EnvironmentObject var model: AppModel
 
@@ -1352,11 +1247,9 @@ struct ThisMacSetup: View {
         Text("Approve this Mac on the page in your browser. This waits up to ten minutes.").foregroundStyle(Theme.textSecondary)
       }
     } else if let asking = model.status?.asking {
-      // An AI here asked, and stopped waiting. The person approves it here, or on the page.
       Text(verbatim: "An AI here asked to set this Mac up, with the code \(asking.code).")
         .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
       if model.signedIn || model.canSignIn {
-        // setUpHere signs the person in first when needed, and reviews the request that waits.
         Button("Review and approve") { Task { await model.setUpHere() } }.buttonStyle(PrimaryButton())
       } else {
         Button("Open the page") { model.openWaitingRequest() }.buttonStyle(PrimaryButton())
@@ -1372,8 +1265,6 @@ struct ThisMacSetup: View {
   }
 }
 
-/// A machine's request, as the relay shows it to the person: the computer it becomes, and a box
-/// for each AI found there. Approving gives each ticked AI its agent.
 struct ApproveHere: View {
   @EnvironmentObject var model: AppModel
   let pending: PendingApproval
@@ -1415,7 +1306,6 @@ struct ApproveHere: View {
   }
 }
 
-/// Whether an AI of the request on show is ticked, as its box shows and changes it.
 @MainActor func ticked(_ agent: String, in model: AppModel) -> Binding<Bool> {
   Binding(
     get: { model.approval?.ticked.contains(agent) == true },
@@ -1425,14 +1315,10 @@ struct ApproveHere: View {
   )
 }
 
-/// What a person pastes into a terminal on another computer: the installer, then setup, which
-/// opens the relay's page there. An install command that the relay does not know is shown as it is.
 func setupCommand(_ install: String) -> String {
   install.hasPrefix("(") ? install : "\(install) && ~/.handoff/bin/handoff setup"
 }
 
-/// How another computer joins: the command to paste into a terminal there, and, for one without a
-/// browser, the code it shows, which the person approves here.
 struct AddComputer: View {
   @EnvironmentObject var model: AppModel
 
@@ -1457,7 +1343,6 @@ struct AddComputer: View {
   }
 }
 
-/// On a relay without sign-in, how another computer joins: an invite made here, in a terminal.
 struct InviteWithoutSignIn: View {
   var body: some View {
     Text("This relay makes accounts without sign-in. To add a computer, run this in a terminal here with a name for it, and follow what it prints:")
@@ -1466,8 +1351,6 @@ struct InviteWithoutSignIn: View {
   }
 }
 
-/// The field for the code that a computer without a browser shows, whose request the person then
-/// reviews here.
 struct CodeField: View {
   @EnvironmentObject var model: AppModel
   @State private var code = ""
@@ -1488,8 +1371,6 @@ struct CodeField: View {
     }
   }
 }
-
-// ---- settings -----------------------------------------------------------------------------
 
 struct SettingsView: View {
   @EnvironmentObject var model: AppModel
@@ -1520,7 +1401,6 @@ struct SettingsView: View {
         }
       }
 
-      // Second, so that what a check for updates finds is on show without scrolling.
       Card {
         Text("Version").font(Theme.body(13, .semibold))
         HStack(spacing: 8) {
@@ -1582,7 +1462,6 @@ struct SettingsView: View {
   }
 }
 
-/// What the Version card says about this app and the latest release.
 struct UpdateLine: View {
   let state: UpdateState
 

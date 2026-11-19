@@ -1,6 +1,3 @@
-// A stand-in for a Clerk instance in tests: a signing key, the list of public keys a relay
-// fetches, and tokens like the ones the Handoff app gets for a person who is signed in.
-
 import { createSign, generateKeyPairSync, type KeyObject } from "node:crypto";
 import type { ClerkOptions } from "../relay/src/clerk.ts";
 
@@ -26,7 +23,6 @@ export function signedToken(claims: Record<string, unknown>, how: { key?: KeyObj
   return `${header}.${payload}.${b64(signature)}`;
 }
 
-/** The token the app gets from Clerk for a person who is signed in. */
 export function signedIn(now: () => number, email: string, changes: Record<string, unknown> = {}, how: Parameters<typeof signedToken>[1] = {}): string {
   const seconds = Math.floor(now() / 1000);
   return signedToken({ iss: ISSUER, aud: "handoff", sub: `user_${email}`, email, email_verified: true, name: "Ana Pérez", exp: seconds + 60, nbf: seconds - 5, ...changes }, how);

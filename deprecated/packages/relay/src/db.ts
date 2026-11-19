@@ -1,7 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
 
-// One row shape per relay record in specs/mvp.md "Data model". No column holds a plaintext
-// payload: queue.envelope is the sealed envelope, deleted on acknowledgement (MVP-OPS-1).
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS devices (

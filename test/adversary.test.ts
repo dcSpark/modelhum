@@ -1,20 +1,15 @@
-// What the review of PR 13 found, each as a test of what a person sees: a relay that lies in
-// front of a real one (lying-relay.ts), an operator who writes to the relay's database, and
-// ordinary commands with an honest relay. Each finding is named by its number in the review.
-
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
+import type { MessageInfo } from "../client/src/lib.ts";
 import { atOf, newAgentKeys, publicKeysOf, sealMessage, signStatement } from "../client/src/seal.ts";
 import { lyingRelay } from "./lying-relay.ts";
 import { messageId, relayAndMachines, threadId, until, wrapped, PROTOCOL_HEADER } from "./harness.ts";
 
 const SOURCE_KEYS = join(import.meta.dirname, "../client/src/keys.ts");
-
-// ---- a relay that lies, after every machine got the real keys of its contacts ---------------
 
 const lying = relayAndMachines();
 const liar = lyingRelay();
@@ -28,9 +23,7 @@ const BOB = "bob@adv.test/bob/main";
 const CAROL = "carol@adv.test/carol/main";
 const anaToken = () => ana.config().agents.main!.token;
 const fromAna = (asked: { token: string }) => asked.token === anaToken();
-/** The real relay, behind the liar. */
 let behind = "";
-/** What the real relay answers Ana, past the liar. */
 const real = async (path: string) => (await (await fetch(`${behind}${path}`, { headers: { ...PROTOCOL_HEADER, authorization: `Bearer ${anaToken()}` } })).json()) as Record<string, any>;
 
 let fromBob = "";
@@ -39,7 +32,6 @@ let fromCarol = "";
 let carolThread = "";
 
 test("an honest relay, and Ana's machine remembers the real keys of Bob's and Carol's agents", async () => {
-  // From here on each machine of this group talks to the relay through the liar.
   behind = lying.relay.url;
   lying.relay.url = await liar.start(behind);
   await ana.ok(["setup", "--email", "ana@adv.test", "--name", "Ana"]);
@@ -100,7 +92,6 @@ test("P-8: keys of the relay's own that a first use remembered under another add
       return undefined;
     },
   });
-  // A first use of a stranger's address: the risk that comparing codes is there for.
   const first = await ana.run(["read", fake]);
   assert.equal(first.code, 0, first.stdout + first.stderr);
   const sent = await ana.run(["send", "--to", BOB, "--title", "for Bob only"], "SECRET-2-FOR-BOB-ONLY");
@@ -114,8 +105,10 @@ test("finding 3: in the app's view, the relay shows Bob's signed message as Caro
   liar.lie({
     post: (asked, answer) => {
       if (!fromAna(asked) || asked.method !== "GET" || !asked.path.startsWith("/v1/inbox")) return answer;
-      const carols = answer.messages.find((m: { id: string }) => m.id === fromCarol);
-      return { ...answer, messages: answer.messages.map((m: { id: string }) => (m.id === fromBob ? { ...m, from: carols.from, thread: carols.thread, re: fromCarol, at: carols.at + 1 } : m)) };
+      const messages = answer.messages as MessageInfo[];
+      const carols = messages.find((m) => m.id === fromCarol);
+      assert.ok(carols);
+      return { ...answer, messages: messages.map((m) => (m.id === fromBob ? { ...m, from: carols.from, thread: carols.thread, re: fromCarol, at: carols.at + 1 } : m)) };
     },
   });
   const one = JSON.parse(await ana.ok(["conversations", carolThread, "--json"])) as { messages: { id: string; from: { address: string }; title: string | null; body: string | null; held: string | null }[] };
@@ -184,10 +177,8 @@ test("finding 16: keys of no known form, or none, are refused in words", async (
 });
 
 test("finding 11: a statement that Bob's keys were at his address, replayed after he left it, sends nothing there", async () => {
-  // Bob's agent is renamed, and his machine signs where it is now. Ana's machine learns that.
   await bob.ok(["agents", "rename", "main", "desk"]);
   assert.match(await ana.ok(["send", "--to", "bob@adv.test/bob/desk"], "to the renamed agent"), /to bob@adv\.test\/bob\/desk /);
-  // The relay gives Bob's own older statement for the address he had.
   const old = await real(`/v1/keys?address=${encodeURIComponent("bob@adv.test/bob/desk")}`);
   const statement = signStatement(bob.config().agents.desk!.keys, BOB, "2020-01-01T00:00:00Z");
   liar.lie({ pre: (asked) => (fromAna(asked) && asked.path.startsWith("/v1/keys?address=") ? { address: BOB, keys: old.keys, statement } : undefined) });
@@ -196,8 +187,6 @@ test("finding 11: a statement that Bob's keys were at his address, replayed afte
   assert.equal(sent.code, 3, sent.stdout);
   assert.match(sent.stdout, /did not sign that they are at that address, or signed it before an address that this machine has seen from them since/);
 });
-
-// ---- whoever runs the relay writes to its database ------------------------------------------
 
 const operated = relayAndMachines();
 const db = () => new DatabaseSync(join(operated.relay.root, "relay.db"));
@@ -287,7 +276,6 @@ test("finding 5: handoff conversations does not run inside an agent program, wha
 });
 
 test("finding 5: an agent that opens the Handoff app does not pass its marks on to it", { skip: process.platform === "darwin" ? false : "the Handoff app is for macOS" }, async () => {
-  // A stand-in for the app, which records the marks it was started with.
   const app = join(operated.relay.root, "Stand-in.app");
   const seen = join(operated.relay.root, "stand-in-env.log");
   mkdirSync(join(app, "Contents", "MacOS"), { recursive: true });
@@ -295,8 +283,6 @@ test("finding 5: an agent that opens the Handoff app does not pass its marks on 
   await oli.ok(["menu"], undefined, { HANDOFF_APP: app, CLAUDECODE: "1", CODEX_THREAD_ID: "t" });
   assert.equal((await until(() => existsSync(seen) && readFileSync(seen, "utf8"), "the stand-in to start")).trim(), "marks:");
 });
-
-// ---- an honest relay, and ordinary commands ---------------------------------------------------
 
 const honest = relayAndMachines();
 const studio = honest.machine("studio");
@@ -385,15 +371,12 @@ test("finding 16, P-2: the relay gives an agent's keys only to an agent of the s
   assert.equal(viaMessage.body.fromAnswer, null);
 });
 
-// ---- keys.json -------------------------------------------------------------------------------
-
 test("finding 4: commands that remember keys at the same moment keep each other's", async () => {
   const home = honest.machine("pins").home;
   const N = 12;
   const one = (i: number) =>
     new Promise<number>((resolve) => {
       const keys = JSON.stringify(publicKeysOf(newAgentKeys()));
-      // Each process runs one decision that remembers one more agent, the way a first use does.
       const pin = `{ keys: ${keys}, email: "c${i}@acme.test", address: "c${i}@acme.test/dev/main", compared: false, statedAt: "" }`;
       const code = `const { decided } = await import(${JSON.stringify(SOURCE_KEYS)}); await decided({}, (pins) => ({ do: "first use", pins: [...pins, ${pin}] }));`;
       spawn(process.execPath, ["--input-type=module", "-e", code], { env: { ...process.env, HANDOFF_HOME: home, NODE_NO_WARNINGS: "1" }, stdio: "inherit" }).on("close", (status) => resolve(status ?? -1));

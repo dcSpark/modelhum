@@ -1,10 +1,3 @@
-// The sign-in screen. It is the app's own, in the app's look. Clerk does the work underneath:
-// it sends the person to Google, GitHub or Discord in the system's sign-in window, or emails
-// them a code, and tells the app when they are signed in.
-//
-// A service's own sign-in page always opens in the system's window, never inside the app. No
-// app is allowed to collect a Google or GitHub password in its own fields.
-
 import ClerkKit
 import SwiftUI
 
@@ -12,7 +5,6 @@ struct SignInView: View {
   @EnvironmentObject var model: AppModel
   @Environment(Clerk.self) private var clerk
 
-  /// The second step of signing in by email: the code that was sent, for a sign-in or for a new account.
   private enum Step: Equatable {
     case start
     case code(newAccount: Bool)
@@ -24,7 +16,6 @@ struct SignInView: View {
   @State private var busy = false
   @State private var problem: String?
 
-  /// The services this Clerk application offers, in the order the app shows them.
   private var providers: [(provider: OAuthProvider, name: String, icon: String)] {
     let known: [(OAuthProvider, String, String)] = [(.google, "Google", IconSVG.google), (.github, "GitHub", IconSVG.github), (.discord, "Discord", IconSVG.discord)]
     let offered = clerk.environment?.userSettings.social ?? [:]
@@ -124,15 +115,12 @@ struct SignInView: View {
       .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.border))
   }
 
-  // ---- what the buttons do ----
-
   private func work(_ action: () async throws -> Void) async {
     busy = true
     problem = nil
     do {
       try await action()
     } catch {
-      // Closing the service's sign-in window is not a problem to report.
       let text = (error as? ClerkAPIError).flatMap { $0.longMessage ?? $0.message } ?? error.localizedDescription
       let cancelled = (error as NSError).domain == "com.apple.AuthenticationServices.WebAuthenticationSession" && (error as NSError).code == 1
       if !cancelled { problem = text }
@@ -140,13 +128,10 @@ struct SignInView: View {
     busy = false
   }
 
-  /// Google, GitHub or Discord. The service signs the person in, in the system's window, and
-  /// Clerk makes their account here if they have none.
   private func signIn(with provider: OAuthProvider) async {
     await work { try await clerk.auth.signInWithOAuth(provider: provider) }
   }
 
-  /// A code by email. Someone without an account gets one, and the code verifies their address.
   private func sendCode() async {
     let address = email.trimmingCharacters(in: .whitespaces)
     await work {
@@ -170,7 +155,6 @@ struct SignInView: View {
       } else if let signIn = clerk.auth.currentSignIn {
         finished = try await signIn.verifyCode(entered).status == .complete
       }
-      // Signed in: the app notices that Clerk has a user and closes this screen.
       if !finished { problem = "The sign-in needs a step that this screen does not offer. Use another email, or go back and sign in with a service." }
     }
   }

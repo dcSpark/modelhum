@@ -71,7 +71,6 @@ export interface CeremonyInput {
   clientDataJSON: Base64Url;
 }
 
-// The checks MVP-ID-5 lists for client data and authenticator data, shared by enrollment and approval.
 export function checkCeremony(input: CeremonyInput): CeremonyRejection | null {
   let client: ClientData;
   let auth: ParsedAuthData;

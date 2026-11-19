@@ -8,10 +8,8 @@ dist
 *.db-wal
 .wrangler
 
-# The macOS app
 app/.build
 app/.xcbuild
 app/.swiftpm
 
-# Output of the Quint model checker
 _apalache-out

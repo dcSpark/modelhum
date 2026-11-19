@@ -1,7 +1,3 @@
-// Deterministic scanners, ported from packages/cli/src/scan.ts. Outbound rules stop secrets and
-// hidden characters before anything leaves the machine. Inbound rules are a tripwire that holds
-// a message until the person releases it.
-
 export interface Finding {
   rule: string;
   line: number;
@@ -23,7 +19,6 @@ export interface Finding {
 export const INVISIBLE =
   /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u061C\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFE00-\uFE0D\uFEFF\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]|\r(?!\n|$)/gu;
 
-/** A rule finds its first match in one line, with a pattern or with a function. */
 type Rule = { rule: string; re: RegExp } | { rule: string; find: (line: string) => string | null };
 
 function scanLines(text: string, rules: Rule[]): Finding[] {
@@ -70,7 +65,7 @@ export function scanSecrets(text: string): Finding[] {
   text.split("\n").forEach((line, i) => {
     for (const m of line.matchAll(/[A-Za-z0-9+/_=-]{40,}/g)) {
       const token = m[0];
-      if (/^[a-f0-9]+$/i.test(token) && token.length <= 64) continue; // commit hashes and digests
+      if (/^[a-f0-9]+$/i.test(token) && token.length <= 64) continue;
       if (entropy(token) >= 4.5 && /[0-9]/.test(token) && /[A-Z]/.test(token) && /[a-z]/.test(token)) {
         if (!findings.some((f) => f.line === i + 1)) findings.push({ rule: "high-entropy", line: i + 1, match: token });
       }
@@ -85,16 +80,10 @@ export function scanHidden(text: string): Finding[] {
 
 export const mask = (s: string) => s.slice(0, 4) + "*".repeat(Math.max(0, Math.min(s.length - 4, 12)));
 
-// A sender chooses every character of a line, and a line can be as long as a message. A pattern
-// that looks ahead across the line from many starting points takes time that grows with the
-// square of the line's length or worse, which would let a sender stall `handoff read`. The two
-// rules below that need such a look are written as one pass over the line instead.
-
 const TOOL = /\b(?:curl|wget|iwr|Invoke-WebRequest)\b/i;
 const INTO_SHELL = /\s*(?:sudo\s+)?(?:sh|bash|zsh|python3?|node|iex)\b/iy;
 const SHELL_READS_CURL = /bash\s+<\(\s*curl|eval\s+"\$\(\s*curl/i;
 
-/** A download tool whose output is piped into a shell or an interpreter, or a shell that reads from curl. */
 function findDownloadAndRun(line: string): string | null {
   const reads = SHELL_READS_CURL.exec(line);
   let from = 0;
@@ -111,11 +100,6 @@ function findDownloadAndRun(line: string): string | null {
   return reads ? reads[0] : null;
 }
 
-/**
- * Returns a search that remembers its last answer: the place of the first match at or after
- * `from`, or -1. It must be asked with a `from` that never goes back. Then it looks at each
- * character once however often it is asked, which is what keeps a scan in step with the text.
- */
 function forward(find: (from: number) => number): (from: number) => number {
   let found: number | undefined;
   return (from) => {
@@ -131,10 +115,6 @@ const firstMatch = (line: string, pattern: RegExp) => (from: number) => {
 
 const QUERY_CHARS = 101;
 
-/**
- * A Markdown link or image whose address has a query that is long or holds a placeholder, such
- * as [x](https://example.com/?q={secret}). An agent that renders or fetches it sends the query.
- */
 function findExfilLink(line: string): string | null {
   const labelStart = forward((from) => line.indexOf("[", from));
   const spaceOrParen = forward(firstMatch(line, /[\s)]/g));
@@ -142,7 +122,6 @@ function findExfilLink(line: string): string | null {
   const placeholder = forward(firstMatch(line, /\{|\$\(|%7B/gi));
   const closingParen = forward((from) => line.indexOf(")", from));
 
-  // Each "](" may end a label and start an address.
   for (let previous = -1, close = line.indexOf("]"); close !== -1; previous = close, close = line.indexOf("]", close + 1)) {
     if (line[close + 1] !== "(") continue;
     const label = labelStart(previous + 1);
@@ -177,7 +156,6 @@ const TRIPWIRE: Rule[] = [
   { rule: "encoded-blob", re: /[A-Za-z0-9+/]{200,}={0,2}|\b[0-9a-fA-F]{256,}\b/g },
   { rule: "exfil-link", find: findExfilLink },
   {
-    // Settings that widen what an agent may do without asking, in Claude Code and in Codex.
     rule: "agent-config",
     re: /\.claude\/settings(?:\.local)?\.json|\.codex\/config\.toml|\.mcp\.json|\b(?:bypassPermissions|dangerously-skip-permissions|dangerously-bypass-approvals-and-sandbox|danger-full-access|acceptEdits)\b|\b(?:permission|approval)[-_ ](?:mode|policy)\b|\b(?:PreToolUse|PostToolUse|SessionStart|UserPromptSubmit)\b|\bhooks?\s+(?:config|settings)\b/gi,
   },

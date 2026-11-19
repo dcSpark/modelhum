@@ -73,8 +73,6 @@ async function tailQueue(): Promise<void> {
   }
 }
 
-// The virtual authenticator belongs to one page's CDP session, so its
-// credentials are carried from page to page through the bot's memory.
 function visit(url: string, deadline: number, act: Act): Promise<Outcome> {
   const run = async (): Promise<Outcome> => {
     const entry: LogEntry = { at: new Date().toISOString(), page: '', url, text: '', decision: '' }

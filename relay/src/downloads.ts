@@ -4,20 +4,10 @@
 //   GET /download/latest           the tag of the newest release, as text
 //   GET /download/latest/<file>    a file of the newest release
 //   GET /download/<tag>/<file>     a file of one release, such as /download/v0.4.0/checksums.txt
-//
-// The files sit in a store under <tag>/<file>, and the entry "latest" holds the tag of the
-// newest release. The release is published first and "latest" is written last, so "latest"
-// never names a release that is only partly there. On Cloudflare the store is an R2 bucket,
-// and the Worker answers these requests before they reach the relay's Durable Object, so a
-// large download does not pass through it.
-//
-// Nothing here lists the store, and a name that is not a release's file is not looked up.
 
 export interface StoredFile {
-  /** The file's bytes. Null when only its facts were asked for. */
   body: BodyInit | null;
   size: number;
-  /** An HTTP entity tag, quoted, when the store has one. */
   etag?: string;
 }
 
@@ -50,7 +40,6 @@ async function latestTag(store: FileStore): Promise<string | null> {
   return TAG.test(tag) ? tag : null;
 }
 
-/** Answers a request for a release's file. Returns null for a request that is not one, which the relay then handles. */
 export async function serveDownload(request: Request, store: FileStore): Promise<Response | null> {
   const { pathname } = new URL(request.url);
   if (pathname !== DOWNLOAD_PREFIX && !pathname.startsWith(`${DOWNLOAD_PREFIX}/`)) return null;
@@ -77,7 +66,6 @@ export async function serveDownload(request: Request, store: FileStore): Promise
     "content-type": contentType(file),
     "content-length": String(found.size),
     "content-disposition": `attachment; filename="${file}"`,
-    // A release's files do not change. What "latest" points to does.
     "cache-control": release === "latest" ? "no-store" : "public, max-age=3600",
     "x-content-type-options": "nosniff",
     "x-handoff-release": tag,
@@ -86,7 +74,6 @@ export async function serveDownload(request: Request, store: FileStore): Promise
   return new Response(withBody ? found.body : null, { status: 200, headers });
 }
 
-/** A store in memory, for tests. */
 export function memoryStore(files: Record<string, string | Uint8Array>): FileStore {
   return {
     async get(key, withBody) {

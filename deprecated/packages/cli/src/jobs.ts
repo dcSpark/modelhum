@@ -34,7 +34,7 @@ import {
   type RequestId,
   type SubmitMessageResponse,
 } from "@handoff/protocol";
-import { atomicWrite, audit, ensureHome, keyBackend, newStoreKey, path, readConfig, withLock, writeConfig, writeKeys, writeStore } from "./home.ts";
+import { atomicWrite, audit, ensureHome, newStoreKey, path, readConfig, withLock, writeConfig, writeKeys, writeStore } from "./home.ts";
 import { emptyStore, moveOutbound, type OutboundMessage } from "./model.ts";
 import { pageParts, servePage, type PageSpec, type PostHandler } from "./pages.ts";
 import { scanHidden, scanSecrets } from "./scan.ts";
@@ -76,7 +76,6 @@ function alive(pid: number) {
   }
 }
 
-// One approval page at a time (a convenience lock, not a security control).
 export function pendingApproval(): string | null {
   const f = path("approval.current");
   if (!existsSync(f)) return null;
@@ -103,7 +102,6 @@ function setStateExternal(id: string, st: JobState) {
   atomicWrite(stateFile(id), JSON.stringify(st));
 }
 
-// Starts the detached page process and waits until its page is open or it has failed.
 export async function startJob(job: Job, id: string = newId("drf").replace("drf_", "job_")): Promise<{ id: string; state: JobState }> {
   ensureHome();
   const approval = job.kind !== "signin" && job.kind !== "open";
@@ -136,7 +134,6 @@ function openBrowser(url: string) {
 
 const credentialData = (s: Session) => ({ credentialId: toB64Url(rawIdFromPasskeyId(s.config.passkey.id)) });
 
-// The approval the person's passkey gives must pass the same checks the relay and recipient run.
 function checkOwn(s: Session, approved: ApprovedAction, body: unknown): Approval {
   const b = body as { authenticatorData?: string; clientDataJSON?: string; signature?: string };
   const approval: Approval = {
@@ -165,7 +162,7 @@ function checkOwn(s: Session, approved: ApprovedAction, body: unknown): Approval
 
 function approvalPage(s: Session, action: ApprovalAction, fields: object, title: string, body: string, onApproved: (a: Approval) => Promise<string>): { spec: PageSpec; onPost: PostHandler } {
   const approved = newApprovedAction(action, s.config.account, s.config.device, fields);
-  const warnings = keyBackend() === "file" ? pageParts.warn("Your device keys are in a file, not the system keychain. Any program running as you can read them.") : "";
+  const warnings = pageParts.warn("Your device keys are in a file, not the system keychain. Any program running as you can read them.");
   return {
     spec: {
       kind: "approve",
@@ -219,7 +216,6 @@ function signinPage(job: Extract<Job, { kind: "signin" }>): { spec: PageSpec; on
 
 async function sendPage(s: Session, draftId: string): Promise<{ spec: PageSpec; onPost: PostHandler }> {
   await syncContacts(s);
-  // MVP-MSG-2: the draft is read once, here, and these exact bytes are scanned, shown, and sealed.
   const { draft, contact } = withStore(s, (data) => {
     const draft = data.drafts.find((d) => d.id === draftId);
     if (!draft) throw new Exit(EXIT.usage, `no draft ${draftId}`);
@@ -264,7 +260,6 @@ async function sendPage(s: Session, draftId: string): Promise<{ spec: PageSpec; 
   });
 }
 
-// MVP-MSG-6: every attempt posts the exact bytes written before the first one.
 export async function deliver(s: Session, message: MessageId, tries = 3): Promise<string> {
   for (let i = 0; i < tries; i++) {
     const o = withStore(s, (data) => {
@@ -363,7 +358,6 @@ async function openPage(s: Session, message: MessageId) {
   return page;
 }
 
-// The detached page process: `handoff _page <job-id>`.
 const started = { by: "unknown", at: "" };
 
 export async function runPageProcess(id: string) {

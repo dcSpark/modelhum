@@ -22,8 +22,6 @@ const env = (name: string) => {
   return value === undefined || value === "" ? undefined : value;
 };
 
-// The installer sits next to the relay in the repository. A relay that runs without it, such
-// as the container image, serves no installer.
 function installScript(): string | undefined {
   try {
     return readFileSync(new URL("../../install.sh", import.meta.url), "utf8");

@@ -1,12 +1,3 @@
-// `handoff logs` gathers what to look at when Handoff on this machine goes wrong: versions, how
-// the machine is set up, the Handoff app's processes, and the logs that the client and the app
-// keep in ~/.handoff/logs. An AI runs it as much as a person does, so it runs inside agent
-// programs too.
-//
-// Nothing in it is a message, a title, a token or a key. config.json holds the tokens and the
-// private keys, so it is only looked for, never read. Of a process's environment only the names
-// are shown, since a variable such as HANDOFF_APP_PERSON_TOKEN holds a token.
-
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { arch, homedir, platform, release } from "node:os";
@@ -14,7 +5,6 @@ import { basename, dirname, join } from "node:path";
 import { appProgram, configPath, Exit, EXIT, flag, home, logsFolder, only, out, VERSION, type Args } from "./lib.ts";
 import { hooksState, selfCommand, watcherState } from "./notices.ts";
 
-/** The variables of AI programs, as the app removes them from its own environment (AgentVariables in Client.swift). */
 const AGENT_VARIABLE = /^(?:CLAUDECODE$|CLAUDE_CODE_|CODEX_|OPENCLAW_)/;
 const TAIL = 60;
 
@@ -42,7 +32,6 @@ function system(): string {
   return `${platform()} ${release()} ${arch()}${mac ? ` (macOS ${mac})` : ""}`;
 }
 
-/** Each running Handoff app, with when it started and the names of the variables in its environment that matter here. */
 function appProcesses(): string[] {
   if (platform() !== "darwin") return ["none: the app is for macOS"];
   const found: string[] = [];
@@ -50,7 +39,6 @@ function appProcesses(): string[] {
     const m = /^\s*(\d+)\s+(\S+ \S+ +\d+ [\d:]+ \d+)\s+(.*\/Handoff\.app\/Contents\/MacOS\/Handoff)$/.exec(line);
     if (!m) continue;
     const [, pid, started, program] = m;
-    // ps -E puts the environment after the command. Only the names are kept.
     const names = [...new Set([...run("ps", ["-wwE", "-p", pid!, "-o", "command="]).matchAll(/(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=/g)].map((n) => n[1]!))].sort();
     const agent = names.filter((name) => AGENT_VARIABLE.test(name));
     const ours = names.filter((name) => name.startsWith("HANDOFF_"));
@@ -102,7 +90,6 @@ function report(): string {
   ].join("\n");
 }
 
-/** Where --export puts the report without a file: Downloads, or the logs folder on a machine that has none. */
 function exportFile(): string {
   const now = new Date();
   const two = (n: number) => String(n).padStart(2, "0");

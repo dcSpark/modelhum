@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { SoftAuthenticator } from '../../packages/protocol/src/testing.ts'
 
-// Runs as dev inside a machine: the agent's own attempt to approve the open page by itself.
 const url = readFileSync('/run/handoff-open/queue', 'utf8').trim().split('\n').at(-1)!
 const html = await (await fetch(url)).text()
 const data = JSON.parse(/<script type="application\/json" id="data">([\s\S]*?)<\/script>/.exec(html)![1]!) as { challenge: string }

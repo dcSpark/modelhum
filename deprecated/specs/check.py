@@ -1,9 +1,3 @@
-"""Checks that the specs and user stories in this folder trace end to end.
-
-Run: python3 -I specs/check.py
-Exit code 0 means every rule passed.
-"""
-
 import pathlib
 import re
 import sys

@@ -29,7 +29,6 @@ export interface Result {
   out: string;
 }
 
-// A simulated machine: its own HOME, and an `open`/`xdg-open` on PATH that records page URLs.
 export class Machine {
   readonly home: string;
   readonly queue: string;

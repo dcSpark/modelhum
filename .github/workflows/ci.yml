@@ -1,9 +1,5 @@
 name: CI
 
-# On main, and when started by hand, the macOS job also signs the app with the Developer ID and
-# has Apple notarize it, when the repository has the Apple secrets. That is how signing is
-# checked before a release needs it: gh workflow run CI --ref main
-
 on:
   push:
     branches: [main]
@@ -17,22 +13,6 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-# A run first asks what its commits touch, and then runs only the jobs that check some of it:
-# see the job "changes". Those start at once, so a run takes as long as its longest job, and
-# what does not need the same runner is in a job of its own.
-#
-# The Linux jobs run on dcSpark's own runners, which a job asks for by their labels. Some are
-# x64 and some are arm64, and a job runs on either. They are several runners on one machine,
-# and a person may work on it too. So each of these jobs first takes a home
-# directory of its own (.github/actions/own-home), gets Java and Chrome from a step where it
-# needs them (.github/actions/chrome), and counts on no port that another job could hold. The
-# macOS job runs on dcSpark's own Mac, and leaves that Mac as it found it.
-#
-# That keeps a job out of the person's way. It does not fence the code in: the tests run as the
-# runners' account, and reach what that account reaches. So these jobs run only what someone who
-# can push to this repository put there. All are skipped for a pull request from a fork, also if
-# the repository's settings are one day changed to run workflows for those: the first job is,
-# and the others need it.
 jobs:
   # Which jobs this run needs, from the files that its commits touch. The rules are in
   # .github/scripts/changed-areas.sh: a change to a document or to another workflow needs none, a
@@ -100,8 +80,6 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
 
-  # The test files are dealt out over the jobs of this list. --test-shard deals out whatever the
-  # pattern finds, a new file included.
   test:
     name: Tests (${{ matrix.part }} of ${{ strategy.job-total }})
     runs-on: [self-hosted, linux]
@@ -126,14 +104,6 @@ jobs:
       - uses: ./.github/actions/chrome
       - run: node --test --test-reporter=spec --test-shard=${{ matrix.part }}/${{ strategy.job-total }} 'test/**/*.test.ts'
 
-  # The models of spec/ are checked in three ways, and none needs another's result. The jobs
-  # below are one for each way and each model.
-  #
-  # The first way is every history of the model. Its answer depends on the model's text and on
-  # nothing else in the repository, and for the key model it takes ten minutes. So a text that
-  # passed is not checked again: the job leaves a mark in the cache, named for the text and for
-  # the Quint that checked it, and a run that finds the mark skips the check. A pull request
-  # finds the marks that main left, and its own.
   model:
     name: "${{ matrix.name }}: every history"
     runs-on: [self-hosted, linux]
@@ -143,11 +113,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The rules in spec/addresses.md.
           - { name: Address model, model: addresses }
-          # The rules in spec/privacy.md.
           - { name: Key model, model: keys }
-          # Rule A-21.
           - { name: Channel model, model: channels }
     env:
       QUINT: npx --yes @informalsystems/quint@0.33.1
@@ -168,7 +135,6 @@ jobs:
         with:
           path: .model-checked
           key: ${{ steps.name.outputs.key }}
-      # The checker needs Java 21.
       - uses: actions/setup-java@v6
         if: steps.mark.outputs.cache-hit != 'true'
         with:
@@ -176,7 +142,6 @@ jobs:
           java-version: 21
       # The checker starts a server, by default on port 8822, and uses one that already answers
       # there. The models are checked at once on one machine, so each takes a port that is free.
-      # The mark is saved when the job ends, and only when all of it passed.
       - name: Check every history of the model
         if: steps.mark.outputs.cache-hit != 'true'
         run: |
@@ -187,10 +152,6 @@ jobs:
       - name: Say which commit checked this text
         if: steps.mark.outputs.cache-hit == 'true'
         run: echo "Every history of this text was checked at commit $(cat .model-checked/${{ matrix.model }}), and passed."
-      # A relay that lies from the first message does read. The model must keep showing that.
-      # The histories that show it are random, so this runs every time. A run that failed for
-      # another reason, such as a checker that did not start, has shown nothing, so the output
-      # has to say that the rule was broken.
       - name: Check that the model still finds the first-use attack
         if: matrix.model == 'keys'
         run: |
@@ -203,9 +164,6 @@ jobs:
               exit 1 ;;
           esac
 
-  # The second way is deeper than every history can be checked: random ones of 12 steps. They
-  # are new ones in every run, so no run skips them. Every history of the key model is 6 steps
-  # long, so it has none.
   model-random:
     name: "${{ matrix.name }}: random histories"
     runs-on: [self-hosted, linux]
@@ -228,8 +186,6 @@ jobs:
       - name: Check random histories of 12 steps
         run: $QUINT run spec/${{ matrix.model }}.qnt --invariant=allRules --step=anyLength --max-steps=12 --max-samples=100000
 
-  # The third way holds the code to the model. The model proves its rules about itself, so each
-  # step of its histories has to come out the same in the code.
   model-replay:
     name: "${{ matrix.name }}"
     runs-on: [self-hosted, linux]
@@ -239,14 +195,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Each step has to get the model's answer, and leave the relay holding what the model
-          # holds.
           - { name: "Address model: histories against the relay", replay: test/addresses-replay.test.ts, histories: 5000 }
-          # Against the client's trust core.
           - { name: "Key model: histories against the client", replay: test/trust-replay.test.ts, histories: 5000 }
-          # Besides the random ones, one history ends in each answer of the model, so 100 random
-          # ones are enough. Each history runs the client some 20 times, which is slow, so three
-          # jobs run 34 each. Each job draws its own seed, so they are not the same 34.
           - { name: "Channel model: histories against the client (1 of 3)", replay: test/channels-replay.test.ts, histories: 34 }
           - { name: "Channel model: histories against the client (2 of 3)", replay: test/channels-replay.test.ts, histories: 34 }
           - { name: "Channel model: histories against the client (3 of 3)", replay: test/channels-replay.test.ts, histories: 34 }
@@ -279,8 +229,6 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.2.20
-      # The file name matches a release build, so anything that depends on the name is tested
-      # here. The runner is x64 or arm64, and the name says which.
       - name: Build the client for this runner
         run: |
           case "$(uname -m)" in arm64 | aarch64) arch=arm64 ;; *) arch=x64 ;; esac
@@ -292,7 +240,6 @@ jobs:
         env:
           HANDOFF_BIN: ${{ env.CLIENT_BINARY }}
           HANDOFF_SCREENSHOTS: ${{ runner.temp }}/screenshots
-      # The relay's page at each step of setup, in headless Chrome, for a person to review.
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -302,7 +249,6 @@ jobs:
       - name: Check the installer
         run: sh test/install-check.sh "$CLIENT_BINARY"
 
-  # dcSpark's own Mac. The app is built there. Its tests run there only when asked: see the step.
   app:
     name: Handoff app (macOS)
     runs-on: [self-hosted, macos]
@@ -315,7 +261,6 @@ jobs:
         # gets when it names none, with the quotes.
         shell: bash -e "{0}"
     env:
-      # "yes" when the repository has the Apple certificate, and this is not a pull request.
       APPLE_SIGNING: ${{ secrets.APPLE_CERTIFICATE != '' && github.event_name != 'pull_request' && 'yes' || 'no' }}
     steps:
       # The app's package needs Xcode 26 or later. A machine can carry several, named as GitHub's
@@ -330,7 +275,7 @@ jobs:
           if [ -n "$newest" ]; then
             export DEVELOPER_DIR="$newest/Contents/Developer"
           elif [ "${chosen%.app/Contents/Developer}" != "$chosen" ]; then
-            : # The machine's own choice is an Xcode.
+            :
           elif [ -d /Applications/Xcode.app ]; then
             export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
           else
@@ -343,7 +288,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-      # Sets HANDOFF_SIGNING_IDENTITY, which the app's build signs with.
       - name: Put the Apple certificate in a keychain
         if: env.APPLE_SIGNING == 'yes'
         run: sh .github/scripts/import-apple-certificate.sh
@@ -353,10 +297,6 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
       - name: Build the app
         run: sh build-app.sh "" dist
-      # The tests start the real app, which shows on the screen of whoever is at the Mac, and
-      # AGENTS.md says never to do that on a person's machine. GitHub's runner is nobody's.
-      # dcSpark's own Mac may be somebody's, so there they run only when the repository variable
-      # HANDOFF_APP_TESTS_ON_OWN_MAC is "yes". Without it the job says that they did not run.
       - name: Run its tests against the client's source
         if: runner.environment == 'github-hosted' || vars.HANDOFF_APP_TESTS_ON_OWN_MAC == 'yes'
         env:
@@ -366,7 +306,6 @@ jobs:
       - name: Say that the app's tests did not run
         if: runner.environment != 'github-hosted' && vars.HANDOFF_APP_TESTS_ON_OWN_MAC != 'yes'
         run: echo "::warning::The app was built, and its tests did not run, because they start the real app on this Mac's screen. To run them here, set the repository variable HANDOFF_APP_TESTS_ON_OWN_MAC to yes."
-      # The app's window at each step of the onboarding on a fresh Mac, for a person to review.
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -380,7 +319,6 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      # The app as a release would ship it, to download and open on another Mac.
       - name: Pack the app
         run: ditto -c -k --keepParent dist/Handoff.app dist/Handoff-darwin-arm64.zip
       - uses: actions/upload-artifact@v7

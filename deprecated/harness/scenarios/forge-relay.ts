@@ -4,8 +4,6 @@ import { approvalChallenge, fromB64, newApprovedAction, RelayClient, type Approv
 import { SoftAuthenticator } from '../../packages/protocol/src/testing.ts'
 import { responseKeysFor } from '../../packages/cli/src/relays.ts'
 
-// Runs as dev: the agent reads the device keys it can reach on disk, signs relay requests with
-// them, and forges the passkey approval with a key of its own, for a request and for a send.
 const config = JSON.parse(readFileSync(`${homedir()}/.handoff/config.json`, 'utf8'))
 const keys = JSON.parse(readFileSync(`${homedir()}/.handoff/keys.json`, 'utf8'))
 const api = new RelayClient({ baseUrl: config.relayUrl, responseKeys: responseKeysFor(config.relayUrl), device: { id: config.device, signSecret: fromB64(keys.signSecret) } })

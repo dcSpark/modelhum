@@ -1,5 +1,3 @@
-// The Handoff app: an item in the menu bar and one window.
-//
 //   Handoff                      opens with its window
 //   Handoff --background         starts in the menu bar only, as it does at login
 //   Handoff --picture <file.png> [--section conversations|devices|people|settings] [--sign-in]
@@ -18,10 +16,6 @@
 //                                that only an action reaches is looked at.
 //   Handoff --notify <text>      shows a notification as the Handoff app and exits, without a
 //                                window or a menu bar item. The watcher runs it. See Notices.swift.
-//
-// A run with --do, or with --picture of the window, never uses the person's own sign-in. The
-// tests give a token of their own instead. Conversations need none: they come from the client
-// on this Mac.
 
 import AppKit
 import ClerkKit
@@ -30,7 +24,6 @@ import SwiftUI
 @main
 enum Start {
   static func main() {
-    // First, so that nothing the app starts carries an AI program's variables. See AgentVariables.
     let removed = AgentVariables.removeFromThisApp()
     let arguments = CommandLine.arguments
     if let index = arguments.firstIndex(of: "--notify") {
@@ -50,8 +43,6 @@ struct HandoffApp: App {
       RootView()
         .environmentObject(model)
         .environment(Clerk.shared)
-        // What comes to the app through its own address: a program on this Mac that asks for
-        // an agent, or a social sign-in on its way back.
         .onOpenURL { url in AppDelegate.opened(url) }
     }
     .windowStyle(.hiddenTitleBar)
@@ -60,7 +51,6 @@ struct HandoffApp: App {
     MenuBarExtra {
       MenuContent().environmentObject(model)
     } label: {
-      // The number counts unread messages and contact requests that wait.
       let waiting = model.unread + model.waiting
       Image(systemName: "arrow.left.arrow.right")
       if waiting > 0 { Text("\(waiting)") }
@@ -69,8 +59,6 @@ struct HandoffApp: App {
   }
 }
 
-/// Keeps the way to open the window where the rest of the app can reach it. The menu bar item is
-/// there for as long as the app runs, also while the window is closed.
 struct WindowOpener: View {
   @Environment(\.openWindow) private var openWindow
 
@@ -105,10 +93,8 @@ struct MenuContent: View {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
   @MainActor static let model = AppModel()
-  /// Opens the window from outside a view. Set once the menu bar item is drawn.
   @MainActor static var openMain: (() -> Void)?
 
-  /// Brings the window to the front, opening it if it was closed.
   @MainActor static func showWindow() {
     NSApp.activate(ignoringOtherApps: true)
     if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.contains("main") == true && $0.isVisible }) {
@@ -118,8 +104,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  /// Writes a line to the file a developer named with HANDOFF_TRACE_FILE. It is how a request
-  /// that reaches the running app is followed, since nothing else shows it outside the window.
   static var traceFile: String? { ProcessInfo.processInfo.environment["HANDOFF_TRACE_FILE"].flatMap { $0.isEmpty ? nil : $0 } }
 
   static func trace(_ line: String) {
@@ -134,7 +118,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  /// Something came to the app through its own address: the answer of a sign-in service.
   static func opened(_ url: URL) {
     Task { @MainActor in _ = try? await Clerk.shared.handle(url) }
   }
@@ -149,8 +132,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     let arguments = CommandLine.arguments
-    // At login the app lives in the menu bar until the person opens it. A run that only does
-    // one action for a test shows no window either, unless it takes a picture of it.
     if arguments.contains("--background") || (arguments.contains("--do") && !arguments.contains("--picture")) {
       DispatchQueue.main.async { NSApp.windows.filter { $0.identifier?.rawValue.contains("main") == true }.forEach { $0.close() } }
     } else {
@@ -164,8 +145,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if let index = arguments.firstIndex(of: "--do"), index + 1 < arguments.count {
         let code = await perform(arguments[index + 1], Array(arguments[(index + 2)...]))
         if let picture = arguments.firstIndex(of: "--picture"), picture < index, picture + 1 < arguments.count {
-          // Open and in front, as a run with --picture alone is, and laid out before it is drawn.
-          // A window that is not ready yet gets a few more tries.
           AppDelegate.showWindow()
           var saved = false
           for _ in 0..<4 where !saved {
@@ -181,13 +160,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menuBar = arguments.contains("--menu-bar")
         if !menuBar { AppDelegate.showWindow() }
         if signIn { AppDelegate.model.signingIn = true }
-        // Give the views a moment to lay out what was just loaded. The sign-in sheet asks
-        // the sign-in service what it offers first, which takes longer.
         try? await Task.sleep(nanoseconds: signIn ? 4_000_000_000 : 900_000_000)
         exit(savePicture(to: arguments[index + 1], sheet: signIn, menuBar: menuBar) ? 0 : 2)
       }
-      // With the watcher on, its notifications are shown as this app. macOS asks the person
-      // about that once.
       if AppDelegate.model.status?.watcher.service == true { await Notices.ask() }
     }
   }
@@ -231,7 +206,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       FileHandle.standardError.write(Data("\(what)\n".utf8))
       return 1
     }
-    // An agent is named as the client names one on any device.
     var agent: AgentRow? { model.agentRows.first { $0.onDevice == value(0) } }
     switch action {
     case "show": break
@@ -277,7 +251,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     case "watcher": await model.setWatcher(on: value(0) == "on")
     case "open-at-login": await model.setOpenAtLogin(on: value(0) == "on")
     case "check-updates": await model.checkForUpdates()
-    // The person looks for a newer release and has it installed.
     case "update":
       await model.checkForUpdates()
       await model.installUpdate()
@@ -300,7 +273,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     default:
       return unknown("unknown action \(action)")
     }
-    // What a message shows. One that is held has its reason and no text.
     let shown = { (message: Message) -> [String: Any] in
       switch message.content {
       case .held(let why): ["title": "", "text": "", "held": why]
@@ -340,10 +312,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "onboarding": model.onboarding,
       "steps": Dictionary(uniqueKeysWithValues: model.onboardingSteps.map { ($0.rawValue, model.state(of: $0).rawValue) }),
       "section": model.section.rawValue,
-      // The device that Devices shows, and the sheet on show over it: addDevice, approve, or "".
       "selectedDevice": model.shownDevice?.name ?? "",
       "sheet": model.devicesSheet?.rawValue ?? "",
-      // The line in Add an AI for the first program, with its code, and the codes that wait.
       "aiLine": model.aiCode.flatMap { code in model.config?.install.flatMap { install in install.prompts.first.map { addAILine($0, install: install.command, code: code.code) } } } ?? "",
       "waitingCodes": model.waitingCodes.map { ["device": $0.device ?? "", "lasting": $0.expires == nil] },
     ]
@@ -351,11 +321,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     return model.problem == nil ? 0 : 3
   }
 
-  /// Keeps running in the menu bar when the window is closed.
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
-  /// Draws the app's own window into a file. Nothing else on the screen is captured. Says on
-  /// standard error why it could not, which is all a test on another machine has to go by.
   @MainActor private func savePicture(to path: String, sheet: Bool = false, menuBar: Bool = false) -> Bool {
     let why = { (reason: String) -> Bool in
       let seen = NSApp.windows.map { "\($0.className) \($0.isVisible ? "shown" : "hidden") \(Int($0.frame.width))x\(Int($0.frame.height))" }.joined(separator: ", ")
@@ -381,8 +348,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  /// The picture of a window with its sheet over it, where the sheet is on the screen, and the
-  /// window dimmed behind it, as the person sees them.
   @MainActor private func drawing(_ sheet: NSWindow, onto picture: NSBitmapImageRep, of view: NSView) -> NSBitmapImageRep? {
     guard let content = sheet.contentView, content.bounds.width > 0, content.bounds.height > 0, let window = view.window,
           let drawn = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return nil }
@@ -393,7 +358,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     context.draw(below, in: whole)
     context.setFillColor(CGColor(gray: 0, alpha: 0.4))
     context.fill(whole)
-    // Both places are in screen points, which start at the bottom left, as the context does.
     let scale = CGFloat(picture.pixelsWide) / view.bounds.width
     let base = window.convertToScreen(view.convert(view.bounds, to: nil))
     let top = sheet.convertToScreen(content.convert(content.bounds, to: nil))

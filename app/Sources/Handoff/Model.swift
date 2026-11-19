@@ -1,17 +1,6 @@
-// What the app knows and how it finds out.
-//
-// Two sources. The handoff client on this Mac, for what lives here: its device, the agents that
-// are set up on it, the hooks, the watcher, and the conversations of those agents. Only this
-// Mac holds the keys that open their messages, so the relay has no text to give (rule P-13 in
-// spec/privacy.md). Client.swift has what the client says. And the relay, asked as the
-// person who is signed in: their contacts, and their agents on every device. Changes that touch
-// this machine go through the client, so its rules stay in one place.
-
 import ClerkKit
 import Foundation
 import SwiftUI
-
-// ---- what the relay says ------------------------------------------------------------------
 
 struct RelayConfig: Decodable {
   struct Clerk: Decodable {
@@ -25,7 +14,6 @@ struct RelayConfig: Decodable {
   }
 
   let version: String
-  /// "sign-in" when people sign in to make an account, else "join-code" or "open".
   let signUp: String
   let clerk: Clerk?
   let install: Install?
@@ -37,15 +25,12 @@ struct InstallPrompt: Decodable, Identifiable, Hashable {
   let prompt: String
 }
 
-/// An invite code that the app made for the line in Add an AI (rule A-13). id is null when the
-/// client made it, on a relay where the person does not sign in.
 struct InviteCode: Decodable {
   let code: String
   let id: String?
   let expires: Double?
 }
 
-/// An invite code that waits to be used, as the relay lists it. The code itself is not kept.
 struct WaitingCode: Decodable, Identifiable, Hashable {
   let id: String
   let device: String?
@@ -53,13 +38,10 @@ struct WaitingCode: Decodable, Identifiable, Hashable {
   let made: Double
 }
 
-/// One of a person's agents, as the relay lists it and as the client lists a contact's.
 struct AgentAddress: Decodable, Hashable {
   let device: String
   let agent: String
-  /// The full address: email/device/agent.
   let address: String
-  /// Whether the person's email reaches it, and whether its device's address does.
   let isDefault: Bool
   let deviceDefault: Bool
 
@@ -83,36 +65,27 @@ struct ContactList: Decodable {
   var outgoing: [Person]
 }
 
-/// An agent as the settings list shows it.
 struct AgentRow: Identifiable, Hashable {
   let device: String
   let name: String
   let address: String
-  /// Whether this Mac holds its key, so that a program here can act as it.
   let here: Bool
   let program: String?
   let unread: Int?
-  /// Whether the person's email reaches it, and whether its device's address does. Both are nil
-  /// when the relay could not be asked.
   let isDefault: Bool?
   let deviceDefault: Bool?
   var id: String { address }
 
-  /// How the client's commands name an agent on any device.
   var onDevice: String { "\(device)/\(name)" }
 }
 
-/// A device with its agents, as Devices lists them.
 struct DeviceGroup: Identifiable, Hashable {
   let name: String
-  /// Whether it is this Mac, which is so once this Mac holds an agent on it.
   let thisMac: Bool
   let agents: [AgentRow]
   var id: String { name }
 }
 
-/// What this Mac's request asks for, as the relay shows it to the signed-in person (rule A-18):
-/// the computer it becomes, and an agent for each AI program found here.
 struct LinkRequest: Decodable, Equatable {
   struct Asked: Decodable, Equatable, Identifiable {
     let agent: String
@@ -121,16 +94,12 @@ struct LinkRequest: Decodable, Equatable {
     var id: String { agent }
   }
 
-  /// The computer's address that the person approves.
   let address: String
-  /// The computer's name, and the one it asked for, which differ when another machine has that name.
   let device: String
   let asked: String
   let agents: [Asked]
 }
 
-/// A machine's request on show in Devices, with the AIs the person has ticked: this Mac's, or
-/// another computer's that the person entered the code of.
 struct PendingApproval: Equatable {
   let code: String
   let request: LinkRequest
@@ -138,17 +107,11 @@ struct PendingApproval: Equatable {
   let thisMac: Bool
 }
 
-/// Which of the two short addresses an agent is made the default of (rule A-7).
 enum DefaultOf {
-  /// The person's email.
   case identity
-  /// The email with the agent's device.
   case device
 }
 
-// ---- who is signed in ---------------------------------------------------------------------
-
-/// Gives the relay proof of who the person is: a short-lived token from the sign-in service.
 protocol PersonSession {
   var isSignedIn: Bool { get }
   func token() async throws -> String
@@ -157,7 +120,6 @@ protocol PersonSession {
 
 struct NotSignedIn: Error {}
 
-/// The person signed in with Clerk in this app.
 struct ClerkSession: PersonSession {
   @MainActor var signedIn: Bool { Clerk.shared.user != nil }
   var isSignedIn: Bool { MainActor.assumeIsolated { signedIn } }
@@ -172,7 +134,6 @@ struct ClerkSession: PersonSession {
   }
 }
 
-/// A token given from outside, which is how the tests stand in for a signed-in person.
 struct GivenSession: PersonSession {
   let given: String
   var isSignedIn: Bool { true }
@@ -180,7 +141,6 @@ struct GivenSession: PersonSession {
   func signOut() async {}
 }
 
-/// A relay without sign-in, or before anyone signed in.
 struct NoSession: PersonSession {
   var isSignedIn: Bool { false }
   func token() async throws -> String { throw NotSignedIn() }
@@ -189,12 +149,9 @@ struct NoSession: PersonSession {
 
 struct RelayProblem: LocalizedError {
   let message: String
-  /// The relay's short name for what went wrong, such as agent_taken.
   var code: String? = nil
   var errorDescription: String? { message }
 }
-
-// ---- the model ----------------------------------------------------------------------------
 
 enum Section: String, CaseIterable, Identifiable {
   case conversations, devices, people, settings
@@ -212,24 +169,26 @@ enum Section: String, CaseIterable, Identifiable {
   var icon: String {
     switch self {
     case .conversations: IconSVG.conversations
-    case .devices: IconSVG.devices
+    case .devices:
+      """
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
+           stroke="black" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4.5" y="4.75" width="15" height="12" rx="1.7"/>
+        <path d="M4.5 16.75 2 19.25c-.25.25-.08.75.3.75h19.4c.38 0 .55-.5.3-.75l-2.5-2.5"/>
+      </svg>
+      """
     case .people: IconSVG.person
     case .settings: IconSVG.settings
     }
   }
 }
 
-/// What Devices shows over itself. One at a time, so two can never be on show together.
 enum DevicesSheet: String {
-  /// How another computer joins, and the AIs on this Mac that have no agent yet.
   case addDevice
-  /// Another computer's request, whose code the person entered.
   case approve
-  /// The line that gives any AI the skill and its own agent, on the computer on show.
   case addAI
 }
 
-/// A step of the setup screen, in the order of the relay's page.
 enum OnboardingStep: String, CaseIterable {
   case signIn, thisMac, otherComputers, people
 
@@ -243,26 +202,19 @@ enum OnboardingStep: String, CaseIterable {
   }
 }
 
-/// Where a step of the setup screen stands.
 enum StepState: String {
   case done, current, later
 }
 
-/// Where the app stands with a newer release.
 enum UpdateState: Equatable {
-  /// Nobody has looked yet.
   case unknown
   case checking
-  /// This Mac has the latest release, whose version this is, or something newer.
   case current(String)
-  /// A newer release is out.
   case available(String)
   case installing(String)
-  /// The app was updated, and reopens.
   case installed(String)
   case failed(String)
 
-  /// The state in a few words, for the tests.
   var summary: String {
     switch self {
     case .unknown: return "unknown"
@@ -278,13 +230,11 @@ enum UpdateState: Equatable {
 
 @MainActor
 final class AppModel: ObservableObject {
-  /// The version of this app, which the build writes into the app's Info.plist.
   static let version: String = {
     let built = Bundle.main.object(forInfoDictionaryKey: "HandoffVersion") as? String
     return built.flatMap { $0.isEmpty ? nil : $0 } ?? "dev"
   }()
 
-  /// The relay the app was built for, which the build writes into the app's Info.plist.
   static let builtInRelay: String = {
     let built = Bundle.main.object(forInfoDictionaryKey: "HandoffRelay") as? String
     return built.flatMap { $0.isEmpty ? nil : $0 } ?? "https://handoff-relay.shinkai-testnet.workers.dev"
@@ -297,74 +247,43 @@ final class AppModel: ObservableObject {
   @Published var signedIn = false
   @Published var email: String?
   @Published var name: String?
-  /// The conversations of this Mac's agents, newest first, as the client decrypted them.
   @Published var conversations: [Conversation] = []
   @Published var selectedThread: String?
   @Published var messages: [Message] = []
-  /// Why the client could not give the conversations, when it could not.
   @Published var conversationsProblem: String? { didSet { noted(conversationsProblem, in: .conversations) } }
   @Published var people = ContactList(contacts: [], incoming: [], outgoing: [])
   @Published var status: ClientStatus?
-  /// Why there is no status, when the client gave none. Settings shows it.
   @Published var clientProblem: ClientProblem? { didSet { noted(clientProblem?.message, in: .settings) } }
-  /// A problem on show over whichever section is open.
   @Published var problem: String? { didSet { noted(problem, in: section) } }
-  /// Where the person's last export of the logs went.
   @Published var exportedLogs: String?
   @Published var notice: String?
-  /// Whether Clerk's sign-in is on show. Any "Sign in" button sets it.
   @Published var signingIn = false
-  /// Every agent of the account, which the relay tells a signed-in person.
   @Published var accountAgents: [AgentAddress] = []
-  /// The person switched Handoff's notifications off in System Settings, so the watcher's news
-  /// about a message shows only as the number in the menu bar.
   @Published var noticesOff = false
   @Published var update: UpdateState = .unknown
-  /// Whether the client is setting this Mac up, and waits for the person to approve it in the browser.
   @Published var settingUp = false
-  /// A request shown in Devices for the signed-in person to approve here.
   @Published var approval: PendingApproval?
-  /// What the person last approved for another computer, which that computer picks up by itself.
   @Published var approvedElsewhere: String?
-  /// The device that the person selected in Devices, by its name. Nil, or a name that no device
-  /// has any more, is this Mac.
   @Published var selectedDevice: String?
-  /// Whether the person opened Add device.
   @Published var addingDevice = false
-  /// Whether Add an AI is open, for the computer on show in Devices.
   @Published var addingAI = false
-  /// The invite code that the line in Add an AI carries, how many minutes a new one lasts (nil:
-  /// until it is used), and the codes that wait to be used (rule A-13).
   @Published var aiCode: InviteCode?
   @Published var aiCodeMinutes: Int? = 15
   @Published var waitingCodes: [WaitingCode] = []
-  /// Whether the setup screen fills the window. It does from the start on a Mac that is not set
-  /// up, and stays until the person presses Done, also once the Mac is set up.
   @Published var onboarding = false
-  /// Whether the person pressed Set up this Mac before signing in, so that it goes on once they have.
   private var setUpAfterSignIn = false
 
   let tool = ClientTool.find()
   private(set) var session: PersonSession = NoSession()
   private var timer: Timer?
-  /// Whether the problem on show came from loading, which the next good load clears. One that
-  /// came from something the person did stays until they have seen it.
   private var loadingFailed = false
-  /// The last problem each section showed and when, and when the app last refreshed, for app-state.json.
   private var lastProblems: [String: [String: String]] = [:]
   private var lastRefresh: Date?
 
-  /// Whether this relay knows people by sign-in.
   var relayHasSignIn: Bool { config?.signUp == "sign-in" }
-  /// Why this run leaves the person's own sign-in alone, on a relay that has sign-in.
   @Published private(set) var signInRefused: String?
   var canSignIn: Bool { relayHasSignIn && signInRefused == nil }
 
-  /// The person's sign-in adds and removes their agents and contacts, and gives an agent a new
-  /// token. An agent can change the relay address this Mac uses, and any program can start the
-  /// app with --do, so the sign-in goes only to the relay the app was built for and only in a
-  /// run a person is at. A picture of the sign-in sheet shows nothing of the person's. Returns
-  /// why not, or nil when it may be used.
   static func refusesSignIn(relay: URL, builtIn: String, arguments: [String]) -> String? {
     let place = { (url: URL?) in url.map { "\($0.scheme ?? "")://\(($0.host ?? "").lowercased()):\($0.port ?? 443)" } }
     let built = URL(string: builtIn)
@@ -376,14 +295,10 @@ final class AppModel: ObservableObject {
     }
     return nil
   }
-  /// What this Mac's agents have not read, as the client counts it.
   var unread: Int { status?.unread ?? 0 }
 
-  /// The steps of the setup screen. A relay without sign-in has no step for it.
   var onboardingSteps: [OnboardingStep] { OnboardingStep.allCases.filter { $0 != .signIn || relayHasSignIn } }
 
-  /// Where a step of the setup screen stands, from what the app knows. This Mac is set up after
-  /// sign-in, unless the person cannot sign in here, and the rest needs a Mac that is set up.
   func state(of step: OnboardingStep) -> StepState {
     let setUp = status?.setUp == true
     switch step {
@@ -395,46 +310,34 @@ final class AppModel: ObservableObject {
     }
   }
 
-  /// Leaves the setup screen for the window's sections, on the person's computers.
   func finishOnboarding() {
     onboarding = false
     section = .devices
   }
 
-  /// Every agent of the person. The client lists them all once this Mac has an agent. Before
-  /// that, a signed-in person's come from the relay. An agent's key lives only on the machine
-  /// it was set up on, so one on another device, or from before this Mac was set up again, is
-  /// known to the relay and not here.
   var agentRows: [AgentRow] {
     let local = (status?.agents ?? []).map { AgentRow(device: $0.device, name: $0.name, address: $0.address, here: $0.here, program: $0.program, unread: $0.unread, isDefault: $0.isDefault, deviceDefault: $0.deviceDefault) }
     let known = Set(local.map(\.address))
     return local + accountAgents.filter { !known.contains($0.address) }.map { AgentRow(device: $0.device, name: $0.agent, address: $0.address, here: false, program: nil, unread: nil, isDefault: $0.isDefault, deviceDefault: $0.deviceDefault) }
   }
 
-  /// The agents by device, with this Mac's device first.
   var devices: [DeviceGroup] {
     let mine = status?.setUp == true ? status?.device : nil
     let byDevice = Dictionary(grouping: agentRows, by: \.device)
     return byDevice.keys.sorted { $0 == mine || ($1 != mine && $0 < $1) }.map { DeviceGroup(name: $0, thisMac: $0 == mine, agents: byDevice[$0] ?? []) }
   }
 
-  /// The device that Devices shows: the one selected, else this Mac's. Nil when that is this Mac
-  /// and it is not set up, which shows how to set it up.
   var shownDevice: DeviceGroup? {
     let all = devices
     return all.first { $0.name == selectedDevice } ?? all.first(where: \.thisMac)
   }
 
-  /// The sheet on show in Devices. Another computer's request comes first, also when its code was
-  /// entered in Add device.
   var devicesSheet: DevicesSheet? {
     if approval?.thisMac == false { return .approve }
     if addingDevice { return .addDevice }
     return addingAI ? .addAI : nil
   }
 
-  /// Closes the sheet on show in Devices. A request closed this way is not answered, and its code
-  /// can be entered again.
   func closeDevicesSheet() {
     switch devicesSheet {
     case .approve: approval = nil
@@ -444,17 +347,13 @@ final class AppModel: ObservableObject {
     }
   }
 
-  /// Whether this Mac is not set up and its request waits for the person, which Devices marks.
   var thisMacWaits: Bool { status?.setUp != true && status?.asking != nil }
 
-  /// Whether this Mac holds an agent, which is what the client needs to act for the person.
   var hasAgentHere: Bool { (status?.agents ?? []).contains(where: \.here) }
   private func isHere(_ agent: String) -> Bool { (status?.agents ?? []).contains { $0.here && $0.name == agent } }
   var waiting: Int { people.incoming.count }
 
-  /// The AI programs on this Mac. A client from before it named them says only which can have hooks.
   var programsHere: [String] { status?.programs ?? (status?.hooks ?? []).filter(\.present).map(\.program) }
-  /// The AI programs on this Mac that have no agent here yet, which the person can add.
   var unconnectedHere: [String] {
     let taken = Set((status?.agents ?? []).filter(\.here).compactMap(\.program))
     return programsHere.filter { !taken.contains($0) }
@@ -470,10 +369,7 @@ final class AppModel: ObservableObject {
   }
 
   func start() async {
-    // A Mac that is already set up says which relay it uses.
     await readStatus()
-    // A client that gave no answer the app can read may be on a Mac that is set up, so only a Mac
-    // that says it is not, or has no client, opens on the setup screen.
     onboarding = status.map { !$0.setUp } ?? (clientProblem == .notInstalled)
     if ProcessInfo.processInfo.environment["HANDOFF_RELAY"] == nil, let known = status?.relay, let url = URL(string: known) { relay = url }
     do {
@@ -488,7 +384,6 @@ final class AppModel: ObservableObject {
           // another entry for a build with HANDOFF_KEYCHAIN_SERVICE.
           let service = ProcessInfo.processInfo.environment["HANDOFF_KEYCHAIN_SERVICE"]
           let keychain = service.flatMap { $0.isEmpty ? nil : Clerk.Options.KeychainConfig(service: $0) } ?? .init()
-          // The app sends Clerk nothing beyond what signing in needs.
           Clerk.configure(publishableKey: key, options: .init(telemetryEnabled: false, keychainConfig: keychain))
           session = ClerkSession()
           signedIn = session.isSignedIn
@@ -504,7 +399,6 @@ final class AppModel: ObservableObject {
     }
   }
 
-  /// Called when Clerk's sign-in finishes, and when the person signs out.
   func sessionChanged() async {
     signedIn = session.isSignedIn
     if signedIn { signingIn = false }
@@ -525,8 +419,6 @@ final class AppModel: ObservableObject {
     await sessionChanged()
   }
 
-  /// Asks the client how this Mac is set up. A client that gives no answer leaves no status,
-  /// and the reason is kept, so that an answer the app cannot read is not shown as no client.
   private func readStatus() async {
     switch await tool.json(ClientStatus.self, ["status", "--json"]) {
     case .success(let read):
@@ -564,7 +456,6 @@ final class AppModel: ObservableObject {
         }
       }
     } else if let status {
-      // Without sign-in, the client on this Mac is the only source.
       email = status.email
       name = status.name
       people = ContactList(contacts: status.contacts, incoming: status.incoming, outgoing: status.outgoing)
@@ -574,15 +465,12 @@ final class AppModel: ObservableObject {
     saveState()
   }
 
-  // ---- what the app keeps for a look into a problem ----
-
   private func noted(_ problem: String?, in section: Section) {
     guard let problem, lastProblems[section.rawValue]?["message"] != problem else { return }
     lastProblems[section.rawValue] = ["message": problem, "at": Date().ISO8601Format()]
     saveState()
   }
 
-  /// Writes app-state.json. It holds nothing secret and nothing that a message says.
   private func saveState() {
     AppLog.saveState([
       "version": AppModel.version,
@@ -598,18 +486,12 @@ final class AppModel: ObservableObject {
     ])
   }
 
-  /// Has the client write `handoff logs` into a file, which Settings then points to.
   func exportLogs() async {
     let result = await tool.run(["logs", "--export"])
     let file = result.out.trimmingCharacters(in: .whitespacesAndNewlines)
     if result.code == 0, !file.isEmpty { exportedLogs = file } else { problem = result.complaint }
   }
 
-  // ---- conversations ----
-
-  /// Reads the conversations of this Mac's agents from the client, which decrypts them. It needs
-  /// no sign-in, and a Mac without an agent has none. When the client cannot give them, what was
-  /// on show stays, with the reason.
   func loadConversations() async {
     guard hasAgentHere else {
       conversations = []
@@ -631,7 +513,6 @@ final class AppModel: ObservableObject {
     await loadThread()
   }
 
-  /// Reads the messages of the conversation that is selected.
   func loadThread() async {
     guard let id = selectedThread else {
       messages = []
@@ -639,7 +520,6 @@ final class AppModel: ObservableObject {
     }
     struct Detail: Decodable { let messages: [Message] }
     let answer = await tool.json(Detail.self, ["conversations", id, "--json"])
-    // The person may have selected another conversation while the client was asked.
     guard selectedThread == id else { return }
     switch answer {
     case .success(let detail):
@@ -655,8 +535,6 @@ final class AppModel: ObservableObject {
     await loadThread()
   }
 
-  // ---- contacts ----
-
   func answer(_ person: Person, accept: Bool) async {
     await change(relayPath: "/v1/contacts/\(accept ? "accept" : "decline")", body: ["email": person.email], client: [accept ? "accept" : "decline", person.email])
   }
@@ -669,14 +547,11 @@ final class AppModel: ObservableObject {
     await change(relayPath: "/v1/contacts/remove", body: ["email": person.email], client: ["remove", person.email])
   }
 
-  // ---- agents ----
-
   func renameAgent(_ agent: AgentRow, to newName: String) async {
     await runClient(["agents", "rename", agent.onDevice, newName])
   }
 
   func removeAgent(_ agent: AgentRow) async {
-    // One that is not on this Mac has no key here to act with. The person, signed in, removes it.
     if !agent.here, signedIn {
       do {
         struct Done: Decodable { let state: String? }
@@ -686,7 +561,6 @@ final class AppModel: ObservableObject {
       }
       return await refresh()
     }
-    // An agent is removed by another one. For the agent the app acts as, that is another agent on this Mac.
     guard agent.here, agent.name == status?.you else { return await runClient(["agents", "remove", agent.onDevice]) }
     guard let other = status?.agents.first(where: { $0.here && $0.name != agent.name })?.name else {
       problem = "This is the only agent on this Mac. Add another one first, then remove this one."
@@ -695,16 +569,10 @@ final class AppModel: ObservableObject {
     await runClient(["--as", other, "agents", "remove", agent.onDevice])
   }
 
-  /// Gives an AI program on this Mac an agent of its own, and the skill when it has none (rule
-  /// A-20). The client adds it as an agent this Mac already has, so nothing more is approved (rule A-13).
   func addAgent(for program: String) async {
     await runClient(["agents", "add", program])
   }
 
-  /// Sets this Mac up in the app (rule A-18). The client asks the relay for an agent for each AI
-  /// program here and opens no page. The app shows what it asked for to the person, who is signed in
-  /// here, to tick and approve. Before sign-in, it signs the person in first. Where this run may not
-  /// use the person's sign-in, it is set up in the browser instead.
   func setUpHere() async {
     guard signedIn else {
       if canSignIn {
@@ -716,7 +584,6 @@ final class AppModel: ObservableObject {
       return
     }
     if status?.asking == nil {
-      // The client makes the request and stops waiting at once. status --json names it then.
       let made = await tool.run(["setup", "--no-browser", "--wait", "0"])
       await readStatus()
       if status?.asking == nil {
@@ -727,19 +594,15 @@ final class AppModel: ObservableObject {
     await reviewWaitingRequest()
   }
 
-  /// Shows this Mac's waiting request for the person to approve here: what the relay says it asks for.
   func reviewWaitingRequest() async {
     guard let code = status?.asking?.code else { return }
     await review(code, thisMac: true)
   }
 
-  /// Shows the request of another computer whose code the person entered, to approve here. Without
-  /// a sign-in that this run may use, the relay's page opens with the code instead.
   func reviewCode(_ code: String) async {
     guard signedIn else { return approveCode(code) }
     approvedElsewhere = nil
     await review(code, thisMac: false)
-    // The request takes the place of Add device, which does not come back once it is answered.
     if approval != nil { addingDevice = false }
   }
 
@@ -752,8 +615,6 @@ final class AppModel: ObservableObject {
     }
   }
 
-  /// Approves this Mac with the AIs the person ticked, or declines it. The look that follows
-  /// collects what was approved, so this Mac is set up when it returns.
   func answerHere(approve: Bool) async {
     guard let pending = approval else { return }
     do {
@@ -769,7 +630,6 @@ final class AppModel: ObservableObject {
           : "Declined. That computer gets no agent."
       }
     } catch let refused as RelayProblem where refused.code == "address_changed" {
-      // Another machine took the name meanwhile. The person sees the new address before approving.
       await review(pending.code, thisMac: pending.thisMac)
       problem = refused.message
     } catch {
@@ -778,8 +638,6 @@ final class AppModel: ObservableObject {
     await refresh()
   }
 
-  /// Sets this Mac up. The client opens the relay's page in the browser, where the person signs in
-  /// and approves an agent for each AI program here (rule A-18), and it waits up to ten minutes.
   func setUpThisMac() async {
     settingUp = true
     let result = await tool.run(["setup", "--wait", "600"])
@@ -788,31 +646,24 @@ final class AppModel: ObservableObject {
     await refresh()
   }
 
-  /// The code that a computer without a browser shows, as the person typed it: ABCD-EFGH, or nil
-  /// for anything else. Case, spaces and the hyphen do not matter.
   static func linkCode(_ typed: String) -> String? {
     let letters = typed.uppercased().filter { $0 != " " && $0 != "-" }
     guard letters.count == 8, letters.allSatisfy({ ("A"..."Z").contains($0) }) else { return nil }
     return "\(letters.prefix(4))-\(letters.suffix(4))"
   }
 
-  /// Opens the page for this Mac's request that waits, with its code in it.
   func openWaitingRequest() {
     guard let asking = status?.asking, var page = URLComponents(string: asking.page) else { return }
     page.fragment = asking.code
     if let url = page.url { AppModel.openInBrowser(url) }
   }
 
-  /// Opens the relay's page with another computer's code in it, where the person approves that
-  /// computer. The code goes after #, so it stays in the browser and reaches no server's log.
   func approveCode(_ code: String) {
     guard var page = URLComponents(url: relay.appendingPathComponent("link"), resolvingAgainstBaseURL: false) else { return }
     page.fragment = code
     if let url = page.url { AppModel.openInBrowser(url) }
   }
 
-  /// Opens an address in the person's browser. A test names a file in HANDOFF_OPEN_FILE, which
-  /// gets the address instead, as the client does, so that no test opens a browser.
   static func openInBrowser(_ url: URL) {
     if let file = ProcessInfo.processInfo.environment["HANDOFF_OPEN_FILE"], !file.isEmpty {
       let line = Data((url.absoluteString + "\n").utf8)
@@ -828,25 +679,17 @@ final class AppModel: ObservableObject {
     NSWorkspace.shared.open(url)
   }
 
-  /// Makes an agent the one that the person's email reaches, or the one that its device's
-  /// address reaches. Messages that were sent before stay with the agent they were sent to.
   func makeDefault(_ agent: AgentRow, of short: DefaultOf) async {
     await runClient([short == .identity ? "agents" : "devices", "default", agent.onDevice])
   }
 
-  // ---- devices ----
-
-  /// Renames a device. The full addresses of its agents change with it (rule A-12).
   func renameDevice(_ device: String, to newName: String) async {
     await runClient(["devices", "rename", device, newName])
   }
 
-  /// Removes a device with its agents. The client refuses this for the device of this Mac.
   func removeDevice(_ device: String) async {
     await runClient(["devices", "remove", device])
   }
-
-  // ---- notices ----
 
   func setHook(_ hook: ClientStatus.Hook, on: Bool) async {
     await runClient(["hooks", on ? "install" : "uninstall", "--only", hook.program])
@@ -855,16 +698,12 @@ final class AppModel: ObservableObject {
 
   func setWatcher(on: Bool) async {
     await runClient(["watch", on ? "install" : "uninstall"])
-    // The watcher's notifications are shown as this app, which macOS asks the person about once.
     if on {
       await Notices.ask()
       noticesOff = await Notices.switchedOff()
     }
   }
 
-  // ---- updates ----
-
-  /// Asks the client whether a newer release is out. The relay this Mac uses says which is the latest.
   func checkForUpdates() async {
     update = .checking
     struct Found: Decodable {
@@ -879,8 +718,6 @@ final class AppModel: ObservableObject {
     }
   }
 
-  /// Has the client install the release that was found: the client itself, the skill and this
-  /// app. The app that runs is the old one until it is opened again, so it reopens.
   func installUpdate() async {
     guard case .available(let latest) = update else { return }
     update = .installing(latest)
@@ -890,14 +727,12 @@ final class AppModel: ObservableObject {
       return
     }
     update = .installed(latest)
-    // A run for a test stops here.
     guard !CommandLine.arguments.contains("--do") else { return }
     let installed = (ProcessInfo.processInfo.environment["HANDOFF_HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory() + "/.handoff") + "/Handoff.app"
     let reopen = Process()
     reopen.executableURL = URL(fileURLWithPath: "/usr/bin/open")
     // -n, because macOS would otherwise only bring this old one to the front.
     reopen.arguments = ["-n", FileManager.default.fileExists(atPath: installed) ? installed : Bundle.main.bundlePath]
-    // `open` passes its environment on to the app it opens.
     reopen.environment = AgentVariables.without(ProcessInfo.processInfo.environment)
     try? reopen.run()
     try? await Task.sleep(nanoseconds: 700_000_000)
@@ -910,15 +745,12 @@ final class AppModel: ObservableObject {
     await refresh()
   }
 
-  // ---- plumbing ----
-
   private func runClient(_ arguments: [String]) async {
     let result = await tool.run(arguments)
     if result.code != 0 { problem = result.complaint }
     await refresh()
   }
 
-  /// A change that the relay takes from a signed-in person, and otherwise the client makes.
   private func change(relayPath: String, body: [String: String], client: [String]) async {
     if signedIn {
       do {
@@ -933,9 +765,6 @@ final class AppModel: ObservableObject {
     }
   }
 
-  /// Makes the code for the line in Add an AI, lasting as long as the person chose. The code
-  /// names no device, so it joins whatever computer the AI runs on. The one it replaces is
-  /// cancelled, so that it does not wait on.
   func makeAICode() async {
     if let old = aiCode?.id { await cancelCode(old) }
     aiCode = nil
@@ -955,8 +784,6 @@ final class AppModel: ObservableObject {
     }
   }
 
-  /// The codes that wait, which the relay lists to the person who is signed in. A code on show
-  /// that was used, cancelled, or ran out is not shown any more.
   func loadWaitingCodes() async {
     guard signedIn else { return }
     struct Listed: Decodable { let invites: [WaitingCode] }
@@ -975,7 +802,6 @@ final class AppModel: ObservableObject {
     do {
       let _: Done = try await post("/v1/agents/invites/cancel", ["id": id])
     } catch let refused as RelayProblem where refused.code == "no_such_invite" {
-      // It was used or ran out meanwhile.
     } catch {
       problem = error.localizedDescription
     }

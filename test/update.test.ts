@@ -1,7 +1,3 @@
-// `handoff update`: the client asks its relay for the latest release and runs the relay's
-// installer for it. The relays here hold a release that is newer than any client, and their
-// installer only notes which release it was asked to install, and whether to leave the app out.
-
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -26,7 +22,6 @@ test("a release is newer by its numbers, and a finished one is newer than a buil
     ["v0.4.2", "0.4.2-dev", true],
     ["v0.4.1", "0.4.2-dev", false],
     ["v0.4.2-rc.1", "0.4.2", false],
-    // A build from the source has no number.
     ["v0.4.2", "dev", true],
     ["latest", "0.4.1", false],
   ] as const) {

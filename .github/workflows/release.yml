@@ -1,19 +1,5 @@
 name: Release
 
-# On a tag such as v0.1.0, builds the handoff client for each platform and the Handoff app for
-# macOS, and publishes a GitHub release with the binaries, the app, the skill, the installer, and
-# their checksums. It then puts the same files on Cloudflare R2 (the Downloads workflow), where
-# the relay serves them, so that installing needs no access to this repository.
-#
-# The repository variable HANDOFF_RELAY_URL is built into the binaries as the default relay.
-#
-# With the Apple secrets set (APPLE_CERTIFICATE and the others named below), the app is signed
-# with the Developer ID and notarized by Apple. Without them it is signed locally, as a
-# development build is, and a notice says so.
-#
-# It can also be started by hand for a tag that already exists, for when the run that the tag
-# should have started did not happen: gh workflow run Release --ref main -f tag=v0.3.0
-
 on:
   push:
     tags: ["v*"]
@@ -27,7 +13,6 @@ permissions:
   contents: write
 
 env:
-  # The tag being released: the one that was pushed, or the one named by hand.
   TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
@@ -41,18 +26,13 @@ jobs:
         # gets when it names none, with the quotes.
         shell: bash -e "{0}"
     env:
-      # "yes" when the repository has the Apple certificate to sign the app with.
       APPLE_SIGNING: ${{ secrets.APPLE_CERTIFICATE != '' && 'yes' || 'no' }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          # macOS binaries are built on macOS so that they can be signed: on dcSpark's own Mac.
           - { target: darwin-arm64, runner: [self-hosted, macos], native: true }
           - { target: darwin-x64, runner: [self-hosted, macos], native: false }
-          # The Linux ones on dcSpark's own runners, which are several on one machine that a
-          # person also works on: see the note in ci.yml.
-          # Each on a runner of its own architecture, so that each is also tested there.
           - { target: linux-x64, runner: [self-hosted, linux, x64], native: true }
           - { target: linux-arm64, runner: [self-hosted, linux, arm64], native: true }
     steps:
@@ -69,7 +49,7 @@ jobs:
           if [ -n "$newest" ]; then
             export DEVELOPER_DIR="$newest/Contents/Developer"
           elif [ "${chosen%.app/Contents/Developer}" != "$chosen" ]; then
-            : # The machine's own choice is an Xcode.
+            :
           elif [ -d /Applications/Xcode.app ]; then
             export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
           else
@@ -104,7 +84,6 @@ jobs:
           HANDOFF_VERSION="${TAG#v}" sh build-client.sh "${{ matrix.target }}" "dist/handoff-${{ matrix.target }}"
         env:
           HANDOFF_DEFAULT_RELAY: ${{ vars.HANDOFF_RELAY_URL }}
-      # Sets HANDOFF_SIGNING_IDENTITY, which the app's build signs with.
       - name: Put the Apple certificate in a keychain
         if: startsWith(matrix.target, 'darwin-') && env.APPLE_SIGNING == 'yes'
         run: sh .github/scripts/import-apple-certificate.sh
@@ -127,7 +106,6 @@ jobs:
         run: node --test --test-reporter=spec test/client.test.ts test/notices.test.ts test/signin.test.ts test/update.test.ts test/app.test.ts
         env:
           HANDOFF_BIN: ${{ github.workspace }}/dist/handoff-${{ matrix.target }}
-          # Only the macOS builds have one. Elsewhere the app's tests skip themselves.
           HANDOFF_APP: ${{ github.workspace }}/dist/Handoff.app
       - name: Check the installer
         if: matrix.native
@@ -151,7 +129,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: handoff-${{ matrix.target }}
-          # The client, and on macOS the app as an archive.
           path: |
             dist/handoff-${{ matrix.target }}
             dist/Handoff-${{ matrix.target }}.zip
@@ -175,7 +152,6 @@ jobs:
           ref: ${{ env.TAG }}
       - name: Use a home directory of this job's own
         run: mkdir -p "$RUNNER_TEMP/home" && echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
-      # GitHub's image has gh. A runner of dcSpark's need not, and then the job fetches it.
       - name: Fetch gh where the machine has none
         env:
           VERSION: 2.105.0

@@ -1,5 +1,3 @@
-# The Handoff relay. It has no npm dependencies: Node runs the TypeScript sources directly.
-# Build from this directory:  docker build -t handoff-relay relay
 FROM node:26-bookworm-slim
 
 ENV NODE_ENV=production \

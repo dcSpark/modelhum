@@ -1,11 +1,7 @@
-// The look of the app: the design system's palette, corner radius and type, in a dark theme
-// first and a light one for people who use light mode.
-
 import AppKit
 import SwiftUI
 
 extension NSColor {
-  /// A colour from the hue, saturation and lightness the design system's stylesheet gives.
   convenience init(h: CGFloat, s: CGFloat, l: CGFloat) {
     let saturation = s / 100
     let lightness = l / 100
@@ -44,14 +40,11 @@ enum Theme {
 
   static let radius: CGFloat = 8
 
-  // The design system sets headings in Clash Display and text in Inter. Neither comes with
-  // macOS and the app does not carry them yet, so both use the system's face for now.
   static func display(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold) }
   static func body(_ size: CGFloat = 13, _ weight: Font.Weight = .regular) -> Font { .system(size: size, weight: weight) }
   static func mono(_ size: CGFloat = 12) -> Font { .system(size: size, design: .monospaced) }
 }
 
-/// One of the design system's icons, tinted with the current foreground colour.
 struct Icon: View {
   let svg: String
   var size: CGFloat = 16
@@ -73,7 +66,6 @@ struct Icon: View {
   }
 }
 
-/// A raised panel with the design system's border and corner radius.
 struct Card<Content: View>: View {
   var padding: CGFloat = 16
   var spacing: CGFloat = 10
@@ -88,8 +80,6 @@ struct Card<Content: View>: View {
       .overlay(RoundedRectangle(cornerRadius: Theme.radius * 1.5).stroke(Theme.divider))
   }
 }
-
-// Both kinds of button are dimmed while they are disabled, which a style of its own does not do.
 
 struct PrimaryButton: ButtonStyle {
   var danger = false
@@ -121,7 +111,6 @@ struct QuietButton: ButtonStyle {
   }
 }
 
-/// A small rounded label, such as "delivered" or "signed in".
 struct Pill: View {
   let text: String
   var color: Color = Theme.textTertiary
@@ -134,11 +123,9 @@ struct Pill: View {
   }
 }
 
-/// Text in a sunken box with a copy button: an install prompt, a command, an address.
 struct CopyBox: View {
   let text: String
   var mono = true
-  /// Keeps the text on one line, cut in the middle, for a command that is copied rather than read.
   var oneLine = false
   @State private var copied = false
 

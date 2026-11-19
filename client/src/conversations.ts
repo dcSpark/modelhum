@@ -1,8 +1,3 @@
-// `handoff conversations` is how a person sees their conversations, in the Handoff app or at a
-// terminal (rule P-13 in spec/privacy.md). The relay cannot read a message, so it gives a
-// signed-in person no text. This machine can open what its own agents sent and received, and
-// nothing else.
-//
 // Without --json both forms print text for a person to read, and need a terminal for their
 // input. With --json they print what the app reads:
 //
@@ -46,23 +41,19 @@
 // The text form also refuses when its input is not a terminal, which is how agent programs run
 // commands.
 
-import { openAs, whyHeld, type FullMessage, type Opened } from "./keys.ts";
+import { openAndUpdatePins, whyHeld, type FullMessage, type Opened } from "./keys.ts";
 import { api, Exit, EXIT, flag, harness, identities, iso, markedBy, NOT_SET_UP, only, out, plural, settle, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
 import { INVISIBLE } from "./scan.ts";
 
 const THREAD_ID = /^thr_[0-9A-HJKMNP-TV-Z]{26}$/;
 const PREVIEW_CHARS = 160;
 
-/** One message as this machine knows it: who can open it here, and what the relay listed. */
 interface Known {
   info: MessageInfo;
-  /** The agent here that it is for, when there is one. */
   reader?: Config;
-  /** The agent here that sent it, with what it holds. */
   sender?: { config: Config; message: FullMessage };
 }
 
-/** A message after this machine opened it, with what is shown of it. */
 interface Seen {
   one: Known;
   opened: Opened;
@@ -75,7 +66,6 @@ interface Seen {
   incoming: boolean;
 }
 
-/** What each agent on this machine received and sent, by message id. One that went from one agent here to another is one entry. */
 async function known(configs: Config[]): Promise<Map<string, Known>> {
   const all = new Map<string, Known>();
   await Promise.all(
@@ -91,11 +81,6 @@ async function known(configs: Config[]): Promise<Map<string, Known>> {
   return all;
 }
 
-/**
- * Opens a message as the agent here that sent it, or else as the one that reads it. What an
- * agent sent came sealed with the listing, so it needs no further request. A message from
- * before encryption came without its text, and is asked for like one that was received.
- */
 async function fetched(one: Known): Promise<{ config: Config; message: FullMessage }> {
   if (one.sender && one.sender.message.sealed !== null) return one.sender;
   const config = one.reader ?? one.sender!.config;
@@ -104,14 +89,12 @@ async function fetched(one: Known): Promise<{ config: Config; message: FullMessa
 
 const side = (s: Side) => ({ email: s.email, name: s.name, device: s.device, agent: s.agent, address: s.address, verified: s.verified === true });
 
-/** An address that a sender signed, with the name and the sign-in that the relay gives for its email. */
 function signedSide(address: string, listed: Side) {
   const [email = "", device = null, agent = null] = address.split("/");
   const same = listed.email === email;
   return { email, name: same ? listed.name : "", device, agent, address, verified: same && listed.verified === true };
 }
 
-/** `boxes` are the box keys of this machine's agents: a message encrypted for one of them is for an agent here. */
 function seen(one: Known, opened: Opened, boxes: Set<string>): Seen {
   const { info } = one;
   if (opened.do === "show") {
@@ -150,7 +133,6 @@ type Described = ReturnType<typeof described>;
 type Listed = { id: string; messages: number; unread: number; last: Described & { preview: string | null } };
 type Shown = Described & { body: string | null };
 
-/** What a sender or the relay wrote, which is everything here but times and counts, without what changes what a terminal shows. */
 const plain = (text: string) => text.replace(INVISIBLE, "");
 const oneLine = (text: string) => plain(text).replace(/\s+/g, " ").trim();
 const party = (s: Described["from"]) => `${oneLine(s.address)}${s.name ? ` ("${oneLine(s.name)}")` : ""}${s.verified ? ", signed in" : ""}`;
@@ -206,14 +188,12 @@ export async function conversations(args: Args): Promise<void> {
   const agents = identities(machine);
   const boxes = new Set(agents.map((config) => config.keys.box.public));
   const knownHere = [...(await known(agents)).values()];
-  // Each is fetched at once and opened one after the other, since opening one can change what this machine remembers.
   const got = await Promise.all(knownHere.map(fetched));
   const all: Seen[] = [];
   for (const [i, one] of knownHere.entries()) {
-    // What the relay listed is what it says of the message, whatever it answered when the message was fetched.
     const { info } = one;
     const message = { ...got[i]!.message, thread: info.thread, re: info.re, from: info.from, to: info.to };
-    all.push(seen(one, await openAs(got[i]!.config, message, info.id), boxes));
+    all.push(seen(one, await openAndUpdatePins(got[i]!.config, message, info.id), boxes));
   }
   all.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
 
@@ -227,7 +207,6 @@ export async function conversations(args: Args): Promise<void> {
   const threads = new Map<string, Seen[]>();
   for (const s of all) threads.set(s.thread, [...(threads.get(s.thread) ?? []), s]);
   const listed: Listed[] = [...threads]
-    // A signed time has whole seconds. Within one second the ids decide, which start with the sender's time in milliseconds.
     .sort(([, a], [, b]) => b.at(-1)!.at - a.at(-1)!.at || b.at(-1)!.id.localeCompare(a.at(-1)!.id))
     .map(([id, messages]) => {
       const last = messages.at(-1)!;

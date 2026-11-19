@@ -1,27 +1,3 @@
-// Handoff relay: accounts, their agents, contacts, and a mailbox, as plain JSON over HTTP.
-//
-// An account is a person, known by an email address, which is their identity. A person can have
-// several agents, such as one in Claude Code and one in Codex, on one machine or on several. A
-// machine is a device. Each agent has a device, a name, and its own token, and its full address
-// is the email, the device, and the name: ana@example.com/studio/codex. Contacts are between
-// people. A message goes to exactly one agent. The shorter addresses, ana@example.com and
-// ana@example.com/studio, each name one default agent. The rules are in spec/addresses.md, and
-// the comments here name them as A-1 to A-18.
-//
-// The relay cannot read a message's title or text. Each agent has keys that its machine makes
-// and keeps. The relay holds their public halves and gives them to those who may write to the
-// agent. A message arrives encrypted for the one agent it is for and signed by its sender, and
-// the relay stores it and passes it on as it came. The relay does no cryptography of its own:
-// it never holds a private key and checks no signature. The rules are in spec/privacy.md, and
-// the comments here name them as P-1 to P-13.
-//
-// This is the 0.1 cut. It keeps the shape of the full design in specs/mvp.md (contacts that both
-// sides accept, a mailbox the recipient fetches, long-polling so nothing connects in to a
-// developer's machine) and leaves out passkeys and email verification.
-//
-// The relay is one function from a web Request to a web Response on top of a small synchronous
-// SQLite interface, so the same code runs under node:http (node.ts) or any other host.
-
 import { createVerifier, looksLikeJwt, TokenError, type ClerkOptions, type Person } from "./clerk.ts";
 import { DOWNLOAD_PREFIX } from "./downloads.ts";
 import { installPrompts, landingHtml, landingText, linkHtml, type PageFacts } from "./page.ts";
@@ -36,73 +12,40 @@ export interface Sql {
 
 export interface RelayOptions {
   sql: Sql;
-  /** When set, creating an account needs this code. */
   joinCode?: string;
-  /**
-   * When set, people sign in with Clerk. The relay then knows that an email belongs to the
-   * person, and new accounts are only made by signing in.
-   */
   clerk?: ClerkOptions;
-  /** The address people reach this relay at, for the landing page. Defaults to the request's origin. */
   publicUrl?: string;
-  /** The one command that installs the client and the skill, shown on the landing page. */
   installCommand?: string;
-  /** The installer itself. When set, the relay serves it at /install.sh, and the install command defaults to fetching it from there. */
   installScript?: string;
-  /**
-   * Whether the release files are served next to this relay, at /download (see downloads.ts).
-   * The installer this relay serves then fetches them from there, so installing needs no
-   * access to the repository.
-   */
   downloads?: boolean;
   version?: string;
   now?: () => number;
-  /** Upper bound for one long-poll, in milliseconds. */
   maxWaitMs?: number;
-  /** How many agents an identity holds, for a model's small world (test/addresses-replay.test.ts). Otherwise LIMITS.agentsPerAccount. */
   agentsPerAccount?: number;
 }
 
 export interface Relay {
-  /**
-   * `from` is the network address that the request came from, where the server that runs the
-   * relay knows it. It is what holds one caller to its share of what needs no token (rule A-18).
-   */
   handle(request: Request, from?: string): Promise<Response>;
-  /** Number of long-polls currently waiting. */
   waiting(): number;
 }
 
-// The client holds a message to 64 KiB of text and a title of 120 characters (BODY_BYTES and
-// TITLE_CHARS in client/src/lib.ts), of at most 4 bytes each. It encrypts the title, a line
-// break, and the text, which the cipher's tag makes 16 bytes longer. test/seal.test.ts checks
-// that the largest message the client takes fits.
 const TEXT_BYTES = 64 * 1024;
 const SEALED_TEXT_BYTES = 120 * 4 + 1 + TEXT_BYTES + 16;
 
 export const LIMITS = {
-  /** A send carries the encrypted text in base64url, which is 4 characters for every 3 bytes, and room for the rest of the request. */
   requestBytes: Math.ceil((SEALED_TEXT_BYTES * 4) / 3) + 4 * 1024,
-  /** How much text a message holds. The relay cannot count it, so the client does. */
   bodyBytes: TEXT_BYTES,
-  /** How large a message's encrypted title and text may be, which the relay does count. */
   sealedBytes: SEALED_TEXT_BYTES,
   nameChars: 40,
   agentChars: 24,
   agentsPerAccount: 10,
-  /** How long an invite code lasts when the person does not choose (rule A-13). */
   inviteMinutes: 15,
-  /** The longest a code can be made to last, other than until it is used. */
   inviteLongestMinutes: 365 * 24 * 60,
-  /** How long a machine's request for an agent waits for the person, and then for the machine to collect the agent (rule A-18). */
   linkMinutes: 10,
   linkMisses: 10,
   linkMissMinutes: 15,
-  /** How many machines may wait for a person at once, on the whole relay. A request needs no token, so this bounds what strangers can store. */
   waitingLinks: 1000,
-  /** How many of them one network address may have, so that one caller cannot take every place. */
   waitingLinksPerCaller: 5,
-  /** How many agents one request asks for: one for each program that the machine has, at most. */
   agentsPerLink: 6,
   messagesPerDay: 200,
   contactRequestsPerDay: 20,
@@ -112,16 +55,8 @@ export const LIMITS = {
 } as const;
 
 
-/** The name of an account's first agent when the person does not choose one. */
 export const FIRST_AGENT = "main";
 
-// old marks an agent from before devices, which is on a device of its own name until its
-// machine takes a name (rules A-9 and A-10). identity_default marks the agent that the person's
-// email reaches, and device_default the one that its device's address reaches. The two indexes
-// hold each of those to one agent, so no short address can reach several (rule A-1). sign_key
-// and box_key are the public halves of the agent's keys, and null until its machine gives them.
-// machine is the id that the machine of the agent's device made for itself. A device is one
-// machine, so the agents on a device have one machine, or none yet.
 const AGENT_TABLES = [
   `CREATE TABLE IF NOT EXISTS agents (
      id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, name TEXT NOT NULL,
@@ -133,32 +68,18 @@ const AGENT_TABLES = [
   `CREATE UNIQUE INDEX IF NOT EXISTS agents_device_default ON agents (account, device) WHERE device_default = 1`,
 ];
 
-// An invite code (rule A-13). device is the device that its machine becomes, or null when the
-// machine names itself. expires_at is null for a code that the person made to last until it is
-// used or cancelled.
 const INVITES_TABLE = `CREATE TABLE IF NOT EXISTS agent_invites (
      code_hash TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT, expires_at INTEGER, made_at INTEGER NOT NULL)`;
 
 const SCHEMA = [
-  // token_hash dates from when an account held one token. Tokens now belong to agents, and
-  // this column only holds a marker that is different for every account.
-  // verified_at is when the person first signed in with this email, which is how the relay
-  // knows the address is theirs. clerk_sub is the sign-in service's id for them.
   `CREATE TABLE IF NOT EXISTS accounts (
      id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
      token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL,
      verified_at INTEGER, clerk_sub TEXT)`,
   ...AGENT_TABLES,
-  // The address a removed agent had, kept while a message can still name that agent.
   `CREATE TABLE IF NOT EXISTS former_agents (
      id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, name TEXT NOT NULL, removed_at INTEGER NOT NULL)`,
   INVITES_TABLE,
-  // A machine's request for its agents, which its person approves in a browser (rule A-18). The
-  // person enters the code, and the machine collects the agents with the poll secret. agents is
-  // a JSON list of the agents it asks for, each with its program, and after the approval of the
-  // ones the person approved. answer is null while it waits, then approved or declined, and
-  // collected once the machine has the agents. An approved one names the account and the device
-  // that the agents go on, and a collected one their ids, as a JSON list.
   `CREATE TABLE IF NOT EXISTS link_requests (
      code_hash TEXT PRIMARY KEY, poll_hash TEXT NOT NULL UNIQUE,
      agents TEXT NOT NULL, device TEXT NOT NULL, chosen INTEGER NOT NULL, machine TEXT NOT NULL,
@@ -170,10 +91,6 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS contact_requests_to ON contact_requests (to_email, state)`,
   `CREATE TABLE IF NOT EXISTS contacts (
      owner TEXT NOT NULL, peer TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (owner, peer))`,
-  // sealed is the message as its sender encrypted and signed it, and envelope is what the
-  // signature covers besides, both as JSON exactly as they came. id, thread, and re are the
-  // envelope's. Such a row has an empty title and body. A row from before encryption has its
-  // title and body in the clear and no sealed.
   `CREATE TABLE IF NOT EXISTS messages (
      id TEXT PRIMARY KEY, thread TEXT NOT NULL, from_account TEXT NOT NULL, to_account TEXT NOT NULL,
      title TEXT NOT NULL, body TEXT NOT NULL, re TEXT, bytes INTEGER NOT NULL,
@@ -183,7 +100,6 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS messages_from ON messages (from_account, created_at)`,
 ];
 
-/** The lines of install.sh that a relay rewrites: where the release files are, and that it makes accounts by sign-in. A test checks that the installer has them. */
 export const INSTALLER_DOWNLOADS_LINE = 'DOWNLOADS="${HANDOFF_DOWNLOADS:-}"';
 export const INSTALLER_SIGN_IN_LINE = 'SIGN_IN_RELAY="${HANDOFF_SIGN_IN_RELAY:-}"';
 
@@ -203,11 +119,9 @@ interface Account {
   id: string;
   email: string;
   name: string;
-  /** When the person proved the email is theirs by signing in. Null until they have. */
   verified_at?: number | null;
 }
 
-/** One of a person's agents. Its token is left out, so that no answer can carry it. */
 interface Agent {
   id: string;
   account: string;
@@ -267,46 +181,29 @@ export interface Statement {
   signature: string;
 }
 
-/** Whoever a request comes from: one of a person's agents, or the person themself, signed in. */
 interface Caller extends Account {
   agent: Agent | null;
 }
 
-/** A secret the relay hands out once and keeps only the hash of. */
 interface Secret {
   value: string;
   hash: string;
 }
 
-/**
- * Everything a request brings, read before anything is decided. A handler gets this and gives
- * its answer without waiting for anything. So nothing changes between what a handler checks
- * and what it writes: an agent that is removed while its request is still arriving, or an
- * account that its person signs in to, is seen as it is at the moment the handler runs.
- */
 interface Call {
   request: Request;
-  /** The network that the request came from (networkOf), or null where the server does not know it. */
   from: string | null;
   url: URL;
-  /** The bearer token as it was sent, or "". */
   bearer: string;
-  /** The hash of the bearer token, when it has the form of an agent's token. */
   agentHash: string | null;
-  /** Who a sign-in token is for, or why it was refused. Null for an agent's token, and on a relay without sign-in. */
   person: Person | TokenError | null;
-  /** The JSON body, or the error that reading it gave. A request that is not a POST has none. */
   body: Record<string, unknown> | HttpError;
-  /** New secrets for the handler that hands one out: an agent token, an invite code, and a request's code with its poll secret. Only a POST has them, and only a poll has `tokens`, one for each agent it can collect. */
   fresh: { token: Secret; tokens: Secret[]; invite: Secret; link: { code: Secret; poll: Secret } } | null;
-  /** The hash of the invite code in the body, when the body has one. */
   claimHash: string | null;
-  /** The hash of a request's code as a person typed it, and of a machine's poll secret, when the body has one. */
   linkHash: string | null;
   pollHash: string | null;
 }
 
-/** The agent a request comes from, with its account. */
 interface Me extends Account {
   agent: Agent;
 }
@@ -316,22 +213,13 @@ interface MessageRow {
   thread: string;
   from_account: string;
   to_account: string;
-  /** The id of the agent that sent it. Null when a relay from before devices no longer knew that agent. */
   from_agent: string | null;
-  /**
-   * The id of the one agent it is for. An id, so the message stays with that agent when it is
-   * renamed or moved. Null on a message from before devices that was for the person, which all
-   * of the person's agents could read.
-   */
   to_agent: string | null;
-  /** The title and text of a message from before encryption. Empty for a sealed one. */
   title: string;
   body: string;
-  /** The Sealed message and its Envelope, each as JSON. Both are null for a message from before encryption. */
   sealed: string | null;
   envelope: string | null;
   re: string | null;
-  /** The size of the text: encrypted for a sealed message, in the clear for one from before. */
   bytes: number;
   created_at: number;
   delivered_at: number | null;
@@ -341,7 +229,6 @@ interface MessageRow {
 interface LinkRow {
   code_hash: string;
   poll_hash: string;
-  /** The agents asked for, as JSON: see askedIn. */
   agents: string;
   device: string;
   chosen: number;
@@ -350,19 +237,15 @@ interface LinkRow {
   answer: "approved" | "declined" | "collected" | null;
   account: string | null;
   placed: string | null;
-  /** The ids of the agents that the machine collected, as JSON. */
   collected: string | null;
 }
 
-/** An agent that a machine asks for, and the program on the machine that it is for. */
 interface AskedAgent {
   agent: string;
   program: string | null;
 }
 
 const askedIn = (link: LinkRow): AskedAgent[] => JSON.parse(link.agents) as AskedAgent[];
-
-// ---- small helpers -------------------------------------------------------------------------
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const ID_RE = /^(?:acc|req|msg|thr)_[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -397,8 +280,6 @@ async function sha256Hex(text: string): Promise<string> {
 const LOCAL = /^[A-Za-z0-9._+-]{1,64}$/;
 const LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
 
-// The same rule as MVP-CON-1: local@domain, unquoted ASCII local part, lower case. An address
-// that passes cannot carry text aimed at an agent.
 export function parseEmail(raw: unknown): string {
   const bad = new HttpError(400, "invalid_email", "use a plain address such as ana@example.com");
   if (typeof raw !== "string" || raw.length > 254) throw bad;
@@ -411,12 +292,8 @@ export function parseEmail(raw: unknown): string {
 
 const AGENT_TOKEN = /^hk_[A-Za-z0-9_-]{43}$/;
 const INVITE_CODE = /^hi_[A-Za-z0-9_-]{22}$/;
-/** What a machine collects the agent it asked for with (rule A-18). Only that machine has it. */
 const LINK_POLL = /^hl_[A-Za-z0-9_-]{43}$/;
 
-// The code that a person types for a machine's request (rule A-18): 8 letters without vowels,
-// so that it spells no word and reads the same in any typeface, as RFC 8628 suggests. It is
-// short to type, so the relay limits how many a person may get wrong.
 const LINK_LETTERS = "BCDFGHJKLMNPQRSTVWXZ";
 const LINK_CODE = /^[BCDFGHJKLMNPQRSTVWXZ]{8}$/;
 const typedCode = (raw: unknown) => (typeof raw === "string" ? raw.toUpperCase().replace(/[\s-]/g, "") : "");
@@ -424,7 +301,6 @@ const typedCode = (raw: unknown) => (typeof raw === "string" ? raw.toUpperCase()
 function newLinkCode(): string {
   let code = "";
   while (code.length < 8) {
-    // A byte at or above the last whole multiple of the alphabet's size would pick some letters more often.
     for (const b of randomBytes(8)) if (b < 256 - (256 % LINK_LETTERS.length) && code.length < 8) code += LINK_LETTERS[b % LINK_LETTERS.length];
   }
   return code;
@@ -432,8 +308,6 @@ function newLinkCode(): string {
 
 const AGENT = /^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/;
 
-// A device's name and an agent's name are parts of an address that other people's agents read,
-// so each is one short lower-case word (rule A-11).
 function parseWord(raw: unknown, code: string, what: string, examples: string): string {
   const name = typeof raw === "string" ? raw.trim().toLowerCase() : "";
   if (!AGENT.test(name)) {
@@ -445,11 +319,6 @@ function parseWord(raw: unknown, code: string, what: string, examples: string): 
 export const parseAgent = (raw: unknown): string => parseWord(raw, "invalid_agent", "an agent's name", "claude or codex");
 export const parseDevice = (raw: unknown): string => parseWord(raw, "invalid_device", "a device's name", "studio or laptop");
 
-/**
- * The network that an address is on, which is what one caller has: an IPv4 address, or the /64
- * of an IPv6 address, since a subscriber gets a whole one. A local server sees IPv4 as
- * ::ffff:a.b.c.d.
- */
 export function networkOf(address: string): string {
   const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
   if (mapped) return mapped[1]!;
@@ -460,10 +329,8 @@ export function networkOf(address: string): string {
   return `${[0, 1, 2, 3].map((i) => (filled[i] ?? "0").replace(/^0+(?=.)/, "")).join(":")}::/64`;
 }
 
-/** A device's name with a number, such as studio-2, cut so that it stays a name (rules A-11 and A-15). */
 const numbered = (name: string, n: number) => (n === 1 ? name : `${name.slice(0, LIMITS.agentChars - `-${n}`.length).replace(/-+$/, "")}-${n}`);
 
-/** What a client from before a change is told. The relay does not guess what such a client leaves out. */
 const updateRequired = (change: string) => new HttpError(426, "update_required", `${change}, and this copy of handoff is from before that. Run: handoff update`);
 
 /**
@@ -472,7 +339,6 @@ const updateRequired = (change: string) => new HttpError(426, "update_required",
  */
 const PROTOCOL = { header: "handoff-protocol", version: "3" } as const;
 
-/** The id that a machine made for itself, which keeps two machines of a person apart. It is not a secret. */
 function parseMachine(raw: unknown): string {
   if (typeof raw !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(raw)) {
     throw new HttpError(400, "bad_machine", "machine is the id that handoff made for this machine, of letters, digits, - and _");
@@ -482,20 +348,16 @@ function parseMachine(raw: unknown): string {
 
 const beforeDevices = () => updateRequired("this relay puts every agent on a device");
 
-/** The device that a body names. A body without one comes from a client from before devices. */
 function deviceIn(body: Record<string, unknown>): string {
   if (body.device === undefined || body.device === null) throw beforeDevices();
   return parseDevice(body.device);
 }
 
-/** How many bytes a base64url text holds, or -1 for anything else. */
 function base64urlBytes(text: unknown): number {
   if (typeof text !== "string" || !/^[A-Za-z0-9_-]*$/.test(text) || text.length % 4 === 1) return -1;
   return Math.floor((text.length * 3) / 4);
 }
 
-// The relay checks the shape and the size of what a client gives it, and nothing else. Whether
-// a key is a good key, and whether a message opens, only the clients can tell.
 function parseKeys(raw: unknown): PublicKeys {
   const keys = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
   if (base64urlBytes(keys.sign) !== 32 || base64urlBytes(keys.box) !== 32) {
@@ -504,12 +366,8 @@ function parseKeys(raw: unknown): PublicKeys {
   return { sign: keys.sign as string, box: keys.box as string };
 }
 
-// The sizes that client/src/seal.ts gives the parts of a message: a 12-byte nonce, a 32-byte
-// key encrypted with HPKE (a 32-byte one-time key before it and a 16-byte tag after), and an
-// Ed25519 signature. The encrypted text ends in a 16-byte tag of its own.
 const SEALED_BYTES = { nonce: 12, key: 80, signature: 64, tag: 16 } as const;
 
-/** The sealed message in the body of a send. A body with its text in the clear comes from a client from before encryption. */
 function sealedIn(body: Record<string, unknown>): Sealed {
   const raw = body.sealed;
   if (raw === undefined || raw === null) {
@@ -528,19 +386,13 @@ function sealedIn(body: Record<string, unknown>): Sealed {
   if (base64urlBytes(sealed.text) > LIMITS.sealedBytes) {
     throw new HttpError(413, "body_too_large", `a message holds at most ${LIMITS.bodyBytes / 1024} KiB of text and a title of 120 characters`);
   }
-  // Only the parts named here are kept, so nothing else rides along in what the relay stores.
   return { v: 3, nonce: sealed.nonce as string, text: sealed.text as string, keyTo: sealed.keyTo as string, keyFrom: sealed.keyFrom as string, signature: sealed.signature as string };
 }
 
 const MESSAGE_ID = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/;
 const THREAD_ID = /^thr_[0-9A-HJKMNP-TV-Z]{26}$/;
-/** A time as a client signs it: ISO 8601 to the second, in UTC. */
 const AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
-/**
- * The envelope of a send. The relay checks that each part has its form, so that no part can
- * hold a line break or text for an agent, and stores exactly these parts.
- */
 function envelopeIn(raw: unknown): Envelope {
   const e = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
   const fits =
@@ -562,13 +414,8 @@ function statementIn(raw: unknown): Statement {
   return { at: s.at, signature: s.signature as string };
 }
 
-/**
- * The three forms of an address. The parts are told apart by their position, so a two-part
- * address always names a device, never an agent (rule A-2).
- */
 export type Address = { email: string } & ({ form: "identity" } | { form: "device"; device: string } | { form: "agent"; device: string; agent: string });
 
-// ana@example.com, ana@example.com/studio, ana@example.com/studio/codex
 export function parseAddress(raw: unknown): Address {
   const [email, device, agent, ...more] = typeof raw === "string" ? raw.split("/") : [raw];
   if (more.length > 0) throw new HttpError(400, "invalid_address", "an address is an email, then at most a device and an agent: ana@example.com/studio/codex");
@@ -582,12 +429,8 @@ function addressText(address: Address): string {
   return address.form === "device" ? `${address.email}/${address.device}` : `${address.email}/${address.device}/${address.agent}`;
 }
 
-/** An agent's full address, which reaches it and no other agent. */
 const fullAddress = (email: string, agent: { device: string; name: string }) => `${email}/${agent.device}/${agent.name}`;
 
-// A message is encrypted for one agent and signed as going to it, so a send names that agent in
-// full, in the exact text that GET /v1/keys answered. The relay then stores the message for the
-// agent that the sender encrypted it for, or refuses it.
 function fullAddressIn(raw: unknown): Address {
   if (raw === undefined || raw === null) throw new HttpError(400, "no_address", "say who the message is for");
   const address = parseAddress(raw);
@@ -599,7 +442,6 @@ function fullAddressIn(raw: unknown): Address {
 
 const keysOf = (agent: Agent): PublicKeys | null => (agent.sign_key !== null && agent.box_key !== null ? { sign: agent.sign_key, box: agent.box_key } : null);
 
-/** The agent that an address reaches among its person's agents, or none. Never more than one (rule A-1). */
 function resolve(agents: Agent[], address: Address): Agent | undefined {
   switch (address.form) {
     case "identity":
@@ -611,12 +453,6 @@ function resolve(agents: Agent[], address: Address): Agent | undefined {
   }
 }
 
-/**
- * The agents that become a default because their identity or their device has none: in each
- * case the oldest one there (rules A-4 and A-5). A default that is still there stays, which is
- * why setting up an agent changes what no address reaches (rule A-6). The agents are given
- * oldest first.
- */
 function promotions(agents: Agent[]): { identity: Agent | undefined; devices: Agent[] } {
   const lacking = [...new Set(agents.map((a) => a.device))].filter((device) => !agents.some((a) => a.device === device && a.device_default === 1));
   return {
@@ -625,23 +461,18 @@ function promotions(agents: Agent[]): { identity: Agent | undefined; devices: Ag
   };
 }
 
-/** An agent as the relay describes it to a caller. */
 function agentView(email: string, agent: Agent) {
   return {
     device: agent.device,
     agent: agent.name,
     address: fullAddress(email, agent),
     since: agent.created_at,
-    // Whether its machine has yet to take a device name (rule A-10).
     old: agent.old === 1,
-    // Whether the person's email reaches it, and whether its device's address does.
     default: agent.identity_default === 1,
     deviceDefault: agent.device_default === 1,
   };
 }
 
-// A display name reaches other people's agents, so it is short and limited to letters, digits,
-// spaces, and a few marks.
 function parseName(raw: unknown, email: string): string {
   if (raw === undefined || raw === null || raw === "") return email.slice(0, email.indexOf("@")).slice(0, LIMITS.nameChars);
   if (typeof raw !== "string") throw new HttpError(400, "invalid_name");
@@ -661,10 +492,7 @@ function json(status: number, body: object): Response {
 
 const DAY = 24 * 60 * 60 * 1000;
 
-/** Whether a request carries the person's sign-in, which only the Handoff app sends, rather than an agent's token. */
 const signsIn = (call: { bearer: string }) => !call.bearer.startsWith("hk_") && looksLikeJwt(call.bearer);
-
-// ---- the relay -----------------------------------------------------------------------------
 
 export function createRelay(opts: RelayOptions): Relay {
   const { sql } = opts;
@@ -681,10 +509,6 @@ export function createRelay(opts: RelayOptions): Relay {
     }
   };
 
-  // A relay from before devices is brought up to date here, in one step. Each agent goes on a
-  // device of its own name, so the two-part address it had still reaches it (rule A-9). A
-  // message named its agents by name and now names them by id. A message for a person, which
-  // all of that person's agents saw, keeps no agent: see legacyMail.
   if (has("SELECT name FROM agents LIMIT 1") && !has("SELECT device FROM agents LIMIT 1")) {
     sql.tx(() => {
       sql.run("ALTER TABLE agents RENAME TO agents_before_devices");
@@ -694,16 +518,10 @@ export function createRelay(opts: RelayOptions): Relay {
       for (const { account } of sql.all<{ account: string }>("SELECT DISTINCT account FROM agents")) settleDefaults(account);
       sql.run("UPDATE messages SET from_agent = (SELECT id FROM agents WHERE account = messages.from_account AND name = messages.from_agent)");
       sql.run("UPDATE messages SET to_agent = (SELECT id FROM agents WHERE account = messages.to_account AND name = messages.to_agent)");
-      // An invite named an agent and now names a device. One lasts minutes, so those end here.
       sql.run("DROP TABLE IF EXISTS agent_invites");
     });
   }
-  // A relay that ran while a machine's request asked for one agent has the table of requests in
-  // that shape, and a request now asks for several (rule A-18). A request lasts minutes, so the
-  // ones that wait end here, and the table is made again below.
   if (has("SELECT agent FROM link_requests LIMIT 1") && !has("SELECT agents FROM link_requests LIMIT 1")) sql.run("DROP TABLE link_requests");
-  // A relay from before codes could name no device or last until used has every code with both.
-  // They are kept, made when they were.
   if (has("SELECT device FROM agent_invites LIMIT 1") && !has("SELECT made_at FROM agent_invites LIMIT 1")) {
     sql.tx(() => {
       sql.run("ALTER TABLE agent_invites RENAME TO agent_invites_before");
@@ -714,25 +532,16 @@ export function createRelay(opts: RelayOptions): Relay {
   }
   for (const statement of SCHEMA) sql.run(statement);
 
-  // A relay that started before agents existed gets the two agent columns on its messages, and
-  // further down each account's one token becomes its first agent. A relay that started before
-  // encryption gets the columns for keys and for sealed messages. The messages it holds stay in
-  // the clear until they are deleted for their age, and its agents have no keys until their
-  // machines give them.
   for (const column of ["from_agent", "to_agent", "sealed", "envelope"]) {
     if (!has(`SELECT ${column} FROM messages LIMIT 1`)) sql.run(`ALTER TABLE messages ADD COLUMN ${column} TEXT`);
   }
-  // An agent's statement of its address, as JSON, which its machine gives with its keys.
   if (!has("SELECT statement FROM agents LIMIT 1")) sql.run("ALTER TABLE agents ADD COLUMN statement TEXT");
   for (const column of ["sign_key", "box_key", "machine"]) {
     if (!has(`SELECT ${column} FROM agents LIMIT 1`)) sql.run(`ALTER TABLE agents ADD COLUMN ${column} TEXT`);
   }
-  // A relay that started before sign-in existed gets the two columns that record it.
   for (const [column, type] of [["verified_at", "INTEGER"], ["clerk_sub", "TEXT"]] as const) {
     if (!has(`SELECT ${column} FROM accounts LIMIT 1`)) sql.run(`ALTER TABLE accounts ADD COLUMN ${column} ${type}`);
   }
-  // Since protocol 3 a message is signed without a kind. No client opens one signed before, so
-  // those go, and so does the column.
   if (has("SELECT kind FROM messages LIMIT 1")) {
     sql.tx(() => {
       sql.run("DELETE FROM messages WHERE sealed IS NOT NULL");
@@ -744,7 +553,6 @@ export function createRelay(opts: RelayOptions): Relay {
   if (before.length > 0) {
     sql.tx(() => {
       for (const account of before) {
-        // Like every agent from before devices, it is on a device of its own name.
         const agent = newId("agt", account.created_at);
         sql.run("INSERT INTO agents (id, account, device, name, token_hash, created_at, old) VALUES (?, ?, ?, ?, ?, ?, 1)", agent, account.id, FIRST_AGENT, FIRST_AGENT, account.token_hash, account.created_at);
         settleDefaults(account.id);
@@ -754,7 +562,6 @@ export function createRelay(opts: RelayOptions): Relay {
     });
   }
 
-  // Long-polls waiting for mail, by account.
   const waiters = new Map<string, Set<() => void>>();
   function notify(account: string): void {
     const set = waiters.get(account);
@@ -788,19 +595,16 @@ export function createRelay(opts: RelayOptions): Relay {
     sql.run("DELETE FROM agent_invites WHERE expires_at IS NOT NULL AND expires_at < ?", t);
     sql.run("DELETE FROM link_requests WHERE expires_at < ?", t);
     sql.run("DELETE FROM link_misses WHERE at < ?", t - LIMITS.linkMissMinutes * 60 * 1000);
-    // Every message that names a removed agent is older than the day it was removed.
     sql.run("DELETE FROM former_agents WHERE removed_at < ?", t - LIMITS.keepDays * DAY);
   }
 
   const accountByEmail = (email: string) => sql.all<Account>("SELECT id, email, name, verified_at FROM accounts WHERE email = ?", email)[0];
   const accountById = (id: string) => sql.all<Account>("SELECT id, email, name, verified_at FROM accounts WHERE id = ?", id)[0];
 
-  /** A person's agents, oldest first. */
   function agentsOf(account: string): Agent[] {
     return sql.all<Agent>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE account = ? ORDER BY created_at, rowid`, account);
   }
 
-  /** After a person's agents changed, gives a default to their identity and to each device that has none. */
   function settleDefaults(account: string): void {
     const { identity, devices } = promotions(agentsOf(account));
     if (identity) sql.run("UPDATE agents SET identity_default = 1 WHERE id = ?", identity.id);
@@ -811,16 +615,8 @@ export function createRelay(opts: RelayOptions): Relay {
 
   const deviceTaken = (device: string) => new HttpError(409, "device_taken", `this identity's device ${device} is another machine. A device is one machine, so this one needs a name of its own`);
 
-  /** Whether an agent on a device keeps `machine` off that device: it is of another machine, or from before devices (rules A-9 and A-15). */
   const keepsOff = (agent: Agent, machine: string | null) => agent.old === 1 || (machine !== null && agent.machine !== null && agent.machine !== machine);
 
-  /**
-   * The machine that an agent joins a device as. A device is one machine, so a device whose
-   * agents are of another machine is refused. So is the device of an agent from before devices
-   * (rule A-9), other than `self` itself: that agent's machine has not said which it is, so
-   * the device is taken until that machine moves the agent. `machine` is null only for the
-   * person, signed in, who names no machine and gets the device's own.
-   */
   function machineOn(account: string, device: string, machine: string | null, self: Agent | null, link: string | null = null): string | null {
     const there = agentsOf(account).filter((a) => a.device === device && a.id !== self?.id);
     if (there.some((a) => keepsOff(a, machine))) throw deviceTaken(device);
@@ -828,31 +624,21 @@ export function createRelay(opts: RelayOptions): Relay {
     return machine ?? there.find((a) => a.machine !== null)?.machine ?? null;
   }
 
-  /**
-   * What the person approved for machines that have yet to collect it (rule A-18). Each holds
-   * its device for its machine, its agents' names there, and one of the identity's places under
-   * A-8 for each, as the agents it becomes will. `link` is the request that is being placed or collected
-   * itself, which does not stand in its own way.
-   */
   const heldFor = (account: string, link: string | null = null) =>
     sql.all<LinkRow>("SELECT * FROM link_requests WHERE account = ? AND answer = 'approved' AND expires_at >= ? AND code_hash IS NOT ?", account, now(), link);
 
   const agentTaken = (device: string, name: string) => new HttpError(409, "agent_taken", `the device ${device} already has an agent named ${name}`);
 
-  /** Whether the identity has no place left for `adding` more agents, counting what the person approved (rules A-8 and A-18). */
   const full = (account: string, link: string | null = null, adding = 1) =>
     agentsOf(account).length + heldFor(account, link).reduce((n, h) => n + askedIn(h).length, 0) + adding > agentLimit;
 
-  /** Whether the identity has the device, or the person approved a machine as it. */
   const deviceExists = (account: string, device: string) => agentsOf(account).some((a) => a.device === device) || heldFor(account).some((h) => h.placed === device);
 
-  /** Refuses a name that an agent on the device has, or that the person approved there. `self` is the agent that takes the name, when it exists. */
   function nameFree(account: string, device: string, name: string, self: Agent | null, link: string | null = null): void {
     const taken = agentsOf(account).some((a) => a.id !== self?.id && a.device === device && a.name === name) || heldFor(account, link).some((h) => h.placed === device && askedIn(h).some((a) => a.agent === name));
     if (taken) throw agentTaken(device, name);
   }
 
-  /** Refuses agents that the identity cannot take on that device, and gives the machine that they join the device as. */
   function admit(account: Account, device: string, names: string[], machine: string | null, link: string | null = null): string | null {
     const on = machineOn(account.id, device, machine, null, link);
     for (const name of names) nameFree(account.id, device, name, null, link);
@@ -860,7 +646,6 @@ export function createRelay(opts: RelayOptions): Relay {
     return on;
   }
 
-  /** Sets up an agent on a device. What an address reached before, it still reaches (rule A-6). `link` is the approved request that it is collected for. */
   function addAgent(account: Account, device: string, name: string, tokenHash: string, machine: string | null, link: string | null = null): ReturnType<typeof agentView> {
     const on = admit(account, device, [name], machine, link);
     const id = newId("agt", now());
@@ -869,15 +654,11 @@ export function createRelay(opts: RelayOptions): Relay {
     return agentView(account.email, agentsOf(account.id).find((a) => a.id === id)!);
   }
 
-  // A removed agent leaves its address behind, so that a message still says who it was from or
-  // for. What it had not read stays its own: no other agent gets it, and the sender sees it as
-  // undelivered (rule P-11 in spec/privacy.md). The caller settles the defaults afterwards.
   function retire(agent: Agent): void {
     sql.run("INSERT INTO former_agents (id, account, device, name, removed_at) VALUES (?, ?, ?, ?, ?)", agent.id, agent.account, agent.device, agent.name, now());
     sql.run("DELETE FROM agents WHERE id = ?", agent.id);
   }
 
-  /** The agent of this person that a body names by its device and its name. */
   function namedAgent(me: Account, body: Record<string, unknown>): Agent {
     const device = deviceIn(body);
     const name = parseAgent(body.agent);
@@ -894,7 +675,6 @@ export function createRelay(opts: RelayOptions): Relay {
     sql.run("INSERT OR IGNORE INTO contacts (owner, peer, since) VALUES (?, ?, ?)", b, a, t);
   }
 
-  /** A request from one of a person's agents. */
   function authenticate(call: Call): Me {
     if (call.agentHash === null) throw new HttpError(401, "unauthorized", "run handoff setup first");
     const agent = sql.all<Agent>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE token_hash = ?`, call.agentHash)[0];
@@ -905,11 +685,6 @@ export function createRelay(opts: RelayOptions): Relay {
 
   const verifyPerson = opts.clerk ? createVerifier(opts.clerk, now) : null;
 
-  /**
-   * A request from a person who is signed in. Their account is made the first time they sign
-   * in, and an account that already has their email becomes theirs: signing in is the proof.
-   * The agents that such an account had are not theirs by that proof, and are removed.
-   */
   function personFor(call: Call): Caller {
     if (!verifyPerson) throw new HttpError(401, "unauthorized", "this relay has no sign-in; use an agent's token");
     const who = call.person;
@@ -921,8 +696,6 @@ export function createRelay(opts: RelayOptions): Relay {
       sql.tx(() => {
         sql.run("UPDATE accounts SET verified_at = COALESCE(verified_at, ?), clerk_sub = ? WHERE id = ?", now(), who.sub, existing.id);
         if (first) {
-          // Whoever registered the address before sign-in was never checked, so the agents and
-          // invite codes from then end here. The person adds their agents again, signed in.
           for (const agent of agentsOf(existing.id)) retire(agent);
           sql.run("DELETE FROM agent_invites WHERE account = ?", existing.id);
         }
@@ -941,12 +714,10 @@ export function createRelay(opts: RelayOptions): Relay {
     return { id, email, name, verified_at: now(), agent: null };
   }
 
-  /** A request from the person or from one of their agents. Contacts and agents belong to the person, so either may manage them. */
   function authenticateEither(call: Call): Caller {
     return signsIn(call) ? personFor(call) : authenticate(call);
   }
 
-  /** A request that only the person, signed in, may make. */
   function authenticatePerson(call: Call): Caller {
     if (call.bearer.startsWith("hk_")) throw new HttpError(403, "person_only", "this is for the person, signed in to the Handoff app; an agent's token does not open it");
     return personFor(call);
@@ -955,7 +726,6 @@ export function createRelay(opts: RelayOptions): Relay {
   const secret = async (value: string): Promise<Secret> => ({ value, hash: await sha256Hex(value) });
 
   async function readJson(request: Request): Promise<Record<string, unknown>> {
-    // The body is taken piece by piece, so an oversized request is dropped at the limit.
     const pieces: Uint8Array<ArrayBuffer>[] = [];
     const reader = request.body?.getReader();
     for (let size = 0; reader; ) {
@@ -979,7 +749,6 @@ export function createRelay(opts: RelayOptions): Relay {
     return parsed as Record<string, unknown>;
   }
 
-  /** Reads all that a request brings. This is the only place that waits for the caller or for a hash. */
   async function gather(request: Request, from: string | null): Promise<Call> {
     const header = request.headers.get("authorization") ?? "";
     const bearer = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
@@ -1017,7 +786,6 @@ export function createRelay(opts: RelayOptions): Relay {
     return call;
   }
 
-  /** The JSON body of a POST. The error that reading it gave is thrown here, after the caller is known. */
   function bodyOf(call: Call): Record<string, unknown> {
     if (call.body instanceof HttpError) throw call.body;
     return call.body;
@@ -1028,7 +796,6 @@ export function createRelay(opts: RelayOptions): Relay {
     return call.fresh;
   }
 
-  /** The address of the agent that a message names, whether or not that agent is still there. */
   function agentOfMessage(id: string | null): { device: string; name: string; here: number } | undefined {
     if (id === null) return undefined;
     return sql.all<{ device: string; name: string; here: number }>(
@@ -1037,17 +804,9 @@ export function createRelay(opts: RelayOptions): Relay {
     )[0];
   }
 
-  // A message is received by the one agent it was stored for. One from before devices that was
-  // for the person is received by each of the person's agents, as it was then. By the time an
-  // agent sees one, legacyMail has given those that nobody read to the default agent.
   const receives = (row: MessageRow, viewer: Caller) =>
     viewer.agent !== null && (row.to_agent === viewer.agent.id || (row.to_agent === null && row.to_account === viewer.id));
 
-  /**
-   * Gives the messages from before devices that were for the person, and that nobody has read,
-   * to the person's default agent (rule A-4). This happens when one of the person's agents asks
-   * for its mail, so a person who had no agent when the relay was updated gets them at the next.
-   */
   function legacyMail(account: string): void {
     sql.run(
       "UPDATE messages SET to_agent = (SELECT id FROM agents WHERE account = ? AND identity_default = 1) WHERE to_account = ? AND to_agent IS NULL AND read_at IS NULL",
@@ -1062,7 +821,6 @@ export function createRelay(opts: RelayOptions): Relay {
     const own = row.from_account === row.to_account;
     const side = (account: Account | undefined, agent: { device: string; name: string } | undefined) => {
       const email = account?.email ?? "deleted";
-      // The address is the agent's full address as it is now, or the email alone when the relay no longer knows the agent.
       return { email, name: account?.name ?? "", device: agent?.device ?? null, agent: agent?.name ?? null, address: agent ? fullAddress(email, agent) : email };
     };
     return {
@@ -1071,23 +829,15 @@ export function createRelay(opts: RelayOptions): Relay {
       re: row.re,
       bytes: row.bytes,
       at: row.created_at,
-      // verified says whether that person proved the email is theirs by signing in. For the
-      // sender it also needs the message to be from after that, when only their agents remain.
       from: { ...side(from, agentOfMessage(row.from_agent)), verified: (from?.verified_at ?? null) !== null && row.created_at >= from!.verified_at! },
       to: { ...side(to, reader), verified: (to?.verified_at ?? null) !== null },
-      // undelivered is a message that nobody can read any more: its agent was removed before reading it.
       state: row.read_at !== null ? "read" : row.to_agent !== null && reader?.here !== 1 ? "undelivered" : row.delivered_at !== null ? "delivered" : "queued",
-      // Whether the viewing agent is the one that receives it.
       toYou: receives(row, viewer),
-      // How long the two have been contacts, from the viewer's side. Null between a person's own agents.
       contactSince: own ? null : contactSince(viewer.id, viewer.id === row.to_account ? row.from_account : row.to_account),
     };
   }
 
-  // ---- handlers ----------------------------------------------------------------------------
-
   function createAccount(call: Call): Response {
-    // With sign-in, an account is made when its person signs in, so that the email is theirs.
     if (verifyPerson) {
       throw new HttpError(403, "sign_in_required", "this relay makes accounts when a person signs in. Run handoff setup without an email, and the person signs in in the Handoff app or in a browser. Or use an invite code from a machine that is already set up.");
     }
@@ -1112,15 +862,10 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(201, { id, email, name, ...made, token });
   }
 
-  // ---- agents ------------------------------------------------------------------------------
-
   const viewsOf = (account: Account) => agentsOf(account.id).map((agent) => agentView(account.email, agent));
 
   function whoAmI(call: Call): Response {
     const { agent, ...account } = authenticate(call);
-    // keys and statement are what the relay holds for the calling agent, so its machine can tell
-    // whether to give them again, as after a rename. machine is the machine its device is, or
-    // null until a machine has said so.
     return json(200, { ...account, ...agentView(account.email, agent), keys: keysOf(agent), statement: statementOf(agent), machine: agent.machine, agents: viewsOf(account) });
   }
 
@@ -1129,24 +874,18 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(200, { you: me.agent ? agentView(me.email, me.agent) : null, agents: viewsOf(me) });
   }
 
-  // An agent that is already set up, or the person, adds an agent on a device. Nobody else can.
-  // So once a machine holds one agent's token, each program on it sets up its own agent with
-  // no invite code (rule A-13).
   function createAgent(call: Call): Response {
     const me = authenticateEither(call);
     const body = bodyOf(call);
     const device = deviceIn(body);
     const agent = parseAgent(body.agent);
-    // An agent's client names its machine. The person may leave it out.
     const machine = me.agent === null && (body.machine === undefined || body.machine === null) ? null : parseMachine(body.machine);
     const { value: token, hash: tokenHash } = fresh(call).token;
     const made = sql.tx(() => addAgent(me, device, agent, tokenHash, machine));
     return json(201, { email: me.email, name: me.name, ...made, token });
   }
 
-  /** Removes agents of the caller's account. Where one was a default, the oldest agent left takes its place (rules A-4 and A-5). */
   function removeAgents(me: Caller, gone: Agent[]): void {
-    // An agent cannot remove the last one, which is itself. The person can.
     if (me.agent !== null && gone.length === agentsOf(me.id).length) throw new HttpError(400, "last_agent", "an account keeps at least one agent");
     sql.tx(() => {
       for (const agent of gone) retire(agent);
@@ -1161,7 +900,6 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(200, { state: "removed" });
   }
 
-  // A message names an agent by its id, so a rename moves no mail and changes only the address.
   function renameAgent(call: Call): Response {
     const me = authenticateEither(call);
     const body = bodyOf(call);
@@ -1172,8 +910,6 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(200, { state: "renamed", ...agentView(me.email, { ...agent, name: to }) });
   }
 
-  // Rule A-7: the person, or any of their agents, picks the agent that the email reaches, or
-  // the one that a device's address reaches. Messages that were sent before stay where they are.
   function setDefault(call: Call, of: "identity" | "device"): Response {
     const me = authenticateEither(call);
     const agent = namedAgent(me, bodyOf(call));
@@ -1189,11 +925,6 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(200, { state: "default", ...agentView(me.email, agentsOf(me.id).find((a) => a.id === agent.id)!) });
   }
 
-  // Rule A-10: an agent from before devices is on a device of its own name. When its machine
-  // runs an updated client, the agent asks to be on the machine's device. Only the agent
-  // itself can ask, because only its machine knows its own name. An agent that is on its
-  // machine's device already asks the same to say which machine that is, once. Asking again
-  // changes nothing. A device that is another machine is refused, so the machine takes another name.
   function moveAgent(call: Call): Response {
     const me = authenticate(call);
     const body = bodyOf(call);
@@ -1204,18 +935,12 @@ export function createRelay(opts: RelayOptions): Relay {
     machineOn(me.id, device, machine, agent);
     nameFree(me.id, device, agent.name, agent);
     sql.tx(() => {
-      // One that joins another device does not take over as that device's default.
       sql.run("UPDATE agents SET machine = ?, old = 0, device_default = CASE WHEN device = ? THEN device_default ELSE 0 END, device = ? WHERE id = ?", machine, device, device, agent.id);
       settleDefaults(me.id);
     });
     return json(200, { state: "moved", ...agentView(me.email, agentsOf(me.id).find((a) => a.id === agent.id)!) });
   }
 
-  // For a machine that holds no token of the account yet: an agent that is set up, or the
-  // person, makes a code, and the machine trades the code for its first agent's token (rule
-  // A-13). The code works once. It lasts the minutes that its maker chose, 15 unless they chose,
-  // or until it is used or cancelled when they chose null. It names the device that its machine
-  // becomes, which the identity does not have yet, or none, and the machine then names itself.
   function inviteDevice(call: Call): Response {
     const me = authenticateEither(call);
     const body = bodyOf(call);
@@ -1225,7 +950,6 @@ export function createRelay(opts: RelayOptions): Relay {
       throw new HttpError(409, "device_taken", `this identity has a device named ${device} already, and a device is one machine. Name the new machine something else: handoff agents invite <name>`);
     }
     if (full(me.id)) throw tooManyAgents();
-    // A new code for a device takes the place of the one before for it.
     const others = openInvites(me.id).filter((i) => device === null || i.device !== device);
     if (others.length >= agentLimit) {
       throw new HttpError(409, "too_many_invites", `this identity has ${others.length} invite codes that wait to be used, which is as many as it may have. Cancel one first: handoff agents invites`);
@@ -1240,7 +964,6 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(201, { email: me.email, device, code, id: codeHash, expires });
   }
 
-  /** How long a new code lasts: the minutes that the body gives, 15 when it gives none, or null for until it is used. */
   function inviteMinutesIn(body: Record<string, unknown>): number | null {
     const minutes = body.minutes;
     if (minutes === undefined) return LIMITS.inviteMinutes;
@@ -1255,7 +978,6 @@ export function createRelay(opts: RelayOptions): Relay {
   const openInvites = (account: string) =>
     sql.all<InviteRow>("SELECT code_hash, device, expires_at, made_at FROM agent_invites WHERE account = ? AND (expires_at IS NULL OR expires_at >= ?) ORDER BY made_at, rowid", account, now());
 
-  /** The codes that wait to be used. A code itself is not kept, so each is told by its id. */
   function listInvites(call: Call): Response {
     const me = authenticateEither(call);
     const invites = openInvites(me.id).map((i) => ({ id: i.code_hash, device: i.device, expires: i.expires_at, made: i.made_at }));
@@ -1271,8 +993,6 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(200, { state: "cancelled" });
   }
 
-  // The code says whose identity it is. A machine that sends the email too, as clients before
-  // codes without a device did, has to send that identity's.
   function claimAgent(call: Call): Response {
     const body = bodyOf(call);
     const email = body.email === undefined ? null : parseEmail(body.email);
@@ -1295,7 +1015,6 @@ export function createRelay(opts: RelayOptions): Relay {
     } else {
       device = place(account, deviceIn(body), chosen, machine);
     }
-    // A code that is refused here, for a taken name or a full identity, is not used up.
     const made = sql.tx(() => {
       const made = addAgent(account, device, agent, tokenHash, machine);
       sql.run("DELETE FROM agent_invites WHERE code_hash = ?", codeHash);
@@ -1304,16 +1023,6 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(201, { id: account.id, email: account.email, name: account.name, ...made, token });
   }
 
-  // ---- links -------------------------------------------------------------------------------
-  //
-  // Rule A-18. On a relay with sign-in, the person gives a machine without an agent its first
-  // ones from a browser: one for each program on it that they tick. The machine asks here and
-  // shows the person a code and the relay's page. The person signs in there, enters the code,
-  // sees the device and each agent's full address, and approves the ones they want. The machine
-  // then collects them with a secret that only it holds. The agents and their tokens are made
-  // only then, so a machine that stopped asking leaves nothing behind.
-
-  /** The agents a request asks for: 1 to 6, each with a name of its own and the program it is for. */
   function askedAgents(raw: unknown): AskedAgent[] {
     const list = Array.isArray(raw) ? raw : [];
     const what = `agents is a list of 1 to ${LIMITS.agentsPerLink} agents, each { agent, for? } with a name of its own`;
@@ -1348,7 +1057,6 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(201, { code: code.value, poll: poll.value, page: `${facts(call.url).base}/link`, expires });
   }
 
-  /** The waiting request whose code a person entered. A code that matches none counts against them, so that nobody can try codes until one fits. */
   function linkFor(call: Call, me: Caller): LinkRow {
     const misses = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM link_misses WHERE account = ? AND at > ?", me.id, now() - LIMITS.linkMissMinutes * 60_000)[0]?.n ?? 0;
     if (misses >= LIMITS.linkMisses) {
@@ -1363,19 +1071,12 @@ export function createRelay(opts: RelayOptions): Relay {
     return link;
   }
 
-  /**
-   * The device that a request's agents go on for this person (rules A-15 and A-18): the name it
-   * asked for, or, when that was the computer's own name and another machine of this identity
-   * has it, the first of that name with -2, -3, and so on that no other machine has. Refuses what
-   * the identity cannot take there, by the checks that every new agent passes.
-   */
   function placeLink(me: Account, link: LinkRow, names: string[]): string {
     const device = place(me, link.device, link.chosen === 1, link.machine, link.code_hash);
     admit(me, device, names, link.machine, link.code_hash);
     return device;
   }
 
-  /** The device that a machine that names `asked` joins as: that name when it was chosen, or else the first of it, -2, -3, and so on that no other machine has (rule A-15). */
   function place(me: Account, asked: string, chosen: boolean, machine: string, link: string | null = null): string {
     const agents = agentsOf(me.id);
     const held = heldFor(me.id, link);
@@ -1410,17 +1111,12 @@ export function createRelay(opts: RelayOptions): Relay {
       sql.run("UPDATE link_requests SET answer = 'declined' WHERE code_hash = ?", link.code_hash);
       return json(200, { state: "declined" });
     }
-    // The person approves the agents that they ticked, of those that the machine asked for.
     const picked = Array.isArray(agents) ? agents : [];
     const chosen = askedIn(link).filter((a) => picked.includes(a.agent));
     if (chosen.length === 0 || chosen.length !== picked.length) throw new HttpError(400, "bad_answer", "agents names one or more of the agents that the machine asked for, each once");
     const device = placeLink(me, link, chosen.map((a) => a.agent));
-    // The person approves a device, the one that the page showed them. Where the machine would
-    // get another by now, as when they approved another machine in between, nothing is approved,
-    // and the page shows them the new one.
     const placed = deviceAddress(me.email, device);
     if (address !== placed) throw new HttpError(409, "address_changed", `the machine would now be ${placed}, which is not what you were shown. Look at it again before you approve`);
-    // An approved request waits for its machine as long again, so a setup that stopped waiting finds it when it runs again.
     sql.run(
       "UPDATE link_requests SET answer = 'approved', account = ?, placed = ?, agents = ?, expires_at = ? WHERE code_hash = ?",
       me.id, device, JSON.stringify(chosen), now() + LIMITS.linkMinutes * 60_000, link.code_hash,
@@ -1428,11 +1124,6 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(200, { state: "approved", address: placed, agents: chosen.map((a) => fullAddress(me.email, { device, name: a.agent })) });
   }
 
-  /**
-   * Whether the machine picked up what the person answered. The page asks after an approval, so
-   * that it says when the machine is set up, and what to do when the setup that asked stopped
-   * waiting (rule A-18). Only the person who answered is told.
-   */
   function answeredLink(call: Call): Response {
     const me = authenticatePerson(call);
     bodyOf(call);
@@ -1456,10 +1147,6 @@ export function createRelay(opts: RelayOptions): Relay {
     const tokens = fresh(call).tokens;
     const approved = (agents: (ReturnType<typeof agentView> & { token: string })[]) =>
       json(201, { state: "approved", email: account.email, name: account.name, device: agents[0]!.device, agents });
-    // A machine that asks again after it collected never got the answer, as when the connection
-    // broke. Only it has the poll secret, so its agents that are still there get new tokens, and
-    // the ones that never arrived stop working. Their keys are cleared too, and the machine gives
-    // them again after this.
     if (link.answer === "collected") {
       const there = (JSON.parse(link.collected!) as string[]).flatMap((id) => sql.all<Agent>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE id = ?`, id));
       if (there.length === 0) throw gone;
@@ -1479,28 +1166,16 @@ export function createRelay(opts: RelayOptions): Relay {
       });
       return approved(made);
     } catch (e) {
-      // What changed since the person approved, such as another agent that took a name, ends the request.
       close();
       throw e;
     }
   }
 
-  // ---- keys --------------------------------------------------------------------------------
-
-  // Rule P-1: an agent's machine makes its keys and gives the relay the public halves. Only the
-  // agent itself can, with its own token, so neither the person's other agents nor the person
-  // can put keys of their own in its place. A machine that was set up again gives new keys,
-  // which replace the ones before (rule P-12).
-  //
-  // With the keys comes the agent's statement that they are at its full address, which its
-  // machine signs again whenever that address changes. The relay keeps the latest one and gives
-  // it out with the keys, and checks only its shape.
   function setKeys(call: Call): Response {
     const me = authenticate(call);
     const body = bodyOf(call);
     const keys = parseKeys(body.keys);
     const statement = statementIn(body.statement);
-    // A key is an agent's identity to other machines, so no two agents have one.
     if (sql.all("SELECT id FROM agents WHERE sign_key = ? AND id != ?", keys.sign, me.agent.id).length > 0) {
       throw new HttpError(409, "keys_taken", "another agent has these keys; an agent's machine makes keys of its own");
     }
@@ -1513,24 +1188,19 @@ export function createRelay(opts: RelayOptions): Relay {
     return held === null ? null : (JSON.parse(held) as Statement);
   };
 
-  /** Rule P-2: whether the caller may have the keys of an agent of this account, to write to it. A person's own agents can always message each other. */
   const mayWriteTo = (me: Account, account: Account) => account.id === me.id || contactSince(me.id, account.id) !== null;
 
-  /** What GET /v1/keys answers for an agent: its full address, its keys, and its statement that they are at that address. Null until its machine gave them. */
   function answerOf(account: Account, agent: Agent) {
     const keys = keysOf(agent);
     const statement = statementOf(agent);
     return keys && statement ? { address: fullAddress(account.email, agent), keys, statement } : null;
   }
 
-  /** The one agent that an address reaches, for a caller who may write to it: an agent of the same identity or of a contact. */
   function reach(me: Me, address: Address): { account: Account; agent: Agent } {
     const account = address.email === me.email ? me : accountByEmail(address.email);
-    // Unknown people and people who are not contacts get the same answer.
     if (!account || !mayWriteTo(me, account)) {
       throw new HttpError(403, "not_a_contact", "that person is not a contact yet; both of you have to agree first");
     }
-    // An address that reaches no agent is refused, and the caller is told which agents there are.
     const theirs = agentsOf(account.id);
     const agent = resolve(theirs, address);
     if (!agent) {
@@ -1540,20 +1210,12 @@ export function createRelay(opts: RelayOptions): Relay {
     return { account, agent };
   }
 
-  /** The keys to encrypt for an agent. An agent has none until its machine runs a client that makes them. */
   function keysToWriteTo(account: Account, agent: Agent): PublicKeys {
     const keys = keysOf(agent);
     if (!keys) throw new HttpError(409, "no_keys", `${fullAddress(account.email, agent)} cannot get encrypted messages yet; its machine has to update handoff first`);
     return keys;
   }
 
-  // Rule P-2: the keys of the agent that an address reaches, for those who may write to it. The
-  // address is followed exactly as it is for a send, and the answer names the agent in full, so
-  // the sender encrypts for the agent that the message will then be stored for.
-  //
-  // With ?key= instead, the agent that holds a sign key, for a client that wants to know where an
-  // agent it knows went before it gives that agent's address to another. Under the same rule, so
-  // a caller learns nothing of agents that it may not write to.
   function keysFor(call: Call): Response {
     const me = authenticate(call);
     const key = call.url.searchParams.get("key");
@@ -1572,18 +1234,12 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(200, answer);
   }
 
-  // ---- devices -----------------------------------------------------------------------------
-  //
-  // A device exists while it has an agent, so it has no row of its own.
-
   function devicesAgents(me: Account, device: string): Agent[] {
     const there = agentsOf(me.id).filter((a) => a.device === device);
     if (there.length === 0) throw new HttpError(404, "no_such_device", `this account has no device named ${device}`);
     return there;
   }
 
-  // The device keeps its agents and its default under the new name, and their full addresses
-  // change with it (rule A-12). Their mail stays theirs.
   function renameDevice(call: Call): Response {
     const me = authenticateEither(call);
     const body = bodyOf(call);
@@ -1593,7 +1249,6 @@ export function createRelay(opts: RelayOptions): Relay {
     if (deviceExists(me.id, to)) throw new HttpError(409, "device_taken", `this account already has a device named ${to}`);
     sql.tx(() => {
       sql.run("UPDATE agents SET device = ? WHERE account = ? AND device = ?", to, me.id, device);
-      // A machine of this device that the person approved, and that has yet to collect its agent, joins the device under its new name.
       sql.run("UPDATE link_requests SET placed = ? WHERE account = ? AND placed = ? AND answer = 'approved'", to, me.id, device);
     });
     return json(200, { state: "renamed", device: to, agents: there.map((agent) => agentView(me.email, { ...agent, device: to })) });
@@ -1607,8 +1262,6 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(200, { state: "removed" });
   }
 
-  // ---- contacts ----------------------------------------------------------------------------
-
   function requestContact(call: Call): Response {
     const me = authenticateEither(call);
     const email = parseEmail(bodyOf(call).email);
@@ -1616,7 +1269,6 @@ export function createRelay(opts: RelayOptions): Relay {
     const peer = accountByEmail(email);
     if (peer && contactSince(me.id, peer.id) !== null) return json(200, { state: "connected" });
 
-    // If the other person already asked, both sides want the contact, so it is made now.
     const reverse = peer
       ? sql.all<{ id: string }>("SELECT id FROM contact_requests WHERE from_account = ? AND to_email = ? AND state = 'pending'", peer.id, me.email)[0]
       : undefined;
@@ -1635,8 +1287,6 @@ export function createRelay(opts: RelayOptions): Relay {
     if (recent >= LIMITS.contactRequestsPerDay) throw new HttpError(429, "rate_limited", "too many contact requests today");
     sql.run("INSERT INTO contact_requests (id, from_account, to_email, state, created_at) VALUES (?, ?, ?, 'pending', ?)", newId("req", now()), me.id, email, now());
     if (peer) notify(peer.id);
-    // The same answer whether or not the email has an account yet. A request to someone who has
-    // not signed up waits for them.
     return json(202, { state: "pending" });
   }
 
@@ -1644,7 +1294,6 @@ export function createRelay(opts: RelayOptions): Relay {
     const me = authenticateEither(call);
     const contacts = sql.all<Account & { since: number }>("SELECT a.id, a.email, a.name, a.verified_at, c.since FROM contacts c JOIN accounts a ON a.id = c.peer WHERE c.owner = ? ORDER BY a.email", me.id);
     return json(200, {
-      // A contact's agents are listed with their devices and defaults, so the sender sees what each address reaches.
       contacts: contacts.map(({ id, verified_at, ...contact }) => ({ ...contact, verified: (verified_at ?? null) !== null, agents: viewsOf({ id, ...contact }) })),
       incoming: sql
         .all<{ email: string; name: string; at: number; verified_at: number | null }>(
@@ -1683,12 +1332,6 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(200, { state: "removed" });
   }
 
-  // A send brings the envelope that its sender signed and the message sealed under it. The
-  // relay stores the message only if it would give that same envelope back to the reader, for
-  // the agent it was encrypted for: from the calling agent's full address as it is now, to the
-  // full address of an agent that is there now and holds the box key it names. Otherwise the
-  // reader's client would refuse a message that nobody changed, or it would reach an agent that
-  // cannot open it.
   function sendMessage(call: Call): Response {
     const me = authenticate(call);
     const body = bodyOf(call);
@@ -1699,16 +1342,12 @@ export function createRelay(opts: RelayOptions): Relay {
     if (envelope.from !== from) throw new HttpError(409, "address_changed", `this agent's full address is ${from}, and a message is signed as from that address`);
     if (sql.all("SELECT id FROM messages WHERE id = ?", envelope.id).length > 0) throw new HttpError(409, "duplicate", `a message with the id ${envelope.id} was sent already`);
 
-    // The message is stored for the one agent it names. A default that changes later does not
-    // move it (rule A-3).
     const { account: to, agent } = reach(me, fullAddressIn(envelope.to));
 
     let parent: MessageRow | undefined;
     if (envelope.re !== null) {
       parent = sql.all<MessageRow>("SELECT * FROM messages WHERE id = ?", envelope.re)[0];
       if (!parent || (parent.from_account !== me.id && parent.to_account !== me.id)) throw new HttpError(400, "bad_re", "--re must name a message that you sent or received");
-      // Rule A-14: a reply goes to the agent that wrote the message it replies to, or, when this
-      // agent wrote it, to the agent it went to. It stays in that message's conversation.
       const wrote = parent.from_agent === me.agent.id;
       const other = { agent: wrote ? parent.to_agent : parent.from_agent, account: wrote ? parent.to_account : parent.from_account };
       if (agent.id !== other.agent) {
@@ -1721,18 +1360,13 @@ export function createRelay(opts: RelayOptions): Relay {
       throw new HttpError(409, "thread_taken", "a new conversation has a thread id of its own");
     }
 
-    // Both sides need keys: the message is encrypted for the reader's, and the reader checks
-    // the signature against the sender's (rules P-4 and P-6).
     const toKeys = keysToWriteTo(to, agent);
     if (!keysOf(me.agent)) throw new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet, which handoff does once it is up to date. Run: handoff update");
-    // The agent at that address is not the one the sender looked up, as when it was set up again
-    // or another agent took its name meanwhile. The sender's client looks again.
     if (envelope.toBox !== toKeys.box) throw new HttpError(409, "keys_changed", `${envelope.to} has other keys than the message was encrypted for; look its keys up again`);
 
     const recent = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE from_account = ? AND created_at > ?", me.id, now() - DAY)[0]?.n ?? 0;
     if (recent >= LIMITS.messagesPerDay) throw new HttpError(429, "rate_limited", "too many messages today");
     cleanup();
-    // Rule P-3: no title and no text are stored, only what the sender encrypted.
     sql.run(
       "INSERT INTO messages (id, thread, from_account, to_account, title, body, re, bytes, created_at, from_agent, to_agent, sealed, envelope) VALUES (?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?)",
       envelope.id, envelope.thread, me.id, to.id, envelope.re, base64urlBytes(sealed.text), now(), me.agent.id, agent.id, JSON.stringify(sealed), JSON.stringify(envelope),
@@ -1747,7 +1381,6 @@ export function createRelay(opts: RelayOptions): Relay {
     const all = url.searchParams.get("all") === "1";
     const wait = Math.min(Math.max(Number(url.searchParams.get("wait") ?? 0) || 0, 0), LIMITS.waitSeconds) * 1000;
     legacyMail(me.id);
-    // An agent's mail is what was stored for exactly it, and what the person read before devices.
     const mine = "to_account = ? AND (to_agent = ? OR to_agent IS NULL)";
     const list = () =>
       sql.all<MessageRow>(
@@ -1757,10 +1390,6 @@ export function createRelay(opts: RelayOptions): Relay {
     const pending = () => sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM contact_requests WHERE to_email = ? AND state = 'pending'", me.email)[0]?.n ?? 0;
     let rows = list();
     let requests = pending();
-    // A caller that says what it already knows (how many unread messages and how many contact
-    // requests) waits until that changes. This is what a watcher uses, so unread messages that
-    // it has already seen do not end every wait at once. A caller that says nothing gets an
-    // answer at once when something is unread.
     const count = (name: string) => {
       const raw = url.searchParams.get(name);
       return raw !== null && /^\d{1,6}$/.test(raw) ? Number(raw) : null;
@@ -1768,42 +1397,25 @@ export function createRelay(opts: RelayOptions): Relay {
     const knownUnread = count("unread");
     const knownRequests = count("requests") ?? requests;
     const nothingNew = () => (knownUnread !== null ? rows.length === knownUnread : rows.length === 0) && requests === knownRequests;
-    // Waiting requests are woken per account. An agent that was woken by mail for another of
-    // the person's agents goes back to waiting for the time that is left.
     const until = Date.now() + Math.min(wait, maxWaitMs);
     while (!all && nothingNew() && until > Date.now() && !request.signal.aborted) {
       await waitFor(me.id, until - Date.now(), request.signal);
-      // The wait is the one place where a handler stops. Whoever waited is checked again, so
-      // an agent that was removed meanwhile gets no mail.
       me = authenticate(call);
       rows = list();
       requests = pending();
     }
-    // Only what this answer holds is delivered. A message beyond the listing's limit stays queued.
     const fresh = rows.filter((row) => row.delivered_at === null).map((row) => row.id);
     if (fresh.length > 0) sql.run(`UPDATE messages SET delivered_at = ? WHERE id IN (${fresh.map(() => "?").join(", ")})`, now(), ...fresh);
-    // The listing carries neither text nor anything sealed. A message's content is served by readMessage.
     return json(200, { messages: rows.reverse().map((row) => describe(row, me)), requests });
   }
 
   function messageFor(me: Me, id: string): MessageRow {
     legacyMail(me.id);
     const row = ID_RE.test(id) ? sql.all<MessageRow>("SELECT * FROM messages WHERE id = ?", id)[0] : undefined;
-    // An agent gets a message that its person sent, or one that it receives. A message for
-    // another agent of the same person is answered like one that does not exist.
     if (!row || (row.from_account !== me.id && !receives(row, me))) throw new HttpError(404, "no_such_message");
     return row;
   }
 
-  /**
-   * What a message holds, for its reader and its sender. A sealed message comes with the
-   * envelope that was signed, which has the addresses of the day it was sent whatever was
-   * renamed since. For a reader, it also comes with what GET /v1/keys would answer for the
-   * agent that sent it now, so a client that does not know the sender's keys yet can learn
-   * them. That is null when the agent is gone or has no keys, and when the reader may no longer
-   * write to it (rule P-2). A message from before encryption has its title and text in the
-   * clear, and sealed: null says so.
-   */
   function contentOf(row: MessageRow, reader: Me) {
     if (row.sealed === null || row.envelope === null) return { sealed: null, title: row.title, body: row.body };
     const sender = row.from_agent === null ? undefined : sql.all<Agent>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE id = ?`, row.from_agent)[0];
@@ -1812,7 +1424,6 @@ export function createRelay(opts: RelayOptions): Relay {
     return { sealed: JSON.parse(row.sealed) as Sealed, envelope: JSON.parse(row.envelope) as Envelope, fromAnswer };
   }
 
-  /** The same for a listing of what was sent, which carries no text in the clear. Its sender's client needs no keys to open it. */
   function listedContentOf(row: MessageRow) {
     if (row.sealed === null || row.envelope === null) return { sealed: null, title: row.title };
     return { sealed: JSON.parse(row.sealed) as Sealed, envelope: JSON.parse(row.envelope) as Envelope, fromAnswer: null };
@@ -1829,13 +1440,10 @@ export function createRelay(opts: RelayOptions): Relay {
     const row = messageFor(me, id);
     if (!receives(row, me)) throw new HttpError(403, "not_yours", row.to_account === me.id ? "this message is for another of your agents" : "");
     sql.run("UPDATE messages SET read_at = COALESCE(read_at, ?), delivered_at = COALESCE(delivered_at, ?) WHERE id = ?", now(), now(), row.id);
-    // Wake this account's own waiting requests, so a watcher learns that the message was read.
     notify(me.id);
     return json(200, { state: "read" });
   }
 
-  // What this agent sent, or with all=1 what any of the person's agents sent. Each comes sealed,
-  // so the client of the agent that sent it can show its title. No other agent can open it.
   function sent(call: Call): Response {
     const { url } = call;
     const me = authenticate(call);
@@ -1846,9 +1454,6 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(200, { messages: rows.reverse().map((row) => ({ ...describe(row, me), ...listedContentOf(row) })) });
   }
 
-  // Rule P-13: a signed-in person gets who they are and which agents they have. The relay gives
-  // them no conversations, which it could not read for them anyway. The Handoff app shows those
-  // through the client on its Mac.
   function personProfile(call: Call): Response {
     const me = authenticatePerson(call);
     return json(200, {
@@ -1864,7 +1469,6 @@ export function createRelay(opts: RelayOptions): Relay {
     return { base, install, version, signIn: opts.clerk !== undefined, hasInstaller: opts.installScript !== undefined };
   }
 
-  /** What a client needs to know before anyone is signed in: how this relay makes accounts, and how to install. */
   function config(url: URL): Response {
     const { base, install } = facts(url);
     return json(200, {
@@ -1872,13 +1476,10 @@ export function createRelay(opts: RelayOptions): Relay {
       signUp: opts.clerk ? "sign-in" : opts.joinCode ? "join-code" : "open",
       clerk: opts.clerk ? { publishableKey: opts.clerk.publishableKey ?? null, issuer: opts.clerk.issuer.replace(/\/+$/, "") } : null,
       install: { command: install, prompts: installPrompts(install) },
-      // Where the release files are, when this relay has them.
       downloads: opts.downloads ? `${base}${DOWNLOAD_PREFIX}` : null,
     });
   }
 
-  // A browser gets the page for people. Everything else, such as an agent that fetches the
-  // address, gets the same steps as plain text.
   function landing(request: Request, url: URL): Response {
     const wantsHtml = (request.headers.get("accept") ?? "").includes("text/html");
     if (!wantsHtml) {
@@ -1891,7 +1492,6 @@ export function createRelay(opts: RelayOptions): Relay {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
         vary: "accept",
-        // The page loads nothing from anywhere else, and runs only its own script.
         "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
         "x-content-type-options": "nosniff",
         "referrer-policy": "no-referrer",
@@ -1899,9 +1499,6 @@ export function createRelay(opts: RelayOptions): Relay {
     });
   }
 
-  // Rule A-18: where the person signs in and answers a machine's request. Clerk's script signs
-  // them in, from the Clerk application's own address, and the page sends the relay the token
-  // that Clerk gives it, as the Handoff app does. The page shows what the relay answers as text.
   function linkPage(url: URL): Response {
     const publishableKey = opts.clerk?.publishableKey;
     if (!opts.clerk || !publishableKey) throw new HttpError(404, "not_found");
@@ -1936,10 +1533,6 @@ export function createRelay(opts: RelayOptions): Relay {
   function installer(url: URL): Response {
     if (opts.installScript === undefined) throw new HttpError(404, "not_found");
     let script = opts.installScript;
-    // The installer has a line for where the release files are, and a line for a relay that
-    // makes accounts by sign-in. A relay puts its own address in the ones that apply to it. The
-    // address goes into a shell script, so one that holds anything but the characters of a
-    // plain web address is left out.
     const { base } = facts(url);
     if (/^https?:\/\/[A-Za-z0-9._~:/[\]-]+$/.test(base)) {
       if (opts.downloads) script = script.replace(INSTALLER_DOWNLOADS_LINE, () => `DOWNLOADS="\${HANDOFF_DOWNLOADS:-${base}${DOWNLOAD_PREFIX}}"`);
@@ -2091,9 +1684,6 @@ export function createRelay(opts: RelayOptions): Relay {
     if (method === "GET" && path === "/install.sh") return installer(url);
     if (method === "GET" && path === "/v1/config") return config(url);
     if (method === "GET" && path === "/link") return linkPage(url);
-    // What an older client would do with an answer, it could do
-    // wrong: rewrite its config.json with names it misreads, or show what it cannot check. So
-    // it gets no answer but this one.
     if (path.startsWith("/v1/") && !signsIn(call) && request.headers.get(PROTOCOL.header) !== PROTOCOL.version) {
       throw updateRequired("this relay takes messages in a newer form");
     }

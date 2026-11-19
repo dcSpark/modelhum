@@ -1,9 +1,3 @@
-// Keeps a message's title and text from the relay (spec/privacy.md). An agent's keys are
-// made here and stay on its machine. A message is encrypted for the agent it goes to and for
-// the agent that sends it, and signed by the sender.
-//
-// Only Node's own crypto module is used, so the client stays without dependencies:
-//
 //   - The title and text are encrypted with AES-256-GCM under a key made for that one message.
 //   - That key is encrypted for each of the two agents with HPKE (RFC 9180) in its base mode,
 //     with X25519, HKDF-SHA256, and AES-128-GCM. The tests check it against the RFC's values.
@@ -62,7 +56,6 @@ export const newAgentKeys = (): AgentKeys => ({ sign: newPair("ed25519"), box: n
 
 export const publicKeysOf = (keys: AgentKeys): PublicKeys => ({ sign: keys.sign.public, box: keys.box.public });
 
-/** Whether a value is a public key of 32 bytes in base64url. */
 export const isKey = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value) && raw(value).length === 32;
 
 export const isPublicKeys = (value: unknown): value is PublicKeys => {
@@ -70,18 +63,12 @@ export const isPublicKeys = (value: unknown): value is PublicKeys => {
   return isKey(keys?.sign) && isKey(keys.box);
 };
 
-/**
- * A short code for an agent's keys, which two people can compare away from Handoff to know
- * that the relay gave out the right ones: five groups of four digits.
- */
 export function keyCode(keys: PublicKeys): string {
   const digest = createHash("sha256").update("handoff key code v1\n").update(raw(keys.sign)).update(raw(keys.box)).digest();
   const groups: string[] = [];
   for (let i = 0; i < 5; i++) groups.push(String(digest.readUInt16BE(i * 2) % 10000).padStart(4, "0"));
   return groups.join(" ");
 }
-
-// ---- HPKE, RFC 9180, base mode: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-128-GCM ---------
 
 const u16 = (n: number) => Buffer.from([n >> 8, n & 0xff]);
 const KEM_SUITE = Buffer.concat([Buffer.from("KEM"), u16(0x0020)]);
@@ -105,7 +92,6 @@ function labeledExpand(suite: Buffer, prk: Uint8Array, label: string, info: Uint
   return Buffer.concat(blocks).subarray(0, length);
 }
 
-/** The AEAD key and nonce that both sides derive from the shared secret of the key exchange. */
 function keySchedule(dh: Uint8Array, enc: Uint8Array, recipient: Uint8Array, info: Uint8Array): { key: Buffer; nonce: Buffer } {
   const shared = labeledExpand(KEM_SUITE, labeledExtract(KEM_SUITE, NONE, "eae_prk", dh), "shared_secret", Buffer.concat([enc, recipient]), 32);
   const context = Buffer.concat([Buffer.from([0]), labeledExtract(HPKE_SUITE, NONE, "psk_id_hash", NONE), labeledExtract(HPKE_SUITE, NONE, "info_hash", info)]);
@@ -131,11 +117,6 @@ function unaead(algorithm: "aes-128-gcm" | "aes-256-gcm", key: Uint8Array, nonce
   }
 }
 
-/**
- * Encrypts for the holder of a public key. Returns the sender's one-time public key followed
- * by the encrypted bytes. `oneTime` is for the tests, which need the RFC's key to get the
- * RFC's answer.
- */
 export function hpkeSeal(recipient: Uint8Array, info: Uint8Array, aad: Uint8Array, plain: Uint8Array, oneTime?: Uint8Array): Buffer {
   const secret = privateKey(DER.x25519Private, oneTime ?? raw(newPair("x25519").private));
   const enc = createPublicKey(secret).export({ format: "der", type: "spki" }).subarray(-32);
@@ -162,11 +143,8 @@ const ed25519Verifies = (signer: string, data: Uint8Array, signature: string): b
 
 const signWith = (keys: AgentKeys, data: Uint8Array) => b64(sign(null, data, privateKey(DER.ed25519Private, raw(keys.sign.private))));
 
-/** A time as a signer writes it into what it signs: ISO 8601 to the second, in UTC. */
 export const AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 export const atOf = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
-
-// ---- where an agent is ------------------------------------------------------------------------
 
 /**
  * An agent's signed word that it is at a full address with these keys, at a time. The relay
@@ -188,14 +166,11 @@ export const isStatement = (value: unknown): value is Statement => {
   return typeof s?.at === "string" && AT.test(s.at) && typeof s.signature === "string" && raw(s.signature).length === 64;
 };
 
-/** Whether `keys` signed that they are at `address`. */
 export const statementHolds = (statement: unknown, address: string, keys: PublicKeys): boolean =>
   isStatement(statement) && ed25519Verifies(keys.sign, statementBytes(address, keys, statement.at), statement.signature);
 
 /** What POST /v1/agents/keys takes: an agent's public keys, and its statement, signed now, that they are at `address`. */
 export const registration = (keys: AgentKeys, address: string) => ({ keys: publicKeysOf(keys), statement: signStatement(keys, address, atOf(Date.now())) });
-
-// ---- a message --------------------------------------------------------------------------------
 
 /**
  * What the sender signs of a message besides its encrypted content, and what the relay sees and
@@ -220,7 +195,6 @@ export interface Envelope {
   at: string;
 }
 
-/** An id that a sender makes for a message or a conversation: msg_ or thr_, then a ULID. */
 export function newId(prefix: "msg" | "thr", ms = Date.now()): string {
   const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
   let time = "";
@@ -248,12 +222,10 @@ export interface Sealed {
 
 const KEY_INFO = Buffer.from("handoff message key v2");
 
-// No part of an envelope can hold a line break: the relay and the reader check each one.
 const envelopeBytes = (e: Envelope) => Buffer.from(`handoff message v3\n${e.id}\n${e.thread}\n${e.from}\n${e.to}\n${e.toBox}\n${e.re ?? ""}\n${e.at}\n`);
 
 const signedBytes = (e: Envelope, s: Omit<Sealed, "signature">) => Buffer.concat([envelopeBytes(e), Buffer.from(`${s.v}\n${s.nonce}\n${s.text}\n${s.keyTo}\n${s.keyFrom}\n`)]);
 
-/** Encrypts a message for the box key that its envelope names and for its sender, and signs it. */
 export function sealMessage(content: Content, envelope: Envelope, sender: AgentKeys): Sealed {
   if (content.title.includes("\n")) throw new SealError("a title is one line");
   const key = randomBytes(32);
@@ -274,17 +246,11 @@ export function isSealed(value: unknown): value is Sealed {
   return s?.v === 3 && [s.nonce, s.text, s.keyTo, s.keyFrom, s.signature].every((part) => typeof part === "string" && /^[A-Za-z0-9_-]+$/.test(part));
 }
 
-/** Whether the holder of the sign key `signer` signed this message under this envelope. */
 export const signedBy = (sealed: Sealed, envelope: Envelope, signer: string): boolean => {
   const { signature, ...unsigned } = sealed;
   return ed25519Verifies(signer, signedBytes(envelope, unsigned), signature);
 };
 
-/**
- * Checks the sender's signature and opens a message. `as` says which of the two encrypted keys
- * is the reader's: the agent the message is for, or the agent that sent it. Throws a SealError
- * when the signature is not the sender's, or the message was changed, or the key does not open it.
- */
 export function openMessage(sealed: Sealed, envelope: Envelope, senderSign: string, reader: KeyPair, as: "to" | "from"): Content {
   if (!signedBy(sealed, envelope, senderSign)) throw new SealError("the signature is not the sender's");
   const aad = envelopeBytes(envelope);

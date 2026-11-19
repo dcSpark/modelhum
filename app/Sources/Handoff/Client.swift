@@ -1,27 +1,13 @@
-// What the handoff client on this Mac says, and how the app asks it.
-//
-// The client prints JSON for the app in two places. `handoff status --json` says how this Mac
-// is set up, in the shape that the comment above Status in client/src/menu.ts gives.
-// `handoff conversations --json` gives the conversations of this Mac's agents, which only this
-// Mac can decrypt, in the shape at the top of client/src/conversations.ts. The types here
-// are those two shapes, so a change to either is made in one place.
-
 import Foundation
 
-// ---- how this Mac is set up ---------------------------------------------------------------
-
 struct ClientStatus: Decodable {
-  /// One of the person's agents, on this Mac or on another device.
   struct Agent: Decodable, Hashable {
     let name: String
     let device: String
     let address: String
-    /// Whether this Mac holds its key, so that a program here can act as it.
     let here: Bool
     let program: String?
     let unread: Int?
-    /// Whether the person's email reaches it, and whether its device's address does. Both are
-    /// nil when the client could not ask the relay.
     let isDefault: Bool?
     let deviceDefault: Bool?
 
@@ -44,7 +30,6 @@ struct ClientStatus: Decodable {
     let service: Bool
   }
 
-  /// A request of this Mac that waits for the person to approve it on the relay's page.
   struct Asking: Decodable, Hashable {
     let code: String
     let page: String
@@ -57,36 +42,26 @@ struct ClientStatus: Decodable {
   }
 
   let version: String
-  /// Whether this Mac has an agent.
   let setUp: Bool
   let reachable: Bool
   let problem: String?
   let relay: String?
   let email: String?
   let name: String?
-  /// This Mac's device name. On a Mac that is not set up, the name it would take.
   let device: String
-  /// The agent that the client acts as when the app runs it.
   let you: String?
-  /// Unread messages across this Mac's agents.
   let unread: Int
   let agents: [Agent]
   let contacts: [Person]
   let incoming: [Person]
   let outgoing: [Person]
   let hooks: [Hook]
-  /// The AI programs on this Mac, whether or not they have an agent. Nil from a client before 0.5.3.
   let programs: [String]?
-  /// The request that waits for the person, which `handoff status` finishes once they approve.
   let asking: Asking?
   let watcher: Watcher
   let menu: Menu
 }
 
-// ---- conversations ------------------------------------------------------------------------
-
-/// The sender or the reader of a message. The device and the agent are nil, and the address is
-/// the email, when the relay no longer knows the agent.
 struct Side: Decodable, Hashable {
   let email: String
   let name: String?
@@ -95,7 +70,6 @@ struct Side: Decodable, Hashable {
   let address: String
   let verified: Bool
 
-  /// The agent without the email, for a message between the person's own agents.
   var agentOnDevice: String {
     guard let device, let agent else { return "an agent that was removed" }
     return "\(device)/\(agent)"
@@ -103,24 +77,18 @@ struct Side: Decodable, Hashable {
 }
 
 struct Message: Decodable, Identifiable, Hashable {
-  /// What the app may show of a message. A message that the client holds back has a reason and
-  /// nothing that a sender wrote, so no view can show its text by mistake.
   enum Content: Hashable {
     case held(why: String)
-    /// The title, and the text: all of it in one conversation, its first line in a list.
     case open(title: String, text: String)
   }
 
   let id: String
   let thread: String
   let at: Double
-  /// queued, delivered, read, or undelivered.
   let state: String
   let from: Side
   let to: Side
-  /// Whether it is for an agent on this Mac.
   let incoming: Bool
-  /// False for a message from before Handoff encrypted messages, which the relay could read.
   let encrypted: Bool
   let content: Content
 
@@ -154,21 +122,16 @@ struct Message: Decodable, Identifiable, Hashable {
 struct Conversation: Decodable, Identifiable, Hashable {
   let id: String
   let messages: Int
-  /// The messages for this Mac's agents that they have not read.
   let unread: Int
   let last: Message
 }
-
-// ---- asking the client --------------------------------------------------------------------
 
 struct Output {
   let code: Int32
   let out: String
   let err: String
-  /// False when there was no client to run.
   var launched = true
 
-  /// What went wrong, as the client said it, without its own name in front.
   var complaint: String {
     var line = (err.isEmpty ? out : err).trimmingCharacters(in: .whitespacesAndNewlines)
     if line.hasPrefix("handoff: ") { line.removeFirst("handoff: ".count) }
@@ -176,13 +139,9 @@ struct Output {
   }
 }
 
-/// Why the client gave no answer that the app can use. The three are told apart because the
-/// person does something different about each.
 enum ClientProblem: Error, Equatable {
   case notInstalled
-  /// The client ran and refused, and this is what it said.
   case refused(String)
-  /// The client answered, and not in the form this app reads. `what` names the part.
   case unreadable(what: String)
 
   var message: String {
@@ -210,7 +169,6 @@ enum AgentVariables {
 
   static func without(_ environment: [String: String]) -> [String: String] { environment.filter { !isOne($0.key) } }
 
-  /// Removes them from this process, and gives the names of those it removed.
   static func removeFromThisApp() -> [String] {
     let names = ProcessInfo.processInfo.environment.keys.filter(isOne).sorted()
     names.forEach { unsetenv($0) }
@@ -218,15 +176,12 @@ enum AgentVariables {
   }
 }
 
-/// Runs the handoff client that is installed on this Mac.
 struct ClientTool {
   let command: [String]
 
-  /// The client next to this app's settings, or the one a test names.
   static func find() -> ClientTool {
     let environment = ProcessInfo.processInfo.environment
     if let named = environment["HANDOFF_BIN"], !named.isEmpty {
-      // A test can name a runtime and a script, separated by a newline.
       return ClientTool(command: named.split(separator: "\n").map(String.init))
     }
     return ClientTool(command: [NSHomeDirectory() + "/.handoff/bin/handoff"])
@@ -245,12 +200,8 @@ struct ClientTool {
         process.standardError = err
         process.standardInput = input == nil ? FileHandle.nullDevice : stdin
         var environment = AgentVariables.without(ProcessInfo.processInfo.environment)
-        // The app is neither Claude Code nor Codex, whatever it was started from. The client
-        // acts as no program's agent, and `handoff conversations`, which refuses inside an agent
-        // program, sees none of their variables.
         environment["HANDOFF_HARNESS"] = "none"
         environment["NODE_NO_WARNINGS"] = "1"
-        // Changing "open at login" from inside the app only writes or removes the definition.
         if onlyFiles { environment["HANDOFF_SERVICE_DRY_RUN"] = "1" }
         process.environment = environment
         do {
@@ -268,14 +219,12 @@ struct ClientTool {
         let errData = err.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         let said = String(decoding: errData, as: UTF8.self)
-        // What it printed on standard output is left out of the log: that is where message text goes.
         if process.terminationStatus != 0 { AppLog.write("handoff \(arguments.joined(separator: " ")) ended with \(process.terminationStatus): \(said.prefix(500))") }
         continuation.resume(returning: Output(code: process.terminationStatus, out: String(decoding: outData, as: UTF8.self), err: said))
       }
     }
   }
 
-  /// Runs a command that prints JSON for the app, and reads the answer as `type`.
   func json<T: Decodable>(_ type: T.Type, _ arguments: [String]) async -> Result<T, ClientProblem> {
     let result = await run(arguments)
     guard result.launched else { return .failure(.notInstalled) }
@@ -289,7 +238,6 @@ struct ClientTool {
     }
   }
 
-  /// Which part of an answer could not be read, such as "agents[0].device is missing".
   private static func unreadablePart(_ error: Error) -> String {
     let path = { (context: DecodingError.Context, key: CodingKey?) in
       (context.codingPath + (key.map { [$0] } ?? [])).reduce("") { path, part in
