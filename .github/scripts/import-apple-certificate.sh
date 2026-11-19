@@ -19,6 +19,19 @@ set -eu
 folder=$(mktemp -d "${TMPDIR:-/tmp}/handoff-signing.XXXXXX")
 certificate="$folder/certificate.p12"
 keychain="$folder/signing.keychain-db"
+# Named before anything can fail, so that the job's last step finds the keychain whatever happens.
+echo "HANDOFF_SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+# The certificate file holds the private key, and never outlasts this script. When the script
+# fails, neither does the keychain: the runner does not empty this folder as it does its own.
+finish() {
+  status=$?
+  rm -f "$certificate"
+  if [ "$status" -ne 0 ]; then
+    security delete-keychain "$keychain" > /dev/null 2>&1 || true
+    rm -rf "$folder"
+  fi
+}
+trap finish EXIT
 # The keychain lives only as long as this job, so its password does too.
 password=$(openssl rand -hex 24)
 
@@ -66,5 +79,4 @@ if [ -z "$identity" ]; then
   exit 1
 fi
 echo "HANDOFF_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
-echo "HANDOFF_SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
 echo "The certificate is in place."
