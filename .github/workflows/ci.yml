@@ -22,9 +22,9 @@ concurrency:
 #
 # The Linux jobs run on dcSpark's own runners, the group "dcspark runners". Those are several
 # runners on one machine that a person also works on. So each of these jobs first takes a home
-# directory of its own (.github/actions/own-home), and none counts on a program that the
-# machine happens to have, or on a port that another job could hold. The macOS job runs on
-# GitHub's runner.
+# directory of its own (.github/actions/own-home), gets Java and Chrome from a step where it
+# needs them (.github/actions/chrome), and counts on no port that another job could hold. The
+# macOS job runs on GitHub's runner.
 jobs:
   typecheck:
     name: Typecheck
@@ -60,6 +60,7 @@ jobs:
           node-version: 26
           cache: npm
       - run: npm ci
+      - uses: ./.github/actions/chrome
       - run: node --test --test-reporter=spec --test-shard=${{ matrix.part }}/${{ strategy.job-total }} 'test/**/*.test.ts'
 
   # The models of spec/ are checked in three ways, and none needs another's result. The jobs
@@ -205,6 +206,7 @@ jobs:
       # The file name matches a release build, so anything that depends on the name is tested here.
       - name: Build the client for this runner
         run: sh build-client.sh "" dist/handoff-linux-x64
+      - uses: ./.github/actions/chrome
       - name: Run the end-to-end tests against the binary
         run: node --test --test-reporter=spec test/client.test.ts test/notices.test.ts test/signin.test.ts test/update.test.ts test/link-page.test.ts
         env:

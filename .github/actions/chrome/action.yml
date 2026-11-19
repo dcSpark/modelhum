@@ -1,0 +1,36 @@
+name: A Chrome for the browser tests
+description: >
+  The tests that drive the relay's page in headless Chrome skip themselves, and do not fail, on a
+  machine that has no Chrome. GitHub's image has one. dcSpark's own runners need not. So where
+  the tests would find none, this step fetches Chrome for Testing into the runner's own tool
+  folder, once, and names it in HANDOFF_CHROME. It fails when it cannot, so that no run passes
+  with those tests left out. It needs node.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        # The version that the tests run in. A runner keeps this one and removes the others.
+        CHROME_VERSION: 158.0.8127.36
+        INSTALLER: "@puppeteer/browsers@3.2.7"
+      run: |
+        # Where test/browser.ts looks.
+        for found in /usr/bin/google-chrome /usr/bin/google-chrome-stable /usr/bin/chromium /usr/bin/chromium-browser; do
+          if [ -x "$found" ]; then
+            echo "This machine has $found, and the tests use it."
+            exit 0
+          fi
+        done
+        folder="$RUNNER_TOOL_CACHE/chrome-for-testing"
+        chrome=$(npx --yes "$INSTALLER" install "chrome@$CHROME_VERSION" --path "$folder" --format "{{path}}" | tail -n 1)
+        # A Chrome that lacks a library of the system says so here, and not as a test that timed out.
+        if [ ! -x "$chrome" ] || ! "$chrome" --version; then
+          echo "::error::Chrome for Testing $CHROME_VERSION did not install or does not start, and the browser tests would skip themselves."
+          exit 1
+        fi
+        # The folders of other versions, next to this one's.
+        kept=$(dirname "$(dirname "$chrome")")
+        for other in "$(dirname "$kept")"/*/; do
+          if [ "${other%/}" != "$kept" ]; then rm -rf "$other"; fi
+        done
+        echo "HANDOFF_CHROME=$chrome" >> "$GITHUB_ENV"
