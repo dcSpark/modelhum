@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { newAgentKeys } from "../client/src/seal.ts";
-import { testRelease } from "./publisher.ts";
+import { memoryStore } from "../relay/src/downloads.ts";
 import { BIN, BIN_ARGS, messageId, relayAndMachines, until, wrapped } from "./harness.ts";
 
 const APP = process.env.HANDOFF_APP ?? join(import.meta.dirname, "../dist/Handoff.app");
@@ -21,8 +21,11 @@ const skip =
 
 const { relay, machine } = relayAndMachines({ clerk, installScript: "#!/bin/sh\n" });
 const plain = relayAndMachines();
-const appRelease = testRelease('#!/bin/sh\nprintf \'%s\' "$HANDOFF_VERSION" > "$HANDOFF_HOME/installed-release"\n');
-const updates = relayAndMachines({}, appRelease.store);
+// A relay that holds a release newer than any client. Its installer only notes which release it was asked for.
+const updates = relayAndMachines(
+  { installScript: '#!/bin/sh\nprintf \'%s\' "$HANDOFF_VERSION" > "$HANDOFF_HOME/installed-release"\n' },
+  memoryStore({ latest: "v9.9.9\n" }),
+);
 
 /** What the app shows of a message. One that is held has the reason, and no title and no text. */
 interface Shown {
@@ -540,16 +543,10 @@ test("the watcher's notification is shown by the app", { skip }, async () => {
 test("updates: the app finds a newer release and has the client install it", { skip }, async () => {
   const hal = updates.machine("hal");
   await hal.ok(["setup", "--email", "hal@acme.test", "--name", "Hal"]);
-  const [bin, args] = appRelease.client("0.7.0");
-  const pressUpdate = async (action: string) => {
-    const result = await run(hal, "", ["--do", action], { HANDOFF_BIN: [bin, ...args].join("\n") });
-    assert.equal(result.code, 0, result.err);
-    return seenIn(result.out).update;
-  };
-  assert.equal(await pressUpdate("show"), "unknown");
-  assert.equal(await pressUpdate("check-updates"), "available 9.9.9");
+  assert.equal((await press(hal, "", "show")).update, "unknown");
+  assert.equal((await press(hal, "", "check-updates")).update, "available 9.9.9");
   assert.equal(existsSync(join(hal.home, "installed-release")), false, "looking installs nothing");
-  assert.equal(await pressUpdate("update"), "installed 9.9.9");
+  assert.equal((await press(hal, "", "update")).update, "installed 9.9.9");
   assert.equal(readFileSync(join(hal.home, "installed-release"), "utf8"), "v9.9.9");
 
   // A relay that holds no releases cannot say which one is the latest.

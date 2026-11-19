@@ -98,17 +98,12 @@ jobs:
           HOME: ${{ runner.temp }}/home
       - name: Build
         run: |
-          if [ -z "$HANDOFF_RELEASE_PUBLIC_KEY" ]; then
-            echo "::error::Set the repository variable HANDOFF_RELEASE_PUBLIC_KEY before building a release."
-            exit 1
-          fi
           if [ -z "$HANDOFF_DEFAULT_RELAY" ]; then
             echo "::warning::The repository variable HANDOFF_RELAY_URL is not set, so this client has no default relay."
           fi
           HANDOFF_VERSION="${TAG#v}" sh build-client.sh "${{ matrix.target }}" "dist/handoff-${{ matrix.target }}"
         env:
           HANDOFF_DEFAULT_RELAY: ${{ vars.HANDOFF_RELAY_URL }}
-          HANDOFF_RELEASE_PUBLIC_KEY: ${{ vars.HANDOFF_RELEASE_PUBLIC_KEY }}
       # Sets HANDOFF_SIGNING_IDENTITY, which the app's build signs with.
       - name: Put the Apple certificate in a keychain
         if: startsWith(matrix.target, 'darwin-') && env.APPLE_SIGNING == 'yes'
@@ -206,17 +201,8 @@ jobs:
         run: |
           cp skill/*.md install.sh dist/
           cd dist
-          sha256sum handoff-linux-{arm64,x64} handoff-darwin-{arm64,x64} Handoff-darwin-{arm64,x64}.zip \
-            SKILL.md create-channel-here.SKILL.md connect-to-channel.SKILL.md install.sh > checksums.txt
+          sha256sum handoff-* Handoff-*.zip *.md install.sh > checksums.txt
           cat checksums.txt
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-      - name: Sign the release tag and file checksums
-        run: node .github/scripts/sign-release.mjs "$TAG" dist
-        env:
-          HANDOFF_RELEASE_SIGNING_KEY: ${{ secrets.HANDOFF_RELEASE_SIGNING_KEY }}
-          HANDOFF_RELEASE_PUBLIC_KEY: ${{ vars.HANDOFF_RELEASE_PUBLIC_KEY }}
       - name: Publish
         run: |
           case "$TAG" in

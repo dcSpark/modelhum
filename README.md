@@ -223,7 +223,7 @@ On a Mac that is not set up, the window opens on a setup screen with the four st
 
 Everything a sender wrote is shown as plain text: nothing in a message is a link or markup to the app. What changes this Mac, its agents, or its devices goes through the `handoff` client, so the same rules apply. On a relay without sign-in the app manages contacts, agents, and notices through the client too.
 
-**Updating.** A release client has the publisher's Ed25519 verification key built into it. `handoff update` asks its relay for a newer tag and verifies the publisher's signature on that tag and its file checksums. It then checks the versioned installer against those checksums. The installer uses the same verified checksums for the client, skills and optional Mac app. The app choice belongs to the active installation under `HANDOFF_HOME`. The installer stages its files and checks the installed version under a lock before replacing the client last. An install that finds another one in progress in the same home waits for it, for up to two minutes. If installation stops, run `handoff update` again. It finishes an interrupted install even if the running client already reports the target version. After success the client restarts an installed watcher, and an update started in the app reopens it. `handoff update --check` only reports what the relay offers. The signature is checked when installing. A client of v0.7.0 or earlier has no publisher key, so its `handoff update` runs the relay's installer, which checks the files against the release's checksums but not the signature. The client it installs verifies every update after that.
+**Updating.** `handoff update` asks the relay this machine uses which release is the latest, and when it is newer, runs the relay's installer for that release. That replaces the client, the skill, and the app on a machine whose `HANDOFF_HOME` has it, with the same check against the release's checksums as the first install, and restarts the background watcher. The installer stages every file and replaces the client last. An install that finds another one in progress in the same home waits for it, for up to two minutes, and an update stops when another one changed the installed client while it downloaded. If an update stops partway, run `handoff update` again: it finishes the install, even when the client already reports the new version. The installer's lock uses `flock` from util-linux on Linux and the system's `perl` on macOS. In the app, Settings shows the version with a **Check for updates** button, and the menu bar item has the same; after an update the app reopens as the new one. It needs a relay that holds the releases, as the hosted one does.
 
 The app is written in Swift with SwiftUI, in [app](app). It follows the design system's palette and icons, and uses the system's typeface for now. Clerk's kit for macOS does the signing in underneath the app's own screen.
 
@@ -396,29 +396,10 @@ Repository settings the workflows read:
 | `APPLE_ID` | Secret, with the certificate | The Apple ID that asks Apple to notarize |
 | `APPLE_PASSWORD` | Secret, with the certificate | An app-specific password of that Apple ID |
 | `APPLE_TEAM_ID` | Secret, with the certificate | The developer team's ID |
-| `HANDOFF_RELEASE_PUBLIC_KEY` | Variable | Ed25519 release publisher's public key, base64 DER SPKI. Each tagged client embeds this key |
-| `HANDOFF_RELEASE_SIGNING_KEY` | Secret | Matching Ed25519 private key, base64 DER PKCS#8. The publish job signs the exact tag and checksums |
 | `HANDOFF_RELAY_URL` | Variable | The relay's public address. A release builds it into the binaries as the default relay, so set it before tagging |
 | `HANDOFF_CLERK_PUBLISHABLE_KEY` | Variable, optional | Switches sign-in on at the next relay deploy. Set it only once the Clerk application is ready, because from then on accounts are only made by signing in |
 
 Until the two Cloudflare secrets exist, the Relay workflow tests everything and skips the deploy with a notice.
-
-Before tagging the first signed release, generate the publisher key pair in a protected folder outside the checkout and configure the two values above. These commands use Node 26. Keep a secure backup of the private key. After a change of publisher key, a machine whose client has the old key refuses new releases until the install command runs on it again.
-
-```sh
-umask 077
-node --input-type=module <<'JS'
-import { generateKeyPairSync } from "node:crypto";
-import { writeFileSync } from "node:fs";
-const { privateKey, publicKey } = generateKeyPairSync("ed25519");
-writeFileSync("publisher.private", privateKey.export({ format: "der", type: "pkcs8" }).toString("base64"), { flag: "wx" });
-writeFileSync("publisher.public", publicKey.export({ format: "der", type: "spki" }).toString("base64"), { flag: "wx" });
-JS
-gh secret set HANDOFF_RELEASE_SIGNING_KEY --repo dcSpark/handoff < publisher.private
-gh variable set HANDOFF_RELEASE_PUBLIC_KEY --repo dcSpark/handoff < publisher.public
-```
-
-Each new release publishes `checksums.txt` and its detached signature, `checksums.sig`. Its signed bytes are UTF-8 `Handoff release <tag>`, a single newline, and the exact bytes of `checksums.txt`. The signing job checks that the secret's public half matches the build key before publishing. The installer's lock uses `flock` from util-linux on Linux and the system's `perl` on macOS.
 
 The Apple secrets have the names that dcSpark's other apps use, so the same values work here. The client program is not part of this: it is still signed locally, which is enough for a program that the installer downloads.
 

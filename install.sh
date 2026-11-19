@@ -59,6 +59,9 @@
 #   HANDOFF_HOME           where the client keeps its state (default: ~/.handoff)
 #   HANDOFF_DOWNLOAD_BASE  a directory address that holds one release's files, for testing.
 #                          When set, nothing else is tried.
+#   HANDOFF_UPDATE_FROM    set by handoff update to the client version it found installed, or
+#                          empty for none. The install then stops if another one changed the
+#                          client meanwhile, and leaves update-pending until the client is in place
 set -eu
 
 JOIN=""
@@ -118,12 +121,7 @@ from_github_cli() {
 # is the place the other files come from too.
 source=""
 base=""
-if [ -n "${HANDOFF_VERIFIED_CHECKSUMS:-}" ]; then
-  # handoff update authenticated both this installer and this exact manifest before starting it.
-  base="${HANDOFF_DOWNLOAD_BASE:?an authenticated update needs its versioned downloads address}"
-  cp "$HANDOFF_VERIFIED_CHECKSUMS" "$tmp/checksums.txt"
-  source=address
-elif [ -n "${HANDOFF_DOWNLOAD_BASE:-}" ]; then
+if [ -n "${HANDOFF_DOWNLOAD_BASE:-}" ]; then
   base="$HANDOFF_DOWNLOAD_BASE"
   if from_address checksums.txt; then source=address; fi
 else
@@ -200,9 +198,6 @@ for name in create-channel-here connect-to-channel; do
     fetch "$name.SKILL.md"
     verify "$name.SKILL.md"
     channel_skills="$channel_skills $name"
-  elif [ -n "${HANDOFF_VERIFIED_CHECKSUMS:-}" ]; then
-    echo "handoff: the signed release is missing the $name skill. Nothing was installed." >&2
-    exit 1
   fi
 done
 
@@ -219,9 +214,6 @@ if [ "$os" = darwin ] && listed "Handoff-$os-$arch.zip"; then
     fetch "$app"
     verify "$app"
   fi
-elif [ "$os" = darwin ] && [ -n "${HANDOFF_VERIFIED_CHECKSUMS:-}" ] && [ -z "$no_app" ]; then
-  echo "handoff: the signed release has no app for this Mac. Nothing was installed." >&2
-  exit 1
 fi
 
 # Work out the destinations before changing them. One home can have several programs that
@@ -291,7 +283,7 @@ recover_stage() {
 recover_stage
 # Another updater can finish while this release is downloading. Compare the executable
 # under the lock, before changing any installation state. A pinned bootstrap may downgrade.
-if [ -n "${HANDOFF_VERIFIED_CHECKSUMS:-}" ]; then
+if [ -n "${HANDOFF_UPDATE_FROM+set}" ]; then
   installed=""
   if [ -x "$DIR/bin/handoff" ]; then installed=$("$DIR/bin/handoff" version); fi
   if [ "$installed" != "${HANDOFF_UPDATE_FROM:-}" ] && [ "$installed" != "${VERSION#v}" ]; then
@@ -318,7 +310,7 @@ stage_skill() {
   chmod 644 "$2.handoff-new-$$"
 }
 
-if [ -n "${HANDOFF_VERIFIED_CHECKSUMS:-}" ]; then
+if [ -n "${HANDOFF_UPDATE_FROM+set}" ]; then
   mode=app; if [ -n "$no_app" ]; then mode=cli; fi
   printf '%s %s\n' "$VERSION" "$mode" > "$stage/pending"
   mv -f "$stage/pending" "$DIR/update-pending"
@@ -327,10 +319,6 @@ candidate="$DIR/bin/.handoff-new-$$"
 cp "$tmp/$asset" "$candidate"
 chmod 755 "$candidate"
 installed_version=$("$candidate" version)
-if [ -n "${HANDOFF_VERIFIED_CHECKSUMS:-}" ] && [ "$installed_version" != "${VERSION#v}" ]; then
-  echo "handoff: the signed client has version $installed_version, expected ${VERSION#v}" >&2
-  exit 1
-fi
 if [ -d "$DIR/bin/handoff" ]; then echo "handoff: $DIR/bin/handoff is a directory" >&2; exit 1; fi
 if [ -n "$app" ]; then
   ditto -x -k "$tmp/$app" "$stage"
