@@ -12,7 +12,7 @@ import { bindLegacyChannelOwners, endFor, finishJoin, reserveJoin, endsOf, heard
 import { conversations } from "./conversations.ts";
 import { listInbox, type InboxListing } from "./inbox.ts";
 import { currentPins, decided, howToTrust, keysAt, keysOfKey, openAs, THREAD_ID, whyHeld, type FullMessage } from "./keys.ts";
-import { decideCompared, decideSend, decideTrust, pinAt, reaches, sameKeys, type SendRefusal } from "./trust.ts";
+import { comparisonPin, decideCompared, decideSend, decideTrust, emailOf, pinAt, reaches, sameKeys, type SendRefusal } from "./trust.ts";
 import {
   AGENT_NAME,
   FIRST_AGENT,
@@ -527,7 +527,10 @@ async function contacts(args: Args): Promise<void> {
     if (args.flags.has("same") && args.flags.has("differ")) throw new Exit(EXIT.usage, usage);
     const said = args.flags.has("same") ? true : args.flags.has("differ") ? false : null;
     const full = await fullAddressOf(config, target);
-    const pin = pinAt(currentPins(), full);
+    const pins = currentPins();
+    const possibleRename = !pinAt(pins, full) && pins.some((p) => p.email === emailOf(full) && p.comparison === "mismatched");
+    const renamed = possibleRename ? await keysAt(config, full) : undefined;
+    const pin = comparisonPin(pins, full, renamed);
     if (!pin) throw new Exit(EXIT.refused, `this machine remembers no keys for ${full} yet. It remembers them with the first message to or from that agent.`);
     if (said === null) {
       out(`The key code that this machine has for ${full} is ${keyCode(pin.keys)}.`);
@@ -535,7 +538,7 @@ async function contacts(args: Args): Promise<void> {
       return;
     }
     await decided(config, (pins) => {
-      const compared = decideCompared(pins, full, said, pin.keys);
+      const compared = decideCompared(pins, full, said, pin.keys, renamed);
       if (!compared) throw new Exit(EXIT.refused, `the remembered keys for ${full} changed during the comparison. Compare the current code again.`);
       return { do: "compared", pins: compared };
     });

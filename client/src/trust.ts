@@ -322,13 +322,22 @@ export function decideTrust(pins: Pins, asked: string, answer: KeyAnswer): Trust
 /** The keys that this machine remembers at a full address, if any. */
 export const pinAt = (pins: Pins, address: string): Pin | undefined => pins.find((pin) => pin.address === address);
 
+/** A rejected key can still prove a rename when the person asks to compare its code again. */
+export function comparisonPin(pins: Pins, address: string, renamed?: KeyAnswer): Pin | undefined {
+  const current = pinAt(pins, address);
+  if (current || !renamed || renamed.address !== address) return current;
+  const prior = pins.find((pin) => pin.comparison === "mismatched" && pin.email === emailOf(address) && sameKeys(pin.keys, renamed.keys));
+  return prior && renamed.statement.at >= prior.statedAt && statementHolds(renamed.statement, address, prior.keys) ? prior : undefined;
+}
+
 /**
  * The person compared the code of the keys remembered at an address with the code that the
  * agent's own machine shows, and says whether they matched (rule P-10). Null when no keys are
  * remembered there.
  */
-export function decideCompared(pins: Pins, address: string, matches: boolean, expected?: PublicKeys): Pins | null {
-  const current = pinAt(pins, address);
+export function decideCompared(pins: Pins, address: string, matches: boolean, expected?: PublicKeys, renamed?: KeyAnswer): Pins | null {
+  const current = comparisonPin(pins, address, renamed);
   if (!current || (expected && !sameKeys(current.keys, expected))) return null;
-  return pins.map((pin) => (pin === current ? { ...pin, comparison: matches ? "matched" : "mismatched" } : pin));
+  const statedAt = current.address !== address && renamed ? renamed.statement.at : current.statedAt;
+  return pins.map((pin) => (pin === current ? { ...pin, address, statedAt, comparison: matches ? "matched" : "mismatched" } : pin));
 }
