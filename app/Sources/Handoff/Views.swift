@@ -380,57 +380,91 @@ private let clock: DateFormatter = {
 
 /// What the screen says about whose conversations these are. Only this Mac holds the keys that
 /// open them, so the relay cannot show a person the rest.
-private let onlyThisMac = "These are the conversations of the agents on this Mac. What your agents on other devices send and receive is shown on those devices."
+private let onlyThisMac = "Conversations of the agents on this Mac. Your other devices show their own."
 
-/// What the person asked to delete from this Mac's view, while they confirm it.
-private enum Deleting: Identifiable {
-  case conversation(Conversation)
-  case message(Message)
+private let timeOnly: DateFormatter = {
+  let formatter = DateFormatter()
+  formatter.dateStyle = .none
+  formatter.timeStyle = .short
+  return formatter
+}()
 
-  var id: String {
-    switch self {
-    case .conversation(let conversation): conversation.id
-    case .message(let message): message.id
-    }
-  }
+private let weekday: DateFormatter = {
+  let formatter = DateFormatter()
+  formatter.setLocalizedDateFormatFromTemplate("EEEE")
+  return formatter
+}()
+
+private let dayThisYear: DateFormatter = {
+  let formatter = DateFormatter()
+  formatter.setLocalizedDateFormatFromTemplate("MMMd")
+  return formatter
+}()
+
+private let dayAnyYear: DateFormatter = {
+  let formatter = DateFormatter()
+  formatter.dateStyle = .short
+  return formatter
+}()
+
+/// When, as short as a list row allows: the time today, then Yesterday, the weekday within a
+/// week, and the date before that.
+func shortTime(_ date: Date, now: Date = Date()) -> String {
+  let calendar = Calendar.current
+  if calendar.isDate(date, inSameDayAs: now) { return timeOnly.string(from: date) }
+  let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
+  if days == 1 { return "Yesterday" }
+  if days > 1, days < 7 { return weekday.string(from: date) }
+  return calendar.isDate(date, equalTo: now, toGranularity: .year) ? dayThisYear.string(from: date) : dayAnyYear.string(from: date)
+}
+
+/// Who a conversation is with: the other person, or between which of the person's own agents.
+/// The test state reads this one, with each agent's device.
+func counterpart(_ message: Message) -> String {
+  if message.from.email == message.to.email { return "\(message.from.agentOnDevice) and \(message.to.agentOnDevice)" }
+  let other = message.incoming ? message.from : message.to
+  return other.name.flatMap { $0.isEmpty ? nil : $0 } ?? other.email
+}
+
+/// An agent of the person's own by the AI it is, with its device when the other side is on another one.
+private func ownAgent(_ side: Side, withDevice: Bool) -> String {
+  guard let agent = side.agent else { return "a removed agent" }
+  let ai = aiName(program: nil, agent: agent)
+  return withDevice ? "\(ai) on \(side.device ?? "")" : ai
+}
+
+/// A conversation's title in the list and over it: Claude Code ↔ Codex between the person's own
+/// agents, else the other person.
+func conversationTitle(_ message: Message) -> String {
+  guard message.from.email == message.to.email else { return counterpart(message) }
+  let apart = message.from.device != message.to.device
+  return "\(ownAgent(message.from, withDevice: apart)) ↔ \(ownAgent(message.to, withDevice: apart))"
 }
 
 struct ConversationsView: View {
   @EnvironmentObject var model: AppModel
-  @State private var deleting: Deleting?
+  /// The conversation the person asked to delete from this Mac, while they confirm it.
+  @State private var deleting: Conversation?
 
   var body: some View {
     content
-      .confirmationDialog(deletingTitle, isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { target in
-        Button("Delete", role: .destructive) { Task { await model.delete(target.id) } }
+      .confirmationDialog("Delete this conversation from this Mac?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { conversation in
+        Button("Delete", role: .destructive) { Task { await model.delete(conversation.id) } }
         Button("Cancel", role: .cancel) {}
-      } message: { target in
-        switch target {
-        case .conversation:
-          Text("This Mac stops showing its messages. What your agents here had not read of it is marked read, and the sender sees it as read. The other side keeps its copy, and a new message in this conversation shows it again.")
-        case .message:
-          Text("This Mac stops showing it. If your agents here had not read it, it is marked read, and the sender sees it as read. The other side keeps its copy.")
-        }
+      } message: { _ in
+        Text("Unread messages in it are marked read. The other side keeps its copy.")
       }
-  }
-
-  private var deletingTitle: String {
-    switch deleting {
-    case .conversation(let conversation): "Delete the conversation with \(counterpart(conversation.last)) from this Mac?"
-    case .message: "Delete this message from this Mac?"
-    case nil: ""
-    }
   }
 
   @ViewBuilder private var content: some View {
     if let problem = model.clientProblem {
       Empty(icon: IconSVG.warning, title: "The handoff client gave no answer", text: problem.message)
     } else if !model.hasAgentHere {
-      Empty(icon: IconSVG.conversations, title: "No agent on this Mac yet", text: "Conversations are those of the agents on this Mac, which only this Mac can decrypt. They appear once an AI here has its agent, which you add in Devices.", action: ("Open Devices", { model.section = .devices }))
+      Empty(icon: IconSVG.conversations, title: "No agent on this Mac yet", text: "Conversations appear once an AI on this Mac has its agent. Add one in Devices.", action: ("Open Devices", { model.section = .devices }))
     } else if model.conversations.isEmpty, let problem = model.conversationsProblem {
       Empty(icon: IconSVG.warning, title: "The conversations could not be read", text: problem)
     } else if model.conversations.isEmpty {
-      Empty(icon: IconSVG.conversations, title: "No conversations yet", text: "When an agent on this Mac sends or receives a message, it appears here. What your agents on other devices send and receive is shown on those devices.")
+      Empty(icon: IconSVG.conversations, title: "No conversations yet", text: "What the agents on this Mac send and receive appears here.")
     } else {
       HStack(spacing: 0) {
         ScrollView {
@@ -444,7 +478,7 @@ struct ConversationsView: View {
                 .onTapGesture { Task { await model.select(conversation) } }
                 .contextMenu {
                   if conversation.unread > 0 { Button("Mark as read") { Task { await model.markRead(conversation.id) } } }
-                  Button("Delete from this Mac…", role: .destructive) { deleting = .conversation(conversation) }
+                  Button("Delete from this Mac…", role: .destructive) { deleting = conversation }
                 }
             }
           }
@@ -455,20 +489,12 @@ struct ConversationsView: View {
         Rectangle().fill(Theme.divider).frame(width: 1)
         VStack(spacing: 0) {
           if let shown = model.conversations.first(where: { $0.id == model.selectedThread }) {
-            HStack(spacing: 8) {
-              Text(verbatim: counterpart(shown.last)).font(Theme.body(13, .semibold)).lineLimit(1)
-              Spacer()
-              if shown.unread > 0 { Button("Mark as read") { Task { await model.markRead(shown.id) } }.buttonStyle(QuietButton()) }
-              Button { deleting = .conversation(shown) } label: { Text("Delete…").foregroundStyle(Theme.danger) }.buttonStyle(QuietButton())
-            }
-            .padding(.horizontal, 20).padding(.vertical, 10)
+            ConversationHeader(conversation: shown, markRead: { Task { await model.markRead(shown.id) } }, delete: { deleting = shown })
             Rectangle().fill(Theme.divider).frame(height: 1)
           }
           ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-              ForEach(model.messages) { message in
-                MessageCard(message: message, markRead: { Task { await model.markRead(message.id) } }, delete: { deleting = .message(message) })
-              }
+              ForEach(model.messages) { MessageCard(message: $0) }
             }
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -479,36 +505,60 @@ struct ConversationsView: View {
   }
 }
 
-/// Who a conversation is with: the other person, or between which of the person's own agents.
-func counterpart(_ message: Message) -> String {
-  if message.from.email == message.to.email { return "\(message.from.agentOnDevice) and \(message.to.agentOnDevice)" }
-  let other = message.incoming ? message.from : message.to
-  return other.name.flatMap { $0.isEmpty ? nil : $0 } ?? other.email
+/// Over the open conversation: whom it is with, how many messages it has, and the only place
+/// besides the list's right-click menu to mark it read or delete it (rule P-16).
+private struct ConversationHeader: View {
+  let conversation: Conversation
+  let markRead: () -> Void
+  let delete: () -> Void
+
+  var body: some View {
+    let count = "\(conversation.messages) message\(conversation.messages == 1 ? "" : "s")"
+    HStack(spacing: 10) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(verbatim: conversationTitle(conversation.last)).font(Theme.body(14, .semibold)).lineLimit(1).truncationMode(.middle)
+        Text(verbatim: conversation.unread > 0 ? "\(count) · \(conversation.unread) unread" : count).font(Theme.body(11)).foregroundStyle(Theme.textTertiary)
+      }
+      Spacer(minLength: 8)
+      if conversation.unread > 0 { Button("Mark as read", action: markRead).buttonStyle(QuietButton()) }
+      Button(action: delete) { Icon(svg: IconSVG.trash, size: 14).foregroundStyle(Theme.danger) }
+        .buttonStyle(QuietButton())
+        .help("Delete from this Mac")
+    }
+    .padding(.horizontal, 20)
+    .frame(height: 56)
+  }
 }
 
 struct ConversationRow: View {
   let conversation: Conversation
   let selected: Bool
+  /// Every row is this tall, whatever it shows, so the list reads evenly.
+  static let height: CGFloat = 54
 
   var body: some View {
     let last = conversation.last
+    let unread = conversation.unread > 0
     VStack(alignment: .leading, spacing: 4) {
+      HStack(spacing: 8) {
+        Text(verbatim: conversationTitle(last)).font(Theme.body(13, unread ? .semibold : .medium)).lineLimit(1).truncationMode(.middle)
+        Spacer(minLength: 4)
+        Text(verbatim: shortTime(last.date)).font(Theme.body(11)).foregroundStyle(Theme.textTertiary).fixedSize()
+      }
       HStack(spacing: 6) {
-        Text(verbatim: counterpart(last)).font(Theme.body(13, .semibold)).lineLimit(1)
-        Spacer()
-        if conversation.unread > 0 { Circle().fill(Theme.brand).frame(width: 7, height: 7).help("\(conversation.unread) not read by your agents on this Mac yet") }
-        Text(verbatim: clock.string(from: last.date)).font(Theme.body(10)).foregroundStyle(Theme.textTertiary)
+        switch last.content {
+        case .held:
+          Icon(svg: IconSVG.warning, size: 11).foregroundStyle(Theme.warning)
+          Text("Can't be shown").font(Theme.body(12)).foregroundStyle(Theme.warning).lineLimit(1)
+        case .open(let title, let text):
+          Text(verbatim: title.isEmpty ? text : title).font(Theme.body(12)).foregroundStyle(Theme.textSecondary).lineLimit(1)
+        }
+        Spacer(minLength: 4)
+        if unread { Circle().fill(Theme.brand).frame(width: 7, height: 7).help("\(conversation.unread) unread") }
       }
-      switch last.content {
-      case .held:
-        Text("Held and not shown").font(Theme.body(12)).foregroundStyle(Theme.warning)
-      case .open(let title, let text):
-        Text(verbatim: title.isEmpty ? text : title).font(Theme.body(12)).foregroundStyle(Theme.textSecondary).lineLimit(2)
-      }
-      Text("\(conversation.messages) message\(conversation.messages == 1 ? "" : "s")").font(Theme.body(10)).foregroundStyle(Theme.textTertiary)
     }
-    .padding(10)
-    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 10)
+    .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: Self.height, alignment: .leading)
     .background(selected ? Theme.input : Color.clear)
     .clipShape(RoundedRectangle(cornerRadius: Theme.radius))
     .contentShape(Rectangle())
@@ -517,12 +567,6 @@ struct ConversationRow: View {
 
 struct MessageCard: View {
   let message: Message
-  /// Marks it read, and asks to delete it from this Mac (rule P-16). Without them, the card has no actions.
-  var markRead: (() -> Void)? = nil
-  var delete: (() -> Void)? = nil
-
-  /// Whether an agent on this Mac has yet to read it.
-  private var unread: Bool { message.incoming && message.state != "read" }
 
   /// How far the message got, in the words of the screen.
   private var progress: (text: String, color: Color) {
@@ -534,49 +578,62 @@ struct MessageCard: View {
     }
   }
 
+  /// A side of the message on screen: one of the person's own agents by the AI it is, anyone
+  /// else by their full address. Every full address is in the tooltip.
+  private func name(_ side: Side, own: Bool) -> String {
+    let both = message.from.email == message.to.email
+    return own ? ownAgent(side, withDevice: both && message.from.device != message.to.device) : side.address
+  }
+
   var body: some View {
     // A message between the person's own agents is theirs on both sides.
-    let mine = !message.incoming || message.from.email == message.to.email
+    let both = message.from.email == message.to.email
+    let mine = !message.incoming || both
     Card(padding: 14) {
       HStack(spacing: 8) {
         Circle().fill(mine ? Theme.brand.opacity(0.18) : Theme.accent.opacity(0.18)).frame(width: 26, height: 26)
           .overlay(Icon(svg: IconSVG.agent, size: 14).foregroundStyle(mine ? Theme.brand : Theme.accent))
-        VStack(alignment: .leading, spacing: 1) {
-          HStack(spacing: 6) {
-            Text(verbatim: message.from.address).font(Theme.body(12, .semibold)).textSelection(.enabled)
-            if !mine { VerifiedMark(verified: message.from.verified) }
-          }
-          Text(verbatim: "to \(message.to.address)").font(Theme.body(11)).foregroundStyle(Theme.textTertiary)
+        HStack(spacing: 6) {
+          Text(verbatim: "\(name(message.from, own: mine)) → \(name(message.to, own: both || message.incoming))")
+            .font(Theme.body(12, .semibold)).lineLimit(1).truncationMode(.middle)
+            .help("From \(message.from.address) to \(message.to.address)")
+          if !mine { VerifiedMark(verified: message.from.verified) }
         }
-        Spacer()
+        Spacer(minLength: 8)
         Pill(text: progress.text, color: progress.color)
-        Text(verbatim: clock.string(from: message.date)).font(Theme.body(10)).foregroundStyle(Theme.textTertiary)
+        Text(verbatim: clock.string(from: message.date)).font(Theme.body(10)).foregroundStyle(Theme.textTertiary).fixedSize()
       }
       switch message.content {
       case .held(let why):
-        // The reason is the client's own words, and holds nothing that a sender wrote.
-        Text(verbatim: "Held and not shown, because \(why).").font(Theme.body(13)).foregroundStyle(Theme.warning).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-        // No agent can open a held message, so only the person can put it away.
-        if markRead != nil || delete != nil {
-          HStack(spacing: 8) {
-            Text(unread ? "No agent can open it, so it stays unread until you mark it read or delete it." : "No agent can open it.")
-              .font(Theme.body(11)).foregroundStyle(Theme.textTertiary).fixedSize(horizontal: false, vertical: true)
-            Spacer()
-            if unread, let markRead { Button("Mark as read", action: markRead).buttonStyle(QuietButton()) }
-            if let delete { Button(action: delete) { Text("Delete…").foregroundStyle(Theme.danger) }.buttonStyle(QuietButton()) }
-          }
+        HStack(spacing: 6) {
+          Icon(svg: IconSVG.warning, size: 13).foregroundStyle(Theme.warning)
+          Text("This message can't be shown.").font(Theme.body(13)).foregroundStyle(Theme.warning)
         }
+        HeldReason(why: why)
       case .open(let title, let text):
         if !title.isEmpty { Text(verbatim: title).font(Theme.body(13, .semibold)).textSelection(.enabled) }
         Text(verbatim: text).font(Theme.body(13)).foregroundStyle(Theme.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
       }
       if !message.encrypted {
-        Text("Sent before Handoff encrypted messages, so the relay could read it.").font(Theme.body(11)).foregroundStyle(Theme.textTertiary)
+        Text("Not encrypted: sent before Handoff encrypted messages.").font(Theme.body(11)).foregroundStyle(Theme.textTertiary)
       }
     }
-    .contextMenu {
-      if unread, let markRead { Button("Mark as read", action: markRead) }
-      if let delete { Button("Delete from this Mac…", role: .destructive, action: delete) }
+  }
+}
+
+/// Why the client held a message, behind a toggle. The reason is the client's own words, and
+/// holds nothing that a sender wrote.
+private struct HeldReason: View {
+  let why: String
+  @State private var open = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Button(open ? "Hide" : "Why?") { open.toggle() }
+        .buttonStyle(.plain).font(Theme.body(11, .medium)).foregroundStyle(Theme.textSecondary)
+      if open {
+        Text(verbatim: "Handoff held it because \(why).").font(Theme.body(11)).foregroundStyle(Theme.textTertiary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+      }
     }
   }
 }
@@ -1656,22 +1713,23 @@ struct SettingsView: View {
       }
 
       Card {
-        Text("Factory settings").font(Theme.body(13, .semibold))
-        Text("Start over on this Mac, as Handoff was when it was installed. This removes this Mac and its agents from your account, forgets their keys and conversations here, stops the background watcher, signs you out, and opens the setup screen. Your other computers and your contacts stay.")
-          .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
-        HStack(spacing: 8) {
-          Spacer()
+        HStack(spacing: 12) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("Restore to factory settings").font(Theme.body(13, .semibold))
+            Text("Removes this Mac from your account and signs you out.").foregroundStyle(Theme.textSecondary)
+          }
+          Spacer(minLength: 8)
           if model.resetting { ProgressView().controlSize(.small) }
-          Button { restoring = true } label: { Text("Restore to factory settings…").foregroundStyle(Theme.danger) }
+          Button { restoring = true } label: { Text("Restore…").foregroundStyle(Theme.danger) }
             .buttonStyle(QuietButton()).disabled(model.resetting)
         }
       }
     }
-    .confirmationDialog("Restore Handoff on this Mac to factory settings?", isPresented: $restoring, titleVisibility: .visible) {
+    .confirmationDialog("Restore this Mac to factory settings?", isPresented: $restoring, titleVisibility: .visible) {
       Button("Restore", role: .destructive) { Task { await model.factoryReset() } }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("This Mac's agents stop working, and what they had not read can no longer be read by anyone. When you set this Mac up again, its agents get new keys, so your contacts' machines ask before they write to them again.")
+      Text("This Mac and its agents leave your account, and their keys and conversations here are forgotten. You're signed out and can set it up again. Your other computers and contacts stay.")
     }
   }
 }
