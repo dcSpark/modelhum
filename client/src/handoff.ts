@@ -8,10 +8,10 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { endFor, endsOf, heard, heldBy, learn, loadEnds, noteSent, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
+import { endFor, endsOf, heard, heldBy, learn, loadEnds, notePeer, noteSent, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
-import { currentPins, decided, howToTrust, keysAt, openAs, THREAD_ID, whyHeld, type FullMessage } from "./keys.ts";
-import { decideCompared, decideSend, decideTrust, pinAt, reaches, type SendRefusal } from "./trust.ts";
+import { currentPins, decided, howToTrust, keysAt, keysOfKey, openAs, THREAD_ID, whyHeld, type FullMessage } from "./keys.ts";
+import { decideCompared, decideSend, decideTrust, pinAt, reaches, sameKeys, type SendRefusal } from "./trust.ts";
 import {
   AGENT_NAME,
   FIRST_AGENT,
@@ -600,7 +600,7 @@ async function send(args: Args): Promise<void> {
   const newAgent = flag(args, "new-agent") === "true";
   // Rule A-21: with neither --to nor --re, the message goes on a channel, as a reply in it.
   const end = given === undefined && re === null ? await channelToSend(config, channel, usage) : null;
-  const sent = await deliver(config, draft, end ? { to: end.peer, re: end.last, newAgent } : { to: given === undefined ? undefined : addressGiven(config, given, usage), re, newAgent });
+  const sent = await deliver(config, draft, end ? { to: end.peer, re: end.last, thread: end.channel, channel: "resume", peerKeys: end.peerKeys, newAgent } : { to: given === undefined ? undefined : addressGiven(config, given, usage), re, newAgent });
   await noteSent(config.agent, sessionHere(), sent);
   out(`Sent message ${sent.id} to ${sent.to} ${end ? "on the channel" : "in thread"} ${sent.thread}.`);
   out("See whether it arrived with: handoff sent");
@@ -612,7 +612,7 @@ async function send(args: Args): Promise<void> {
  * names, else the one that this session holds. An end that has not heard from its other end yet
  * looks for that end's first message.
  */
-async function channelToSend(config: Config, channel: string | undefined, usage: string): Promise<{ channel: string; peer: string; last: string }> {
+async function channelToSend(config: Config, channel: string | undefined, usage: string): Promise<{ channel: string; peer: string; last: string; peerKeys?: PublicKeys }> {
   let end: ChannelEnd | undefined;
   if (channel !== undefined) {
     end = endFor(loadEnds(), channel, config.agent, sessionHere());
@@ -638,7 +638,7 @@ async function channelToSend(config: Config, channel: string | undefined, usage:
     out(`Tell the person to paste this line into the other AI session: handoff connect-to-channel ${fullAddress(config)} ${end.channel}`);
     throw new Exit(EXIT.refused, "a channel needs its other end first");
   }
-  return { channel: end.channel, peer, last };
+  return { channel: end.channel, peer, last, peerKeys: end.peerKeys };
 }
 
 /** Who holds an end that a command makes or moves: this session, or, when the program names no session, every session of the agent. */
@@ -727,7 +727,7 @@ async function connectToChannel(args: Args): Promise<void> {
   try {
     // The person pasted the address, which confirms a first message to that agent. Keys that
     // changed at that address are still refused.
-    sent = await deliver(config, draft, { to: other, re: null, thread: channel, newAgent: true });
+    sent = await deliver(config, draft, { to: other, re: null, thread: channel, channel: "join", newAgent: true });
   } catch (e) {
     if (e instanceof RelayError && e.code === "thread_taken") {
       throw new Exit(EXIT.refused, `the channel ${channel} has its two ends already. Ask for a new line from handoff create-channel-here in the session to talk with.`);
@@ -736,8 +736,8 @@ async function connectToChannel(args: Args): Promise<void> {
   }
   const now = Date.now();
   await updateEnds((ends) => {
-    ends.push({ channel, agent: config.agent, session, peer: sent.to, last: sent.id, lastAt: now, at: now, sent: [sent.id] });
-    for (const end of endsOf(ends, channel, config.agent)) Object.assign(end, { last: sent.id, lastAt: now });
+    ends.push({ channel, agent: config.agent, session, peer: sent.to, peerKeys: sent.peerKeys, last: sent.id, lastAt: now, at: now, sent: [sent.id] });
+    for (const end of endsOf(ends, channel, config.agent)) Object.assign(end, { last: sent.id, lastAt: now, peer: sent.to, peerKeys: sent.peerKeys });
   });
   const with_ = other === me ? "another session of this agent" : sent.to;
   out(`Connected to the channel ${channel}, with ${with_}. ${holding(config.agent, session)}`);
@@ -780,11 +780,13 @@ interface Route {
   to?: string;
   re: string | null;
   thread?: string;
+  channel?: "join" | "resume";
+  peerKeys?: PublicKeys;
   newAgent: boolean;
 }
 
 /** Scans a message, encrypts it, and sends it. Returns its id, the full address it went to, and its conversation. */
-async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id: string; to: string; thread: string }> {
+async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id: string; to: string; thread: string; peerKeys: PublicKeys }> {
   const { title, body } = draft;
   // The scans read the text here, before it is encrypted. Line numbers count the title as
   // line 1, so they match what `handoff read` shows.
@@ -804,26 +806,45 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
 
   // The message is signed as from this agent's full address as it is now.
   const from = (await whoAmI(config)).address;
-  const { re } = route;
-  const reply = re === null ? null : await replyTo(config, re, route.to);
+  let { re } = route;
+  let reply: Awaited<ReturnType<typeof replyTo>> | undefined;
+  if (re !== null) {
+    try {
+      reply = await replyTo(config, re, route.channel === "resume" ? undefined : route.to);
+    } catch (e) {
+      if (!(e instanceof RelayError && e.code === "no_such_message" && route.channel === "resume" && route.thread && route.to)) throw e;
+      const peer = route.peerKeys && await keysOfKey(config, route.peerKeys.sign);
+      if (!peer || peer.address.split("/")[0] !== route.to.split("/")[0]) {
+        throw new Exit(EXIT.refused, "the previous channel message expired and this machine cannot verify its peer. Ask the other end to send a fresh message, or open a new channel with handoff create-channel-here and connect the other session.");
+      }
+      reply = { thread: route.thread, writer: route.peerKeys, asked: peer.address };
+      re = null;
+    }
+    if (route.thread && reply.thread !== route.thread) throw new Exit(EXIT.refused, "the previous message is in another channel");
+    if (route.peerKeys && reply.writer && !sameKeys(route.peerKeys, reply.writer)) throw new Exit(EXIT.refused, "the previous message was exchanged with different keys than this channel's peer");
+  }
   const thread = reply?.thread ?? route.thread ?? newId("thr");
 
   // Rules P-7 to P-9 and A-14: the message is encrypted for the keys of the one agent that the
   // address reaches now, as the trust core decides, and for no others. When the relay says that
   // the agent there changed meanwhile, its keys are looked up once more.
-  const asked = route.to ?? reply!.asked;
+  const asked = reply?.asked ?? route.to!;
+  // An older relay ignores new body fields. A separate route keeps it from accepting a
+  // resumed channel as a new conversation when it no longer has the parent.
+  const path = route.channel === "resume" && re === null ? "/v1/channels/resume" : "/v1/messages";
   for (let tries = 1; ; tries++) {
     const answer = await keysAt(config, asked);
-    const decision = await decided(config, (pins, incumbent) => decideSend(pins, asked, answer, { newAgent: route.newAgent, writer: reply?.writer, incumbent }));
+    const decision = await decided(config, (pins, incumbent) => decideSend(pins, asked, answer, { newAgent: route.newAgent, writer: route.peerKeys ?? reply?.writer, incumbent }));
     if (decision.do === "refuse") refused(decision.why, asked, decision.address, re);
     const envelope = { id: newId("msg"), thread, from, to: decision.to, toBox: decision.keys.box, re, at: atOf(Date.now()) };
     try {
-      await api(config.relay, "POST", "/v1/messages", { token: config.token, body: { envelope, sealed: sealMessage({ title, body }, envelope, config.keys) } });
+      await api(config.relay, "POST", path, { token: config.token, body: { envelope, sealed: sealMessage({ title, body }, envelope, config.keys), channel: route.channel } });
     } catch (e) {
       if (e instanceof RelayError && e.code === "keys_changed" && tries < 2) continue;
+      if (path === "/v1/channels/resume" && e instanceof RelayError && e.code === "not_found") throw new Exit(EXIT.refused, "this relay cannot resume an expired channel. Update it, or open a new channel with handoff create-channel-here and connect the other session.");
       throw e;
     }
-    return { id: envelope.id, to: envelope.to, thread };
+    return { id: envelope.id, to: envelope.to, thread, peerKeys: decision.keys };
   }
 }
 
@@ -941,6 +962,10 @@ async function read(args: Args): Promise<void> {
     out(`Message ${id} is held. Nothing of it was shown, because ${whyHeld(opened)}.`);
     out("Tell the person. It stays unread.");
     throw new Exit(EXIT.refused, "held for the person");
+  }
+
+  if (seen === "held" && opened.do === "show" && opened.other) {
+    await notePeer(config.agent, opened.envelope.thread, opened.other.address, opened.other.keys);
   }
 
   // What is shown is what its sender signed. A message from before encryption has no signature,

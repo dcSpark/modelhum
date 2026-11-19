@@ -5,7 +5,7 @@ import { stat } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import { createRelay, LIMITS, type Relay, type RelayOptions, type Sql, type SqlValue } from "./core.ts";
+import { CLEANUP_INTERVAL_MS, createRelay, LIMITS, type Relay, type RelayOptions, type Sql, type SqlValue } from "./core.ts";
 import { serveDownload, type FileStore } from "./downloads.ts";
 
 export function sqliteSql(path: string): Sql & { close(): void } {
@@ -106,6 +106,11 @@ export function serve(options: RelayOptions, files?: FileStore): { server: Serve
       if (!res.headersSent) res.writeHead(500, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: "internal" }));
     }
+  });
+  server.on("listening", () => {
+    relay.cleanup();
+    const timer = setInterval(relay.cleanup, CLEANUP_INTERVAL_MS).unref();
+    server.once("close", () => clearInterval(timer));
   });
   return { server, relay };
 }

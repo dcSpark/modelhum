@@ -12,6 +12,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { AGENT_NAME, FULL_ADDRESS, home, markedBy, withLock, writeAtomic, type MessageInfo } from "./lib.ts";
+import { isPublicKeys, type PublicKeys } from "./seal.ts";
+import { sameKeys } from "./trust.ts";
 
 /** One end of a channel on this machine. */
 export interface ChannelEnd {
@@ -23,6 +25,8 @@ export interface ChannelEnd {
   session: string | null;
   /** The full address of the other end. Null until it connects. */
   peer: string | null;
+  /** Remembered on a verified read or send so the channel can outlive the encrypted message. */
+  peerKeys?: PublicKeys;
   /** The newest message on the channel that this end knows, sent or received. */
   last: string | null;
   /** Its time, to keep the newest. */
@@ -70,7 +74,7 @@ export function loadEnds(): ChannelEnd[] {
   try {
     const raw = JSON.parse(readFileSync(endsFile(), "utf8")) as unknown;
     if (!Array.isArray(raw)) return [];
-    return raw.filter(isEnd).map((end) => ({ ...end, sent: Array.isArray(end.sent) ? end.sent.filter((id) => typeof id === "string" && MESSAGE_ID.test(id)) : [] }));
+    return raw.filter(isEnd).map((end) => ({ ...end, peerKeys: isPublicKeys(end.peerKeys) ? end.peerKeys : undefined, sent: Array.isArray(end.sent) ? end.sent.filter((id) => typeof id === "string" && MESSAGE_ID.test(id)) : [] }));
   } catch {
     return [];
   }
@@ -156,16 +160,28 @@ export async function learn(agent: string, messages: Heard[]): Promise<void> {
 }
 
 /** Records a message that `session` sent: its end keeps the id, and each end of the channel takes it as the newest. */
-export async function noteSent(agent: string, session: string | null, message: { id: string; thread: string }): Promise<void> {
+export async function noteSent(agent: string, session: string | null, message: { id: string; thread: string; to: string; peerKeys: PublicKeys }): Promise<void> {
   if (endsOf(loadEnds(), message.thread, agent).length === 0) return;
   const at = Date.now();
   await updateEnds((ends) => {
     const here = endFor(ends, message.thread, agent, session);
     if (here) here.sent = [...here.sent, message.id].slice(-SENT_KEPT);
     for (const end of endsOf(ends, message.thread, agent)) {
+      if (!end.peerKeys || sameKeys(end.peerKeys, message.peerKeys)) {
+        end.peer = message.to;
+        end.peerKeys = message.peerKeys;
+      }
       end.last = message.id;
       end.lastAt = at;
     }
+  });
+}
+
+export async function notePeer(agent: string, thread: string, address: string, keys: PublicKeys): Promise<void> {
+  const needsUpdate = (end: ChannelEnd) => !end.peerKeys || (sameKeys(end.peerKeys, keys) && end.peer !== address);
+  if (!endsOf(loadEnds(), thread, agent).some(needsUpdate)) return;
+  await updateEnds((ends) => {
+    for (const end of endsOf(ends, thread, agent).filter(needsUpdate)) Object.assign(end, { peer: address, peerKeys: keys });
   });
 }
 

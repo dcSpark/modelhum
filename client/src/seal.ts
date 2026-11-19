@@ -214,6 +214,8 @@ export interface Envelope {
   to: string;
   /** The box key of that agent that the message was encrypted for. */
   toBox: string;
+  /** Present only when verifying or opening a message written by protocol 2. */
+  kind?: string;
   /** The message it replies to, or null. */
   re: string | null;
   /** When it was sent, by the sender's clock. */
@@ -235,7 +237,7 @@ export interface Content {
 
 /** A message as the relay holds it. Each field is base64url. */
 export interface Sealed {
-  v: 3;
+  v: 2 | 3;
   nonce: string;
   /** The title, a line break, and the text, encrypted under the message's own key. */
   text: string;
@@ -249,16 +251,17 @@ export interface Sealed {
 const KEY_INFO = Buffer.from("handoff message key v2");
 
 // No part of an envelope can hold a line break: the relay and the reader check each one.
-const envelopeBytes = (e: Envelope) => Buffer.from(`handoff message v3\n${e.id}\n${e.thread}\n${e.from}\n${e.to}\n${e.toBox}\n${e.re ?? ""}\n${e.at}\n`);
+const envelopeBytes = (e: Envelope, version: Sealed["v"]) =>
+  Buffer.from(`handoff message v${version}\n${e.id}\n${e.thread}\n${e.from}\n${e.to}\n${e.toBox}\n${version === 2 ? `${e.kind}\n` : ""}${e.re ?? ""}\n${e.at}\n`);
 
-const signedBytes = (e: Envelope, s: Omit<Sealed, "signature">) => Buffer.concat([envelopeBytes(e), Buffer.from(`${s.v}\n${s.nonce}\n${s.text}\n${s.keyTo}\n${s.keyFrom}\n`)]);
+const signedBytes = (e: Envelope, s: Omit<Sealed, "signature">) => Buffer.concat([envelopeBytes(e, s.v), Buffer.from(`${s.v}\n${s.nonce}\n${s.text}\n${s.keyTo}\n${s.keyFrom}\n`)]);
 
 /** Encrypts a message for the box key that its envelope names and for its sender, and signs it. */
 export function sealMessage(content: Content, envelope: Envelope, sender: AgentKeys): Sealed {
   if (content.title.includes("\n")) throw new SealError("a title is one line");
   const key = randomBytes(32);
   const nonce = randomBytes(12);
-  const aad = envelopeBytes(envelope);
+  const aad = envelopeBytes(envelope, 3);
   const unsigned = {
     v: 3 as const,
     nonce: b64(nonce),
@@ -271,7 +274,7 @@ export function sealMessage(content: Content, envelope: Envelope, sender: AgentK
 
 export function isSealed(value: unknown): value is Sealed {
   const s = value as Partial<Sealed> | null;
-  return s?.v === 3 && [s.nonce, s.text, s.keyTo, s.keyFrom, s.signature].every((part) => typeof part === "string" && /^[A-Za-z0-9_-]+$/.test(part));
+  return (s?.v === 3 || s?.v === 2) && [s.nonce, s.text, s.keyTo, s.keyFrom, s.signature].every((part) => typeof part === "string" && /^[A-Za-z0-9_-]+$/.test(part));
 }
 
 /** Whether the holder of the sign key `signer` signed this message under this envelope. */
@@ -287,7 +290,7 @@ export const signedBy = (sealed: Sealed, envelope: Envelope, signer: string): bo
  */
 export function openMessage(sealed: Sealed, envelope: Envelope, senderSign: string, reader: KeyPair, as: "to" | "from"): Content {
   if (!signedBy(sealed, envelope, senderSign)) throw new SealError("the signature is not the sender's");
-  const aad = envelopeBytes(envelope);
+  const aad = envelopeBytes(envelope, sealed.v);
   const key = hpkeOpen(reader, KEY_INFO, aad, raw(as === "to" ? sealed.keyTo : sealed.keyFrom));
   const nonce = raw(sealed.nonce);
   if (nonce.length !== 12) throw new SealError("it does not open with this key");

@@ -71,6 +71,7 @@ export interface Relay {
   handle(request: Request, from?: string): Promise<Response>;
   /** Number of long-polls currently waiting. */
   waiting(): number;
+  cleanup(): void;
 }
 
 // The client holds a message to 64 KiB of text and a title of 120 characters (BODY_BYTES and
@@ -336,6 +337,18 @@ interface MessageRow {
   created_at: number;
   delivered_at: number | null;
   read_at: number | null;
+}
+
+type Participants = Pick<MessageRow, "from_account" | "from_agent" | "to_account" | "to_agent">;
+
+// A message read before devices may still belong to its recipient account as a whole.
+const addressedTo = (row: Participants, account: string, agent: string) =>
+  row.to_account === account && (row.to_agent === agent || row.to_agent === null);
+
+export function replyTarget(parent: Participants, account: string, agent: string): { account: string; agent: string | null } | null {
+  if (parent.from_account === account && parent.from_agent === agent) return { account: parent.to_account, agent: parent.to_agent };
+  if (addressedTo(parent, account, agent)) return { account: parent.from_account, agent: parent.from_agent };
+  return null;
 }
 
 interface LinkRow {
@@ -660,6 +673,7 @@ function json(status: number, body: object): Response {
 }
 
 const DAY = 24 * 60 * 60 * 1000;
+export const CLEANUP_INTERVAL_MS = DAY / 24;
 
 /** Whether a request carries the person's sign-in, which only the Handoff app sends, rather than an agent's token. */
 const signsIn = (call: { bearer: string }) => !call.bearer.startsWith("hk_") && looksLikeJwt(call.bearer);
@@ -731,14 +745,8 @@ export function createRelay(opts: RelayOptions): Relay {
   for (const [column, type] of [["verified_at", "INTEGER"], ["clerk_sub", "TEXT"]] as const) {
     if (!has(`SELECT ${column} FROM accounts LIMIT 1`)) sql.run(`ALTER TABLE accounts ADD COLUMN ${column} ${type}`);
   }
-  // Since protocol 3 a message is signed without a kind. No client opens one signed before, so
-  // those go, and so does the column.
-  if (has("SELECT kind FROM messages LIMIT 1")) {
-    sql.tx(() => {
-      sql.run("DELETE FROM messages WHERE sealed IS NOT NULL");
-      sql.run("ALTER TABLE messages DROP COLUMN kind");
-    });
-  }
+  // Protocol 2 signed the kind inside the stored envelope. Its separate column is no longer needed.
+  if (has("SELECT kind FROM messages LIMIT 1")) sql.run("ALTER TABLE messages DROP COLUMN kind");
   const tokensOf = (account: string) => `agents:${account}`;
   const before = sql.all<{ id: string; token_hash: string; created_at: number }>("SELECT id, token_hash, created_at FROM accounts WHERE token_hash NOT LIKE 'agents:%'");
   if (before.length > 0) {
@@ -751,6 +759,19 @@ export function createRelay(opts: RelayOptions): Relay {
         sql.run("UPDATE accounts SET token_hash = ? WHERE id = ?", tokensOf(account.id), account.id);
         sql.run("UPDATE messages SET from_agent = ? WHERE from_account = ?", agent, account.id);
       }
+    });
+  }
+
+  // Older relays could not distinguish a channel from any other protocol 3 thread.
+  // Reserve their existing endpoint pairs once. Newly created routes are only for channels.
+  if (!has("SELECT thread FROM channel_routes LIMIT 0")) {
+    sql.tx(() => {
+      sql.run("CREATE TABLE channel_routes (thread TEXT PRIMARY KEY, first_agent TEXT NOT NULL, second_agent TEXT NOT NULL)");
+      sql.run(`INSERT OR IGNORE INTO channel_routes (thread, first_agent, second_agent)
+        SELECT m.thread, m.from_agent, m.to_agent FROM messages m
+        JOIN agents a ON a.id = m.from_agent JOIN agents b ON b.id = m.to_agent
+        WHERE m.sealed IS NOT NULL AND json_extract(m.sealed, '$.v') = 3
+        ORDER BY (m.re IS NULL) DESC, m.created_at, m.rowid`);
     });
   }
 
@@ -778,18 +799,19 @@ export function createRelay(opts: RelayOptions): Relay {
     });
   }
 
-  let lastCleanup = 0;
-  function cleanup(): void {
+  const oldestKept = () => now() - LIMITS.keepDays * DAY;
+  let lastCleanup = -Infinity;
+  function cleanup(force = false): void {
     const t = now();
-    if (t - lastCleanup < 60 * 60 * 1000) return;
-    lastCleanup = t;
-    sql.run("DELETE FROM messages WHERE created_at < ?", t - LIMITS.keepDays * DAY);
+    if (!force && t - lastCleanup < CLEANUP_INTERVAL_MS) return;
+    sql.run("DELETE FROM messages WHERE created_at <= ?", oldestKept());
     sql.run("DELETE FROM contact_requests WHERE state != 'pending' AND closed_at < ?", t - LIMITS.keepDays * DAY);
     sql.run("DELETE FROM agent_invites WHERE expires_at IS NOT NULL AND expires_at < ?", t);
     sql.run("DELETE FROM link_requests WHERE expires_at < ?", t);
     sql.run("DELETE FROM link_misses WHERE at < ?", t - LIMITS.linkMissMinutes * 60 * 1000);
     // Every message that names a removed agent is older than the day it was removed.
     sql.run("DELETE FROM former_agents WHERE removed_at < ?", t - LIMITS.keepDays * DAY);
+    lastCleanup = t;
   }
 
   const accountByEmail = (email: string) => sql.all<Account>("SELECT id, email, name, verified_at FROM accounts WHERE email = ?", email)[0];
@@ -875,6 +897,7 @@ export function createRelay(opts: RelayOptions): Relay {
   function retire(agent: Agent): void {
     sql.run("INSERT INTO former_agents (id, account, device, name, removed_at) VALUES (?, ?, ?, ?, ?)", agent.id, agent.account, agent.device, agent.name, now());
     sql.run("DELETE FROM agents WHERE id = ?", agent.id);
+    sql.run("DELETE FROM channel_routes WHERE first_agent = ? OR second_agent = ?", agent.id, agent.id);
   }
 
   /** The agent of this person that a body names by its device and its name. */
@@ -1041,7 +1064,7 @@ export function createRelay(opts: RelayOptions): Relay {
   // for the person is received by each of the person's agents, as it was then. By the time an
   // agent sees one, legacyMail has given those that nobody read to the default agent.
   const receives = (row: MessageRow, viewer: Caller) =>
-    viewer.agent !== null && (row.to_agent === viewer.agent.id || (row.to_agent === null && row.to_account === viewer.id));
+    viewer.agent !== null && addressedTo(row, viewer.id, viewer.agent.id);
 
   /**
    * Gives the messages from before devices that were for the person, and that nobody has read,
@@ -1689,11 +1712,15 @@ export function createRelay(opts: RelayOptions): Relay {
   // full address of an agent that is there now and holds the box key it names. Otherwise the
   // reader's client would refuse a message that nobody changed, or it would reach an agent that
   // cannot open it.
-  function sendMessage(call: Call): Response {
+  function sendMessage(call: Call, resuming: boolean): Response {
     const me = authenticate(call);
     const body = bodyOf(call);
     const sealed = sealedIn(body);
     const envelope = envelopeIn(body.envelope);
+    const channel = body.channel;
+    if (channel !== undefined && channel !== "join" && channel !== "resume") throw new HttpError(400, "bad_channel");
+    if (channel === "join" && envelope.re !== null) throw new HttpError(400, "bad_channel", "a channel starts with a new conversation");
+    if (resuming !== (channel === "resume" && envelope.re === null)) throw new HttpError(400, "bad_channel", "resume an expired parent at /v1/channels/resume");
 
     const from = fullAddress(me.email, me.agent);
     if (envelope.from !== from) throw new HttpError(409, "address_changed", `this agent's full address is ${from}, and a message is signed as from that address`);
@@ -1702,22 +1729,30 @@ export function createRelay(opts: RelayOptions): Relay {
     // The message is stored for the one agent it names. A default that changes later does not
     // move it (rule A-3).
     const { account: to, agent } = reach(me, fullAddressIn(envelope.to));
+    const route = sql.all<{ first_agent: string; second_agent: string }>("SELECT first_agent, second_agent FROM channel_routes WHERE thread = ?", envelope.thread)[0];
+    if (route && (envelope.re !== null || channel === "resume")) {
+      const [a, b] = [route.first_agent, route.second_agent];
+      if (!((a === me.agent.id && b === agent.id) || (b === me.agent.id && a === agent.id))) {
+        throw new HttpError(409, "not_channel_peer", "a channel stays between the two agents that connected it");
+      }
+    }
 
-    let parent: MessageRow | undefined;
     if (envelope.re !== null) {
-      parent = sql.all<MessageRow>("SELECT * FROM messages WHERE id = ?", envelope.re)[0];
-      if (!parent || (parent.from_account !== me.id && parent.to_account !== me.id)) throw new HttpError(400, "bad_re", "--re must name a message that you sent or received");
+      legacyMail(me.id);
+      const parent = sql.all<MessageRow>("SELECT * FROM messages WHERE id = ? AND created_at > ?", envelope.re, oldestKept())[0];
+      const other = parent && replyTarget(parent, me.id, me.agent.id);
+      if (!parent || !other) throw new HttpError(400, "bad_re", "--re must name a message that this agent sent or received");
       // Rule A-14: a reply goes to the agent that wrote the message it replies to, or, when this
       // agent wrote it, to the agent it went to. It stays in that message's conversation.
-      const wrote = parent.from_agent === me.agent.id;
-      const other = { agent: wrote ? parent.to_agent : parent.from_agent, account: wrote ? parent.to_account : parent.from_account };
       if (agent.id !== other.agent) {
         const there = agentOfMessage(other.agent);
         const email = accountById(other.account)?.email;
         throw new HttpError(409, "not_the_writer", there?.here === 1 && email ? `a reply to ${parent.id} goes to ${fullAddress(email, there)}` : `the agent on the other side of ${parent.id} is no longer there`);
       }
       if (envelope.thread !== parent.thread) throw new HttpError(400, "bad_thread", `a reply to ${parent.id} is in its conversation, ${parent.thread}`);
-    } else if (sql.all("SELECT id FROM messages WHERE thread = ? LIMIT 1", envelope.thread).length > 0) {
+    } else if (channel === "resume") {
+      if (!route) throw new HttpError(409, "channel_expired", "the relay has no record of these channel endpoints. Open a new channel with handoff create-channel-here and connect its other session.");
+    } else if (route || sql.all("SELECT id FROM messages WHERE thread = ? LIMIT 1", envelope.thread).length > 0) {
       throw new HttpError(409, "thread_taken", "a new conversation has a thread id of its own");
     }
 
@@ -1733,6 +1768,7 @@ export function createRelay(opts: RelayOptions): Relay {
     if (recent >= LIMITS.messagesPerDay) throw new HttpError(429, "rate_limited", "too many messages today");
     cleanup();
     // Rule P-3: no title and no text are stored, only what the sender encrypted.
+    if (channel && !route) sql.run("INSERT INTO channel_routes (thread, first_agent, second_agent) VALUES (?, ?, ?)", envelope.thread, me.agent.id, agent.id);
     sql.run(
       "INSERT INTO messages (id, thread, from_account, to_account, title, body, re, bytes, created_at, from_agent, to_agent, sealed, envelope) VALUES (?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?)",
       envelope.id, envelope.thread, me.id, to.id, envelope.re, base64urlBytes(sealed.text), now(), me.agent.id, agent.id, JSON.stringify(sealed), JSON.stringify(envelope),
@@ -1751,8 +1787,8 @@ export function createRelay(opts: RelayOptions): Relay {
     const mine = "to_account = ? AND (to_agent = ? OR to_agent IS NULL)";
     const list = () =>
       sql.all<MessageRow>(
-        `SELECT * FROM messages WHERE ${mine} ${all ? "" : "AND read_at IS NULL"} ORDER BY created_at DESC LIMIT ${LIMITS.listed}`,
-        me.id, me.agent.id,
+        `SELECT * FROM messages WHERE ${mine} AND created_at > ? ${all ? "" : "AND read_at IS NULL"} ORDER BY created_at DESC LIMIT ${LIMITS.listed}`,
+        me.id, me.agent.id, oldestKept(),
       );
     const pending = () => sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM contact_requests WHERE to_email = ? AND state = 'pending'", me.email)[0]?.n ?? 0;
     let rows = list();
@@ -1788,7 +1824,7 @@ export function createRelay(opts: RelayOptions): Relay {
 
   function messageFor(me: Me, id: string): MessageRow {
     legacyMail(me.id);
-    const row = ID_RE.test(id) ? sql.all<MessageRow>("SELECT * FROM messages WHERE id = ?", id)[0] : undefined;
+    const row = ID_RE.test(id) ? sql.all<MessageRow>("SELECT * FROM messages WHERE id = ? AND created_at > ?", id, oldestKept())[0] : undefined;
     // An agent gets a message that its person sent, or one that it receives. A message for
     // another agent of the same person is answered like one that does not exist.
     if (!row || (row.from_account !== me.id && !receives(row, me))) throw new HttpError(404, "no_such_message");
@@ -1841,8 +1877,8 @@ export function createRelay(opts: RelayOptions): Relay {
     const me = authenticate(call);
     const rows =
       url.searchParams.get("all") === "1"
-        ? sql.all<MessageRow>(`SELECT * FROM messages WHERE from_account = ? ORDER BY created_at DESC LIMIT ${LIMITS.listed}`, me.id)
-        : sql.all<MessageRow>(`SELECT * FROM messages WHERE from_account = ? AND from_agent = ? ORDER BY created_at DESC LIMIT ${LIMITS.listed}`, me.id, me.agent.id);
+        ? sql.all<MessageRow>(`SELECT * FROM messages WHERE from_account = ? AND created_at > ? ORDER BY created_at DESC LIMIT ${LIMITS.listed}`, me.id, oldestKept())
+        : sql.all<MessageRow>(`SELECT * FROM messages WHERE from_account = ? AND from_agent = ? AND created_at > ? ORDER BY created_at DESC LIMIT ${LIMITS.listed}`, me.id, me.agent.id, oldestKept());
     return json(200, { messages: rows.reverse().map((row) => ({ ...describe(row, me), ...listedContentOf(row) })) });
   }
 
@@ -2034,7 +2070,8 @@ export function createRelay(opts: RelayOptions): Relay {
   //   POST /v1/contacts/accept   either  { email } -> { state: "connected" }
   //   POST /v1/contacts/decline  either  { email } -> { state: "declined" }
   //   POST /v1/contacts/remove   either  { email } -> { state: "removed" }
-  //   POST /v1/messages          agent   { envelope: ENVELOPE, sealed: SEALED } -> 201 { id, thread, state: "queued", to: { email, device, agent, address } }
+  //   POST /v1/messages          agent   { envelope: ENVELOPE, sealed: SEALED, channel?: "join" | "resume" } -> 201 { id, thread, state: "queued", to: { email, device, agent, address } }
+  //   POST /v1/channels/resume   agent   A channel send with re: null after the parent expires. Requires both recorded endpoints.
   //                              The ENVELOPE that was signed, and the message sealed under it.
   //                              from is the calling agent's full address, or 409
   //                              address_changed. to is a full address exactly as GET /v1/keys
@@ -2125,7 +2162,7 @@ export function createRelay(opts: RelayOptions): Relay {
     if (method === "POST" && path === "/v1/contacts/accept") return answerContact(call, true);
     if (method === "POST" && path === "/v1/contacts/decline") return answerContact(call, false);
     if (method === "POST" && path === "/v1/contacts/remove") return removeContact(call);
-    if (method === "POST" && path === "/v1/messages") return sendMessage(call);
+    if (method === "POST" && (path === "/v1/messages" || path === "/v1/channels/resume")) return sql.tx(() => sendMessage(call, path === "/v1/channels/resume"));
     if (method === "GET" && path === "/v1/inbox") return inbox(call);
     if (method === "GET" && path === "/v1/sent") return sent(call);
     if (method === "GET" && message && !message[2]) return readMessage(call, message[1]!);
@@ -2144,5 +2181,6 @@ export function createRelay(opts: RelayOptions): Relay {
       }
     },
     waiting: () => [...waiters.values()].reduce((n, set) => n + set.size, 0),
+    cleanup: () => cleanup(true),
   };
 }

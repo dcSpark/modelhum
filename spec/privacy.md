@@ -27,7 +27,7 @@ Rules marked **model** are checked in [keys.qnt](keys.qnt), against a relay that
 ### A message
 
 - **P-4 (model).** A message is encrypted for the one agent its address reaches, and for the agent that sends it, so that the sender can read what it sent. No other key opens it. The keys it is encrypted for are keys whose holder signed that it is at that address (P-14).
-- **P-5 (model).** A message is signed by the sending agent. The signature covers the encrypted title and text, and an envelope that the sender makes: the message's id, its conversation, both full addresses, the key it was encrypted for, a kind that is always "message" (clients up to 0.6 also sent others), the message it replies to, and the time it was sent. Everything a reader is shown of a message comes from that envelope. When the relay says something else of a message than its envelope does, the message is held. So the relay cannot change a message, give it another sender, move it to another conversation, or deliver it again as a new one.
+- **P-5 (model).** A message is signed by the sending agent. The signature covers the encrypted title and text, and an envelope that the sender makes: the message's id, its conversation, both full addresses, the key it was encrypted for, the message it replies to, and the time it was sent. A protocol 2 envelope also signs the kind supplied by its v0.6 sender. Everything a reader is shown of a message comes from that envelope. When the relay says something else of a message than its envelope does, the message is held. So the relay cannot change a message, give it another sender, move it to another conversation, or deliver it again as a new one.
 - **P-6 (model).** The reader's client checks the signature before it shows anything, first against the keys it remembers for the sender's identity. A message that one of them signed is shown, whatever the relay says of the sender now. Only when none of them signed it do the keys that the relay gives for the sender count, by P-7 and P-8. A message that fails is held and not shown.
 
 ### Knowing whose key it is
@@ -53,7 +53,7 @@ These rules limit a relay in the middle to one chance, the first use, and give t
 
 ## Messages from before this
 
-A message that the relay took as plain text before this change stays as it is until the relay deletes it, 30 days after it was sent. From the change on, the relay takes no plain text: a client from before it is told to update, on every request, before anything is read or changed.
+A message expires 30 days after the relay accepted it. It then disappears from all reads and listings. Both relay runtimes delete expired rows hourly, including any plaintext stored before encryption. The current relay accepts only encrypted messages.
 
 - **P-15 (model).** Text with no signature could have been written by the relay. A machine shows it only when both of these hold: the machine was set up before this change and was brought up to date less than 30 days ago, and it remembers no keys of the sender's identity. It says that the text is not signed. In every other case the text is held.
 
