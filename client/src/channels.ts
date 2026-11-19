@@ -10,20 +10,17 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { MESSAGE_ID, THREAD_ID, openAs, type FullMessage } from "./keys.ts";
-import { listInbox } from "./inbox.ts";
-import { isKey, isPublicKeys, newId, type PublicKeys } from "./seal.ts";
-import { AGENT_NAME, api, Exit, EXIT, FULL_ADDRESS, home, identities, loadStored, markedBy, RelayError, withLock, writeAtomic, type Config, type Me, type MessageInfo } from "./lib.ts";
+import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
+import { idTime, isKey, isPublicKeys, newId, type PublicKeys } from "./seal.ts";
+import { Exit, EXIT, FULL_ADDRESS, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
 import { sameKeys } from "./trust.ts";
 
 /** One end of a channel on this machine. */
 export interface ChannelEnd {
   /** The channel's id, which is the thread id thr_<ULID> that all its messages use. */
   channel: string;
-  /** This machine's agent that this end acts as. */
-  agent: string;
-  /** The local signing key follows this agent through a rename. Older files stored only its name. */
-  owner?: string | null;
+  /** The signing key of this machine's agent that this end acts as, which a rename keeps. */
+  owner: string;
   /** A join with an allocated message id that may still need its receipt. */
   joining?: true;
   /** The AI session holding this end. Null when the program gives no id, and then any session of that agent holds it. */
@@ -38,9 +35,12 @@ export interface ChannelEnd {
   lastAt: number;
   /** When this end was made or moved. */
   at: number;
-  /** The messages that this end sent on the channel, newest last. */
+  /** The messages that this end sent on the channel and the relay still keeps, newest last. */
   sent: string[];
 }
+
+/** The relay keeps a message 30 days. A day more covers the time between its id and its arrival. */
+const SENT_KEPT_MS = 31 * 24 * 60 * 60 * 1000;
 
 /** What Claude Code and Codex give a session as its id, and what a hook takes as one. */
 export const SESSION_ID = /^[A-Za-z0-9_-]{1,80}$/;
@@ -63,8 +63,7 @@ const isEnd = (value: unknown): value is ChannelEnd => {
   const end = value as Partial<ChannelEnd> | null;
   return (
     typeof end?.channel === "string" && THREAD_ID.test(end.channel) &&
-    typeof end.agent === "string" && AGENT_NAME.test(end.agent) &&
-    (end.owner == null || isKey(end.owner)) &&
+    typeof end.owner === "string" && isKey(end.owner) &&
     (end.joining === undefined || (end.joining === true && typeof end.last === "string" && typeof end.peer === "string")) &&
     orNull(end.session, (s) => SESSION_ID.test(s)) &&
     orNull(end.peer, (s) => FULL_ADDRESS.test(s)) &&
@@ -73,7 +72,7 @@ const isEnd = (value: unknown): value is ChannelEnd => {
   );
 };
 
-/** This machine's channel ends. A file that cannot be read holds none: an end keeps sessions of one agent apart, and protects nothing. */
+/** This machine's channel ends. A file that cannot be read holds none, and neither does an end without its owner's key: an end keeps sessions of one agent apart, and protects nothing. */
 export function loadEnds(): ChannelEnd[] {
   try {
     const raw = JSON.parse(readFileSync(endsFile(), "utf8")) as unknown;
@@ -89,72 +88,11 @@ export function updateEnds<T>(change: (ends: ChannelEnd[]) => T): Promise<T> {
   return withLock(join(home(), "channels.lock"), () => {
     const ends = loadEnds();
     const result = change(ends);
+    const oldest = Date.now() - SENT_KEPT_MS;
+    for (const end of ends) end.sent = end.sent.filter((id) => idTime(id) > oldest);
     writeAtomic(endsFile(), `${JSON.stringify(ends, null, 2)}\n`);
     return result;
   }, true);
-}
-
-/** A pre-upgrade client may already have saved the new agent name but left the old channel name. */
-async function ownerFromMessage(end: ChannelEnd, agents: Config[]): Promise<string | null | undefined> {
-  let found = false;
-  const named = (address: string, email: string) => address.split("/")[0] === email && address.split("/")[2] === end.agent;
-  for (const agent of agents) {
-    let id = end.last;
-    let message: FullMessage;
-    try {
-      if (!id) {
-        const inbox = await listInbox(agent.relay, agent.token, { all: true });
-        id = inbox.messages.findLast((message) => message.thread === end.channel)?.id ?? null;
-        if (!id) continue;
-      }
-      message = await api<FullMessage>(agent.relay, "GET", `/v1/messages/${id}`, { token: agent.token });
-    } catch (e) {
-      if (e instanceof RelayError && (e.status === 401 || e.status === 404)) continue;
-      throw e;
-    }
-    found = true;
-    const opened = await openAs(agent, message, id);
-    if (opened.do !== "show" || opened.envelope.thread !== end.channel) continue;
-    const { envelope, signer } = opened;
-    if ((named(envelope.from, agent.email) && signer.sign === agent.keys.sign.public) ||
-        (named(envelope.to, agent.email) && envelope.toBox === agent.keys.box.public)) return agent.keys.sign.public;
-  }
-  // A retained but unverifiable record cannot be claimed by the current holder of a reused name.
-  return found ? null : undefined;
-}
-
-export async function bindLegacyChannelOwners(): Promise<void> {
-  const legacy = loadEnds().filter((end) => end.owner == null);
-  if (!legacy.length) return;
-  const stored = loadStored();
-  if (!stored?.device || !stored.machine) return;
-  const agents = identities({ ...stored, device: stored.device, machine: stored.machine });
-  const bindings = new Map<string, string | null>();
-  const names = new Map<string, Me>();
-  for (const end of legacy) {
-    const slot = end.channel + "/" + end.agent;
-    if (bindings.has(slot)) continue;
-    let owner: string | null | undefined;
-    try {
-      owner = await ownerFromMessage(end, agents);
-      const current = agents.find((agent) => agent.agent === end.agent);
-      if (owner === undefined && current) {
-        const me = names.get(current.agent) ?? await api<Me>(current.relay, "GET", "/v1/me", { token: current.token });
-        names.set(current.agent, me);
-        if (me.since <= end.at && me.keys?.sign === current.keys.sign.public) owner = current.keys.sign.public;
-      }
-    } catch (e) {
-      if (!(e instanceof Exit || e instanceof RelayError)) throw e;
-    }
-    if (owner || end.owner === undefined) bindings.set(slot, owner ?? null);
-  }
-  if (!bindings.size) return;
-  await updateEnds((ends) => {
-    for (const end of ends) {
-      const key = bindings.get(end.channel + "/" + end.agent);
-      if (end.owner == null && key !== undefined) end.owner = key;
-    }
-  });
 }
 
 const ownsEnd = (end: ChannelEnd, config: Config) => end.owner === config.keys.sign.public;
@@ -168,7 +106,7 @@ export function reserveJoin(config: Config, channel: string, peer: string, sessi
       return { id: before.last!, retry: true, session: before.session };
     }
     const id = newId("msg");
-    ends.push({ channel, agent: config.agent, owner: config.keys.sign.public, session, peer, last: id, lastAt: 0, at: Date.now(), sent: [id], joining: true });
+    ends.push({ channel, owner: config.keys.sign.public, session, peer, last: id, lastAt: 0, at: Date.now(), sent: [id], joining: true });
     return { id, retry: false, session };
   });
 }
@@ -185,7 +123,7 @@ export function finishJoin(config: Config, session: string | null, id: string, r
     const now = Date.now();
     const end = ends[index]!;
     delete end.joining;
-    Object.assign(end, { agent: config.agent, session, peer: receipt.to, at: now });
+    Object.assign(end, { session, peer: receipt.to, at: now });
     for (const side of endsOf(ends, receipt.thread, config)) Object.assign(side, { last: id, lastAt: now, peer: receipt.to, peerKeys: receipt.peerKeys });
   });
 }
@@ -210,12 +148,9 @@ export const heldBy = (ends: ChannelEnd[], config: Config, session: string | nul
  * other session of its agent, or none of these. A command that runs in no session that it can
  * name, such as one the person types at a terminal, sees everything.
  */
-export function sight(ends: ChannelEnd[], config: Config, message: { id: string; thread: string }, session: string | null): "held" | "hidden" | "mine" | "open" | "unassigned" {
+export function sight(ends: ChannelEnd[], config: Config, message: { id: string; thread: string }, session: string | null): "held" | "hidden" | "mine" | "open" {
   const of = ends.filter((end) => end.channel === message.thread && ownsEnd(end, config));
-  if (of.length === 0) {
-    const unresolved = ends.some((end) => end.channel === message.thread && end.owner == null);
-    return unresolved && session !== null ? "unassigned" : "open";
-  }
+  if (of.length === 0) return "open";
   if (of.length === 1) {
     const end = of[0]!;
     if (end.session === null || end.session === session) return "held";
@@ -223,9 +158,7 @@ export function sight(ends: ChannelEnd[], config: Config, message: { id: string;
   }
   const here = of.find((end) => end.session !== null && end.session === session);
   if (!here) return session === null ? "open" : "hidden";
-  if (here.sent.includes(message.id)) return "mine";
-  // Old clients kept only the last 100 ids per end. A missing author cannot be assigned to either session.
-  return of.some((end) => end !== here && end.sent.includes(message.id)) ? "held" : "unassigned";
+  return here.sent.includes(message.id) ? "mine" : "held";
 }
 
 /** A message that this agent listed, read, or sent: its sender's full address when it came in, or null when this agent sent it. */

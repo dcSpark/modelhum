@@ -220,13 +220,17 @@ export interface Envelope {
   at: string;
 }
 
+const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
 /** An id that a sender makes for a message or a conversation: msg_ or thr_, then a ULID. */
 export function newId(prefix: "msg" | "thr", ms = Date.now()): string {
-  const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
   let time = "";
-  for (let t = ms, i = 0; i < 10; i++, t = Math.floor(t / 32)) time = crockford[t % 32] + time;
-  return `${prefix}_${time}${[...randomBytes(16)].map((b) => crockford[b % 32]).join("")}`;
+  for (let t = ms, i = 0; i < 10; i++, t = Math.floor(t / 32)) time = CROCKFORD[t % 32] + time;
+  return `${prefix}_${time}${[...randomBytes(16)].map((b) => CROCKFORD[b % 32]).join("")}`;
 }
+
+/** When an id from newId was made, by its maker's clock. */
+export const idTime = (id: string): number => [...id.slice(4, 14)].reduce((t, c) => t * 32 + CROCKFORD.indexOf(c), 0);
 
 export interface Content {
   title: string;

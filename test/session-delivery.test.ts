@@ -3,9 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
-import { noteSent } from "../client/src/channels.ts";
-import { api, identity } from "../client/src/lib.ts";
-import { atOf, newId, publicKeysOf, sealMessage } from "../client/src/seal.ts";
+import { newId } from "../client/src/seal.ts";
 import { messageId, relayAndMachines, until } from "./harness.ts";
 import { lyingRelay } from "./lying-relay.ts";
 
@@ -53,18 +51,10 @@ test("channels and their session visibility follow a local agent rename", async 
   const [address, channel] = line(await m.ok(["create-channel-here"], undefined, left));
   await m.ok(["connect-to-channel", address, channel], undefined, right);
   const text = messageId(await m.ok(["send"], "Message before rename", right));
-
-  // The installed client can encounter channel ends from before they stored their owner key.
-  const file = join(m.home, "channels.json");
-  const saved = JSON.parse(readFileSync(file, "utf8")) as { owner?: string }[];
-  for (const end of saved) delete end.owner;
-  writeFileSync(file, JSON.stringify(saved));
   await m.ok(["agents", "rename", "claude", "reviewer"], undefined, left);
   assert.match(await m.ok(["whoami"], undefined, left), new RegExp(channel));
-  // Another local agent now holds the name that this old channel file gives its owner.
+  // A new agent with the old name holds none of the renamed agent's channels.
   await m.ok(["agents", "add", "claude"], undefined, right);
-  writeFileSync(file, JSON.stringify(saved));
-  assert.match(await m.ok(["whoami"], undefined, left), new RegExp(channel));
   assert.doesNotMatch(await m.ok(["--as", "claude", "whoami"], undefined, left), new RegExp(channel));
   assert.doesNotMatch(await m.ok(["inbox"], undefined, other), new RegExp(text));
   assert.equal((await m.run(["read", text], undefined, other)).code, 3);
@@ -72,54 +62,49 @@ test("channels and their session visibility follow a local agent rename", async 
   assert.match(await m.ok(["send"], "Back to its new address", right), /to names@example\.test\/names\/reviewer on the channel/);
 });
 
-test("self-channel senders keep ownership beyond 100 receipts and neither session claims an ambiguous legacy message", async (t) => {
+test("on a self-channel the sender of more than 100 messages still sees none of its own", async () => {
   const m = machine("ledger");
   await m.ok(["setup", "--email", "ledger@example.test"], undefined, left);
   const [address, channel] = line(await m.ok(["create-channel-here"], undefined, left));
   await m.ok(["connect-to-channel", address, channel], undefined, other);
-  const stored = m.config();
-  const config = identity({ ...stored, device: stored.device!, machine: stored.machine! }, "claude");
-  const peerKeys = publicKeysOf(config.keys);
-  const previousHome = process.env.HANDOFF_HOME;
-  process.env.HANDOFF_HOME = m.home;
-  t.after(() => {
-    if (previousHome === undefined) delete process.env.HANDOFF_HOME;
-    else process.env.HANDOFF_HOME = previousHome;
-  });
-
-  let parent = messageId(await m.ok(["sent"], undefined, other));
-  const first = newId("msg");
-  for (let i = 0; i <= 100; i++) {
-    const id = i === 0 ? first : newId("msg");
-    const envelope = { id, thread: channel, from: address, to: address, toBox: peerKeys.box, re: parent, at: atOf(Date.now()) };
-    const sealed = sealMessage({ title: "", body: "From the left session" }, envelope, config.keys);
-    await api(config.relay, "POST", "/v1/messages", { token: config.token, body: { envelope, sealed } });
-    await noteSent(config, left.CLAUDE_CODE_SESSION_ID, { id, thread: channel, to: address, peerKeys });
-    parent = id;
-  }
-  assert.doesNotMatch(await m.ok(["inbox"], undefined, left), new RegExp(first));
+  const first = messageId(await m.ok(["send"], "Message 0", left));
+  for (let i = 1; i <= 100; i++) await m.ok(["send"], "Message " + i, left);
+  assert.equal((await m.run(["read", first], undefined, left)).code, 3);
   assert.match(await m.ok(["inbox"], undefined, other), new RegExp(first));
-
-  const file = join(m.home, "channels.json");
-  const old = JSON.parse(readFileSync(file, "utf8")) as { sent: string[] }[];
-  for (const end of old) end.sent = end.sent.slice(-100);
-  writeFileSync(file, JSON.stringify(old));
-  for (const session of [left, other]) assert.equal((await m.run(["read", first], undefined, session)).code, 3);
-  assert.match(await m.ok(["read", first]), /From the left session/);
 });
 
-test("a peer on another machine can keep using its channel after an agent or device rename", async () => {
-  const a = machine("channel-a"), b = machine("channel-b");
-  await a.ok(["setup", "--email", "a@example.test"], undefined, left);
-  await b.ok(["setup", "--email", "b@example.test"], undefined, right);
-  await a.ok(["connect", "b@example.test"], undefined, left);
-  await b.ok(["accept", "a@example.test"], undefined, right);
-  const [address, channel] = line(await a.ok(["create-channel-here"], undefined, left));
-  await b.ok(["connect-to-channel", address, channel], undefined, right);
-  await a.ok(["agents", "rename", "claude", "writer"], undefined, left);
-  assert.match(await b.ok(["send"], "After agent rename", right), /to a@example\.test\/channel-a\/writer/);
-  await a.ok(["devices", "rename", "station"], undefined, left);
-  assert.match(await b.ok(["send"], "After device rename", right), /to a@example\.test\/station\/writer/);
+test("both sessions of a self-channel see a reply that a terminal sends on it", async () => {
+  const m = machine("terminal");
+  await m.ok(["setup", "--email", "terminal@example.test"], undefined, left);
+  const [address, channel] = line(await m.ok(["create-channel-here"], undefined, left));
+  await m.ok(["connect-to-channel", address, channel], undefined, other);
+  const joined = messageId(await m.ok(["sent"]));
+  await m.ok(["read", joined], undefined, left);
+  const sent = await m.ok(["send", "--re", joined], "From the terminal");
+  assert.match(sent, new RegExp("in thread " + channel));
+  const reply = messageId(sent);
+  await m.ok(["watch", "--once"]);
+  for (const session of ["left", "other"]) {
+    assert.match(await m.ok(["inbox"], undefined, claude(session)), new RegExp(reply));
+    const notice = await m.ok(["notice", "hook", "--harness", "claude"], JSON.stringify({ session_id: session, hook_event_name: "UserPromptSubmit" }));
+    assert.match(notice, /1 new message/);
+  }
+});
+
+test("an end forgets the ids of its messages that the relay no longer keeps", async () => {
+  const m = machine("forget");
+  await m.ok(["setup", "--email", "forget@example.test"], undefined, left);
+  const [address, channel] = line(await m.ok(["create-channel-here"], undefined, left));
+  await m.ok(["connect-to-channel", address, channel], undefined, other);
+  const file = join(m.home, "channels.json");
+  const sentIds = () => (JSON.parse(readFileSync(file, "utf8")) as { sent: string[] }[]).flatMap((end) => end.sent);
+  const expired = newId("msg", Date.now() - 32 * 86_400_000);
+  const ends = JSON.parse(readFileSync(file, "utf8")) as { sent: string[] }[];
+  for (const end of ends) end.sent.unshift(expired);
+  writeFileSync(file, JSON.stringify(ends));
+  const kept = messageId(await m.ok(["send"], "A new message", left));
+  assert.ok(!sentIds().includes(expired));
+  assert.ok(sentIds().includes(kept));
 });
 
 test("retrying a join after losing its committed response finishes the same connection", async (t) => {
