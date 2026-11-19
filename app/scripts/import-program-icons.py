@@ -23,6 +23,48 @@ WANTED = {
 }
 
 
+NUMBER = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
+
+
+def spelled_out(path: str) -> str:
+    """Path data with a space between every value. SVG lets an arc's two flags run into the next
+    number, as in a.5.5 0 110 1, and macOS's SVG reader then misreads the arc and draws it wrong."""
+    out, i, command = [], 0, ""
+
+    def skip(i: int) -> int:
+        while i < len(path) and path[i] in " ,\t\r\n":
+            i += 1
+        return i
+
+    while (i := skip(i)) < len(path):
+        if path[i].isalpha():
+            command = path[i]
+            out.append(command)
+            i += 1
+        elif command in "Aa":
+            # rx ry rotation large-arc sweep x y, where each flag is one character.
+            for k in range(7):
+                i = skip(i)
+                if k in (3, 4):
+                    if path[i] not in "01":
+                        raise SystemExit(f"an arc flag is {path[i]!r}, not 0 or 1")
+                    out.append(path[i])
+                    i += 1
+                else:
+                    number = NUMBER.match(path, i)
+                    if not number:
+                        raise SystemExit(f"no number at {path[i:i + 20]!r}")
+                    out.append(number.group())
+                    i = number.end()
+        else:
+            number = NUMBER.match(path, i)
+            if not number:
+                raise SystemExit(f"no number at {path[i:i + 20]!r}")
+            out.append(number.group())
+            i = number.end()
+    return " ".join(out)
+
+
 def svg_of(icon: str) -> str:
     url = f"https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@{VERSION}/icons/{icon}.svg"
     with urllib.request.urlopen(url, timeout=20) as response:
@@ -32,6 +74,7 @@ def svg_of(icon: str) -> str:
     svg = re.sub(r"<title>.*?</title>", "", svg, flags=re.S)
     svg = re.sub(r'\s(?:height|width|style)="[^"]*"', "", svg)
     svg = re.sub(r"current[cC]olor", "black", svg)
+    svg = re.sub(r'\sd="([^"]*)"', lambda m: f' d="{spelled_out(m.group(1))}"', svg)
     return re.sub(r"\s+", " ", svg).replace("> <", "><").strip()
 
 
