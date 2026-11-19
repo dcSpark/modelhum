@@ -25,10 +25,16 @@ concurrency:
 # directory of its own (.github/actions/own-home), gets Java and Chrome from a step where it
 # needs them (.github/actions/chrome), and counts on no port that another job could hold. The
 # macOS job runs on GitHub's runner.
+#
+# That keeps a job out of the person's way. It does not fence the code in: the tests run as the
+# runners' account, and reach what that account reaches. So these jobs run only what someone who
+# can push to this repository put there. They are skipped for a pull request from a fork, also if
+# the repository's settings are one day changed to run workflows for those.
 jobs:
   typecheck:
     name: Typecheck
     runs-on: { group: dcspark runners, labels: [self-hosted, linux] }
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/own-home
@@ -44,6 +50,7 @@ jobs:
   test:
     name: Tests (${{ matrix.part }} of ${{ strategy.job-total }})
     runs-on: { group: dcspark runners, labels: [self-hosted, linux] }
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
@@ -74,6 +81,7 @@ jobs:
   model:
     name: "${{ matrix.name }}: every history"
     runs-on: { group: dcspark runners, labels: [self-hosted, linux] }
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
@@ -139,6 +147,7 @@ jobs:
   model-random:
     name: "${{ matrix.name }}: random histories"
     runs-on: { group: dcspark runners, labels: [self-hosted, linux] }
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
@@ -161,6 +170,7 @@ jobs:
   model-replay:
     name: "${{ matrix.name }}"
     runs-on: { group: dcspark runners, labels: [self-hosted, linux] }
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
@@ -194,6 +204,7 @@ jobs:
   client:
     name: Client binary
     runs-on: { group: dcspark runners, labels: [self-hosted, linux] }
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/own-home
