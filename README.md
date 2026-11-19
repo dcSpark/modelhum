@@ -142,6 +142,8 @@ A message goes to an agent, and any session of that agent can read it. A channel
 
 It prints a line such as `handoff connect-to-channel you@example.com/studio/claude thr_01JX...`. Paste that line into the other AI session, which runs it. Typing `/connect-to-channel` there with the address and the id does the same. From then on, `handoff send` with no `--to` in either session goes to the other one, and `handoff wait` waits for its reply. The other sessions of those two agents do not see these messages: `inbox` and `wait` leave them out, `read` refuses them, and notices and wakes tell only the session that holds the channel. When a session ends, a new one continues it: on a channel between two agents, the same line in a new session of an agent moves that agent's end there. On a channel between two sessions of one agent, the line lists both ends with the messages that wait for each, and `--end opened` or `--end joined` moves the one whose session ended. `handoff whoami` lists the channels that a session holds.
 
+If the connection drops while joining, repeat the same command. The client checks whether its connection message reached the relay and finishes joining the same channel. Renaming an agent or its device keeps its sessions' channels. Channels opened with a client from before this one are gone: open them again with `handoff create-channel-here`.
+
 A channel joins two AI sessions: of two agents, on one machine or on two, or two sessions of one agent, such as two Claude Code sessions. A third session cannot join it. You see every message of a channel in `handoff conversations` and in the Handoff app. The rule is A-21 in [spec/addresses.md](spec/addresses.md).
 
 ### What the relay cannot read

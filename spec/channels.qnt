@@ -8,7 +8,8 @@
 // has to answer each as the model does and show each session the same messages.
 //
 // The machine has an agent for Claude Code and one for Codex, three Claude Code sessions and
-// two Codex sessions, and every session has an id. A line names an agent of this machine.
+// two Codex sessions, and every session has an id. A line names an agent of this machine. The
+// person can also reply at a terminal, which runs in no session.
 //
 //   quint verify spec/channels.qnt --invariant=allRules --backend=tlc
 //
@@ -197,7 +198,22 @@ module channels {
     },
   }
 
-  action command = any { create, connect, send, read }
+  // handoff send --re <message-id> --as <agent> at a terminal, which runs in no session: a reply
+  // in the thread of a message, from the agent that the message went to. The agent's end of the
+  // thread keeps its id when the agent has one end there, and no end does when it has two.
+  action reply = all {
+    messages != Set(),
+    nondet m = messages.oneOf()
+    all {
+      made' = made,
+      messages' = messages.union(Set({ id: nextId, thread: m.thread, from: m.to, to: m.from, by: "", byEnd: 0, read: false })),
+      ends' = ends.map(f => if (endFor(ends, m.thread, m.to, "").contains(f)) { ...f, sent: f.sent.union(Set(nextId)) } else f),
+      nextId' = nextId + 1,
+      answer' = "sent",
+    },
+  }
+
+  action command = any { create, connect, send, read, reply }
 
   action step = all { steps < STEPS, steps' = steps + 1, command }
 

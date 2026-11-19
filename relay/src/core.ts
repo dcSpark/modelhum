@@ -1780,14 +1780,27 @@ export function createRelay(opts: RelayOptions): Relay {
     legacyMail(me.id);
     // An agent's mail is what was stored for exactly it, and what the person read before devices.
     const mine = "to_account = ? AND (to_agent = ? OR to_agent IS NULL)";
+    const paged = url.searchParams.get("pages") === "1";
+    const before = url.searchParams.get("before");
+    const cursor = before === null ? null : /^(\d{1,16}):(msg_[0-9A-HJKMNP-TV-Z]{26})$/.exec(before);
+    if (before !== null && (!paged || !cursor || !Number.isSafeInteger(Number(cursor[1])))) throw new HttpError(400, "bad_cursor", "before must name an inbox page");
     const list = () =>
       sql.all<MessageRow>(
-        `SELECT * FROM messages WHERE ${mine} AND created_at > ? ${all ? "" : "AND read_at IS NULL"} ORDER BY created_at DESC LIMIT ${LIMITS.listed}`,
-        me.id, me.agent.id, oldestKept(),
+        `SELECT * FROM messages WHERE ${mine} AND created_at > ? ${all ? "" : "AND read_at IS NULL"} ${cursor ? "AND (created_at, id) < (?, ?)" : ""} ORDER BY created_at DESC, id DESC LIMIT ${LIMITS.listed + (paged ? 1 : 0)}`,
+        me.id, me.agent.id, oldestKept(), ...(cursor ? [Number(cursor[1]), cursor[2]!] : []),
       );
+    // SQLite returns the id of the row with MAX(rowid): the newest arrival, even when several share one timestamp.
+    const revision = () => {
+      if (!paged || all || cursor) return undefined;
+      const state = sql.all<{ n: number; id: string | null }>(
+        `SELECT COUNT(*) AS n, MAX(rowid), id FROM messages WHERE ${mine} AND created_at > ? AND read_at IS NULL`, me.id, me.agent.id, oldestKept(),
+      )[0]!;
+      return `${state.n}:${state.id ?? ""}`;
+    };
     const pending = () => sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM contact_requests WHERE to_email = ? AND state = 'pending'", me.email)[0]?.n ?? 0;
     let rows = list();
     let requests = pending();
+    let current = revision();
     // A caller that says what it already knows (how many unread messages and how many contact
     // requests) waits until that changes. This is what a watcher uses, so unread messages that
     // it has already seen do not end every wait at once. A caller that says nothing gets an
@@ -1798,23 +1811,31 @@ export function createRelay(opts: RelayOptions): Relay {
     };
     const knownUnread = count("unread");
     const knownRequests = count("requests") ?? requests;
-    const nothingNew = () => (knownUnread !== null ? rows.length === knownUnread : rows.length === 0) && requests === knownRequests;
+    const knownRevision = url.searchParams.get("revision");
+    const nothingNew = () => (current !== undefined && knownRevision !== null
+      ? current === knownRevision
+      : knownUnread !== null ? Math.min(rows.length, LIMITS.listed) === knownUnread : rows.length === 0) && requests === knownRequests;
     // Waiting requests are woken per account. An agent that was woken by mail for another of
     // the person's agents goes back to waiting for the time that is left.
     const until = Date.now() + Math.min(wait, maxWaitMs);
-    while (!all && nothingNew() && until > Date.now() && !request.signal.aborted) {
+    while (!all && !cursor && nothingNew() && until > Date.now() && !request.signal.aborted) {
       await waitFor(me.id, until - Date.now(), request.signal);
       // The wait is the one place where a handler stops. Whoever waited is checked again, so
       // an agent that was removed meanwhile gets no mail.
       me = authenticate(call);
       rows = list();
       requests = pending();
+      current = revision();
     }
     // Only what this answer holds is delivered. A message beyond the listing's limit stays queued.
+    const more = rows.length > LIMITS.listed;
+    if (more) rows.pop();
+    const oldest = rows.at(-1);
+    const next = more && oldest ? `${oldest.created_at}:${oldest.id}` : undefined;
     const fresh = rows.filter((row) => row.delivered_at === null).map((row) => row.id);
     if (fresh.length > 0) sql.run(`UPDATE messages SET delivered_at = ? WHERE id IN (${fresh.map(() => "?").join(", ")})`, now(), ...fresh);
     // The listing carries neither text nor anything sealed. A message's content is served by readMessage.
-    return json(200, { messages: rows.reverse().map((row) => describe(row, me)), requests });
+    return json(200, { messages: rows.reverse().map((row) => describe(row, me)), requests, revision: current, next });
   }
 
   function messageFor(me: Me, id: string): MessageRow {
@@ -2084,6 +2105,8 @@ export function createRelay(opts: RelayOptions): Relay {
   //                              has none, 400 bad_envelope and bad_sealed for a wrong shape,
   //                              413 body_too_large for too much encrypted text.
   //   GET  /v1/inbox             agent   ?all=1 ?wait=<seconds> ?unread=<n> ?requests=<n> -> { messages: MESSAGE[], requests }
+  //   With pages=1 an answer can include next, passed as before to read older mail. The first unread
+  //   page includes revision. Pass it back with wait and requests to wake on a changed mailbox.
   //   GET  /v1/sent              agent   ?all=1 -> { messages: (MESSAGE & (CONTENT | { sealed: null, title }))[] }
   //   GET  /v1/messages/<id>     agent   -> MESSAGE & (CONTENT | PLAIN)
   //   POST /v1/messages/<id>/read  agent -> { state: "read" }
