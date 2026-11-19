@@ -33,6 +33,8 @@ const skip = process.env.QUINT || quint(["--version"]).status === 0 ? false : "n
 // The model's limit of agents, which the relay is started with.
 const LIMIT = 3;
 const EMAIL = "ana@acme.test";
+// The name that the model's computer gives itself (COMPUTER in spec/addresses.qnt).
+const COMPUTER = "studio";
 const ACCOUNT = "acc_ana";
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -53,11 +55,18 @@ interface Request {
   shown: string;
   made: number[];
 }
+/** An invite code that waits. device is "" for a code that names none. */
+interface Invite {
+  n: number;
+  device: string;
+  lasting: boolean;
+}
 interface State {
   identity: { agents: Agent[]; nextId: number; accountDefault: number; deviceDefault: Record<string, number> };
   requests: Record<string, Request>;
   nextRequest: number;
-  invites: string[];
+  invites: Invite[];
+  nextInvite: number;
   seen: Record<string, string>;
   answer: string;
   "mbt::actionTaken": string;
@@ -77,6 +86,10 @@ interface Picks {
   machine: string;
   chosen: boolean;
   k: number;
+  /** For an invite code: whether it lasts until used, the code a step uses, and the device a machine chose for a code that names none. */
+  lasting: boolean;
+  code: Invite;
+  named: string;
   /** The agents that a request asks for, and the ones of them that the person ticks. */
   names: string[];
   pick: string[];
@@ -108,6 +121,25 @@ function histories(): State[][] {
     ]);
     assert.equal(run.status, 0, run.stdout + run.stderr);
     return readdirSync(dir).map((file) => plain(JSON.parse(readFileSync(join(dir, file), "utf8")).states) as State[]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// The refusals that the relay has to give as the model does. A random history gives a rare one,
+// such as too_many_invites, only now and then, so one history ends in each.
+const REFUSALS = ["device_taken", "agent_taken", "too_many_agents", "too_many_invites", "last_agent", "answered", "waiting", "declined", "address_changed"];
+
+/** A history of the model that ends in the answer: Quint's counterexample to "no step gives it". */
+function endingIn(answer: string): State[] {
+  const dir = mkdtempSync(join(tmpdir(), "handoff-model-"));
+  try {
+    const run = quint([
+      "run", join(import.meta.dirname, "../spec/addresses.qnt"), "--mbt", "--step=anyLength", `--max-steps=${STEPS}`,
+      "--max-samples=100000", `--invariant=answer != "${answer}"`, `--seed=${SEED}`, `--out-itf=${join(dir, "h.itf.json")}`,
+    ]);
+    assert.equal(run.status, 1, `the model gave no history that ends in ${answer} (seed ${SEED})\n${run.stdout}${run.stderr}`);
+    return plain(JSON.parse(readFileSync(join(dir, "h.itf.json"), "utf8")).states) as State[];
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -156,7 +188,7 @@ function relayFor(first: State) {
 type World = ReturnType<typeof relayFor>;
 
 /** What the relay holds of the identity, in the model's terms. */
-function heldBy(world: World, links: Map<number, { poll: string }>) {
+function heldBy(world: World, links: Map<number, { poll: string }>, codes: Map<number, string>) {
   const byRelayId = new Map([...world.relayId].map(([model, relay]) => [relay, model]));
   const rows = world.sql.all<{ id: string; device: string; name: string; old: number; machine: string | null; identity_default: number; device_default: number }>(
     "SELECT id, device, name, old, machine, identity_default, device_default FROM agents WHERE account = ?",
@@ -174,7 +206,14 @@ function heldBy(world: World, links: Map<number, { poll: string }>) {
     accountDefault: rows.filter((r) => r.identity_default === 1).map(idOf)[0] ?? 0,
     deviceDefault: Object.fromEntries(rows.filter((r) => r.device_default === 1).map((r) => [r.device, idOf(r)])),
     requests,
-    invites: world.sql.all<{ device: string }>("SELECT device FROM agent_invites WHERE account = ? AND expires_at >= ?", ACCOUNT, world.now()).map((r) => r.device).sort(),
+    invites: world.sql
+      .all<{ code_hash: string; device: string | null; expires_at: number | null }>(
+        "SELECT code_hash, device, expires_at FROM agent_invites WHERE account = ? AND (expires_at IS NULL OR expires_at >= ?)",
+        ACCOUNT,
+        world.now(),
+      )
+      .map((r) => ({ n: [...codes].find(([, code]) => hash(code) === r.code_hash)?.[0] ?? -1, device: r.device ?? "", lasting: r.expires_at === null }))
+      .sort((a, b) => a.n - b.n),
   };
 }
 
@@ -186,7 +225,7 @@ function modelled(state: State) {
     accountDefault: state.identity.accountDefault,
     deviceDefault: state.identity.deviceDefault,
     requests,
-    invites: [...state.invites].sort(),
+    invites: [...state.invites].sort((a, b) => a.n - b.n),
   };
 }
 
@@ -198,7 +237,7 @@ const said = (answer: Answer): string =>
   answer.status < 300 ? (answer.body.state === "waiting" ? "waiting" : "ok") : (answer.body.error ?? `status ${answer.status}`);
 
 /** Makes the step's request to the relay, and returns what it answered. */
-async function step(world: World, codes: Map<string, string>, links: Map<number, { code: string; poll: string; shown?: string }>, before: State, after: State): Promise<string> {
+async function step(world: World, codes: Map<number, string>, links: Map<number, { code: string; poll: string; shown?: string }>, before: State, after: State): Promise<string> {
   const p = after["mbt::nondetPicks"];
   const { call, person, tokens } = world;
   const anAgent = () => tokens.get(Math.min(...before.identity.agents.map((a) => a.id)))!;
@@ -227,15 +266,20 @@ async function step(world: World, codes: Map<string, string>, links: Map<number,
     case "move":
       return said(await call("/v1/agents/move", tokens.get(p.agent.id)!, { device: p.device, machine: p.machine }));
     case "invite": {
-      const answer = await call("/v1/agents/invites", person(), { device: p.device });
-      if (answer.status === 201) codes.set(p.device, answer.body.code!);
+      const answer = await call("/v1/agents/invites", person(), { ...(p.device === "" ? {} : { device: p.device }), ...(p.lasting ? { minutes: null } : {}) });
+      if (answer.status === 201) codes.set(before.nextInvite, answer.body.code!);
       return said(answer);
     }
     case "claim": {
-      const answer = await call("/v1/agents/claim", null, { email: EMAIL, code: codes.get(p.device), agent: p.name, machine: p.machine });
+      // A code that names a device is claimed as a client from before such codes did, with the
+      // email. For one that names none, the machine names itself: the computer's name, or one it chose.
+      const which = p.code.device === "" ? { device: p.chosen ? p.named : COMPUTER, chosen: p.chosen } : { email: EMAIL };
+      const answer = await call("/v1/agents/claim", null, { code: codes.get(p.code.n), agent: p.name, machine: p.machine, ...which });
       if (answer.status === 201) tokens.set(fresh, answer.body.token!);
       return said(answer);
     }
+    case "cancel":
+      return said(await call("/v1/agents/invites/cancel", person(), { id: hash(codes.get(p.code.n)!) }));
     case "ask": {
       const answer = await call("/v1/links", null, { agents: p.names.map((agent) => ({ agent })), device: p.device, chosen: p.chosen, machine: p.machine });
       if (answer.status === 201) links.set(before.nextRequest, { code: answer.body.code!, poll: answer.body.poll! });
@@ -270,7 +314,7 @@ async function step(world: World, codes: Map<string, string>, links: Map<number,
 }
 
 test("the relay answers every request of the model's histories as the model does, and keeps what it keeps (spec/addresses.qnt)", { skip }, async () => {
-  const all = histories();
+  const all = [...histories(), ...REFUSALS.map(endingIn)];
   assert.ok(all.length > 0, "quint wrote no history");
   const taken = new Map<string, number>();
   const answers = new Map<string, number>();
@@ -278,7 +322,7 @@ test("the relay answers every request of the model's histories as the model does
   const approved = { one: 0, several: 0, some: 0 };
   for (const [h, states] of all.entries()) {
     const world = relayFor(states[0]!);
-    const codes = new Map<string, string>();
+    const codes = new Map<number, string>();
     const links = new Map<number, { code: string; poll: string; shown?: string }>();
     for (let i = 1; i < states.length; i++) {
       const [before, after] = [states[i - 1]!, states[i]!];
@@ -306,14 +350,14 @@ test("the relay answers every request of the model's histories as the model does
         assert.ok(row, `${where}: the relay has no agent ${agent.device}/${agent.name}${context()}`);
         world.relayId.set(agent.id, row.id);
       }
-      assert.deepEqual(heldBy(world, links), modelled(after), `${where}: the relay keeps otherwise than the model${context()}`);
+      assert.deepEqual(heldBy(world, links, codes), modelled(after), `${where}: the relay keeps otherwise than the model${context()}`);
     }
   }
   // A run that never met a refusal of each kind would prove little about the checks.
-  for (const action of ["addAgent", "removeAgent", "removeDevice", "renameAgent", "renameDevice", "move", "invite", "claim", "ask", "look", "approve", "decline", "collect", "timePasses"]) {
+  for (const action of ["addAgent", "removeAgent", "removeDevice", "renameAgent", "renameDevice", "move", "invite", "claim", "cancel", "ask", "look", "approve", "decline", "collect", "timePasses"]) {
     assert.ok((taken.get(action) ?? 0) > 0, `no history had the step ${action}`);
   }
-  for (const answer of ["device_taken", "agent_taken", "too_many_agents", "last_agent", "answered", "waiting", "declined", "address_changed"]) {
+  for (const answer of REFUSALS) {
     assert.ok((answers.get(answer) ?? 0) > 0, `no history had the answer ${answer}`);
   }
   for (const [kind, n] of Object.entries(approved)) assert.ok(n > 0, `no history had an approval of ${kind}`);

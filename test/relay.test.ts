@@ -719,6 +719,67 @@ test("agents: an invite code lets another machine join the account, once and for
   assert.equal((await claim({ email: "ana@acme.test", code: late.code })).body.error, "bad_invite", "a code runs out");
 });
 
+test("A-13: a code can name no device and last until used, needs no email, and can be cancelled", async () => {
+  const { call, tick } = start({ joinCode: "letmein" });
+  const ana = (await call("POST", "/v1/accounts", { body: { email: "ana@acme.test", name: "Ana", device: "studio", machine: machineOf("studio"), joinCode: "letmein" } })).body.token as string;
+  const invite = (body: object) => call("POST", "/v1/agents/invites", { token: ana, body });
+  const claim = (body: object) => call("POST", "/v1/agents/claim", { body: { agent: "grok", ...body } });
+
+  // A code for no device: the machine names itself, with the computer's name, and takes a
+  // number when another machine of the identity has that name (A-15). No email is needed.
+  const anyDevice = (await invite({})).body;
+  assert.deepEqual([anyDevice.device, anyDevice.expires - Date.UTC(2026, 10, 11, 12)], [null, LIMITS.inviteMinutes * 60 * 1000]);
+  const joined = await claim({ code: anyDevice.code, machine: machineOf("cloud"), device: "studio" });
+  assert.equal(joined.status, 201, JSON.stringify(joined.body));
+  assert.equal(joined.body.address, "ana@acme.test/studio-2/grok");
+  // A name that the machine chose is not numbered: it is refused when it is taken.
+  const chosen = (await invite({})).body;
+  assert.equal((await claim({ code: chosen.code, machine: machineOf("box"), device: "studio", chosen: true })).body.error, "device_taken");
+  assert.equal((await claim({ code: chosen.code, machine: machineOf("box"), device: "box", chosen: true })).body.address, "ana@acme.test/box/grok", "a refused claim does not use the code up");
+  // A code for a device stays for that device.
+  const laptop = (await invite({ device: "laptop" })).body;
+  assert.equal((await claim({ code: laptop.code, machine: machineOf("laptop"), device: "other", chosen: true })).body.error, "bad_device");
+  assert.equal((await claim({ code: laptop.code, machine: machineOf("laptop"), email: "bob@acme.test" })).body.error, "bad_invite", "an email that is given has to be the code's");
+
+  // How long a code lasts is the maker's choice, up to a year, or until it is used.
+  for (const minutes of [0, 1.5, -1, "15", LIMITS.inviteLongestMinutes + 1]) assert.equal((await invite({ minutes })).body.error, "bad_minutes");
+  const hour = (await invite({ minutes: 60 })).body;
+  const lasting = (await invite({ minutes: null })).body;
+  assert.equal(lasting.expires, null);
+  tick(61 * 60 * 1000);
+  assert.equal((await claim({ code: hour.code, machine: machineOf("late"), device: "late" })).body.error, "bad_invite", "a code of an hour ends after it");
+  tick(400 * 24 * 60 * 60 * 1000);
+
+  // The codes that wait are listed by id, and can be cancelled. The code itself is not kept.
+  const waiting = (await call("GET", "/v1/agents/invites", { token: ana })).body.invites;
+  assert.deepEqual(waiting.map((i: { id: string; device: string | null; expires: number | null }) => [i.id, i.device, i.expires]), [[hash(lasting.code), null, null]]);
+  assert.equal((await call("POST", "/v1/agents/invites/cancel", { token: ana, body: { id: lasting.id } })).body.state, "cancelled");
+  assert.equal((await call("POST", "/v1/agents/invites/cancel", { token: ana, body: { id: lasting.id } })).body.error, "no_such_invite");
+  assert.equal((await claim({ code: lasting.code, machine: machineOf("late"), device: "late" })).body.error, "bad_invite", "a cancelled code works no more");
+  assert.equal((await call("GET", "/v1/agents/invites", { token: ana })).body.invites.length, 0);
+
+  // An identity has at most as many codes waiting as it may have agents.
+  for (let i = 0; i < LIMITS.agentsPerAccount; i++) assert.equal((await invite({ minutes: null })).status, 201);
+  assert.equal((await invite({})).body.error, "too_many_invites");
+});
+
+test("upgrade: a relay from before codes without a device keeps the codes that wait", async () => {
+  const sql = sqliteSql(":memory:");
+  const { call } = start({ sql, joinCode: "letmein" });
+  const ana = (await call("POST", "/v1/accounts", { body: { email: "ana@acme.test", name: "Ana", device: "studio", machine: machineOf("studio"), joinCode: "letmein" } })).body.token as string;
+  const code = (await call("POST", "/v1/agents/invites", { token: ana, body: { device: "laptop" } })).body.code as string;
+  // The table as it was, with this code in it.
+  const row = sql.all<{ code_hash: string; account: string; device: string; expires_at: number }>("SELECT code_hash, account, device, expires_at FROM agent_invites")[0]!;
+  sql.run("DROP TABLE agent_invites");
+  sql.run("CREATE TABLE agent_invites (code_hash TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, expires_at INTEGER NOT NULL)");
+  sql.run("INSERT INTO agent_invites VALUES (?, ?, ?, ?)", row.code_hash, row.account, row.device, row.expires_at);
+
+  const after = start({ sql });
+  const claimed = await after.call("POST", "/v1/agents/claim", { body: { email: "ana@acme.test", code, agent: "claude", machine: machineOf("laptop") } });
+  assert.equal(claimed.body.address, "ana@acme.test/laptop/claude");
+  assert.equal((await after.call("POST", "/v1/agents/invites", { token: ana, body: { minutes: null } })).body.expires, null);
+});
+
 const token = (letter: string) => `hk_${letter.repeat(43)}`;
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 

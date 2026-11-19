@@ -442,12 +442,49 @@ test("agents: one person has an agent in Claude Code and one in Codex on one mac
   assert.match(await claude(["sent"]), /"Q-TITLE"/);
 });
 
+test("A-13: a code for no device and with the lifetime its maker chose joins any computer, and one that is set up as its maker uses no code", async () => {
+  const hal = machine("hal");
+  await hal.ok(["setup", "--email", "hal@acme.test", "--name", "Hal"]);
+  const codeIn = (printed: string) => /--invite (hi_[A-Za-z0-9_-]{22})/.exec(printed)![1]!;
+
+  // A code that names no device, which lasts until it is used.
+  const forever = await hal.ok(["agents", "invite", "--expires", "never"]);
+  assert.match(forever, /That machine becomes a device named after the computer\./);
+  assert.match(forever, /This code works once, and until it is used: cancel it with handoff agents invites cancel [0-9a-f]{8}\./);
+  const waiting = await hal.ok(["agents", "invites"]);
+  assert.match(waiting, /Invite codes that wait to be used \(1\):\n {2}[0-9a-f]{8} {2}for a device named after its computer, made .*, lasts until used\n/);
+  // A computer that is not set up joins with the code alone, as the device of its own name, and
+  // the AI that runs it gets its own agent.
+  const cloud = machine("hal-cloud");
+  assert.match(await cloud.ok(["setup", "--invite", codeIn(forever), "--harness", "grok"]), /Ready\. You are hal@acme\.test\/hal-cloud\/grok \("Hal"\)/);
+  assert.match(await hal.ok(["agents", "invites"]), /No invite code waits to be used\./);
+
+  // On a computer that is set up as the code's maker, the code is not needed: the AI gets its
+  // agent, and the code is cancelled.
+  const here = await hal.ok(["agents", "invite", "--expires", "2h"]);
+  assert.match(here, /This code works once, until \d{4}-\d\d-\d\d \d\d:\d\d UTC\./);
+  assert.match(await hal.ok(["setup", "--invite", codeIn(here)], undefined, { CODEX_THREAD_ID: "t" }), /Added the agent hal@acme\.test\/hal\/codex\.[\s\S]*The invite code was not needed on this machine, and is cancelled\./);
+  assert.match(await hal.ok(["agents", "invites"]), /No invite code waits to be used\./);
+  // A code of someone else is not used on a computer that is set up as another person.
+  const ana = machine("ana");
+  const anas = codeIn(await ana.ok(["agents", "invite"]));
+  const refused = await hal.run(["setup", "--invite", anas]);
+  assert.equal(refused.code, 3);
+  assert.match(refused.stderr, /already set up as hal@acme\.test, and the invite code is not one of hal@acme\.test's/);
+  const id = /([0-9a-f]{8}) {2}for a device named/.exec(await ana.ok(["agents", "invites"]))![1]!;
+  assert.match(await ana.ok(["agents", "invites", "cancel", id]), /Cancelled the code [0-9a-f]{8}\. It works no more\./);
+
+  assert.equal((await hal.run(["agents", "invite", "--expires", "soon"])).code, 1);
+});
+
 const laptop = machine("bob-laptop");
 
 test("A-13: one invite joins a machine as a device, and each program on it then adds its own agent with no code", async () => {
   const invite = await bob.ok(["agents", "invite", "Laptop"]);
   const code = /--invite (hi_[A-Za-z0-9_-]{22})/.exec(invite)![1]!;
-  assert.match(invite, /handoff setup --email bob@acme\.test --relay \S+ --invite /);
+  // The code says whose identity it is, so the line names no email.
+  assert.match(invite, /handoff setup --relay \S+ --invite hi_\S+\n/);
+  assert.match(invite, /This code works once, until \d{4}-\d\d-\d\d \d\d:\d\d UTC\./);
   assert.match(invite, /That machine becomes the device laptop\./);
   // A device is one machine, so an invite names a device that the identity does not have yet.
   const own = await bob.run(["agents", "invite", "bob"]);
@@ -457,9 +494,9 @@ test("A-13: one invite joins a machine as a device, and each program on it then 
   assert.match(await laptop.ok(["setup", "--email", "bob@acme.test", "--invite", code]), /Ready\. You are bob@acme\.test\/laptop\/main \("bob"\)/);
   assert.equal(laptop.config().device, "laptop");
   assert.equal((await bob.run(["agents", "invite", "laptop"])).code, 3, "nor one that another machine joined as");
-  const again = await machine("thief").run(["setup", "--email", "bob@acme.test", "--invite", code]);
+  const again = await machine("thief").run(["setup", "--invite", code]);
   assert.equal(again.code, 3);
-  assert.match(again.stderr, /bad_invite/);
+  assert.match(again.stderr, /the invite code works no more: it was used, cancelled, or ran out/);
   const taken = await machine("stranger").run(["setup", "--email", "bob@acme.test"]);
   assert.match(taken.stderr, /already has an account .* handoff agents invite/);
 
