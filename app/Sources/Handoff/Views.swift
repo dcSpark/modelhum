@@ -520,10 +520,16 @@ private struct ConversationHeader: View {
         Text(verbatim: conversation.unread > 0 ? "\(count) · \(conversation.unread) unread" : count).font(Theme.body(11)).foregroundStyle(Theme.textTertiary)
       }
       Spacer(minLength: 8)
-      if conversation.unread > 0 { Button("Mark as read", action: markRead).buttonStyle(QuietButton()) }
+      if conversation.unread > 0 {
+        Button(action: markRead) { Icon(svg: IconSVG.check, size: 14).foregroundStyle(Theme.textSecondary) }
+          .buttonStyle(QuietButton())
+          .help("Mark as read")
+          .accessibilityLabel("Mark as read")
+      }
       Button(action: delete) { Icon(svg: IconSVG.trash, size: 14).foregroundStyle(Theme.danger) }
         .buttonStyle(QuietButton())
         .help("Delete from this Mac")
+        .accessibilityLabel("Delete from this Mac")
     }
     .padding(.horizontal, 20)
     .frame(height: 56)
@@ -1074,14 +1080,36 @@ private struct AddDeviceSheet: View {
 /// The line that adds an AI wherever it runs: the installer, which gives the AI the skill and
 /// then joins with the code, so the AI gets its own agent with nothing more to approve (rule
 /// A-13). A computer that is set up as the person needs no code, and the client cancels it. One
-/// that is not becomes another of the person's devices. An AI that cannot tell Handoff which
-/// program it is says so with --harness, as the relay's own lines say.
-func addAILine(_ prompt: InstallPrompt, install: String, code: String) -> String {
+/// that is not becomes another of the person's devices. It is one line for every program: the AI
+/// puts its own program in --harness, which the installer needs for those that cannot tell
+/// Handoff which program they are, and which then tells the AI to keep passing it.
+func addAILine(install: String, code: String) -> String {
   let command = install.hasSuffix("| sh")
-    ? "\(install) -s -- --join \(code) --harness \(prompt.id)"
-    : "\(install) && ~/.handoff/bin/handoff setup --invite \(code) --harness \(prompt.id)"
-  let harness = prompt.prompt.contains("--harness") ? " After that, add `--harness \(prompt.id)` to every handoff command you run." : ""
-  return "Handoff lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address with the invite code in this command: `\(command)`. Tell me what it prints.\(harness)"
+    ? "\(install) -s -- --join \(code) --harness PROGRAM"
+    : "\(install) && ~/.handoff/bin/handoff setup --invite \(code) --harness PROGRAM"
+  let ids = programs.map(\.id)
+  return "Handoff lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address with the invite code in this command, with PROGRAM replaced by the program you run in (\(ids.dropLast().joined(separator: ", ")), or \(ids.last ?? "")): `\(command)`. Tell me what it prints."
+}
+
+/// "Works with" and the mark of each program Handoff installs its skill for, named on hover.
+private struct WorksWith: View {
+  var body: some View {
+    HStack(spacing: 10) {
+      Text("Works with").font(Theme.body(12)).foregroundStyle(Theme.textTertiary)
+      ForEach(programs, id: \.id) { program in
+        Group {
+          if let svg = ProgramIcon.svg[program.id] {
+            Icon(svg: svg, size: 16)
+          } else {
+            Text(verbatim: program.name).font(Theme.body(11))
+          }
+        }
+        .foregroundStyle(Theme.textSecondary)
+        .help(program.name)
+        .accessibilityLabel(program.name)
+      }
+    }
+  }
 }
 
 /// How long the code in a new line lasts, as the person picks it. nil is until it is used.
@@ -1093,40 +1121,23 @@ func codeSummary(_ code: WaitingCode) -> String {
   return "Made \(time(code.made)), " + (code.expires.map { "works until \(time($0))" } ?? "works until it is used")
 }
 
-/// Adding an AI to the computer on show: the line to paste into that AI, for any of the programs
-/// Handoff knows, and on this Mac the AIs installed here that one click connects.
+/// Adding an AI to the computer on show: one line to paste into any AI that Handoff knows, and
+/// on this Mac the AIs installed here that one click connects.
 private struct AddAISheet: View {
   @EnvironmentObject var model: AppModel
-  @State private var chosen: String?
 
   var body: some View {
     let device = model.shownDevice
     let thisMac = device?.thisMac ?? true
     let name = thisMac ? "this Mac" : device?.name ?? "this computer"
-    let prompts = model.config?.install?.prompts ?? []
-    // The first AI that this computer has no agent for, unless the person picked one.
-    let taken = Set((device?.agents ?? []).compactMap { agent in agent.program ?? (programs.contains { $0.id == agent.name } ? agent.name : nil) })
-    let shown = prompts.first { $0.id == chosen } ?? prompts.first { !taken.contains($0.id) } ?? prompts.first
     SheetFrame {
       Text("Add an AI").font(Theme.display(20))
-      Text(verbatim: "Paste this into the AI you want to add, on \(name) or on a computer of its own. It installs Handoff, and the invite code in it gives the AI its own address. There is nothing more to approve.")
+      Text(verbatim: "Paste this into the AI, on \(name) or another computer. It installs Handoff and gives the AI its own address, with nothing more to approve.")
         .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
-      HStack(spacing: 6) {
-        ForEach(prompts) { prompt in
-          let on = prompt.id == shown?.id
-          Button { chosen = prompt.id } label: {
-            Text(verbatim: prompt.name).font(Theme.body(12, .medium)).padding(.horizontal, 11).padding(.vertical, 5)
-              .foregroundStyle(on ? Theme.background : Theme.textSecondary)
-              .background(on ? Theme.text : Color.clear)
-              .clipShape(Capsule())
-              .overlay(Capsule().stroke(on ? Color.clear : Theme.border))
-          }
-          .buttonStyle(.plain)
-        }
-      }
-      if let shown, let install = model.config?.install {
+      WorksWith()
+      if let install = model.config?.install {
         if let code = model.aiCode {
-          CopyBox(text: addAILine(shown, install: install.command, code: code.code), mono: false)
+          CopyBox(text: addAILine(install: install.command, code: code.code), mono: false)
         } else {
           HStack(spacing: 8) {
             ProgressView().controlSize(.small)
