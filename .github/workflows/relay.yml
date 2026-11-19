@@ -120,13 +120,17 @@ jobs:
           # A name of this run's own and a port that is free, and nothing left when the step ends.
           name="handoff-relay-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           image="handoff-relay:candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          trap 'docker rm -f "$name" > /dev/null 2>&1 || true; docker rmi "$image" > /dev/null 2>&1 || true' EXIT
+          trap 'docker rm -fv "$name" > /dev/null 2>&1 || true; docker rmi "$image" > /dev/null 2>&1 || true' EXIT
           docker build --platform "$PLATFORM" -t "$image" -f relay/Dockerfile .
           files="$RUNNER_TEMP/image-releases"
           mkdir -p "$files/v1.0.0"
           printf '%s\n' v1.0.0 > "$files/latest"
           cp install.sh "$files/v1.0.0/install.sh"
-          docker run -d --platform "$PLATFORM" --name "$name" -p 127.0.0.1::8080 -e HANDOFF_DOWNLOADS_DIR=/releases -v "$files:/releases:ro" "$image"
+          chmod 755 "$files" "$files/v1.0.0"
+          chmod 644 "$files/latest" "$files/v1.0.0/install.sh"
+          docker run -d --platform "$PLATFORM" --name "$name" -p 127.0.0.1::8080 -e HANDOFF_DOWNLOADS_DIR=/releases -v /releases "$image"
+          # The daemon and the job can have different host filesystems.
+          docker cp "$files/." "$name:/releases"
           port=$(docker port "$name" 8080/tcp | head -n 1 | sed 's/.*://')
           # The port accepts connections before the relay listens, so retry every kind of failure.
           if ! curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors "http://127.0.0.1:$port/healthz"; then
