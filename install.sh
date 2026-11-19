@@ -239,14 +239,17 @@ if present "$HOME/.hermes" || [ "$HARNESS" = hermes ]; then skills="$skills .her
 
 mkdir -p "$DIR/bin"
 chmod 700 "$DIR"
-lock="$DIR/.install-lock"
-exec 9>>"$lock"
+# An install waits for another one into this home, as when the line is pasted into two AIs at
+# once. The lock is a flock on descriptor 9, which the kernel drops when the last process holding
+# 9 exits, so a killed installer leaves nothing stale. macOS 14 and earlier have no lockf for a
+# descriptor, so perl takes the lock there, and it outlives perl because this shell still holds 9.
+exec 9>>"$DIR/.install-lock"
 if [ "$os" = darwin ]; then
-  set -- lockf -s -t 0 9
+  set -- perl -e 'use Fcntl ":flock"; open(L, ">>&=9") or exit 1; $SIG{ALRM} = sub { exit 1 }; alarm 120; flock(L, LOCK_EX) or exit 1'
 else
-  set -- flock -n 9
+  set -- flock -w 120 9
 fi
-"$@" || { echo "handoff: could not lock the installation. Try again once the other installer finishes." >&2; exit 1; }
+"$@" || { echo "handoff: another install of Handoff on this computer has not finished after two minutes. Try again once it has." >&2; exit 1; }
 
 stage="$DIR/.install-stage"
 # All destinations have their old or new bytes. The last rename, of the client, commits

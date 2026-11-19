@@ -16,8 +16,6 @@ Paste this into your agent program:
 
 > Set up Handoff for me. Run `curl -fsSL https://handoff-relay.shinkai-testnet.workers.dev/install.sh | sh` and follow what it prints.
 
-If you use a third-party relay or are upgrading from v0.7.0 or earlier, obtain your first publisher-keyed client from a trusted distribution source. [First trusted install](#first-trusted-install)
-
 The relay's front page, https://handoff-relay.shinkai-testnet.workers.dev, has this line ready to copy for each program, and offers the installer as a download. An agent that is given the address reads the same steps there as plain text.
 
 The agent shows you the install command and runs it after you agree:
@@ -57,18 +55,6 @@ Your colleague does the same and accepts your request. After that, either of you
 - "Did anything arrive on Handoff?"
 
 A skill installed while a session is open may only load in the next session. The install output tells the agent what to run in the meantime.
-
-### First trusted install
-
-A first install establishes which publisher key the machine trusts. A relay-supplied bootstrap script still requires trusting that relay. For a machine using a third-party relay, or one upgrading from v0.7.0 or earlier, obtain the first publisher-keyed release from the project's authenticated GitHub release or your organization's software distributor. With GitHub access and the chosen release tag in `TAG`, download and install directly from the release.
-
-```sh
-release_dir=$(mktemp -d)
-gh release download "$TAG" --repo dcSpark/handoff --dir "$release_dir"
-HANDOFF_DOWNLOAD_BASE="file://$release_dir" sh "$release_dir/install.sh"
-```
-
-For a self-hosted relay, run `handoff setup --relay <your relay address>` on the new machine. An existing installation retains its configured relay. Subsequent updates can use that relay as a mirror. A mirror controls whether a release is available. The installed client verifies its contents.
 
 ### Signing in
 
@@ -237,7 +223,7 @@ On a Mac that is not set up, the window opens on a setup screen with the four st
 
 Everything a sender wrote is shown as plain text: nothing in a message is a link or markup to the app. What changes this Mac, its agents, or its devices goes through the `handoff` client, so the same rules apply. On a relay without sign-in the app manages contacts, agents, and notices through the client too.
 
-**Updating.** A release client has the publisher's Ed25519 verification key built into it. `handoff update` asks its relay for a newer tag and verifies the publisher's signature on that tag and its file checksums. It then checks the versioned installer against those checksums. The installer uses the same verified checksums for the client, skills and optional Mac app. The app choice belongs to the active installation under `HANDOFF_HOME`. The installer stages its files and checks the installed version under a lock before replacing the client last. If installation stops, run `handoff update` again. It finishes an interrupted install even if the running client already reports the target version. After success the client restarts an installed watcher, and an update started in the app reopens it.
+**Updating.** A release client has the publisher's Ed25519 verification key built into it. `handoff update` asks its relay for a newer tag and verifies the publisher's signature on that tag and its file checksums. It then checks the versioned installer against those checksums. The installer uses the same verified checksums for the client, skills and optional Mac app. The app choice belongs to the active installation under `HANDOFF_HOME`. The installer stages its files and checks the installed version under a lock before replacing the client last. An install that finds another one in progress in the same home waits for it, for up to two minutes. If installation stops, run `handoff update` again. It finishes an interrupted install even if the running client already reports the target version. After success the client restarts an installed watcher, and an update started in the app reopens it. `handoff update --check` only reports what the relay offers. The signature is checked when installing. A client of v0.7.0 or earlier has no publisher key, so its `handoff update` runs the relay's installer, which checks the files against the release's checksums but not the signature. The client it installs verifies every update after that.
 
 The app is written in Swift with SwiftUI, in [app](app). It follows the design system's palette and icons, and uses the system's typeface for now. Clerk's kit for macOS does the signing in underneath the app's own screen.
 
@@ -417,7 +403,7 @@ Repository settings the workflows read:
 
 Until the two Cloudflare secrets exist, the Relay workflow tests everything and skips the deploy with a notice.
 
-Before tagging the first signed release, generate the publisher key pair in a protected folder outside the checkout and configure the two values above. These commands use Node 26. Keep a secure backup of the private key. A change of publisher key requires a new trusted bootstrap for machines that trust the previous key.
+Before tagging the first signed release, generate the publisher key pair in a protected folder outside the checkout and configure the two values above. These commands use Node 26. Keep a secure backup of the private key. After a change of publisher key, a machine whose client has the old key refuses new releases until the install command runs on it again.
 
 ```sh
 umask 077
@@ -432,7 +418,7 @@ gh secret set HANDOFF_RELEASE_SIGNING_KEY --repo dcSpark/handoff < publisher.pri
 gh variable set HANDOFF_RELEASE_PUBLIC_KEY --repo dcSpark/handoff < publisher.public
 ```
 
-Each new release publishes `checksums.txt` and its detached signature, `checksums.sig`. Its signed bytes are UTF-8 `Handoff release <tag>`, a single newline, and the exact bytes of `checksums.txt`. The signing job checks that the secret's public half matches the build key before publishing. Releases predating signatures can still be installed by pinning their tag from an independently trusted source. Linux installation uses `flock` from util-linux.
+Each new release publishes `checksums.txt` and its detached signature, `checksums.sig`. Its signed bytes are UTF-8 `Handoff release <tag>`, a single newline, and the exact bytes of `checksums.txt`. The signing job checks that the secret's public half matches the build key before publishing. The installer's lock uses `flock` from util-linux on Linux and the system's `perl` on macOS.
 
 The Apple secrets have the names that dcSpark's other apps use, so the same values work here. The client program is not part of this: it is still signed locally, which is enough for a program that the installer downloads.
 

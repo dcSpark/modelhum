@@ -108,17 +108,18 @@ export async function update(args: Args): Promise<void> {
   const active = start && isNewer(start.startsWith("v") ? start : `v${start}`, VERSION) ? start : VERSION;
   const found = await look(pending, active);
   const { relay, current, latest, available } = found;
-  const tag = `v${latest}`;
-  const base = `${relay}/download/${tag}`;
-  const checksums = available ? await releaseChecksums(base, tag) : null;
 
-  if (flag(args, "check") === "true" || checksums === null) {
+  // A check only reports what the relay offers. The publisher's signature is checked before installing.
+  if (flag(args, "check") === "true" || !available) {
     if (flag(args, "json") === "true") return out(JSON.stringify({ current, latest, available }));
     if (available && latest === current) return out(`The Handoff ${latest} update was interrupted. Finish it with: handoff update`);
     if (available) return out(`Handoff ${latest} is out, and this machine has ${current}. Update with: handoff update`);
     return out(current === latest ? `This machine has Handoff ${current}, which is the latest release.` : `This machine has Handoff ${current}. The latest release is ${latest}, so there is nothing to update.`);
   }
 
+  const tag = `v${latest}`;
+  const base = `${relay}/download/${tag}`;
+  const checksums = await releaseChecksums(base, tag);
   const script = await download(`${base}/install.sh`, "the published installer");
   const installerLine = `${createHash("sha256").update(script).digest("hex")}  install.sh`;
   if (!checksums.toString().split("\n").includes(installerLine)) throw new Exit(EXIT.refused, "the installer does not match the publisher's checksum. Nothing was installed.");

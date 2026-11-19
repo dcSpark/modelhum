@@ -84,9 +84,10 @@ test("update installs a publisher-signed release from a release-only relay", asy
   assert.equal(readFileSync(join(kim.userHome, ".claude/skills/handoff/SKILL.md"), "utf8"), "Handoff skill for " + tag);
 });
 
-test("an unsigned release, another publisher, and an installer with a different digest are refused", async () => {
+test("an unsigned release, another publisher, and an installer with a different digest are refused when installing, not when checking", async () => {
   for (const [source, complaint] of [[unsigned, /checksums/], [untrusted, /signature/], [replaced, /installer.*checksum/]] as const) {
     const computer = source.machine("refused");
+    assert.equal(JSON.parse(await computer.ok(["update", "--check", "--json"])).available, true);
     const result = await computer.run(["update"], undefined, { HANDOFF_RELEASE_PUBLIC_KEY: another.publisher });
     assert.notEqual(result.code, 0);
     assert.match(result.stderr, complaint);
