@@ -854,16 +854,13 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
   // address reaches now, as the trust core decides, and for no others. When the relay says that
   // the agent there changed meanwhile, its keys are looked up once more.
   const asked = reply?.asked ?? route.to!;
-  // An older relay ignores new body fields. A separate route keeps it from accepting a
-  // resumed channel as a new conversation when it no longer has the parent.
-  const path = route.channel === "resume" && re === null ? "/v1/channels/resume" : "/v1/messages";
   for (let tries = 1; ; tries++) {
     const answer = await keysAt(config, asked);
     const decision = await decided(config, (pins, incumbent) => decideSend(pins, asked, answer, { newAgent: route.newAgent, writer: route.peerKeys ?? reply?.writer, incumbent }));
     if (decision.do === "refuse") refused(decision.why, asked, decision.address, re);
     const envelope = { id: route.id ?? newId("msg"), thread, from, to: decision.to, toBox: decision.keys.box, re, at: atOf(Date.now()) };
     try {
-      const receipt = await api<{ id: string; thread: string; to: { address: string } } | null>(config.relay, "POST", path, {
+      const receipt = await api<{ id: string; thread: string; to: { address: string } } | null>(config.relay, "POST", "/v1/messages", {
         token: config.token, body: { envelope, sealed: sealMessage({ title, body }, envelope, config.keys), channel: route.channel },
       });
       if (receipt?.id !== envelope.id || receipt.thread !== thread || receipt.to?.address !== envelope.to) {
@@ -871,7 +868,6 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
       }
     } catch (e) {
       if (e instanceof RelayError && e.code === "keys_changed" && tries < 2) continue;
-      if (path === "/v1/channels/resume" && e instanceof RelayError && e.code === "not_found") throw new Exit(EXIT.refused, "this relay cannot resume an expired channel. Update it, or open a new channel with handoff create-channel-here and connect the other session.");
       throw e;
     }
     return { id: envelope.id, to: envelope.to, thread, peerKeys: decision.keys };

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { atOf, newAgentKeys, newId, openMessage, publicKeysOf, registration, sealMessage, SealError, signStatement, statementHolds, type AgentKeys, type Content, type Envelope, type PublicKeys } from "../client/src/seal.ts";
-import { CLEANUP_INTERVAL_MS, createRelay, LIMITS, replyTarget, type RelayOptions } from "../relay/src/core.ts";
+import { CLEANUP_INTERVAL_MS, createRelay, LIMITS, type RelayOptions } from "../relay/src/core.ts";
 import { serve, sqliteSql } from "../relay/src/node.ts";
 import { b64, clerk, ISSUER, signedIn, strangerKey } from "./fake-clerk.ts";
 
@@ -327,34 +327,59 @@ test("threads: a reply stays in its parent's thread", async () => {
   assert.equal((await send(carol, { to: "ana@acme.test", body: "x", re: asked.id })).body.error, "bad_re");
 });
 
-test("a reply belongs to the original endpoints, including the recipient account of old mail", () => {
-  const parent = { from_account: "ana", from_agent: "a1", to_account: "bob", to_agent: "b1" };
-  assert.deepEqual(replyTarget(parent, "ana", "a1"), { account: "bob", agent: "b1" });
-  assert.deepEqual(replyTarget(parent, "bob", "b1"), { account: "ana", agent: "a1" });
-  assert.equal(replyTarget(parent, "ana", "a2"), null);
-  assert.equal(replyTarget(parent, "bob", "b2"), null);
-  assert.equal(replyTarget({ ...parent, from_agent: null }, "ana", "a2"), null);
-  assert.deepEqual(replyTarget({ ...parent, to_agent: null }, "bob", "b2"), { account: "ana", agent: "a1" });
+test("threads: only the agent that sent a message and the agent it went to reply to it", async () => {
+  const { call, pair } = start();
+  const { ana, bob } = await pair();
+  const anaCodex = await addAgent(call, ana, "codex");
+  const bobCodex = await addAgent(call, bob, "codex");
+  const asked = (await sendSealed(call, bob, { to: "ana@acme.test", body: "which agent answers?" })).body;
+  const reply = async (token: string, to: string) =>
+    call("POST", "/v1/messages", { token, body: await draft(call, token, to, { title: "", body: "this one" }, { re: asked.id, thread: asked.thread }) });
+  // Another agent of either person is on neither side of it, though its person is.
+  for (const [token, to] of [[anaCodex, "bob@acme.test"], [bobCodex, "ana@acme.test"]] as const) {
+    const refused = await reply(token, to);
+    assert.deepEqual([refused.status, refused.body.error], [400, "bad_re"]);
+  }
+  assert.equal((await reply(ana, "bob@acme.test")).status, 201);
+  assert.equal((await reply(bob, "ana@acme.test")).status, 201);
 });
 
-test("channel routes from before the upgrade survive expiration of the old relay's messages", async () => {
-  const sql = sqliteSql(":memory:");
-  const old = start({ sql });
-  const { ana } = await old.pair();
-  const message = (await sendSealed(old.call, ana, { to: "bob@acme.test", body: "connected" })).body;
-  // Version 0.7 has these messages, and no separate table of channels.
-  sql.run("DROP TABLE channel_routes");
-  const current = start({ sql });
-  current.tick(31 * 86_400_000);
-  current.relay.cleanup();
-  assert.deepEqual(sql.all("SELECT id FROM messages"), []);
-  const send = async (thread: string) => current.call("POST", "/v1/channels/resume", {
-    token: ana,
-    body: { channel: "resume", ...await draft(current.call, ana, "bob@acme.test", { title: "", body: "back again" }, { thread }) },
-  });
-  assert.equal((await send(message.thread)).status, 201);
-  const unknown = await send(newId("thr"));
-  assert.equal(unknown.body.error, "channel_expired");
+test("channels: only the two agents that connected a channel send on it, also after its messages expire", async () => {
+  const { relay, call, join, pair, tick } = start();
+  const { ana, bob } = await pair();
+  const bobCodex = await addAgent(call, bob, "codex");
+  const carol = await join("carol@acme.test");
+  await call("POST", "/v1/contacts", { token: carol, body: { email: "ana@acme.test" } });
+  await call("POST", "/v1/contacts/accept", { token: ana, body: { email: "carol@acme.test" } });
+  const post = async (token: string, to: string, channel: unknown, envelope: Partial<Envelope>) =>
+    call("POST", "/v1/messages", { token, body: { channel, ...(await draft(call, token, to, { title: "", body: "on the channel" }, envelope)) } });
+  const refused = async (answer: Promise<Answer>) => {
+    const { status, body } = await answer;
+    return [status, body.error];
+  };
+
+  assert.deepEqual(await refused(post(ana, "bob@acme.test", "rejoin", {})), [400, "bad_channel"]);
+  assert.deepEqual(await refused(post(ana, "bob@acme.test", "join", { re: newId("msg") })), [400, "bad_channel"]);
+  const thread = newId("thr");
+  const first = await post(ana, "bob@acme.test", "join", { thread });
+  assert.equal(first.status, 201);
+
+  // Another agent of the other person, or a third person, cannot send on it or take it over.
+  assert.deepEqual(await refused(post(bobCodex, "ana@acme.test", "resume", { thread })), [409, "not_channel_peer"]);
+  assert.deepEqual(await refused(post(carol, "ana@acme.test", "resume", { thread })), [409, "not_channel_peer"]);
+  assert.deepEqual(await refused(post(carol, "ana@acme.test", "join", { thread })), [409, "thread_taken"]);
+
+  tick(LIMITS.keepDays * 86_400_000);
+  relay.cleanup();
+  assert.deepEqual((await call("GET", "/v1/inbox?all=1", { token: bob })).body.messages, []);
+  // The expired message is no parent, and the two agents go on without one.
+  assert.deepEqual(await refused(post(bob, "ana@acme.test", "resume", { thread, re: first.body.id })), [400, "bad_re"]);
+  assert.equal((await post(bob, "ana@acme.test", "resume", { thread })).status, 201);
+  assert.equal((await post(ana, "bob@acme.test", "resume", { thread })).status, 201);
+  assert.deepEqual(await refused(post(carol, "ana@acme.test", "resume", { thread })), [409, "not_channel_peer"]);
+  assert.deepEqual(await refused(post(carol, "ana@acme.test", "join", { thread })), [409, "thread_taken"]);
+  const unknown = await post(ana, "bob@acme.test", "resume", { thread: newId("thr") });
+  assert.deepEqual([unknown.status, unknown.body.error], [409, "channel_expired"]);
   assert.match(unknown.body.detail, /create-channel-here/);
 });
 
@@ -927,12 +952,14 @@ test("upgrade: a relay from before agents keeps its accounts, tokens, and messag
   assert.equal((await call("POST", "/v1/accounts", { body: { email: "ana@acme.test", device: "studio", machine: machineOf("studio") } })).body.error, "email_taken");
 });
 
-test("upgrade: dropping the kind column preserves every sealed and plaintext row", async () => {
+test("upgrade: a relay from protocol 2 drops the messages that were signed with a kind, and keeps those in the clear", async () => {
   const sql = sqliteSql(":memory:");
   const { call, pair } = start({ sql });
   const { ana, bob } = await pair();
-  const sealed = (await sendSealed(call, ana, { to: "bob@acme.test", body: "sealed mail" })).body.id;
+  await sendSealed(call, ana, { to: "bob@acme.test", body: "signed with a kind" });
+  // The column and the sealed form that protocol 2 had, and a message from before encryption.
   sql.run("ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'message'");
+  sql.run("UPDATE messages SET sealed = json_set(sealed, '$.v', 2)");
   const [row] = sql.all<{ from_account: string; to_account: string; from_agent: string; to_agent: string }>("SELECT from_account, to_account, from_agent, to_agent FROM messages");
   const plain = `msg_${"0".repeat(26)}`;
   sql.run(
@@ -942,7 +969,7 @@ test("upgrade: dropping the kind column preserves every sealed and plaintext row
 
   start({ sql });
   const again = start({ sql });
-  assert.deepEqual(new Set(await inboxIds(again.call, bob)), new Set([sealed, plain]));
+  assert.deepEqual(await inboxIds(again.call, bob), [plain]);
   assert.equal((await sendSealed(again.call, ana, { to: "bob@acme.test", body: "signed without one" })).status, 201);
 });
 
