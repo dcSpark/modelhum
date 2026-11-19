@@ -382,10 +382,47 @@ private let clock: DateFormatter = {
 /// open them, so the relay cannot show a person the rest.
 private let onlyThisMac = "These are the conversations of the agents on this Mac. What your agents on other devices send and receive is shown on those devices."
 
+/// What the person asked to delete from this Mac's view, while they confirm it.
+private enum Deleting: Identifiable {
+  case conversation(Conversation)
+  case message(Message)
+
+  var id: String {
+    switch self {
+    case .conversation(let conversation): conversation.id
+    case .message(let message): message.id
+    }
+  }
+}
+
 struct ConversationsView: View {
   @EnvironmentObject var model: AppModel
+  @State private var deleting: Deleting?
 
   var body: some View {
+    content
+      .confirmationDialog(deletingTitle, isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { target in
+        Button("Delete", role: .destructive) { Task { await model.delete(target.id) } }
+        Button("Cancel", role: .cancel) {}
+      } message: { target in
+        switch target {
+        case .conversation:
+          Text("This Mac stops showing its messages. What your agents here had not read of it is marked read, and the sender sees it as read. The other side keeps its copy, and a new message in this conversation shows it again.")
+        case .message:
+          Text("This Mac stops showing it. If your agents here had not read it, it is marked read, and the sender sees it as read. The other side keeps its copy.")
+        }
+      }
+  }
+
+  private var deletingTitle: String {
+    switch deleting {
+    case .conversation(let conversation): "Delete the conversation with \(counterpart(conversation.last)) from this Mac?"
+    case .message: "Delete this message from this Mac?"
+    case nil: ""
+    }
+  }
+
+  @ViewBuilder private var content: some View {
     if let problem = model.clientProblem {
       Empty(icon: IconSVG.warning, title: "The handoff client gave no answer", text: problem.message)
     } else if !model.hasAgentHere {
@@ -405,6 +442,10 @@ struct ConversationsView: View {
             ForEach(model.conversations) { conversation in
               ConversationRow(conversation: conversation, selected: conversation.id == model.selectedThread)
                 .onTapGesture { Task { await model.select(conversation) } }
+                .contextMenu {
+                  if conversation.unread > 0 { Button("Mark as read") { Task { await model.markRead(conversation.id) } } }
+                  Button("Delete from this Mac…", role: .destructive) { deleting = .conversation(conversation) }
+                }
             }
           }
           .padding(8)
@@ -412,12 +453,26 @@ struct ConversationsView: View {
         .frame(width: 300)
         .background(Theme.background)
         Rectangle().fill(Theme.divider).frame(width: 1)
-        ScrollView {
-          VStack(alignment: .leading, spacing: 12) {
-            ForEach(model.messages) { MessageCard(message: $0) }
+        VStack(spacing: 0) {
+          if let shown = model.conversations.first(where: { $0.id == model.selectedThread }) {
+            HStack(spacing: 8) {
+              Text(verbatim: counterpart(shown.last)).font(Theme.body(13, .semibold)).lineLimit(1)
+              Spacer()
+              if shown.unread > 0 { Button("Mark as read") { Task { await model.markRead(shown.id) } }.buttonStyle(QuietButton()) }
+              Button { deleting = .conversation(shown) } label: { Text("Delete…").foregroundStyle(Theme.danger) }.buttonStyle(QuietButton())
+            }
+            .padding(.horizontal, 20).padding(.vertical, 10)
+            Rectangle().fill(Theme.divider).frame(height: 1)
           }
-          .padding(20)
-          .frame(maxWidth: .infinity, alignment: .leading)
+          ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+              ForEach(model.messages) { message in
+                MessageCard(message: message, markRead: { Task { await model.markRead(message.id) } }, delete: { deleting = .message(message) })
+              }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+          }
         }
       }
     }
@@ -462,6 +517,12 @@ struct ConversationRow: View {
 
 struct MessageCard: View {
   let message: Message
+  /// Marks it read, and asks to delete it from this Mac (rule P-16). Without them, the card has no actions.
+  var markRead: (() -> Void)? = nil
+  var delete: (() -> Void)? = nil
+
+  /// Whether an agent on this Mac has yet to read it.
+  private var unread: Bool { message.incoming && message.state != "read" }
 
   /// How far the message got, in the words of the screen.
   private var progress: (text: String, color: Color) {
@@ -495,6 +556,16 @@ struct MessageCard: View {
       case .held(let why):
         // The reason is the client's own words, and holds nothing that a sender wrote.
         Text(verbatim: "Held and not shown, because \(why).").font(Theme.body(13)).foregroundStyle(Theme.warning).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        // No agent can open a held message, so only the person can put it away.
+        if markRead != nil || delete != nil {
+          HStack(spacing: 8) {
+            Text(unread ? "No agent can open it, so it stays unread until you mark it read or delete it." : "No agent can open it.")
+              .font(Theme.body(11)).foregroundStyle(Theme.textTertiary).fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            if unread, let markRead { Button("Mark as read", action: markRead).buttonStyle(QuietButton()) }
+            if let delete { Button(action: delete) { Text("Delete…").foregroundStyle(Theme.danger) }.buttonStyle(QuietButton()) }
+          }
+        }
       case .open(let title, let text):
         if !title.isEmpty { Text(verbatim: title).font(Theme.body(13, .semibold)).textSelection(.enabled) }
         Text(verbatim: text).font(Theme.body(13)).foregroundStyle(Theme.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
@@ -502,6 +573,10 @@ struct MessageCard: View {
       if !message.encrypted {
         Text("Sent before Handoff encrypted messages, so the relay could read it.").font(Theme.body(11)).foregroundStyle(Theme.textTertiary)
       }
+    }
+    .contextMenu {
+      if unread, let markRead { Button("Mark as read", action: markRead) }
+      if let delete { Button("Delete from this Mac…", role: .destructive, action: delete) }
     }
   }
 }
@@ -1493,6 +1568,7 @@ struct CodeField: View {
 
 struct SettingsView: View {
   @EnvironmentObject var model: AppModel
+  @State private var restoring = false
 
   var body: some View {
     Page(title: "Settings") {
@@ -1578,6 +1654,24 @@ struct SettingsView: View {
           Button("Export logs") { Task { await model.exportLogs() } }.buttonStyle(QuietButton())
         }
       }
+
+      Card {
+        Text("Factory settings").font(Theme.body(13, .semibold))
+        Text("Start over on this Mac, as Handoff was when it was installed. This removes this Mac and its agents from your account, forgets their keys and conversations here, stops the background watcher, signs you out, and opens the setup screen. Your other computers and your contacts stay.")
+          .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 8) {
+          Spacer()
+          if model.resetting { ProgressView().controlSize(.small) }
+          Button { restoring = true } label: { Text("Restore to factory settings…").foregroundStyle(Theme.danger) }
+            .buttonStyle(QuietButton()).disabled(model.resetting)
+        }
+      }
+    }
+    .confirmationDialog("Restore Handoff on this Mac to factory settings?", isPresented: $restoring, titleVisibility: .visible) {
+      Button("Restore", role: .destructive) { Task { await model.factoryReset() } }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("This Mac's agents stop working, and what they had not read can no longer be read by anyone. When you set this Mac up again, its agents get new keys, so your contacts' machines ask before they write to them again.")
     }
   }
 }

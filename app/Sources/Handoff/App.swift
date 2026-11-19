@@ -214,6 +214,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   ///   check-updates, update
   ///   export-logs                                   has the client write `handoff logs` into a file
   ///   thread <thread-id>                            selects a conversation
+  ///   mark-read <thread-id>|<message-id>            marks what this Mac's agents have not read of it as read
+  ///   delete <thread-id>|<message-id>               deletes it from this Mac's view, as the person confirmed it
+  ///   factory-reset                                 Restore to factory settings, as the person confirmed it
   ///   finish-onboarding                             leaves the setup screen for Devices
   ///   open-add-device                               opens Add device, in Devices
   ///   open-add-ai                                   opens Add an AI, for the computer on show
@@ -284,6 +287,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     case "thread":
       model.selectedThread = value(0)
       await model.loadThread()
+    case "mark-read": await model.markRead(value(0))
+    case "delete": await model.delete(value(0))
+    case "factory-reset": await model.factoryReset()
     case "export-logs": await model.exportLogs()
     case "finish-onboarding": model.finishOnboarding()
     case "open-add-device": model.addingDevice = true
