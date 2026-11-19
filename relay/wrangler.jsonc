@@ -4,6 +4,7 @@
   "name": "handoff-relay",
   "main": "src/worker.ts",
   "compatibility_date": "2025-06-01",
+  "triggers": { "crons": ["0 * * * *"] },
   "durable_objects": {
     "bindings": [{ "name": "RELAY", "class_name": "RelayObject" }]
   },

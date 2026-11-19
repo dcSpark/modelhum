@@ -55,6 +55,10 @@ export class RelayObject extends DurableObject<Env> {
     // Cloudflare sets this header itself, over whatever the caller sent.
     return this.relay.handle(request, request.headers.get("cf-connecting-ip") ?? undefined);
   }
+
+  cleanup(): void {
+    this.relay.cleanup();
+  }
 }
 
 /** The release files, read from the R2 bucket. */
@@ -72,6 +76,9 @@ function bucketStore(bucket: R2Bucket): FileStore {
 }
 
 export default {
+  async scheduled(_event: unknown, env: Env): Promise<void> {
+    await env.RELAY.get(env.RELAY.idFromName("relay")).cleanup();
+  },
   async fetch(request: Request, env: Env): Promise<Response> {
     // A release's file is answered here, so a large download does not pass through the object.
     if (env.DOWNLOADS) {

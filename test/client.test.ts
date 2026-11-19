@@ -345,6 +345,42 @@ test("P-10: contacts verify and whoami --key print the same code for an agent's 
   assert.match(unknown.stderr, /remembers no keys for ana@acme\.test\/ana\/codex yet/);
 });
 
+test("P-10: a reported mismatch blocks sends and reads in later commands, after a rename too, until the codes match", async () => {
+  const writer = machine("compare-writer");
+  const reader = machine("compare-reader");
+  const from = "writer@compare.test";
+  const to = "reader@compare.test";
+  await writer.ok(["setup", "--email", from]);
+  await reader.ok(["setup", "--email", to]);
+  await writer.ok(["connect", to]);
+  await reader.ok(["accept", from]);
+  const id = messageId(await writer.ok(["send", "--to", to, "--new-agent"], "A signed note"));
+  await reader.ok(["read", id]);
+  const address = from + "/compare-writer/main";
+  const differ = await reader.run(["contacts", "verify", address, "--differ"]);
+  assert.equal(differ.code, 3);
+  assert.match(differ.stdout, /differs from the one that agent's machine shows/);
+
+  // Each send names --new-agent, so a first use cannot be what refuses it.
+  const sent = await reader.run(["send", "--to", from, "--new-agent"], "After the comparison");
+  assert.equal(sent.code, 3);
+  assert.match(sent.stderr, /the person reported a different key code for writer@compare\.test\/compare-writer\/main\. Compare the codes again before sending/);
+  const held = await reader.run(["read", id, "--release"]);
+  assert.equal(held.code, 3);
+  assert.match(held.stdout, /the person reported a different key code for writer@compare\.test\/compare-writer\/main/);
+  assert.doesNotMatch(held.stdout, /A signed note/);
+
+  await writer.ok(["agents", "rename", "main", "renamed"]);
+  const renamed = from + "/compare-writer/renamed";
+  assert.match(await reader.ok(["contacts", "verify", renamed]), CODE);
+  const afterRename = await reader.run(["send", "--to", renamed, "--new-agent"], "Before the codes match");
+  assert.equal(afterRename.code, 3);
+  assert.match(afterRename.stderr, /the person reported a different key code for writer@compare\.test\/compare-writer\/renamed\. Compare the codes again before sending/);
+  await reader.ok(["contacts", "verify", renamed, "--same"]);
+  assert.equal(wrapped(await reader.ok(["read", id])), "A signed note");
+  await reader.ok(["send", "--to", from], "Confirmed again");
+});
+
 test("P-8: when an agent's keys change, nothing is sent to it and nothing from it is shown, until the person trusts the new keys", async () => {
   // Gus's machine is set up again, which gives his agent new keys (rule P-12).
   const before = gus.config();

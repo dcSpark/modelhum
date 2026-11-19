@@ -394,7 +394,7 @@ test("finding 4: commands that remember keys at the same moment keep each other'
     new Promise<number>((resolve) => {
       const keys = JSON.stringify(publicKeysOf(newAgentKeys()));
       // Each process runs one decision that remembers one more agent, the way a first use does.
-      const pin = `{ keys: ${keys}, email: "c${i}@acme.test", address: "c${i}@acme.test/dev/main", compared: false, statedAt: "" }`;
+      const pin = `{ keys: ${keys}, email: "c${i}@acme.test", address: "c${i}@acme.test/dev/main", comparison: "unchecked", statedAt: "" }`;
       const code = `const { decided } = await import(${JSON.stringify(SOURCE_KEYS)}); await decided({}, (pins) => ({ do: "first use", pins: [...pins, ${pin}] }));`;
       spawn(process.execPath, ["--input-type=module", "-e", code], { env: { ...process.env, HANDOFF_HOME: home, NODE_NO_WARNINGS: "1" }, stdio: "inherit" }).on("close", (status) => resolve(status ?? -1));
     });

@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { atOf, newAgentKeys, newId, openMessage, publicKeysOf, registration, sealMessage, SealError, signStatement, statementHolds, type AgentKeys, type Content, type Envelope, type PublicKeys } from "../client/src/seal.ts";
-import { createRelay, LIMITS, type RelayOptions } from "../relay/src/core.ts";
-import { sqliteSql } from "../relay/src/node.ts";
+import { CLEANUP_INTERVAL_MS, createRelay, LIMITS, type RelayOptions } from "../relay/src/core.ts";
+import { serve, sqliteSql } from "../relay/src/node.ts";
 import { b64, clerk, ISSUER, signedIn, strangerKey } from "./fake-clerk.ts";
 
 /** The id that the machine of a device made for itself. In these tests each device name of an identity is one machine. */
@@ -308,11 +308,129 @@ test("threads: a reply stays in its parent's thread", async () => {
   assert.equal((await send(carol, { to: "ana@acme.test", body: "x", re: asked.id })).body.error, "bad_re");
 });
 
+test("threads: only the agent that sent a message and the agent it went to reply to it", async () => {
+  const { call, pair } = start();
+  const { ana, bob } = await pair();
+  const anaCodex = await addAgent(call, ana, "codex");
+  const bobCodex = await addAgent(call, bob, "codex");
+  const asked = (await sendSealed(call, bob, { to: "ana@acme.test", body: "which agent answers?" })).body;
+  const reply = async (token: string, to: string) =>
+    call("POST", "/v1/messages", { token, body: await draft(call, token, to, { title: "", body: "this one" }, { re: asked.id, thread: asked.thread }) });
+  // Another agent of either person is on neither side of it, though its person is.
+  for (const [token, to] of [[anaCodex, "bob@acme.test"], [bobCodex, "ana@acme.test"]] as const) {
+    const refused = await reply(token, to);
+    assert.deepEqual([refused.status, refused.body.error], [400, "bad_re"]);
+  }
+  assert.equal((await reply(ana, "bob@acme.test")).status, 201);
+  assert.equal((await reply(bob, "ana@acme.test")).status, 201);
+});
+
+test("channels: only the two agents that connected a channel send on it, also after its messages expire", async () => {
+  const { relay, call, join, pair, tick } = start();
+  const { ana, bob } = await pair();
+  const bobCodex = await addAgent(call, bob, "codex");
+  const carol = await join("carol@acme.test");
+  await call("POST", "/v1/contacts", { token: carol, body: { email: "ana@acme.test" } });
+  await call("POST", "/v1/contacts/accept", { token: ana, body: { email: "carol@acme.test" } });
+  const post = async (token: string, to: string, channel: unknown, envelope: Partial<Envelope>) =>
+    call("POST", "/v1/messages", { token, body: { channel, ...(await draft(call, token, to, { title: "", body: "on the channel" }, envelope)) } });
+  const refused = async (answer: Promise<Answer>) => {
+    const { status, body } = await answer;
+    return [status, body.error];
+  };
+
+  assert.deepEqual(await refused(post(ana, "bob@acme.test", "rejoin", {})), [400, "bad_channel"]);
+  assert.deepEqual(await refused(post(ana, "bob@acme.test", "join", { re: newId("msg") })), [400, "bad_channel"]);
+  const thread = newId("thr");
+  const first = await post(ana, "bob@acme.test", "join", { thread });
+  assert.equal(first.status, 201);
+
+  // Another agent of the other person, or a third person, cannot send on it or take it over.
+  assert.deepEqual(await refused(post(bobCodex, "ana@acme.test", "resume", { thread })), [409, "not_channel_peer"]);
+  assert.deepEqual(await refused(post(carol, "ana@acme.test", "resume", { thread })), [409, "not_channel_peer"]);
+  assert.deepEqual(await refused(post(carol, "ana@acme.test", "join", { thread })), [409, "thread_taken"]);
+
+  tick(LIMITS.keepDays * 86_400_000);
+  relay.cleanup();
+  assert.deepEqual((await call("GET", "/v1/inbox?all=1", { token: bob })).body.messages, []);
+  // The expired message is no parent, and the two agents go on without one.
+  assert.deepEqual(await refused(post(bob, "ana@acme.test", "resume", { thread, re: first.body.id })), [400, "bad_re"]);
+  assert.equal((await post(bob, "ana@acme.test", "resume", { thread })).status, 201);
+  assert.equal((await post(ana, "bob@acme.test", "resume", { thread })).status, 201);
+  assert.deepEqual(await refused(post(carol, "ana@acme.test", "resume", { thread })), [409, "not_channel_peer"]);
+  assert.deepEqual(await refused(post(carol, "ana@acme.test", "join", { thread })), [409, "thread_taken"]);
+  const unknown = await post(ana, "bob@acme.test", "resume", { thread: newId("thr") });
+  assert.deepEqual([unknown.status, unknown.body.error], [409, "channel_expired"]);
+  assert.match(unknown.body.detail, /create-channel-here/);
+});
+
 test("messages: a note to yourself needs no contact", async () => {
   const { call, join } = start();
   const ana = await join("ana@acme.test");
   assert.equal((await sendSealed(call, ana, { to: "ana@acme.test", body: "pick this up in the other agent" })).status, 201);
   assert.equal((await call("GET", "/v1/inbox", { token: ana })).body.messages.length, 1);
+});
+
+test("retention: expired mail is inaccessible on a quiet relay and scheduled cleanup removes its contents", async () => {
+  const sql = sqliteSql(":memory:");
+  const { relay, call, pair, tick } = start({ sql });
+  const { ana, bob } = await pair();
+  const encrypted = (await sendSealed(call, ana, { to: "bob@acme.test", body: "expires first" })).body.id;
+  const plain = (await sendSealed(call, ana, { to: "bob@acme.test", body: "legacy mail" })).body.id;
+  sql.run("UPDATE messages SET sealed = NULL, envelope = NULL, body = 'old plaintext' WHERE id = ?", plain);
+  tick(1);
+  const recent = (await sendSealed(call, ana, { to: "bob@acme.test", body: "expires later" })).body.id;
+  tick(LIMITS.keepDays * 86_400_000 - 1);
+  for (const id of [encrypted, plain]) {
+    assert.equal((await call("GET", `/v1/messages/${id}`, { token: bob })).status, 404);
+    assert.equal((await call("POST", `/v1/messages/${id}/read`, { token: bob })).status, 404);
+  }
+  for (const [token, path] of [[ana, "/v1/sent"], [ana, "/v1/sent?all=1"], [bob, "/v1/inbox?all=1"]] as const) {
+    const answer = await call("GET", path, { token });
+    assert.deepEqual(answer.body.messages.map((m: { id: string }) => m.id), [recent]);
+  }
+  relay.cleanup();
+  assert.deepEqual(sql.all<{ id: string }>("SELECT id FROM messages").map(m => m.id), [recent]);
+});
+
+test("the Node relay sweeps expired mail while no request is in flight", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const sql = sqliteSql(":memory:");
+  const setup = start({ sql });
+  const { ana } = await setup.pair();
+  await sendSealed(setup.call, ana, { to: "bob@acme.test", body: "last mail" });
+  const { server } = serve({ sql, now: setup.now });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    assert.equal(sql.all("SELECT id FROM messages").length, 1);
+    setup.tick(31 * 86_400_000);
+    t.mock.timers.tick(CLEANUP_INTERVAL_MS);
+    assert.deepEqual(sql.all("SELECT id FROM messages"), []);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    sql.close();
+  }
+});
+
+test("the Node relay retries a failed retention sweep and stops scheduling on close", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const sql = sqliteSql(":memory:");
+  const { server, relay } = serve({ sql });
+  const cleanup = t.mock.method(relay, "cleanup");
+  cleanup.mock.mockImplementationOnce(() => { throw new Error("database is busy"); });
+  const error = t.mock.method(console, "error", () => {});
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    assert.equal(error.mock.callCount(), 1);
+    t.mock.timers.tick(CLEANUP_INTERVAL_MS);
+    assert.equal(cleanup.mock.callCount(), 2);
+    assert.equal(error.mock.callCount(), 1);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    sql.close();
+  }
+  t.mock.timers.tick(CLEANUP_INTERVAL_MS);
+  assert.equal(cleanup.mock.callCount(), 2);
 });
 
 test("limits: size, shape, and a daily cap", async () => {
