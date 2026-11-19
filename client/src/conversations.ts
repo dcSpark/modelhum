@@ -61,6 +61,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { listInbox } from "./inbox.ts";
 import { MESSAGE_ID, openAs, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
 import { api, Exit, EXIT, flag, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, settle, withLock, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
 import { INVISIBLE } from "./scan.ts";
@@ -107,7 +108,7 @@ async function known(configs: Config[]): Promise<Map<string, Known>> {
   await Promise.all(
     configs.map(async (config) => {
       const [inbox, sent] = await Promise.all([
-        api<{ messages: MessageInfo[] }>(config.relay, "GET", "/v1/inbox?all=1", { token: config.token }),
+        listInbox(config.relay, config.token, { all: true }),
         api<{ messages: FullMessage[] }>(config.relay, "GET", "/v1/sent", { token: config.token }),
       ]);
       for (const info of inbox.messages) all.set(info.id, { ...all.get(info.id), info, reader: config });
