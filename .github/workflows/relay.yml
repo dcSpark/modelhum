@@ -36,7 +36,7 @@ jobs:
   # else on the machine could hold, and neither writes into the person's own settings.
   workers:
     name: Test on the Workers runtime and deploy
-    runs-on: [self-hosted, linux, x64]
+    runs-on: [self-hosted, linux]
     env:
       WRANGLER_VERSION: 4.160.0
     steps:
@@ -88,7 +88,11 @@ jobs:
 
   image:
     name: Build and publish the container image
-    runs-on: [self-hosted, linux, x64]
+    runs-on: [self-hosted, linux]
+    env:
+      # The image is for amd64, whatever the runner is. On an arm64 runner Docker builds and
+      # runs it as amd64, which the Docker there has to be able to do.
+      PLATFORM: linux/amd64
     steps:
       - uses: actions/checkout@v7
       # The sign-in to the registry below goes to a settings folder of this job's own. In the
@@ -107,8 +111,8 @@ jobs:
           name="handoff-relay-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           image="handoff-relay:candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           trap 'docker rm -f "$name" > /dev/null 2>&1 || true; docker rmi "$image" > /dev/null 2>&1 || true' EXIT
-          docker build -t "$image" relay
-          docker run -d --name "$name" -p 127.0.0.1::8080 "$image"
+          docker build --platform "$PLATFORM" -t "$image" relay
+          docker run -d --platform "$PLATFORM" --name "$name" -p 127.0.0.1::8080 "$image"
           port=$(docker port "$name" 8080/tcp | head -n 1 | sed 's/.*://')
           # The port accepts connections before the relay listens, so retry every kind of failure.
           if ! curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors "http://127.0.0.1:$port/healthz"; then
@@ -131,6 +135,7 @@ jobs:
       - uses: docker/build-push-action@v7
         with:
           context: relay
+          platforms: ${{ env.PLATFORM }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

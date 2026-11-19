@@ -20,8 +20,9 @@ concurrency:
 # Every job starts at once, so a run takes as long as its longest job, and what does not need
 # the same runner is in a job of its own.
 #
-# The Linux jobs run on dcSpark's own runners, which a job asks for by their labels. Those are
-# several runners on one machine that a person also works on. So each of these jobs first takes a home
+# The Linux jobs run on dcSpark's own runners, which a job asks for by their labels. Some are
+# x64 and some are arm64, and a job runs on either. They are several runners on one machine,
+# and a person may work on it too. So each of these jobs first takes a home
 # directory of its own (.github/actions/own-home), gets Java and Chrome from a step where it
 # needs them (.github/actions/chrome), and counts on no port that another job could hold. The
 # macOS job runs on dcSpark's own Mac, and leaves that Mac as it found it.
@@ -33,7 +34,7 @@ concurrency:
 jobs:
   typecheck:
     name: Typecheck
-    runs-on: [self-hosted, linux, x64]
+    runs-on: [self-hosted, linux]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@v7
@@ -49,7 +50,7 @@ jobs:
   # pattern finds, a new file included.
   test:
     name: Tests (${{ matrix.part }} of ${{ strategy.job-total }})
-    runs-on: [self-hosted, linux, x64]
+    runs-on: [self-hosted, linux]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
@@ -80,7 +81,7 @@ jobs:
   # marks that main left, and its own.
   model:
     name: "${{ matrix.name }}: every history"
-    runs-on: [self-hosted, linux, x64]
+    runs-on: [self-hosted, linux]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
@@ -146,7 +147,7 @@ jobs:
   # long, so it has none.
   model-random:
     name: "${{ matrix.name }}: random histories"
-    runs-on: [self-hosted, linux, x64]
+    runs-on: [self-hosted, linux]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
@@ -169,7 +170,7 @@ jobs:
   # step of its histories has to come out the same in the code.
   model-replay:
     name: "${{ matrix.name }}"
-    runs-on: [self-hosted, linux, x64]
+    runs-on: [self-hosted, linux]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
@@ -203,7 +204,7 @@ jobs:
 
   client:
     name: Client binary
-    runs-on: [self-hosted, linux, x64]
+    runs-on: [self-hosted, linux]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@v7
@@ -214,14 +215,18 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.2.20
-      # The file name matches a release build, so anything that depends on the name is tested here.
+      # The file name matches a release build, so anything that depends on the name is tested
+      # here. The runner is x64 or arm64, and the name says which.
       - name: Build the client for this runner
-        run: sh build-client.sh "" dist/handoff-linux-x64
+        run: |
+          case "$(uname -m)" in arm64 | aarch64) arch=arm64 ;; *) arch=x64 ;; esac
+          echo "CLIENT_BINARY=$PWD/dist/handoff-linux-$arch" >> "$GITHUB_ENV"
+          sh build-client.sh "" "dist/handoff-linux-$arch"
       - uses: ./.github/actions/chrome
       - name: Run the end-to-end tests against the binary
         run: node --test --test-reporter=spec test/client.test.ts test/notices.test.ts test/signin.test.ts test/update.test.ts test/link-page.test.ts
         env:
-          HANDOFF_BIN: ${{ github.workspace }}/dist/handoff-linux-x64
+          HANDOFF_BIN: ${{ env.CLIENT_BINARY }}
           HANDOFF_SCREENSHOTS: ${{ runner.temp }}/screenshots
       # The relay's page at each step of setup, in headless Chrome, for a person to review.
       - uses: actions/upload-artifact@v7
@@ -231,7 +236,7 @@ jobs:
           path: ${{ runner.temp }}/screenshots
           if-no-files-found: ignore
       - name: Check the installer
-        run: sh test/install-check.sh dist/handoff-linux-x64
+        run: sh test/install-check.sh "$CLIENT_BINARY"
 
   # dcSpark's own Mac. The app is built there. Its tests run there only when asked: see the step.
   app:
