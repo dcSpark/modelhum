@@ -286,6 +286,16 @@ recover_stage() {
   rm -rf "$stage"
 }
 recover_stage
+# Another updater can finish while this release is downloading. Compare the executable
+# under the lock, before changing any installation state. A pinned bootstrap may downgrade.
+if [ -n "${HANDOFF_VERIFIED_CHECKSUMS:-}" ]; then
+  installed=""
+  if [ -x "$DIR/bin/handoff" ]; then installed=$("$DIR/bin/handoff" version); fi
+  if [ "$installed" != "${HANDOFF_UPDATE_FROM:-}" ] && [ "$installed" != "${VERSION#v}" ]; then
+    echo "handoff: the installed client changed from ${HANDOFF_UPDATE_FROM:-absent} to ${installed:-absent} during the download. Nothing was installed." >&2
+    exit 1
+  fi
+fi
 mkdir -p -m 700 "$stage"
 printf '%s\n' "$$" > "$stage/owner"
 mv "$stage/owner" "$stage/pid"

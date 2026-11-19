@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { isNewer } from "../client/src/update.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
-import { relayAndMachines } from "./harness.ts";
+import { relayAndMachines, until } from "./harness.ts";
 import { testRelease } from "./publisher.ts";
 
 const tag = "v9.9.9";
@@ -38,6 +38,21 @@ const withAppChoice = relayAndMachines({}, preferences.store, preferences.client
 const scratch = mkdtempSync(join(tmpdir(), "handoff-release-tools-"));
 const compiled = ciSigner ? process.env.HANDOFF_BIN! : join(scratch, "handoff");
 const built = relayAndMachines({}, release.store, [compiled, []]);
+const raceKey = generateKeyPairSync("ed25519").privateKey;
+const earlier = testRelease(undefined, tag, raceKey);
+const later = testRelease(undefined, "v9.9.10", raceKey);
+const resumeDownload = Promise.withResolvers<void>();
+let waitingForInstaller = false;
+const slow = relayAndMachines({}, {
+  async get(key, withBody) {
+    if (key === tag + "/install.sh") {
+      waitingForInstaller = true;
+      await resumeDownload.promise;
+    }
+    return earlier.store.get(key, withBody);
+  },
+}, earlier.client("0.7.0"));
+const fast = relayAndMachines({}, later.store, later.client("0.7.0"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 test("a release is newer by its numbers, and a finished one is newer than a build on the way to it", () => {
@@ -100,6 +115,27 @@ test("the signed installer checks downloaded asset bytes against the authenticat
   assert.equal(existsSync(join(machine.home, "bin/handoff")), false);
 });
 
+test("a slow signed update cannot downgrade a newer release installed while it was downloading", async () => {
+  const machine = slow.machine("concurrent-updates");
+  const bin = join(machine.home, "bin/handoff");
+  mkdirSync(join(machine.home, "bin"), { recursive: true });
+  writeFileSync(bin, "#!/bin/sh\necho 0.7.0\n", { mode: 0o755 });
+  const first = machine.start(["update"]);
+  try {
+    await until(() => waitingForInstaller, "older update to start its installer download");
+    await fast.machine("later-command").ok(["update"], undefined, { HOME: machine.userHome, HANDOFF_HOME: machine.home });
+  } finally {
+    resumeDownload.resolve();
+  }
+  const result = await first.done;
+  assert.notEqual(result.code, 0);
+  assert.match(result.stderr, /installed client changed from 0.7.0 to 9.9.10/);
+  assert.match(readFileSync(bin, "utf8"), /9.9.10/);
+  assert.equal(readFileSync(join(machine.home, "SKILL.md"), "utf8"), "Handoff skill for v9.9.10");
+  assert.equal(existsSync(join(machine.home, "update-pending")), false);
+  assert.match(await machine.ok(["update"]), /This machine has Handoff 9.9.10.*nothing to update/);
+});
+
 test("the installer uses the exact checksums the client verified even if the mirror no longer serves them", async () => {
   const machine = changingMirror.machine("one-manifest");
   await machine.ok(["update"]);
@@ -110,13 +146,24 @@ test("the installer uses the exact checksums the client verified even if the mir
 test("an update preserves the machine's choice of the optional app", async () => {
   const machine = withAppChoice.machine("app-choice");
   mkdirSync(machine.home, { recursive: true });
-  const app = join(machine.userHome, "Handoff.app");
-  await machine.ok(["update"], undefined, { HANDOFF_APP: app });
+  const other = join(machine.userHome, ".handoff/Handoff.app/Contents/MacOS");
+  mkdirSync(other, { recursive: true });
+  writeFileSync(join(other, "Handoff"), "the default installation's app");
+  await machine.ok(["update"]);
   assert.equal(readFileSync(join(machine.home, "app-choice"), "utf8"), "1");
+  const app = join(machine.home, "Handoff.app");
   mkdirSync(join(app, "Contents/MacOS"), { recursive: true });
   writeFileSync(join(app, "Contents/MacOS/Handoff"), "");
-  await machine.ok(["update"], undefined, { HANDOFF_APP: app });
+  await machine.ok(["update"]);
   assert.equal(readFileSync(join(machine.home, "app-choice"), "utf8"), "0");
+  // An interrupted app replacement can temporarily leave its active path empty.
+  rmSync(app, { recursive: true });
+  writeFileSync(join(machine.home, "update-pending"), tag + " app\n");
+  await machine.ok(["update"]);
+  assert.equal(readFileSync(join(machine.home, "app-choice"), "utf8"), "0");
+  await machine.ok(["update"], undefined, { HANDOFF_NO_APP: "1" });
+  assert.equal(readFileSync(join(machine.home, "app-choice"), "utf8"), "1");
+  assert.equal(readFileSync(join(other, "Handoff"), "utf8"), "the default installation's app");
 });
 
 test("an app install stays intact when the signed release lacks its Mac archive", { skip: process.platform !== "darwin" }, async () => {
@@ -152,9 +199,9 @@ test("a compiled client uses the publisher key fixed at build time", { skip: !ci
     const script = join(import.meta.dirname, "../build-client.sh");
     execFileSync("sh", [script, "", compiled], { env: machine.env({ HANDOFF_RELEASE_PUBLIC_KEY: release.publisher, HANDOFF_VERSION: "0.7.0" }) });
   }
-  await machine.ok(["update"], undefined, { HANDOFF_RELEASE_PUBLIC_KEY: another.publisher, HANDOFF_APP: join(machine.home, "Handoff.app") });
+  await machine.ok(["update"], undefined, { HANDOFF_RELEASE_PUBLIC_KEY: another.publisher });
   assert.equal(readFileSync(join(machine.home, "SKILL.md"), "utf8"), "Handoff skill for " + tag);
-  const result = await machine.run(["update"], undefined, { HANDOFF_RELAY: untrusted.relay.url, HANDOFF_RELEASE_PUBLIC_KEY: another.publisher });
+  const result = await built.machine("compiled-wrong-publisher").run(["update"], undefined, { HANDOFF_RELAY: untrusted.relay.url, HANDOFF_RELEASE_PUBLIC_KEY: another.publisher });
   assert.equal(result.code, 3);
   assert.match(result.stderr, /signature/);
 });

@@ -7,7 +7,7 @@ import { createHash, createPublicKey, verify } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { api, appProgram, BUILT_IN_RELAY, checkRelayUrl, Exit, EXIT, flag, home, loadStored, only, out, VERSION, type Args } from "./lib.ts";
+import { api, BUILT_IN_RELAY, checkRelayUrl, Exit, EXIT, flag, home, loadStored, only, out, VERSION, type Args } from "./lib.ts";
 import { watcherState } from "./notices.ts";
 import { signedChecksums } from "./release.ts";
 
@@ -78,7 +78,7 @@ interface Found {
   available: boolean;
 }
 
-async function look(pending: ReturnType<typeof interrupted>): Promise<Found> {
+async function look(pending: ReturnType<typeof interrupted>, current: string): Promise<Found> {
   const relay = loadStored()?.relay ?? checkRelayUrl(process.env.HANDOFF_RELAY ?? BUILT_IN_RELAY);
   const config = await api<{ downloads?: string | null }>(relay, "GET", "/v1/config");
   if (typeof config.downloads !== "string" || config.downloads === "") {
@@ -89,14 +89,24 @@ async function look(pending: ReturnType<typeof interrupted>): Promise<Found> {
   if (!TAG.test(tag)) throw new Exit(EXIT.network, `the relay at ${relay} named a latest release that does not look like one`);
   if (pending && isNewer(pending.tag, tag)) tag = pending.tag;
   const latest = tag.slice(1);
-  return { relay, current: VERSION, latest, available: isNewer(tag, VERSION) || (pending?.tag === tag && latest === VERSION) };
+  return { relay, current, latest, available: isNewer(tag, current) || (pending?.tag === tag && latest === current) };
+}
+
+function installedVersion(): string | null {
+  const bin = join(home(), "bin", "handoff");
+  const ran = spawnSync(bin, ["version"], { encoding: "utf8", timeout: 5000 });
+  if ((ran.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+  if (ran.status !== 0 || !ran.stdout.trim()) throw new Exit(EXIT.refused, `could not read the installed client version at ${bin}`);
+  return ran.stdout.trim();
 }
 
 export async function update(args: Args): Promise<void> {
   only(args, ["check", "json"]);
   if (args.positional.length > 0) throw new Exit(EXIT.usage, "usage: handoff update [--check] [--json]");
   const pending = interrupted();
-  const found = await look(pending);
+  const start = installedVersion();
+  const active = start && isNewer(start.startsWith("v") ? start : `v${start}`, VERSION) ? start : VERSION;
+  const found = await look(pending, active);
   const { relay, current, latest, available } = found;
   const tag = `v${latest}`;
   const base = `${relay}/download/${tag}`;
@@ -118,8 +128,8 @@ export async function update(args: Args): Promise<void> {
     const manifest = join(folder, "checksums.txt");
     writeFileSync(file, script, { mode: 0o700 });
     writeFileSync(manifest, checksums, { mode: 0o600 });
-    const hasApp = pending?.app ?? (appProgram() !== null && (!process.env.HANDOFF_NO_APP || process.env.HANDOFF_NO_APP === "0"));
-    const env = { ...process.env, HANDOFF_VERSION: tag, HANDOFF_HOME: home(), HANDOFF_RELAY: relay, HANDOFF_NO_APP: hasApp ? "0" : "1", HANDOFF_DOWNLOAD_BASE: base, HANDOFF_VERIFIED_CHECKSUMS: manifest };
+    const hasApp = (!process.env.HANDOFF_NO_APP || process.env.HANDOFF_NO_APP === "0") && (pending?.app ?? existsSync(join(home(), "Handoff.app/Contents/MacOS/Handoff")));
+    const env = { ...process.env, HANDOFF_VERSION: tag, HANDOFF_UPDATE_FROM: start ?? "", HANDOFF_HOME: home(), HANDOFF_RELAY: relay, HANDOFF_NO_APP: hasApp ? "0" : "1", HANDOFF_DOWNLOAD_BASE: base, HANDOFF_VERIFIED_CHECKSUMS: manifest };
     const ran = spawnSync("sh", [file], { env, encoding: "utf8", timeout: INSTALL_MINUTES * 60_000 });
     if (ran.status !== 0) {
       const said = `${ran.stderr ?? ""}${ran.stdout ?? ""}`.trim();

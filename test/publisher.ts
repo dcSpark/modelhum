@@ -19,7 +19,7 @@ export function testRelease(installer = readFileSync(join(import.meta.dirname, "
   const entries: Record<string, string | Uint8Array> = { latest: tag };
   for (const [file, value] of Object.entries(files)) entries[tag + "/" + file] = value;
   const client = (version: string): [string, string[]] => {
-    const defines = `globalThis.HANDOFF_VERSION = ${JSON.stringify(version)}; globalThis.HANDOFF_RELEASE_PUBLIC_KEY = ${JSON.stringify(publisher)}; process.env.HANDOFF_APP ??= process.env.HANDOFF_HOME + "/Handoff.app";`;
+    const defines = `globalThis.HANDOFF_VERSION = ${JSON.stringify(version)}; globalThis.HANDOFF_RELEASE_PUBLIC_KEY = ${JSON.stringify(publisher)};`;
     return [process.execPath, ["--import", "data:text/javascript," + encodeURIComponent(defines), join(import.meta.dirname, "../client/src/handoff.ts")]];
   };
   return { entries, publisher, client, store: memoryStore(entries) };
