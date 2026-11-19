@@ -387,6 +387,27 @@ test("the Node relay sweeps expired mail while no request is in flight", async (
   }
 });
 
+test("the Node relay retries a failed retention sweep and stops scheduling on close", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const sql = sqliteSql(":memory:");
+  const { server, relay } = serve({ sql });
+  const cleanup = t.mock.method(relay, "cleanup");
+  cleanup.mock.mockImplementationOnce(() => { throw new Error("database is busy"); });
+  const error = t.mock.method(console, "error", () => {});
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    assert.equal(error.mock.callCount(), 1);
+    t.mock.timers.tick(CLEANUP_INTERVAL_MS);
+    assert.equal(cleanup.mock.callCount(), 2);
+    assert.equal(error.mock.callCount(), 1);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    sql.close();
+  }
+  t.mock.timers.tick(CLEANUP_INTERVAL_MS);
+  assert.equal(cleanup.mock.callCount(), 2);
+});
+
 test("limits: size, shape, and a daily cap", async () => {
   const { call, pair, tick } = start();
   const { ana } = await pair();

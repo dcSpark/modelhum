@@ -108,8 +108,15 @@ export function serve(options: RelayOptions, files?: FileStore): { server: Serve
     }
   });
   server.on("listening", () => {
-    relay.cleanup();
-    const timer = setInterval(relay.cleanup, CLEANUP_INTERVAL_MS).unref();
+    const sweep = () => {
+      try {
+        relay.cleanup();
+      } catch (e) {
+        console.error("relay: scheduled cleanup failed:", e instanceof Error ? e.message : e);
+      }
+    };
+    sweep();
+    const timer = setInterval(sweep, CLEANUP_INTERVAL_MS).unref();
     server.once("close", () => clearInterval(timer));
   });
   return { server, relay };

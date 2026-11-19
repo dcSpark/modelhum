@@ -366,7 +366,11 @@ test("P-10: a comparison survives CLI restarts and a pre-comparison-state keys f
   const held = await reader.run(["read", id, "--release"]);
   assert.equal(held.code, 3);
   assert.doesNotMatch(held.stdout, /A signed note/);
-  await reader.ok(["contacts", "verify", address, "--same"]);
+  await writer.ok(["agents", "rename", "main", "renamed"]);
+  const renamed = from + "/compare-writer/renamed";
+  assert.match(await reader.ok(["contacts", "verify", renamed]), CODE);
+  assert.equal((await reader.run(["send", "--to", renamed], "Before reconfirming")).code, 3);
+  await reader.ok(["contacts", "verify", renamed, "--same"]);
   assert.equal(wrapped(await reader.ok(["read", id])), "A signed note");
   await reader.ok(["send", "--to", from], "Confirmed again");
 });
