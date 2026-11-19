@@ -406,7 +406,7 @@ export async function locked<T>(work: () => Promise<T>): Promise<T> {
  * Runs `work` while this process holds `lock`, a directory that only one process can create. It
  * is for a small state file that a hook and a command can change at the same moment. A lock left
  * by a process that died is taken over, and after two seconds the work runs anyway, because a
- * hook must never hang its session.
+ * hook must never hang its session. Commands that require the lock can be retried instead.
  */
 export async function withLock<T>(lock: string, work: () => T, required = false): Promise<T> {
   mkdirSync(dirname(lock), { recursive: true, mode: 0o700 });

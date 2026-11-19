@@ -87,6 +87,8 @@ function printInbox(result: InboxListing, all: boolean, seen: (message: MessageI
   }
   const left = result.messages.filter((m) => seen(m) === "hidden").length;
   if (left > 0) out(`Left out ${plural(left, "message")} on a channel that another session of this agent holds.`);
+  const unassigned = result.messages.filter((m) => seen(m) === "unassigned").length;
+  if (unassigned > 0) out(`Left out ${plural(unassigned, "message")} for which this machine no longer knows the session. The person can read them at a terminal.`);
   if (messages.length > 0) out("Read one with: handoff read <message-id>");
   if (requests > 0) out(`${plural(requests, "contact request")} waiting. See them with: handoff contacts`);
 }
@@ -954,6 +956,9 @@ async function read(args: Args): Promise<void> {
 
   // Rule A-21: a message on a channel that another session of this agent holds is that session's.
   const seen = (await seenHere(config, [m]))(m);
+  if (seen === "unassigned") {
+    throw new Exit(EXIT.refused, `this machine no longer knows which session should read ${id}. The person can read it at a terminal.`);
+  }
   if (seen === "mine") {
     out(`Message ${id} is one that this session sent on the channel ${m.thread}, to the other session of this agent. Nothing of it was shown, and it stays unread for that session.`);
     throw new Exit(EXIT.refused, "a message on a channel is for the session at its other end");
@@ -1140,8 +1145,8 @@ async function main(argv: string[]): Promise<void> {
     args.flags.delete(name);
   }
   if (!command || command === "help" || flag(args, "help") === "true") return out(HELP);
-  if (command !== "version" && command !== "logs") {
-    await bindLegacyChannelOwners(["whoami", "inbox", "read", "send", "wait", "connect-to-channel"].includes(command));
+  if (["setup", "whoami", "agents", "devices", "status", "inbox", "read", "send", "wait", "watch", "create-channel-here", "connect-to-channel"].includes(command)) {
+    await bindLegacyChannelOwners();
   }
   switch (command) {
     case "setup": return setup(args);

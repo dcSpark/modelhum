@@ -14,7 +14,7 @@ import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { api, appProgram, Exit, EXIT, flag, fullAddress, home, loadConfig, loadStored, logFailure, only, out, plural, readStdin, readyAsMachine, RelayError, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 import { listInbox } from "./inbox.ts";
-import { learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
+import { bindLegacyChannelOwners, learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 
 const POLL_SECONDS = 25;
@@ -290,7 +290,7 @@ async function runWatcher(once: boolean): Promise<void> {
         });
         revision = result.revision;
         backoff = 1000;
-        if (!once && !loadStored()?.agents[agent]) break;
+        if (!once && loadStored()?.agents[agent]?.token !== token) break;
         const news = record(agent, cleanSnapshot({ unread: toItems(result.messages), requests: result.requests }));
         if (once) return;
         // A relay that answers at once without news, such as an older one that ignores the
@@ -301,7 +301,8 @@ async function runWatcher(once: boolean): Promise<void> {
         if (e instanceof RelayError && e.status === 401) {
           // The only agent here: the machine needs setting up again. One of several: that agent
           // was removed, and the others are still watched.
-          if (Object.keys(loadStored()?.agents ?? {}).length <= 1) {
+          const local = loadStored()?.agents ?? {};
+          if (local[agent]?.token === token && Object.keys(local).length <= 1) {
             throw new Exit(EXIT.refused, "the relay does not accept this machine's token. Run handoff setup again.");
           }
           revoked.set(agent, token);
@@ -657,8 +658,10 @@ export async function notice(args: Args): Promise<void> {
   try {
     const input = JSON.parse(await readStdin()) as HookInput;
     const session = typeof input.session_id === "string" && SESSION_ID.test(input.session_id) ? input.session_id : null;
+    if (!session) return;
+    if (mode !== "gate") await Promise.race([bindLegacyChannelOwners(), sleep(RELAY_CHECK_TIMEOUT_MS)]);
     const config = await loadConfig();
-    if (!session || !config) return;
+    if (!config) return;
     if (mode === "hook") await hookAnnounce(config, session, input);
     else if (mode === "waiter") await hookWaiter(config, session);
     else hookGate(session, input);

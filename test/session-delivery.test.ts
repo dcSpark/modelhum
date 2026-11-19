@@ -3,6 +3,9 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
+import { noteSent } from "../client/src/channels.ts";
+import { api, identity } from "../client/src/lib.ts";
+import { atOf, newId, publicKeysOf, sealMessage } from "../client/src/seal.ts";
 import { messageId, relayAndMachines, until } from "./harness.ts";
 import { lyingRelay } from "./lying-relay.ts";
 
@@ -58,13 +61,51 @@ test("channels and their session visibility follow a local agent rename", async 
   writeFileSync(file, JSON.stringify(saved));
   await m.ok(["agents", "rename", "claude", "reviewer"], undefined, left);
   assert.match(await m.ok(["whoami"], undefined, left), new RegExp(channel));
-  // An older client could already have saved the rename without migrating its channel file.
+  // Another local agent now holds the name that this old channel file gives its owner.
+  await m.ok(["agents", "add", "claude"], undefined, right);
   writeFileSync(file, JSON.stringify(saved));
   assert.match(await m.ok(["whoami"], undefined, left), new RegExp(channel));
+  assert.doesNotMatch(await m.ok(["--as", "claude", "whoami"], undefined, left), new RegExp(channel));
   assert.doesNotMatch(await m.ok(["inbox"], undefined, other), new RegExp(text));
   assert.equal((await m.run(["read", text], undefined, other)).code, 3);
   assert.match(await m.ok(["send"], "From the renamed agent", left), new RegExp(channel));
   assert.match(await m.ok(["send"], "Back to its new address", right), /to names@example\.test\/names\/reviewer on the channel/);
+});
+
+test("self-channel senders keep ownership beyond 100 receipts and neither session claims an ambiguous legacy message", async (t) => {
+  const m = machine("ledger");
+  await m.ok(["setup", "--email", "ledger@example.test"], undefined, left);
+  const [address, channel] = line(await m.ok(["create-channel-here"], undefined, left));
+  await m.ok(["connect-to-channel", address, channel], undefined, other);
+  const stored = m.config();
+  const config = identity({ ...stored, device: stored.device!, machine: stored.machine! }, "claude");
+  const peerKeys = publicKeysOf(config.keys);
+  const previousHome = process.env.HANDOFF_HOME;
+  process.env.HANDOFF_HOME = m.home;
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.HANDOFF_HOME;
+    else process.env.HANDOFF_HOME = previousHome;
+  });
+
+  let parent = messageId(await m.ok(["sent"], undefined, other));
+  const first = newId("msg");
+  for (let i = 0; i <= 100; i++) {
+    const id = i === 0 ? first : newId("msg");
+    const envelope = { id, thread: channel, from: address, to: address, toBox: peerKeys.box, re: parent, at: atOf(Date.now()) };
+    const sealed = sealMessage({ title: "", body: "From the left session" }, envelope, config.keys);
+    await api(config.relay, "POST", "/v1/messages", { token: config.token, body: { envelope, sealed } });
+    await noteSent(config, left.CLAUDE_CODE_SESSION_ID, { id, thread: channel, to: address, peerKeys });
+    parent = id;
+  }
+  assert.doesNotMatch(await m.ok(["inbox"], undefined, left), new RegExp(first));
+  assert.match(await m.ok(["inbox"], undefined, other), new RegExp(first));
+
+  const file = join(m.home, "channels.json");
+  const old = JSON.parse(readFileSync(file, "utf8")) as { sent: string[] }[];
+  for (const end of old) end.sent = end.sent.slice(-100);
+  writeFileSync(file, JSON.stringify(old));
+  for (const session of [left, other]) assert.equal((await m.run(["read", first], undefined, session)).code, 3);
+  assert.match(await m.ok(["read", first]), /From the left session/);
 });
 
 test("a peer on another machine can keep using its channel after an agent or device rename", async () => {
