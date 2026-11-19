@@ -1,0 +1,16 @@
+name: A home directory of this job's own
+description: >
+  For a job on dcSpark's own runners. They are several runners on one machine that a person also
+  works on, with one home directory between them, and several jobs run there at once. From this
+  step on the job's home is a folder that is gone when the job ends, so that what a later step
+  installs or caches there, such as bun, a Maven settings file, or npm's cache, reaches neither
+  the person's own tools nor another job. Quint keeps its downloads in a folder of this runner
+  instead, so that it fetches them once, and not from GitHub's API in every job.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        mkdir -p "$RUNNER_TEMP/home"
+        echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
+        echo "QUINT_HOME=$RUNNER_TOOL_CACHE/quint" >> "$GITHUB_ENV"
