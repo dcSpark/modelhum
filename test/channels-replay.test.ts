@@ -108,7 +108,9 @@ const unreadFor = (state: State, s: string): number[] =>
 
 // ---- one step of the model, with the real client ----------------------------------------------
 
-const env = (s: string): Record<string, string> => (SESSIONS[s] === "claude" ? { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: s } : { CODEX_THREAD_ID: s });
+// A step with no session, a reply, runs as the person at a terminal does.
+const env = (s: string | undefined): Record<string, string> =>
+  s === undefined ? {} : SESSIONS[s] === "claude" ? { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: s } : { CODEX_THREAD_ID: s };
 
 /** What the client's output says, in the model's words. */
 function answerOf(command: string, code: number, out: string): string {
@@ -150,7 +152,7 @@ async function replay(history: State[], n: number): Promise<void> {
     const before = history[k - 1]!;
     const action = state["mbt::actionTaken"];
     const picks = state["mbt::nondetPicks"];
-    const s = picks.s!;
+    const s = action === "reply" ? undefined : picks.s!;
     const where = `history ${n} (seed ${SEED}), step ${k}: ${action} ${JSON.stringify(picks)}`;
     let args: string[];
     let stdin: string | undefined;
@@ -158,10 +160,11 @@ async function replay(history: State[], n: number): Promise<void> {
     else if (action === "connect") args = ["connect-to-channel", address(picks.x!), channels.get(`T${picks.i! + 1}`)!, ...(picks.pick ? ["--end", picks.pick] : [])];
     else if (action === "send") [args, stdin] = [["send"], `step ${k}`];
     else if (action === "read") args = ["read", ids.get(picks.m!.id)!];
+    else if (action === "reply") [args, stdin] = [["--as", picks.m!.to, "send", "--re", ids.get(picks.m!.id)!], `step ${k}`];
     else throw new Error(`no command for ${where}`);
     const result = await m.run(args, stdin, env(s));
     const out = result.stdout + result.stderr;
-    log.push(`${k}. ${s} ${args.join(" ")} -> ${state.answer}: ${out.split("\n")[0]}`);
+    log.push(`${k}. ${s ?? "terminal"} ${args.join(" ")} -> ${state.answer}: ${out.split("\n")[0]}`);
     assert.equal(answerOf(action, result.code, out), state.answer, `${where}\n${out}`);
 
     // The real ids of what the step made.

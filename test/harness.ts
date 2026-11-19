@@ -161,7 +161,7 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
     return { home, userHome, notifications: join(root, `${name}-notifications.log`), env: environment, run, ok, start, tty, config, sendRaw };
   }
 
-  return { relay, machine };
+  return { relay, machine, server };
 }
 
 /** config.json as the client writes it. */

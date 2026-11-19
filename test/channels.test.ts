@@ -9,6 +9,8 @@ import { test } from "node:test";
 import { messageId, relayAndMachines, sleep, until, wrapped } from "./harness.ts";
 
 const { relay, machine } = relayAndMachines();
+let idleClock = Date.now();
+const idle = relayAndMachines({ now: () => idleClock });
 type Machine = ReturnType<typeof machine>;
 
 const claude = (session: string) => ({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session });
@@ -17,12 +19,28 @@ const grok = { HANDOFF_HARNESS: "grok" };
 const hookInput = (session: string, event: string) => JSON.stringify({ session_id: session, hook_event_name: event, cwd: "/tmp" });
 
 /** A machine whose person has an agent for Claude Code and one for Codex. */
-async function claudeAndCodex(name: string): Promise<Machine> {
-  const m = machine(name);
+async function claudeAndCodex(name: string, make = machine): Promise<Machine> {
+  const m = make(name);
   await m.ok(["setup", "--email", `${name}@acme.test`, "--name", name], undefined, claude("setup"));
   await m.ok(["agents", "add"], undefined, codex("setup"));
   return m;
 }
+
+test("a channel still sends to its verified peer after the last message expires", async () => {
+  const computer = await claudeAndCodex("cedar", idle.machine);
+  const left = claude("left"), right = codex("right");
+  const id = await channel(computer, left, right);
+  const old = messageId(await computer.ok(["send"], "Before expiry", left));
+  await computer.ok(["read", old], undefined, right);
+  idleClock += 31 * 86_400_000;
+  await computer.ok(["send", "--to", "codex"], "Another thread", left);
+  assert.match((await computer.run(["read", old], undefined, right)).stderr, /no_such_message/);
+  const next = await computer.ok(["send"], "After expiry", left);
+  assert.match(next, new RegExp(`on the channel ${id}`));
+  assert.equal(wrapped(await computer.ok(["read", messageId(next)], undefined, right)), "After expiry");
+  const back = await computer.ok(["send"], "Still connected", right);
+  assert.equal(wrapped(await computer.ok(["read", messageId(back)], undefined, left)), "Still connected");
+});
 
 const LINE = /\n {2}handoff connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n$/;
 

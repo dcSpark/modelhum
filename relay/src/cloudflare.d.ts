@@ -31,7 +31,7 @@ declare module "cloudflare:workers" {
 
   export interface DurableObjectNamespace {
     idFromName(name: string): DurableObjectId;
-    get(id: DurableObjectId): { fetch(request: Request): Promise<Response> };
+    get(id: DurableObjectId): { fetch(request: Request): Promise<Response>; cleanup(): Promise<void> };
   }
 
   /** What is known about an object in an R2 bucket. */

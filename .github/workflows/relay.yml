@@ -62,11 +62,12 @@ jobs:
           printf 'checksums of v9.9.9\n' > "$RUNNER_TEMP/checksums.txt"
           (cd relay && npx --yes "wrangler@$WRANGLER_VERSION" r2 object put handoff-downloads/latest --file "$RUNNER_TEMP/latest" --local)
           (cd relay && npx --yes "wrangler@$WRANGLER_VERSION" r2 object put handoff-downloads/v9.9.9/checksums.txt --file "$RUNNER_TEMP/checksums.txt" --local)
-          (cd relay && npx --yes "wrangler@$WRANGLER_VERSION" dev --port "$port" --ip 127.0.0.1 --show-interactive-dev-session=false > "$RUNNER_TEMP/wrangler.log" 2>&1 &)
+          (cd relay && npx --yes "wrangler@$WRANGLER_VERSION" dev --port "$port" --ip 127.0.0.1 --show-interactive-dev-session=false --test-scheduled > "$RUNNER_TEMP/wrangler.log" 2>&1 &)
           if ! curl --fail --silent --retry 90 --retry-delay 1 --retry-connrefused "http://127.0.0.1:$port/healthz"; then
             cat "$RUNNER_TEMP/wrangler.log"
             exit 1
           fi
+          curl --fail --silent "http://127.0.0.1:$port/cdn-cgi/local/scheduled?format=json" | grep -Eq '"outcome":[[:space:]]*"ok"'
           test "$(curl --fail --silent "http://127.0.0.1:$port/download/latest")" = v9.9.9
           test "$(curl --fail --silent "http://127.0.0.1:$port/download/latest/checksums.txt")" = "checksums of v9.9.9"
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:$port/download/v9.9.9/missing")" = 404
