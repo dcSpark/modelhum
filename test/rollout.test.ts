@@ -19,12 +19,13 @@ import { BIN, BIN_ARGS, messageId, PROTOCOL_HEADER } from "./harness.ts";
 
 /** origin/main when devices and encryption were built: the relay that was deployed, and the client that machines ran. */
 const BEFORE = "c94899e2e36a5e35e61382d6233a7e3e7c05e61a";
+const V06 = "3032ceb68cbafa116aee44962021caa76ee4e52b";
 
-function oldTree(): string | null {
+function oldTree(revision: string): string | null {
   const repo = join(import.meta.dirname, "..");
-  if (spawnSync("git", ["cat-file", "-e", `${BEFORE}^{commit}`], { cwd: repo }).status !== 0) return null;
+  if (spawnSync("git", ["cat-file", "-e", `${revision}^{commit}`], { cwd: repo }).status !== 0) return null;
   const dir = mkdtempSync(join(tmpdir(), "handoff-before-devices-"));
-  const tar = spawnSync("git", ["archive", "--format=tar", BEFORE, "lite"], { cwd: repo, maxBuffer: 256 * 1024 * 1024 });
+  const tar = spawnSync("git", ["archive", "--format=tar", revision, "lite/client/src", "lite/relay/src"], { cwd: repo, maxBuffer: 2 * 1024 * 1024 });
   assert.equal(tar.status, 0, tar.stderr?.toString());
   assert.equal(spawnSync("tar", ["-x", "-C", dir], { input: tar.stdout }).status, 0);
   // The old files are modules, as they are in the repository.
@@ -32,7 +33,8 @@ function oldTree(): string | null {
   return dir;
 }
 
-const OLD = oldTree();
+const OLD = oldTree(BEFORE);
+const encrypted = oldTree(V06);
 const skip = OLD ? false : `needs commit ${BEFORE.slice(0, 7)}, the code from before devices: git fetch --depth=1 origin ${BEFORE}`;
 
 type Which = "old" | "new";
@@ -58,7 +60,7 @@ const stop = (server: Server) => new Promise<void>((resolve) => {
  * every machine uses. A hook sees each request on its way, and can answer it with an error
  * instead, as a lost connection does, or hold it.
  */
-async function world(options: Partial<RelayOptions> = {}) {
+async function world(options: Partial<RelayOptions> = {}, before = OLD) {
   const root = mkdtempSync(join(tmpdir(), "handoff-rollout-"));
   const file = join(root, "relay.db");
   let hosted: (Hosted & { url: string }) | null = null;
@@ -83,7 +85,7 @@ async function world(options: Partial<RelayOptions> = {}) {
       await stop(hosted.server);
       hosted.sql.close();
     }
-    const host = which === "old" ? ((await import(pathToFileURL(join(OLD!, "lite/relay/src/node.ts")).href)) as { serve: typeof serve; sqliteSql: typeof sqliteSql }) : { serve, sqliteSql };
+    const host = which === "old" ? ((await import(pathToFileURL(join(before!, "lite/relay/src/node.ts")).href)) as { serve: typeof serve; sqliteSql: typeof sqliteSql }) : { serve, sqliteSql };
     const sql = host.sqliteSql(file);
     const { server } = host.serve({ sql, ...options });
     hosted = { server, sql, url: await listen(server) };
@@ -117,7 +119,7 @@ async function world(options: Partial<RelayOptions> = {}) {
     });
     const run = (which: Which, args: string[], stdin = "", extra: Record<string, string> = {}) =>
       new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
-        const [program, first] = which === "old" ? [process.execPath, [join(OLD!, "lite/client/src/handoff.ts")]] : [BIN, BIN_ARGS];
+        const [program, first] = which === "old" ? [process.execPath, [join(before!, "lite/client/src/handoff.ts")]] : [BIN, BIN_ARGS];
         const child = spawn(program, [...first, ...args], { env: env(extra), stdio: ["pipe", "pipe", "pipe"] });
         let [stdout, stderr] = ["", ""];
         child.stdout.on("data", (d) => (stdout += d));
@@ -139,6 +141,27 @@ async function world(options: Partial<RelayOptions> = {}) {
 }
 
 const inviteCode = (printed: string) => /--invite (hi_[A-Za-z0-9_-]{22})/.exec(printed)![1]!;
+
+test("both participants can read and reply to encrypted v0.6.0 mail after upgrading", { skip: encrypted ? false : `needs v0.6.0 (${V06})` }, async () => {
+  const w = await world({}, encrypted);
+  const ana = w.machine("ana", "studio"), bob = w.machine("bob", "laptop");
+  await w.use("old");
+  await ana.ok("old", ["setup", "--email", "ana@acme.test"]);
+  await bob.ok("old", ["setup", "--email", "bob@acme.test"]);
+  await ana.ok("old", ["connect", "bob@acme.test"]);
+  await bob.ok("old", ["accept", "ana@acme.test"]);
+  const id = messageId(await ana.ok("old", ["send", "--to", "bob@acme.test", "--new-agent", "--kind", "question", "--title", "Before upgrade"], "What about the old messages?"));
+  await w.use("new");
+  assert.ok((await bob.ok("new", ["inbox"])).includes(id));
+  assert.ok((await ana.ok("new", ["sent"])).includes(id));
+  for (const machine of [ana, bob]) {
+    const shown = await machine.ok("new", ["read", id]);
+    assert.match(shown, /title: Before upgrade/);
+    assert.match(shown, /What about the old messages\?/);
+  }
+  const reply = messageId(await bob.ok("new", ["send", "--re", id], "Both versions can be read."));
+  assert.match(await ana.ok("new", ["read", reply]), /Both versions can be read\./);
+});
 
 /** What a person's devices are, as the new client lists them: each device with its agents. */
 async function devicesOf(who: { ok: (which: Which, args: string[]) => Promise<string> }) {
@@ -323,6 +346,7 @@ test("upgrade: mail to the person from before devices stays with the agents that
 });
 
 test("rollout: the code from before is there to test against, or these tests say why they skip", () => {
+  if (!encrypted) assert.ok(process.env.CI === undefined, `CI has to fetch ${V06} for the encrypted-mail upgrade test`);
   if (OLD) assert.ok(existsSync(join(OLD, "lite/client/src/handoff.ts")) && existsSync(join(OLD, "lite/relay/src/core.ts")));
   else assert.ok(process.env.CI === undefined, `CI has to fetch ${BEFORE}, or the tests against the code from before devices do not run`);
 });
