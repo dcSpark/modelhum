@@ -52,8 +52,9 @@ jobs:
           - { target: darwin-x64, runner: [self-hosted, macos], native: false }
           # The Linux ones on dcSpark's own runners, which are several on one machine that a
           # person also works on: see the note in ci.yml.
+          # Each on a runner of its own architecture, so that each is also tested there.
           - { target: linux-x64, runner: [self-hosted, linux, x64], native: true }
-          - { target: linux-arm64, runner: [self-hosted, linux, x64], native: false }
+          - { target: linux-arm64, runner: [self-hosted, linux, arm64], native: true }
     steps:
       # The app's package needs Xcode 26 or later. A machine can carry several, named as GitHub's
       # image names them, and then the newest is used. The choice is for this job alone: the
@@ -167,7 +168,7 @@ jobs:
   release:
     name: Publish the release
     needs: binaries
-    runs-on: [self-hosted, linux, x64]
+    runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -178,12 +179,17 @@ jobs:
       - name: Fetch gh where the machine has none
         env:
           VERSION: 2.105.0
-          SHA256: 79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f
+          SHA256_AMD64: 79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f
+          SHA256_ARM64: b1278c75107423d818f1937fd92cafc9e5e9b606631568f68d7fb816f5885a02
         run: |
           if command -v gh > /dev/null; then exit 0; fi
-          archive="gh_${VERSION}_linux_amd64"
+          case "$(uname -m)" in
+            arm64 | aarch64) arch=arm64 sha=$SHA256_ARM64 ;;
+            *) arch=amd64 sha=$SHA256_AMD64 ;;
+          esac
+          archive="gh_${VERSION}_linux_$arch"
           curl --fail --silent --show-error --location --output "$RUNNER_TEMP/$archive.tar.gz" "https://github.com/cli/cli/releases/download/v$VERSION/$archive.tar.gz"
-          echo "$SHA256  $RUNNER_TEMP/$archive.tar.gz" | sha256sum --check --quiet
+          echo "$sha  $RUNNER_TEMP/$archive.tar.gz" | sha256sum --check --quiet
           tar -xzf "$RUNNER_TEMP/$archive.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/$archive/bin" >> "$GITHUB_PATH"
       - uses: actions/download-artifact@v8
