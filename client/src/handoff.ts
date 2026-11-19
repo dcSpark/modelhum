@@ -10,6 +10,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { endFor, endsOf, heard, heldBy, learn, loadEnds, notePeer, noteSent, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
+import { reset } from "./reset.ts";
 import { currentPins, decided, howToTrust, keysAt, keysOfKey, openAs, THREAD_ID, whyHeld, type FullMessage } from "./keys.ts";
 import { comparisonPin, decideCompared, decideSend, decideTrust, emailOf, pinAt, reaches, sameKeys, type SendRefusal } from "./trust.ts";
 import {
@@ -959,7 +960,7 @@ async function read(args: Args): Promise<void> {
   const opened = await openAs(config, m, id);
   if (opened.do === "hold") {
     out(`Message ${id} is held. Nothing of it was shown, because ${whyHeld(opened)}.`);
-    out("Tell the person. It stays unread.");
+    out(`Tell the person. It stays unread until they put it away, in the Handoff app or with: handoff conversations mark-read ${id}`);
     throw new Exit(EXIT.refused, "held for the person");
   }
 
@@ -1102,9 +1103,14 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   handoff conversations [<thread-id>] [--json]
                                      this machine's conversations, decrypted, for a person at a
                                      terminal (--json: for the Handoff app). Never for an agent
+  handoff conversations mark-read|delete <thread-id>|<message-id> [--json]
+                                     mark what an agent here has not read as read, a held message
+                                     too, or also delete it from this machine's view. Never for an agent
   handoff update [--check]           install the latest release (--check: only say whether there is one)
   handoff logs [--export [<file>]]   what to look at when something goes wrong, without message text,
                                      tokens or keys (--export: into a file, in Downloads by default)
+  handoff reset --yes [--json]       remove this machine's device from your account and forget its
+                                     setup, so it can be set up again. Never for an agent
   handoff version
 
 Every command takes --as <agent> to act as another of this machine's agents.
@@ -1151,6 +1157,7 @@ async function main(argv: string[]): Promise<void> {
     case "notice": return notice(args);
     case "update": return update(args);
     case "logs": return logs(args);
+    case "reset": return reset(args);
     case "version": return out(VERSION);
     default: throw new Exit(EXIT.usage, `unknown command "${command}". Run handoff help.`);
   }

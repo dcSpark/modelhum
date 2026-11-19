@@ -710,7 +710,7 @@ test("P-13: a person at a terminal reads this machine's conversations as plain t
   assert.equal(list.code, 0, list.stdout);
   assert.match(list.stdout, /^\d+ conversations of this machine's agents, newest first:\n/);
   assert.match(list.stdout, new RegExp(`\\n  ${thread}  with bob@acme\\.test/bob/desk \\("bob"\\)  1 message, 1 unread\\n    \\S+  received: "Escape \\]0;pwned test" First line \\[2J\\[31mred\\[0m and a bell last line\\n`));
-  assert.match(list.stdout, /\nShow one with: handoff conversations <thread-id>\n$/);
+  assert.match(list.stdout, /\nShow one with: handoff conversations <thread-id>\nPut one away with: handoff conversations mark-read <thread-id>, or handoff conversations delete <thread-id>\n$/);
 
   const one = await ana.tty(["conversations", thread]);
   assert.equal(one.code, 0, one.stdout);
