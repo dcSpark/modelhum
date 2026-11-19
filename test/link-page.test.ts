@@ -22,6 +22,7 @@ const clerkScript = await standInClerk();
 after(() => clerkScript.close());
 // The relay serves an installer, so the page gives the command that runs it.
 const { relay, machine } = relayAndMachines({ clerk: clerkAt(clerkScript.url), installScript: "#!/bin/sh\n" });
+const limited = relayAndMachines({ clerk: clerkAt(clerkScript.url), agentsPerAccount: 1 });
 
 const CODE_SHOWN = /enter the code ([A-Z]{4}-[A-Z]{4})\n/;
 
@@ -32,6 +33,36 @@ const openedFor = (who: ReturnType<typeof machine>) => until(() => {
 }, "the page that setup opens");
 
 const stateOf = (step: string) => `document.querySelector("#step-${step}").dataset.state`;
+
+test("a custom sign-in relay enrolls the selected agent when only one slot remains", { skip }, async () => {
+  const box = limited.machine("one-slot");
+  for (const folder of [".claude", ".codex"]) mkdirSync(join(box.userHome, folder), { recursive: true });
+  const instructions = await (await fetch(limited.relay.url)).text();
+  const args = /^\s*~\/\.handoff\/bin\/handoff (setup --relay \S+)$/m.exec(instructions)?.[1]?.split(" ");
+  assert.ok(args, "the page must give the chosen relay to a fresh client");
+  const started = await box.run([...args, "--no-browser", "--wait", "0"], undefined, { HANDOFF_RELAY: relay.url, CLAUDECODE: "1" });
+  const code = CODE_SHOWN.exec(started.stdout)?.[1];
+  assert.ok(code, started.stderr);
+  clerkScript.as("one-slot@acme.test", "One Slot");
+  const browser = await launch(chrome!);
+  try {
+    const page = await browser.open(`${limited.relay.url}/link#${code}`);
+    await eventually(() => page.run<boolean>(shown("#stand-in-sign-in")), "the sign-in button");
+    await page.run('document.querySelector("#stand-in-sign-in").click()');
+    await eventually(() => page.run<boolean>(shown("#approve")), "the partial selection");
+    assert.deepEqual(await page.run('[...document.querySelectorAll("#choices input")].map(box => [box.value,box.checked])'), [["claude", true], ["codex", false]]);
+    await page.run('document.querySelector("#choices input[value=codex]").click()');
+    assert.equal(await page.run('document.querySelector("#approve").disabled'), true);
+    await page.run('document.querySelector("#choices input[value=claude]").click()');
+    await page.run('document.querySelector("#approve").click()');
+    await eventually(() => page.run<boolean>(shown("#approved")), "approval on the chosen relay");
+    await box.ok(["status", "--json"]);
+    assert.equal(box.config().relay, limited.relay.url);
+    assert.deepEqual(Object.keys(box.config().agents), ["codex"]);
+  } finally {
+    await browser.close();
+  }
+});
 
 test("A-18: in a browser, the page that setup opens has its code, and the person signs in, ticks the AIs, approves, and is shown what comes next", { skip }, async () => {
   const browser = await launch(chrome!);

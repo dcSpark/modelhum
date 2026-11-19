@@ -344,7 +344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "selectedDevice": model.shownDevice?.name ?? "",
       "sheet": model.devicesSheet?.rawValue ?? "",
       // The line in Add an AI for the first program, with its code, and the codes that wait.
-      "aiLine": model.aiCode.flatMap { code in model.config?.install.flatMap { install in install.prompts.first.map { addAILine($0, install: install.command, code: code.code) } } } ?? "",
+      "aiLine": model.aiCode.flatMap { code in model.config?.install.flatMap { install in install.prompts.first.map { addAILine($0, install: install.command, code: code.code, relay: model.relay) } } } ?? "",
       "waitingCodes": model.waitingCodes.map { ["device": $0.device ?? "", "lasting": $0.expires == nil] },
     ]
     if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) { print(String(decoding: data, as: UTF8.self)) }

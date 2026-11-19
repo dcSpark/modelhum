@@ -84,6 +84,7 @@ VERSION="${HANDOFF_VERSION:-latest}"
 DIR="${HANDOFF_HOME:-$HOME/.handoff}"
 # A relay that serves this script and has the release files rewrites the next line.
 DOWNLOADS="${HANDOFF_DOWNLOADS:-}"
+RELAY="${HANDOFF_RELAY:-}"
 # A relay that serves this script and makes accounts by sign-in rewrites the next line.
 SIGN_IN_RELAY="${HANDOFF_SIGN_IN_RELAY:-}"
 
@@ -275,7 +276,8 @@ if [ -n "$JOIN" ]; then
   echo "Joining with the invite code:"
   set -- setup --invite "$JOIN"
   if [ -n "$HARNESS" ]; then set -- "$@" --harness "$HARNESS"; fi
-  if [ -n "$SIGN_IN_RELAY" ] && [ ! -e "$DIR/config.json" ]; then set -- "$@" --relay "$SIGN_IN_RELAY"; fi
+  setup_relay="${SIGN_IN_RELAY:-$RELAY}"
+  if [ -n "$setup_relay" ] && [ ! -e "$DIR/config.json" ]; then set -- "$@" --relay "$setup_relay"; fi
   "$DIR/bin/handoff" "$@"
   if [ -n "$HARNESS" ] && [ "$HARNESS" != claude ] && [ "$HARNESS" != codex ] && [ "$HARNESS" != openclaw ]; then
     echo "The client cannot tell by itself that it runs in $HARNESS, so add --harness $HARNESS to every handoff command from it."
@@ -285,9 +287,9 @@ elif [ -e "$DIR/config.json" ]; then
   echo "This machine is already set up. An AI on it that has no agent of its own yet gets one with: $DIR/bin/handoff agents add"
 else
   if [ -z "$SIGN_IN_RELAY" ]; then
-    echo "Next: $DIR/bin/handoff setup --email <your email>"
+    echo "Next: $DIR/bin/handoff setup --email <your email>${RELAY:+ --relay $RELAY}"
   else
-    echo "Next: $DIR/bin/handoff setup"
+    echo "Next: $DIR/bin/handoff setup --relay $SIGN_IN_RELAY"
     echo "      It opens the relay's page in this machine's browser, where you sign in and approve an agent for each AI program here."
     echo "      Over SSH it shows an address and a code instead. Open the address in a browser on any device, sign in, and enter the code."
   fi

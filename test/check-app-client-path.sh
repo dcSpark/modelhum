@@ -12,6 +12,6 @@ if ClientTool.find().command != Array(CommandLine.arguments.dropFirst()) {
   exit(1)
 }
 SWIFT
-swiftc app/Sources/Handoff/Client.swift app/Sources/Handoff/Logs.swift "$work/main.swift" -o "$work/check"
+swiftc app/Sources/Handoff/ClientLocation.swift "$work/main.swift" -o "$work/check"
 HOME="$work/home" HANDOFF_HOME="$work/custom home" HANDOFF_BIN="" "$work/check" "$work/custom home/bin/handoff"
 HOME="$work/home" HANDOFF_HOME="$work/custom home" HANDOFF_BIN="$work/override" "$work/check" "$work/override"

@@ -288,6 +288,8 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
       - name: Build the app
         run: sh build-app.sh "" dist
+      - name: Check client lookup with a custom install directory
+        run: sh test/check-app-client-path.sh
       # The tests start the real app, which shows on the screen of whoever is at the Mac, and
       # AGENTS.md says never to do that on a person's machine. GitHub's runner is nobody's.
       # dcSpark's own Mac may be somebody's, so there they run only when the repository variable

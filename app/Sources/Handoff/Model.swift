@@ -127,6 +127,9 @@ struct LinkRequest: Decodable, Equatable {
   let device: String
   let asked: String
   let agents: [Asked]
+  let maxAgents: Int?
+
+  var selectionLimit: Int { maxAgents ?? agents.count }
 }
 
 /// A machine's request on show in Devices, with the AIs the person has ticked: this Mac's, or
@@ -136,6 +139,8 @@ struct PendingApproval: Equatable {
   let request: LinkRequest
   var ticked: Set<String>
   let thisMac: Bool
+
+  var canApprove: Bool { !ticked.isEmpty && ticked.count <= request.selectionLimit }
 }
 
 /// Which of the two short addresses an agent is made the default of (rule A-7).
@@ -717,7 +722,7 @@ final class AppModel: ObservableObject {
     }
     if status?.asking == nil {
       // The client makes the request and stops waiting at once. status --json names it then.
-      let made = await tool.run(["setup", "--no-browser", "--wait", "0"])
+      let made = await tool.run(["setup", "--relay", relay.absoluteString, "--no-browser", "--wait", "0"])
       await readStatus()
       if status?.asking == nil {
         problem = made.code == 0 ? "This Mac is set up already." : made.complaint
@@ -746,7 +751,7 @@ final class AppModel: ObservableObject {
   private func review(_ code: String, thisMac: Bool) async {
     do {
       let request: LinkRequest = try await post("/v1/links/look", ["code": code])
-      approval = PendingApproval(code: code, request: request, ticked: Set(request.agents.map(\.agent)), thisMac: thisMac)
+      approval = PendingApproval(code: code, request: request, ticked: Set(request.agents.prefix(request.selectionLimit).map(\.agent)), thisMac: thisMac)
     } catch {
       problem = error.localizedDescription
     }
@@ -782,7 +787,7 @@ final class AppModel: ObservableObject {
   /// and approves an agent for each AI program here (rule A-18), and it waits up to ten minutes.
   func setUpThisMac() async {
     settingUp = true
-    let result = await tool.run(["setup", "--wait", "600"])
+    let result = await tool.run(["setup", "--relay", relay.absoluteString, "--wait", "600"])
     settingUp = false
     if result.code != 0 { problem = result.complaint }
     await refresh()
@@ -892,7 +897,7 @@ final class AppModel: ObservableObject {
     update = .installed(latest)
     // A run for a test stops here.
     guard !CommandLine.arguments.contains("--do") else { return }
-    let installed = (ProcessInfo.processInfo.environment["HANDOFF_HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory() + "/.handoff") + "/Handoff.app"
+    let installed = ClientTool.home + "/Handoff.app"
     let reopen = Process()
     reopen.executableURL = URL(fileURLWithPath: "/usr/bin/open")
     // -n, because macOS would otherwise only bring this old one to the front.

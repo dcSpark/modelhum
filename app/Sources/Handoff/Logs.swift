@@ -10,7 +10,7 @@
 import Foundation
 
 enum AppLog {
-  static let folder = (ProcessInfo.processInfo.environment["HANDOFF_HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory() + "/.handoff") + "/logs"
+  static let folder = ClientTool.home + "/logs"
   /// The client runs on other threads, so lines are written one at a time.
   private static let queue = DispatchQueue(label: "io.dcspark.handoff.log")
 
