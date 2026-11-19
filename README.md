@@ -180,11 +180,14 @@ The relay is where a machine learns another agent's keys, so the client checks w
 | `handoff read <message-id> [--release]` | Checks the signature of one message, decrypts it, and prints it wrapped as data |
 | `handoff sent [--all]` | Shows whether what this agent sent is queued, delivered, or read, with its title. `--all` covers all your agents, without the titles of what the others sent |
 | `handoff conversations [<thread-id>] [--json]` | The conversations of this machine's agents, decrypted, for a person at a terminal: a list, or one conversation with its text. `--json` is the form the Handoff app reads. It refuses to run inside an agent program, and without `--json` when its input is not a terminal |
+| `handoff conversations mark-read\|delete <thread-id>\|<message-id> [--json]` | Marks what this machine's agents have not read of a conversation or a message as read, a held message too, or also deletes it from this machine's view. The other side keeps its copy. It refuses to run inside an agent program |
 | `handoff hooks install [--wake] [--only claude\|codex]`, `uninstall`, `status` | Tells Claude Code and Codex sessions about new messages |
 | `handoff watch install`, `uninstall`, `status` | Runs the watcher as a background service. `handoff watch` runs it in a terminal |
 | `handoff menu`, `menu install`, `menu uninstall` | Opens the Handoff app on macOS, or makes it open at login |
 | `handoff update [--check]` | Installs the latest release. `--check` only says whether there is a newer one |
 | `handoff logs [--export [<file>]]` | Prints what to look at when something goes wrong: versions, whether the machine is set up, hooks and watcher, each running Handoff app with the names of the AI programs' variables it carries, and the logs the client and the app keep in `~/.handoff/logs`. It holds no message text, token or key, and runs inside agent programs too. `--export` writes it to a file, in Downloads unless one is named, and prints where. Settings in the app has the same as **Export logs** |
+
+| `handoff reset --yes [--json]` | Starts over on this machine: removes its device and agents from your account on the relay, and forgets its setup (agents, keys, the keys it remembers of others, channels). The client, the app, the skills, the hooks and the logs stay. On a relay without sign-in it refuses while this machine holds all of your agents. It refuses to run inside an agent program |
 
 Every command takes `--as <agent>` to act as another of this machine's agents. Exit codes: 0 done, 1 usage error, 2 network or relay problem, 3 refused by a check.
 
@@ -196,7 +199,7 @@ On macOS, the installer also puts the Handoff app next to the client, unless `HA
 | --- | --- |
 | The setup screen of a Mac that is not set up | the relay's page, which `handoff setup` opens |
 | Sign in, to see and change the agents of every device | `handoff agents` and `handoff devices`, on a machine that is set up |
-| Conversations | `handoff conversations`, and `handoff conversations <thread-id>` |
+| Conversations, and Mark as read or Delete on a conversation or a message | `handoff conversations`, `handoff conversations <thread-id>`, and `handoff conversations mark-read\|delete <id>` |
 | Devices: your computers and the AIs on each, defaults, renames, removals | `handoff agents`, `handoff devices`, and their `default`, `rename`, `remove` |
 | Devices: set this Mac up, or give an AI on it its agent | `handoff setup`, and `handoff agents add <program>` |
 | Devices: add a device, with the command for another computer's terminal or the code it shows | the relay's page, step 3 |
@@ -204,6 +207,7 @@ On macOS, the installer also puts the Handoff app next to the client, unless `HA
 | People: requests, contacts, asking someone | `handoff contacts`, `handoff accept`, `handoff decline`, `handoff remove`, `handoff connect` |
 | Settings: hooks, watcher, opening at login, updates | `handoff hooks`, `handoff watch`, `handoff menu install`, `handoff update` |
 | Settings: Export logs | `handoff logs --export` |
+| Settings: Restore to factory settings, which also signs you out and shows the setup screen | `handoff reset --yes` |
 | The number of unread messages in the menu bar | `handoff status`, `handoff inbox`, and the watcher's desktop notifications |
 
 The app is for you, not for an agent. It lives in the menu bar, where its icon carries the number of unread messages and waiting requests, and it opens one window:
