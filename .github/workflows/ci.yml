@@ -20,20 +20,20 @@ concurrency:
 # Every job starts at once, so a run takes as long as its longest job, and what does not need
 # the same runner is in a job of its own.
 #
-# The Linux jobs run on dcSpark's own runners, the group "dcspark runners". Those are several
-# runners on one machine that a person also works on. So each of these jobs first takes a home
+# The Linux jobs run on dcSpark's own runners, which a job asks for by their labels. Those are
+# several runners on one machine that a person also works on. So each of these jobs first takes a home
 # directory of its own (.github/actions/own-home), gets Java and Chrome from a step where it
 # needs them (.github/actions/chrome), and counts on no port that another job could hold. The
-# macOS job runs on GitHub's runner.
+# macOS job runs on dcSpark's own Mac, and leaves that Mac as it found it.
 #
 # That keeps a job out of the person's way. It does not fence the code in: the tests run as the
 # runners' account, and reach what that account reaches. So these jobs run only what someone who
-# can push to this repository put there. They are skipped for a pull request from a fork, also if
+# can push to this repository put there. All are skipped for a pull request from a fork, also if
 # the repository's settings are one day changed to run workflows for those.
 jobs:
   typecheck:
     name: Typecheck
-    runs-on: { group: dcspark runners, labels: [self-hosted, linux] }
+    runs-on: [self-hosted, linux, x64]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@v7
@@ -49,7 +49,7 @@ jobs:
   # pattern finds, a new file included.
   test:
     name: Tests (${{ matrix.part }} of ${{ strategy.job-total }})
-    runs-on: { group: dcspark runners, labels: [self-hosted, linux] }
+    runs-on: [self-hosted, linux, x64]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
@@ -80,7 +80,7 @@ jobs:
   # marks that main left, and its own.
   model:
     name: "${{ matrix.name }}: every history"
-    runs-on: { group: dcspark runners, labels: [self-hosted, linux] }
+    runs-on: [self-hosted, linux, x64]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
@@ -146,7 +146,7 @@ jobs:
   # long, so it has none.
   model-random:
     name: "${{ matrix.name }}: random histories"
-    runs-on: { group: dcspark runners, labels: [self-hosted, linux] }
+    runs-on: [self-hosted, linux, x64]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
@@ -169,7 +169,7 @@ jobs:
   # step of its histories has to come out the same in the code.
   model-replay:
     name: "${{ matrix.name }}"
-    runs-on: { group: dcspark runners, labels: [self-hosted, linux] }
+    runs-on: [self-hosted, linux, x64]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
@@ -203,7 +203,7 @@ jobs:
 
   client:
     name: Client binary
-    runs-on: { group: dcspark runners, labels: [self-hosted, linux] }
+    runs-on: [self-hosted, linux, x64]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@v7
@@ -233,9 +233,11 @@ jobs:
       - name: Check the installer
         run: sh test/install-check.sh dist/handoff-linux-x64
 
+  # dcSpark's own Mac. Its tests start the real app, which shows on that Mac's screen.
   app:
     name: Handoff app (macOS)
-    runs-on: macos-latest
+    runs-on: [self-hosted, macos]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     env:
       # "yes" when the repository has the Apple certificate, and this is not a pull request.
       APPLE_SIGNING: ${{ secrets.APPLE_CERTIFICATE != '' && github.event_name != 'pull_request' && 'yes' || 'no' }}
@@ -244,11 +246,15 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-      # The app's package needs Xcode 26 or later. A runner image can carry several.
+      # The app's package needs Xcode 26 or later. A machine can carry several, named as GitHub's
+      # image names them. The choice is for this job alone: the machine's own stays as it is.
       - name: Use the newest released Xcode
         run: |
           newest=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
-          if [ -n "$newest" ]; then sudo xcode-select -s "$newest"; fi
+          if [ -n "$newest" ]; then
+            export DEVELOPER_DIR="$newest/Contents/Developer"
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
           xcodebuild -version
       # Sets HANDOFF_SIGNING_IDENTITY, which the app's build signs with.
       - name: Put the Apple certificate in a keychain
@@ -288,3 +294,11 @@ jobs:
           path: dist/Handoff-darwin-arm64.zip
           retention-days: 7
           if-no-files-found: error
+      # The runner is a Mac that keeps its folders, and its account's keychains, from job to job.
+      # A built Handoff.app left here is one that macOS can start in place of an installed one.
+      - name: Take the built app and the certificate off this machine
+        if: always()
+        run: |
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$PWD/dist/Handoff.app" > /dev/null 2>&1 || true
+          rm -rf dist/Handoff.app
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" > /dev/null 2>&1 || true

@@ -37,7 +37,7 @@ jobs:
     name: Put the release files on R2
     # One of dcSpark's own runners, which are several on one machine that a person also works
     # on: see the note in ci.yml.
-    runs-on: { group: dcspark runners, labels: [self-hosted, linux] }
+    runs-on: [self-hosted, linux, x64]
     env:
       WRANGLER_VERSION: 4.160.0
       # The relay's wrangler.jsonc binds the bucket of this name.

@@ -41,13 +41,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macOS binaries are built on macOS so that they can be signed.
-          - { target: darwin-arm64, runner: macos-latest, native: true }
-          - { target: darwin-x64, runner: macos-latest, native: false }
+          # macOS binaries are built on macOS so that they can be signed: on dcSpark's own Mac.
+          - { target: darwin-arm64, runner: [self-hosted, macos], native: true }
+          - { target: darwin-x64, runner: [self-hosted, macos], native: false }
           # The Linux ones on dcSpark's own runners, which are several on one machine that a
           # person also works on: see the note in ci.yml.
-          - { target: linux-x64, runner: { group: dcspark runners, labels: [self-hosted, linux] }, native: true }
-          - { target: linux-arm64, runner: { group: dcspark runners, labels: [self-hosted, linux] }, native: false }
+          - { target: linux-x64, runner: [self-hosted, linux, x64], native: true }
+          - { target: linux-arm64, runner: [self-hosted, linux, x64], native: false }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -60,9 +60,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
+      # setup-bun installs into ~/.bun. On the Mac, whose home stays as it is, that would be the
+      # bun of the person who uses it, so this step alone gets a home of its own.
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.2.20
+        env:
+          HOME: ${{ runner.temp }}/home
       - name: Build
         run: |
           if [ -z "$HANDOFF_DEFAULT_RELAY" ]; then
@@ -71,12 +75,16 @@ jobs:
           HANDOFF_VERSION="${TAG#v}" sh build-client.sh "${{ matrix.target }}" "dist/handoff-${{ matrix.target }}"
         env:
           HANDOFF_DEFAULT_RELAY: ${{ vars.HANDOFF_RELAY_URL }}
-      # The app's package needs Xcode 26 or later. A runner image can carry several.
+      # The app's package needs Xcode 26 or later. A machine can carry several, named as GitHub's
+      # image names them. The choice is for this job alone: the machine's own stays as it is.
       - name: Use the newest released Xcode
         if: startsWith(matrix.target, 'darwin-')
         run: |
           newest=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
-          if [ -n "$newest" ]; then sudo xcode-select -s "$newest"; fi
+          if [ -n "$newest" ]; then
+            export DEVELOPER_DIR="$newest/Contents/Developer"
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
           xcodebuild -version
       # Sets HANDOFF_SIGNING_IDENTITY, which the app's build signs with.
       - name: Put the Apple certificate in a keychain
@@ -130,11 +138,19 @@ jobs:
             dist/handoff-${{ matrix.target }}
             dist/Handoff-${{ matrix.target }}.zip
           if-no-files-found: error
+      # The runner is a Mac that keeps its folders, and its account's keychains, from job to job.
+      # A built Handoff.app left here is one that macOS can start in place of an installed one.
+      - name: Take the built app and the certificate off this machine
+        if: always() && startsWith(matrix.target, 'darwin-')
+        run: |
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$PWD/dist/Handoff.app" > /dev/null 2>&1 || true
+          rm -rf dist/Handoff.app
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" > /dev/null 2>&1 || true
 
   release:
     name: Publish the release
     needs: binaries
-    runs-on: { group: dcspark runners, labels: [self-hosted, linux] }
+    runs-on: [self-hosted, linux, x64]
     steps:
       - uses: actions/checkout@v7
         with:

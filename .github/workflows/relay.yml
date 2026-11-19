@@ -36,7 +36,7 @@ jobs:
   # else on the machine could hold, and neither writes into the person's own settings.
   workers:
     name: Test on the Workers runtime and deploy
-    runs-on: { group: dcspark runners, labels: [self-hosted, linux] }
+    runs-on: [self-hosted, linux, x64]
     env:
       WRANGLER_VERSION: 4.160.0
     steps:
@@ -88,7 +88,7 @@ jobs:
 
   image:
     name: Build and publish the container image
-    runs-on: { group: dcspark runners, labels: [self-hosted, linux] }
+    runs-on: [self-hosted, linux, x64]
     steps:
       - uses: actions/checkout@v7
       # The sign-in to the registry below goes to a settings folder of this job's own. In the
