@@ -20,7 +20,7 @@ const BOB = "bob@tidy.test/bob/main";
 type Listed = { conversations: { id: string; messages: number; unread: number; last: { id: string; held: string | null; state: string } }[] };
 type Thread = { messages: { id: string; state: string; held: string | null }[] };
 type PutAway = { read: string[]; deleted: string[] };
-type Reset = { relay: string; device: string | null; kept: string | null; watcher: boolean; forgot: string[] };
+type Reset = { relay: string; devices: string[]; kept: string | null; watcher: boolean; forgot: string[] };
 
 const ana = machine("ana");
 const bob = machine("bob");
@@ -123,7 +123,7 @@ test("A-22: handoff reset removes this machine's device on the relay, forgets it
   assert.ok(existsSync(join(cleo.home, "config.json")), "nothing changed");
 
   const done = JSON.parse(await cleo.ok(["reset", "--yes", "--json"], undefined, dry)) as Reset;
-  assert.deepEqual([done.relay, done.device, done.kept, done.watcher], ["removed", "cleo", null, true]);
+  assert.deepEqual([done.relay, done.devices, done.kept, done.watcher], ["removed", ["cleo"], null, true]);
   assert.ok(done.forgot.includes("config.json"), done.forgot.join(" "));
   for (const name of done.forgot) assert.equal(existsSync(join(cleo.home, name)), false, name);
   for (const file of files) assert.ok(existsSync(file), `${file} stays`);
@@ -142,16 +142,40 @@ test("A-22: handoff reset removes this machine's device on the relay, forgets it
 
   // A machine that was never set up has nothing to reset on the relay.
   const fresh = machine("cleo-new");
-  assert.deepEqual(JSON.parse(await fresh.ok(["reset", "--yes", "--json"], undefined, dry)) as Reset, { relay: "none", device: null, kept: null, watcher: false, forgot: [] });
+  assert.deepEqual(JSON.parse(await fresh.ok(["reset", "--yes", "--json"], undefined, dry)) as Reset, { relay: "none", devices: [], kept: null, watcher: false, forgot: [] });
 });
 
-test("A-22: on a relay without sign-in, reset refuses while this machine holds all of the account's agents, and changes nothing", async () => {
+test("A-22: on a relay without sign-in, reset refuses while this machine holds all of the account's agents, and changes nothing, also with a config.json from before devices", async () => {
   const dot = machine("dot");
   await dot.ok(["setup", "--email", "dot@tidy.test"]);
   const refused = await dot.run(["reset", "--yes"], undefined, dry);
   assert.equal(refused.code, 3);
   assert.match(refused.stderr, /this machine's agents are all the agents of dot@tidy\.test, and the relay at \S+ has no sign-in, so once this machine forgets them nobody could use dot@tidy\.test again\. Nothing was changed\.\n$/);
   assert.match(await dot.ok(["whoami"]), /^dot@tidy\.test\/dot\/main /);
+
+  // A config.json from before devices holds one token, and no device name.
+  const { relay: at, email, agents } = dot.config();
+  const old = JSON.stringify({ relay: at, email, name: "", token: agents.main!.token });
+  writeFileSync(join(dot.home, "config.json"), old, { mode: 0o600 });
+  const legacy = await dot.run(["reset", "--yes"], undefined, dry);
+  assert.equal(legacy.code, 3, legacy.stdout);
+  assert.match(legacy.stderr, /Nothing was changed\.\n$/);
+  assert.equal(readFileSync(join(dot.home, "config.json"), "utf8"), old, "the only token stays");
+});
+
+test("A-22: reset removes the device the relay knows this machine as, also after it was renamed from another machine and its old name given to another", async () => {
+  const [eve, away] = [machine("eve"), machine("eve-away")];
+  await eve.ok(["setup", "--email", "eve@tidy.test"]);
+  await away.ok(["setup", "--email", "eve@tidy.test", "--invite", /--invite (hi_[A-Za-z0-9_-]{22})/.exec(await eve.ok(["agents", "invite", "eve-away"]))![1]!]);
+  // From the other machine: this one becomes office, and the other one takes the name eve.
+  await away.ok(["devices", "rename", "eve", "office"]);
+  await away.ok(["devices", "rename", "eve-away", "eve"]);
+  assert.equal(eve.config().device, "eve", "this machine's config.json still has its old name");
+
+  const done = JSON.parse(await eve.ok(["reset", "--yes", "--json"], undefined, dry)) as Reset;
+  assert.deepEqual([done.relay, done.devices], ["removed", ["office"]]);
+  assert.match(await away.ok(["whoami"]), /^eve@tidy\.test\/eve\/main /, "the other machine, now called eve, keeps working");
+  assert.match(await away.ok(["devices"]), /^Devices of eve@tidy\.test \(1\):\n  eve@tidy\.test\/eve /);
 });
 
 // ---- with sign-in, as in the app ----------------------------------------------------------------
@@ -174,7 +198,7 @@ async function approvedSetup(who: ReturnType<typeof withSignIn.machine>, email: 
   assert.equal(done.code, 0, done.stderr);
 }
 
-test("A-22: with sign-in, reset goes on when the relay keeps this machine's only agents, and the person's sign-in removes them, as the app does first", { skip: skipSignIn }, async () => {
+test("A-22: with sign-in, reset goes on when the relay keeps this machine's only agents, and the person's sign-in removes them, as the app does next", { skip: skipSignIn }, async () => {
   const kai = withSignIn.machine("kai");
   const person = signedIn(Date.now, "kai@tidy.test");
   const removeDevice = (device: string) =>
@@ -183,16 +207,16 @@ test("A-22: with sign-in, reset goes on when the relay keeps this machine's only
   // Run from a terminal, the client cannot remove the account's last agents, and says how to.
   await approvedSetup(kai, "kai@tidy.test");
   const kept = JSON.parse(await kai.ok(["reset", "--yes", "--json"], undefined, dry)) as Reset;
-  assert.deepEqual([kept.relay, kept.device], ["kept", "kai"]);
+  assert.deepEqual([kept.relay, kept.devices], ["kept", ["kai"]]);
   assert.match(kept.kept!, /^The relay keeps this machine's device kai and its agents, because they are all the agents of kai@tidy\.test, which only you, signed in, can remove\./);
   assert.equal(existsSync(join(kai.home, "config.json")), false);
   assert.equal((await removeDevice("kai")).status, 200);
 
-  // The app removes the device with the person's sign-in first, and then the client finds it gone.
+  // A device that was removed from elsewhere before the reset is found gone.
   await approvedSetup(kai, "kai@tidy.test");
   assert.equal(kai.config().device, "kai", "the name was free again");
   assert.equal((await removeDevice("kai")).status, 200);
   const gone = JSON.parse(await kai.ok(["reset", "--yes", "--json"], undefined, dry)) as Reset;
-  assert.deepEqual([gone.relay, gone.device, gone.kept], ["gone", "kai", null]);
+  assert.deepEqual([gone.relay, gone.devices, gone.kept], ["gone", [], null]);
   assert.equal(existsSync(join(kai.home, "config.json")), false);
 });

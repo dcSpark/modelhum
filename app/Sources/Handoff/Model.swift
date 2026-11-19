@@ -678,25 +678,39 @@ final class AppModel: ObservableObject {
   // ---- factory settings ----
 
   /// Puts this Mac back to how the installer left it, and the app back to its setup screen
-  /// (rule A-22). A signed-in person's sign-in removes this Mac's device first, which it can also
-  /// do when this Mac holds all of the person's agents. The client then removes what is left of
-  /// it on the relay and forgets the setup, and the person is signed out. When the client cannot,
-  /// nothing more is changed, and the person is told why.
+  /// (rule A-22). The client removes this Mac's devices on the relay, as its own agents, and
+  /// forgets the setup. When the relay keeps them because they hold all of the person's agents,
+  /// the person's sign-in removes them: only the devices the relay named, and only when the
+  /// person signed in is the one this Mac was set up for. Then the person is signed out. When
+  /// the client cannot reset, nothing changes, and the person is told why.
   func factoryReset() async {
     resetting = true
     defer { resetting = false }
-    if signedIn, status?.setUp == true, let device = status?.device {
-      struct Done: Decodable { let state: String? }
-      // When this fails, the client tries as one of this Mac's agents, and says what the relay kept.
-      let _: Done? = try? await post("/v1/devices/remove", ["device": device])
+    // Whose Mac this was, before the client forgets it.
+    let setUpFor = status?.setUp == true ? status?.email?.lowercased() : nil
+    struct Reset: Decodable {
+      let relay: String
+      let devices: [String]
+      let kept: String?
     }
-    struct Reset: Decodable { let kept: String? }
     switch await tool.json(Reset.self, ["reset", "--yes", "--json"]) {
     case .failure(let why):
       problem = why.message
       return await refresh()
     case .success(let done):
       notice = done.kept
+      if done.relay == "kept", signedIn, let setUpFor, email?.lowercased() == setUpFor {
+        struct Done: Decodable { let state: String? }
+        var removed = true
+        for device in done.devices {
+          do {
+            let _: Done = try await post("/v1/devices/remove", ["device": device])
+          } catch {
+            removed = false
+          }
+        }
+        if removed { notice = nil }
+      }
     }
     await session.signOut()
     // A token given from outside is not the person's sign-in any more either.

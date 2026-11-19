@@ -222,8 +222,9 @@ async function putAway(action: "mark-read" | "delete", target: string | undefine
   }
   const machine = await settle();
   if (!machine) throw new Exit(EXIT.refused, NOT_SET_UP);
-  const listed = await known(identities(machine));
+  // What was deleted before the relay is asked. Only those ids may be dropped below.
   const deleted = loadDeleted();
+  const listed = await known(identities(machine));
   // The thread and id are the relay's word. A message whose envelope says otherwise is held, and
   // then the conversations list shows it under the relay's word too.
   const chosen = [...listed.values()].filter((one) => !deleted.has(one.info.id) && (one.info.id === target || one.info.thread === target));
@@ -238,9 +239,10 @@ async function putAway(action: "mark-read" | "delete", target: string | undefine
   const gone = action === "delete" ? chosen.map((one) => one.info.id) : [];
   if (gone.length > 0) {
     await withLock(join(home(), "deleted.lock"), () => {
-      // The relay lists the newest messages, so one that it no longer lists cannot come back,
-      // and its id need not be kept.
-      const kept = [...loadDeleted()].filter((id) => listed.has(id));
+      // The relay lists the newest messages, so one that was deleted before it was asked, and
+      // that it no longer lists, cannot come back, and its id need not be kept. An id that
+      // another command added meanwhile may be newer than this listing, and stays.
+      const kept = [...loadDeleted()].filter((id) => listed.has(id) || !deleted.has(id));
       writeAtomic(deletedFile(), `${JSON.stringify({ v: 1, ids: [...new Set([...kept, ...gone])] })}\n`);
     });
   }
