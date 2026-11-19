@@ -35,7 +35,9 @@ concurrency:
 jobs:
   upload:
     name: Put the release files on R2
-    runs-on: ubuntu-latest
+    # One of dcSpark's own runners, which are several on one machine that a person also works
+    # on: see the note in ci.yml.
+    runs-on: [self-hosted, linux, x64]
     env:
       WRANGLER_VERSION: 4.160.0
       # The relay's wrangler.jsonc binds the bucket of this name.
@@ -45,10 +47,29 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      # The job checks nothing out, so it cannot use .github/actions/own-home, and the runner
+      # keeps its work folder from one job to the next. So the job's home, and the files it
+      # downloads, are in the runner's temporary folder, which is empty when a job starts. Files
+      # of an earlier release left in the work folder would otherwise go to R2 under this tag.
+      - name: Use a home directory of this job's own
+        run: mkdir -p "$RUNNER_TEMP/home" && echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v7
         with:
           node-version: 26
+      # GitHub's image has gh. A runner of dcSpark's need not, and then the job fetches it.
+      - name: Fetch gh where the machine has none
+        env:
+          VERSION: 2.105.0
+          SHA256: 79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f
+        run: |
+          if command -v gh > /dev/null; then exit 0; fi
+          archive="gh_${VERSION}_linux_amd64"
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/$archive.tar.gz" "https://github.com/cli/cli/releases/download/v$VERSION/$archive.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/$archive.tar.gz" | sha256sum --check --quiet
+          tar -xzf "$RUNNER_TEMP/$archive.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$archive/bin" >> "$GITHUB_PATH"
       - name: Download the release's files and check them
+        working-directory: ${{ runner.temp }}
         run: |
           case "$TAG" in
             v[0-9]*) ;;
@@ -58,6 +79,7 @@ jobs:
           cd files
           sha256sum --check checksums.txt
       - name: Make the bucket if it is not there
+        working-directory: ${{ runner.temp }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "::error::Add the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, then run this workflow again."
@@ -67,11 +89,13 @@ jobs:
             npx --yes "wrangler@$WRANGLER_VERSION" r2 bucket create "$BUCKET"
           fi
       - name: Upload the files
+        working-directory: ${{ runner.temp }}
         run: |
           for file in files/*; do
             npx --yes "wrangler@$WRANGLER_VERSION" r2 object put "$BUCKET/$TAG/$(basename "$file")" --file "$file" --remote
           done
       - name: Point "latest" at this release when it is the newest
+        working-directory: ${{ runner.temp }}
         run: |
           newest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
           if [ "$newest" != "$TAG" ]; then

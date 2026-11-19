@@ -31,13 +31,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Both jobs run on dcSpark's own runners, which are several runners on one machine that a person
+  # also works on: see the note in ci.yml. So neither counts on a port or a name that something
+  # else on the machine could hold, and neither writes into the person's own settings.
   workers:
     name: Test on the Workers runtime and deploy
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64]
     env:
       WRANGLER_VERSION: 4.160.0
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/own-home
       - uses: actions/setup-node@v7
         with:
           node-version: 26
@@ -45,21 +49,22 @@ jobs:
         run: node --test --test-reporter=spec test/relay.test.ts test/downloads.test.ts
       - name: Run the end-to-end tests against the relay on the local Workers runtime
         run: |
+          port=$(node -e 'const s = require("node:net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); })')
           # A release in the local stand-in for the R2 bucket, to check that the relay serves it.
           printf 'v9.9.9\n' > "$RUNNER_TEMP/latest"
           printf 'checksums of v9.9.9\n' > "$RUNNER_TEMP/checksums.txt"
           (cd relay && npx --yes "wrangler@$WRANGLER_VERSION" r2 object put handoff-downloads/latest --file "$RUNNER_TEMP/latest" --local)
           (cd relay && npx --yes "wrangler@$WRANGLER_VERSION" r2 object put handoff-downloads/v9.9.9/checksums.txt --file "$RUNNER_TEMP/checksums.txt" --local)
-          (cd relay && npx --yes "wrangler@$WRANGLER_VERSION" dev --port 8788 --ip 127.0.0.1 --show-interactive-dev-session=false > "$RUNNER_TEMP/wrangler.log" 2>&1 &)
-          if ! curl --fail --silent --retry 90 --retry-delay 1 --retry-connrefused http://127.0.0.1:8788/healthz; then
+          (cd relay && npx --yes "wrangler@$WRANGLER_VERSION" dev --port "$port" --ip 127.0.0.1 --show-interactive-dev-session=false > "$RUNNER_TEMP/wrangler.log" 2>&1 &)
+          if ! curl --fail --silent --retry 90 --retry-delay 1 --retry-connrefused "http://127.0.0.1:$port/healthz"; then
             cat "$RUNNER_TEMP/wrangler.log"
             exit 1
           fi
-          test "$(curl --fail --silent http://127.0.0.1:8788/download/latest)" = v9.9.9
-          test "$(curl --fail --silent http://127.0.0.1:8788/download/latest/checksums.txt)" = "checksums of v9.9.9"
-          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8788/download/v9.9.9/missing)" = 404
-          curl --fail --silent http://127.0.0.1:8788/install.sh | grep --quiet --fixed-strings 'HANDOFF_DOWNLOADS:-http://127.0.0.1:8788/download}'
-          HANDOFF_TEST_RELAY=http://127.0.0.1:8788 node --test --test-reporter=spec test/client.test.ts test/notices.test.ts
+          test "$(curl --fail --silent "http://127.0.0.1:$port/download/latest")" = v9.9.9
+          test "$(curl --fail --silent "http://127.0.0.1:$port/download/latest/checksums.txt")" = "checksums of v9.9.9"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:$port/download/v9.9.9/missing")" = 404
+          curl --fail --silent "http://127.0.0.1:$port/install.sh" | grep --quiet --fixed-strings "HANDOFF_DOWNLOADS:-http://127.0.0.1:$port/download}"
+          HANDOFF_TEST_RELAY="http://127.0.0.1:$port" node --test --test-reporter=spec test/client.test.ts test/notices.test.ts
       - name: Deploy to Cloudflare Workers
         if: github.ref == 'refs/heads/main'
         working-directory: relay
@@ -83,19 +88,33 @@ jobs:
 
   image:
     name: Build and publish the container image
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64]
     steps:
       - uses: actions/checkout@v7
+      # The sign-in to the registry below goes to a settings folder of this job's own. In the
+      # person's ~/.docker it would replace their own sign-in to ghcr.io, and the sign-out when
+      # the job ends would remove it. The job keeps the person's Docker daemon and plugins.
+      - name: Use Docker settings of this job's own
+        run: |
+          theirs="${DOCKER_CONFIG:-$HOME/.docker}"
+          mkdir -p "$RUNNER_TEMP/docker"
+          echo "DOCKER_HOST=$(docker context inspect --format '{{ .Endpoints.docker.Host }}')" >> "$GITHUB_ENV"
+          if [ -d "$theirs/cli-plugins" ]; then ln -s "$theirs/cli-plugins" "$RUNNER_TEMP/docker/cli-plugins"; fi
+          echo "DOCKER_CONFIG=$RUNNER_TEMP/docker" >> "$GITHUB_ENV"
       - name: Build the image and check that it answers
         run: |
-          docker build -t handoff-relay:candidate relay
-          docker run -d --name relay -p 8080:8080 handoff-relay:candidate
+          # A name of this run's own and a port that is free, and nothing left when the step ends.
+          name="handoff-relay-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          image="handoff-relay:candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          trap 'docker rm -f "$name" > /dev/null 2>&1 || true; docker rmi "$image" > /dev/null 2>&1 || true' EXIT
+          docker build -t "$image" relay
+          docker run -d --name "$name" -p 127.0.0.1::8080 "$image"
+          port=$(docker port "$name" 8080/tcp | head -n 1 | sed 's/.*://')
           # The port accepts connections before the relay listens, so retry every kind of failure.
-          if ! curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/healthz; then
-            docker logs relay
+          if ! curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors "http://127.0.0.1:$port/healthz"; then
+            docker logs "$name"
             exit 1
           fi
-          docker rm -f relay
 
       - uses: docker/login-action@v4
         with:
@@ -115,3 +134,9 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+      # The registry has the image now, so the machine need not keep each one.
+      - name: Remove the image from this machine
+        if: always() && steps.meta.outputs.tags != ''
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: docker rmi $TAGS > /dev/null 2>&1 || true
