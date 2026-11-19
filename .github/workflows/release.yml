@@ -34,6 +34,12 @@ jobs:
   binaries:
     name: Build ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        # The Mac's runner is in a folder whose name has a space, and the runner gives a step's
+        # script to the shell by its path with no quotes around it. This is the shell that a step
+        # gets when it names none, with the quotes.
+        shell: bash -e "{0}"
     env:
       # "yes" when the repository has the Apple certificate to sign the app with.
       APPLE_SIGNING: ${{ secrets.APPLE_CERTIFICATE != '' && 'yes' || 'no' }}

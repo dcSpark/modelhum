@@ -238,6 +238,12 @@ jobs:
     name: Handoff app (macOS)
     runs-on: [self-hosted, macos]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    defaults:
+      run:
+        # The Mac's runner is in a folder whose name has a space, and the runner gives a step's
+        # script to the shell by its path with no quotes around it. This is the shell that a step
+        # gets when it names none, with the quotes.
+        shell: bash -e "{0}"
     env:
       # "yes" when the repository has the Apple certificate, and this is not a pull request.
       APPLE_SIGNING: ${{ secrets.APPLE_CERTIFICATE != '' && github.event_name != 'pull_request' && 'yes' || 'no' }}
