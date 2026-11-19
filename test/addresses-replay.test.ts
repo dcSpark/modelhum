@@ -66,7 +66,6 @@ interface State {
   requests: Record<string, Request>;
   nextRequest: number;
   invites: Invite[];
-  nextInvite: number;
   seen: Record<string, string>;
   answer: string;
   "mbt::actionTaken": string;
@@ -86,8 +85,8 @@ interface Picks {
   machine: string;
   chosen: boolean;
   k: number;
-  /** For an invite code: whether it lasts until used, the code a step uses, and the device a machine chose for a code that names none. */
-  lasting: boolean;
+  /** For an invite code: whether one for no device lasts until used, the code a step uses, and the device a machine chose for a code that names none. */
+  picked: boolean;
   code: Invite;
   named: string;
   /** The agents that a request asks for, and the ones of them that the person ticks. */
@@ -266,8 +265,11 @@ async function step(world: World, codes: Map<number, string>, links: Map<number,
     case "move":
       return said(await call("/v1/agents/move", tokens.get(p.agent.id)!, { device: p.device, machine: p.machine }));
     case "invite": {
-      const answer = await call("/v1/agents/invites", person(), { ...(p.device === "" ? {} : { device: p.device }), ...(p.lasting ? { minutes: null } : {}) });
-      if (answer.status === 201) codes.set(before.nextInvite, answer.body.code!);
+      const answer = await call("/v1/agents/invites", person(), { ...(p.device === "" ? {} : { device: p.device }), ...(p.picked && p.device === "" ? { minutes: null } : {}) });
+      // The model gives the new code the first n that no other code that waits has. A code for a
+      // device takes the place of the one before for it, which can leave the same n.
+      const made = p.device === "" ? after.invites.find((x) => !before.invites.some((y) => y.n === x.n)) : after.invites.find((x) => x.device === p.device);
+      if (answer.status === 201) codes.set(made!.n, answer.body.code!);
       return said(answer);
     }
     case "claim": {

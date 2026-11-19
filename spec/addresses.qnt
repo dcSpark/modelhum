@@ -28,7 +28,9 @@ module addresses {
   // made is the agents it became.
   type Request = { machine: str, device: str, chosen: bool, names: List[str], state: str, placed: str, shown: str, made: Set[int] }
 
-  // An invite code that waits to be used (A-13). n tells codes apart. device is the device that
+  // An invite code that waits to be used (A-13). n tells the codes that wait apart: the first of
+  // 1, 2, ... that no code that waits has, so that two codes made in either order are the same
+  // state. device is the device that
   // its machine becomes, or "" when the code names none and the machine names itself. A code
   // that is lasting never ends by time; the others do, after the minutes the person chose.
   type Invite = { n: int, device: str, lasting: bool }
@@ -195,8 +197,6 @@ module addresses {
   var nextRequest: int
   // The invite codes that wait to be used (A-13).
   var invites: Set[Invite]
-  // The n of the next invite code.
-  var nextInvite: int
   // For each request that the person looked at in the browser, the device that the page showed.
   var seen: int -> str
   // What the relay answered the last request: ok, or the error that it refused with.
@@ -215,7 +215,6 @@ module addresses {
       requests' = Map(),
       nextRequest' = 1,
       invites' = Set(),
-      nextInvite' = 1,
       seen' = Map(),
       answer' = "start",
       before' = nobody,
@@ -227,7 +226,6 @@ module addresses {
     identity' = i,
     requests' = rs,
     invites' = inv,
-    nextInvite' = inv.fold(nextInvite, (m, x) => if (x.n >= m) x.n + 1 else m),
     answer' = said,
     before' = if (i.nextId > identity.nextId) identity else nobody,
   }
@@ -347,14 +345,19 @@ module addresses {
   // not have, or none. A new code for a device takes the place of the one before for it. The
   // identity has at most as many codes waiting as it has places for agents.
   action invite = {
-    nondet device = NAMED.union(Set("")).oneOf()
-    nondet lasting = Set(true, false).oneOf()
+    // A device that the identity may have, one that it does not, or none. Only a code for none
+    // lasts until it is used here, as the Handoff app makes them. The relay takes both kinds
+    // for both, and the model is smaller.
+    nondet device = Set("studio", "laptop", "").oneOf()
+    nondet picked = Set(true, false).oneOf()
+    val lasting = picked and device == ""
     val others = invites.filter(x => device == "" or x.device != device)
+    val n = 1.to(LIMIT).filter(k => not(others.exists(x => x.n == k))).fold(LIMIT + 1, (m, k) => if (k < m) k else m)
     all {
       if (device != "" and deviceExists(identity, requests, device)) refuse("device_taken")
       else if (full(identity, requests, 0, 1)) refuse("too_many_agents")
       else if (others.size() >= LIMIT) refuse("too_many_invites")
-      else become(identity, requests, others.union(Set({ n: nextInvite, device: device, lasting: lasting })), "ok"),
+      else become(identity, requests, others.union(Set({ n: n, device: device, lasting: lasting })), "ok"),
       seen' = seen,
       nextRequest' = nextRequest,
     }
