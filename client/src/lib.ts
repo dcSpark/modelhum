@@ -39,7 +39,7 @@ export interface Args {
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(["all", "export", "release", "help", "once", "wake", "json", "check", "key", "new-agent", "same", "differ", "browser", "no-browser"]);
+const BOOLEAN_FLAGS = new Set(["all", "export", "release", "help", "once", "wake", "json", "check", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes"]);
 /** Options every command takes. main() applies them and removes them before the command sees its own. */
 export const GLOBAL_FLAGS = { as: "HANDOFF_AGENT", harness: "HANDOFF_HARNESS" } as const;
 

@@ -460,14 +460,28 @@ async function serviceInstall(): Promise<void> {
   out(`Its log is ${log}. Remove it with: handoff watch uninstall`);
 }
 
-function serviceUninstall(): void {
+/** Stops the background watcher and removes its definition. Returns whether it was installed. */
+export function stopService(): boolean {
   const { kind, file } = serviceFile();
   const uid = process.getuid?.() ?? userInfo().uid;
   if (kind === "launchd") run("launchctl", ["bootout", `gui/${uid}/${LABEL}`]);
   else run("systemctl", ["--user", "disable", "--now", UNIT]);
   const existed = existsSync(file);
   rmSync(file, { force: true });
-  out(existed ? "The background watcher is stopped and removed." : "The background watcher was not installed.");
+  return existed;
+}
+
+/** Whether the watcher is installed as a background service, on a system that has one. */
+export function serviceInstalled(): boolean {
+  try {
+    return existsSync(serviceFile().file);
+  } catch {
+    return false;
+  }
+}
+
+function serviceUninstall(): void {
+  out(stopService() ? "The background watcher is stopped and removed." : "The background watcher was not installed.");
 }
 
 /** For handoff status: whether a watcher runs, whether it starts at login, and the ids each agent has unread. */
