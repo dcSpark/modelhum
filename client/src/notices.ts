@@ -13,6 +13,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readF
 import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { api, appProgram, Exit, EXIT, flag, fullAddress, home, loadConfig, loadStored, logFailure, only, out, plural, readStdin, readyAsMachine, RelayError, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
+import { listInbox } from "./inbox.ts";
 import { learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 
@@ -132,8 +133,8 @@ function cleanSnapshot(raw: Partial<Snapshot> | null): Snapshot {
  * on a channel that another session holds, and its own on a channel with another session of its
  * agent. `held` names the channels that the session holds.
  */
-function seenBy(ends: ChannelEnd[], agent: string, session: string, snap: Snapshot): { snap: Snapshot; held: Set<string> } {
-  const look = (i: Item) => sight(ends, agent, i, session);
+function seenBy(ends: ChannelEnd[], config: Config, session: string, snap: Snapshot): { snap: Snapshot; held: Set<string> } {
+  const look = (i: Item) => sight(ends, config, i, session);
   return { snap: { unread: snap.unread.filter((i) => look(i) === "held" || look(i) === "open"), requests: snap.requests }, held: new Set(snap.unread.filter((i) => look(i) === "held").map((i) => i.thread)) };
 }
 
@@ -258,7 +259,8 @@ async function runWatcher(once: boolean): Promise<void> {
     // A contact request is the person's, so every agent's answer counts it. It is shown on the
     // desktop once.
     const seen = [...known.values()];
-    const fresh = now.unread.filter((i) => !seen.some((snap) => snap.unread.some((k) => k.id === i.id)));
+    const seenIds = new Set(seen.flatMap((snap) => snap.unread.map((i) => i.id)));
+    const fresh = now.unread.filter((i) => !seenIds.has(i.id));
     const freshRequests = Math.max(0, now.requests - Math.max(0, ...seen.map((snap) => snap.requests)));
     known.set(agent, now);
     state.agents[agent] = { heartbeat: Date.now(), ...now };
@@ -268,11 +270,14 @@ async function runWatcher(once: boolean): Promise<void> {
       const shown = desktopNotify(describe(fresh, freshRequests));
       if (once) notifying.push(shown);
     }
-    return !before || now.unread.some((i) => !before.unread.some((k) => k.id === i.id)) || now.requests > before.requests;
+    return !before || fresh.length > 0 || now.requests > before.requests;
   }
+
+  const revoked = new Map<string, string>();
 
   /** Keeps one request open for one agent, until that agent is gone from this machine. */
   async function follow(agent: string, token: string): Promise<void> {
+    let revision: string | undefined;
     let first = true;
     let backoff = 1000;
     for (;;) {
@@ -280,11 +285,10 @@ async function runWatcher(once: boolean): Promise<void> {
       try {
         const before = known.get(agent);
         const waitSeconds = first ? 0 : POLL_SECONDS;
-        const counts = first || !before ? "" : `&unread=${before.unread.length}&requests=${before.requests}`;
-        const result = await api<{ messages: MessageInfo[]; requests: number }>(stored.relay, "GET", `/v1/inbox?wait=${waitSeconds}${counts}`, {
-          token,
-          timeoutMs: (waitSeconds + 15) * 1000,
+        const result = await listInbox(stored.relay, token, {
+          wait: !first && before ? { seconds: waitSeconds, unread: before.unread.length, requests: before.requests, revision } : undefined,
         });
+        revision = result.revision;
         backoff = 1000;
         if (!once && !loadStored()?.agents[agent]) break;
         const news = record(agent, cleanSnapshot({ unread: toItems(result.messages), requests: result.requests }));
@@ -297,9 +301,10 @@ async function runWatcher(once: boolean): Promise<void> {
         if (e instanceof RelayError && e.status === 401) {
           // The only agent here: the machine needs setting up again. One of several: that agent
           // was removed, and the others are still watched.
-          if (once || Object.keys(loadStored()?.agents ?? {}).length <= 1) {
+          if (Object.keys(loadStored()?.agents ?? {}).length <= 1) {
             throw new Exit(EXIT.refused, "the relay does not accept this machine's token. Run handoff setup again.");
           }
+          revoked.set(agent, token);
           break;
         }
         if (once) throw e;
@@ -322,7 +327,7 @@ async function runWatcher(once: boolean): Promise<void> {
   const following = new Map<string, Promise<void>>();
   for (;;) {
     for (const [agent, entry] of Object.entries(loadStored()?.agents ?? {})) {
-      if (!following.has(agent)) following.set(agent, follow(agent, entry.token).finally(() => following.delete(agent)));
+      if (!following.has(agent) && revoked.get(agent) !== entry.token) following.set(agent, follow(agent, entry.token).finally(() => following.delete(agent)));
     }
     await Promise.race([...following.values(), sleep(10_000)]);
   }
@@ -516,7 +521,8 @@ function updateSession<T>(id: string, change: (state: SessionState) => T): Promi
 
 /** Marks everything in the snapshot as heard and returns what the session had not heard yet. */
 function takeUnheard(state: SessionState, snap: Snapshot): { items: Item[]; requests: number } {
-  const items = snap.unread.filter((i) => !state.heard.includes(i.id));
+  const heard = new Set(state.heard);
+  const items = snap.unread.filter((i) => !heard.has(i.id));
   const requests = Math.max(0, snap.requests - state.requestsHeard);
   state.heard = snap.unread.map((i) => i.id);
   state.requestsHeard = snap.requests;
@@ -536,7 +542,7 @@ async function currentSnapshot(config: Config): Promise<Snapshot | null> {
   }
   const keep = (check: Check) => writeAtomic(cacheFile(), JSON.stringify({ ...(readJson<Record<string, Check>>(cacheFile()) ?? {}), [config.agent]: { at: Date.now(), email: config.email, ...check } }));
   try {
-    const result = await api<{ messages: MessageInfo[]; requests: number }>(config.relay, "GET", "/v1/inbox", { token: config.token, timeoutMs: RELAY_CHECK_TIMEOUT_MS });
+    const result = await listInbox(config.relay, config.token, { timeoutMs: RELAY_CHECK_TIMEOUT_MS });
     const snap = cleanSnapshot({ unread: toItems(result.messages), requests: result.requests });
     keep(snap);
     return snap;
@@ -572,8 +578,8 @@ async function hookAnnounce(config: Config, session: string, input: HookInput): 
   // The session the person used last is the one a waiter may wake.
   writeAtomic(activeFile(), session);
   const snap = await currentSnapshot(config);
-  if (snap) await learn(config.agent, snap.unread.map((i) => ({ id: i.id, thread: i.thread, at: i.at, from: i.from || null })));
-  const seen = snap ? seenBy(loadEnds(), config.agent, session, snap) : null;
+  if (snap) await learn(config, snap.unread.map((i) => ({ id: i.id, thread: i.thread, at: i.at, from: i.from || null })));
+  const seen = snap ? seenBy(loadEnds(), config, session, snap) : null;
   const unheard = await updateSession(session, (state) => {
     // The person typing lifts the hold that a wake put on reading. A prompt event right after
     // a wake is the wake itself, so it does not count.
@@ -599,7 +605,7 @@ async function hookWaiter(config: Config, session: string): Promise<void> {
     if (!snap) continue; // Only the watcher's state can wake a session.
     // Only the session the person used last wakes, and a session for a message on a channel that
     // it holds. A message on a channel that another session holds wakes no other (rule A-21).
-    const seen = seenBy(loadEnds(), config.agent, session, snap);
+    const seen = seenBy(loadEnds(), config, session, snap);
     const last = readText(activeFile()) === session;
     if (!last && seen.held.size === 0) continue;
     const news = await updateSession(session, (state) => {

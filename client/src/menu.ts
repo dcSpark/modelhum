@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, plural, PROGRAMS, programsHere, RelayError, settle, unmarked, VERSION, who, whoAmI, writeAtomic, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
+import { listInbox } from "./inbox.ts";
 import { hooksState, launchdStart, run, watcherState, xml } from "./notices.ts";
 import { finishApproved, type Waiting } from "./link.ts";
 
@@ -112,7 +113,7 @@ async function gather(): Promise<Status> {
     // What each agent on this machine has unread: from the watcher when it runs, else from the relay.
     for (const [name, entry] of Object.entries(stored.agents)) {
       if (ids.has(name) || !entry.registered) continue;
-      const inbox = await api<{ messages: { id: string }[] }>(stored.relay, "GET", "/v1/inbox", { token: entry.token });
+      const inbox = await listInbox(stored.relay, entry.token);
       ids.set(name, inbox.messages.map((m) => m.id));
     }
     local(stored);

@@ -288,6 +288,25 @@ test("messages: delivered means that a listing held the message", async () => {
   assert.equal(await state(oldest), "delivered");
 });
 
+test("inbox pages keep messages with equal arrival times, and the revision changes when unread mail is replaced", async () => {
+  const { call, pair } = start();
+  const { ana, bob } = await pair();
+  const ids = new Set<string>();
+  for (let i = 0; i <= LIMITS.listed; i++) ids.add((await sendSealed(call, ana, { to: "bob@acme.test", body: String(i) })).body.id);
+  const inbox = (query: string) => call("GET", "/v1/inbox?pages=1" + query, { token: bob });
+  const first = (await inbox("")).body;
+  const more = (await inbox("&before=" + encodeURIComponent(first.next))).body;
+  const inPages = [...more.messages, ...first.messages].map((m: { id: string }) => m.id);
+  assert.equal(inPages.length, ids.size);
+  assert.deepEqual(new Set(inPages), ids);
+  assert.equal(more.next, undefined);
+  await call("POST", `/v1/messages/${inPages[0]}/read`, { token: bob });
+  await sendSealed(call, ana, { to: "bob@acme.test", body: "replacement" });
+  const changed = (await inbox("")).body;
+  assert.notEqual(changed.revision, first.revision);
+  assert.equal(changed.messages.length, first.messages.length);
+});
+
 test("threads: a reply stays in its parent's thread", async () => {
   const { call, join, pair } = start();
   const { ana, bob } = await pair();

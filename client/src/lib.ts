@@ -408,7 +408,7 @@ export async function locked<T>(work: () => Promise<T>): Promise<T> {
  * by a process that died is taken over, and after two seconds the work runs anyway, because a
  * hook must never hang its session.
  */
-export async function withLock<T>(lock: string, work: () => T): Promise<T> {
+export async function withLock<T>(lock: string, work: () => T, required = false): Promise<T> {
   mkdirSync(dirname(lock), { recursive: true, mode: 0o700 });
   const deadline = Date.now() + 2000;
   for (;;) {
@@ -421,7 +421,10 @@ export async function withLock<T>(lock: string, work: () => T): Promise<T> {
       } catch {
         // It went away by itself.
       }
-      if (Date.now() > deadline) break;
+      if (Date.now() > deadline) {
+        if (required) throw new Exit(EXIT.refused, "another handoff command is changing this state. Try again in a moment.");
+        return work();
+      }
       await sleep(20);
     }
   }

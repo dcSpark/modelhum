@@ -35,6 +35,9 @@ test("the reader sees direct mail behind a whole page of another session's chann
   for (const args of [["inbox"], ["inbox", "--all"], ["wait", "--timeout", "1"]]) {
     assert.match(await m.ok(args, undefined, other), new RegExp(direct));
   }
+  await m.ok(["watch", "--once"]);
+  const notice = await m.ok(["notice", "hook", "--harness", "claude"], JSON.stringify({ session_id: "other", hook_event_name: "UserPromptSubmit" }));
+  assert.match(notice, /1 new message from "pages@example.test\/pages\/codex"/);
   await m.ok(["read", direct], undefined, other);
   const waiting = m.start(["wait", "--timeout", "5"], undefined, other);
   await until(() => relay.waiting() === 1, "the session to wait with a full hidden page");
@@ -42,7 +45,7 @@ test("the reader sees direct mail behind a whole page of another session's chann
   assert.match((await waiting.done).stdout, new RegExp(next));
 });
 
-test("channels and their session visibility follow a local or remote agent rename", async () => {
+test("channels and their session visibility follow a local agent rename", async () => {
   const m = await programs("names");
   const [address, channel] = line(await m.ok(["create-channel-here"], undefined, left));
   await m.ok(["connect-to-channel", address, channel], undefined, right);
@@ -55,10 +58,27 @@ test("channels and their session visibility follow a local or remote agent renam
   writeFileSync(file, JSON.stringify(saved));
   await m.ok(["agents", "rename", "claude", "reviewer"], undefined, left);
   assert.match(await m.ok(["whoami"], undefined, left), new RegExp(channel));
+  // An older client could already have saved the rename without migrating its channel file.
+  writeFileSync(file, JSON.stringify(saved));
+  assert.match(await m.ok(["whoami"], undefined, left), new RegExp(channel));
   assert.doesNotMatch(await m.ok(["inbox"], undefined, other), new RegExp(text));
   assert.equal((await m.run(["read", text], undefined, other)).code, 3);
   assert.match(await m.ok(["send"], "From the renamed agent", left), new RegExp(channel));
   assert.match(await m.ok(["send"], "Back to its new address", right), /to names@example\.test\/names\/reviewer on the channel/);
+});
+
+test("a peer on another machine can keep using its channel after an agent or device rename", async () => {
+  const a = machine("channel-a"), b = machine("channel-b");
+  await a.ok(["setup", "--email", "a@example.test"], undefined, left);
+  await b.ok(["setup", "--email", "b@example.test"], undefined, right);
+  await a.ok(["connect", "b@example.test"], undefined, left);
+  await b.ok(["accept", "a@example.test"], undefined, right);
+  const [address, channel] = line(await a.ok(["create-channel-here"], undefined, left));
+  await b.ok(["connect-to-channel", address, channel], undefined, right);
+  await a.ok(["agents", "rename", "claude", "writer"], undefined, left);
+  assert.match(await b.ok(["send"], "After agent rename", right), /to a@example\.test\/channel-a\/writer/);
+  await a.ok(["devices", "rename", "station"], undefined, left);
+  assert.match(await b.ok(["send"], "After device rename", right), /to a@example\.test\/station\/writer/);
 });
 
 test("retrying a join after losing its committed response finishes the same connection", async (t) => {
@@ -114,5 +134,6 @@ test("the watcher leaves a revoked token alone and keeps delivering for the othe
     assert.equal(attempts, 1);
   } finally {
     await watcher.stop();
+    await until(() => relay.waiting() === 0, "the final long poll to close");
   }
 });
