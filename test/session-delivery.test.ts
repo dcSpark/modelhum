@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
+import { join } from "node:path";
+import { test } from "node:test";
+import { messageId, relayAndMachines, until } from "./harness.ts";
+import { lyingRelay } from "./lying-relay.ts";
+
+const { machine, relay, server } = relayAndMachines();
+const claude = (session: string) => ({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session });
+const codex = (session: string) => ({ CODEX_THREAD_ID: session });
+const left = claude("left");
+const right = codex("right");
+const other = claude("other");
+const line = (text: string) => {
+  const match = /handoff connect-to-channel (\S+) (thr_\w+)/.exec(text);
+  assert.ok(match);
+  return [match[1]!, match[2]!] as const;
+};
+
+async function programs(name: string, url = relay.url) {
+  const m = machine(name);
+  await m.ok(["setup", "--email", name + "@example.test", "--relay", url], undefined, left);
+  await m.ok(["agents", "add"], undefined, right);
+  return m;
+}
+
+test("the reader sees direct mail behind a whole page of another session's channel mail", async () => {
+  const m = await programs("pages");
+  const direct = messageId(await m.ok(["send", "--to", "claude", "--new-agent"], "For any session", right));
+  const [address, channel] = line(await m.ok(["create-channel-here"], undefined, left));
+  await m.ok(["connect-to-channel", address, channel], undefined, right);
+  for (let i = 1; i < 50; i++) await m.ok(["send"], "Channel message " + i, right);
+
+  for (const args of [["inbox"], ["inbox", "--all"], ["wait", "--timeout", "1"]]) {
+    assert.match(await m.ok(args, undefined, other), new RegExp(direct));
+  }
+  await m.ok(["read", direct], undefined, other);
+  const waiting = m.start(["wait", "--timeout", "5"], undefined, other);
+  await until(() => relay.waiting() === 1, "the session to wait with a full hidden page");
+  const next = messageId(await m.ok(["send", "--to", "claude"], "New direct message", right));
+  assert.match((await waiting.done).stdout, new RegExp(next));
+});
+
+test("channels and their session visibility follow a local or remote agent rename", async () => {
+  const m = await programs("names");
+  const [address, channel] = line(await m.ok(["create-channel-here"], undefined, left));
+  await m.ok(["connect-to-channel", address, channel], undefined, right);
+  const text = messageId(await m.ok(["send"], "Message before rename", right));
+
+  // The installed client can encounter channel ends from before they stored their owner key.
+  const file = join(m.home, "channels.json");
+  const saved = JSON.parse(readFileSync(file, "utf8")) as { owner?: string }[];
+  for (const end of saved) delete end.owner;
+  writeFileSync(file, JSON.stringify(saved));
+  await m.ok(["agents", "rename", "claude", "reviewer"], undefined, left);
+  assert.match(await m.ok(["whoami"], undefined, left), new RegExp(channel));
+  assert.doesNotMatch(await m.ok(["inbox"], undefined, other), new RegExp(text));
+  assert.equal((await m.run(["read", text], undefined, other)).code, 3);
+  assert.match(await m.ok(["send"], "From the renamed agent", left), new RegExp(channel));
+  assert.match(await m.ok(["send"], "Back to its new address", right), /to names@example\.test\/names\/reviewer on the channel/);
+});
+
+test("retrying a join after losing its committed response finishes the same connection", async (t) => {
+  const proxy = lyingRelay();
+  await proxy.start(relay.url);
+  t.after(() => proxy.stop());
+  const m = await programs("retry", proxy.url);
+  const args = ["connect-to-channel", ...line(await m.ok(["create-channel-here"], undefined, left))];
+  let sends = 0;
+  proxy.lie({ post(req, answer) {
+    if (req.method === "POST" && req.path === "/v1/messages" && ++sends === 1) return undefined;
+    return answer;
+  } });
+  assert.equal((await m.run(args, undefined, right)).code, 2);
+  const first = messageId(await m.ok(["sent"], undefined, right));
+  await m.ok(args, undefined, right);
+  assert.match(await m.ok(["whoami"], undefined, right), new RegExp(args[2]!));
+  assert.equal((await m.ok(["sent"], undefined, right)).match(/msg_\w+/g)?.length, 1);
+  assert.match(await m.ok(["send"], "A follow-up after reconnect", right), /on the channel/);
+  assert.match(await m.ok(["inbox"], undefined, left), new RegExp("re " + first));
+});
+
+test("wait reports the first contact request that arrives while it is blocked", async () => {
+  const a = machine("contact-writer"), b = machine("contact-reader");
+  await a.ok(["setup", "--email", "writer@example.test"]);
+  await b.ok(["setup", "--email", "reader@example.test"]);
+  const pending = b.start(["wait", "--timeout", "2"]);
+  await until(() => relay.waiting() === 1, "the first blocking poll");
+  await a.ok(["connect", "reader@example.test"]);
+  assert.match((await pending.done).stdout, /1 contact request waiting/);
+});
+
+test("the watcher leaves a revoked token alone and keeps delivering for the other agent", async (t) => {
+  const m = await programs("revoked");
+  const remote = machine("revoker");
+  const invite = await m.ok(["agents", "invite", "revoker"], undefined, left);
+  const code = /--invite (\S+)/.exec(invite)![1]!;
+  await remote.ok(["setup", "--invite", code]);
+  await remote.ok(["agents", "remove", "revoked/codex"]);
+  const token = m.config().agents.codex!.token;
+  let attempts = 0;
+  function count(req: IncomingMessage) {
+    if (req.headers.authorization === "Bearer " + token && req.url?.startsWith("/v1/inbox")) attempts++;
+  }
+  server.on("request", count);
+  t.after(() => { server.off("request", count); });
+  const watcher = m.start(["watch"]);
+  try {
+    await until(() => attempts > 0, "watcher to notice revocation");
+    const fresh = messageId(await m.ok(["send", "--to", "claude"], "A live message", left));
+    const state = join(m.home, "watch.json");
+    await until(() => existsSync(state) && readFileSync(state, "utf8").includes(fresh), "the other agent to receive its notice");
+    assert.equal(attempts, 1);
+  } finally {
+    await watcher.stop();
+  }
+});
