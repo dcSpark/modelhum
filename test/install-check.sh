@@ -45,7 +45,7 @@ fi
 # On a relay that makes accounts by sign-in, the next step is the relay's page, with or without the app.
 mkdir -p "$work/home6/.claude"
 said=$(HOME="$work/home6" HANDOFF_SIGN_IN_RELAY="https://relay.example.com" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh)
-echo "$said" | grep "Next: .*/handoff setup$" >/dev/null
+echo "$said" | grep -F "Next: $work/home6/.handoff/bin/handoff setup --relay https://relay.example.com" >/dev/null
 echo "$said" | grep "It opens the relay's page in this machine's browser, where you sign in and approve an agent for each AI program here." >/dev/null
 echo "$said" | grep "Over SSH it shows an address and a code instead." >/dev/null
 if echo "$said" | grep 'setup --email <your email>$' >/dev/null; then
@@ -124,6 +124,24 @@ for wrong in "--join letmein" "--harness clippy" "--yes"; do
 done
 echo "ok: the installer refuses a code that is not one, and arguments it does not take"
 
+# The line pasted into two AIs at once runs two installs into one home. One waits for the other.
+mkdir -p "$work/home11"
+HOME="$work/home11" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh --harness claude > "$work/first.log" 2>&1 &
+first=$!
+HOME="$work/home11" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh --harness codex > "$work/second.log" 2>&1 &
+second=$!
+finished=yes
+wait "$first" || finished=""
+wait "$second" || finished=""
+if [ -z "$finished" ]; then
+  cat "$work/first.log" "$work/second.log" >&2
+  echo "FAILED: two installs at once into one home did not both finish" >&2
+  exit 1
+fi
+"$work/home11/.handoff/bin/handoff" version >/dev/null
+cmp -s skill/SKILL.md "$work/home11/.claude/skills/handoff/SKILL.md"
+cmp -s skill/SKILL.md "$work/home11/.agents/skills/handoff/SKILL.md"
+echo "ok: two installs at once into one home both finish"
 
 # A file that does not match the release's checksums installs nothing.
 echo tampered >> "$work/release/$asset"

@@ -189,6 +189,7 @@ const SCHEMA = [
 
 /** The lines of install.sh that a relay rewrites: where the release files are, and that it makes accounts by sign-in. A test checks that the installer has them. */
 export const INSTALLER_DOWNLOADS_LINE = 'DOWNLOADS="${HANDOFF_DOWNLOADS:-}"';
+export const INSTALLER_RELAY_LINE = 'RELAY="${HANDOFF_RELAY:-}"';
 export const INSTALLER_SIGN_IN_LINE = 'SIGN_IN_RELAY="${HANDOFF_SIGN_IN_RELAY:-}"';
 
 export class HttpError extends Error {
@@ -857,24 +858,26 @@ export function createRelay(opts: RelayOptions): Relay {
 
   const agentTaken = (device: string, name: string) => new HttpError(409, "agent_taken", `the device ${device} already has an agent named ${name}`);
 
-  /** Whether the identity has no place left for `adding` more agents, counting what the person approved (rules A-8 and A-18). */
-  const full = (account: string, link: string | null = null, adding = 1) =>
-    agentsOf(account).length + heldFor(account, link).reduce((n, h) => n + askedIn(h).length, 0) + adding > agentLimit;
+  /** Includes places reserved by other approved requests that have not been collected. */
+  const remainingPlaces = (account: string, link: string | null = null) =>
+    agentLimit - agentsOf(account).length - heldFor(account, link).reduce((n, h) => n + askedIn(h).length, 0);
 
   /** Whether the identity has the device, or the person approved a machine as it. */
   const deviceExists = (account: string, device: string) => agentsOf(account).some((a) => a.device === device) || heldFor(account).some((h) => h.placed === device);
 
-  /** Refuses a name that an agent on the device has, or that the person approved there. `self` is the agent that takes the name, when it exists. */
+  const nameTaken = (account: string, device: string, name: string, self: Agent | null, link: string | null) =>
+    agentsOf(account).some((a) => a.id !== self?.id && a.device === device && a.name === name) ||
+    heldFor(account, link).some((h) => h.placed === device && askedIn(h).some((a) => a.agent === name));
+
   function nameFree(account: string, device: string, name: string, self: Agent | null, link: string | null = null): void {
-    const taken = agentsOf(account).some((a) => a.id !== self?.id && a.device === device && a.name === name) || heldFor(account, link).some((h) => h.placed === device && askedIn(h).some((a) => a.agent === name));
-    if (taken) throw agentTaken(device, name);
+    if (nameTaken(account, device, name, self, link)) throw agentTaken(device, name);
   }
 
   /** Refuses agents that the identity cannot take on that device, and gives the machine that they join the device as. */
   function admit(account: Account, device: string, names: string[], machine: string | null, link: string | null = null): string | null {
     const on = machineOn(account.id, device, machine, null, link);
     for (const name of names) nameFree(account.id, device, name, null, link);
-    if (full(account.id, link, names.length)) throw tooManyAgents();
+    if (names.length > remainingPlaces(account.id, link)) throw tooManyAgents();
     return on;
   }
 
@@ -1243,7 +1246,7 @@ export function createRelay(opts: RelayOptions): Relay {
     if (device !== null && deviceExists(me.id, device)) {
       throw new HttpError(409, "device_taken", `this identity has a device named ${device} already, and a device is one machine. Name the new machine something else: handoff agents invite <name>`);
     }
-    if (full(me.id)) throw tooManyAgents();
+    if (remainingPlaces(me.id) < 1) throw tooManyAgents();
     // A new code for a device takes the place of the one before for it.
     const others = openInvites(me.id).filter((i) => device === null || i.device !== device);
     if (others.length >= agentLimit) {
@@ -1410,12 +1413,18 @@ export function createRelay(opts: RelayOptions): Relay {
     bodyOf(call);
     const link = linkFor(call, me);
     const asked = askedIn(link);
-    const device = placeLink(me, link, asked.map((a) => a.agent));
+    const device = place(me, link.device, link.chosen === 1, link.machine, link.code_hash);
+    machineOn(me.id, device, link.machine, null, link.code_hash);
+    const available = asked.filter((a) => !nameTaken(me.id, device, a.agent, null, link.code_hash));
+    if (!available.length) throw agentTaken(device, asked[0]!.agent);
+    const places = remainingPlaces(me.id, link.code_hash);
+    if (places < 1) throw tooManyAgents();
     return json(200, {
       address: deviceAddress(me.email, device),
       device,
       asked: link.device,
-      agents: asked.map((a) => ({ agent: a.agent, program: a.program, address: fullAddress(me.email, { device, name: a.agent }) })),
+      agents: available.map((a) => ({ agent: a.agent, program: a.program, address: fullAddress(me.email, { device, name: a.agent }) })),
+      ...(places < available.length ? { maxAgents: places } : {}),
       expires: link.expires_at,
     });
   }
@@ -1994,6 +2003,7 @@ export function createRelay(opts: RelayOptions): Relay {
     // plain web address is left out.
     const { base } = facts(url);
     if (/^https?:\/\/[A-Za-z0-9._~:/[\]-]+$/.test(base)) {
+      script = script.replace(INSTALLER_RELAY_LINE, () => `RELAY="\${HANDOFF_RELAY:-${base}}"`);
       if (opts.downloads) script = script.replace(INSTALLER_DOWNLOADS_LINE, () => `DOWNLOADS="\${HANDOFF_DOWNLOADS:-${base}${DOWNLOAD_PREFIX}}"`);
       if (opts.clerk) script = script.replace(INSTALLER_SIGN_IN_LINE, () => `SIGN_IN_RELAY="\${HANDOFF_SIGN_IN_RELAY:-${base}}"`);
     }
@@ -2125,7 +2135,8 @@ export function createRelay(opts: RelayOptions): Relay {
   //                              The agents that the person approved are made then, once. Asked
   //                              again, they get new tokens and the ones before stop working.
   //                              403 declined, 404 no_such_link when it expired.
-  //   POST /v1/links/look        person  { code: CODE } -> { address, device, asked, agents: [{ agent, program, address }], expires }
+  //   POST /v1/links/look        person  { code: CODE } -> { address, device, asked, agents: [{ agent, program, address }], maxAgents?, expires }
+  //                              Only available agent names are offered. maxAgents limits how many can be selected when fewer places remain.
   //                              address is the device's. asked is the device the machine asked
   //                              for, device the one it gets.
   //   POST /v1/links/answer      person  { code: CODE, approve: boolean, address?, agents? } -> { state: "approved", address, agents: [address] } | { state: "declined" }

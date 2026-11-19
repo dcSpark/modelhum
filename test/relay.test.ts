@@ -1815,11 +1815,27 @@ test("A-18: a computer's own name that is another machine's device takes a numbe
   for (let i = 3; i < LIMITS.agentsPerAccount; i++) await addAgent(call, ana(), `agent-${i}`, "studio");
   // One place is left, so a machine that asks for two agents fits only with one of them.
   const two = await ask(["codex", "grok"], "laptop");
-  assert.equal((await look(ana(), two.code)).body.error, "too_many_agents");
+  const choices = await look(ana(), two.code);
+  assert.equal(choices.status, 200);
+  assert.equal(choices.body.maxAgents, 1);
+  assert.deepEqual(choices.body.agents.map((a: { agent: string }) => a.agent), ["codex", "grok"]);
   assert.equal((await answer(ana(), two.code, true)).body.error, "too_many_agents");
   assert.equal((await answer(ana(), two.code, true, "ana@acme.test/laptop", ["grok"])).body.state, "approved");
   const eleventh = await ask("codex", "desk");
   assert.equal((await look(ana(), eleventh.code)).body.error, "too_many_agents");
+});
+
+test("A-18: the person can choose a free name when another requested name is already on the device", async () => {
+  const { call, now } = start({ clerk });
+  const { ask, poll, look, answer } = links(call);
+  const person = signedIn(now, "subset@acme.test");
+  const first = await ask("claude", "studio");
+  assert.equal((await answer(person, first.code, true)).status, 200);
+  assert.equal((await poll(first.poll)).status, 201);
+  const more = await ask(["claude", "codex"], "studio");
+  const choices = await look(person, more.code);
+  assert.deepEqual(choices.body.agents.map((a: { agent: string }) => a.agent), ["codex"]);
+  assert.equal((await answer(person, more.code, true, choices.body.address, ["codex"])).status, 200);
 });
 
 test("A-18: what the person approved holds its place until its machine collects it, so the machine gets what the page showed", async () => {
@@ -2413,7 +2429,7 @@ test("front page: settings are shown as text, a relay without the installer offe
 
   assert.match(await html({}), /does not verify email addresses yet/);
   const signIn = await html({ clerk });
-  assert.match(signIn, /Run <code>~\/\.handoff\/bin\/handoff setup<\/code>\. This relay makes an account when a person signs in/);
+  assert.match(signIn, /Run <code>~\/\.handoff\/bin\/handoff setup --relay https:\/\/relay\.test<\/code>\. This relay makes an account when a person signs in/);
   assert.doesNotMatch(signIn, /does not verify email addresses/);
   const steps = (await start({ clerk }).call("GET", "/")).body as string;
   assert.match(steps, /makes an account when a person signs in[\s\S]*opens the relay's page in this machine's browser[\s\S]*each AI program on the machine[\s\S]*in a browser on any device[\s\S]*run it again/);

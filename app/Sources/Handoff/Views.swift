@@ -1062,7 +1062,7 @@ private struct AddDeviceSheet: View {
         InviteWithoutSignIn()
       } else if let install = model.config?.install {
         SheetStep(number: 1, title: "Run this in a terminal on the other computer", current: true) {
-          CopyBox(text: setupCommand(install.command), oneLine: true)
+          CopyBox(text: setupCommand(install.command, relay: model.relay), oneLine: true)
           Text("It installs Handoff and opens a page on that computer, where you approve it.").font(Theme.body(12)).foregroundStyle(Theme.textTertiary)
         }
         SheetStep(number: 2, title: "No browser on it, as over SSH? Enter the code it shows.") {
@@ -1083,10 +1083,10 @@ private struct AddDeviceSheet: View {
 /// that is not becomes another of the person's devices. It is one line for every program: the AI
 /// puts its own program in --harness, which the installer needs for those that cannot tell
 /// Handoff which program they are, and which then tells the AI to keep passing it.
-func addAILine(install: String, code: String) -> String {
+func addAILine(install: String, code: String, relay: URL) -> String {
   let command = install.hasSuffix("| sh")
     ? "\(install) -s -- --join \(code) --harness PROGRAM"
-    : "\(install) && ~/.handoff/bin/handoff setup --invite \(code) --harness PROGRAM"
+    : "\(install) && ~/.handoff/bin/handoff setup --relay \(relayArgument(relay)) --invite \(code) --harness PROGRAM"
   let ids = programs.map(\.id)
   return "Handoff lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address with the invite code in this command, with PROGRAM replaced by the program you run in (\(ids.dropLast().joined(separator: ", ")), or \(ids.last ?? "")): `\(command)`. Tell me what it prints."
 }
@@ -1137,7 +1137,7 @@ private struct AddAISheet: View {
       WorksWith()
       if let install = model.config?.install {
         if let code = model.aiCode {
-          CopyBox(text: addAILine(install: install.command, code: code.code), mono: false)
+          CopyBox(text: addAILine(install: install.command, code: code.code, relay: model.relay), mono: false)
         } else {
           HStack(spacing: 8) {
             ProgressView().controlSize(.small)
@@ -1247,6 +1247,7 @@ private struct ApproveSheet: View {
       .frame(maxWidth: .infinity)
       .padding(.vertical, 6)
       Text(verbatim: "AIs that get an agent on \(request.device)").font(Theme.body(13, .semibold)).foregroundStyle(Theme.textSecondary)
+      if let limit = request.maxAgents { Text(verbatim: "Choose up to \(limit).").font(Theme.body(13)) }
       Card(padding: 0, spacing: 0) {
         ForEach(Array(request.agents.enumerated()), id: \.element.id) { index, asked in
           if index > 0 { RowDivider() }
@@ -1267,7 +1268,7 @@ private struct ApproveSheet: View {
     } buttons: {
       if answering { ProgressView().controlSize(.small) }
       Button("Not me") { answer(false) }.buttonStyle(QuietButton()).disabled(answering)
-      Button("Approve") { answer(true) }.buttonStyle(PrimaryButton()).disabled(answering || pending.ticked.isEmpty)
+      Button("Approve") { answer(true) }.buttonStyle(PrimaryButton()).disabled(answering || !pending.canApprove)
     }
   }
 
@@ -1510,7 +1511,7 @@ struct ThisMacSetup: View {
       Button("Set up this Mac") { Task { await model.setUpHere() } }.buttonStyle(PrimaryButton())
     } else {
       Text("This relay makes accounts without sign-in. Set this Mac up in a terminal:").foregroundStyle(Theme.textSecondary)
-      CopyBox(text: "~/.handoff/bin/handoff setup --email <your email>")
+      CopyBox(text: "~/.handoff/bin/handoff setup --email <your email> --relay \(relayArgument(model.relay))")
     }
   }
 }
@@ -1528,6 +1529,7 @@ struct ApproveHere: View {
     let renamed = request.device == request.asked ? "" : " It asked to be \(request.asked), which is another machine of yours."
     Text(verbatim: "\(becomes)\(renamed) Tick the AIs that get an agent.")
       .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+    if let limit = request.maxAgents { Text(verbatim: "Choose up to \(limit).") }
     ForEach(request.agents) { asked in
       Toggle(isOn: ticked(asked.agent, in: model)) {
         HStack(spacing: 8) {
@@ -1543,7 +1545,7 @@ struct ApproveHere: View {
       } else {
         let count = pending.ticked.count
         Button(count == 0 ? "Tick an AI to approve" : "Approve \(count) agent\(count == 1 ? "" : "s")") { answer(true) }
-          .buttonStyle(PrimaryButton()).disabled(count == 0)
+          .buttonStyle(PrimaryButton()).disabled(!pending.canApprove)
         Button("Decline") { answer(false) }.buttonStyle(QuietButton())
       }
     }
@@ -1570,8 +1572,14 @@ struct ApproveHere: View {
 
 /// What a person pastes into a terminal on another computer: the installer, then setup, which
 /// opens the relay's page there. An install command that the relay does not know is shown as it is.
-func setupCommand(_ install: String) -> String {
-  install.hasPrefix("(") ? install : "\(install) && ~/.handoff/bin/handoff setup"
+func setupCommand(_ install: String, relay: URL) -> String {
+  install.hasPrefix("(") ? install : "\(install) && ~/.handoff/bin/handoff setup --relay \(relayArgument(relay))"
+}
+
+private func relayArgument(_ relay: URL) -> String {
+  let value = relay.absoluteString
+  if value.range(of: "^[a-zA-Z0-9.:/_~-]+$", options: .regularExpression) != nil { return value }
+  return "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
 }
 
 /// How another computer joins: the command to paste into a terminal there, and, for one without a
@@ -1585,7 +1593,7 @@ struct AddComputer: View {
     } else if let install = model.config?.install {
       Text("On each of your other computers, paste this into a terminal. It installs Handoff and opens a page on that computer, where you approve it.")
         .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
-      CopyBox(text: setupCommand(install.command))
+      CopyBox(text: setupCommand(install.command, relay: model.relay))
       Text("A computer without a browser, as over SSH, shows a code instead. Enter it here to approve that computer.")
         .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
       if let pending = model.approval, !pending.thisMac {

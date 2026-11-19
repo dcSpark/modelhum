@@ -420,7 +420,12 @@ module addresses {
     nondet k = requests.keys().oneOf()
     val r = requests.get(k)
     val device = place(identity, requests, k)
-    val said = if (r.state != "waiting") "answered" else admit(identity, requests, device, r.names, r.machine, k)
+    val said =
+      if (r.state != "waiting") "answered"
+      else if (deviceTaken(identity, requests, device, r.machine, 0, k)) "device_taken"
+      else if (asSet(r.names).forall(name => nameTaken(identity, requests, device, name, 0, k))) "agent_taken"
+      else if (full(identity, requests, k, 1)) "too_many_agents"
+      else "ok"
     all {
       refuse(said),
       seen' = if (said == "ok") seen.put(k, device) else seen,

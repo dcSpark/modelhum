@@ -51,7 +51,7 @@ export async function until<T>(check: () => T | null | undefined | false, what: 
 }
 
 /** Starts a relay for this test file and returns a factory of simulated machines. With files, the relay holds releases. */
-export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: FileStore) {
+export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: FileStore, [bin, binArgs]: [string, string[]] = [BIN, BIN_ARGS]) {
   const root = mkdtempSync(join(tmpdir(), "handoff-test-"));
   const sql = sqliteSql(join(root, "relay.db"));
   const { server, relay: local } = serve({ sql, ...options }, files);
@@ -97,7 +97,7 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
     });
 
     const start = (args: string[], stdin?: string, extra: Record<string, string> = {}, terminal = false): Running => {
-      const [command, argv] = terminal ? ["python3", [...IN_A_TERMINAL, BIN, ...BIN_ARGS, ...args]] : [BIN, [...BIN_ARGS, ...args]];
+      const [command, argv] = terminal ? ["python3", [...IN_A_TERMINAL, bin, ...binArgs, ...args]] : [bin, [...binArgs, ...args]];
       const child = spawn(command, argv, { env: environment(extra), stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
       let stdout = "";
       let stderr = "";

@@ -101,12 +101,13 @@ test("downloads: a relay that has the release files points the installer it serv
 
   const withFiles = await served({ downloads: true, publicUrl: "https://relay.example.com/" });
   assert.ok(withFiles.script.includes('\nDOWNLOADS="${HANDOFF_DOWNLOADS:-https://relay.example.com/download}"\n'));
-  assert.equal(withFiles.script.length, INSTALLER.length + "https://relay.example.com/download".length, "nothing else in it changes");
+  assert.equal(withFiles.script.length, INSTALLER.length + "https://relay.example.com/download".length + "https://relay.example.com".length);
   assert.equal(withFiles.config.downloads, "https://relay.example.com/download");
   assert.equal((await served({ downloads: true })).config.downloads, "https://relay.test/download");
 
   const without = await served({ publicUrl: "https://relay.example.com" });
-  assert.deepEqual([without.script, without.config.downloads], [INSTALLER, null]);
+  assert.ok(without.script.includes('RELAY="${HANDOFF_RELAY:-https://relay.example.com}"'));
+  assert.equal(without.config.downloads, null);
 
   // A relay that makes accounts by sign-in says so, so that the installer ends with steps that work there.
   assert.equal(INSTALLER.split(INSTALLER_SIGN_IN_LINE).length, 2, "the installer has the line for a sign-in relay, once");
@@ -114,7 +115,7 @@ test("downloads: a relay that has the release files points the installer it serv
   assert.ok(signIn.script.includes('\nSIGN_IN_RELAY="${HANDOFF_SIGN_IN_RELAY:-https://relay.example.com}"\n'));
   assert.ok(signIn.script.includes(`\n${INSTALLER_DOWNLOADS_LINE}\n`), "and it has no release files, so that line stays");
   const both = await served({ clerk, downloads: true, publicUrl: "https://relay.example.com" });
-  assert.equal(both.script.length, INSTALLER.length + "https://relay.example.com/download".length + "https://relay.example.com".length);
+  assert.equal(both.script.length, INSTALLER.length + "https://relay.example.com/download".length + 2 * "https://relay.example.com".length);
 
   // The address goes into a shell script. One that could run something there is left out.
   for (const publicUrl of ["https://relay.example.com/$(touch /tmp/x)", 'https://relay.example.com/";id;"', "https://relay.example.com/`id`", "https://relay.example.com/a b"]) {
@@ -182,14 +183,14 @@ test("downloads: the relay's one line installs the newest release from the relay
   assert.equal(readFileSync(join(root, "home-latest", ".claude", "skills", "handoff", "SKILL.md"), "utf8"), "# The skill of v9.9.9\n");
   assert.equal(readFileSync(join(root, "home-latest", ".handoff", "SKILL.md"), "utf8"), "# The skill of v9.9.9\n", "the installer keeps the skill it checked (rule A-20)");
   // This relay makes an account from an email, so that is the next step.
-  assert.match(done.out, /Next: \S+\/handoff setup --email <your email>\nThen: \S+\/handoff connect /);
+  assert.equal(/Next: \S+\/handoff setup --email <your email> --relay (\S+)\nThen: /.exec(done.out)?.[1], url);
 });
 
 test("downloads: the installer ends with the steps that work on the relay, and with none on a machine that is set up", async () => {
   // The person approves the machine on the relay's page.
   const signIn = await install("home-sign-in", { HANDOFF_SIGN_IN_RELAY: "https://relay.example.com" });
   assert.equal(signIn.code, 0, signIn.out);
-  assert.match(signIn.out, /Next: \S+\/handoff setup\n {6}It opens the relay's page in this machine's browser, where you sign in and approve an agent for each AI program here\.\n {6}Over SSH it shows an address and a code instead\. Open the address in a browser on any device, sign in, and enter the code\.\nThen: /);
+  assert.match(signIn.out, /Next: \S+\/handoff setup --relay https:\/\/relay\.example\.com\n {6}It opens the relay's page in this machine's browser, where you sign in and approve an agent for each AI program here\.\n {6}Over SSH it shows an address and a code instead\. Open the address in a browser on any device, sign in, and enter the code\.\nThen: /);
   assert.doesNotMatch(signIn.out, /setup --email <your email>\n/, "the step that this relay refuses is not offered");
 
   // An update of a machine that already has its account.

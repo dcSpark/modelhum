@@ -9,10 +9,10 @@
 // would otherwise keep running the old client.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { api, appProgram, BUILT_IN_RELAY, checkRelayUrl, Exit, EXIT, flag, home, loadStored, only, out, VERSION, type Args } from "./lib.ts";
+import { api, BUILT_IN_RELAY, checkRelayUrl, Exit, EXIT, flag, home, loadStored, only, out, VERSION, type Args } from "./lib.ts";
 import { watcherState } from "./notices.ts";
 
 // A release's tag, such as v0.4.2, or v0.5.0-rc.1 for one that is not final.
@@ -47,6 +47,21 @@ async function text(url: string, what: string): Promise<string> {
   return response.text();
 }
 
+/** Written by the installer before publishing any component, cleared after the client is in place. */
+function interrupted(): { tag: string; app: boolean } | null {
+  const file = join(home(), "update-pending");
+  let note: string;
+  try {
+    note = readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  const [tag, mode] = note.trim().split(" ");
+  if (!tag || !TAG.test(tag) || (mode !== "app" && mode !== "cli")) throw new Exit(EXIT.refused, `cannot read the interrupted update in ${file}`);
+  return { tag, app: mode === "app" };
+}
+
 interface Found {
   relay: string;
   /** The version on this machine, such as 0.4.1. */
@@ -56,26 +71,40 @@ interface Found {
   available: boolean;
 }
 
-async function look(): Promise<Found> {
+async function look(pending: ReturnType<typeof interrupted>, current: string): Promise<Found> {
   const relay = loadStored()?.relay ?? checkRelayUrl(process.env.HANDOFF_RELAY ?? BUILT_IN_RELAY);
   const config = await api<{ downloads?: string | null }>(relay, "GET", "/v1/config");
   if (typeof config.downloads !== "string" || config.downloads === "") {
     throw new Exit(EXIT.refused, `the relay at ${relay} does not hold Handoff's releases, so it cannot say which one is the latest. To update, run the install command again.`);
   }
   // The files are asked from the relay itself, whatever address it gives for them.
-  const tag = (await text(`${relay}/download/latest`, "the latest release")).trim();
+  let tag = (await text(`${relay}/download/latest`, "the latest release")).trim();
   if (!TAG.test(tag)) throw new Exit(EXIT.network, `the relay at ${relay} named a latest release that does not look like one`);
-  return { relay, current: VERSION, latest: tag.slice(1), available: isNewer(tag, VERSION) };
+  if (pending && isNewer(pending.tag, tag)) tag = pending.tag;
+  const latest = tag.slice(1);
+  return { relay, current, latest, available: isNewer(tag, current) || (pending?.tag === tag && latest === current) };
+}
+
+function installedVersion(): string | null {
+  const bin = join(home(), "bin", "handoff");
+  const ran = spawnSync(bin, ["version"], { encoding: "utf8", timeout: 5000 });
+  if ((ran.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+  if (ran.status !== 0 || !ran.stdout.trim()) throw new Exit(EXIT.refused, `could not read the installed client version at ${bin}`);
+  return ran.stdout.trim();
 }
 
 export async function update(args: Args): Promise<void> {
   only(args, ["check", "json"]);
   if (args.positional.length > 0) throw new Exit(EXIT.usage, "usage: handoff update [--check] [--json]");
-  const found = await look();
+  const pending = interrupted();
+  const start = installedVersion();
+  const active = start && isNewer(start.startsWith("v") ? start : `v${start}`, VERSION) ? start : VERSION;
+  const found = await look(pending, active);
   const { relay, current, latest, available } = found;
 
   if (flag(args, "check") === "true" || !available) {
     if (flag(args, "json") === "true") return out(JSON.stringify({ current, latest, available }));
+    if (available && latest === current) return out(`The Handoff ${latest} update was interrupted. Finish it with: handoff update`);
     if (available) return out(`Handoff ${latest} is out, and this machine has ${current}. Update with: handoff update`);
     return out(current === latest ? `This machine has Handoff ${current}, which is the latest release.` : `This machine has Handoff ${current}. The latest release is ${latest}, so there is nothing to update.`);
   }
@@ -85,12 +114,13 @@ export async function update(args: Args): Promise<void> {
   try {
     const file = join(folder, "install.sh");
     writeFileSync(file, script, { mode: 0o700 });
+    const hasApp = (!process.env.HANDOFF_NO_APP || process.env.HANDOFF_NO_APP === "0") && (pending?.app ?? existsSync(join(home(), "Handoff.app/Contents/MacOS/Handoff")));
     // The installer is told which release to install, so that it is the one that was found.
-    const env = { ...process.env, HANDOFF_VERSION: `v${latest}`, HANDOFF_HOME: home(), ...(appProgram() === null ? { HANDOFF_NO_APP: "1" } : {}) };
+    const env = { ...process.env, HANDOFF_VERSION: `v${latest}`, HANDOFF_UPDATE_FROM: start ?? "", HANDOFF_HOME: home(), HANDOFF_NO_APP: hasApp ? "0" : "1" };
     const ran = spawnSync("sh", [file], { env, encoding: "utf8", timeout: INSTALL_MINUTES * 60_000 });
     if (ran.status !== 0) {
       const said = `${ran.stderr ?? ""}${ran.stdout ?? ""}`.trim();
-      throw new Exit(EXIT.network, `the installer did not finish, so this machine still has Handoff ${current}.${said ? `\n${said}` : ""}`);
+      throw new Exit(EXIT.network, `the installer did not finish. Run handoff update again to finish installing ${latest}.${said ? `\n${said}` : ""}`);
     }
   } finally {
     rmSync(folder, { recursive: true, force: true });

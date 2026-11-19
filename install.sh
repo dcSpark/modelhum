@@ -59,6 +59,9 @@
 #   HANDOFF_HOME           where the client keeps its state (default: ~/.handoff)
 #   HANDOFF_DOWNLOAD_BASE  a directory address that holds one release's files, for testing.
 #                          When set, nothing else is tried.
+#   HANDOFF_UPDATE_FROM    set by handoff update to the client version it found installed, or
+#                          empty for none. The install then stops if another one changed the
+#                          client meanwhile, and leaves update-pending until the client is in place
 set -eu
 
 JOIN=""
@@ -84,6 +87,7 @@ VERSION="${HANDOFF_VERSION:-latest}"
 DIR="${HANDOFF_HOME:-$HOME/.handoff}"
 # A relay that serves this script and has the release files rewrites the next line.
 DOWNLOADS="${HANDOFF_DOWNLOADS:-}"
+RELAY="${HANDOFF_RELAY:-}"
 # A relay that serves this script and makes accounts by sign-in rewrites the next line.
 SIGN_IN_RELAY="${HANDOFF_SIGN_IN_RELAY:-}"
 
@@ -212,53 +216,148 @@ if [ "$os" = darwin ] && listed "Handoff-$os-$arch.zip"; then
   fi
 fi
 
-mkdir -p "$DIR/bin"
-chmod 700 "$DIR"
-chmod 755 "$tmp/$asset"
-mv -f "$tmp/$asset" "$DIR/bin/handoff"
-# The skills as checked against the release. The client gives them to a program that gets an
-# agent later, such as one installed after this ran, so that it knows Handoff (rule A-20).
-for file in SKILL.md $(for name in $channel_skills; do echo "$name.SKILL.md"; done); do
-  cp "$tmp/$file" "$DIR/$file"
-  chmod 644 "$DIR/$file"
-done
-if [ -n "$app" ]; then
-  # The archive holds Handoff.app. An older copy is replaced, and so is the menu bar program
-  # that came before the app.
-  rm -rf "${DIR:?}/Handoff.app"
-  rm -f "${DIR:?}/bin/handoff-menu"
-  ditto -x -k "$tmp/$app" "$DIR"
-elif [ -n "$no_app" ] && [ -e "$DIR/Handoff.app" ]; then
-  # An app left from an earlier install would still be asked to set agents up, and updated.
-  rm -rf "${DIR:?}/Handoff.app"
-  left_out=removed
-fi
-
+# Work out the destinations before changing them. One home can have several programs that
+# share .agents/skills. Files other than the SKILL.md supplied by the release stay there.
 skills=""
-install_skill() {
-  mkdir -p "$HOME/$1/handoff"
-  cp "$tmp/SKILL.md" "$HOME/$1/handoff/SKILL.md"
-  for name in $channel_skills; do
-    mkdir -p "$HOME/$1/$name"
-    cp "$tmp/$name.SKILL.md" "$HOME/$1/$name/SKILL.md"
-  done
-  skills="$skills ~/$1"
-}
-# A program is present when its settings folder exists.
 present() {
   for folder in "$@"; do
     if [ -d "$folder" ]; then return 0; fi
   done
   return 1
 }
-# The program that runs this gets its skill whether or not its folder is there yet.
-if present "$HOME/.claude" || [ "$HARNESS" = claude ]; then install_skill .claude/skills; fi
-if present "$HOME/.codex" "$HOME/.agents" "$HOME/.grok" "${XDG_CONFIG_HOME:-$HOME/.config}/muse" "$HOME/.openclaw" || { [ -n "$HARNESS" ] && [ "$HARNESS" != claude ] && [ "$HARNESS" != hermes ]; }; then install_skill .agents/skills; fi
-if present "$HOME/.hermes" || [ "$HARNESS" = hermes ]; then install_skill .hermes/skills; fi
+if present "$HOME/.claude" || [ "$HARNESS" = claude ]; then skills="$skills .claude/skills"; fi
+if present "$HOME/.codex" "$HOME/.agents" "$HOME/.grok" "${XDG_CONFIG_HOME:-$HOME/.config}/muse" "$HOME/.openclaw" || { [ -n "$HARNESS" ] && [ "$HARNESS" != claude ] && [ "$HARNESS" != hermes ]; }; then skills="$skills .agents/skills"; fi
+if present "$HOME/.hermes" || [ "$HARNESS" = hermes ]; then skills="$skills .hermes/skills"; fi
 
-echo "Installed handoff $("$DIR/bin/handoff" version) at $DIR/bin/handoff"
+mkdir -p "$DIR/bin"
+chmod 700 "$DIR"
+# An install waits for another one into this home, as when the line is pasted into two AIs at
+# once. The lock is a flock on descriptor 9, which the kernel drops when the last process holding
+# 9 exits, so a killed installer leaves nothing stale. macOS 14 and earlier have no lockf for a
+# descriptor, so perl takes the lock there, and it outlives perl because this shell still holds 9.
+exec 9>>"$DIR/.install-lock"
+if [ "$os" = darwin ]; then
+  set -- perl -e 'use Fcntl ":flock"; open(L, ">>&=9") or exit 1; $SIG{ALRM} = sub { exit 1 }; alarm 120; flock(L, LOCK_EX) or exit 1'
+else
+  set -- flock -w 120 9
+fi
+"$@" || { echo "handoff: another install of Handoff on this computer has not finished after two minutes. Try again once it has." >&2; exit 1; }
+
+stage="$DIR/.install-stage"
+# All destinations have their old or new bytes. The last rename, of the client, commits
+# the install. A killed installer leaves its stage for the next lock holder to reconcile.
+recover_stage() {
+  [ -f "$stage/pid" ] || return 0
+  pid=$(cat "$stage/pid")
+  case "$pid" in "" | *[!0-9]*) echo "handoff: unreadable install stage: $stage" >&2; return 1 ;; esac
+  candidate="$DIR/bin/.handoff-new-$pid"
+  if [ -f "$stage/publishing" ] && [ -e "$candidate" ]; then
+    for entry in "$stage"/target-*; do
+      dest=$(cat "$entry")
+      next="$dest.handoff-new-$pid"
+      old="$dest.handoff-old-$pid"
+      if [ -e "$old" ] || [ -L "$old" ]; then
+        rm -f "$next"
+        cp -pP "$old" "$next"
+        mv -f "$next" "$dest"
+      else
+        rm -f "$dest"
+      fi
+    done
+    if [ -e "$stage/previous.app" ]; then
+      rm -rf "$DIR/Handoff.app"
+      mv "$stage/previous.app" "$DIR/Handoff.app"
+    elif [ -f "$stage/adding-app" ]; then
+      rm -rf "$DIR/Handoff.app"
+    fi
+    rm -f "$stage/publishing"
+  fi
+  for entry in "$stage"/target-*; do
+    [ -f "$entry" ] || continue
+    dest=$(cat "$entry")
+    rm -f "$dest.handoff-new-$pid" "$dest.handoff-old-$pid" 2>/dev/null || :
+  done
+  rm -f "$candidate"
+  rm -rf "$stage"
+}
+recover_stage
+# Another updater can finish while this release is downloading. Compare the executable
+# under the lock, before changing any installation state. A pinned bootstrap may downgrade.
+if [ -n "${HANDOFF_UPDATE_FROM+set}" ]; then
+  installed=""
+  if [ -x "$DIR/bin/handoff" ]; then installed=$("$DIR/bin/handoff" version); fi
+  if [ "$installed" != "${HANDOFF_UPDATE_FROM:-}" ] && [ "$installed" != "${VERSION#v}" ]; then
+    echo "handoff: the installed client changed from ${HANDOFF_UPDATE_FROM:-absent} to ${installed:-absent} during the download. Nothing was installed." >&2
+    exit 1
+  fi
+fi
+mkdir -p -m 700 "$stage"
+printf '%s\n' "$$" > "$stage/owner"
+mv "$stage/owner" "$stage/pid"
+trap 'recover_stage; rm -rf "$tmp"' EXIT
+
+# Place each candidate and backup beside the destination, which may be on a different
+# filesystem from HANDOFF_HOME. Recording the target first also covers interrupted staging.
+count=0
+stage_skill() {
+  mkdir -p "$(dirname "$2")"
+  if [ -d "$2" ]; then echo "handoff: $2 is a directory" >&2; return 1; fi
+  count=$((count + 1))
+  printf '%s' "$2" > "$stage/record"
+  mv "$stage/record" "$stage/target-$count"
+  if [ -e "$2" ] || [ -L "$2" ]; then cp -pP "$2" "$2.handoff-old-$$"; fi
+  cp "$1" "$2.handoff-new-$$"
+  chmod 644 "$2.handoff-new-$$"
+}
+
+if [ -n "${HANDOFF_UPDATE_FROM+set}" ]; then
+  mode=app; if [ -n "$no_app" ]; then mode=cli; fi
+  printf '%s %s\n' "$VERSION" "$mode" > "$stage/pending"
+  mv -f "$stage/pending" "$DIR/update-pending"
+fi
+candidate="$DIR/bin/.handoff-new-$$"
+cp "$tmp/$asset" "$candidate"
+chmod 755 "$candidate"
+installed_version=$("$candidate" version)
+if [ -d "$DIR/bin/handoff" ]; then echo "handoff: $DIR/bin/handoff is a directory" >&2; exit 1; fi
+if [ -n "$app" ]; then
+  ditto -x -k "$tmp/$app" "$stage"
+  if [ ! -f "$stage/Handoff.app/Contents/MacOS/Handoff" ]; then echo "handoff: the release app is incomplete" >&2; exit 1; fi
+fi
+stage_skill "$tmp/SKILL.md" "$DIR/SKILL.md"
+for name in $channel_skills; do stage_skill "$tmp/$name.SKILL.md" "$DIR/$name.SKILL.md"; done
+for dest in $skills; do
+  stage_skill "$tmp/SKILL.md" "$HOME/$dest/handoff/SKILL.md"
+  for name in $channel_skills; do stage_skill "$tmp/$name.SKILL.md" "$HOME/$dest/$name/SKILL.md"; done
+done
+: > "$stage/publishing"
+for entry in "$stage"/target-*; do
+  dest=$(cat "$entry")
+  mv -f "$dest.handoff-new-$$" "$dest"
+done
+if [ -n "$app" ] || [ -n "$no_app" ]; then
+  if [ -e "$DIR/Handoff.app" ]; then
+    mv "$DIR/Handoff.app" "$stage/previous.app"
+    left_out=removed
+  elif [ -n "$app" ]; then
+    : > "$stage/adding-app"
+  fi
+  if [ -n "$app" ]; then
+    mv "$stage/Handoff.app" "$DIR/Handoff.app"
+    rm -f "$DIR/bin/handoff-menu"
+  fi
+fi
+mv -f "$candidate" "$DIR/bin/handoff"
+rm -f "$DIR/update-pending"
+recover_stage
+trap 'rm -rf "$tmp"' EXIT
+exec 9>&-
+
+echo "Installed handoff $installed_version at $DIR/bin/handoff"
 if [ -n "$skills" ]; then
-  echo "Installed the skills handoff$channel_skills in:$skills"
+  printf 'Installed the skills handoff%s in:' "$channel_skills"
+  for dest in $skills; do printf ' ~/%s' "$dest"; done
+  printf '\n'
 else
   echo "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, or Hermes, so no skill was installed."
 fi
@@ -275,7 +374,8 @@ if [ -n "$JOIN" ]; then
   echo "Joining with the invite code:"
   set -- setup --invite "$JOIN"
   if [ -n "$HARNESS" ]; then set -- "$@" --harness "$HARNESS"; fi
-  if [ -n "$SIGN_IN_RELAY" ] && [ ! -e "$DIR/config.json" ]; then set -- "$@" --relay "$SIGN_IN_RELAY"; fi
+  setup_relay="${SIGN_IN_RELAY:-$RELAY}"
+  if [ -n "$setup_relay" ] && [ ! -e "$DIR/config.json" ]; then set -- "$@" --relay "$setup_relay"; fi
   "$DIR/bin/handoff" "$@"
   if [ -n "$HARNESS" ] && [ "$HARNESS" != claude ] && [ "$HARNESS" != codex ] && [ "$HARNESS" != openclaw ]; then
     echo "The client cannot tell by itself that it runs in $HARNESS, so add --harness $HARNESS to every handoff command from it."
@@ -285,9 +385,9 @@ elif [ -e "$DIR/config.json" ]; then
   echo "This machine is already set up. An AI on it that has no agent of its own yet gets one with: $DIR/bin/handoff agents add"
 else
   if [ -z "$SIGN_IN_RELAY" ]; then
-    echo "Next: $DIR/bin/handoff setup --email <your email>"
+    echo "Next: $DIR/bin/handoff setup --email <your email>${RELAY:+ --relay $RELAY}"
   else
-    echo "Next: $DIR/bin/handoff setup"
+    echo "Next: $DIR/bin/handoff setup --relay $SIGN_IN_RELAY"
     echo "      It opens the relay's page in this machine's browser, where you sign in and approve an agent for each AI program here."
     echo "      Over SSH it shows an address and a code instead. Open the address in a browser on any device, sign in, and enter the code."
   fi

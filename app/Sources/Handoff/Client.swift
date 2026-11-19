@@ -218,20 +218,7 @@ enum AgentVariables {
   }
 }
 
-/// Runs the handoff client that is installed on this Mac.
-struct ClientTool {
-  let command: [String]
-
-  /// The client next to this app's settings, or the one a test names.
-  static func find() -> ClientTool {
-    let environment = ProcessInfo.processInfo.environment
-    if let named = environment["HANDOFF_BIN"], !named.isEmpty {
-      // A test can name a runtime and a script, separated by a newline.
-      return ClientTool(command: named.split(separator: "\n").map(String.init))
-    }
-    return ClientTool(command: [NSHomeDirectory() + "/.handoff/bin/handoff"])
-  }
-
+extension ClientTool {
   func run(_ arguments: [String], input: String? = nil, onlyFiles: Bool = false) async -> Output {
     await withCheckedContinuation { continuation in
       DispatchQueue.global().async {
