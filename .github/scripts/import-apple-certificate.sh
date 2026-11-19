@@ -24,6 +24,19 @@ security create-keychain -p "$password" "$keychain"
 security set-keychain-settings -lut 21600 "$keychain"
 security unlock-keychain -p "$password" "$keychain"
 security import "$certificate" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+# The certificates that Apple signs a Developer ID with. Without them the identity does not count
+# as valid, and codesign does not use it. GitHub's image has them, and another Mac need not. They
+# are public, and they go into this job's keychain only. One that the file above brought with it
+# is already there.
+while read -r sum name; do
+  curl --fail --silent --show-error --location --output "$RUNNER_TEMP/$name" "https://www.apple.com/certificateauthority/$name"
+  echo "$sum  $RUNNER_TEMP/$name" | shasum -a 256 --check --quiet
+  security import "$RUNNER_TEMP/$name" -k "$keychain" > /dev/null 2>&1 || true
+  rm -f "$RUNNER_TEMP/$name"
+done <<APPLE
+7afc9d01a62f03a2de9637936d4afe68090d2de18d03f29c88cfb0b1ba63587f DeveloperIDCA.cer
+f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a DeveloperIDG2CA.cer
+APPLE
 # Lets codesign use the key without a prompt that nobody is there to answer.
 security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" > /dev/null
 # The account's list of keychains to search, with this one first. Replacing the list with this
@@ -44,7 +57,9 @@ if [ -z "$identity" ]; then
   identity=$(security find-identity -v -p codesigning "$keychain" | awk -F'"' '/Developer ID Application/ { print $2; exit }')
 fi
 if [ -z "$identity" ]; then
-  echo "::error::The certificate holds no Developer ID Application identity."
+  # What the keychain holds, valid or not, and why not. These are names of certificates.
+  security find-identity -p codesigning "$keychain" || true
+  echo "::error::The keychain holds no valid Developer ID Application identity. The list above says what it holds."
   exit 1
 fi
 echo "HANDOFF_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
