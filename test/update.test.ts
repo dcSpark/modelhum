@@ -188,26 +188,33 @@ test("a failure while staging a skill preserves the installed client and skills;
   assert.equal(JSON.parse(await same.ok(["update", "--check", "--json"], undefined, source)).available, false);
 });
 
-test("a failed client switch rolls back skills that were already published", async () => {
-  const computer = old.machine("rollback");
-  const bin = join(computer.home, "bin/handoff");
-  const skill = join(computer.userHome, ".claude/skills/handoff/SKILL.md");
-  const commands = join(computer.userHome, "test-commands");
-  mkdirSync(join(computer.home, "bin"), { recursive: true });
-  mkdirSync(join(computer.userHome, ".claude/skills/handoff"), { recursive: true });
-  mkdirSync(commands);
-  writeFileSync(bin, "#!/bin/sh\necho 0.7.0\n", { mode: 0o755 });
-  writeFileSync(skill, "original skill");
-  // Stand in for a filesystem that refuses the last rename after every skill was published.
-  writeFileSync(join(commands, "mv"), '#!/bin/sh\nfor dest do :; done\nif [ "$dest" = "$HANDOFF_HOME/bin/handoff" ]; then exit 1; fi\nexec /bin/mv "$@"\n', { mode: 0o755 });
-  const result = await computer.run(["update"], undefined, { PATH: commands + ":" + process.env.PATH });
-  assert.equal(result.code, 2);
-  assert.match(readFileSync(bin, "utf8"), /0.7.0/);
-  assert.equal(readFileSync(skill, "utf8"), "original skill");
-  assert.equal(existsSync(join(computer.home, "SKILL.md")), false);
-  await computer.ok(["update"]);
-  assert.equal(readFileSync(skill, "utf8"), "Handoff skill for " + tag);
-});
+for (const failure of ["error", "crash"]) {
+  test(`the installer recovers when the final client switch ends in ${failure}`, async () => {
+    const computer = old.machine(failure);
+    const bin = join(computer.home, "bin/handoff");
+    const skill = join(computer.userHome, ".claude/skills/handoff/SKILL.md");
+    const commands = join(computer.userHome, "test-commands");
+    mkdirSync(join(computer.home, "bin"), { recursive: true });
+    mkdirSync(join(computer.userHome, ".claude/skills/handoff"), { recursive: true });
+    mkdirSync(commands);
+    writeFileSync(bin, "#!/bin/sh\necho 0.7.0\n", { mode: 0o755 });
+    writeFileSync(skill, "original skill");
+    // Stop at the last rename, after every skill was published.
+    const stop = failure === "crash" ? 'kill -KILL "$PPID"; exit 1' : 'exit 1';
+    writeFileSync(join(commands, "mv"), `#!/bin/sh\nfor dest do :; done\nif [ "$dest" = "$HANDOFF_HOME/bin/handoff" ]; then ${stop}; fi\nexec /bin/mv "$@"\n`, { mode: 0o755 });
+    const result = await computer.run(["update"], undefined, { PATH: commands + ":" + process.env.PATH });
+    assert.equal(result.code, 2);
+    assert.match(readFileSync(bin, "utf8"), /0.7.0/);
+    if (failure === "error") {
+      assert.equal(readFileSync(skill, "utf8"), "original skill");
+      assert.equal(existsSync(join(computer.home, "SKILL.md")), false);
+    }
+    assert.ok(existsSync(join(computer.home, "update-pending")));
+    await computer.ok(["update"]);
+    assert.equal(readFileSync(skill, "utf8"), "Handoff skill for " + tag);
+    assert.equal(existsSync(join(computer.home, "update-pending")), false);
+  });
+}
 
 test("update explains installer failure and missing release hosting", async () => {
   const failed = await disk.machine("max").run(["update"]);
