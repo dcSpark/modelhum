@@ -189,6 +189,14 @@ test("A-18: in a browser, the person approves the machine that the page shows, a
     await page.run("window.held[1]()");
     await eventually(() => page.run<boolean>(shown("#approve")), "what the machine asks");
     assert.equal(await page.run(text("#asks")), "A machine asks to be your device mia@acme.test/mia-shed, with an agent for each AI that you tick.");
+    // A refreshed lookup must finish before the person can submit the previous choices.
+    await enter(second!);
+    await eventually(() => page.run<boolean>("window.held.length === 3"), "the refreshed lookup");
+    await page.run('document.querySelector("#choices input").click(); document.querySelector("#choices input").click()');
+    assert.equal(await page.run('document.querySelector("#approve").disabled'), true);
+    await page.run("window.held[2]()");
+    await eventually(() => page.run<boolean>('!document.querySelector("#approve").disabled'), "the refreshed choices");
+    assert.deepEqual(page.problems, []);
     await page.run(`document.querySelector("#approve").click()`);
     await eventually(() => page.run<boolean>(`${stateOf("more")} === "current"`), "the step for other machines");
     assert.equal(await page.run(text("#approved")), "Approved mia@acme.test/mia-shed/main. Waiting for that machine to pick it up.");

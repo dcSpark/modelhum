@@ -477,13 +477,14 @@ function render() {
 // The approve button says how many agents the ticked programs get, and is off with none ticked.
 function count() {
   const n = document.querySelectorAll("#choices input:checked").length;
-  $("approve").disabled = n === 0 || n > shown.maxAgents;
+  $("approve").disabled = !shown || n === 0 || n > shown.maxAgents;
   $("approve").textContent = n === 0 ? "Tick an AI to approve" : "Approve " + n + (n === 1 ? " agent" : " agents");
 }
 
 async function look(code, note) {
   entered = code;
   shown = null;
+  $("approve").disabled = true;
   say(note);
   // An answer for a code that the person has replaced since is dropped.
   const current = () => entered === code;
