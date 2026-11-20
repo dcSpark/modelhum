@@ -1093,10 +1093,14 @@ func addAILine(install: String, code: String, relay: URL) -> String {
 
 /// "Works with" and the mark of each program Handoff installs its skill for, named on hover.
 private struct WorksWith: View {
+  /// The id of the program under the pointer, whose name shows under its mark.
+  @State private var hovered: String?
+
   var body: some View {
     HStack(spacing: 10) {
       Text("Works with").font(Theme.body(12)).foregroundStyle(Theme.textTertiary)
       ForEach(programs, id: \.id) { program in
+        let shown = hovered == program.id
         Group {
           if let svg = ProgramIcon.svg[program.id] {
             Icon(svg: svg, size: 16)
@@ -1104,11 +1108,33 @@ private struct WorksWith: View {
             Text(verbatim: program.name).font(Theme.body(11))
           }
         }
-        .foregroundStyle(Theme.textSecondary)
-        .help(program.name)
+        .foregroundStyle(shown ? Theme.text : Theme.textSecondary)
+        .contentShape(Rectangle())
+        // The name is drawn here rather than with help(), whose tooltip does not show in this sheet.
+        .onHover { inside in
+          if inside { hovered = program.id } else if shown { hovered = nil }
+        }
+        .overlay(alignment: .top) {
+          if shown {
+            Text(verbatim: program.name)
+              .font(Theme.body(11, .medium))
+              .foregroundStyle(Theme.text)
+              .padding(.horizontal, 7).padding(.vertical, 3)
+              .background(Theme.raised)
+              .clipShape(RoundedRectangle(cornerRadius: 5))
+              .overlay(RoundedRectangle(cornerRadius: 5).stroke(Theme.border))
+              .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
+              .fixedSize()
+              .offset(y: 22)
+              .allowsHitTesting(false)
+          }
+        }
+        .zIndex(shown ? 1 : 0)
         .accessibilityLabel(program.name)
       }
     }
+    // The name hangs over what comes under the row.
+    .zIndex(1)
   }
 }
 
@@ -1165,6 +1191,7 @@ private struct AddAISheet: View {
             if index > 0 { RowDivider() }
             HStack(spacing: 12) {
               Text(verbatim: codeSummary(code) + (code.id == model.aiCode?.id ? ", the one in the line" : "")).font(Theme.body(12)).foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
               Spacer()
               Button("Cancel") { Task { await model.cancelCode(code.id) } }.buttonStyle(QuietButton())
             }

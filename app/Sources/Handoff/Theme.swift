@@ -149,6 +149,8 @@ struct CopyBox: View {
         .foregroundStyle(Theme.text)
         .lineLimit(oneLine ? 1 : nil)
         .truncationMode(.middle)
+        // A sheet takes the least height its content allows, which would cut the text to one line.
+        .fixedSize(horizontal: false, vertical: !oneLine)
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
       Button {
