@@ -1,6 +1,5 @@
 import { agentHashOf, base64urlBytes, bearerOf, checkProtocol, HttpError, json, pathOf, readJson, replyOf, sendIn, type Core, type Reply } from "./core.ts";
 
-/** The one way in to the relay on both hosts. On Cloudflare it runs in the Worker, in front of the core in the Durable Object. */
 export interface Edge {
   handle(request: Request, from?: string): Promise<Response>;
   cleanup(): Promise<void>;

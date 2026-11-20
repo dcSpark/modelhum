@@ -26,13 +26,11 @@ export interface RelayOptions {
   agentsPerAccount?: number;
 }
 
-/** An answer as plain data, which a call to the Durable Object can carry. */
 export interface Reply {
   status: number;
   body: Record<string, unknown>;
 }
 
-/** A send as the edge parsed it. bytes is the size of the encrypted text. */
 export interface Outgoing {
   sealed: Sealed;
   envelope: Envelope;
@@ -40,11 +38,8 @@ export interface Outgoing {
   bytes: number;
 }
 
-/** What the edge asks of the core. On Cloudflare the core is in the Durable Object, and each method is a call to it. */
 export interface Core {
-  /** Every request but a send. */
   handle(request: Request, from?: string): Promise<Response>;
-  /** null when the token is an agent's, or the refusal that a send with it gets. */
   confirm(agentHash: string | null): Promise<Reply | null>;
   send(agentHash: string | null, outgoing: Outgoing): Promise<Reply>;
   cleanup(): Promise<void>;
@@ -489,7 +484,6 @@ function envelopeIn(raw: unknown): Envelope {
   return { id: e.id as string, thread: e.thread as string, from: e.from as string, to: e.to as string, toBox: e.toBox as string, re: e.re as string | null, at: e.at as string };
 }
 
-/** What a send's body holds, as the client made it. */
 export function sendIn(body: Record<string, unknown>): Omit<Outgoing, "bytes"> {
   const sealed = sealedIn(body);
   const envelope = envelopeIn(body.envelope);
@@ -604,7 +598,6 @@ export function bearerOf(request: Request): string {
 
 export const agentHashOf = async (bearer: string): Promise<string | null> => (AGENT_TOKEN.test(bearer) ? sha256Hex(bearer) : null);
 
-/** Refuses a request under /v1/ from a client that speaks an older protocol, before anything is read or changed for it. */
 export function checkProtocol(request: Request, bearer: string): void {
   if (!signsIn({ bearer }) && request.headers.get(PROTOCOL.header) !== PROTOCOL.version) throw updateRequired("this relay takes messages in a newer form");
 }

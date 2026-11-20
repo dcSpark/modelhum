@@ -56,7 +56,6 @@ export function folderStore(folder: string): FileStore {
 
 export type LocalRelay = Edge & { waiting(): number };
 
-/** The relay in one process: the edge in front of the core. */
 export function localRelay(options: RelayOptions): LocalRelay {
   const core = createRelay(options);
   return { ...createEdge(core), waiting: core.waiting };

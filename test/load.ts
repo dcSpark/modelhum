@@ -100,8 +100,8 @@ function client(base: URL): { call: Call; close: () => void } {
   }
 
   const SESSIONS = 32;
-  // HTTP/2 lets a connection receive 64 KiB until the receiver allows more (RFC 9113, section 6.9.2).
-  // With that default, a few answers of 64 KiB at one time wait for each other on this side.
+  // HTTP/2 starts a connection and each of its streams with a receive window of 65,535 bytes.
+  // SETTINGS changes the window of new streams only. The connection's window grows only by WINDOW_UPDATE (RFC 9113, section 6.9.2).
   const RECEIVE_WINDOW = 64 * 1024 * 1024;
   interface Session {
     link: http2.ClientHttp2Session;
