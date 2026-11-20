@@ -3,7 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir, hostname, platform } from "node:os";
+import { homedir, hostname, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type KeyPair, type PublicKeys, type Statement } from "./seal.ts";
 
@@ -138,18 +138,18 @@ export const newMachineId = () => randomBytes(16).toString("base64url");
 
 export const home = () => process.env.HANDOFF_HOME || join(homedir(), ".handoff");
 
-/** The Handoff app's program on this Mac: where the installer puts the app, or where a person moved it. */
+/**
+ * The Handoff app's program on this Mac. The installer puts the app in /Applications, or in
+ * ~/Applications for a person who cannot write there. /Applications is the Mac's own, so a home
+ * that is not this user's, as a test makes, has only its own Applications folder.
+ */
 export function appProgram(): string | null {
   const inside = (app: string) => join(app, "Contents", "MacOS", "Handoff");
   // HANDOFF_APP names the app, and then nowhere else is looked at.
   if (process.env.HANDOFF_APP) return existsSync(inside(process.env.HANDOFF_APP)) ? inside(process.env.HANDOFF_APP) : null;
-  const candidates = [
-    inside(join(home(), "Handoff.app")),
-    inside(join(homedir(), ".handoff", "Handoff.app")),
-    inside(join(homedir(), "Applications", "Handoff.app")),
-    inside("/Applications/Handoff.app"),
-  ];
-  return candidates.find((file) => existsSync(file)) ?? null;
+  const own = platform() === "darwin" && homedir() === userInfo().homedir;
+  const folders = own ? ["/Applications", join(homedir(), "Applications")] : [join(homedir(), "Applications")];
+  return folders.map((folder) => inside(join(folder, "Handoff.app"))).find((file) => existsSync(file)) ?? null;
 }
 export const configPath = () => join(home(), "config.json");
 

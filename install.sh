@@ -8,10 +8,11 @@
 #   - downloads the handoff client for this computer and checks it against the release's checksums
 #   - puts it at ~/.handoff/bin/handoff, and the skills that teach an AI to use it where each AI
 #     program here reads skills, as listed below
-#   - on macOS, puts the Handoff app at ~/.handoff/Handoff.app, without opening it
+#   - on macOS, puts the Handoff app in /Applications, or in ~/Applications for a person who
+#     cannot write there, without opening it
 #   - with --join, sets up an agent for the AI that runs this, as the person who made the code
-# It needs no administrator rights, writes nothing outside ~/.handoff and those skills folders,
-# and starts nothing that keeps running.
+# It needs no administrator rights, writes nothing outside ~/.handoff, those skills folders, and
+# that Applications folder, and starts nothing that keeps running.
 #
 # Arguments, both optional:
 #   --join <code>       an invite code from the person, which the Handoff app puts in the line it
@@ -36,8 +37,7 @@
 #   ~/.agents/skills/<skill>   Codex, Grok, Muse, and OpenClaw, which all read this shared folder
 #   ~/.hermes/skills/<skill>   Hermes
 #
-# On macOS it also installs the Handoff app, at ~/.handoff/Handoff.app, when the release has
-# one. The app lives in the menu bar and shows conversations, connections, and settings. It is
+# On macOS it also installs the Handoff app in Applications, when the release has one. The app lives in the menu bar and shows conversations, connections, and settings. It is
 # optional: everything it does, the client does in a terminal.
 #
 # The release's files come from the first of these that has them:
@@ -53,7 +53,7 @@
 #   HANDOFF_SIGN_IN_RELAY  the address of a relay that makes accounts when a person signs in.
 #                          The steps printed at the end are then the ones that work there
 #   HANDOFF_NO_APP         1 to install the client without the Handoff app on macOS, and to
-#                          remove an app that an earlier install put in HANDOFF_HOME
+#                          remove an app that an earlier install put in Applications
 #   HANDOFF_REPO           the GitHub repository to install from
 #   HANDOFF_VERSION        a release tag such as v0.1.0 (default: the latest release)
 #   HANDOFF_HOME           where the client keeps its state (default: ~/.handoff)
@@ -201,7 +201,12 @@ for name in create-channel-here connect-to-channel; do
   fi
 done
 
-# The Handoff app is in the release's checksums when the release has one for this machine.
+# The Handoff app is in the release's checksums when the release has one for this machine. It
+# goes where a Mac's apps go: /Applications, or ~/Applications for a person who cannot write
+# there. /Applications is the Mac's own, so a home that is not this user's, as a test makes,
+# keeps the app in its own Applications folder. The client looks in the same places.
+apps="$HOME/Applications"
+if [ "$os" = darwin ] && [ -w /Applications ] && [ "$HOME" = "$(id -P | cut -d: -f9)" ]; then apps=/Applications; fi
 no_app=""
 case "${HANDOFF_NO_APP:-}" in "" | 0) ;; *) no_app=yes ;; esac
 app=""
@@ -265,10 +270,10 @@ recover_stage() {
       fi
     done
     if [ -e "$stage/previous.app" ]; then
-      rm -rf "$DIR/Handoff.app"
-      mv "$stage/previous.app" "$DIR/Handoff.app"
+      rm -rf "$apps/Handoff.app"
+      mv "$stage/previous.app" "$apps/Handoff.app"
     elif [ -f "$stage/adding-app" ]; then
-      rm -rf "$DIR/Handoff.app"
+      rm -rf "$apps/Handoff.app"
     fi
     rm -f "$stage/publishing"
   fi
@@ -336,14 +341,15 @@ for entry in "$stage"/target-*; do
   mv -f "$dest.handoff-new-$$" "$dest"
 done
 if [ -n "$app" ] || [ -n "$no_app" ]; then
-  if [ -e "$DIR/Handoff.app" ]; then
-    mv "$DIR/Handoff.app" "$stage/previous.app"
+  if [ -e "$apps/Handoff.app" ]; then
+    mv "$apps/Handoff.app" "$stage/previous.app"
     left_out=removed
   elif [ -n "$app" ]; then
     : > "$stage/adding-app"
   fi
   if [ -n "$app" ]; then
-    mv "$stage/Handoff.app" "$DIR/Handoff.app"
+    mkdir -p "$apps"
+    mv "$stage/Handoff.app" "$apps/Handoff.app"
     rm -f "$DIR/bin/handoff-menu"
   fi
 fi
@@ -362,9 +368,9 @@ else
   echo "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, or Hermes, so no skill was installed."
 fi
 if [ -n "$app" ]; then
-  echo "Installed the Handoff app at $DIR/Handoff.app. Open it with: $DIR/bin/handoff menu"
+  echo "Installed the Handoff app in $apps. Open it from there, or with: $DIR/bin/handoff menu"
 elif [ "$left_out" = removed ]; then
-  echo "Removed the Handoff app from $DIR, as HANDOFF_NO_APP asks. Everything works from the command line. If the app opened at login, also run: $DIR/bin/handoff menu uninstall"
+  echo "Removed the Handoff app from $apps, as HANDOFF_NO_APP asks. Everything works from the command line. If the app opened at login, also run: $DIR/bin/handoff menu uninstall"
 elif [ -n "$left_out" ]; then
   echo "Left out the Handoff app, as HANDOFF_NO_APP asks. Everything works from the command line. To add the app later, run the install command again without HANDOFF_NO_APP."
 fi

@@ -87,12 +87,10 @@ test("a slow update cannot downgrade a newer release installed while it was down
 test("an update preserves the machine's choice of the optional app", async () => {
   const machine = withAppChoice.machine("app-choice");
   mkdirSync(machine.home, { recursive: true });
-  const other = join(machine.userHome, ".handoff/Handoff.app/Contents/MacOS");
-  mkdirSync(other, { recursive: true });
-  writeFileSync(join(other, "Handoff"), "the default installation's app");
   await machine.ok(["update"]);
   assert.equal(readFileSync(join(machine.home, "app-choice"), "utf8"), "1");
-  const app = join(machine.home, "Handoff.app");
+  // The installer puts the app in Applications. A test's home has its own.
+  const app = join(machine.userHome, "Applications/Handoff.app");
   mkdirSync(join(app, "Contents/MacOS"), { recursive: true });
   writeFileSync(join(app, "Contents/MacOS/Handoff"), "");
   await machine.ok(["update"]);
@@ -104,7 +102,6 @@ test("an update preserves the machine's choice of the optional app", async () =>
   assert.equal(readFileSync(join(machine.home, "app-choice"), "utf8"), "0");
   await machine.ok(["update"], undefined, { HANDOFF_NO_APP: "1" });
   assert.equal(readFileSync(join(machine.home, "app-choice"), "utf8"), "1");
-  assert.equal(readFileSync(join(other, "Handoff"), "utf8"), "the default installation's app");
 });
 
 test("a failure while staging a skill preserves the installed client and skills; a same-version retry finishes", async () => {

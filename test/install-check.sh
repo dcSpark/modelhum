@@ -34,11 +34,11 @@ echo "$said"
 echo "$said" | grep -q "Restart it with: .*handoff watch install"
 "$work/home/.handoff/bin/handoff" version >/dev/null
 if [ -n "$app" ]; then
-  cmp -s "$app/Contents/MacOS/Handoff" "$work/home/.handoff/Handoff.app/Contents/MacOS/Handoff"
-  codesign --verify --deep "$work/home/.handoff/Handoff.app"
+  cmp -s "$app/Contents/MacOS/Handoff" "$work/home/Applications/Handoff.app/Contents/MacOS/Handoff"
+  codesign --verify --deep "$work/home/Applications/Handoff.app"
   HOME="$work/home" "$work/home/.handoff/bin/handoff" status --json | grep -q '"available": true'
-  echo "ok: the Handoff app was installed where the client finds it, with its signature intact"
-elif [ -e "$work/home/.handoff/Handoff.app" ]; then
+  echo "ok: the Handoff app was installed in Applications, where the client finds it, with its signature intact"
+elif [ -e "$work/home/Applications/Handoff.app" ]; then
   echo "FAILED: an app was installed from a release that has none" >&2
   exit 1
 fi
@@ -62,16 +62,16 @@ if [ "$os" = darwin ]; then
   ditto -c -k --keepParent "$work/stand-in/Handoff.app" "$work/release-app/Handoff-$os-$arch.zip"
   (cd "$work/release-app" && sha256 * > checksums.txt)
   said=$(HOME="$work/home7" HANDOFF_NO_APP=1 HANDOFF_SIGN_IN_RELAY="https://relay.example.com" HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh install.sh)
-  if [ -e "$work/home7/.handoff/Handoff.app" ]; then
+  if [ -e "$work/home7/Applications/Handoff.app" ]; then
     echo "FAILED: HANDOFF_NO_APP=1 installed the app" >&2
     exit 1
   fi
   echo "$said" | grep "Left out the Handoff app, as HANDOFF_NO_APP asks." >/dev/null
   echo "$said" | grep "It opens the relay's page in this machine's browser" >/dev/null
   HOME="$work/home8" HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh install.sh >/dev/null
-  test -e "$work/home8/.handoff/Handoff.app/Contents/MacOS/Handoff"
+  test -e "$work/home8/Applications/Handoff.app/Contents/MacOS/Handoff"
   said=$(HOME="$work/home8" HANDOFF_NO_APP=yes HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh install.sh)
-  if [ -e "$work/home8/.handoff/Handoff.app" ]; then
+  if [ -e "$work/home8/Applications/Handoff.app" ]; then
     echo "FAILED: HANDOFF_NO_APP left the app of an earlier install" >&2
     exit 1
   fi
