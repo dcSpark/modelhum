@@ -324,7 +324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "sheet": model.devicesSheet?.rawValue ?? "",
       // The line in Add an AI for the first program, with its code, and the codes that wait.
       "aiLine": model.aiCode.flatMap { code in model.config?.install.map { addAILine(install: $0.command, code: code.code, relay: model.relay) } } ?? "",
-      // The menu bar item's menu, line by line, between Open Handoff and its actions.
+      // The menu bar item's menu: what waits, line by line, from Channels to the contact requests.
       "menu": model.menuList.lines,
       "waitingCodes": model.waitingCodes.map { ["device": $0.device ?? "", "lasting": $0.expires == nil] },
     ]

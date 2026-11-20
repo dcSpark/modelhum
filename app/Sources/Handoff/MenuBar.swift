@@ -41,11 +41,10 @@ struct MenuList: Equatable {
   /// "N more in Handoff…" under a group that has more than it shows.
   static func more(_ count: Int) -> String { "\(count) more in Handoff…" }
 
-  /// The menu's lines between Open Handoff and the actions, in order, for the test state.
+  /// The menu's lines of what waits, from Channels to the contact requests, for the test state.
   var lines: [String] {
     let group = { (title: String, rows: [Row], more: Int) in rows.isEmpty ? [] : [title] + rows.map(\.text) + (more > 0 ? [Self.more(more)] : []) }
-    return group("Channels", channels, moreChannels) + group("Unread", unread, moreUnread)
-      + requests + (moreRequests > 0 ? [Self.more(moreRequests)] : []) + (update.map { [$0] } ?? [])
+    return group("Channels", channels, moreChannels) + group("Unread", unread, moreUnread) + requests + (moreRequests > 0 ? [Self.more(moreRequests)] : [])
   }
 }
 
@@ -87,10 +86,19 @@ struct MenuContent: View {
     SwiftUI.Section {
       Button("Open Handoff") { AppDelegate.showWindow() }
     }
-    // Who is signed in, and which Handoff this is.
+    // Who is signed in, which Handoff this is, and a newer one: installed from here once the app
+    // knows of it, else looked for.
     SwiftUI.Section {
       if let email = model.email { Text(verbatim: email) }
       Text(verbatim: "Handoff \(AppModel.version)")
+      if let update = list.update {
+        Button(update) { Task { await model.installUpdate() } }
+      } else {
+        Button("Check for Updates…") {
+          show(.settings)
+          Task { await model.checkForUpdates() }
+        }
+      }
     }
     if !list.channels.isEmpty {
       SwiftUI.Section("Channels") { rows(list.channels, more: list.moreChannels) }
@@ -98,11 +106,10 @@ struct MenuContent: View {
     if !list.unread.isEmpty {
       SwiftUI.Section("Unread") { rows(list.unread, more: list.moreUnread) }
     }
-    if !list.requests.isEmpty || list.update != nil {
+    if !list.requests.isEmpty {
       SwiftUI.Section {
         ForEach(list.requests, id: \.self) { request in Button(request) { show(.people) } }
         if list.moreRequests > 0 { Button(MenuList.more(list.moreRequests)) { show(.people) } }
-        if let update = list.update { Button(update) { Task { await model.installUpdate() } } }
       }
     }
     SwiftUI.Section {
