@@ -75,7 +75,6 @@ test("the marketplace lists the plugin as Claude Code reads one, and the manifes
   if (process.platform !== "win32") assert.ok(statSync(join(PLUGIN, "hooks", "claude.sh")).mode & 0o100, "claude.sh can run");
 });
 
-/** The hooks of a hooks map, each as its event, matcher, mode, and the options that Claude Code reads. */
 function shapeOf(hooks: Record<string, { matcher?: string; hooks: Json[] }[]>, mode: (command: string) => string): string[] {
   return Object.entries(hooks).flatMap(([event, groups]) =>
     groups.flatMap((group) => group.hooks.map((h) => JSON.stringify({ event, matcher: group.matcher ?? null, mode: mode(h.command), asyncRewake: h.asyncRewake ?? false, timeout: h.timeout }))),
@@ -106,7 +105,6 @@ test("the plugin's hooks are the hooks that notices on writes into settings.json
 // a plugin's new files only with a new version (https://code.claude.com/docs/en/plugins/loading.md).
 const RELEASED = { version: "0.12.0", files: "b931ec0a8823448d44d39243161826c897b0e96ac4d80eed69dd4254d87d4e9c" };
 
-/** One hash of every file of the plugin, with its path. */
 function pluginFiles(): string {
   const hash = createHash("sha256");
   const walk = (folder: string, under = ""): string[] =>
@@ -135,7 +133,6 @@ test("the release's archive has Claude Code's plugin and marketplace as they are
   for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(unpacked, "plugins", "claude-code", "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"));
 });
 
-/** The release's archive of the plugin, made by build-plugin.sh, unpacked into a new folder. */
 function builtPlugin(): { archive: string; unpacked: string } {
   const folder = mkdtempSync(join(root, "built-"));
   const archive = join(folder, "handoff-plugin.tar.gz");
@@ -301,7 +298,6 @@ fs.writeFileSync(installedFile, JSON.stringify(installed, null, 2));
   return { path: `${bin}${delimiter}${PATH_WITHOUT_CLAUDE}`, calls };
 }
 
-/** Puts the release's copy of the plugin where the installer puts it, and the skills that the installer keeps. */
 function placePlugin(who: Machine, version = "9.8.7") {
   rmSync(join(who.home, "plugin"), { recursive: true, force: true });
   cpSync(builtPlugin().unpacked, join(who.home, "plugin"), { recursive: true });
@@ -472,7 +468,6 @@ test("notices with the plugin on: Claude Code gets its hooks from the plugin, an
   assert.equal(ourHooks(), 7);
 });
 
-/** A release in a folder: a client that notes how it is run, the skills, and the plugin. */
 function release(): string {
   const folder = mkdtempSync(join(root, "release-"));
   const asset = `handoff-${process.platform}-${process.arch}`;
