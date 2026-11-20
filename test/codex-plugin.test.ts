@@ -250,6 +250,7 @@ test("Codex's config.toml is read as Codex writes it", () => {
   const tables = tomlTables(
     [
       'model = "gpt-5.5"',
+      'plugins."handoff@dotted".enabled = false',
       'notify = ["sh", "-c", "echo ["]',
       "hooks_list = [",
       '  "a ]", # a comment with ] and [',
@@ -279,18 +280,26 @@ test("Codex's config.toml is read as Codex writes it", () => {
       "[plugins.'handoff@quoted']",
       "'enabled' = false",
       '"a \\" key" = "x"',
+      "[plugins]",
+      '"handoff@inline" = { enabled = true, note = "a, b", inner = { x = "y" } }',
+      "other.enabled = false",
     ].join("\n"),
   );
   assert.deepEqual(
-    [...tables].map(([name, table]) => [JSON.parse(name), Object.fromEntries(table)]),
+    [...tables].filter(([name]) => name !== "[]" && name !== '["plugins"]').map(([name, table]) => [JSON.parse(name), Object.fromEntries(table)]),
     [
+      [["plugins", "handoff@dotted"], { enabled: false }],
       [["plugins", "handoff@handoff"], { enabled: false }],
       [["marketplaces", "handoff"], { source: "C:\\Users\\kim\\.handoff\\codex-plugin" }],
       [["plugins", "other@x"], { enabled: true }],
       [["plugins", "handoff@off"], { enabled: false, note: "a # b", path: "C:\\x # y", quoted: 'say "#"' }],
       [["plugins", "handoff@quoted"], { enabled: false, 'a " key': "x" }],
+      [["plugins", "handoff@inline"], { enabled: true, note: "a, b" }],
+      [["plugins", "handoff@inline", "inner"], { x: "y" }],
+      [["plugins", "other"], { enabled: false }],
     ],
   );
+  assert.deepEqual(Object.fromEntries(tables.get("[]")!), { model: "gpt-5.5", notify: '["sh", "-c", "echo ["]' });
 });
 
 test("on Windows, Codex's command is the file with a PATHEXT ending, not the script for sh next to it", () => {
@@ -318,21 +327,18 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
   const ida = machine("ida");
   const codex = fakeCodex();
 
-  // No copy of the plugin, as after an installer from before the plugin.
   mkdirSync(join(ida.userHome, ".codex"), { recursive: true });
   assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }), "");
   const none = await ida.run(["plugin", "install"], undefined, { PATH: codex.path });
   assert.equal(none.code, 3);
   assert.match(none.stderr, /^handoff: this machine has no copy of the Handoff plugin for Codex\.\nThe installer of a newer Handoff puts one in \S+plugin\.\n\nTo get it, run:\n {2}handoff update\n$/);
 
-  // No Codex on this machine.
   placePlugin(ida);
   rmSync(join(ida.userHome, ".codex"), { recursive: true });
   assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }), "");
   assert.equal(await ida.ok(["plugin", "install"], undefined, { PATH: codex.path }), "Codex is not on this machine, so there is nothing to change.\n");
   assert.deepEqual(codex.calls(ida), []);
 
-  // Codex without its command on PATH: the person gets the two commands.
   mkdirSync(join(ida.userHome, ".codex"));
   const folder = join(ida.home, "plugin");
   assert.equal(
@@ -340,7 +346,6 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
     `Codex gets the Handoff skills and hooks only from the Handoff plugin.\nThe plugin was not added, because the codex command is not on PATH.\n\nTo add it, run:\n  codex plugin marketplace add ${folder}\n  codex plugin add handoff@handoff\n`,
   );
 
-  // Codex had the hooks in hooks.json, from before the plugin. The hook as an earlier `handoff notices on` wrote it, with the installed client.
   const ours = `${join(ida.home, "bin", "handoff")} notice hook --harness codex`;
   write(join(ida.userHome, ".codex", "hooks.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: ours, timeout: 5 }] }, { hooks: [{ type: "command", command: "echo mine" }] }], UserPromptSubmit: [{ hooks: [{ type: "command", command: ours, timeout: 5 }] }] } }));
 
@@ -356,9 +361,7 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
   assert.deepEqual(codex.calls(ida), [`plugin marketplace add ${folder}`, "plugin add handoff@handoff"]);
   assert.deepEqual(json(hooksFile), { hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo mine" }] }] } }, "the person's own hooks stay");
 
-  // An install of the same version says that the plugin is up to date: Codex keeps the trust.
   assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }), `The Handoff plugin in Codex is up to date, at version ${VERSION}.\n`);
-  // A new version says that Codex asks for a new review. The marketplace is added only once.
   placePlugin(ida, "9.8.8");
   assert.equal(
     await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }),
@@ -366,7 +369,6 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
   );
   assert.deepEqual(codex.calls(ida).slice(2), ["plugin add handoff@handoff", "plugin add handoff@handoff"]);
 
-  // The person turned it off, and then removed it: an update leaves it so, and install adds it again.
   writeFileSync(config(ida), readFileSync(config(ida), "utf8").replace("enabled = true", "enabled = false"));
   assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }), "");
   writeFileSync(config(ida), readFileSync(config(ida), "utf8").replace(/\n\[plugins\."handoff@handoff"\]\nenabled = false\n/, "\n"));
@@ -375,7 +377,6 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
   assert.match(await ida.ok(["plugin", "install"], undefined, { PATH: codex.path }), /^Added the Handoff plugin 9\.8\.8 to Codex\.\n/);
   assert.deepEqual(codex.calls(ida).slice(4), ["plugin add handoff@handoff"]);
 
-  // Codex's command fails: install says so and ends with code 3, update says so and ends with 0.
   const failed = await ida.run(["plugin", "install"], undefined, { PATH: codex.path, FAKE_CODEX_FAIL: "no network" });
   assert.equal(failed.code, 3);
   assert.equal(failed.stderr, "handoff: Codex did not install the Handoff plugin.\nIt said: error: no network\n");
@@ -394,11 +395,9 @@ test("handoff plugin: a first install that failed is tried again at the next upd
   assert.deepEqual(codex.calls(rae), [`plugin marketplace add ${join(rae.home, "plugin")}`, "plugin add handoff@handoff", "plugin add handoff@handoff"]);
   writeFileSync(config(rae), readFileSync(config(rae), "utf8").replace(/\n\[plugins\."handoff@handoff"\]\nenabled = true\n/, "\n"));
   assert.equal(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path }), "");
-  // Also with its marketplace gone.
   writeFileSync(config(rae), "");
   assert.equal(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path }), "");
   assert.equal(codex.calls(rae).length, 3);
-  // Another Codex home with the same HANDOFF_HOME gets its first install.
   const other = join(rae.userHome, "other-codex");
   mkdirSync(other);
   assert.match(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path, CODEX_HOME: other }), /^Added the Handoff plugin /);
@@ -432,7 +431,6 @@ test("handoff plugin: a marketplace from another source, such as the repository,
   write(config(jon), '[marketplaces.handoff]\nsource_type = "git"\nsource = "dcSpark/handoff"\n\n[plugins."handoff@handoff"]\nenabled = true\n');
   assert.equal(await jon.ok(["plugin", "update"], undefined, { PATH: codex.path }), `Codex gets the Handoff plugin from dcSpark/handoff, so ${join(jon.home, "plugin")} was not added.\n`);
   assert.deepEqual(codex.calls(jon), []);
-  // Asked, it installs the plugin from where Codex gets it, and names no version of its own copy.
   assert.match(await jon.ok(["plugin", "install"], undefined, { PATH: codex.path }), /was not added\.\nCodex installed the Handoff plugin again, from where it gets it\.\n$/);
   assert.deepEqual(codex.calls(jon), ["plugin add handoff@handoff"]);
 });
@@ -446,25 +444,21 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
   const handoffHooks = () => (existsSync(hooksFile) ? readFileSync(hooksFile, "utf8").match(/notice hook --harness codex/g)?.length ?? 0 : 0);
   const codexState = async () => (JSON.parse(await lia.ok(["status", "--json"])) as { hooks: { program: string; on: boolean; plugin: string | null }[] }).hooks.find((h) => h.program === "codex");
 
-  // Without the plugin, as before: the hooks go into hooks.json. With the installer's copy here, a line offers the plugin.
   placePlugin(lia);
   const before = await lia.ok(["notices", "on", "--only", "codex"], undefined, dry);
   assert.match(before, /^Codex: notices are on in \S+hooks\.json\.\n.*\nOpen Codex, run \/hooks, and trust the two Handoff hooks\.\n\nTo get these hooks and the Handoff skills as one Codex plugin instead, run:\n {2}handoff plugin install\n\n/s);
   assert.equal(handoffHooks(), 2);
   assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: false, plugin: null });
 
-  // A plugin that is turned off does not count.
   write(config(lia), '[plugins."handoff@handoff"]\nenabled = false\n');
   assert.equal(await lia.ok(["notices", "status", "--only", "codex"], undefined, dry), "Codex: on.\nWatcher: not running, starts at login.\n");
 
-  // The plugin is on, and hooks.json still has the hooks: status says that each runs twice.
   write(config(lia), 'model = "x"\n\n[plugins."handoff@handoff"]\nenabled = true\n');
   assert.equal(
     await lia.ok(["notices", "status", "--only", "codex"], undefined, dry),
     `Codex: on, through the plugin handoff@handoff and through ${hooksFile}, so each hook runs twice.\nTo take the hooks out of ${hooksFile}, run:\n  handoff notices on --only codex\nWatcher: not running, starts at login.\n`,
   );
 
-  // notices on takes them out of hooks.json.
   const on = await lia.ok(["notices", "on", "--only", "codex"], undefined, dry);
   assert.match(
     on,
@@ -477,22 +471,18 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
   assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: false, plugin: "handoff@handoff" });
   assert.match(await lia.ok(["status"]), /\nNotices in sessions: (?:Claude Code \w+, )?Codex on \(plugin handoff@handoff\)\.\n/);
 
-  // Turning it on again changes nothing.
   assert.match(await lia.ok(["notices", "on", "--only", "codex"], undefined, dry), /^Codex: notices come from the plugin handoff@handoff\.\nSessions hear/);
 
-  // off cannot turn the plugin's hooks off. Alone, as from the app's switch, it refuses, so the app shows why.
   const off = await lia.run(["notices", "off", "--only", "codex"], undefined, dry);
   assert.deepEqual(
     [off.code, off.stdout, off.stderr],
     [3, "", "handoff: Codex's notices come from the Handoff plugin handoff@handoff, so they stay on.\nTo turn them off, turn off the Handoff plugin in Codex.\nThat also takes away its Handoff skills.\n"],
   );
-  // With Claude Code's hooks, those go, Codex's stay, and the watcher keeps running for them.
   write(join(lia.userHome, ".claude", "settings.json"), "{}");
   await lia.ok(["notices", "on", "--only", "claude"], undefined, dry);
   const both = await lia.ok(["notices", "off"], undefined, dry);
   assert.match(both, /^Claude Code: notices are off\.\nRemoved the Handoff hooks from \S+settings\.json\.\nCodex: notices stay on, because the plugin handoff@handoff has the Handoff hooks\.\nTo turn them off, turn off the Handoff plugin in Codex\.\nThat also takes away its Handoff skills\.\n$/);
 
-  // A program that gets its agent gets no skill in ~/.agents/skills while Codex has the plugin (rule A-20).
   write(join(lia.home, "SKILL.md"), handoffSkill("handoff"));
   assert.doesNotMatch(await lia.ok(["agents", "add", "codex"]), /handoff plugin install/);
   assert.equal(existsSync(sharedSkill(lia, "handoff")), false);
@@ -503,10 +493,8 @@ test("in Codex's sandbox without network, the client says that the sandbox block
   const blocked = await pia.run(["setup", "--email", "pia@acme.test"], undefined, { HANDOFF_RELAY: "http://127.0.0.1:1", CODEX_SANDBOX: "seatbelt", CODEX_SANDBOX_NETWORK_DISABLED: "1" });
   assert.equal(blocked.code, 2);
   assert.match(blocked.stderr, /^handoff: could not reach the relay at http:\/\/127\.0\.0\.1:1 \(.+\)\n\nCodex's sandbox blocks the network for this command\.\nAsk once to run it with network access\.\nIf Codex refuses, tell the person that Handoff works in a Codex thread with Full access, and stop\.\n$/);
-  // In Codex's sandbox with no word on the network, the sandbox can be the cause.
   const maybe = await pia.run(["setup", "--email", "pia@acme.test"], undefined, { HANDOFF_RELAY: "http://127.0.0.1:1", CODEX_SANDBOX: "seatbelt" });
   assert.match(maybe.stderr, /\n\nCodex's sandbox can block the network for this command\.\n/);
-  // Without Codex's mark, the message stays as it was.
   const down = await pia.run(["setup", "--email", "pia@acme.test"], undefined, { HANDOFF_RELAY: "http://127.0.0.1:1" });
   assert.match(down.stderr, /^handoff: could not reach the relay at http:\/\/127\.0\.0\.1:1 \(.+\)\n$/);
 });
@@ -519,7 +507,6 @@ test("the plugin's hook, with the real client, tells a Codex session about a new
   await ned.ok(["contacts", "add", "mia@acme.test"]);
   await mia.ok(["contacts", "accept", "ned@acme.test"]);
   messageId(await ned.ok(["send", "--to", "mia@acme.test", "--new-agent"], "hello"));
-  // The client where the installer puts it, as a script that runs this test's client.
   mkdirSync(join(mia.home, "bin"), { recursive: true });
   const quoted = [BIN, ...BIN_ARGS].map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ");
   writeFileSync(join(mia.home, "bin", "handoff"), `#!/bin/sh\nexec ${quoted} "$@"\n`, { mode: 0o755 });
@@ -561,14 +548,12 @@ test("the installer puts the release's plugin in ~/.handoff/plugin, and has the 
   assert.ok(statSync(join(placed, "plugins", "handoff", "hooks", "notice.sh")).mode & 0o100);
   assert.equal(readFileSync(join(home, ".handoff", "client-calls.log"), "utf8"), "plugin update\n");
 
-  // Installing again puts the new copy in place, and leaves nothing beside it.
   writeFileSync(join(placed, "left-from-before"), "");
   const again = await install(home, release(true));
   assert.equal(again.code, 0, again.out);
   assert.equal(existsSync(join(placed, "left-from-before")), false);
   assert.deepEqual(readdirSync(join(home, ".handoff")).filter((name) => name.includes("plugin")), ["plugin"]);
 
-  // A release from before the plugin leaves Codex as it is.
   const older = mkdtempSync(join(root, "installed-old-"));
   mkdirSync(join(older, ".codex"));
   const old = await install(older, release(false));
@@ -599,7 +584,6 @@ test("handoff update runs the plugin step after the installer, and shows what it
 test("the installer puts each program's skills in its own folder, none in ~/.agents/skills but for Muse, and removes Handoff's old copies there", { skip: onWindows }, async () => {
   const local = mkdtempSync(join(root, "local-"));
   for (const folder of [".claude", ".codex", ".grok", ".openclaw", ".hermes"]) mkdirSync(join(local, folder));
-  // An earlier install left Handoff's skills in ~/.agents/skills. Another skill there stays, and so does a file of the person's.
   const shared = join(local, ".agents", "skills");
   for (const [name, source] of Object.entries(SKILLS)) {
     mkdirSync(join(shared, name), { recursive: true });
@@ -618,7 +602,6 @@ test("the installer puts each program's skills in its own folder, none in ~/.age
   assert.deepEqual(readdirSync(join(shared, "create-channel-here")), ["notes.txt"]);
   assert.equal(existsSync(join(local, ".codex", "skills")), false);
 
-  // Codex alone gets no skill folder, and the installer does not say that it found no program.
   const codexOnly = mkdtempSync(join(root, "codex-only-"));
   mkdirSync(join(codexOnly, ".codex"));
   const alone = await install(codexOnly, release(false));
@@ -626,14 +609,12 @@ test("the installer puts each program's skills in its own folder, none in ~/.age
   assert.doesNotMatch(alone.out, /no skill was installed|Installed the skills/);
   assert.equal(existsSync(join(codexOnly, ".agents")), false);
 
-  // Muse, a remote sandbox, reads ~/.agents/skills: where its config folder is, or with --harness muse.
   const muse = mkdtempSync(join(root, "muse-"));
   mkdirSync(join(muse, ".config", "muse"), { recursive: true });
   assert.match((await install(muse, release(false))).out, /\nInstalled the skills handoff create-channel-here connect-to-channel in: ~\/\.agents\/skills\n/);
   const sandbox = mkdtempSync(join(root, "muse-harness-"));
   await install(sandbox, release(false), ["--harness", "muse"]);
   assert.equal(readFileSync(join(sandbox, ".agents", "skills", "handoff", "SKILL.md"), "utf8"), readFileSync(join(REPO, "skill", "SKILL.md"), "utf8"));
-  // --harness grok and --harness openclaw use their own folders.
   const grok = mkdtempSync(join(root, "grok-harness-"));
   await install(grok, release(false), ["--harness", "grok"]);
   assert.deepEqual(readdirSync(grok).filter((name) => name !== ".handoff"), [".grok"]);

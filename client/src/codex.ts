@@ -60,9 +60,54 @@ function keyParts(text: string): string[] | null {
   return parts;
 }
 
+const KEY = String.raw`(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')`;
+const PAIR = new RegExp(String.raw`^(${KEY}(?:\s*\.\s*${KEY})*)\s*=\s*(.*)$`, "s");
+
+/** The parts of an inline table's text, split at the commas outside strings, arrays and inner tables. */
+function inlineEntries(text: string): string[] {
+  const entries: string[] = [];
+  let quote = "";
+  let depth = 0;
+  let from = 0;
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at]!;
+    if (quote === '"' && char === "\\") at++;
+    else if (quote !== "" && char === quote) quote = "";
+    else if (quote !== "") continue;
+    else if (char === '"' || char === "'") quote = char;
+    else if (char === "{" || char === "[") depth++;
+    else if (char === "}" || char === "]") depth--;
+    else if (char === "," && depth === 0) {
+      entries.push(text.slice(from, at));
+      from = at + 1;
+    }
+  }
+  entries.push(text.slice(from));
+  return entries.map((entry) => entry.trim()).filter((entry) => entry !== "");
+}
+
 export function tomlTables(text: string): Map<string, Map<string, Value>> {
   const tables = new Map<string, Map<string, Value>>();
-  let current: Map<string, Value> | null = null;
+  const table = (path: string[]) => {
+    const name = JSON.stringify(path);
+    if (!tables.has(name)) tables.set(name, new Map());
+    return tables.get(name)!;
+  };
+  const put = (path: string[], keys: string[], value: string): void => {
+    const owner = [...path, ...keys.slice(0, -1)];
+    const last = keys.at(-1)!;
+    if (value.startsWith("{") && value.endsWith("}")) {
+      table([...owner, last]);
+      for (const entry of inlineEntries(value.slice(1, -1))) {
+        const inner = PAIR.exec(entry);
+        const innerKeys = inner ? keyParts(inner[1]!) : null;
+        if (inner && innerKeys) put([...owner, last], innerKeys, inner[2]!.trim());
+      }
+      return;
+    }
+    table(owner).set(last, valueOf(value));
+  };
+  let current: string[] | null = [];
   let until: RegExp | null = null;
   let depth = 0;
   for (const raw of text.split(/\r?\n/)) {
@@ -82,12 +127,11 @@ export function tomlTables(text: string): Map<string, Map<string, Value>> {
     }
     const header = /^\[([^[\]]+)\]\s*(?:#.*)?$/.exec(line);
     if (header) {
-      const parts = keyParts(header[1]!);
-      current = parts ? new Map() : null;
-      if (parts && current) tables.set(JSON.stringify(parts), current);
+      current = keyParts(header[1]!);
+      if (current) table(current);
       continue;
     }
-    const pair = /^([A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')\s*=\s*(.*)$/.exec(line);
+    const pair = PAIR.exec(line);
     if (!pair) continue;
     const value = pair[2]!.trim();
     for (const quotes of ['"""', "'''"]) {
@@ -99,7 +143,8 @@ export function tomlTables(text: string): Map<string, Map<string, Value>> {
       depth = scanned.depth;
       continue;
     }
-    if (current) current.set(keyParts(pair[1]!)?.[0] ?? pair[1]!, valueOf(scanned.value));
+    const keys = keyParts(pair[1]!);
+    if (current && keys) put(current, keys, scanned.value);
   }
   return tables;
 }
