@@ -87,7 +87,7 @@ export function tomlTables(text: string): Map<string, Map<string, Value>> {
       if (parts && current) tables.set(JSON.stringify(parts), current);
       continue;
     }
-    const pair = /^([A-Za-z0-9_-]+|"[^"]*")\s*=\s*(.*)$/.exec(line);
+    const pair = /^([A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')\s*=\s*(.*)$/.exec(line);
     if (!pair) continue;
     const value = pair[2]!.trim();
     for (const quotes of ['"""', "'''"]) {
@@ -166,9 +166,7 @@ export function onPath(name: string, system: string = platform()): string | null
       const file = join(folder, name + ending);
       try {
         if (statSync(file).isFile()) return file;
-      } catch {
-        // Not in this folder.
-      }
+      } catch {}
     }
   }
   return null;

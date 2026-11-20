@@ -90,7 +90,6 @@ export async function plugin(args: Args): Promise<void> {
   try {
     hooks = dropCodexHooks();
   } catch (e) {
-    // notices on says when hooks.json is not valid JSON.
     if (!(e instanceof Exit)) throw e;
   }
   const numbered = version ? ` ${version}` : "";

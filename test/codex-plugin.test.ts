@@ -276,6 +276,9 @@ test("Codex's config.toml is read as Codex writes it", () => {
       'note = "a # b" # c',
       "path = 'C:\\x # y' # d",
       'quoted = "say \\"#\\"" # e',
+      "[plugins.'handoff@quoted']",
+      "'enabled' = false",
+      '"a \\" key" = "x"',
     ].join("\n"),
   );
   assert.deepEqual(
@@ -285,6 +288,7 @@ test("Codex's config.toml is read as Codex writes it", () => {
       [["marketplaces", "handoff"], { source: "C:\\Users\\kim\\.handoff\\codex-plugin" }],
       [["plugins", "other@x"], { enabled: true }],
       [["plugins", "handoff@off"], { enabled: false, note: "a # b", path: "C:\\x # y", quoted: 'say "#"' }],
+      [["plugins", "handoff@quoted"], { enabled: false, 'a " key': "x" }],
     ],
   );
 });
