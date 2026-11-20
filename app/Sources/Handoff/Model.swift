@@ -37,12 +37,41 @@ struct InstallPrompt: Decodable, Identifiable, Hashable {
   let prompt: String
 }
 
-/// An invite code that the app made for the line in Add an AI (rule A-13). id is null when the
-/// client made it, on a relay where the person does not sign in.
+/// The invite that the client on this Mac made for the line in Add an AI (rule A-13), as
+/// `handoff agents invite --json` gives it. The token holds a secret that never reaches the
+/// relay, and the fingerprint of the keys of the agent here that approves the computer that
+/// uses it. The relay knows the invite by its id.
 struct InviteCode: Decodable {
-  let code: String
-  let id: String?
+  let token: String
+  let id: String
   let expires: Double?
+}
+
+/// A computer that asks to join the person's account with a line from Add an AI, and waits for
+/// the person to approve it (rule A-13), as `handoff agents joins --json` lists it.
+struct JoinRequest: Decodable, Identifiable, Hashable {
+  let id: String
+  /// The computer it becomes, and the agent its AI gets there.
+  let device: String
+  let agent: String
+  let program: String?
+  /// The short code of the new agent's keys, as `handoff contacts verify` shows codes.
+  let keyCode: String?
+  /// The id of the invite whose line it used.
+  let invite: String
+  /// When it asked, and when it runs out, in milliseconds.
+  let asked: Double
+  let expires: Double
+  /// Whether it proves that it holds the line: true when it does, false when it does not, so it
+  /// may not be the person's AI, and nil when the line was made on another computer, which is
+  /// where it is approved.
+  let verified: Bool?
+
+  /// What it joins as: "Grok", or "scout (Grok)" for an AI that the line named.
+  var joinsAs: String {
+    let ai = aiName(program: program, agent: agent)
+    return program == nil || agent == program || ai == agent ? ai : "\(agent) (\(ai))"
+  }
 }
 
 /// An invite code that waits to be used, as the relay lists it. The code itself is not kept.
@@ -339,13 +368,29 @@ final class AppModel: ObservableObject {
   @Published var approvedElsewhere: String?
   /// Whether the person opened Add device.
   @Published var addingDevice = false
-  /// Whether Add an AI is open.
-  @Published var addingAI = false
-  /// The invite code that the line in Add an AI carries, how many minutes a new one lasts (nil:
-  /// until it is used), and the codes that wait to be used (rule A-13).
+  /// Whether Add an AI is open. The names typed there are for one AI, so closing it clears them.
+  @Published var addingAI = false {
+    didSet {
+      if !addingAI {
+        aiLineAgent = ""
+        aiLineDevice = ""
+      }
+    }
+  }
+  /// The invite that the line in Add an AI carries, whether it is being made, how many minutes a
+  /// new one lasts (nil: until it is used), and the codes that wait to be used (rule A-13).
   @Published var aiCode: InviteCode?
+  @Published var makingAICode = false
   @Published var aiCodeMinutes: Int? = 15
   @Published var waitingCodes: [WaitingCode] = []
+  /// The names for the AI and its computer, as the person types them in Add an AI. Each goes into
+  /// the line once it is a name (rule A-11), and an empty one leaves the choice to the client.
+  @Published var aiLineAgent = ""
+  @Published var aiLineDevice = ""
+  /// The computers that ask to join with a line from Add an AI, and why the client could not
+  /// list them, when it could not.
+  @Published var joins: [JoinRequest] = []
+  @Published var joinsProblem: String? { didSet { noted(joinsProblem, in: .devices) } }
   /// Whether the setup screen fills the window. It does from the start on a Mac that is not set
   /// up, and stays until the person presses Done, also once the Mac is set up.
   @Published var onboarding = false
@@ -366,6 +411,13 @@ final class AppModel: ObservableObject {
   /// The last problem each section showed and when, and when the app last refreshed, for app-state.json.
   private var lastProblems: [String: [String: String]] = [:]
   private var lastRefresh: Date?
+  /// The join requests that a notification told the person about, kept in a file, so that each
+  /// is told once, also when the app opens again while it waits.
+  private static let toldFile = ClientTool.home + "/app-told-joins.json"
+  private lazy var toldJoins: Set<String> = {
+    guard let data = FileManager.default.contents(atPath: AppModel.toldFile), let ids = try? JSONDecoder().decode([String].self, from: data) else { return [] }
+    return Set(ids)
+  }()
 
   /// Whether this relay knows people by sign-in.
   var relayHasSignIn: Bool { config?.signUp == "sign-in" }
@@ -458,7 +510,10 @@ final class AppModel: ObservableObject {
   var hasAgentHere: Bool { (status?.agents ?? []).contains(where: \.here) }
   private func isHere(_ agent: String) -> Bool { (status?.agents ?? []).contains { $0.here && $0.name == agent } }
   var waiting: Int { people.incoming.count }
-  var menuList: MenuList { MenuList(conversations: conversations, requests: people.incoming, update: update, now: Date()) }
+  /// The join requests that the person answers on this Mac. One whose line was made on another
+  /// computer is answered there.
+  var joinsToAnswer: [JoinRequest] { joins.filter { $0.verified != nil } }
+  var menuList: MenuList { MenuList(conversations: conversations, requests: people.incoming, joins: joins, update: update, now: Date()) }
 
   /// The AI programs on this Mac. A client from before it named them says only which can have hooks.
   var programsHere: [String] { status?.programs ?? (status?.hooks ?? []).filter(\.present).map(\.program) }
@@ -587,6 +642,7 @@ final class AppModel: ObservableObject {
       people = ContactList(contacts: status.contacts, incoming: status.incoming, outgoing: status.outgoing)
     }
     await loadChannels()
+    await loadJoins()
     lastRefresh = Date()
     saveState()
   }
@@ -774,6 +830,8 @@ final class AppModel: ObservableObject {
     addingAI = false
     aiCode = nil
     waitingCodes = []
+    joins = []
+    joinsProblem = nil
     exportedLogs = nil
     section = .channels
     onboarding = true
@@ -1061,26 +1119,107 @@ final class AppModel: ObservableObject {
     }
   }
 
-  /// Makes the code for the line in Add an AI, lasting as long as the person chose. The code
-  /// names no device, so it joins whatever computer the AI runs on. The one it replaces is
-  /// cancelled, so that it does not wait on.
+  /// Makes the invite for the line in Add an AI, lasting as long as the person chose. The client
+  /// makes it as an agent of this Mac, which keeps its secret and approves the computer that uses
+  /// it, so a Mac without an agent makes none. It names no device, so it joins whatever computer
+  /// the AI runs on. The one it replaces is cancelled, so that it does not wait on.
   func makeAICode() async {
     if let old = aiCode?.id { await cancelCode(old) }
     aiCode = nil
-    if signedIn {
-      do {
-        aiCode = try await post("/v1/agents/invites", ["minutes": aiCodeMinutes.map { $0 as Any } ?? NSNull()])
-      } catch {
-        problem = error.localizedDescription
-      }
-      await loadWaitingCodes()
-    } else {
-      let result = await tool.run(["agents", "invite", "--expires", aiCodeMinutes.map { "\($0)m" } ?? "never"])
-      if result.code != 0 { problem = result.complaint; return }
-      if let found = result.out.range(of: #"hi_[A-Za-z0-9_-]{22}"#, options: .regularExpression) {
-        aiCode = InviteCode(code: String(result.out[found]), id: nil, expires: nil)
-      }
+    guard hasAgentHere else { return }
+    makingAICode = true
+    defer { makingAICode = false }
+    switch await tool.json(InviteCode.self, ["agents", "invite", "--expires", aiCodeMinutes.map { "\($0)m" } ?? "never", "--json"]) {
+    case .success(let made): aiCode = made
+    case .failure(let why): problem = why.message
     }
+    await loadWaitingCodes()
+  }
+
+  /// A name as it goes into the line: without spaces around it, in small letters.
+  static func typedName(_ typed: String) -> String { typed.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+
+  /// Why a name typed in Add an AI is not one (rule A-11): 1 to 24 of a-z, 0-9 and hyphens, not
+  /// starting or ending with a hyphen. Nil for a name, and for none.
+  static func nameProblem(_ typed: String) -> String? {
+    let name = typedName(typed)
+    if name.isEmpty || name.range(of: "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$", options: .regularExpression) != nil { return nil }
+    if name.contains(where: { !("a"..."z").contains($0) && !("0"..."9").contains($0) && $0 != "-" }) { return "Use only a-z, 0-9 and hyphens." }
+    if name.count > 24 { return "Use at most 24 characters." }
+    return "Don't start or end with a hyphen."
+  }
+
+  /// The names that go into the line: those typed that are names.
+  var aiLineNames: (agent: String?, device: String?) {
+    let named = { (typed: String) -> String? in
+      let name = AppModel.typedName(typed)
+      return name.isEmpty || AppModel.nameProblem(name) != nil ? nil : name
+    }
+    return (named(aiLineAgent), named(aiLineDevice))
+  }
+
+  /// The line in Add an AI as it is on show, or nil while it has no invite.
+  var aiLine: String? {
+    guard let code = aiCode, let install = config?.install else { return nil }
+    let names = aiLineNames
+    return addAILine(install: install.command, token: code.token, relay: relay, email: email, agent: names.agent, device: names.device)
+  }
+
+  // ---- computers that ask to join ----
+
+  /// Reads the computers that ask to join with a line from Add an AI, which wait for the person
+  /// (rule A-13). The client checks each against the line it made. Only an agent here can ask
+  /// the relay, so a Mac without one has none. When the client cannot list them, what was on
+  /// show stays, with the reason.
+  func loadJoins() async {
+    guard hasAgentHere else {
+      joins = []
+      joinsProblem = nil
+      return
+    }
+    struct Listed: Decodable { let joins: [JoinRequest] }
+    switch await tool.json(Listed.self, ["agents", "joins", "--json"]) {
+    case .success(let listed):
+      joins = listed.joins
+      joinsProblem = nil
+      await tellNewJoins()
+    case .failure(let why):
+      joinsProblem = why.message
+    }
+  }
+
+  /// Tells the person about each request that is new, with a notification, once. One whose line
+  /// was made on another computer is told there.
+  private func tellNewJoins() async {
+    // Those that no longer wait are forgotten, so the file stays small.
+    var told = toldJoins.intersection(joins.map(\.id))
+    for join in joins where join.verified != nil && !told.contains(join.id) {
+      let text = join.verified == true
+        ? "\(join.device) wants to join as \(join.joinsAs). Approve it in Handoff."
+        : "\(join.device) wants to join as \(join.joinsAs), and does not match the line you made. Check it in Handoff."
+      if await Notices.tell(text, id: "join-\(join.id)", opens: .devices) { told.insert(join.id) }
+    }
+    guard told != toldJoins else { return }
+    toldJoins = told
+    if let data = try? JSONEncoder().encode(told.sorted()) { try? data.write(to: URL(fileURLWithPath: AppModel.toldFile), options: .atomic) }
+  }
+
+  /// Approves a computer that asked to join, which then gets its agent, or declines it. The
+  /// client approves only one that proves it holds a line made here, signed with the key of the
+  /// agent that made the line, which the new computer checks.
+  func answerJoin(_ join: JoinRequest, approve: Bool) async {
+    let result = await tool.run(["agents", approve ? "approve" : "decline", join.id])
+    if result.code == 0 {
+      let said = result.out.trimmingCharacters(in: .whitespacesAndNewlines)
+      approvedElsewhere = approve
+        ? "\(said.isEmpty ? "Approved \(join.device)." : said) That computer finishes setting up by itself, or when its setup runs again."
+        : "Declined \(join.device). That computer gets no agent."
+      // The line's invite is used once a computer is approved with it.
+      if approve, aiCode?.id == join.invite { aiCode = nil }
+    } else {
+      problem = result.complaint
+    }
+    await refresh()
   }
 
   /// The codes that wait, which the relay lists to the person who is signed in. A code on show

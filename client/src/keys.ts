@@ -83,6 +83,18 @@ function writePins(own: Pins, pins: Pins): void {
 }
 
 /**
+ * Changes the pins in one step under the lock of config.json, as when a computer that joined
+ * remembers the keys that its approval vouched for (rule A-13). For a caller that does not hold
+ * the lock.
+ */
+export async function updatePins(change: (pins: Pins) => Pins): Promise<void> {
+  await locked(async () => {
+    const own = ownPins(loadStored());
+    writePins(own, change(pinsWith(own, readPins())));
+  });
+}
+
+/**
  * Runs one decision of the trust core on the pins as they are at that moment, under the lock
  * of config.json, and keeps the pins that it returns. When the core asks where the relay says
  * other keys are now, that is asked outside the lock and the decision is made again.

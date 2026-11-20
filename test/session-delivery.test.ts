@@ -4,7 +4,7 @@ import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
 import { newId } from "../client/src/seal.ts";
-import { messageId, relayAndMachines, until } from "./harness.ts";
+import { joinWith, messageId, relayAndMachines, until } from "./harness.ts";
 import { lyingRelay } from "./lying-relay.ts";
 
 const { machine, relay, server } = relayAndMachines();
@@ -160,9 +160,7 @@ test("inbox --wait reports the first contact request that arrives while it is bl
 test("the watcher leaves a revoked token alone and keeps delivering for the other agent", async (t) => {
   const m = await programs("revoked");
   const remote = machine("revoker");
-  const invite = await m.ok(["agents", "invite", "revoker"], undefined, left);
-  const code = /--invite (\S+)/.exec(invite)![1]!;
-  await remote.ok(["setup", "--invite", code]);
+  await joinWith(m, remote, { device: "revoker", inviterExtra: left });
   await remote.ok(["agents", "remove", "revoked/codex"]);
   const token = m.config().agents.codex!.token;
   let attempts = 0;

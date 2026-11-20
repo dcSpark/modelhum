@@ -33,7 +33,13 @@ module addresses {
   // state. device is the device that
   // its machine becomes, or "" when the code names none and the machine names itself. A code
   // that is lasting never ends by time; the others do, after the minutes the person chose.
-  type Invite = { n: int, device: str, lasting: bool }
+  // maker is the agent that made it, whose keys sign the approval of the machine that joins.
+  type Invite = { n: int, device: str, lasting: bool, maker: int }
+
+  // A machine's request to join with a code that it holds (A-13), which the code's maker approves
+  // or declines. It asks for one agent, name, on device. state is waiting or declined. An
+  // approved one is the agent that it made.
+  type Join = { machine: str, device: str, name: str, state: str }
 
   // nico@example.com, nico@example.com/studio, nico@example.com/studio/claude
   type Address = Bare | Short(str) | Full({ device: str, name: str })
@@ -197,6 +203,8 @@ module addresses {
   var nextRequest: int
   // The invite codes that wait to be used (A-13).
   var invites: Set[Invite]
+  // For each code that waits, the request to join with it, if a machine made one (A-13).
+  var joins: int -> Join
   // For each request that the person looked at in the browser, the device that the page showed.
   var seen: int -> str
   // What the relay answered the last request: ok, or the error that it refused with.
@@ -215,6 +223,7 @@ module addresses {
       requests' = Map(),
       nextRequest' = 1,
       invites' = Set(),
+      joins' = Map(),
       seen' = Map(),
       answer' = "start",
       before' = nobody,
@@ -222,18 +231,27 @@ module addresses {
     }
   }
 
-  action become(i: Identity, rs: int -> Request, inv: Set[Invite], said: str): bool = all {
+  // The requests to join with the codes that still wait. A request goes with its code.
+  pure def kept(js: int -> Join, inv: Set[Invite]): int -> Join = js.keys().filter(n => inv.exists(x => x.n == n)).mapBy(n => js.get(n))
+
+  // An invite goes with its maker, since only that agent's keys sign its approval.
+  pure def madeBy(inv: Set[Invite], agents: Set[Agent]): Set[Invite] = inv.filter(x => ids(agents).contains(x.maker))
+
+  action becomeWith(i: Identity, rs: int -> Request, inv: Set[Invite], js: int -> Join, said: str): bool = all {
     identity' = i,
     requests' = rs,
     invites' = inv,
+    joins' = js,
     answer' = said,
     before' = if (i.nextId > identity.nextId) identity else nobody,
   }
 
+  action become(i: Identity, rs: int -> Request, inv: Set[Invite], said: str): bool = becomeWith(i, rs, inv, kept(joins, inv), said)
+
   action refuse(said: str): bool = become(identity, requests, invites, said)
 
-  // Each request below needs what its caller would have: an agent's token for a machine, an
-  // invite code, or a request that a machine made.
+  // Each request below needs what its caller would have: an agent's token for a machine, the
+  // line of an invite code, or a request that a machine made.
   action addAgent = {
     // "" is the person, signed in, who names no machine. A machine asks with one of its agents.
     nondet by = MACHINES.union(Set("")).oneOf()
@@ -255,7 +273,10 @@ module addresses {
     nondet agent = identity.agents.oneOf()
     all {
       if (byAgent and identity.agents.size() == 1) refuse("last_agent")
-      else become(withAgents(identity, identity.agents.exclude(Set(agent))), requests, invites, "ok"),
+      else {
+        val left = identity.agents.exclude(Set(agent))
+        become(withAgents(identity, left), requests, madeBy(invites, left), "ok")
+      },
       seen' = seen,
       nextRequest' = nextRequest,
     },
@@ -269,7 +290,10 @@ module addresses {
     all {
       if (there == Set()) refuse("no_such_device")
       else if (byAgent and there == identity.agents) refuse("last_agent")
-      else become(withAgents(identity, identity.agents.exclude(there)), requests, invites.filter(x => x.device != device), "ok"),
+      else {
+        val left = identity.agents.exclude(there)
+        become(withAgents(identity, left), requests, madeBy(invites, left).filter(x => x.device != device), "ok")
+      },
       seen' = seen,
       nextRequest' = nextRequest,
     },
@@ -341,10 +365,13 @@ module addresses {
     },
   }
 
-  // A code for a machine that holds no agent yet (A-13). It names a device that the identity does
-  // not have, or none. A new code for a device takes the place of the one before for it. The
-  // identity has at most as many codes waiting as it has places for agents.
-  action invite = {
+  // A code for a machine that holds no agent yet (A-13), which one of the identity's agents makes.
+  // It names a device that the identity does not have, or none. A new code for a device takes the
+  // place of the one before for it, and so does no request to join with that one. The identity
+  // has at most as many codes waiting as it has places for agents.
+  action invite = all {
+    identity.agents != Set(),
+    nondet maker = ids(identity.agents).oneOf()
     // A device that the identity may have, one that it does not, or none. Only a code for none
     // lasts until it is used here, as the Handoff app makes them. The relay takes both kinds
     // for both, and the model is smaller.
@@ -357,32 +384,58 @@ module addresses {
       if (device != "" and deviceExists(identity, requests, device)) refuse("device_taken")
       else if (full(identity, requests, 0, 1)) refuse("too_many_agents")
       else if (others.size() >= LIMIT) refuse("too_many_invites")
-      else become(identity, requests, others.union(Set({ n: n, device: device, lasting: lasting })), "ok"),
+      else becomeWith(identity, requests, others.union(Set({ n: n, device: device, lasting: lasting, maker: maker })), kept(joins, others), "ok"),
       seen' = seen,
       nextRequest' = nextRequest,
-    }
+    },
   }
 
-  // The device that a machine becomes with a code that names none: the name it chose, or the
-  // computer's own name, and when another machine has that, the first of its numbers that none has (A-15).
-  pure def placeFor(i: Identity, rs: int -> Request, machine: str, names: List[str]): str = {
-    val first = names.foldl("", (got, d) => if (got == "" and not(deviceTaken(i, rs, d, machine, 0, 0))) d else got)
-    if (first == "") names[0] else first
-  }
-
-  // The code says whose identity it is, so the machine names no email. A code that is refused is
-  // not used up.
-  action claim = all {
+  // A machine that holds a code's line asks to join with it, for one agent on the device that
+  // the code names, or else on the one it names itself. Nothing is made yet: the request waits
+  // for the code's maker. A device that is another machine's, a name that is taken there, and a
+  // full identity are refused now and again at the approval. One request waits for each code:
+  // the machine that made it may ask again, and its new request takes the place of the one
+  // before, while another machine is refused until that one is answered.
+  action askToJoin = all {
     invites != Set(),
     nondet code = invites.oneOf()
     nondet machine = MACHINES.oneOf()
     nondet name = NAMES.oneOf()
-    nondet chosen = Set(true, false).oneOf()
-    nondet named = NAMED.oneOf()
-    val device = if (code.device != "") code.device else placeFor(identity, requests, machine, if (chosen) [named] else NUMBERED)
+    nondet named = Set("studio", "laptop").oneOf()
+    val device = if (code.device != "") code.device else named
     val said = admit(identity, requests, device, [name], machine, 0)
+    val waits = joins.keys().contains(code.n) and joins.get(code.n).state == "waiting" and joins.get(code.n).machine != machine
     all {
-      if (said == "ok") become(withAgent(identity, device, name, machine), requests, invites.exclude(Set(code)), said) else refuse(said),
+      if (said != "ok") refuse(said)
+      else if (waits) refuse("join_waiting")
+      else becomeWith(identity, requests, invites, joins.put(code.n, { machine: machine, device: device, name: name, state: "waiting" }), "ok"),
+      seen' = seen,
+      nextRequest' = nextRequest,
+    },
+  }
+
+  // The code's maker approves the request that waits for it, on its machine, which checked the
+  // request against the code's secret. The agent is made then, and the code is used. A request
+  // that is refused here, for a taken name or a full identity, still waits.
+  action approveJoin = all {
+    joins != Map(),
+    nondet which = joins.keys().oneOf()
+    val j = joins.get(which)
+    val said = if (j.state != "waiting") "answered" else admit(identity, requests, j.device, [j.name], j.machine, 0)
+    all {
+      if (said == "ok") become(withAgent(identity, j.device, j.name, j.machine), requests, invites.filter(x => x.n != which), said) else refuse(said),
+      seen' = seen,
+      nextRequest' = nextRequest,
+    },
+  }
+
+  // An agent of the identity declines a request. The code still waits, for another machine.
+  action declineJoin = all {
+    joins != Map(),
+    nondet which = joins.keys().oneOf()
+    val j = joins.get(which)
+    all {
+      if (j.state != "waiting") refuse("answered") else becomeWith(identity, requests, invites, joins.set(which, { ...j, state: "declined" }), "ok"),
       seen' = seen,
       nextRequest' = nextRequest,
     },
@@ -480,25 +533,26 @@ module addresses {
     },
   }
 
-  // Every request ends, and so does every code but the lasting ones.
+  // Every request ends, every request to join, which waits a day at most, and every code but the lasting ones.
   action timePasses = all {
-    or { requests != Map(), invites.exists(x => not(x.lasting)) },
-    become(identity, Map(), invites.filter(x => x.lasting), "ok"),
+    or { requests != Map(), invites.exists(x => not(x.lasting)), joins != Map() },
+    becomeWith(identity, Map(), invites.filter(x => x.lasting), Map(), "ok"),
     seen' = Map(),
     nextRequest' = nextRequest,
   }
 
   action request = any {
     addAgent, removeAgent, removeDevice, setDefault, setDeviceDefault, renameAgent, renameDevice, move,
-    invite, claim, cancel, ask, look, approve, decline, collect, timePasses,
+    invite, askToJoin, approveJoin, declineJoin, cancel, ask, look, approve, decline, collect, timePasses,
   }
 
   action step = all { steps < STEPS, steps' = steps + 1, request }
 
   // For the random histories that test/addresses-replay.test.ts gives the relay, which are
-  // longer than the ones the model checker goes through. Half of their steps are a machine's
-  // request and the person's answer, which take several steps to reach the cases that matter.
-  action anyLength = all { steps' = steps + 1, any { request, any { ask, look, approve, collect } } }
+  // longer than the ones the model checker goes through. A third of their steps are a machine's
+  // request and the person's answer, and a third an invite and a machine that joins with it,
+  // which take several steps to reach the cases that matter.
+  action anyLength = all { steps' = steps + 1, any { request, any { ask, look, approve, collect }, any { invite, askToJoin, approveJoin } } }
 
   // ---- the rules ----------------------------------------------------------------------------
 
@@ -560,6 +614,11 @@ module addresses {
     admit(identity, requests, r.placed, r.names, r.machine, k) == "ok"
   })
 
+  // A-13: a code waits only while the agent that made it is there, whose keys sign the approval
+  // of the machine that joins with it, and a request to join is for a code that waits.
+  val invitesHaveTheirMakers = invites.forall(x => ids(identity.agents).contains(x.maker))
+  val joinsHaveTheirCodes = joins.keys().forall(n => invites.exists(x => x.n == n))
+
   val allRules = and {
     oneAgentPerAddress,
     everyAgentHasItsAddress,
@@ -572,5 +631,7 @@ module addresses {
     aDeviceIsOneMachine,
     approvedWhatWasShown,
     approvedCanBeCollected,
+    invitesHaveTheirMakers,
+    joinsHaveTheirCodes,
   }
 }

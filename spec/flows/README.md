@@ -220,6 +220,88 @@ stateDiagram-v2
   class s19 blue
 ```
 
+## Joining a new computer: [joining/](joining/)
+
+The person opens Add an AI in the Handoff app, may give the AI and the computer names, and copies the line. They paste it into the AI on the new computer, which shows the install command and, on their yes, installs Handoff and asks to join. The app shows the request with Approve and Decline. On Approve the app signs the new computer's keys, and the computer joins when that approval reaches it. When the person declines, or the line runs out, the new computer is told so and stops. The relay carries the request and the approval, and its tampering ends in refusals: a request that does not match the line, the relay's own or the AI's with other keys in it, is shown with a warning and only Decline, and an approval that the line's computer did not sign for this request is refused by the new computer, which saves nothing.
+
+Rules, all of which hold: a computer is joined only after your Approve; a request that does not match the line can never be approved; a computer is joined only by an approval that the computer that made the line signed; a request that you declined, or whose line ran out, never leads to a joined computer.
+
+The chart leaves out a relay that has the line itself. It can ask to join with keys of its own, and the app shows that request as the line's. [../joining.qnt](../joining.qnt) shows that history, and [../privacy.md](../privacy.md) says what it means.
+
+```mermaid
+---
+title: "Joining a new computer with your approval"
+---
+stateDiagram-v2
+  direction LR
+  state "Legend" as legend {
+    lg0: line
+    lg1: asking
+    lg2: joined
+    lg3: stopped
+  }
+  class lg0 blue
+  class lg1 yellow
+  class lg2 teal
+  class lg3 orange
+  state "At the same time" as all {
+    state "The Handoff app" as r0 {
+      s0: No line yet
+      s1: Add an AI is open: AI name and computer name, both optional
+      s2: Line copied, waiting for the AI to ask
+      s3: The line ran out
+      s4: Shows the AI's request, with Approve and Decline
+      s5: You approved: the app signed the new computer's keys
+      s6: You declined
+      [*] --> s0
+      s0 --> s1: you open Add an AI
+      s1 --> s2: you give names or leave them empty, and copy the line
+      s2 --> s3: the line runs out
+      s2 --> s4: you say yes: it installs and asks to join [when The new computer is The AI has the line, and shows the install command]
+      s4 --> s5: you approve
+      s4 --> s6: you decline
+      s4 --> s3: the line runs out
+    }
+    --
+    state "The new computer" as r1 {
+      s7: No Handoff
+      s8: The AI has the line, and shows the install command
+      s9: Installed, asked to join, waiting for your approval
+      s10: Refused: the approval did not come from the line's computer, nothing saved
+      s11: Stopped: the line ran out
+      s12: Joined: the AI has its agent, and knows your agents' keys
+      s13: Stopped: you declined
+      [*] --> s7
+      s7 --> s8: you paste the line into the AI [once you copied it]
+      s8 --> s9: you say yes: it installs and asks to join [when The Handoff app is Line copied, waiting for the AI to ask]
+      s8 --> s11: you say yes: it installs and asks to join [when The Handoff app is The line ran out]
+      s9 --> s10: the relay hands it an approval that the line's computer did not sign for it
+      s9 --> s12: your approval arrives, signed by the line's keys [when The Handoff app is You approved: the app signed the new computer's keys]
+      s9 --> s13: it is told you declined [when The Handoff app is You declined]
+      s9 --> s11: it is told the line ran out [when The Handoff app is The line ran out]
+    }
+    --
+    state "A request that does not match the line" as r2 {
+      s14: None
+      s15: Shown with a warning that it does not match the line, Decline only
+      s16: You declined it
+      [*] --> s14
+      s14 --> s15: the relay sends a request of its own, or the AI's with other keys [while the line lasts]
+      s15 --> s16: you decline it
+    }
+  }
+  class s0 blue
+  class s1 blue
+  class s2 blue
+  class s7 blue
+  class s8 blue
+  class s9 yellow
+  class s10 orange
+  class s11 orange
+  class s12 teal
+  class s13 orange
+```
+
 ## Making them again
 
 The charts are made with the statechart command of the pstack plugin, which runs TLC:
@@ -227,10 +309,11 @@ The charts are made with the statechart command of the pstack plugin, which runs
 ```sh
 statechart onboarding/Onboarding.tla --config onboarding/Onboarding.cfg --view onboarding/view.mjs --out <folder>
 statechart channel/Channel.tla --config channel/Channel.cfg --view channel/view.mjs --out <folder>
+statechart joining/Joining.tla --config joining/Joining.cfg --view joining/view.mjs --out <folder>
 ```
 
 TLC alone checks the rules of a model: `java -jar tla2tools.jar -config Channel.cfg Channel.tla`.
 
 ## How they relate to the Quint models
 
-The flows describe what the person sees, and are checked against themselves. The rules of channels are also in [../channels.qnt](../channels.qnt), and `test/channels-replay.test.ts` holds the client to that model: each step of random histories has to come out the same in the real client. That model found a line that could move an end of a channel between two Claude Code sessions to the session that ran it, which the client now refuses. An earlier version of the channel chart showed that a new Claude Code session could not take over an end of a channel between two Claude Code sessions. `connect-to-channel --end` now does that, and both models check it. Setup and approval are in [../addresses.qnt](../addresses.qnt), rule A-18.
+The flows describe what the person sees, and are checked against themselves. The rules of channels are also in [../channels.qnt](../channels.qnt), and `test/channels-replay.test.ts` holds the client to that model: each step of random histories has to come out the same in the real client. That model found a line that could move an end of a channel between two Claude Code sessions to the session that ran it, which the client now refuses. An earlier version of the channel chart showed that a new Claude Code session could not take over an end of a channel between two Claude Code sessions. `connect-to-channel --end` now does that, and both models check it. Setup and approval are in [../addresses.qnt](../addresses.qnt), rule A-18. What a relay can and cannot do while a computer joins is in [../joining.qnt](../joining.qnt), rules P-17 to P-22 of [../privacy.md](../privacy.md), checked in every history against a relay that is held to no rule.

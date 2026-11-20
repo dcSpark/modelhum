@@ -115,16 +115,39 @@ if [ ! -e "$work/home9/.agents/skills/handoff/SKILL.md" ] || [ -e "$work/home9/.
 fi
 echo "$said" | grep -q "^  $work/home9/.handoff/bin/handoff setup"
 echo "ok: --harness installs the skill of the program that runs the installer"
-# A code that is not one, or an argument that the installer does not take, is refused before
-# anything is downloaded.
-for wrong in "--join letmein" "--harness clippy" "--yes"; do
+# An invite that is not one, a name that is not one, or an argument that the installer does not
+# take, is refused before anything is downloaded.
+token="hi_AAAAAAAAAAAAAAAAAAAAAA.0123456789ABCDEF"
+for wrong in "--join letmein" "--join hi_AAAAAAAAAAAAAAAAAAAAAA" "--join hi_AAAAAAAAAAAAAAAAAAAAAA.0123456789abcdef" "--join hi_AAAAAAAAAAAAAAAAAAAAAA.0123456789ABCDEI" \
+  "--harness clippy" "--yes" "--join $token --ai-name Grok" "--join $token --computer-name -box" "--join $token --computer-name box_1" \
+  "--join $token --ai-name abcdefghijklmnopqrstuvwxy" "--ai-name grok"; do
   # shellcheck disable=SC2086
   if HOME="$work/home10" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh $wrong 2>/dev/null || [ -e "$work/home10/.handoff" ]; then
     echo "FAILED: the installer took $wrong" >&2
     exit 1
   fi
 done
-echo "ok: the installer refuses a code that is not one, and arguments it does not take"
+echo "ok: the installer refuses an invite or a name that is not one, and arguments it does not take"
+
+# The installer passes the line's token to setup, and its names: --ai-name as --agent and
+# --computer-name as --device. A stand-in client says what it was run with.
+mkdir -p "$work/release-args" "$work/home12"
+printf '#!/bin/sh\ncase "$1" in version) echo 0.0.0-check ;; *) echo "handoff was run with: $*" ;; esac\n' > "$work/release-args/$asset"
+cp skill/SKILL.md "$work/release-args/"
+(cd "$work/release-args" && sha256 * > checksums.txt)
+said=$(HOME="$work/home12" HANDOFF_RELAY="" HANDOFF_SIGN_IN_RELAY="" HANDOFF_DOWNLOAD_BASE="file://$work/release-args" sh install.sh --join "$token" --harness grok --ai-name grok-vm --computer-name box)
+if ! echo "$said" | grep -F "handoff was run with: setup --invite $token --harness grok --agent grok-vm --device box" >/dev/null; then
+  echo "$said" >&2
+  echo "FAILED: the installer did not pass the line's names to setup" >&2
+  exit 1
+fi
+said=$(HOME="$work/home13" HANDOFF_RELAY="" HANDOFF_SIGN_IN_RELAY="" HANDOFF_DOWNLOAD_BASE="file://$work/release-args" sh install.sh --join "$token" --harness codex)
+echo "$said" | grep -F "handoff was run with: setup --invite $token --harness codex" >/dev/null
+if echo "$said" | grep -E -- "--agent|--device" >/dev/null; then
+  echo "FAILED: the installer named what joins when the line names nothing" >&2
+  exit 1
+fi
+echo "ok: the installer takes the line's invite, and passes --ai-name and --computer-name to setup as --agent and --device"
 
 # The line pasted into two AIs at once runs two installs into one home. One waits for the other.
 mkdir -p "$work/home11"

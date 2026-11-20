@@ -27,19 +27,28 @@ struct MenuList: Equatable {
   /// The other conversations with unread messages, newest first.
   var unread: [Row] = []
   var moreUnread = 0
+  /// "grok-vm wants to join · Approve in Handoff…", for each computer that asks to join.
+  var joins: [String] = []
+  var moreJoins = 0
   /// "Ana wants to connect", for each contact request that waits.
   var requests: [String] = []
   var moreRequests = 0
   /// "Update to 0.8.2", once a newer release is out.
   var update: String?
 
-  init(conversations: [Conversation], requests waiting: [Person], update state: UpdateState, now: Date) {
+  init(conversations: [Conversation], requests waiting: [Person], joins asking: [JoinRequest], update state: UpdateState, now: Date) {
     let channels = conversations.filter(\.channel)
     let unread = conversations.filter { !$0.channel && $0.unread > 0 }
     self.channels = channels.prefix(Self.rows).map { channel($0, now) }
     moreChannels = max(0, channels.count - Self.rows)
     self.unread = unread.prefix(Self.rows).map { Row(text: line($0, now), thread: $0.id) }
     moreUnread = max(0, unread.count - Self.rows)
+    // What the person does about each in Devices: approve it, decline one that does not match
+    // the line, or approve it on the computer that made the line.
+    joins = asking.prefix(Self.rows).map { join in
+      "\(join.device) wants to join · " + (join.verified == true ? "Approve in Handoff…" : join.verified == false ? "Decline in Handoff…" : "Approve on the computer that made the line")
+    }
+    moreJoins = max(0, asking.count - Self.rows)
     requests = waiting.prefix(Self.rows).map { "\($0.name.flatMap { $0.isEmpty ? nil : $0 } ?? $0.email) wants to connect" }
     moreRequests = max(0, waiting.count - Self.rows)
     if case .available(let latest) = state { update = "Update to \(latest)" }
@@ -48,11 +57,13 @@ struct MenuList: Equatable {
   /// "N more in Handoff…" under a group that has more than it shows.
   static func more(_ count: Int) -> String { "\(count) more in Handoff…" }
 
-  /// The menu's lines of what waits, from the channels to the contact requests, for the test state.
+  /// The menu's lines of what waits, from the channels to the computers that ask to join and the
+  /// contact requests, for the test state.
   var lines: [String] {
     let group = { (title: String, rows: [Row], more: Int) in rows.isEmpty ? [] : [title] + rows.map(\.text) + (more > 0 ? [Self.more(more)] : []) }
     return channels.flatMap { [$0.title] + $0.report + [$0.latest.text] } + (moreChannels > 0 ? [Self.more(moreChannels)] : [])
-      + group("Unread", unread, moreUnread) + requests + (moreRequests > 0 ? [Self.more(moreRequests)] : [])
+      + group("Unread", unread, moreUnread) + joins + (moreJoins > 0 ? [Self.more(moreJoins)] : [])
+      + requests + (moreRequests > 0 ? [Self.more(moreRequests)] : [])
   }
 }
 
@@ -146,6 +157,14 @@ struct MenuContent: View {
     }
     if !list.unread.isEmpty {
       SwiftUI.Section("Unread") { rows(list.unread, more: list.moreUnread) }
+    }
+    // A computer that asks to join is approved in Devices, which these open.
+    if !list.joins.isEmpty {
+      SwiftUI.Section {
+        // Two computers can ask for the same name, so a row is known by its place.
+        ForEach(Array(list.joins.enumerated()), id: \.offset) { _, join in Button(join) { show(.devices) } }
+        if list.moreJoins > 0 { Button(MenuList.more(list.moreJoins)) { show(.devices) } }
+      }
     }
     if !list.requests.isEmpty {
       SwiftUI.Section {
