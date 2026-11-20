@@ -16,7 +16,7 @@ Paste this into your agent program:
 
 > Set up Handoff for me. Run `curl -fsSL https://handoff-relay.shinkai-testnet.workers.dev/install.sh | sh` and follow what it prints.
 
-The relay's front page, https://handoff-relay.shinkai-testnet.workers.dev, has this line ready to copy for each program, and offers the installer as a download. An agent that is given the address reads the same steps there as plain text.
+The relay's front page, https://handoff-relay.shinkai-testnet.workers.dev, has this line ready to copy for each program, and offers the installer for the visitor's system as a download: `install.ps1` on Windows, and `install.sh` on macOS and Linux. The button names the system, and the processor when the browser tells it, as Chrome and Edge do. An agent that is given the address reads the same steps there as plain text.
 
 The agent shows you the install command and runs it after you agree:
 

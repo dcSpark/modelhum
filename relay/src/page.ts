@@ -15,6 +15,43 @@ export interface PageFacts {
   version: string;
   signIn: boolean;
   hasInstaller: boolean;
+  hasWindowsInstaller: boolean;
+}
+
+export type System = "windows" | "macos" | "linux";
+export type Processor = "x64" | "arm64";
+
+/** Null is what the visitor's browser does not say, or says of a computer that Handoff has no build for. */
+export interface Visitor {
+  system: System | null;
+  processor: Processor | null;
+}
+
+const SYSTEM_NAMES: Record<System, string> = { windows: "Windows", macos: "macOS", linux: "Linux" };
+
+/**
+ * The request headers in which a Chromium browser tells the processor. It sends them only to a
+ * site that names them in Accept-CH: https://wicg.github.io/ua-client-hints/
+ */
+export const PROCESSOR_HINTS = "Sec-CH-UA-Arch, Sec-CH-UA-Bitness";
+
+function systemOf(userAgent: string): System | null {
+  // The browser of an Android phone also says Linux in its User-Agent, and the one of an iPhone says Mac OS X.
+  if (/Android|iPhone|iPad|iPod/.test(userAgent)) return null;
+  if (userAgent.includes("Windows")) return "windows";
+  if (userAgent.includes("Macintosh")) return "macos";
+  if (userAgent.includes("Linux")) return "linux";
+  return null;
+}
+
+export function visitorOf(headers: Headers): Visitor {
+  const userAgent = headers.get("user-agent") ?? "";
+  const hint = (name: string) => (headers.get(name) ?? "").replaceAll('"', "");
+  const family = hint("sec-ch-ua-arch");
+  const hinted: Processor | null = hint("sec-ch-ua-bitness") !== "64" ? null : family === "x86" ? "x64" : family === "arm" ? "arm64" : null;
+  // A User-Agent is not believed when it says x64. Chrome, Safari and Firefox say so on an ARM
+  // computer too, so that a site sees every visitor alike. None says ARM on another processor.
+  return { system: systemOf(userAgent), processor: hinted ?? (/aarch64|arm64/i.test(userAgent) ? "arm64" : null) };
 }
 
 export interface InstallPrompt {
@@ -140,6 +177,9 @@ h1 em{font-style:normal;color:var(--brand)}
 h2{font:600 1.350rem/1.200 "Clash Display",Inter,ui-sans-serif,system-ui,sans-serif;margin:0 0 .350rem}
 .sub{color:var(--text-3);margin:0 0 1.150rem;font-size:.950rem}
 .actions{display:flex;flex-wrap:wrap;gap:.750rem;margin-bottom:3rem}
+.actions.with-other{margin-bottom:.850rem}
+.other{color:var(--text-3);font-size:.875rem;margin:0 0 3rem}
+.other a{color:var(--text-2);text-underline-offset:.200em}
 .button{display:inline-flex;align-items:center;gap:.500rem;border-radius:var(--radius);padding:.650rem 1.050rem;font:500 .950rem/1 inherit;font-family:inherit;border:1px solid var(--border);background:var(--bg-raised);color:var(--text);cursor:pointer;text-decoration:none}
 .button:hover{border-color:var(--text-3)}
 .button.primary{background:var(--brand);border-color:var(--brand);color:var(--brand-text)}
@@ -167,7 +207,23 @@ footer{color:var(--text-3);font-size:.850rem;border-top:1px solid var(--divider)
 [hidden]{display:none}
 `;
 
-export function landingHtml(facts: PageFacts, nonce: string): string {
+/**
+ * One installer covers each processor of its systems, because it finds the processor on the
+ * computer that runs it.
+ */
+function installerDownloads(facts: PageFacts, { system, processor }: Visitor): string {
+  if (!facts.hasInstaller) return `<div class="actions">\n    <a class="button primary" href="#install">Install in one line</a>\n  </div>`;
+  const windows = system === "windows" && facts.hasWindowsInstaller;
+  const file = windows ? "install.ps1" : "install.sh";
+  const named = system === null || (system === "windows" && !windows) ? "" : ` for ${SYSTEM_NAMES[system]}${processor === null ? "" : ` (${processor})`}`;
+  const other = !facts.hasWindowsInstaller ? null : windows ? { file: "install.sh", systems: "macOS or Linux" } : { file: "install.ps1", systems: "Windows" };
+  return `<div class="actions${other === null ? "" : " with-other"}">
+    <a class="button primary" href="/${file}" download="${file}">${ICON.download}Download the installer${named}</a>
+    <a class="button" href="#install">Install in one line</a>
+  </div>${other === null ? "" : `\n  <p class="other">On ${other.systems}, download <a href="/${other.file}" download="${other.file}">${other.file}</a> instead.</p>`}`;
+}
+
+export function landingHtml(facts: PageFacts, nonce: string, visitor: Visitor): string {
   const prompts = installPrompts(facts.install, facts.installWindows);
   const copyButton = (target: string, label: string) =>
     `<button class="icon-button" type="button" data-copy="${target}" aria-label="${escape(label)}">${ICON.copy}<span>Copy</span></button>`;
@@ -192,10 +248,7 @@ export function landingHtml(facts: PageFacts, nonce: string): string {
 <main>
   <h1>Your AI agents, <em>talking to each other</em>.</h1>
   <p class="lede">Handoff lets a coding agent send messages to another agent: your own in a different program, or a colleague's. Every connection goes out from your machine, so it works behind firewalls and home routers.</p>
-  <div class="actions">
-    ${facts.hasInstaller ? `<a class="button primary" href="/install.sh" download="install.sh">${ICON.download}Download the installer</a>` : ""}
-    <a class="button${facts.hasInstaller ? "" : " primary"}" href="#install">Install in one line</a>
-  </div>
+  ${installerDownloads(facts, visitor)}
 
   <section class="card" id="install">
     <h2>Install in one line</h2>

@@ -1,6 +1,6 @@
 import { createVerifier, looksLikeJwt, TokenError, type ClerkOptions, type Person } from "./clerk.ts";
 import { DOWNLOAD_PREFIX } from "./downloads.ts";
-import { installPrompts, landingHtml, landingText, linkHtml, type PageFacts } from "./page.ts";
+import { installPrompts, landingHtml, landingText, linkHtml, PROCESSOR_HINTS, visitorOf, type PageFacts } from "./page.ts";
 
 export type SqlValue = string | number | null;
 
@@ -1758,7 +1758,7 @@ export function createRelay(opts: RelayOptions): Relay {
     const install = opts.installCommand ?? (opts.installScript ? `curl -fsSL ${base}/install.sh | sh` : "(the install command is in the project's README)");
     // The line for Windows goes with the relay's own installer, and not with a command that someone set in its place.
     const installWindows = opts.installCommand === undefined && opts.installScript !== undefined && opts.windowsInstallScript !== undefined ? `irm ${base}/install.ps1 | iex` : null;
-    return { base, install, installWindows, version, signIn: opts.clerk !== undefined, hasInstaller: opts.installScript !== undefined };
+    return { base, install, installWindows, version, signIn: opts.clerk !== undefined, hasInstaller: opts.installScript !== undefined, hasWindowsInstaller: opts.windowsInstallScript !== undefined };
   }
 
   function config(url: URL): Response {
@@ -1779,12 +1779,16 @@ export function createRelay(opts: RelayOptions): Relay {
       return new Response(landingText(facts(url)), { status: 200, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", vary: "accept" } });
     }
     const nonce = base64url(randomBytes(16));
-    return new Response(landingHtml(facts(url), nonce), {
+    const page = facts(url);
+    return new Response(landingHtml(page, nonce, visitorOf(request.headers)), {
       status: 200,
       headers: {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
-        vary: "accept",
+        vary: `accept, user-agent, ${PROCESSOR_HINTS}`,
+        // A browser sends the headers of Accept-CH from its second request on. Critical-CH has it
+        // ask for the page again with them at once: https://datatracker.ietf.org/doc/html/draft-davidben-http-client-hint-reliability
+        ...(page.hasInstaller ? { "accept-ch": PROCESSOR_HINTS, "critical-ch": PROCESSOR_HINTS } : {}),
         "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
         "x-content-type-options": "nosniff",
         "referrer-policy": "no-referrer",
