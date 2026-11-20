@@ -914,13 +914,14 @@ test("P-23: a message carries the version of Handoff that sent it, which the app
   const one = JSON.parse(await ana.ok(["channels", listed.conversations.find((c) => c.last.id === older)!.id, "--json"])) as { messages: { client: string | null }[] };
   assert.deepEqual(one.messages.map((m) => m.client), ["0.9.9"]);
 
-  // What a client from source sends says "dev". An AI that reads the message sees none of it.
-  const reply = messageId(await ana.ok(["--as", "main", "send", "--re", older], "This one is from source."));
-  assert.equal((JSON.parse(await ana.ok(["channels", "--json"])) as Listed).clients.find((c) => c.device === "ana@acme.test/ana")?.client, "dev");
+  // A reply carries the version of the client that sent it: "dev" from source, the release's own in a release's tests. An AI that reads the message sees none of it.
+  const version = (await ana.ok(["--version"])).trim();
+  const reply = messageId(await ana.ok(["--as", "main", "send", "--re", older], "This one says which client sent it."));
+  assert.equal((JSON.parse(await ana.ok(["channels", "--json"])) as Listed).clients.find((c) => c.device === "ana@acme.test/ana")?.client, version);
   const read = await ana.ok(["--as", "main", "read", older]);
   assert.match(read, /Which version am I\?/);
   assert.doesNotMatch(read, /0\.9\.9/);
-  assert.doesNotMatch(await bob.ok(["read", reply]), /\bdev\b/);
+  assert.doesNotMatch(await bob.ok(["read", reply]), new RegExp(`\\b${version.replaceAll(".", "\\.")}\\b`));
 });
 
 test("P-13: a person at a terminal reads this machine's conversations as plain text, which no agent program and no pipe gets", async () => {
