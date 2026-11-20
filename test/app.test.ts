@@ -624,7 +624,6 @@ test("settings: the switches change this computer through the client", { skip },
   assert.deepEqual([claudeOn.hooks.map((h) => h.on), claudeOn.watcher], [[true, false], true]);
   const claudeOff = await press(ana, anaToken(), "hook", "claude", "off");
   assert.deepEqual([claudeOff.hooks.map((h) => h.on), claudeOff.watcher], [[false, false], false]);
-  // Notices from Handoff's plugin stay on, and the app shows the client's refusal, which says where to turn them off.
   const pluginFiles = [join(ana.userHome, ".claude", "settings.json"), join(ana.userHome, ".claude", "plugins", "installed_plugins.json")];
   mkdirSync(join(ana.userHome, ".claude", "plugins"), { recursive: true });
   writeFileSync(pluginFiles[0]!, JSON.stringify({ enabledPlugins: { "handoff@handoff": true } }));
