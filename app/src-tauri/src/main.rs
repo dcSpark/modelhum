@@ -9,6 +9,7 @@
 //                                checked. The actions are listed in app/src/perform.ts.
 //   Handoff --notify <text>      shows a notification as the Handoff app and exits, without a
 //                                window or an item in the tray. The watcher runs it. See notices.
+//   ... --home <folder>          with any of these: Handoff's folder, in place of HANDOFF_HOME
 //
 // This side is what the window cannot do from inside a web view: it runs the handoff client,
 // asks the relay and the sign-in service, keeps the sign-in in the system's keychain, and holds
@@ -304,6 +305,11 @@ fn main() {
     // First, so that nothing the app starts carries an AI program's variables. See client.rs.
     let removed = client::remove_agent_variables();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Windows starts the app for its addresses with no environment of the shell that set it up,
+    // so a Handoff folder other than ~/.handoff comes as --home. Before anything reads the folder.
+    if let Some(home) = args.iter().position(|arg| arg == "--home").and_then(|at| args.get(at + 1)) {
+        std::env::set_var("HANDOFF_HOME", home);
+    }
     if let Some(at) = args.iter().position(|arg| arg == "--notify") {
         notices::show(args.get(at + 1).map(String::as_str).unwrap_or(""));
     }

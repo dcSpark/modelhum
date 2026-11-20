@@ -80,6 +80,19 @@ pub fn with_the_system() {
     let _ = Command::new("xdg-mime").args(["default", &format!("{}.desktop", place::IDENTIFIER), &format!("x-scheme-handler/{}", place::SCHEME)]).status();
 }
 
+/// The command that Windows runs for one of the app's addresses, which it puts in place of %1. A
+/// HANDOFF_HOME that the app was started with goes with it as --home: Windows starts the app with
+/// none of the environment of the shell that set it up, and an address can hold a % that cmd
+/// would read, so it is an argument rather than a variable that cmd sets. A path on Windows
+/// holds no quote.
+#[cfg(any(windows, test))]
+fn windows_open_command(program: &str, home: Option<&str>) -> String {
+    match home {
+        Some(home) => format!("\"{program}\" --home \"{home}\" \"%1\""),
+        None => format!("\"{program}\" \"%1\""),
+    }
+}
+
 /// Windows: the address scheme, and the name and icon of the app's notifications, in the
 /// person's own part of the registry.
 #[cfg(windows)]
@@ -93,7 +106,7 @@ pub fn with_the_system() {
         scheme.set_value("", &"URL:Handoff")?;
         scheme.set_value("URL Protocol", &"")?;
         let (command, _) = scheme.create_subkey("shell\\open\\command")?;
-        command.set_value("", &format!("\"{}\" \"%1\"", program.display()))?;
+        command.set_value("", &windows_open_command(&program.to_string_lossy(), place::variable("HANDOFF_HOME").as_deref()))?;
         // An app without an installer names itself for notifications here.
         let (notices, _) = classes.create_subkey(format!("AppUserModelId\\{}", place::IDENTIFIER))?;
         notices.set_value("DisplayName", &"Handoff")?;
@@ -109,7 +122,13 @@ pub fn with_the_system() {
 
 #[cfg(test)]
 mod tests {
-    use super::desktop_entry;
+    use super::{desktop_entry, windows_open_command};
+
+    #[test]
+    fn the_windows_handler_names_a_handoff_home_that_the_app_was_started_with() {
+        assert_eq!(windows_open_command("C:\\Users\\Ana\\.handoff\\Handoff.exe", None), "\"C:\\Users\\Ana\\.handoff\\Handoff.exe\" \"%1\"");
+        assert_eq!(windows_open_command("C:\\Handoff\\Handoff.exe", Some("D:\\Handoff home")), "\"C:\\Handoff\\Handoff.exe\" --home \"D:\\Handoff home\" \"%1\"");
+    }
 
     #[test]
     fn the_linux_entry_carries_a_handoff_home_that_the_app_was_started_with() {

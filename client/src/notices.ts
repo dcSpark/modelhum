@@ -8,7 +8,7 @@
 //
 // A notice is built from counts and addresses that pass a strict pattern. Titles and bodies never reach a notice or a notification.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
@@ -378,15 +378,32 @@ export function selfCommand(): string[] {
 
 const watchLog = () => join(home(), "watch.log");
 
-/** Ends a watcher that runs. launchd and systemd do that themselves. On Windows nothing else does. */
+/**
+ * Ends a watcher that runs. launchd and systemd do that themselves. On Windows nothing else does.
+ * watch.json keeps the pid of a watcher that has stopped, and Windows gives pids out again, so
+ * the process is ended only while the watcher's heartbeat is fresh and the process is still a
+ * handoff watch.
+ */
 function stopWatcher(): void {
   const state = readWatch();
-  if (!state || !alive(state.pid)) return;
+  if (!state || !alive(state.pid) || Date.now() - state.heartbeat >= STALE_MS) return;
+  if (platform() === "win32" && !isWatcherCommandLine(commandLineOf(state.pid))) return;
   try {
     process.kill(state.pid);
   } catch {
     // It ended by itself.
   }
+}
+
+/** A process's command line on Windows, or "" when Windows does not say. */
+function commandLineOf(pid: number): string {
+  const asked = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`], { encoding: "utf8", windowsHide: true, timeout: 15_000 });
+  return asked.status === 0 ? asked.stdout.trim() : "";
+}
+
+/** Whether a command line is this client's watcher: handoff, or the runtime with its script, then watch. */
+export function isWatcherCommandLine(line: string): boolean {
+  return /handoff/i.test(line) && /(^|[\s"])watch([\s"]|$)/.test(line);
 }
 
 /** The watcher as something that starts at login, in this system's way (startup.ts). */
