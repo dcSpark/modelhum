@@ -1731,6 +1731,13 @@ struct SettingsView: View {
           }
         }
         Toggle("Open Handoff at login", isOn: Binding(get: { model.status?.menu.atLogin ?? false }, set: { on in Task { await model.setOpenAtLogin(on: on) } }))
+        if model.loginItemOff, model.status?.menu.atLogin == true {
+          HStack(spacing: 8) {
+            Text("Handoff is switched off in Login Items in System Settings, so it does not open at login. Switch it on there, under Allow in the Background.").foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button("Open Login Items") { LoginItem.openSettings() }.buttonStyle(QuietButton())
+          }
+        }
       }
       .toggleStyle(.switch)
       .tint(Theme.brand)

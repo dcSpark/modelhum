@@ -67,6 +67,8 @@ interface Seen {
   approvedElsewhere: string;
   watcher: boolean;
   openAtLogin: boolean;
+  /** Handoff is set to open at login, and macOS has it switched off in Login Items. */
+  loginItemOff: boolean;
   /** Where the app stands with a newer release: "unknown", "available 9.9.9", "installed 9.9.9", "failed: …". */
   update: string;
   /** Where Export logs put the file, or "". */
@@ -460,7 +462,10 @@ test("settings: the switches change this Mac through the client", { skip }, asyn
   assert.deepEqual((await press(ana, anaToken(), "hook", "codex", "off")).hooks.map((h) => h.on), [false, false]);
   assert.equal((await press(ana, anaToken(), "watcher", "on")).watcher, true);
   assert.equal((await press(ana, anaToken(), "watcher", "off")).watcher, false);
-  assert.equal((await press(ana, anaToken(), "open-at-login", "on")).openAtLogin, true);
+  const atLogin = await press(ana, anaToken(), "open-at-login", "on");
+  assert.equal(atLogin.openAtLogin, true);
+  // macOS has not been asked about this test's definition, so nothing switched it off.
+  assert.equal(atLogin.loginItemOff, false);
   assert.match(await ana.ok(["status"], undefined, { HANDOFF_APP: APP }), /Watcher: /);
   assert.equal((await press(ana, anaToken(), "open-at-login", "off")).openAtLogin, false);
 

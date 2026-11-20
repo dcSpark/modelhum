@@ -324,6 +324,8 @@ final class AppModel: ObservableObject {
   /// The person switched Handoff's notifications off in System Settings, so the watcher's news
   /// about a message shows only as the number in the menu bar.
   @Published var noticesOff = false
+  /// Handoff is set to open at login, and is switched off in System Settings, Login Items.
+  @Published var loginItemOff = false
   @Published var update: UpdateState = .unknown
   /// Whether the client is setting this Mac up, and waits for the person to approve it in the browser.
   @Published var settingUp = false
@@ -548,6 +550,7 @@ final class AppModel: ObservableObject {
   func refresh() async {
     await readStatus()
     noticesOff = await Notices.switchedOff()
+    loginItemOff = LoginItem.switchedOff
     if signedIn {
       do {
         struct Profile: Decodable {
@@ -993,7 +996,14 @@ final class AppModel: ObservableObject {
 
   func setOpenAtLogin(on: Bool) async {
     let result = await tool.run(["menu", on ? "install" : "uninstall"], onlyFiles: true)
-    if result.code != 0 { problem = result.complaint }
+    loginItemOff = LoginItem.switchedOff
+    // macOS asks the person on its own page, which Settings shows under the switch. A run for a
+    // test opens no settings.
+    if on, loginItemOff {
+      if !CommandLine.arguments.contains("--do") { LoginItem.openSettings() }
+    } else if result.code != 0 {
+      problem = result.complaint
+    }
     await refresh()
   }
 
