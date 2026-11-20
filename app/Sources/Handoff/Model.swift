@@ -979,11 +979,11 @@ final class AppModel: ObservableObject {
     update = .installed(latest)
     // A run for a test stops here.
     guard !CommandLine.arguments.contains("--do") else { return }
-    let installed = ClientTool.home + "/Handoff.app"
     let reopen = Process()
     reopen.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-    // -n, because macOS would otherwise only bring this old one to the front.
-    reopen.arguments = ["-n", FileManager.default.fileExists(atPath: installed) ? installed : Bundle.main.bundlePath]
+    // The installer put the new app where this one is, in Applications. -n, because macOS would
+    // otherwise only bring this old one to the front.
+    reopen.arguments = ["-n", Bundle.main.bundlePath]
     // `open` passes its environment on to the app it opens.
     reopen.environment = AgentVariables.without(ProcessInfo.processInfo.environment)
     try? reopen.run()
