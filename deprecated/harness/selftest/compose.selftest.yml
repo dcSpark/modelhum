@@ -1,3 +1,0 @@
-services:
-  relay:
-    command: ["node", "/opt/handoff/harness/selftest/fake-relay.ts"]
