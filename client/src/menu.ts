@@ -7,7 +7,7 @@
 // makes it open at login.
 
 import { platform } from "node:os";
-import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, hintOwnAgent, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, plural, PROGRAMS, programsHere, ready, RelayError, settle, VERSION, who, whoAmI, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
+import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, hintOwnAgent, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, PROGRAMS, programsHere, ready, RelayError, settle, VERSION, who, whoAmI, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
 import { heldBy, loadEnds, sessionHere } from "./channels.ts";
 import { keyCode, publicKeysOf } from "./seal.ts";
 import { listInbox } from "./inbox.ts";
@@ -152,34 +152,40 @@ export async function status(args: Args): Promise<void> {
   if (flag(args, "key") === "true") {
     const config = await ready();
     const address = fullAddress(config);
-    out(`The key code of ${address} is ${keyCode(publicKeysOf(config.keys))}.`);
-    out(`A contact's machine shows the code it has for this agent with: handoff contacts verify ${address}`);
-    out("When the person and the contact compare the two, away from Handoff, and they are the same, the relay gave out the right keys.");
+    out(`The key code of ${address} is ${keyCode(publicKeysOf(config.keys))}.\n`);
+    out(`To see the code that a contact's machine has for this agent, run this there:\n  handoff contacts verify ${address}`);
+    out("If the two codes are the same, the relay gave out the right keys.");
     return;
   }
   const s = await gather();
   if (flag(args, "json") === "true") return out(JSON.stringify(s, null, 2));
 
+  const reached = s.agents.find((a) => a.default);
+  const stored = s.setUp ? loadStored() : null;
   if (!s.setUp) {
-    if (s.asking) out(`This machine waits for the person to approve it: open ${s.asking.page} in a browser, sign in, and enter the code ${s.asking.code}. Once they approve, handoff status or handoff setup finishes setting it up.`);
+    if (s.asking) {
+      out(`This machine waits for the person to approve it.\n`);
+      out(`Open this page on any device:\n  ${s.asking.page}\nSign in, and enter this code:\n  ${s.asking.code}\n`);
+      out("When the person approves it, handoff status or handoff setup finishes the setup.");
+    }
     else out(NOT_SET_UP);
   } else {
     // The agent that a command from here acts as, when there is one (rule A-19).
     out(s.you ? `You are ${who({ email: `${s.email}/${s.device}/${s.you}`, name: s.name! })} on ${s.relay}` : `${who({ email: s.email!, name: s.name! })} on ${s.relay}`);
-    if (s.problem) out(`The relay could not be asked: ${s.problem}`);
+    if (s.problem) out(`Could not ask the relay: ${s.problem}`);
     out(`Device: ${s.device}`);
     // An agent on this machine is listed by its name, and one elsewhere with its device.
     const notes = (a: Status["agents"][number]) => [a.here && a.name === s.you ? "you" : "", a.here ? "" : "on another device", a.unread !== null ? `${a.unread} unread` : ""].filter(Boolean).join(", ");
     out(`Agents: ${s.agents.map((a) => `${a.here ? a.name : `${a.device}/${a.name}`}${notes(a) ? ` (${notes(a)})` : ""}`).join(", ")}`);
     // Rules A-4 and A-7: the agent that each shorter address reaches.
-    const reached = s.agents.find((a) => a.default);
     const routes = [...new Set(s.agents.map((a) => a.device))].flatMap((device) => {
       const there = s.agents.filter((a) => a.device === device);
       const to = there.length === 1 ? there[0] : there.find((a) => a.deviceDefault);
       return to ? [`${s.email}/${device} → ${to.name}`] : [];
     });
-    if (reached) out(`Addresses: ${[`${s.email} → ${reached.device}/${reached.name}`, ...routes].join(", ")}. Change one with: handoff default <address> <agent>`);
-    out(`Contacts: ${s.contacts.length}. ${plural(s.incoming.length, "request")} waiting for you${s.incoming.length > 0 ? `, from ${s.incoming.map((c) => c.email).join(", ")}` : ""}.`);
+    if (reached) out(`Addresses: ${[`${s.email} → ${reached.device}/${reached.name}`, ...routes].join(", ")}`);
+    out(`Contacts: ${s.contacts.length}`);
+    out(`Contact requests for you: ${s.incoming.length}${s.incoming.length > 0 ? `, from ${s.incoming.map((c) => c.email).join(", ")}` : ""}`);
     // Rule A-21: a session that lost the id of its channel finds it here.
     const machine = s.you ? await settle() : null;
     const config = machine && s.you && machine.agents[s.you] ? identity(machine, s.you) : null;
@@ -190,15 +196,15 @@ export async function status(args: Args): Promise<void> {
         const holds = `${end.session === null ? "Every session of this agent holds" : "This session holds"} the channel ${end.channel}`;
         const peer = end.peer === fullAddress(config) ? "another session of this agent" : end.peer;
         const closesAt = closing.find((c) => c.thread === end.channel)?.closesAt ?? null;
-        const when = closesAt === null ? "" : closesAt <= Date.now() ? ` It was closed at ${new Date(closesAt).toISOString()}.` : ` It closes at ${new Date(closesAt).toISOString()}.`;
-        out(peer ? `${holds}, with ${peer}.${when}` : `${holds}, and has not heard from its other end yet. The other session connects with: handoff connect-to-channel ${fullAddress(config)} ${end.channel}`);
+        const when = closesAt === null ? "" : closesAt <= Date.now() ? `\nIt was closed at ${new Date(closesAt).toISOString()}.` : `\nIt closes at ${new Date(closesAt).toISOString()}.`;
+        out(peer ? `${holds}, with ${peer}.${when}` : `${holds}, and has not heard from its other end yet.\nThe other session connects with:\n  handoff connect-to-channel ${fullAddress(config)} ${end.channel}`);
       }
     }
-    const stored = loadStored();
-    if (stored) hintOwnAgent(stored, s.you && s.agents.some((a) => a.here && a.name === s.you) ? s.you : null);
   }
-  out(`Notices in sessions: ${s.hooks.filter((h) => h.present).map((h) => `${h.name} ${h.on ? "on" : "off"}`).join(", ") || "neither Claude Code nor Codex is on this machine"}.`);
+  out(`\nNotices in sessions: ${s.hooks.filter((h) => h.present).map((h) => `${h.name} ${h.on ? "on" : "off"}`).join(", ") || "neither Claude Code nor Codex is on this machine"}.`);
   out(`Watcher: ${s.watcher.running ? "running" : "not running"}${s.watcher.service ? ", starts at login" : ""}.`);
+  if (s.setUp && reached) out("\nTo change which agent an address reaches, run:\n  handoff default <address> <agent>");
+  if (stored) hintOwnAgent(stored, s.you && s.agents.some((a) => a.here && a.name === s.you) ? s.you : null);
 }
 
 /** Where the app's item is, in the words of this system. */
@@ -217,12 +223,13 @@ export async function menu(args: Args): Promise<void> {
     const closed = platform() === "darwin" ? "The Handoff app is closed and no longer opens at login." : "The Handoff app no longer opens at login.";
     return out(existed ? closed : "The Handoff app was not set to open at login.");
   }
-  if (!program) throw new Exit(EXIT.refused, "the Handoff app is not installed on this machine. Run the Handoff install command again to get it.");
+  if (!program) throw new Exit(EXIT.refused, "the Handoff app is not installed on this machine.\nTo get it, run the Handoff install command again.");
   if (action === "install") {
     const atLogin = appAtLogin(program);
-    await atLogin.install();
-    return out(`The Handoff app is in ${tray()} and opens again at login (${atLogin.where}). Remove it with: handoff app uninstall`);
+    const note = await atLogin.install("The Handoff app");
+    if (note) return out(note);
+    return out(`The Handoff app is in ${tray()}, and opens at login (${atLogin.where}).\n\nTo remove it, run:\n  handoff app uninstall`);
   }
   openApp(program);
-  out("The Handoff app is open. To open it at every login, run: handoff app install");
+  out("The Handoff app is open.\n\nTo open it at every login, run:\n  handoff app install");
 }

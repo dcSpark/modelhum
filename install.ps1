@@ -71,7 +71,7 @@ function Install-Handoff([string]$Join, [string]$Harness) {
   $ErrorActionPreference = "Stop"
   # Both are checked before anything is downloaded.
   if ($Join -and $Join -cnotmatch "^hi_[A-Za-z0-9_-]{22}$") {
-    throw "handoff: $Join is not an invite code. A code starts with hi_, as the line from the Handoff app has it."
+    throw "handoff: $Join is not an invite code.`nA code starts with hi_, as in the line from the Handoff app."
   }
   if ($Harness -and $Harness -cnotin @("claude", "codex", "grok", "muse", "openclaw", "hermes")) {
     throw "handoff: -Harness is one of claude, codex, grok, muse, openclaw, or hermes, not $Harness"
@@ -158,10 +158,10 @@ function Install-Handoff([string]$Join, [string]$Harness) {
       }
     }
     if (-not $source) {
-      $looked = if ($env:HANDOFF_DOWNLOAD_BASE) { "It looked at $($env:HANDOFF_DOWNLOAD_BASE)." } else {
-        $(if ($Downloads) { "It looked at $Downloads. " } else { "" }) + "It looked at the GitHub repository $Repo. If it is not public, install the GitHub CLI and run: gh auth login"
+      $looked = if ($env:HANDOFF_DOWNLOAD_BASE) { "Looked at $($env:HANDOFF_DOWNLOAD_BASE)" } else {
+        $(if ($Downloads) { "Looked at $Downloads`n" } else { "" }) + "Looked at the GitHub repository $Repo.`n`nIf it is not public, install the GitHub CLI, then run:`n  gh auth login"
       }
-      throw "handoff: could not find the release's files. $looked"
+      throw "handoff: could not find the release's files.`n$looked"
     }
 
     function Get-ReleaseFile([string]$name) {
@@ -177,7 +177,7 @@ function Install-Handoff([string]$Join, [string]$Harness) {
     function Confirm-ReleaseFile([string]$name) {
       $actual = (Get-FileHash -LiteralPath (Join-Path $tmp $name) -Algorithm SHA256).Hash.ToLower()
       if (-not (Test-Listed $name) -or $sums[$name] -ne $actual) {
-        throw "handoff: $name does not match the release's checksum. Nothing was installed."
+        throw "handoff: $name does not match the release's checksum.`nNothing was installed."
       }
     }
 
@@ -207,7 +207,7 @@ function Install-Handoff([string]$Join, [string]$Harness) {
         Get-ReleaseFile $app
         Confirm-ReleaseFile $app
         Expand-Archive -LiteralPath (Join-Path $tmp $app) -DestinationPath (Join-Path $tmp "app") -Force
-        if (-not (Test-Path -LiteralPath (Join-Path $tmp "app\Handoff.exe"))) { throw "handoff: $app does not hold the Handoff app. Nothing was installed." }
+        if (-not (Test-Path -LiteralPath (Join-Path $tmp "app\Handoff.exe"))) { throw "handoff: $app does not hold the Handoff app.`nNothing was installed." }
       }
     }
 
@@ -234,7 +234,7 @@ function Install-Handoff([string]$Join, [string]$Harness) {
       try {
         $lock = [IO.File]::Open($lockFile, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
       } catch {
-        if ((Get-Date) -gt $deadline) { throw "handoff: another install of Handoff on this computer has not finished after two minutes. Try again once it has." }
+        if ((Get-Date) -gt $deadline) { throw "handoff: another install of Handoff on this computer is still running after two minutes.`nTry again when it ends." }
         Start-Sleep -Milliseconds 250
       }
     }
@@ -293,50 +293,71 @@ function Install-Handoff([string]$Join, [string]$Harness) {
     }
 
     $client = Join-Path $Dir "bin\handoff.exe"
-    Write-Output "Installed handoff $(& $client version) at $client"
+    Write-Output "Installed handoff $(& $client version) at $client."
     if ($skills.Count -gt 0) {
       Write-Output "Installed the skills $((@("handoff") + $channelSkills) -join " ") in: $($skills -join " ")"
     } else {
       Write-Output "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, or Hermes, so no skill was installed."
     }
     if ($app) {
-      Write-Output "Installed the Handoff app at $appFile. Open it with: $client app"
+      Write-Output "Installed the Handoff app at $appFile."
+      Write-Output "Open it from there, or run:"
+      Write-Output "  $client app"
     } elseif ($leftOut -eq "removed") {
-      Write-Output "Removed the Handoff app from $Dir, as HANDOFF_NO_APP asks. Everything works from the command line. If the app opened at login, also run: $client app uninstall"
+      Write-Output "Removed the Handoff app from $Dir, because HANDOFF_NO_APP is set."
+      Write-Output "Everything works from the command line."
+      Write-Output "If the app opened at login, also run:"
+      Write-Output "  $client app uninstall"
     } elseif ($leftOut) {
-      Write-Output "Left out the Handoff app, as HANDOFF_NO_APP asks. Everything works from the command line. To add the app later, run the install command again without HANDOFF_NO_APP."
+      Write-Output "Did not install the Handoff app, because HANDOFF_NO_APP is set."
+      Write-Output "Everything works from the command line."
+      Write-Output "To add the app later, run the install command again without HANDOFF_NO_APP."
     }
+    Write-Output ""
     if ($Join) {
       # The code says whose this computer becomes. On a computer that is set up as that person, the
       # client adds the agent with no code and cancels the code.
-      Write-Output "Joining with the invite code:"
+      Write-Output "Joining with the invite code."
       $joining = @("setup", "--invite", $Join)
       if ($Harness) { $joining += @("--harness", $Harness) }
       $setupRelay = if ($SignInRelay) { $SignInRelay } else { $Relay }
       if ($setupRelay -and -not (Test-Path -LiteralPath (Join-Path $Dir "config.json"))) { $joining += @("--relay", $setupRelay) }
       & $client @joining
-      if ($LASTEXITCODE -ne 0) { throw "handoff: joining with the invite code did not finish. The client is installed. Run it again with: $client $($joining -join " ")" }
+      if ($LASTEXITCODE -ne 0) { throw "handoff: joining with the invite code did not finish.`nThe client is installed.`n`nTo try again, run:`n  $client $($joining -join " ")" }
       if ($Harness -and $Harness -notin @("claude", "codex", "openclaw")) {
-        Write-Output "The client cannot tell by itself that it runs in $Harness, so add --harness $Harness to every handoff command from it."
+        Write-Output ""
+        Write-Output "The client cannot tell by itself that it runs in $Harness."
+        Write-Output "Add --harness $Harness to every handoff command from it."
       }
     } elseif (Test-Path -LiteralPath (Join-Path $Dir "config.json")) {
       # An update. The account and its agents are already here.
-      Write-Output "This machine is already set up. An AI on it that has no agent of its own yet gets one with: $client agents add"
+      Write-Output "This machine is already set up."
+      Write-Output "To give an AI on it its own agent, run:"
+      Write-Output "  $client agents add"
     } else {
+      Write-Output "To set up this machine, run:"
       if (-not $SignInRelay) {
-        Write-Output "Next: $client setup --email <your email>$(if ($Relay) { " --relay $Relay" })"
+        Write-Output "  $client setup --email <your email>$(if ($Relay) { " --relay $Relay" })"
       } else {
-        Write-Output "Next: $client setup --relay $SignInRelay"
-        Write-Output "      It opens the relay's page in this machine's browser, where you sign in and approve an agent for each AI program here."
-        Write-Output "      Over SSH it shows an address and a code instead. Open the address in a browser on any device, sign in, and enter the code."
+        Write-Output "  $client setup --relay $SignInRelay"
+        Write-Output "It opens the relay's page in this machine's browser."
+        Write-Output "There you sign in and approve an agent for each AI program on this machine."
+        Write-Output "Over SSH, it shows an address and a code instead."
+        Write-Output "Open the address in a browser on any device, sign in, and enter the code."
       }
-      Write-Output "Then: $client contacts add <colleague's email>"
-      Write-Output "Optional, to hear about new messages without asking: $client notices on"
+      Write-Output ""
+      Write-Output "Then, to add a contact, run:"
+      Write-Output "  $client contacts add <colleague's email>"
+      Write-Output "To hear about new messages without asking, run:"
+      Write-Output "  $client notices on"
     }
     # A watcher that was running before this install still runs the old client.
     $run = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue
     if ($run -and $run.HandoffWatch) {
-      Write-Output "The background watcher still runs the version from before. Restart it with: $client notices on"
+      Write-Output ""
+      Write-Output "The background watcher still runs the old version."
+      Write-Output "To restart it, run:"
+      Write-Output "  $client notices on"
     }
   } finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

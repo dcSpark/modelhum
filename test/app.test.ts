@@ -370,7 +370,7 @@ test("devices: the person sets this computer up in the app, and approves another
   const box = machine("box");
   mkdirSync(join(box.userHome, ".claude"), { recursive: true });
   const ssh = { SSH_CONNECTION: "203.0.113.1 50000 198.51.100.1 22", CLAUDECODE: "1" };
-  const code = /enter the code ([A-Z]{4}-[A-Z]{4})\n/.exec((await box.run(["setup", "--wait", "0"], undefined, ssh)).stdout)![1]!;
+  const code = /enter this code:\n  ([A-Z]{4}-[A-Z]{4})\n/.exec((await box.run(["setup", "--wait", "0"], undefined, ssh)).stdout)![1]!;
   const shown = await step(hal, token(), "devices-3-approve-another-computer", "review-code", code);
   assert.deepEqual([shown.approval.address, shown.approval.agents, shown.approval.thisComputer, shown.sheet], ["hal@acme.test/box", ["claude"], false, "approve"]);
   const there = await step(hal, token(), "devices-4-another-computer-approved", "approve-code", code);
@@ -400,7 +400,7 @@ test("devices: a setup that an AI on this computer started finishes in the app o
   mkdirSync(join(gus.userHome, ".claude"), { recursive: true });
   // An AI ran setup and stopped waiting, as it does after a minute.
   const asked = await gus.run(["setup", "--wait", "0"], undefined, { CLAUDECODE: "1" });
-  const code = /enter the code ([A-Z]{4}-[A-Z]{4})\n/.exec(asked.stdout)![1]!;
+  const code = /enter this code:\n  ([A-Z]{4}-[A-Z]{4})\n/.exec(asked.stdout)![1]!;
   const waiting = await press(gus, token(), "show");
   assert.deepEqual([waiting.asking, waiting.agents], [code, []]);
   // Devices opens the page for it.

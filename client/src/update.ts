@@ -75,7 +75,7 @@ async function look(pending: ReturnType<typeof interrupted>, current: string): P
   const relay = loadStored()?.relay ?? checkRelayUrl(process.env.HANDOFF_RELAY ?? BUILT_IN_RELAY);
   const config = await api<{ downloads?: string | null }>(relay, "GET", "/v1/config");
   if (typeof config.downloads !== "string" || config.downloads === "") {
-    throw new Exit(EXIT.refused, `the relay at ${relay} does not hold Handoff's releases, so it cannot say which one is the latest. To update, run the install command again.`);
+    throw new Exit(EXIT.refused, `the relay at ${relay} does not hold Handoff's releases.\n\nTo update, run the install command again.`);
   }
   // The files are asked from the relay itself, whatever address it gives for them.
   let tag = (await text(`${relay}/download/latest`, "the latest release")).trim();
@@ -104,9 +104,9 @@ export async function update(args: Args): Promise<void> {
 
   if (flag(args, "check") === "true" || !available) {
     if (flag(args, "json") === "true") return out(JSON.stringify({ current, latest, available }));
-    if (available && latest === current) return out(`The Handoff ${latest} update was interrupted. Finish it with: handoff update`);
-    if (available) return out(`Handoff ${latest} is out, and this machine has ${current}. Update with: handoff update`);
-    return out(current === latest ? `This machine has Handoff ${current}, which is the latest release.` : `This machine has Handoff ${current}. The latest release is ${latest}, so there is nothing to update.`);
+    if (available && latest === current) return out(`The Handoff ${latest} update did not finish.\n\nTo finish it, run:\n  handoff update`);
+    if (available) return out(`Handoff ${latest} is available, and this machine has ${current}.\n\nTo update, run:\n  handoff update`);
+    return out(current === latest ? `This machine has Handoff ${current}, which is the latest release.` : `This machine has Handoff ${current}.\nThe latest release is ${latest}, so there is nothing to update.`);
   }
 
   // Windows has no sh. Its installer is the same steps in PowerShell.
@@ -126,7 +126,7 @@ export async function update(args: Args): Promise<void> {
     const ran = spawnSync(command!, args as string[], { env, encoding: "utf8", timeout: INSTALL_MINUTES * 60_000, windowsHide: true });
     if (ran.status !== 0) {
       const said = `${ran.stderr ?? ""}${ran.stdout ?? ""}`.trim();
-      throw new Exit(EXIT.network, `the installer did not finish. Run handoff update again to finish installing ${latest}.${said ? `\n${said}` : ""}`);
+      throw new Exit(EXIT.network, `the installer did not finish.${said ? `\n${said}` : ""}\n\nTo finish installing ${latest}, run:\n  handoff update`);
     }
   } finally {
     rmSync(folder, { recursive: true, force: true });
@@ -137,7 +137,7 @@ export async function update(args: Args): Promise<void> {
   const installed = join(home(), "bin", windows ? "handoff.exe" : "handoff");
   if (watcherState().service && existsSync(installed)) {
     const restarted = spawnSync(installed, ["watch", "install"], { encoding: "utf8", timeout: 60_000 });
-    watcher = restarted.status === 0 ? " The background watcher was restarted." : " The background watcher still runs the old version. Restart it with: handoff notices on";
+    watcher = restarted.status === 0 ? "\nRestarted the background watcher." : "\nThe background watcher still runs the old version.\n\nTo restart it, run:\n  handoff notices on";
   }
   out(`Updated Handoff from ${current} to ${latest}.${watcher}`);
 }

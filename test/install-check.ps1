@@ -65,7 +65,7 @@ try {
     }
   }
   if (Test-Path -LiteralPath (Join-Path $home1 ".hermes")) { Fail "a skill folder was made for a program that is not on the machine" }
-  if ($first.said -notmatch "Next: .*handoff\.exe setup --email <your email>") { Fail "the installer did not end with the next step" }
+  if ($first.said -notmatch "To set up this machine, run:\r?\n  .*handoff\.exe setup --email <your email>") { Fail "the installer did not end with the next step" }
   Write-Output "ok: the client and the three skills were installed for both programs"
 
   if ($appFile) {
@@ -82,14 +82,14 @@ try {
     if (-not (Install $home1 $release).ok) { Fail "installing again did not finish" }
     $without = Install $home1 $release @{ HANDOFF_NO_APP = "1" }
     if (-not $without.ok -or (Test-Path -LiteralPath $there)) { Fail "HANDOFF_NO_APP left the app of an earlier install" }
-    if ($without.said -notmatch "Removed the Handoff app from .*, as HANDOFF_NO_APP asks\.") { Fail "the installer did not say that it removed the app" }
+    if ($without.said -notmatch "Removed the Handoff app from .*, because HANDOFF_NO_APP is set\.") { Fail "the installer did not say that it removed the app" }
     Write-Output "ok: installing again replaces the programs, and HANDOFF_NO_APP removes the app"
   }
 
   # On a relay that makes accounts by sign-in, the next step is the relay's page.
   $home2 = New-Folder (Join-Path $work "home2")
   $signIn = Install $home2 $release @{ HANDOFF_SIGN_IN_RELAY = "https://relay.example.com" }
-  if (-not $signIn.ok -or $signIn.said -notmatch "Next: .*handoff\.exe setup --relay https://relay\.example\.com\r?\n" -or $signIn.said -match "setup --email") { Fail "on a sign-in relay the installer did not end with the step that works there" }
+  if (-not $signIn.ok -or $signIn.said -notmatch "  .*handoff\.exe setup --relay https://relay\.example\.com\r?\n" -or $signIn.said -match "setup --email") { Fail "on a sign-in relay the installer did not end with the step that works there" }
   if ($signIn.said -notmatch "so no skill was installed") { Fail "a machine with no AI program got a skill" }
   Write-Output "ok: on a sign-in relay the installer ends with the step that works there, and a machine with no AI program gets only the client"
 

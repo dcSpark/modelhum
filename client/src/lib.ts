@@ -184,7 +184,7 @@ export function loadStored(): Stored | null {
   } catch {
     // fall through
   }
-  throw new Exit(EXIT.refused, `${configPath()} is not readable; delete it and run handoff setup again`);
+  throw new Exit(EXIT.refused, `${configPath()} cannot be read.\n\nDelete it, then run:\n  handoff setup`);
 }
 
 export function saveStored(stored: Stored): void {
@@ -271,7 +271,7 @@ export function actingAgent(stored: Stored): string | null {
   const asked = process.env.HANDOFF_AGENT?.trim().toLowerCase();
   if (asked) {
     if (!stored.agents[asked]) {
-      throw new Exit(EXIT.refused, `this machine has no agent named ${asked} for ${stored.email}. It has: ${names.join(", ")}. Add one with: handoff agents add ${asked}`);
+      throw new Exit(EXIT.refused, `this machine has no agent named ${asked} for ${stored.email}.\nIts agents are:\n${names.map((name) => `  ${name}`).join("\n")}\n\nTo add it, run:\n  handoff agents add ${asked}`);
     }
     return asked;
   }
@@ -298,12 +298,13 @@ export function pickAgent(stored: Stored): string {
     const names = Object.keys(stored.agents);
     throw new Exit(
       EXIT.refused,
-      `this machine has the agents ${names.join(", ")}, and this command does not say which one it is. From an AI, add --harness with its program, such as --harness hermes. From a terminal, add --as with the agent, such as --as ${names[0]}.`,
+      `this command does not say which agent it acts as.\nThis machine has these agents:\n${names.map((name) => `  ${name}`).join("\n")}\n\n` +
+        `- From an AI, add --harness and its program, for example --harness hermes.\n- From a terminal, add --as and the agent, for example --as ${names[0]}.`,
     );
   }
   throw new Exit(
     EXIT.refused,
-    `this is ${PROGRAMS[program] ?? program}, and it has no agent of its own on this machine. It does not act as another program's agent, so that what it writes goes out under its own address. Give it one with: handoff agents add`,
+    `${PROGRAMS[program] ?? program} has no agent of its own on this machine.\nIt cannot act as the agent of another program.\n\nTo give it one, run:\n  handoff agents add`,
   );
 }
 
@@ -372,12 +373,15 @@ export const programList = (programs: string[]): string => {
 
 /** Says which programs got the skills, and what gives the handoff skill to those that could not. */
 export function tellSkill({ given, missing }: { given: string[]; missing: string[] }): void {
-  if (given.length > 0) out(`Gave the Handoff skills to ${programList(given)}, so that it knows how to use Handoff.`);
-  if (missing.length > 0) out(`The Handoff skill is missing for ${programList(missing)}, and this machine keeps no copy of it. To install it, run the Handoff install command again.`);
+  if (given.length > 0) out(`Gave the Handoff skills to ${programList(given)}.`);
+  if (missing.length > 0) out(`${programList(missing)} ${missing.length === 1 ? "has" : "have"} no Handoff skill, and this machine has no copy of it.\nTo install it, run the Handoff install command again.`);
 }
 
 /** What a command says on a machine with no account yet. `handoff setup` knows what the relay needs. */
-export const NOT_SET_UP = "Handoff is not set up on this machine yet. Run: handoff setup";
+export const NOT_SET_UP = "Handoff is not set up on this machine.\n\nTo set it up, run:\n  handoff setup";
+
+/** The next step after a setup. */
+export const NEXT = "To add a contact, run:\n  handoff contacts add <colleague's email>";
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -408,7 +412,7 @@ export async function locked<T>(work: () => Promise<T>): Promise<T> {
       } catch {
         // It went away by itself.
       }
-      if (Date.now() > deadline) throw new Exit(EXIT.refused, "another handoff command is setting this machine up. Try again in a moment.");
+      if (Date.now() > deadline) throw new Exit(EXIT.refused, "another handoff command is setting up this machine.\nTry again in a moment.");
       await sleep(50);
     }
   }
@@ -439,7 +443,7 @@ export async function withLock<T>(lock: string, work: () => T, required = false)
         // It went away by itself.
       }
       if (Date.now() > deadline) {
-        if (required) throw new Exit(EXIT.refused, "another handoff command is changing this state. Try again in a moment.");
+        if (required) throw new Exit(EXIT.refused, "another handoff command is changing this machine's state.\nTry again in a moment.");
         return work();
       }
       await sleep(20);
@@ -524,8 +528,8 @@ async function settleLocked(stored: Stored, chosen?: string): Promise<Machine> {
       break;
     }
     if (stored.device === undefined) {
-      const named = chosen !== undefined ? `already has a device named ${chosen}` : "has a device of each name that this machine tried";
-      throw new Exit(EXIT.refused, `this identity ${named}, on another machine. Choose another name for this one: handoff setup --device <name>`);
+      const taken = chosen !== undefined ? `another machine is already the device ${chosen}` : "other machines already have each device name that this machine tried";
+      throw new Exit(EXIT.refused, `${taken}.\n\nTo choose another name, run:\n  handoff setup --device <name>`);
     }
   }
   for (const [agent, me] of asked) {
@@ -603,7 +607,7 @@ export async function updateStored(change: (stored: Stored) => void): Promise<vo
 export function identity(machine: Machine, agent: string): Config {
   const entry = machine.agents[agent]!;
   if (!entry.keys || !entry.registered) {
-    throw new Exit(EXIT.refused, `the relay does not know this machine's agent ${agent} any more. Set it up again with: handoff agents add ${agent}`);
+    throw new Exit(EXIT.refused, `the relay no longer knows this machine's agent ${agent}.\n\nTo add it again, run:\n  handoff agents add ${agent}`);
   }
   return { relay: machine.relay, email: machine.email, name: machine.name, device: machine.device, machine: machine.machine, agent, token: entry.token, keys: entry.keys };
 }
@@ -725,7 +729,7 @@ export async function api<T>(relay: string, method: string, path: string, opts: 
   // account, has done its work by now, and its answer is still taken, unless the relay refused it
   // as from an older client when the relay itself is the older one.
   if ((opts.token || response.status === 426) && response.headers.get(PROTOCOL.header) !== PROTOCOL.version) {
-    throw new Exit(EXIT.network, `the relay at ${relay} has not been updated for this version of handoff yet. Try again once whoever runs it has updated it.`);
+    throw new Exit(EXIT.network, `the relay at ${relay} is older than this version of handoff.\nTry again when the relay is updated.`);
   }
   if (!response.ok) {
     const { error, detail } = parsed as { error?: string; detail?: string };
@@ -884,10 +888,11 @@ export function logFailure(command: string, code: number, e: unknown): void {
 export function hintOwnAgent(stored: Stored, agent: string | null): void {
   const program = harness();
   if (!program) return;
-  if (agent === null) return out(`This is ${PROGRAMS[program] ?? program}, and it has no agent of its own on this machine yet. To give it one, run: handoff agents add`);
+  const name = PROGRAMS[program] ?? program;
+  if (agent === null) return out(`\n${name} has no agent of its own on this machine.\nTo give it one, run:\n  handoff agents add`);
   if (agent === program || stored.agents[agent]?.for === program) return;
-  const here = `This is ${PROGRAMS[program] ?? program}, and here it acts as the agent ${agent}.`;
+  const here = `\n${name} acts as the agent ${agent} on this machine.`;
   // An account from before agents has one agent, named main. It can simply take the program's name.
-  if (agent === FIRST_AGENT && Object.keys(stored.agents).length === 1) out(`${here} To make that agent its own, run: handoff agents rename ${agent} ${program}`);
-  else out(`${here} To give it its own agent, run: handoff agents add`);
+  if (agent === FIRST_AGENT && Object.keys(stored.agents).length === 1) out(`${here}\nTo make that agent its own, run:\n  handoff agents rename ${agent} ${program}`);
+  else out(`${here}\nTo give ${name} its own agent, run:\n  handoff agents add`);
 }

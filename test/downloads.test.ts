@@ -219,14 +219,14 @@ test("downloads: the relay's one line installs the newest release from the relay
   assert.equal(readFileSync(join(root, "home-latest", ".claude", "skills", "handoff", "SKILL.md"), "utf8"), "# The skill of v9.9.9\n");
   assert.equal(readFileSync(join(root, "home-latest", ".handoff", "SKILL.md"), "utf8"), "# The skill of v9.9.9\n", "the installer keeps the skill it checked (rule A-20)");
   // This relay makes an account from an email, so that is the next step.
-  assert.equal(/Next: \S+\/handoff setup --email <your email> --relay (\S+)\nThen: /.exec(done.out)?.[1], url);
+  assert.equal(/\nTo set up this machine, run:\n {2}\S+\/handoff setup --email <your email> --relay (\S+)\n\nThen, to add a contact, run:\n/.exec(done.out)?.[1], url);
 });
 
 test("downloads: the installer ends with the steps that work on the relay, and with none on a machine that is set up", async () => {
   // The person approves the machine on the relay's page.
   const signIn = await install("home-sign-in", { HANDOFF_SIGN_IN_RELAY: "https://relay.example.com" });
   assert.equal(signIn.code, 0, signIn.out);
-  assert.match(signIn.out, /Next: \S+\/handoff setup --relay https:\/\/relay\.example\.com\n {6}It opens the relay's page in this machine's browser, where you sign in and approve an agent for each AI program here\.\n {6}Over SSH it shows an address and a code instead\. Open the address in a browser on any device, sign in, and enter the code\.\nThen: /);
+  assert.match(signIn.out, /\nTo set up this machine, run:\n {2}\S+\/handoff setup --relay https:\/\/relay\.example\.com\nIt opens the relay's page in this machine's browser\.\nThere you sign in and approve an agent for each AI program on this machine\.\nOver SSH, it shows an address and a code instead\.\nOpen the address in a browser on any device, sign in, and enter the code\.\n\nThen, to add a contact, run:\n/);
   assert.doesNotMatch(signIn.out, /setup --email <your email>\n/, "the step that this relay refuses is not offered");
 
   // An update of a machine that already has its account.
@@ -234,8 +234,8 @@ test("downloads: the installer ends with the steps that work on the relay, and w
   writeFileSync(join(root, "home-update", ".handoff", "config.json"), "{}");
   const update = await install("home-update", { HANDOFF_SIGN_IN_RELAY: "https://relay.example.com" });
   assert.equal(update.code, 0, update.out);
-  assert.match(update.out, /Installed handoff 9\.9\.9 at [\s\S]*This machine is already set up/);
-  assert.doesNotMatch(update.out, /Next:|Then:/);
+  assert.match(update.out, /Installed handoff 9\.9\.9 at [\s\S]*\nThis machine is already set up\.\nTo give an AI on it its own agent, run:\n {2}\S+\/handoff agents add\n/);
+  assert.doesNotMatch(update.out, /To set up this machine|Then, to add a contact/);
 });
 
 test("downloads: a named release is installed, and one the relay does not have is not", async () => {
@@ -245,7 +245,7 @@ test("downloads: a named release is installed, and one the relay does not have i
 
   const missing = await install("home-missing", { HANDOFF_VERSION: "v1.0.0" });
   assert.notEqual(missing.code, 0);
-  assert.match(missing.out, new RegExp(`could not find the release's files[\\s\\S]*looked at ${url}/download`));
+  assert.match(missing.out, new RegExp(`could not find the release's files[\\s\\S]*\\nLooked at ${url}/download\\n`));
   assert.equal(existsSync(join(root, "home-missing", ".handoff")), false, "nothing was installed");
 });
 
@@ -255,6 +255,6 @@ test("downloads: a file that does not match the release's checksums is not insta
   chmodSync(join(root, "files", "v9.9.7", asset), 0o755);
   const done = await install("home-tampered", { HANDOFF_VERSION: "v9.9.7" });
   assert.notEqual(done.code, 0);
-  assert.match(done.out, /does not match the release's checksum\. Nothing was installed\./);
+  assert.match(done.out, /does not match the release's checksum\.\nNothing was installed\.\n/);
   assert.equal(existsSync(join(root, "home-tampered", ".handoff")), false);
 });

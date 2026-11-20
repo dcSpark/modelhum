@@ -20,8 +20,12 @@ export interface AtLogin {
   /** Where its definition is, for a person to look at. */
   where: string;
   installed(): boolean;
-  /** Writes the definition and starts it now, in place of one that runs. */
-  install(): Promise<void>;
+  /**
+   * Writes the definition and starts it now, in place of one that runs. `name` is what it is
+   * called, such as "The watcher". It returns a note when it is installed and does not start
+   * until the next login, and null when it started.
+   */
+  install(name: string): Promise<string | null>;
   /** Stops it where the system can, and removes the definition. Returns whether there was one. */
   uninstall(): boolean;
 }
@@ -77,18 +81,48 @@ ${more}${env}</dict>
 `;
 }
 
+/** Why launchd did not start a service: what launchctl said, and whether this shell is outside the Mac's login session, as over SSH. */
+interface LaunchdRefusal {
+  said: string;
+  outsideLogin: boolean;
+}
+
 /**
- * Starts a launchd service from its definition, in place of one that is loaded. launchd takes a
- * moment to let go of a service that is stopping and refuses to load it until then, so this
- * keeps trying for a few seconds.
+ * Starts a launchd service from its definition, in place of one that is loaded, and returns why
+ * not when it could not. launchd takes a moment to let go of a service that is stopping and
+ * refuses to load it until then, so this keeps trying for a few seconds. A shell outside the
+ * login session gets 125 at once, which no retry changes.
  */
-async function launchdStart(label: string, file: string): Promise<boolean> {
+async function launchdStart(label: string, file: string): Promise<LaunchdRefusal | null> {
+  if (dry()) return null;
   run("launchctl", ["bootout", `gui/${uid()}/${label}`]);
+  let said = "";
   for (let attempt = 0; attempt < 40; attempt++) {
-    if (run("launchctl", ["bootstrap", `gui/${uid()}`, file]) === 0) return true;
+    const tried = spawnSync("launchctl", ["bootstrap", `gui/${uid()}`, file], { encoding: "utf8", stdio: ["ignore", "ignore", "pipe"] });
+    if (tried.status === 0) return null;
+    said = tried.stderr?.trim() || `launchctl ended with ${tried.status ?? tried.signal}`;
+    if (tried.status === 125) break;
     await sleep(250);
   }
-  return false;
+  const session = spawnSync("launchctl", ["managername"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).stdout?.trim();
+  return { said, outsideLogin: session !== undefined && session !== "" && session !== "Aqua" };
+}
+
+/**
+ * What to say when launchd did not start the service in file. Outside the login session the
+ * definition stays, and launchd starts it at the next login, so that is a note and not an error.
+ */
+function notStarted(name: string, file: string, refusal: LaunchdRefusal): string {
+  const start = `  launchctl bootstrap gui/${uid()} ${file}`;
+  if (!refusal.outsideLogin) throw new Exit(EXIT.refused, `launchctl could not start ${name[0]!.toLowerCase()}${name.slice(1)}.\nlaunchctl said: ${refusal.said}\n\nTo try again, run:\n${start}`);
+  return [
+    `${name} is installed, but it did not start.`,
+    "This shell is outside the Mac's login session, for example over SSH.",
+    "It starts the next time you log in on this Mac.",
+    "",
+    "To start it now, run this in Terminal on the Mac's own screen:",
+    start,
+  ].join("\n");
 }
 
 function launchd(label: string, definition: () => string): AtLogin {
@@ -96,10 +130,11 @@ function launchd(label: string, definition: () => string): AtLogin {
   return {
     where: file,
     installed: () => existsSync(file),
-    async install() {
+    async install(name) {
       mkdirSync(dirname(file), { recursive: true });
       writeAtomic(file, definition(), 0o644);
-      if (!(await launchdStart(label, file))) throw new Exit(EXIT.refused, `wrote ${file}, but launchctl could not start it. Try: launchctl bootstrap gui/${uid()} ${file}`);
+      const refusal = await launchdStart(label, file);
+      return refusal ? notStarted(name, file, refusal) : null;
     },
     uninstall() {
       run("launchctl", ["bootout", `gui/${uid()}/${label}`]);
@@ -140,8 +175,9 @@ function systemd(unit: string, definition: () => string): AtLogin {
       run("systemctl", ["--user", "daemon-reload"]);
       // restart also starts a service that is not running, and replaces one that runs an older client.
       if (run("systemctl", ["--user", "enable", unit]) !== 0 || run("systemctl", ["--user", "restart", unit]) !== 0) {
-        throw new Exit(EXIT.refused, `wrote ${file}, but systemctl could not start it. Try: systemctl --user enable --now ${unit}`);
+        throw new Exit(EXIT.refused, `wrote ${file}, but systemctl could not start it.\n\nTry:\n  systemctl --user enable --now ${unit}`);
       }
+      return null;
     },
     uninstall() {
       run("systemctl", ["--user", "disable", "--now", unit]);
@@ -170,6 +206,7 @@ function autostart(entry: string, name: string, command: string[]): AtLogin {
       mkdirSync(dirname(file), { recursive: true });
       writeAtomic(file, `[Desktop Entry]\nType=Application\nName=${name}\nExec=${home}${command.map(desktopQuote).join(" ")}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n`, 0o644);
       startApart(command);
+      return null;
     },
     uninstall() {
       const existed = existsSync(file);
@@ -197,9 +234,10 @@ function runValue(name: string, line: string, now: () => void, stop: () => void 
     where: `${runKey()}\\${name}`,
     installed: () => registry(["query", runKey(), "/v", name]),
     async install() {
-      if (!registry(["add", runKey(), "/v", name, "/t", "REG_SZ", "/d", line, "/f"])) throw new Exit(EXIT.refused, `could not write ${runKey()}\\${name} in the registry, so nothing starts at login`);
+      if (!registry(["add", runKey(), "/v", name, "/t", "REG_SZ", "/d", line, "/f"])) throw new Exit(EXIT.refused, `could not write ${runKey()}\\${name} in the registry.\nSo nothing starts at login.`);
       if (!dry()) stop();
       now();
+      return null;
     },
     uninstall() {
       if (!dry()) stop();
@@ -235,7 +273,7 @@ export function watcherAtLogin(command: string[], log: string, stop: () => void)
     };
     return runValue("HandoffWatch", line, now, stop);
   }
-  throw new Exit(EXIT.refused, "running the watcher as a service works on macOS, Linux and Windows. Elsewhere, keep handoff watch running in a terminal.");
+  throw new Exit(EXIT.refused, "the background watcher works only on macOS, Linux and Windows.\nOn other systems, keep handoff watch open in a terminal.");
 }
 
 /** The Handoff app, opened at login in the tray only. `program` is the app's program on this machine. */
