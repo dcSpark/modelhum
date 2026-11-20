@@ -734,6 +734,48 @@ test("the window draws each section, and the sign-in screen", { skip: onlyWithPi
   await page.close();
 });
 
+test("Escape closes the visible notice and Return accepts the error underneath after focus leaves OK", { skip: onlyWithPictures }, async () => {
+  const who = machine("offline");
+  mkdirSync(who.home, { recursive: true });
+  writeFileSync(join(who.home, "plugin-review"), "Review the plugin.");
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const url = (await served).page(environment(who, "", { HANDOFF_RELAY: "http://127.0.0.1:1" }), null, null);
+  const page = await (await browser).open(url);
+  try {
+    await eventually(() => page.run<boolean>('document.querySelectorAll("[role=alertdialog]").length === 2'), "the notice and error");
+    const visible = () => page.run<string>('document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest(".scrim")?.querySelector("h2")?.textContent');
+    assert.equal(await visible(), "One more step");
+    await page.run('window.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape"}))');
+    await eventually(() => visible().then((title) => title === "Handoff could not do that"), "the error to be revealed");
+    await page.run('document.activeElement.blur(); document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true}))');
+    await eventually(() => page.run<boolean>('!document.querySelector("[role=alertdialog]")'), "Return to dismiss the message");
+  } finally {
+    await page.close();
+  }
+});
+
+test("Settings keeps the emoji at the middle of an exported path in one piece", { skip: onlyWithPictures }, async () => {
+  const who = plain.machine("export");
+  await who.ok(["setup", "--email", "export@acme.test", "--name", "Export"]);
+  const backend = standIn(environment(who, ""), { mode: "picture", section: "settings", action: ["export-logs"] });
+  const client = backend.client;
+  const path = "/tmp/👩‍💻/logs";
+  backend.client = (args, options) => args[0] === "logs" ? Promise.resolve({ code: 0, launched: true, out: path, err: "" }) : client(args, options);
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const page = await (await browser).open((await served).pageFor(backend));
+  try {
+    const selector = JSON.stringify(`.middle-cut[title="${path}"]`);
+    await eventually(() => page.run<boolean>(`!!document.querySelector(${selector})`), "the exported path");
+    const halves = await page.run<string[]>(`Array.from(document.querySelector(${selector}).children, el => el.textContent)`);
+    assert.equal(halves.join(""), path);
+    assert.ok(halves.some((half) => half.includes("👩‍💻")));
+  } finally {
+    await page.close();
+  }
+});
+
 test("the person's own sign-in is not used at a relay the app was not built for", { skip }, async () => {
   const seen = await press(ana, "", "show");
   assert.deepEqual([seen.signedIn, seen.relayHasSignIn], [false, true]);
@@ -787,14 +829,29 @@ test("sign-in: a person signs in on the app's own screen, by emailed code or thr
     assert.equal(await model.clerk!.callback("io.dcspark.handoff://callback?rotating_token_nonce=n1"), true);
     await until(() => model.state.signedIn && model.state.email === "pre@acme.test", "the person who came back from the service");
     let down = true;
+    let relayOffline = true;
     const flaky = { ...service, ask: (request: Parameters<typeof service.ask>[0]) => (down ? Promise.resolve({ status: 503, body: "" }) : service.ask(request)) };
-    const later = new AppModel(standIn(environment(ivo, ""), { mode: "window", section: null, action: null }, { clerk: flaky, builtInRelay: relay.url }));
+    const backend = standIn(environment(ivo, ""), { mode: "window", section: null, action: null }, { clerk: flaky, builtInRelay: relay.url });
+    const http = backend.http;
+    let configs = 0;
+    backend.http = (request) => {
+      if (new URL(request.url).pathname === "/v1/config") configs++;
+      if (relayOffline) throw new Error("offline");
+      return http(request);
+    };
+    const later = new AppModel(backend);
     try {
       await later.start();
-      assert.equal(later.state.signedIn, false, "the sign-in service gave no answer at launch");
+      assert.equal(later.canSignIn, false);
+      assert.match(later.state.problem!, /could not be reached/);
+      relayOffline = false;
+      await Promise.all([later.refresh(), later.refresh()]);
+      assert.equal(configs, 2, "concurrent refreshes share the config request after launch");
+      assert.deepEqual([later.canSignIn, later.state.signedIn, later.state.problem], [true, false, null]);
+      later.set({ signingIn: true });
       down = false;
       await later.refresh();
-      assert.deepEqual([later.state.signedIn, later.state.email], [true, "pre@acme.test"], "the next refresh asks the sign-in service again");
+      assert.deepEqual([later.state.signedIn, later.state.signingIn, later.state.email], [true, false, "pre@acme.test"]);
     } finally {
       later.stop();
     }
@@ -916,6 +973,17 @@ test("updates: the app finds a newer release and has the client install it", { s
   await looking.start();
   await looking.checkForUpdates();
   assert.deepEqual(trays.at(-1)!.app.find((row) => row.id === "update"), { id: "update", text: "Update to 9.9.9" }, "the tray offers the release as soon as the app knows of it");
+  const backend = standIn(environment(hal, ""), { mode: "do", section: null, action: null });
+  let attempts = 0;
+  backend.tray = async (tray) => {
+    if (tray.app.some((row) => row.id === "update") && ++attempts === 1) throw new Error("Tray unavailable");
+  };
+  const retrying = new AppModel(backend);
+  await retrying.start();
+  await retrying.checkForUpdates();
+  await retrying.refresh();
+  await retrying.refresh();
+  assert.equal(attempts, 2, "the tray retries a failed write and keeps a successful one");
   assert.equal((await press(hal, "", "update")).update, "installed 9.9.9");
   assert.equal(readFileSync(join(hal.home, "installed-release"), "utf8"), "v9.9.9");
 

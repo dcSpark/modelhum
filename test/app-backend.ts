@@ -234,6 +234,7 @@ const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".j
 export const windowBuilt = (): boolean => existsSync(join(DIST, "index.html"));
 
 export interface WindowServer {
+  pageFor(backend: Backend): string;
   /**
    * The address of the window for one run: the environment of a test's machine, the section to
    * open on, and the action to do before it is drawn. The page reaches its stand-in by the run's
@@ -271,11 +272,15 @@ export async function windowServer(): Promise<WindowServer> {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   let next = 1;
+  const pageFor = (backend: Backend) => {
+    const run = `run${next++}`;
+    runs.set(run, backend);
+    return `${address}/?backend=${run}`;
+  };
   return {
+    pageFor,
     page(env, section, action, instead = {}, mode = "picture") {
-      const run = `run${next++}`;
-      runs.set(run, standIn(env, { mode, section, action }, instead));
-      return `${address}/?backend=${run}`;
+      return pageFor(standIn(env, { mode, section, action }, instead));
     },
     close: () =>
       new Promise<void>((resolve) => {

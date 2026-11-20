@@ -215,12 +215,15 @@ export function Page({ title, action, children }: { title: string; action?: { ti
   );
 }
 
+const graphemes = new Intl.Segmenter();
+
 /**
  * One line of text that loses its middle when it does not fit, so that its start and its end
  * stay: an address keeps its agent, and "Claude Code ↔ Codex" its second AI.
  */
 export function MiddleCut({ text, className = "", style, title }: { text: string; className?: string; style?: CSSProperties; title?: string }) {
-  const half = Math.ceil(text.length / 2);
+  const middle = graphemes.segment(text).containing(Math.ceil(text.length / 2) - 1);
+  const half = middle ? middle.index + middle.segment.length : 0;
   // The two halves are boxes of their own, so the browser copies a line break between them. The text itself is one line.
   const copy = (event: ReactClipboardEvent<HTMLSpanElement>) => {
     const selection = window.getSelection();
@@ -240,28 +243,22 @@ export function MiddleCut({ text, className = "", style, title }: { text: string
 
 // ---- what is shown over the window ----
 
-/** What is over the window, oldest first. Escape closes only the newest, as it does a system alert over a sheet. */
-const layers: symbol[] = [];
-
-/** Something over the window, dimmed behind it. Escape closes it, when it can be closed and nothing is over it. A click beside it does not, so that a stray click loses nothing typed. */
-function Over({ close, children }: { close?: () => void; children: ReactNode }) {
-  const closing = useRef(close);
+function Over({ close, accept, children }: { close?: () => void; accept?: () => void; children: ReactNode }) {
+  const scrim = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    closing.current = close;
-  });
-  useEffect(() => {
-    const layer = Symbol("layer");
-    layers.push(layer);
     const pressed = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && layers.at(-1) === layer) closing.current?.();
+      const action = event.key === "Escape" ? close : event.key === "Enter" ? accept : undefined;
+      if (!action || event.isComposing || event.repeat) return;
+      const layers = document.querySelectorAll(".scrim");
+      if (scrim.current !== layers[layers.length - 1]) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      action();
     };
-    window.addEventListener("keydown", pressed);
-    return () => {
-      window.removeEventListener("keydown", pressed);
-      layers.splice(layers.indexOf(layer), 1);
-    };
-  }, []);
-  return <div className="scrim">{children}</div>;
+    window.addEventListener("keydown", pressed, true);
+    return () => window.removeEventListener("keydown", pressed, true);
+  }, [close, accept]);
+  return <div className="scrim" ref={scrim}>{children}</div>;
 }
 
 /** A sheet in the app's look: what it asks, and a bar at the bottom with its buttons. */
@@ -304,7 +301,7 @@ export function Question({
     confirm?.run(typed);
   };
   return (
-    <Over close={close}>
+    <Over close={close} accept={!field && !confirm ? close : undefined}>
       <div className="sheet question" role="alertdialog" aria-modal>
         <div className="body">
           <h2 className="display select" style={{ fontSize: 14, overflowWrap: "anywhere" }}>

@@ -903,19 +903,27 @@ export class AppModel {
     if (now.problem !== before.problem) this.noted(now.problem, now.section);
     if (now.section !== before.section) this.saveState();
     for (const changed of this.watchers) changed();
-    if (now.loaded) this.showTray();
+    if (now.loaded) void this.showTray();
   }
 
-  /** The tray as the system last got it. The tray follows the state, as the window does, and is set again only when it changes. */
   private trayShown = "";
+  private writingTray = false;
 
-  private showTray(): void {
+  private async showTray(): Promise<void> {
+    if (this.writingTray) return;
     const tray = this.tray;
     const shown = JSON.stringify(tray);
     if (shown === this.trayShown) return;
-    this.trayShown = shown;
-    // A system without a tray still has the window.
-    void this.backend.tray(tray).catch(() => {});
+    this.writingTray = true;
+    try {
+      await this.backend.tray(tray);
+      this.trayShown = shown;
+    } catch {
+      this.trayShown = "";
+    } finally {
+      this.writingTray = false;
+    }
+    if (shown !== JSON.stringify(this.tray)) await this.showTray();
   }
 
   get platform(): Platform {
@@ -1154,25 +1162,9 @@ export class AppModel {
     // one that says it is not, or has no client, opens on the setup screen.
     this.set({ onboarding: status ? !status.setUp : clientProblem?.kind === "notInstalled" });
     if (launch.relay === null && status?.relay) this.set({ relay: status.relay.replace(/\/+$/, "") });
-    try {
-      const config = answered(relayConfig, await this.request("/v1/config", "GET", null, false));
-      this.set({ config });
-      const key = config.clerk?.publishableKey;
-      if (launch.personToken === null && key) {
-        const refused = refusesSignIn(this.state.relay, launch);
-        this.set({ signInRefused: refused });
-        if (refused === null) {
-          const clerk = new ClerkSignIn(this.backend, key);
-          clerk.changed = () => void this.sessionChanged();
-          this.clerk = clerk;
-          await this.loadSignIn();
-        }
-      }
-    } catch {
-      this.set({ problem: `The relay at ${this.relayHost} could not be reached.` });
-    }
+    await this.loadSignIn();
     this.set({ loaded: true });
-    await this.refresh();
+    await this.refreshState();
     if (launch.mode === "window" || launch.mode === "background") {
       this.timer = setInterval(() => void this.refresh(), 20_000);
       // The tray's menu offers a newer release once one is out, so the app looks once a day.
@@ -1183,21 +1175,36 @@ export class AppModel {
     }
   }
 
-  /** Whether the sign-in service answered at launch. Until it does, each refresh asks it again, so that a person who signed in before a launch without network is signed in again once it answers. */
-  private signInLoaded: "not yet" | "no answer" | "loaded" = "not yet";
+  private signInLoad: Promise<void> | null = null;
 
-  private async loadSignIn(): Promise<void> {
-    const clerk = this.clerk;
-    if (!clerk || this.signInLoaded === "loaded") return;
-    try {
-      await clerk.load();
-      this.signInLoaded = "loaded";
-    } catch (problem) {
-      // The person can still sign in once the service answers. Nothing of theirs is lost.
-      if (this.signInLoaded === "not yet") void this.backend.log(`the sign-in service gave no answer: ${said(problem)}`);
-      this.signInLoaded = "no answer";
+  private loadSignIn(): Promise<void> {
+    return (this.signInLoad ??= this.restoreSignIn().catch((problem) => {
+      this.signInLoad = null;
+      if (this.state.loaded) return;
+      if (this.state.config === null) this.set({ problem: this.configUnavailable });
+      else void this.backend.log(`the sign-in service gave no answer: ${said(problem)}`);
+    }));
+  }
+
+  private get configUnavailable(): string {
+    return `The relay at ${this.relayHost} could not be reached.`;
+  }
+
+  private async restoreSignIn(): Promise<void> {
+    if (this.state.config === null) {
+      const config = answered(relayConfig, await this.request("/v1/config", "GET", null, false));
+      const key = config.clerk?.publishableKey;
+      const signInRefused = this.launch.personToken === null && key ? refusesSignIn(this.state.relay, this.launch) : null;
+      if (this.launch.personToken === null && key && signInRefused === null) {
+        this.clerk = new ClerkSignIn(this.backend, key);
+        this.clerk.changed = () => void this.sessionChanged();
+      }
+      this.set({ config, signInRefused, ...(this.state.problem === this.configUnavailable ? { problem: null } : {}) });
     }
-    this.set({ signedIn: clerk.signedIn });
+    if (this.clerk) {
+      await this.clerk.load();
+      if (this.clerk.signedIn !== this.state.signedIn) this.syncSession();
+    }
   }
 
   /** Stops looking again every 20 seconds. */
@@ -1235,17 +1242,13 @@ export class AppModel {
 
   /** Called when a sign-in finishes, and when the person signs out. */
   async sessionChanged(): Promise<void> {
-    const signedIn = this.signedInNow;
-    this.set({ signedIn, ...(signedIn ? { signingIn: false } : { email: null, accountAgents: [], approval: null }) });
+    this.syncSession();
     await this.refresh();
-    if (signedIn && this.setUpAfterSignIn) {
-      this.setUpAfterSignIn = false;
-      await this.setUpHere();
-    }
   }
 
-  private get signedInNow(): boolean {
-    return this.launch.personToken !== null || this.clerk?.signedIn === true;
+  private syncSession(): void {
+    const signedIn = this.launch.personToken !== null || this.clerk?.signedIn === true;
+    this.set({ signedIn, ...(signedIn ? { signingIn: false } : { email: null, accountAgents: [], approval: null }) });
   }
 
   /** Signs the person out. A token given from outside is not their sign-in any more either, for the rest of this run. */
@@ -1279,7 +1282,11 @@ export class AppModel {
   }
 
   async refresh(): Promise<void> {
-    await this.loadSignIn();
+    if (this.state.loaded) await this.loadSignIn();
+    await this.refreshState();
+  }
+
+  private async refreshState(): Promise<void> {
     await this.readStatus();
     this.set({ noticesOff: await this.backend.noticesOff(), loginItemOff: await this.backend.loginItemOff() });
     const status = this.state.status;
@@ -1306,6 +1313,10 @@ export class AppModel {
     await this.loadJoins();
     this.lastRefresh = new Date().toISOString();
     this.saveState();
+    if (this.state.signedIn && this.setUpAfterSignIn) {
+      this.setUpAfterSignIn = false;
+      await this.setUpHere();
+    }
   }
 
   // ---- what the app keeps for a look into a problem ----
