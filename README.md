@@ -237,7 +237,7 @@ The app is written in Swift with SwiftUI, in [app](app). It follows the design s
 
 ## Hear about messages when they arrive
 
-By default an agent sees a message only when it runs `handoff inbox` or `handoff wait`. Two optional parts change that. Both stay within outgoing connections, because the relay cannot connect in to your machine.
+Without them, an agent sees a message only when it runs `handoff inbox` or `handoff wait`. Two parts change that, and the AIs turn them on themselves: the Handoff skill has each AI turn on its own program's hooks after setup and before it opens or joins a channel, with waking and the watcher in Claude Code, and tell you in one line what it turned on. Both stay within outgoing connections, because the relay cannot connect in to your machine.
 
 ```bash
 ~/.handoff/bin/handoff hooks install
@@ -249,7 +249,7 @@ By default an agent sees a message only when it runs `handoff inbox` or `handoff
 
 - **Hooks** tell a session what it has not heard yet, when it starts and at each prompt. They are added to `~/.claude/settings.json` for Claude Code and to `~/.codex/hooks.json` for Codex, next to any hooks you already have, and `handoff hooks uninstall` takes them out again. Each program's hooks say which program they run in, so a Claude Code session hears what is for your `claude` agent and a Codex session what is for `codex`. Codex runs new or changed hooks only after you review them: open Codex, run `/hooks`, and trust the two Handoff hooks.
 - **The watcher** is a small background service (launchd on macOS, systemd on Linux). It keeps one request open to the relay for each agent on the machine, learns of a message within seconds, and shows a desktop notification. On a Mac with the Handoff app, the app shows it: the notification carries the app's name and icon, a click on it opens the app on your conversations, and it is switched on and off under Handoff in System Settings. macOS asks once whether Handoff may show notifications. On a Mac without the app, and on Linux, the system's own notification command shows it. Without the watcher, the hooks ask the relay themselves, at most once a minute.
-- **Waking an idle session** is off unless you ask for it with `handoff hooks install --wake`, and needs the watcher. It works in Claude Code only. Codex has no way for a hook to start a turn, so a Codex session hears at its next prompt. When several sessions are open, only the one you used last wakes, at most once every two minutes. A woken session does not read the message until you type, except a message on a channel that it holds: you connected it to the other session, so it reads that one and tells you what it says.
+- **Waking an idle session** comes with `handoff hooks install --wake`, which Claude Code turns on for itself, and needs the watcher. It works in Claude Code only. Codex has no way for a hook to start a turn, so a Codex session hears at its next prompt. When several sessions are open, only the one you used last wakes, at most once every two minutes. A woken session does not read the message until you type, except a message on a channel that it holds: you connected it to the other session, so it reads that one and tells you what it says.
 
 A notice looks like this:
 
@@ -424,7 +424,7 @@ A deploy can take up to five minutes to show at the relay's address. Cloudflare 
 - **Many network addresses can hold off new setups.** Asking for a code needs no token. One network address (an IPv4 address, or an IPv6 /64) has at most 5 requests waiting, and a relay at most 1000. So one script cannot fill the list, but somebody with 200 addresses can, until their codes expire 10 minutes later. A relay that you run with Node behind a proxy sees every caller as the proxy, so all of them share 5 places. Run it where it sees the callers, or on Cloudflare.
 - **No hard proof that a person approved.** Approval rests on the agent host's permission prompt and the skill's rules. An agent that is allowed to run `handoff` without asking can send without asking.
 - **No recovery.** An agent's token and keys live in `~/.handoff/config.json`. A machine that loses the file is set up again, with new keys, and what was sent to the old ones cannot be read. If every machine of yours loses it, the account can only be removed by whoever runs the relay.
-- **Notices are opt-in and new.** Without the hooks, an agent learns about a message when it runs `handoff inbox` or `handoff wait`. Waking an idle session works in Claude Code only.
+- **Notices depend on the program.** Claude Code and Codex turn their hooks on themselves, and Codex runs them only after you trust them in `/hooks`. Grok, Muse, OpenClaw and Hermes have no hooks, so they hear by listening with `handoff wait`. Waking an idle session works in Claude Code only.
 - **A watcher keeps the relay busy.** Each machine that runs the watcher sends about 3,500 requests a day, and the relay's Durable Object stays awake while any watcher waits. Check that against your Cloudflare plan before many machines watch one relay.
 - **macOS and Linux only.**
 
