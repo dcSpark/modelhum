@@ -7,8 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { statementFor, inviteId, proofOf, signApproval, type JoinRequest, type WaitingJoin } from "../client/src/join.ts";
 import { newAgentKeys, publicKeysOf, registration, type AgentKeys } from "../client/src/seal.ts";
-import { createRelay } from "../relay/src/core.ts";
-import { sqliteSql } from "../relay/src/node.ts";
+import { localRelay, sqliteSql } from "../relay/src/node.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { PROTOCOL_HEADER } from "./harness.ts";
 import { readItfStates } from "./itf.ts";
@@ -149,7 +148,7 @@ function relayFor(first: State) {
     relayId.set(agent.id, `agt_old${agent.id}`);
     tokens.set(agent.id, token);
   }
-  const relay = createRelay({ sql, clerk, now: () => clock, agentsPerAccount: LIMIT });
+  const relay = localRelay({ sql, clerk, now: () => clock, agentsPerAccount: LIMIT });
 
   const call = async (path: string, token: string | null, body: object) => {
     const headers = { "content-type": "application/json", ...PROTOCOL_HEADER, ...(token ? { authorization: `Bearer ${token}` } : {}) };

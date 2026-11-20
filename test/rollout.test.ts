@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, test } from "node:test";
-import { createRelay, type RelayOptions } from "../relay/src/core.ts";
+import type { RelayOptions } from "../relay/src/core.ts";
 import { localRelay, serve, sqliteSql } from "../relay/src/node.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { BIN, BIN_ARGS, messageId, PROTOCOL_HEADER } from "./harness.ts";
@@ -260,7 +260,7 @@ test("upgrade: mail to the person from before devices stays with the agents that
   const person = (email: string) => signedIn(() => clock, email);
 
   const old = (await import(pathToFileURL(join(OLD!, "lite/relay/src/node.ts")).href)) as { sqliteSql: typeof sqliteSql };
-  const { createRelay: createOldRelay } = (await import(pathToFileURL(join(OLD!, "lite/relay/src/core.ts")).href)) as { createRelay: typeof createRelay };
+  const { createRelay: createOldRelay } = (await import(pathToFileURL(join(OLD!, "lite/relay/src/core.ts")).href)) as { createRelay: (options: RelayOptions) => { handle(request: Request): Promise<Response> } };
   const before = old.sqliteSql(file);
   const was = caller(createOldRelay({ sql: before, now, clerk }));
   const claude = (await was("POST", "/v1/agents", person("ana@acme.test"), { name: "claude" })).body.token as string;
