@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, test } from "node:test";
 import { createRelay, type RelayOptions } from "../relay/src/core.ts";
-import { serve, sqliteSql } from "../relay/src/node.ts";
+import { localRelay, serve, sqliteSql } from "../relay/src/node.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { BIN, BIN_ARGS, messageId, PROTOCOL_HEADER } from "./harness.ts";
 
@@ -280,7 +280,7 @@ test("upgrade: mail to the person from before devices stays with the agents that
 
   const sql = sqliteSql(file);
   cleanups.push(async () => sql.close());
-  const call = caller(createRelay({ sql, now, clerk }));
+  const call = caller(localRelay({ sql, now, clerk }));
   const listed = async (token: string, all = false) => ((await call("GET", `/v1/inbox${all ? "?all=1" : ""}`, token)).body.messages as { id: string }[]).map((m) => m.id);
   for (const agent of [claude, codex]) {
     const again = await call("GET", `/v1/messages/${read}`, agent);
