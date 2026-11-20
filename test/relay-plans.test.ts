@@ -57,5 +57,11 @@ test("S-11: no request on a message's way reads a whole table", async () => {
       .map((step) => `${step.detail} <- ${query.replace(/\s+/g, " ").trim()}`),
   );
   assert.ok(seen.size > 10, "the relay ran its queries through the recorded database");
+  const ran = (pattern: RegExp) => [...seen.keys()].some((query) => pattern.test(query));
+  assert.deepEqual(
+    [ran(/^INSERT INTO outbox/), ran(/^SELECT from_account FROM messages WHERE owner = \? AND id = \?/), ran(/^UPDATE messages SET delivered_at = COALESCE/), ran(/^DELETE FROM outbox/)],
+    [true, true, true, true],
+    "the queries of a delivery to the reader's mailbox and of the receipts back are among them",
+  );
   assert.deepEqual(scans, []);
 });

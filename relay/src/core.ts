@@ -24,6 +24,8 @@ export interface RelayOptions {
   now?: () => number;
   maxWaitMs?: number;
   agentsPerAccount?: number;
+  /** How a call from one part of the relay reaches a mailbox. A test gives a way that fails, to see the call kept and tried again (rule S-6). */
+  between?: (mailboxes: Mailboxes) => Mailboxes;
 }
 
 export interface Reply {
@@ -36,6 +38,50 @@ export interface Outgoing {
   envelope: Envelope;
   channel: "join" | "resume" | null;
   bytes: number;
+}
+
+export type AccountId = string & { readonly brand: "AccountId" };
+
+/** A message that the sender's mailbox stored and gives the reader's mailbox to store. The agents are those that the sender's mailbox found. */
+export interface Delivery {
+  from: { account: AccountId; agent: string };
+  to: { account: AccountId; agent: string };
+  sealed: Sealed;
+  envelope: Envelope;
+  channel: Outgoing["channel"];
+  bytes: number;
+  /** When the sender's mailbox took the message. Both records keep it, so they expire together. */
+  at: number;
+}
+
+/** A reader's mailbox's word to the sender's that a message was delivered, and read when read is set. */
+export interface Receipt {
+  id: string;
+  reader: AccountId;
+  delivered: number;
+  read: number | null;
+}
+
+/** One end of a channel tells the other end's mailbox when the channel closes (rule A-21). */
+export interface Closing {
+  thread: string;
+  by: AccountId;
+  at: number;
+}
+
+/** A refusal that the reader's mailbox gives a delivery. It is the send's answer. */
+export type Refusal = Reply;
+
+/** One account's messages. Each call is plain data, and can be repeated with no other effect (rule S-6). */
+export interface Mailbox {
+  /** From the sender's mailbox. null when the message is stored, also when it was stored before. */
+  deliver(delivery: Delivery): Promise<Refusal | null>;
+  receipts(batch: Receipt[]): Promise<void>;
+  closes(closing: Closing): Promise<void>;
+}
+
+export interface Mailboxes {
+  of(account: AccountId): Mailbox;
 }
 
 export interface Core {
@@ -128,17 +174,38 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS contact_requests_to ON contact_requests (to_email, state)`,
   `CREATE TABLE IF NOT EXISTS contacts (
      owner TEXT NOT NULL, peer TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (owner, peer))`,
-  `CREATE TABLE IF NOT EXISTS messages (
-     id TEXT PRIMARY KEY, thread TEXT NOT NULL, from_account TEXT NOT NULL, to_account TEXT NOT NULL,
+];
+
+// A message between two accounts has two records, the sender's and the reader's, and one
+// between two agents of one account has one. owner is the account whose record it is. The
+// reader's record holds when the message was delivered and read, and the sender's learns it
+// from receipts. refused is the error with which the reader's mailbox refused a delivery that
+// was tried again. A row without an owner is from before records had one, and is given its
+// owners when the relay starts.
+const MESSAGES_TABLE = `CREATE TABLE IF NOT EXISTS messages (
+     owner TEXT, id TEXT NOT NULL, thread TEXT NOT NULL, from_account TEXT NOT NULL, to_account TEXT NOT NULL,
      title TEXT NOT NULL, body TEXT NOT NULL, re TEXT, bytes INTEGER NOT NULL,
      created_at INTEGER NOT NULL, delivered_at INTEGER, read_at INTEGER,
-     from_agent TEXT, to_agent TEXT, sealed TEXT, envelope TEXT)`,
-  `CREATE INDEX IF NOT EXISTS messages_to ON messages (to_account, read_at, created_at)`,
-  `CREATE INDEX IF NOT EXISTS messages_from ON messages (from_account, created_at)`,
-  `CREATE INDEX IF NOT EXISTS messages_thread ON messages (thread)`,
-  // The two agents of a channel, by its thread, kept after its messages expire and until one of
-  // them is removed.
-  `CREATE TABLE IF NOT EXISTS channel_routes (thread TEXT PRIMARY KEY, first_agent TEXT NOT NULL, second_agent TEXT NOT NULL, closes_at INTEGER)`,
+     from_agent TEXT, to_agent TEXT, sealed TEXT, envelope TEXT, refused TEXT,
+     PRIMARY KEY (owner, id))`;
+
+const MESSAGE_COLUMNS = "id, thread, from_account, to_account, title, body, re, bytes, created_at, delivered_at, read_at, from_agent, to_agent, sealed, envelope";
+
+// The two agents of a channel, by its thread, kept after its messages expire and until one of
+// them is removed. Each of the two accounts keeps its own, and peer is the other account, or
+// null when both agents are the owner's.
+const ROUTES_TABLE = `CREATE TABLE IF NOT EXISTS channel_routes (
+     owner TEXT NOT NULL, thread TEXT NOT NULL, first_agent TEXT NOT NULL, second_agent TEXT NOT NULL, closes_at INTEGER, peer TEXT,
+     PRIMARY KEY (owner, thread))`;
+
+const MAILBOX_SCHEMA = [
+  `CREATE INDEX IF NOT EXISTS messages_inbox ON messages (owner, to_account, read_at, created_at)`,
+  `CREATE INDEX IF NOT EXISTS messages_sent ON messages (owner, from_account, created_at)`,
+  `CREATE INDEX IF NOT EXISTS messages_threads ON messages (owner, thread)`,
+  // The calls from one part to another that must not be lost (rule S-6). owner is the part that
+  // makes the call, and target the account whose mailbox it calls.
+  `CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY, owner TEXT NOT NULL, target TEXT NOT NULL, call TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS outbox_of ON outbox (owner, seq)`,
 ];
 
 export const INSTALLER_DOWNLOADS_LINE = 'DOWNLOADS="${HANDOFF_DOWNLOADS:-}"';
@@ -255,6 +322,7 @@ interface Me extends Account {
 }
 
 interface MessageRow {
+  owner: string;
   id: string;
   thread: string;
   from_account: string;
@@ -270,6 +338,23 @@ interface MessageRow {
   created_at: number;
   delivered_at: number | null;
   read_at: number | null;
+  refused: string | null;
+}
+
+interface RouteRow {
+  first_agent: string;
+  second_agent: string;
+  closes_at: number | null;
+  peer: string | null;
+}
+
+/** An entry of the outbox: a call that the part named owner makes to the mailbox of target. */
+type OutboxCall = { deliver: Delivery } | { receipts: Receipt[] } | { closes: Closing };
+
+interface OutboxEntry {
+  seq: number;
+  target: AccountId;
+  call: OutboxCall;
 }
 
 type Participants = Pick<MessageRow, "from_account" | "from_agent" | "to_account" | "to_agent">;
@@ -530,7 +615,7 @@ function fullAddressIn(raw: unknown): Address {
 
 const keysOf = (agent: Agent): PublicKeys | null => (agent.sign_key !== null && agent.box_key !== null ? { sign: agent.sign_key, box: agent.box_key } : null);
 
-function resolve(agents: Agent[], address: Address): Agent | undefined {
+function resolve<A extends Pick<Agent, "device" | "name" | "identity_default" | "device_default">>(agents: A[], address: Address): A | undefined {
   switch (address.form) {
     case "identity":
       return agents.find((a) => a.identity_default === 1);
@@ -539,6 +624,15 @@ function resolve(agents: Agent[], address: Address): Agent | undefined {
     case "agent":
       return agents.find((a) => a.device === address.device && a.name === address.agent);
   }
+}
+
+const notAContact = () => new HttpError(403, "not_a_contact", "that person is not a contact yet; both of you have to agree first");
+
+function reached<A extends Pick<Agent, "device" | "name" | "identity_default" | "device_default">>(account: { email: string }, theirs: A[], address: Address): A {
+  const agent = resolve(theirs, address);
+  if (agent) return agent;
+  const known = theirs.length === 0 ? `${account.email} has no agent` : `the agents of ${account.email} are ${theirs.map((a) => fullAddress(account.email, a)).join(", ")}`;
+  throw new HttpError(404, "no_such_agent", `${addressText(address)} reaches no agent; ${known}`);
 }
 
 function promotions(agents: Agent[]): { identity: Agent | undefined; devices: Agent[] } {
@@ -655,7 +749,7 @@ export function createRelay(opts: RelayOptions): Relay {
   }
   if (has("SELECT agent FROM link_requests LIMIT 1") && !has("SELECT agents FROM link_requests LIMIT 1")) sql.run("DROP TABLE link_requests");
   if (has("SELECT code_hash FROM agent_invites LIMIT 1") && !has("SELECT maker FROM agent_invites LIMIT 1")) sql.run("DROP TABLE agent_invites");
-  for (const statement of SCHEMA) sql.run(statement);
+  for (const statement of [...SCHEMA, MESSAGES_TABLE, ROUTES_TABLE]) sql.run(statement);
 
   for (const column of ["from_agent", "to_agent", "sealed", "envelope"]) {
     if (!has(`SELECT ${column} FROM messages LIMIT 1`)) sql.run(`ALTER TABLE messages ADD COLUMN ${column} TEXT`);
@@ -688,6 +782,36 @@ export function createRelay(opts: RelayOptions): Relay {
       }
     });
   }
+  giveRecordsOwners();
+  for (const statement of MAILBOX_SCHEMA) sql.run(statement);
+
+  /** Moves what the relay stored before records had owners: each message gets the reader's record and, between two accounts, the sender's, and each channel a route for each of its accounts. */
+  function giveRecordsOwners(): void {
+    const tables = { messages: !has("SELECT owner FROM messages LIMIT 1"), routes: !has("SELECT owner FROM channel_routes LIMIT 1") };
+    sql.tx(() => {
+      if (tables.messages) {
+        sql.run("ALTER TABLE messages RENAME TO messages_before_owners");
+        sql.run(MESSAGES_TABLE);
+        sql.run(`INSERT INTO messages (owner, ${MESSAGE_COLUMNS}) SELECT NULL, ${MESSAGE_COLUMNS} FROM messages_before_owners`);
+        sql.run("DROP TABLE messages_before_owners");
+      }
+      sql.run(`INSERT OR IGNORE INTO messages (owner, ${MESSAGE_COLUMNS}) SELECT from_account, ${MESSAGE_COLUMNS} FROM messages WHERE owner IS NULL AND from_account != to_account`);
+      sql.run("UPDATE OR IGNORE messages SET owner = to_account WHERE owner IS NULL");
+      sql.run("DELETE FROM messages WHERE owner IS NULL");
+      if (tables.routes) {
+        sql.run("ALTER TABLE channel_routes RENAME TO channel_routes_before_owners");
+        sql.run(ROUTES_TABLE);
+        for (const [owner, peer] of [["a", "b"], ["b", "a"]]) {
+          sql.run(
+            `INSERT OR IGNORE INTO channel_routes (owner, thread, first_agent, second_agent, closes_at, peer)
+             SELECT ${owner}.account, r.thread, r.first_agent, r.second_agent, r.closes_at, NULLIF(${peer}.account, ${owner}.account)
+             FROM channel_routes_before_owners r JOIN agents a ON a.id = r.first_agent JOIN agents b ON b.id = r.second_agent`,
+          );
+        }
+        sql.run("DROP TABLE channel_routes_before_owners");
+      }
+    });
+  }
 
   const waiters = new Map<string, Set<() => void>>();
   function notify(account: string): void {
@@ -717,7 +841,6 @@ export function createRelay(opts: RelayOptions): Relay {
   function cleanup(force = false): void {
     const t = now();
     if (!force && t - lastCleanup < CLEANUP_INTERVAL_MS) return;
-    sql.run("DELETE FROM messages WHERE created_at <= ?", oldestKept());
     sql.run("DELETE FROM contact_requests WHERE state != 'pending' AND closed_at < ?", t - LIMITS.keepDays * DAY);
     sql.run("DELETE FROM agent_invites WHERE expires_at IS NOT NULL AND expires_at < ?", t);
     sql.run("DELETE FROM join_requests WHERE expires_at < ?", t);
@@ -933,8 +1056,8 @@ export function createRelay(opts: RelayOptions): Relay {
 
   function legacyMail(account: string): void {
     sql.run(
-      "UPDATE messages SET to_agent = (SELECT id FROM agents WHERE account = ? AND identity_default = 1) WHERE to_account = ? AND to_agent IS NULL AND read_at IS NULL",
-      account, account,
+      "UPDATE messages SET to_agent = (SELECT id FROM agents WHERE account = ? AND identity_default = 1) WHERE owner = ? AND to_account = ? AND to_agent IS NULL AND read_at IS NULL",
+      account, account, account,
     );
   }
 
@@ -955,10 +1078,10 @@ export function createRelay(opts: RelayOptions): Relay {
       at: row.created_at,
       from: { ...side(from, agentOfMessage(row.from_agent)), verified: (from?.verified_at ?? null) !== null && row.created_at >= from!.verified_at! },
       to: { ...side(to, reader), verified: (to?.verified_at ?? null) !== null },
-      state: row.read_at !== null ? "read" : row.to_agent !== null && reader?.here !== 1 ? "undelivered" : row.delivered_at !== null ? "delivered" : "queued",
+      state: row.read_at !== null ? "read" : row.refused !== null || (row.to_agent !== null && reader?.here !== 1) ? "undelivered" : row.delivered_at !== null ? "delivered" : "queued",
       toYou: receives(row, viewer),
       contactSince: own ? null : contactSince(viewer.id, viewer.id === row.to_account ? row.from_account : row.to_account),
-      channel: sql.all("SELECT 1 FROM channel_routes WHERE thread = ?", row.thread).length > 0,
+      channel: sql.all("SELECT 1 FROM channel_routes WHERE owner = ? AND thread = ?", viewer.id, row.thread).length > 0,
     };
   }
 
@@ -1473,16 +1596,8 @@ export function createRelay(opts: RelayOptions): Relay {
 
   function reach(me: Me, address: Address): { account: Account; agent: Agent } {
     const account = address.email === me.email ? me : accountByEmail(address.email);
-    if (!account || !mayWriteTo(me, account)) {
-      throw new HttpError(403, "not_a_contact", "that person is not a contact yet; both of you have to agree first");
-    }
-    const theirs = agentsOf(account.id);
-    const agent = resolve(theirs, address);
-    if (!agent) {
-      const known = theirs.length === 0 ? `${account.email} has no agent` : `the agents of ${account.email} are ${theirs.map((a) => fullAddress(account.email, a)).join(", ")}`;
-      throw new HttpError(404, "no_such_agent", `${addressText(address)} reaches no agent; ${known}`);
-    }
-    return { account, agent };
+    if (!account || !mayWriteTo(me, account)) throw notAContact();
+    return { account, agent: reached(account, agentsOf(account.id), address) };
   }
 
   function keysToWriteTo(account: Account, agent: Agent): PublicKeys {
@@ -1607,27 +1722,72 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(200, { state: "removed" });
   }
 
-  function sendMessage(agentHash: string | null, { sealed, envelope, channel, bytes }: Outgoing): Reply {
+  const duplicate = (id: string) => new HttpError(409, "duplicate", `a message with the id ${id} was sent already`);
+  const keysChanged = (to: string) => new HttpError(409, "keys_changed", `${to} has other keys than the message was encrypted for; look its keys up again`);
+  const channelExpired = () => new HttpError(409, "channel_expired", "the relay has no record of these channel endpoints. Open a new channel with handoff create-channel-here and connect its other session.");
+  const threadTaken = () => new HttpError(409, "thread_taken", "a new conversation has a thread id of its own");
+
+  const routeOf = (owner: string, thread: string): RouteRow | undefined =>
+    sql.all<RouteRow>("SELECT first_agent, second_agent, closes_at, peer FROM channel_routes WHERE owner = ? AND thread = ?", owner, thread)[0];
+  const threadUsed = (owner: string, thread: string) => sql.all("SELECT id FROM messages WHERE owner = ? AND thread = ? LIMIT 1", owner, thread).length > 0;
+
+  /** A message on a channel, or a reply in one, goes between the channel's two agents, and only before it closes (rule A-21). */
+  function checkRoute(route: RouteRow | undefined, envelope: Envelope, channel: Outgoing["channel"], from: string, to: string): void {
+    if (!route || (envelope.re === null && channel !== "resume")) return;
+    const [a, b] = [route.first_agent, route.second_agent];
+    if (!((a === from && b === to) || (b === from && a === to))) throw new HttpError(409, "not_channel_peer", "a channel stays between the two agents that connected it");
+    if (route.closes_at !== null && route.closes_at <= now()) {
+      throw new HttpError(409, "channel_closed", `this channel was closed at ${new Date(route.closes_at).toISOString()}. Open a new one with handoff create-channel-here.`);
+    }
+  }
+
+  /** Stores an account's record of a message, and the account's route of the channel that the message starts. */
+  function store(owner: AccountId, d: Delivery): void {
+    const { envelope } = d;
+    if (d.channel === "join" && !routeOf(owner, envelope.thread)) {
+      const peer = d.from.account === owner ? d.to.account : d.from.account;
+      sql.run(
+        "INSERT INTO channel_routes (owner, thread, first_agent, second_agent, peer) VALUES (?, ?, ?, ?, ?)",
+        owner, envelope.thread, d.from.agent, d.to.agent, peer === owner ? null : peer,
+      );
+    }
+    sql.run(
+      "INSERT INTO messages (owner, id, thread, from_account, to_account, title, body, re, bytes, created_at, from_agent, to_agent, sealed, envelope) VALUES (?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?)",
+      owner, envelope.id, envelope.thread, d.from.account, d.to.account, envelope.re, d.bytes, d.at, d.from.agent, d.to.agent, JSON.stringify(d.sealed), JSON.stringify(envelope),
+    );
+  }
+
+  /** Takes back the sender's record of a delivery that the reader's mailbox refused while the send waited, with the route that it made. */
+  function withdraw(owner: AccountId, d: Delivery): void {
+    sql.run("DELETE FROM messages WHERE owner = ? AND id = ?", owner, d.envelope.id);
+    unroute(owner, d);
+  }
+
+  /** Marks the sender's record of a delivery that the reader's mailbox refused when it was tried again: the send was answered already (rule S-8). */
+  function refuse(owner: AccountId, d: Delivery, refusal: Refusal): void {
+    sql.run("UPDATE messages SET refused = ? WHERE owner = ? AND id = ?", String(refusal.body.error ?? refusal.status), owner, d.envelope.id);
+    unroute(owner, d);
+  }
+
+  function unroute(owner: AccountId, d: Delivery): void {
+    if (d.channel !== "join") return;
+    sql.run("DELETE FROM channel_routes WHERE owner = ? AND thread = ? AND first_agent = ? AND second_agent = ?", owner, d.envelope.thread, d.from.agent, d.to.agent);
+  }
+
+  /** Checks a send in the sender's mailbox and stores the sender's record. A message to another account waits in the outbox for the reader's mailbox. */
+  function take(agentHash: string | null, { sealed, envelope, channel, bytes }: Outgoing): { reply: Reply; owner: AccountId; delivery: OutboxEntry | null } {
     const me = authenticate({ agentHash });
+    const owner = me.id as AccountId;
     const from = fullAddress(me.email, me.agent);
     if (envelope.from !== from) throw new HttpError(409, "address_changed", `this agent's full address is ${from}, and a message is signed as from that address`);
-    if (sql.all("SELECT id FROM messages WHERE id = ?", envelope.id).length > 0) throw new HttpError(409, "duplicate", `a message with the id ${envelope.id} was sent already`);
+    if (sql.all("SELECT id FROM messages WHERE owner = ? AND id = ?", owner, envelope.id).length > 0) throw duplicate(envelope.id);
 
     const { account: to, agent } = reach(me, fullAddressIn(envelope.to));
-    const route = sql.all<{ first_agent: string; second_agent: string; closes_at: number | null }>("SELECT first_agent, second_agent, closes_at FROM channel_routes WHERE thread = ?", envelope.thread)[0];
-    if (route && (envelope.re !== null || channel === "resume")) {
-      const [a, b] = [route.first_agent, route.second_agent];
-      if (!((a === me.agent.id && b === agent.id) || (b === me.agent.id && a === agent.id))) {
-        throw new HttpError(409, "not_channel_peer", "a channel stays between the two agents that connected it");
-      }
-      if (route.closes_at !== null && route.closes_at <= now()) {
-        throw new HttpError(409, "channel_closed", `this channel was closed at ${new Date(route.closes_at).toISOString()}. Open a new one with handoff create-channel-here.`);
-      }
-    }
-
+    const route = routeOf(owner, envelope.thread);
+    checkRoute(route, envelope, channel, me.agent.id, agent.id);
     if (envelope.re !== null) {
       legacyMail(me.id);
-      const parent = sql.all<MessageRow>("SELECT * FROM messages WHERE id = ? AND created_at > ?", envelope.re, oldestKept())[0];
+      const parent = sql.all<MessageRow>("SELECT * FROM messages WHERE owner = ? AND id = ? AND created_at > ?", owner, envelope.re, oldestKept())[0];
       const other = parent && replyTarget(parent, me.id, me.agent.id);
       if (!parent || !other) throw new HttpError(400, "bad_re", "--re must name a message that this agent sent or received");
       if (agent.id !== other.agent) {
@@ -1637,34 +1797,155 @@ export function createRelay(opts: RelayOptions): Relay {
       }
       if (envelope.thread !== parent.thread) throw new HttpError(400, "bad_thread", `a reply to ${parent.id} is in its conversation, ${parent.thread}`);
     } else if (channel === "resume") {
-      if (!route) throw new HttpError(409, "channel_expired", "the relay has no record of these channel endpoints. Open a new channel with handoff create-channel-here and connect its other session.");
-    } else if (route || sql.all("SELECT id FROM messages WHERE thread = ? LIMIT 1", envelope.thread).length > 0) {
-      throw new HttpError(409, "thread_taken", "a new conversation has a thread id of its own");
+      // A channel with another account is known to its mailbox too, which answers for it.
+      if (!route && to.id === me.id) throw channelExpired();
+    } else if (route || threadUsed(owner, envelope.thread)) {
+      throw threadTaken();
     }
 
     const toKeys = keysToWriteTo(to, agent);
     if (!keysOf(me.agent)) throw new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet, which handoff does once it is up to date. Run: handoff update");
-    if (envelope.toBox !== toKeys.box) throw new HttpError(409, "keys_changed", `${envelope.to} has other keys than the message was encrypted for; look its keys up again`);
+    if (envelope.toBox !== toKeys.box) throw keysChanged(envelope.to);
 
-    const recent = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE from_account = ? AND created_at > ?", me.id, now() - DAY)[0]?.n ?? 0;
+    const recent = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE owner = ? AND from_account = ? AND created_at > ?", owner, owner, now() - DAY)[0]?.n ?? 0;
     if (recent >= LIMITS.messagesPerDay) throw new HttpError(429, "rate_limited", "too many messages today");
-    cleanup();
-    if (channel && !route) sql.run("INSERT INTO channel_routes (thread, first_agent, second_agent) VALUES (?, ?, ?)", envelope.thread, me.agent.id, agent.id);
-    sql.run(
-      "INSERT INTO messages (id, thread, from_account, to_account, title, body, re, bytes, created_at, from_agent, to_agent, sealed, envelope) VALUES (?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?)",
-      envelope.id, envelope.thread, me.id, to.id, envelope.re, bytes, now(), me.agent.id, agent.id, JSON.stringify(sealed), JSON.stringify(envelope),
-    );
-    notify(to.id);
-    return { status: 201, body: { id: envelope.id, thread: envelope.thread, state: "queued", to: { email: to.email, device: agent.device, agent: agent.name, address: fullAddress(to.email, agent) } } };
+    const delivery: Delivery = { from: { account: owner, agent: me.agent.id }, to: { account: to.id as AccountId, agent: agent.id }, sealed, envelope, channel, bytes, at: now() };
+    store(owner, delivery);
+    const reply = { status: 201, body: { id: envelope.id, thread: envelope.thread, state: "queued", to: { email: to.email, device: agent.device, agent: agent.name, address: fullAddress(to.email, agent) } } };
+    if (to.id === me.id) {
+      notify(me.id);
+      return { reply, owner, delivery: null };
+    }
+    return { reply, owner, delivery: post(owner, delivery.to.account, { deliver: delivery }) };
   }
+
+  async function sendMessage(agentHash: string | null, outgoing: Outgoing): Promise<Reply> {
+    let taken: ReturnType<typeof take>;
+    try {
+      taken = sql.tx(() => take(agentHash, outgoing));
+    } catch (e) {
+      return replyOf(e);
+    }
+    const { reply, owner, delivery } = taken;
+    if (delivery === null) return reply;
+    const answer = await carry(delivery);
+    if (answer === undefined) return reply;
+    sql.tx(() => {
+      if (answer !== null && "deliver" in delivery.call) withdraw(owner, delivery.call.deliver);
+      forget(owner, delivery);
+    });
+    return answer ?? reply;
+  }
+
+  /** The reader's mailbox takes a delivery: from a contact, for one of its agents with the keys that it was encrypted for, on a thread that it may use. */
+  function accept(owner: AccountId, d: Delivery): void {
+    const held = sql.all<{ from_account: string }>("SELECT from_account FROM messages WHERE owner = ? AND id = ?", owner, d.envelope.id)[0];
+    if (held) {
+      if (held.from_account === d.from.account) return;
+      throw duplicate(d.envelope.id);
+    }
+    const me = accountById(owner);
+    if (!me || contactSince(owner, d.from.account) === null) throw notAContact();
+    const address = fullAddressIn(d.envelope.to);
+    const mine = agentsOf(owner);
+    const agent = reached(me, address.email === me.email ? mine : [], address);
+    if (agent.id !== d.to.agent) throw keysChanged(d.envelope.to);
+    if (d.envelope.toBox !== keysToWriteTo(me, agent).box) throw keysChanged(d.envelope.to);
+    const route = routeOf(owner, d.envelope.thread);
+    checkRoute(route, d.envelope, d.channel, d.from.agent, d.to.agent);
+    if (d.envelope.re === null) {
+      if (d.channel === "resume") {
+        if (!route) throw channelExpired();
+      } else if (route || threadUsed(owner, d.envelope.thread)) {
+        throw threadTaken();
+      }
+    }
+    store(owner, d);
+  }
+
+  /** Holds a call to another mailbox in the outbox, in the transaction of the change that makes it. */
+  function post(owner: string, target: AccountId, call: OutboxCall): OutboxEntry {
+    const [row] = sql.all<{ seq: number }>("INSERT INTO outbox (owner, target, call) VALUES (?, ?, ?) RETURNING seq", owner, target, JSON.stringify(call));
+    return { seq: row!.seq, target, call };
+  }
+
+  const forget = (owner: string, entry: OutboxEntry) => sql.run("DELETE FROM outbox WHERE owner = ? AND seq = ?", owner, entry.seq);
+
+  /** Makes a call that the outbox holds. undefined when the mailbox could not be reached: the call stays, and cleanup tries it again (rule S-6). */
+  async function carry(entry: OutboxEntry): Promise<Refusal | null | undefined> {
+    const mailbox = peers.of(entry.target);
+    try {
+      const { call } = entry;
+      if ("deliver" in call) return await mailbox.deliver(call.deliver);
+      if ("receipts" in call) await mailbox.receipts(call.receipts);
+      else await mailbox.closes(call.closes);
+      return null;
+    } catch (e) {
+      console.error(`relay: a call to the mailbox of ${entry.target} failed and waits for cleanup:`, e instanceof Error ? e.message : e);
+      return undefined;
+    }
+  }
+
+  async function carryAll(owner: string, entries: OutboxEntry[]): Promise<void> {
+    for (const entry of entries) if ((await carry(entry)) !== undefined) forget(owner, entry);
+  }
+
+  /** Tries again what an owner's outbox holds. A delivery that is refused now leaves its message undelivered. */
+  async function retry(owner: AccountId): Promise<void> {
+    const held = sql.all<{ seq: number; target: AccountId; call: string }>("SELECT seq, target, call FROM outbox WHERE owner = ? ORDER BY seq", owner);
+    for (const entry of held.map((row) => ({ ...row, call: JSON.parse(row.call) as OutboxCall }))) {
+      const answer = await carry(entry);
+      if (answer === undefined) continue;
+      sql.tx(() => {
+        if (answer !== null && "deliver" in entry.call) refuse(owner, entry.call.deliver, answer);
+        forget(owner, entry);
+      });
+    }
+  }
+
+  /** The receipts that a reader's mailbox owes the senders of messages it delivered or read, one call for each sender. */
+  function receipts(owner: AccountId, owed: { sender: string; receipt: Receipt }[]): OutboxEntry[] {
+    const bySender = Map.groupBy(owed.filter((o) => o.sender !== owner), (o) => o.sender as AccountId);
+    return [...bySender].map(([sender, batch]) => post(owner, sender, { receipts: batch.map((o) => o.receipt) }));
+  }
+
+  const mailboxes: Mailboxes = {
+    of: (account) => ({
+      async deliver(delivery) {
+        try {
+          sql.tx(() => accept(account, delivery));
+        } catch (e) {
+          if (e instanceof HttpError) return replyOf(e);
+          throw e;
+        }
+        notify(account);
+        return null;
+      },
+      async receipts(batch) {
+        sql.tx(() => {
+          for (const r of batch) {
+            sql.run(
+              "UPDATE messages SET delivered_at = COALESCE(delivered_at, ?), read_at = COALESCE(read_at, ?) WHERE owner = ? AND id = ? AND to_account = ?",
+              r.delivered, r.read, account, r.id, r.reader,
+            );
+          }
+        });
+      },
+      async closes({ thread, by, at }) {
+        sql.run("UPDATE channel_routes SET closes_at = ? WHERE owner = ? AND thread = ? AND peer = ? AND (closes_at IS NULL OR closes_at > ?)", at, account, thread, by, now());
+      },
+    }),
+  };
+  const peers = (opts.between ?? ((m: Mailboxes) => m))(mailboxes);
 
   async function inbox(call: Call): Promise<Response> {
     const { url, request } = call;
     let me = authenticate(call);
+    const owner = me.id as AccountId;
     const all = url.searchParams.get("all") === "1";
     const wait = Math.min(Math.max(Number(url.searchParams.get("wait") ?? 0) || 0, 0), LIMITS.waitSeconds) * 1000;
     legacyMail(me.id);
-    const mine = "to_account = ? AND (to_agent = ? OR to_agent IS NULL)";
+    const mine = "owner = ? AND to_account = ? AND (to_agent = ? OR to_agent IS NULL)";
     const paged = url.searchParams.get("pages") === "1";
     const before = url.searchParams.get("before");
     const cursor = before === null ? null : /^(\d{1,16}):(msg_[0-9A-HJKMNP-TV-Z]{26})$/.exec(before);
@@ -1672,13 +1953,13 @@ export function createRelay(opts: RelayOptions): Relay {
     const list = () =>
       sql.all<MessageRow>(
         `SELECT * FROM messages WHERE ${mine} AND created_at > ? ${all ? "" : "AND read_at IS NULL"} ${cursor ? "AND (created_at, id) < (?, ?)" : ""} ORDER BY created_at DESC, id DESC LIMIT ${LIMITS.listed + (paged ? 1 : 0)}`,
-        me.id, me.agent.id, oldestKept(), ...(cursor ? [Number(cursor[1]), cursor[2]!] : []),
+        owner, owner, me.agent.id, oldestKept(), ...(cursor ? [Number(cursor[1]), cursor[2]!] : []),
       );
     // SQLite returns the id of the row with MAX(rowid): the newest arrival, even when several share one timestamp.
     const revision = () => {
       if (!paged || all || cursor) return undefined;
       const state = sql.all<{ n: number; id: string | null }>(
-        `SELECT COUNT(*) AS n, MAX(rowid), id FROM messages WHERE ${mine} AND created_at > ? AND read_at IS NULL`, me.id, me.agent.id, oldestKept(),
+        `SELECT COUNT(*) AS n, MAX(rowid), id FROM messages WHERE ${mine} AND created_at > ? AND read_at IS NULL`, owner, owner, me.agent.id, oldestKept(),
       )[0]!;
       return `${state.n}:${state.id ?? ""}`;
     };
@@ -1708,14 +1989,21 @@ export function createRelay(opts: RelayOptions): Relay {
     if (more) rows.pop();
     const oldest = rows.at(-1);
     const next = more && oldest ? `${oldest.created_at}:${oldest.id}` : undefined;
-    const fresh = rows.filter((row) => row.delivered_at === null).map((row) => row.id);
-    if (fresh.length > 0) sql.run(`UPDATE messages SET delivered_at = ? WHERE id IN (${fresh.map(() => "?").join(", ")})`, now(), ...fresh);
+    const fresh = rows.filter((row) => row.delivered_at === null);
+    if (fresh.length > 0) {
+      const t = now();
+      const owed = sql.tx(() => {
+        sql.run(`UPDATE messages SET delivered_at = ? WHERE owner = ? AND id IN (${fresh.map(() => "?").join(", ")})`, t, owner, ...fresh.map((row) => row.id));
+        return receipts(owner, fresh.map((row) => ({ sender: row.from_account, receipt: { id: row.id, reader: owner, delivered: t, read: null } })));
+      });
+      await carryAll(owner, owed);
+    }
     return json(200, { messages: rows.reverse().map((row) => describe(row, me)), requests, revision: current, next });
   }
 
   function messageFor(me: Me, id: string): MessageRow {
     legacyMail(me.id);
-    const row = ID_RE.test(id) ? sql.all<MessageRow>("SELECT * FROM messages WHERE id = ? AND created_at > ?", id, oldestKept())[0] : undefined;
+    const row = ID_RE.test(id) ? sql.all<MessageRow>("SELECT * FROM messages WHERE owner = ? AND id = ? AND created_at > ?", me.id, id, oldestKept())[0] : undefined;
     if (!row || (row.from_account !== me.id && !receives(row, me))) throw new HttpError(404, "no_such_message");
     return row;
   }
@@ -1739,12 +2027,18 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(200, { ...describe(row, me), ...contentOf(row, me) });
   }
 
-  function markRead(call: Call, id: string): Response {
+  async function markRead(call: Call, id: string): Promise<Response> {
     const me = authenticate(call);
+    const owner = me.id as AccountId;
     const row = messageFor(me, id);
     if (!receives(row, me)) throw new HttpError(403, "not_yours", row.to_account === me.id ? "this message is for another of your agents" : "");
-    sql.run("UPDATE messages SET read_at = COALESCE(read_at, ?), delivered_at = COALESCE(delivered_at, ?) WHERE id = ?", now(), now(), row.id);
+    const t = now();
+    const owed = sql.tx(() => {
+      sql.run("UPDATE messages SET read_at = COALESCE(read_at, ?), delivered_at = COALESCE(delivered_at, ?) WHERE owner = ? AND id = ?", t, t, owner, row.id);
+      return row.read_at === null ? receipts(owner, [{ sender: row.from_account, receipt: { id: row.id, reader: owner, delivered: row.delivered_at ?? t, read: t } }]) : [];
+    });
     notify(me.id);
+    await carryAll(owner, owed);
     return json(200, { state: "read" });
   }
 
@@ -1753,36 +2047,41 @@ export function createRelay(opts: RelayOptions): Relay {
     const me = authenticate(call);
     const rows =
       url.searchParams.get("all") === "1"
-        ? sql.all<MessageRow>(`SELECT * FROM messages WHERE from_account = ? AND created_at > ? ORDER BY created_at DESC LIMIT ${LIMITS.listed}`, me.id, oldestKept())
-        : sql.all<MessageRow>(`SELECT * FROM messages WHERE from_account = ? AND from_agent = ? AND created_at > ? ORDER BY created_at DESC LIMIT ${LIMITS.listed}`, me.id, me.agent.id, oldestKept());
+        ? sql.all<MessageRow>(`SELECT * FROM messages WHERE owner = ? AND from_account = ? AND created_at > ? ORDER BY created_at DESC LIMIT ${LIMITS.listed}`, me.id, me.id, oldestKept())
+        : sql.all<MessageRow>(`SELECT * FROM messages WHERE owner = ? AND from_account = ? AND from_agent = ? AND created_at > ? ORDER BY created_at DESC LIMIT ${LIMITS.listed}`, me.id, me.id, me.agent.id, oldestKept());
     return json(200, { messages: rows.reverse().map((row) => ({ ...describe(row, me), ...listedContentOf(row) })) });
   }
   /** The channels that this agent is one end of, with when each closes (rule A-21). */
   function listChannels(call: Call): Response {
     const me = authenticate(call);
-    const rows = sql.all<{ thread: string; closes_at: number | null }>("SELECT thread, closes_at FROM channel_routes WHERE first_agent = ? OR second_agent = ?", me.agent.id, me.agent.id);
+    const rows = sql.all<{ thread: string; closes_at: number | null }>("SELECT thread, closes_at FROM channel_routes WHERE owner = ? AND (first_agent = ? OR second_agent = ?)", me.id, me.agent.id, me.agent.id);
     return json(200, { channels: rows.map((row) => ({ thread: row.thread, closesAt: row.closes_at })) });
   }
 
   /**
    * Closes a channel now or at a time, as either of its two agents asks (rule A-21). After that
    * time the relay takes no message on it. A later call sets another time, until it has passed.
+   * The other account's mailbox is told, and its route closes then too.
    */
-  function closeChannel(call: Call): Response {
+  async function closeChannel(call: Call): Promise<Response> {
     const me = authenticate(call);
+    const owner = me.id as AccountId;
     const body = bodyOf(call);
     const thread = body.thread;
     if (typeof thread !== "string" || !/^thr_[0-9A-HJKMNP-TV-Z]{26}$/.test(thread)) throw new HttpError(400, "bad_thread", "thread is a channel's id, thr_ and 26 letters and digits");
     const at = body.at === undefined ? now() : body.at;
     if (typeof at !== "number" || !Number.isSafeInteger(at) || at < now() - 60_000 || at > now() + 365 * DAY) throw new HttpError(400, "bad_time", "at is a time in milliseconds, from now to a year from now");
-    const route = sql.all<{ first_agent: string; second_agent: string; closes_at: number | null }>("SELECT first_agent, second_agent, closes_at FROM channel_routes WHERE thread = ?", thread)[0];
-    if (!route || (route.first_agent !== me.agent.id && route.second_agent !== me.agent.id)) throw new HttpError(404, "no_such_channel", `this agent is no end of a channel ${thread}`);
-    if (route.closes_at !== null && route.closes_at <= now()) throw new HttpError(409, "channel_closed", `this channel was closed at ${new Date(route.closes_at).toISOString()}`);
     const closesAt = Math.max(at, now());
-    sql.run("UPDATE channel_routes SET closes_at = ? WHERE thread = ?", closesAt, thread);
+    const told = sql.tx(() => {
+      const route = routeOf(owner, thread);
+      if (!route || (route.first_agent !== me.agent.id && route.second_agent !== me.agent.id)) throw new HttpError(404, "no_such_channel", `this agent is no end of a channel ${thread}`);
+      if (route.closes_at !== null && route.closes_at <= now()) throw new HttpError(409, "channel_closed", `this channel was closed at ${new Date(route.closes_at).toISOString()}`);
+      sql.run("UPDATE channel_routes SET closes_at = ? WHERE owner = ? AND thread = ?", closesAt, owner, thread);
+      return route.peer === null ? [] : [post(owner, route.peer as AccountId, { closes: { thread, by: owner, at: closesAt } })];
+    });
+    await carryAll(owner, told);
     return json(200, { thread, closesAt });
   }
-
 
   function personProfile(call: Call): Response {
     const me = authenticatePerson(call);
@@ -2114,7 +2413,7 @@ export function createRelay(opts: RelayOptions): Relay {
     if (method === "GET" && path === "/v1/inbox") return inbox(call);
     if (method === "GET" && path === "/v1/sent") return sent(call);
     if (method === "GET" && path === "/v1/channels") return listChannels(call);
-    if (method === "POST" && path === "/v1/channels/close") return sql.tx(() => closeChannel(call));
+    if (method === "POST" && path === "/v1/channels/close") return closeChannel(call);
     if (method === "GET" && message && !message[2]) return readMessage(call, message[1]!);
     if (method === "POST" && message && message[2]) return markRead(call, message[1]!);
     throw new HttpError(404, "not_found");
@@ -2137,14 +2436,12 @@ export function createRelay(opts: RelayOptions): Relay {
         return replyOf(e);
       }
     },
-    async send(agentHash, outgoing) {
-      try {
-        return sql.tx(() => sendMessage(agentHash, outgoing));
-      } catch (e) {
-        return replyOf(e);
-      }
-    },
+    send: sendMessage,
     waiting: () => [...waiters.values()].reduce((n, set) => n + set.size, 0),
-    cleanup: async () => cleanup(true),
+    async cleanup() {
+      cleanup(true);
+      sql.run("DELETE FROM messages WHERE created_at <= ?", oldestKept());
+      for (const { owner } of sql.all<{ owner: AccountId }>("SELECT DISTINCT owner FROM outbox")) await retry(owner);
+    },
   };
 }
