@@ -2,7 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { join } from "node:path";
-import { appProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, logFailure, only, out, plural, PROGRAMS, readStdin, readyAsMachine, RelayError, tidyCodexSkills, VERSION, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
+import { appProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, logFailure, only, out, plural, PROGRAMS, readStdin, readyAsMachine, RelayError, VERSION, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 import { codexPluginOn } from "./codex.ts";
 import { listInbox } from "./inbox.ts";
 import { learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
@@ -781,10 +781,8 @@ export async function notices(args: Args): Promise<void> {
     const plugin = target.plugin();
     if (plugin) {
       const dropped = dropHooks(target);
-      const skills = target.harness === "codex" ? tidyCodexSkills() : null;
       out(`${target.name}: notices come from the plugin ${plugin}.`);
       if (dropped) out(`Removed the Handoff hooks from ${target.file}, because the plugin has the same hooks.`);
-      if (skills) out(`Removed the Handoff skills from ${skills}, because the plugin has them.`);
       out("Sessions hear about new messages when they start and at each prompt.");
       out(`${target.name} runs new or changed hooks only after you review them.\nOpen ${target.name}, run /hooks, and trust the two Handoff hooks.\n`);
       continue;

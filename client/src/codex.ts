@@ -1,21 +1,17 @@
 // Codex keeps its settings in $CODEX_HOME/config.toml. `codex plugin marketplace add` writes
 // [marketplaces.<name>] with its source, and `codex plugin add` writes
-// [plugins."<plugin>@<marketplace>"] with enabled = true. Codex lists a plugin's skills as
-// <plugin>:<skill>, and the skills in ~/.agents/skills again under their own names.
+// [plugins."<plugin>@<marketplace>"] with enabled = true.
 
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 
 export const PLUGIN = "handoff";
 export const MARKETPLACE = "handoff";
 export const PLUGIN_KEY = `${PLUGIN}@${MARKETPLACE}`;
-export const SKILL_NAMES = ["handoff", "create-channel-here", "connect-to-channel"];
-export const SHARED_SKILL_PROGRAMS = ["grok", "muse", "openclaw"];
 
 export const codexHome = () => process.env.CODEX_HOME || join(homedir(), ".codex");
-export const sharedSkills = () => join(homedir(), ".agents", "skills");
 
 type Value = string | boolean;
 
@@ -188,25 +184,3 @@ export function runCodex(program: string, words: string[]): { ok: boolean; outpu
   return { ok: run.status === 0, output: `${run.stdout ?? ""}${run.stderr ?? ""}${run.error ? String(run.error.message) : ""}`.trim() };
 }
 
-export function dropSharedSkills(): boolean {
-  let dropped = false;
-  for (const name of SKILL_NAMES) {
-    const folder = join(sharedSkills(), name);
-    const file = join(folder, "SKILL.md");
-    let text: string;
-    try {
-      text = readFileSync(file, "utf8");
-    } catch {
-      continue;
-    }
-    if (!new RegExp(`^---\\r?\\n(?:.*\\r?\\n)*?name:\\s*["']?${name}["']?\\s*\\r?\\n`).test(text)) continue;
-    rmSync(file, { force: true });
-    dropped = true;
-    try {
-      if (readdirSync(folder).length === 0) rmdirSync(folder);
-    } catch {
-      // Another file stays in the folder, or the folder is gone.
-    }
-  }
-  return dropped;
-}

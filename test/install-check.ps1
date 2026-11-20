@@ -59,14 +59,12 @@ try {
   $installed = Join-Path $home1 ".handoff\bin\handoff.exe"
   & $installed version | Out-Null
   if ($LASTEXITCODE -ne 0) { Fail "the installed client does not run" }
-  foreach ($folder in @(".claude\skills", ".agents\skills")) {
-    foreach ($skill in @("handoff", "create-channel-here", "connect-to-channel")) {
-      if (-not (Test-Path -LiteralPath (Join-Path $home1 "$folder\$skill\SKILL.md"))) { Fail "the skill $skill is missing in $folder" }
-    }
+  foreach ($skill in @("handoff", "create-channel-here", "connect-to-channel")) {
+    if (-not (Test-Path -LiteralPath (Join-Path $home1 ".claude\skills\$skill\SKILL.md"))) { Fail "the skill $skill is missing in .claude\skills" }
   }
-  if (Test-Path -LiteralPath (Join-Path $home1 ".hermes")) { Fail "a skill folder was made for a program that is not on the machine" }
+  if ((Test-Path -LiteralPath (Join-Path $home1 ".hermes")) -or (Test-Path -LiteralPath (Join-Path $home1 ".agents"))) { Fail "a skill folder was made for a program that is not on the machine, or in .agents for Codex" }
   if ($first.said -notmatch "To set up this machine, run:\r?\n  .*handoff\.exe setup --email <your email>") { Fail "the installer did not end with the next step" }
-  Write-Output "ok: the client and the three skills were installed for both programs"
+  Write-Output "ok: the client and the three skills were installed for Claude Code, and none in .agents for Codex"
 
   if ($appFile) {
     $there = Join-Path $home1 ".handoff\Handoff.exe"
@@ -97,7 +95,7 @@ try {
   # folder is not there yet, as on a computer that an AI such as Grok runs on.
   $home9 = New-Folder (Join-Path $work "home9")
   $grok = Install $home9 $release @{} @("-Harness", "grok")
-  if (-not $grok.ok -or -not (Test-Path -LiteralPath (Join-Path $home9 ".agents\skills\handoff\SKILL.md")) -or (Test-Path -LiteralPath (Join-Path $home9 ".claude\skills"))) { Fail "-Harness grok did not install the skill where Grok reads it, alone" }
+  if (-not $grok.ok -or -not (Test-Path -LiteralPath (Join-Path $home9 ".grok\skills\handoff\SKILL.md")) -or (Test-Path -LiteralPath (Join-Path $home9 ".claude\skills"))) { Fail "-Harness grok did not install the skill where Grok reads it, alone" }
   Write-Output "ok: -Harness installs the skill of the program that runs the installer"
 
   # An invite that is not one (an old code too), a program or a name that is not one, and a name

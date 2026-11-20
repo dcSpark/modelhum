@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { platform } from "node:os";
 import { join } from "node:path";
 import { cachedVersions, codexHome, codexMarketplace, codexPlugin, onPath, PLUGIN_KEY, runCodex, sameFolder } from "./codex.ts";
-import { Exit, EXIT, harness, home, only, out, tidyCodexSkills, type Args } from "./lib.ts";
+import { Exit, EXIT, harness, home, only, out, type Args } from "./lib.ts";
 import { dropCodexHooks } from "./notices.ts";
 
 export const pluginCopy = () => join(home(), "plugin");
@@ -52,7 +52,7 @@ export async function plugin(args: Args): Promise<void> {
   const codex = onPath("codex");
   if (!codex) {
     if (before?.enabled) return out(`The Handoff plugin in Codex stays at its old version, because the codex command is not on PATH.\n\nTo update it, run:\n  codex plugin add ${PLUGIN_KEY}`);
-    return out(`Did not add the Handoff plugin to Codex, because the codex command is not on PATH.\n\nTo add it, run:\n  codex plugin marketplace add ${typed(folder)}\n  codex plugin add ${PLUGIN_KEY}`);
+    return out(`Codex gets the Handoff skills and hooks only from the Handoff plugin.\nThe plugin was not added, because the codex command is not on PATH.\n\nTo add it, run:\n  codex plugin marketplace add ${typed(folder)}\n  codex plugin add ${PLUGIN_KEY}`);
   }
   if (registered === null) {
     const added = runCodex(codex, ["plugin", "marketplace", "add", folder]);
@@ -75,7 +75,6 @@ export async function plugin(args: Args): Promise<void> {
     // notices on says when hooks.json is not valid JSON.
     if (!(e instanceof Exit)) throw e;
   }
-  const skills = tidyCodexSkills();
   const numbered = version ? ` ${version}` : "";
   const changed = before?.enabled === true && version !== "" && !known;
   if (!before?.enabled) {
@@ -89,7 +88,6 @@ export async function plugin(args: Args): Promise<void> {
     out("Codex installed the Handoff plugin again, from where it gets it.");
   }
   if (hooks) out(`Removed the Handoff hooks from ${hooks}, because the plugin has the same hooks.`);
-  if (skills) out(`Removed the Handoff skills from ${skills}, because the plugin has them.`);
   if (!before?.enabled || hooks) {
     out("\nCodex runs the plugin's hooks only after you review them.\nOpen Codex, run /hooks, and trust the two Handoff hooks.");
     out("New Codex sessions get the plugin.");

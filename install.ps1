@@ -43,16 +43,18 @@
 # create-channel-here and connect-to-channel when the release has them) to where each program
 # that is present reads skills:
 #
-#   ~\.claude\skills\<skill>   Claude Code
-#   ~\.agents\skills\<skill>   Codex, Grok, Muse, and OpenClaw, which all read this shared folder
-#   ~\.hermes\skills\<skill>   Hermes
+#   ~\.claude\skills\<skill>     Claude Code
+#   ~\.grok\skills\<skill>       Grok, and the Grok apps on this computer
+#   ~\.openclaw\skills\<skill>   OpenClaw
+#   ~\.hermes\skills\<skill>     Hermes
+#   ~\.agents\skills\<skill>     Muse, a remote sandbox: only where Muse is, or with -Harness muse
 #
-# The release also has the Handoff plugin for Codex: the same skills and the two hooks that tell a
-# Codex session about new messages, as one piece that Codex lists among its plugins. It goes in
-# ~\.handoff\plugin, a marketplace that Codex can add. Then the client adds the plugin to
-# Codex with Codex's command (handoff plugin update), where Codex has it on PATH. Codex then has
-# the skills from the plugin, so the client takes them out of ~\.agents\skills again, unless
-# Grok, Muse, or OpenClaw is here too. A plugin that the person removed from Codex stays removed.
+# Codex gets the skills from the Handoff plugin, with the two hooks that tell a Codex session about
+# new messages, as one piece that Codex lists among its plugins. The release's plugin goes in
+# ~\.handoff\plugin, a marketplace that Codex can add. Then the client adds the plugin to Codex
+# with Codex's command (handoff plugin update), where Codex has it on PATH. A plugin that the
+# person removed from Codex stays removed. Without Muse, nothing reads ~\.agents\skills but Codex,
+# so the Handoff skills that an earlier install left there are removed.
 #
 # It also installs the Handoff app, at ~\.handoff\Handoff.exe, when the release has one. The
 # app lives in the tray and shows conversations, devices, people, and settings. It is optional:
@@ -339,9 +341,27 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     }
     $config = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $UserHome ".config" }
     # The program that runs this gets its skill whether or not its folder is there yet.
+    $muse = (Test-Present @((Join-Path $config "muse"))) -or $Harness -eq "muse"
+    $codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $UserHome ".codex" }
+    $codex = (Test-Present @($codexHome)) -or $Harness -eq "codex"
     if ((Test-Present @((Join-Path $UserHome ".claude"))) -or $Harness -eq "claude") { $skills += Install-Skill ".claude\skills" }
-    if ((Test-Present @((Join-Path $UserHome ".codex"), (Join-Path $UserHome ".agents"), (Join-Path $UserHome ".grok"), (Join-Path $config "muse"), (Join-Path $UserHome ".openclaw"))) -or ($Harness -and $Harness -ne "claude" -and $Harness -ne "hermes")) { $skills += Install-Skill ".agents\skills" }
+    if ((Test-Present @((Join-Path $UserHome ".grok"))) -or $Harness -eq "grok") { $skills += Install-Skill ".grok\skills" }
+    if ((Test-Present @((Join-Path $UserHome ".openclaw"))) -or $Harness -eq "openclaw") { $skills += Install-Skill ".openclaw\skills" }
     if ((Test-Present @((Join-Path $UserHome ".hermes"))) -or $Harness -eq "hermes") { $skills += Install-Skill ".hermes\skills" }
+    if ($muse) { $skills += Install-Skill ".agents\skills" }
+    # Only a SKILL.md whose name is that skill's is Handoff's.
+    $dropped = $false
+    if (-not $muse) {
+      foreach ($name in @("handoff", "create-channel-here", "connect-to-channel")) {
+        $old = Join-Path $UserHome ".agents\skills\$name"
+        $file = Join-Path $old "SKILL.md"
+        if ((Test-Path -LiteralPath $file -PathType Leaf) -and ((Get-Content -LiteralPath $file -TotalCount 6) -ccontains "name: $name")) {
+          Remove-Item -LiteralPath $file -Force
+          if (-not (Get-ChildItem -LiteralPath $old -Force)) { Remove-Item -LiteralPath $old -Force }
+          $dropped = $true
+        }
+      }
+    }
     # Every file is in place. Joining, below, is the client's, which has a lock of its own.
     if ($updating) { Remove-Item -LiteralPath $pending -Force -ErrorAction SilentlyContinue }
     } finally {
@@ -353,8 +373,12 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     Write-Output "Installed handoff $(& $client version) at $client."
     if ($skills.Count -gt 0) {
       Write-Output "Installed the skills $((@("handoff") + $channelSkills) -join " ") in: $($skills -join " ")"
-    } else {
+    } elseif (-not $codex) {
       Write-Output "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, or Hermes, so no skill was installed."
+    }
+    if ($dropped) {
+      Write-Output "Removed the Handoff skills that an earlier install put in ~\.agents\skills."
+      Write-Output "Codex gets them from the Handoff plugin now."
     }
     if ($app) {
       Write-Output "Installed the Handoff app at $appFile."
