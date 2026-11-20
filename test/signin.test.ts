@@ -1,7 +1,3 @@
-// End-to-end tests against a relay with sign-in: accounts are made when a person signs in, on
-// the relay's page or in the Handoff app. The person's part is played here by plain requests
-// with a token like the one Clerk gives them.
-
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -9,14 +5,12 @@ import { test } from "node:test";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { messageId, relayAndMachines, until, wrapped } from "./harness.ts";
 
-// These need a relay that trusts the test's stand-in for Clerk, so they do not run against another relay.
 const skip = process.env.HANDOFF_TEST_RELAY ? "needs the test's own relay, with sign-in" : false;
 const { relay, machine } = relayAndMachines({ clerk });
 const withoutSignIn = relayAndMachines();
 
 const CODE_SHOWN = /enter this code:\n  ([A-Z]{4}-[A-Z]{4})\n/;
 
-/** What the page does for the person: it looks the code up, and approves the device it showed with the agents they ticked, which are all of them unless the test says. */
 async function personAnswers(email: string, code: string, approve = true, ticked?: string[]): Promise<{ address: string; device: string; agents: { agent: string; address: string }[] }> {
   const person = signedIn(Date.now, email, { name: email[0]!.toUpperCase() + email.slice(1, email.indexOf("@")) });
   const ask = async (path: string, body: object) => {
@@ -29,7 +23,6 @@ async function personAnswers(email: string, code: string, approve = true, ticked
   return seen;
 }
 
-/** Sets a machine up as the person approves it on the page, with every agent that setup asks for. */
 async function approvedSetup(who: ReturnType<typeof machine>, email: string, args: string[] = [], extra: Record<string, string> = {}): Promise<void> {
   const asking = who.start(["setup", ...args], undefined, extra);
   const code = await until(() => CODE_SHOWN.exec(asking.output().stdout)?.[1] ?? (asking.ended() && assert.fail(`setup ended: ${asking.output().stderr}`)), "the code");
@@ -38,7 +31,6 @@ async function approvedSetup(who: ReturnType<typeof machine>, email: string, arg
   assert.equal(done.code, 0, done.stderr);
 }
 
-/** The machine has these programs, as the folders they keep in the person's home say. */
 const withPrograms = (who: ReturnType<typeof machine>, ...folders: string[]) => {
   for (const folder of folders) mkdirSync(join(who.userHome, folder), { recursive: true });
 };
@@ -49,7 +41,6 @@ const opened = (who: ReturnType<typeof machine>) => {
 };
 
 test("A-18: setup opens the relay's page with its code, and one approval gives each AI program on the machine its agent", { skip }, async () => {
-  // Claude Code runs setup on a machine that has Codex too. The page opens with the code after #.
   const kim = machine("kim");
   withPrograms(kim, ".claude", ".codex");
   const waiting = kim.start(["setup"], undefined, { CLAUDECODE: "1" });
@@ -64,19 +55,16 @@ test("A-18: setup opens the relay's page with its code, and one approval gives e
   assert.deepEqual(seen.agents.map((a) => a.address), ["kim@acme.test/kim/claude", "kim@acme.test/kim/codex"]);
   const done = await waiting.done;
   assert.equal(done.code, 0, done.stderr);
-  // No installer ran on this test machine, so it keeps no skill to give Codex (rule A-20).
   assert.match(
     done.stdout,
-    /\nReady\. You are kim@acme\.test\/kim\/claude \("Kim"\) on \S+\.\n\nThis machine also has these agents:\n {2}kim@acme\.test\/kim\/codex for Codex\nCodex has no Handoff skill, and this machine has no copy of it\.\nTo install it, run the Handoff install command again\.\n\nTo add a contact, run:\n {2}handoff contacts add /,
+    /\nReady\. You are kim@acme\.test\/kim\/claude \("Kim"\) on \S+\.\n\nThis machine also has these agents:\n {2}kim@acme\.test\/kim\/codex for Codex\nCodex gets the Handoff skills and hooks from the Handoff plugin\.\n\nTo add the plugin to Codex, run:\n {2}handoff plugin install --only codex\n\nTo add a contact, run:\n {2}handoff contacts add /,
   );
   const { device, agents } = kim.config();
   assert.deepEqual([device, agents.claude!.for, agents.codex!.for, agents.claude!.registered, agents.codex!.registered], ["kim", "claude", "codex", true, true]);
   assert.match(await kim.ok(["status"], undefined, { CODEX_THREAD_ID: "t" }), /^You are kim@acme\.test\/kim\/codex /, "Codex has its agent without a setup of its own");
   assert.equal(existsSync(join(kim.home, "link.json")), false);
-  // An email given out of habit changes nothing: the account is the one the person signs in to.
   assert.match(await kim.ok(["setup", "--email", "someone@else.test"], undefined, { CLAUDECODE: "1" }).catch((e: Error) => e.message), /already set up as kim@acme\.test/);
 
-  // The person ticks only Codex. Claude Code, which ran setup, is told how to get one later.
   const lee = machine("lee");
   withPrograms(lee, ".claude", ".codex", ".hermes");
   const asked = lee.start(["setup", "--device", "Desk"], undefined, { CLAUDECODE: "1" });
@@ -87,7 +75,6 @@ test("A-18: setup opens the relay's page with its code, and one approval gives e
   assert.match(partly.stdout, /\nThis machine is set up, but the person approved no agent for Claude Code\.\nTo add one, run:\n {2}handoff agents add\n\nThis machine also has these agents:\n {2}lee@acme\.test\/desk\/codex for Codex\n/);
   assert.deepEqual(Object.keys(lee.config().agents), ["codex"]);
 
-  // --agent asks for that one agent alone, and over SSH nothing opens.
   const mo = machine("mo");
   withPrograms(mo, ".claude", ".codex");
   const one = await mo.run(["setup", "--agent", "helper", "--wait", "0"], undefined, { SSH_CONNECTION: "203.0.113.1 50000 198.51.100.1 22" });
@@ -109,8 +96,6 @@ test("A-18: a machine is set up when the person approves its code in a browser o
   assert.equal(existsSync(join(pat.home, "link.json")), false);
   assert.match(await pat.ok(["status"], undefined, { CLAUDECODE: "1" }), /^You are pat@acme\.test\/pat\/claude \("Pat"\) /);
 
-  // An agent program's setup stops waiting after a minute, here one second. Run again, it picks
-  // up the same request, and opens no second page.
   const quinn = machine("quinn");
   const first = await quinn.run(["setup", "--wait", "1"], undefined, { CODEX_THREAD_ID: "t" });
   assert.equal(first.code, 3);
@@ -142,7 +127,6 @@ test("A-18: two programs that set one machine up at the same time share one code
   assert.deepEqual(ends.map((end) => /You are (\S+)/.exec(end.stdout)?.[1]).sort(), ["una@acme.test/una/claude", "una@acme.test/una/codex"]);
   const { agents } = una.config();
   assert.deepEqual([Object.keys(agents).sort(), agents.claude!.registered, agents.codex!.registered], [["claude", "codex"], true, true]);
-  // The agents were collected once, so the tokens that this machine keeps work.
   assert.match(await una.ok(["status"], undefined, programs[0]), /^You are una@acme\.test\/una\/claude /);
   assert.match(await una.ok(["status"], undefined, programs[1]), /^You are una@acme\.test\/una\/codex /);
 });

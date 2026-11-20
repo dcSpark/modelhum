@@ -1,12 +1,3 @@
-// The relay's page where a person sets Handoff up (rule A-18), in a real browser:
-// headless Chrome, driven over the DevTools protocol, with the client as a separate process.
-// Clerk's script is a stand-in (browser.ts). It signs the person in at a click and gives the
-// page a token signed the way Clerk signs one. So this checks the page, the relay, and the
-// client together, and not Clerk itself.
-//
-// It needs Chrome and skips itself without it. browser.ts says how to name the program, and how
-// to keep a picture of each step.
-
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -20,13 +11,11 @@ const skip = process.env.HANDOFF_TEST_RELAY ? "needs the test's own relay, with 
 
 const clerkScript = await standInClerk();
 after(() => clerkScript.close());
-// The relay serves an installer, so the page gives the command that runs it.
 const { relay, machine } = relayAndMachines({ clerk: clerkAt(clerkScript.url), installScript: "#!/bin/sh\n" });
 const limited = relayAndMachines({ clerk: clerkAt(clerkScript.url), agentsPerAccount: 1 });
 
 const CODE_SHOWN = /enter this code:\n  ([A-Z]{4}-[A-Z]{4})\n/;
 
-/** The address that setup opened in the browser of the test's machine, which the test opens in headless Chrome instead. */
 const openedFor = (who: ReturnType<typeof machine>) => until(() => {
   const file = join(dirname(who.home), `${basename(who.home)}-asked.log`);
   return existsSync(file) && readFileSync(file, "utf8").trim().split("\n")[0];
@@ -81,7 +70,6 @@ test("A-18: in a browser, the page that setup opens has its code, and the person
     assert.deepEqual(await page.run(`[...document.querySelectorAll(".step")].map((step) => step.dataset.state)`), ["current", "later", "later", "later"]);
     assert.equal(await page.run("location.hash"), "", "the code leaves the address bar");
     await page.picture("1-sign-in");
-    // A sign-in that leaves the page and comes back keeps the code, in this tab.
     await page.run("location.reload()");
     await eventually(() => page.run<boolean>(shown("#stand-in-sign-in")), "the sign-in again");
     await page.run(`document.querySelector("#stand-in-sign-in").click()`);
@@ -99,7 +87,6 @@ test("A-18: in a browser, the page that setup opens has its code, and the person
     assert.deepEqual([await page.run(text("#approve")), await page.run("document.querySelector('#approve').disabled")], ["Tick an AI to approve", true]);
     await page.run(`for (const box of document.querySelectorAll(".choice input")) box.click()`);
     await page.run(`document.querySelector("#approve").click()`);
-    // The machine waits, so it picks the approval up, and the page says so.
     assert.equal(
       await eventually(async () => {
         const said = await page.run<string>(text("#approved"));
@@ -130,7 +117,6 @@ test("A-18: in a browser, a wrong code says so, and a request that the person de
     const setup = lou.start(["setup", "--wait", "60"]);
     const code = await until(() => CODE_SHOWN.exec(setup.output().stdout)?.[1], "the code");
 
-    // The person opens the page on another device, without the code in its address.
     const page = await browser.open(`${relay.url}/link`);
     await eventually(() => page.run<boolean>(shown("#stand-in-sign-in")), "the sign-in");
     await page.run(`document.querySelector("#stand-in-sign-in").click()`);
@@ -166,7 +152,6 @@ test("A-18: in a browser, the person approves the machine that the page shows, a
     await eventually(() => page.run<boolean>(shown("#stand-in-sign-in")), "the sign-in");
     await page.run(`document.querySelector("#stand-in-sign-in").click()`);
     await eventually(() => page.run<boolean>(shown("#code")), "the field for the code");
-    // The relay's answers to a look are held back, and let through one at a time.
     await page.run(`(() => {
       const real = window.fetch;
       window.held = [];
@@ -204,7 +189,6 @@ test("A-18: in a browser, the person approves the machine that the page shows, a
     await eventually(() => page.run<boolean>(`${text("#approved")} === "Approved mia@acme.test/mia-shed/main. That machine is set up."`), "the machine set up");
     assert.equal(setups[0]!.ended(), false, "the other machine still waits");
 
-    // The other machine's code goes in the step for other machines.
     await page.run("window.holding = false");
     await eventually(() => page.run<boolean>(shown("#code")), "the field for another code");
     await enter(first!);

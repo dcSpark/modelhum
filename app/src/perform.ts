@@ -27,6 +27,7 @@
 //   close-channel <channel-id> [<when>]           closes or leaves a channel, now or at <when>: 1h, 1d, or 2026-11-20T18:00
 //   factory-reset                                 Restore to factory settings, as the person confirmed it
 //   finish-onboarding                             leaves the setup screen for Devices
+//   close-notice                                  closes the notice under One more step
 //   open-add-device                               opens Add device, in Devices
 //   open-add-ai                                   opens Add an AI, for the computer on show
 //   make-ai-code <minutes>|never [--ai-name <name>] [--computer-name <name>]
@@ -154,6 +155,9 @@ export async function perform(model: AppModel, action: string, values: string[])
       break;
     case "export-logs":
       await model.exportLogs();
+      break;
+    case "close-notice":
+      await model.closeNotice();
       break;
     case "finish-onboarding":
       model.finishOnboarding();

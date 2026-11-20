@@ -10,11 +10,15 @@
 #     program here reads skills, as listed below
 #   - puts the Handoff app, without opening it: on macOS in /Applications, or in ~/Applications
 #     for a person who cannot write there, and on a Linux desktop in ~/.handoff
+#   - puts the Handoff plugin for Claude Code and Codex in ~/.handoff/plugin, and, where Claude
+#     Code or Codex and its command (claude, codex) are here, adds it to that program with that
+#     command, as handoff plugin update does
 #   - with --join, asks the person who made the line to approve this computer, and once they
 #     approve it in the Handoff app on the computer that made it, sets up an agent here for the AI
 #     that runs this
 # It needs no administrator rights, writes nothing outside ~/.handoff, those skills folders, and
-# that Applications folder, and starts nothing that keeps running.
+# that Applications folder, changes Claude Code's and Codex's settings only through their own
+# commands, and starts nothing that keeps running.
 #
 # Arguments, all optional:
 #   --join <token>          the invite in the line that the Handoff app gives under Add an AI, or
@@ -45,9 +49,22 @@
 # create-channel-here and connect-to-channel when the release has them) to where each program
 # that is present reads skills:
 #
-#   ~/.claude/skills/<skill>   Claude Code
-#   ~/.agents/skills/<skill>   Codex, Grok, Muse, and OpenClaw, which all read this shared folder
-#   ~/.hermes/skills/<skill>   Hermes
+#   ~/.claude/skills/<skill>     Claude Code
+#   ~/.grok/skills/<skill>       Grok, and the Grok apps on this computer
+#   ~/.openclaw/skills/<skill>   OpenClaw
+#   ~/.hermes/skills/<skill>     Hermes
+#   ~/.agents/skills/<skill>     Muse, a remote sandbox: only where Muse is, or with --harness muse
+#
+# The release also has the Handoff plugins for Claude Code and Codex: the same skills and the hooks
+# that tell a session about new messages, as one piece that each program lists among its plugins.
+# They go in ~/.handoff/plugin, a marketplace that both programs can add. Then the client adds the
+# plugin to each program with the program's own command (handoff plugin update), where that
+# command is on PATH. A plugin that the person removed or turned off in a program stays so.
+#   - Claude Code: where its claude command is on PATH, the skills do not go in ~/.claude/skills,
+#     and the client takes out the ones that an earlier install put there. When the plugin cannot
+#     be added, the client puts the skills there after all.
+#   - Codex: it gets the skills only from the plugin. Without Muse, nothing reads ~/.agents/skills,
+#     so the Handoff skills that an earlier install left there are removed.
 #
 # It also installs the Handoff app, when the release has one for this machine: on macOS in
 # Applications, and at ~/.handoff/Handoff.AppImage on a Linux machine with a desktop. The app
@@ -79,6 +96,8 @@
 #   HANDOFF_UPDATE_FROM    set by handoff update to the client version it found installed, or
 #                          empty for none. The install then stops if another one changed the
 #                          client meanwhile, and leaves update-pending until the client is in place
+#   HANDOFF_PLUGIN_LATER   1, set by handoff update, which then runs handoff plugin update itself and
+#                          shows what it says. The install then leaves that step out
 set -eu
 
 JOIN=""
@@ -120,10 +139,8 @@ esac
 REPO="${HANDOFF_REPO:-dcSpark/handoff}"
 VERSION="${HANDOFF_VERSION:-latest}"
 DIR="${HANDOFF_HOME:-$HOME/.handoff}"
-# A relay that serves this script and has the release files rewrites the next line.
 DOWNLOADS="${HANDOFF_DOWNLOADS:-}"
 RELAY="${HANDOFF_RELAY:-}"
-# A relay that serves this script and makes accounts by sign-in rewrites the next line.
 SIGN_IN_RELAY="${HANDOFF_SIGN_IN_RELAY:-}"
 
 case "$(uname -s)" in
@@ -154,8 +171,6 @@ from_github_cli() {
   fi
 }
 
-# Every file has to come from the same release, so the place that has the release's checksums
-# is the place the other files come from too.
 source=""
 base=""
 if [ -n "${HANDOFF_DOWNLOAD_BASE:-}" ]; then
@@ -164,7 +179,6 @@ if [ -n "${HANDOFF_DOWNLOAD_BASE:-}" ]; then
 else
   if [ -n "$DOWNLOADS" ]; then
     release="$VERSION"
-    # "latest" is settled once, here, in case a new release is published during this install.
     if [ "$release" = latest ]; then release=$(curl -fsSL "$DOWNLOADS/latest" 2>/dev/null | tr -d '[:space:]'); fi
     case "$release" in
       *[!A-Za-z0-9.-]*) ;;
@@ -252,7 +266,6 @@ fetch "$asset"
 fetch SKILL.md
 verify "$asset"
 verify SKILL.md
-# The skills that are one command each, which the release has when it is new enough.
 channel_skills=""
 for name in create-channel-here connect-to-channel; do
   if listed "$name.SKILL.md"; then
@@ -261,6 +274,21 @@ for name in create-channel-here connect-to-channel; do
     channel_skills="$channel_skills $name"
   fi
 done
+
+plugin=""
+if listed handoff-plugin.tar.gz; then
+  fetch handoff-plugin.tar.gz
+  verify handoff-plugin.tar.gz
+  mkdir "$tmp/plugin"
+  tar -xzf "$tmp/handoff-plugin.tar.gz" -C "$tmp/plugin"
+  if [ ! -f "$tmp/plugin/.agents/plugins/marketplace.json" ] || [ ! -f "$tmp/plugin/plugins/handoff/.codex-plugin/plugin.json" ] ||
+    [ ! -f "$tmp/plugin/.claude-plugin/marketplace.json" ] || [ ! -f "$tmp/plugin/plugins/claude-code/.claude-plugin/plugin.json" ]; then
+    echo "handoff: the release's plugin is incomplete." >&2
+    echo "Nothing was installed." >&2
+    exit 1
+  fi
+  plugin=yes
+fi
 
 # The Handoff app is in the release's checksums when the release has one for this machine: an
 # archive of Handoff.app for macOS, and an AppImage for Linux. On macOS it goes where a Mac's apps
@@ -293,8 +321,8 @@ if listed "$app_file"; then
   fi
 fi
 
-# Work out the destinations before changing them. One home can have several programs that
-# share .agents/skills. Files other than the SKILL.md supplied by the release stay there.
+# Work out the destinations before changing them. Files other than the SKILL.md supplied by the
+# release stay there.
 skills=""
 present() {
   for folder in "$@"; do
@@ -302,9 +330,24 @@ present() {
   done
   return 1
 }
-if present "$HOME/.claude" || [ "$HARNESS" = claude ]; then skills="$skills .claude/skills"; fi
-if present "$HOME/.codex" "$HOME/.agents" "$HOME/.grok" "${XDG_CONFIG_HOME:-$HOME/.config}/muse" "$HOME/.openclaw" || { [ -n "$HARNESS" ] && [ "$HARNESS" != claude ] && [ "$HARNESS" != hermes ]; }; then skills="$skills .agents/skills"; fi
+muse=""
+if present "${XDG_CONFIG_HOME:-$HOME/.config}/muse" || [ "$HARNESS" = muse ]; then muse=yes; fi
+codex=""
+if present "${CODEX_HOME:-$HOME/.codex}" || [ "$HARNESS" = codex ]; then codex=yes; fi
+# Claude Code gets the skills from the Handoff plugin when the client can add it, which needs
+# Claude Code's claude command. The client puts them in .claude/skills when it cannot after all.
+claude_plugin=""
+if present "$HOME/.claude" || [ "$HARNESS" = claude ]; then
+  if [ -n "$plugin" ] && command -v claude > /dev/null 2>&1; then
+    claude_plugin=yes
+  else
+    skills="$skills .claude/skills"
+  fi
+fi
+if present "$HOME/.grok" || [ "$HARNESS" = grok ]; then skills="$skills .grok/skills"; fi
+if present "$HOME/.openclaw" || [ "$HARNESS" = openclaw ]; then skills="$skills .openclaw/skills"; fi
 if present "$HOME/.hermes" || [ "$HARNESS" = hermes ]; then skills="$skills .hermes/skills"; fi
+if [ -n "$muse" ]; then skills="$skills .agents/skills"; fi
 
 mkdir -p "$DIR/bin"
 chmod 700 "$DIR"
@@ -432,10 +475,28 @@ if [ -n "$app" ] || [ -n "$no_app" ]; then
     rm -f "$DIR/bin/handoff-menu"
   fi
 fi
+if [ -n "$plugin" ]; then
+  rm -rf "$DIR/.plugin-new" "$DIR/.plugin-old"
+  cp -R "$tmp/plugin" "$DIR/.plugin-new"
+  if [ -e "$DIR/plugin" ]; then mv "$DIR/plugin" "$DIR/.plugin-old"; fi
+  mv "$DIR/.plugin-new" "$DIR/plugin"
+  rm -rf "$DIR/.plugin-old"
+fi
 mv -f "$candidate" "$DIR/bin/handoff"
 rm -f "$DIR/update-pending"
 recover_stage
 trap 'rm -rf "$tmp"' EXIT
+dropped=""
+if [ -z "$muse" ]; then
+  for name in handoff create-channel-here connect-to-channel; do
+    old="$HOME/.agents/skills/$name"
+    if [ -f "$old/SKILL.md" ] && sed -n '1,6p' "$old/SKILL.md" | grep -qx "name: $name"; then
+      rm -f "$old/SKILL.md"
+      rmdir "$old" 2>/dev/null || :
+      dropped=yes
+    fi
+  done
+fi
 exec 9>&-
 
 echo "Installed handoff $installed_version at $DIR/bin/handoff."
@@ -443,8 +504,13 @@ if [ -n "$skills" ]; then
   printf 'Installed the skills handoff%s in:' "$channel_skills"
   for dest in $skills; do printf ' ~/%s' "$dest"; done
   printf '\n'
-else
+elif [ -z "$codex" ] && [ -z "$claude_plugin" ]; then
   echo "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, or Hermes, so no skill was installed."
+fi
+if [ -n "$claude_plugin" ]; then echo "Claude Code gets the skills from the Handoff plugin."; fi
+if [ -n "$dropped" ]; then
+  echo "Removed the Handoff skills that an earlier install put in ~/.agents/skills."
+  echo "Codex gets them from the Handoff plugin now."
 fi
 if [ -n "$app" ]; then
   echo "Installed the Handoff app at $place/$installed_app."
@@ -464,11 +530,13 @@ elif [ -n "$left_out" ]; then
   echo "Everything works from the command line."
   echo "To add the app later, run the install command again without HANDOFF_NO_APP."
 fi
+# The program that runs this goes along, for Claude Code before its folder is there.
+if [ -n "$plugin" ] && [ "${HANDOFF_PLUGIN_LATER:-}" != 1 ]; then
+  if [ -n "$HARNESS" ]; then set -- --harness "$HARNESS"; else set --; fi
+  "$DIR/bin/handoff" plugin update "$@" || :
+fi
 echo
 if [ -n "$JOIN" ]; then
-  # The line says whose this computer becomes. This computer asks to join, and waits until the
-  # person approves it on the computer that made the line. On a computer that is set up as that
-  # person, the client adds the agent with no approval and cancels the invite.
   echo "Asking to join with the invite in the line."
   set -- setup --invite "$JOIN"
   if [ -n "$HARNESS" ]; then set -- "$@" --harness "$HARNESS"; fi
@@ -478,7 +546,6 @@ if [ -n "$JOIN" ]; then
   if [ -n "$setup_relay" ] && [ ! -e "$DIR/config.json" ]; then set -- "$@" --relay "$setup_relay"; fi
   "$DIR/bin/handoff" "$@"
 elif [ -e "$DIR/config.json" ]; then
-  # An update. The account and its agents are already here.
   echo "This machine is already set up."
   echo "To give an AI on it its own agent, run:"
   echo "  $DIR/bin/handoff agents add"
@@ -499,7 +566,6 @@ else
   echo "To hear about new messages without asking, run:"
   echo "  $DIR/bin/handoff notices on"
 fi
-# A watcher that was running before this install still runs the old client.
 if [ -e "$HOME/Library/LaunchAgents/io.dcspark.handoff.watch.plist" ] || [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/handoff-watch.service" ]; then
   echo
   echo "The background watcher still runs the old version."

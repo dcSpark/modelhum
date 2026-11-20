@@ -1,17 +1,10 @@
-// `handoff status` says in one answer how this machine is set up: the person, the device, their
-// agents, contacts and waiting requests, and whether sessions hear notices. With --json it is
-// what the Handoff app reads about this machine. It carries counts, names, and addresses, and no
-// message text.
-//
-// `handoff app` opens the Handoff app, which lives in the tray (the menu bar on macOS), or
-// makes it open at login.
-
 import { platform } from "node:os";
 import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, hintOwnAgent, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, PROGRAMS, programsHere, ready, RelayError, settle, VERSION, who, whoAmI, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
 import { heldBy, loadEnds, sessionHere } from "./channels.ts";
 import { keyCode, publicKeysOf } from "./seal.ts";
 import { listInbox } from "./inbox.ts";
 import { hooksState, watcherState } from "./notices.ts";
+import { pluginReview } from "./plugin.ts";
 import { finishApproved, type Waiting } from "./link.ts";
 import { appAtLogin, openApp } from "./startup.ts";
 
@@ -54,6 +47,7 @@ interface Status {
   incoming: { email: string; name: string }[];
   outgoing: { email: string }[];
   hooks: ReturnType<typeof hooksState>;
+  pluginReview: string | null;
   /** The AI programs on this machine, by the folders they keep, whether or not they have an agent. */
   programs: string[];
   /** This machine's request that waits for the person to approve it, with the page and the code. */
@@ -63,7 +57,6 @@ interface Status {
 }
 
 async function gather(): Promise<Status> {
-  // A setup that stopped waiting finishes here once the person approved it (rule A-18).
   const asking = await finishApproved().catch(() => null);
   const watcher = watcherState();
   const before = loadStored();
@@ -83,6 +76,7 @@ async function gather(): Promise<Status> {
     incoming: [],
     outgoing: [],
     hooks: hooksState(),
+    pluginReview: pluginReview(),
     programs: programsHere(),
     asking,
     watcher: { running: watcher.running, service: watcher.service },
@@ -90,10 +84,7 @@ async function gather(): Promise<Status> {
   };
   if (!before) return status;
   const ids = new Map<string, string[]>(Object.entries(watcher.unread));
-  // What this machine knows by itself, which is all there is when the relay is out of reach.
   const local = (stored: Stored, you: string | null) => {
-    // The program whose commands act as an agent: the one it is bound to, or the one it is named
-    // after when no other agent here is bound to that program. This is how a command picks too.
     const bound = new Set(Object.values(stored.agents).map((entry) => entry.for));
     const device = stored.device ?? status.device;
     Object.assign(status, { setUp: true, relay: stored.relay, email: stored.email, name: stored.name, device, you });
@@ -116,10 +107,8 @@ async function gather(): Promise<Status> {
     // An agent renamed from another machine gets its new name here, in config and in this identity.
     const config = identity(machine, machineAgent(machine));
     const me = await whoAmI(config);
-    // A name that was changed from another machine is in config.json by now.
     const stored = loadStored()!;
     const contacts = await api<{ contacts: (Party & { agents: AgentView[] })[]; incoming: Party[]; outgoing: { email: string }[] }>(stored.relay, "GET", "/v1/contacts", { token: config.token });
-    // What each agent on this machine has unread: from the watcher when it runs, else from the relay.
     for (const [name, entry] of Object.entries(stored.agents)) {
       if (ids.has(name) || !entry.registered) continue;
       const inbox = await listInbox(stored.relay, entry.token);
@@ -174,7 +163,6 @@ export async function status(args: Args): Promise<void> {
     out(s.you ? `You are ${who({ email: `${s.email}/${s.device}/${s.you}`, name: s.name! })} on ${s.relay}` : `${who({ email: s.email!, name: s.name! })} on ${s.relay}`);
     if (s.problem) out(`Could not ask the relay: ${s.problem}`);
     out(`Device: ${s.device}`);
-    // An agent on this machine is listed by its name, and one elsewhere with its device.
     const notes = (a: Status["agents"][number]) => [a.here && a.name === s.you ? "you" : "", a.here ? "" : "on another device", a.unread !== null ? `${a.unread} unread` : ""].filter(Boolean).join(", ");
     out(`Agents: ${s.agents.map((a) => `${a.here ? a.name : `${a.device}/${a.name}`}${notes(a) ? ` (${notes(a)})` : ""}`).join(", ")}`);
     // Rules A-4 and A-7: the agent that each shorter address reaches.
@@ -201,7 +189,7 @@ export async function status(args: Args): Promise<void> {
       }
     }
   }
-  out(`\nNotices in sessions: ${s.hooks.filter((h) => h.present).map((h) => `${h.name} ${h.on ? "on" : "off"}`).join(", ") || "neither Claude Code nor Codex is on this machine"}.`);
+  out(`\nNotices in sessions: ${s.hooks.filter((h) => h.present).map((h) => `${h.name} ${h.on ? `on${h.plugin ? ` (plugin ${h.plugin})` : ""}` : "off"}`).join(", ") || "neither Claude Code nor Codex is on this machine"}.`);
   out(`Watcher: ${s.watcher.running ? "running" : "not running"}${s.watcher.service ? ", starts at login" : ""}.`);
   if (s.setUp && reached) out("\nTo change which agent an address reaches, run:\n  handoff default <address> <agent>");
   if (stored) hintOwnAgent(stored, s.you && s.agents.some((a) => a.here && a.name === s.you) ? s.you : null);

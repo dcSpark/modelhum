@@ -13,8 +13,6 @@ export interface AuthenticatorOptions {
   crossOrigin?: boolean;
 }
 
-// A software passkey for tests that do not run a browser. It produces the same bytes a
-// browser does for an ES256 credential: authenticator data, client data JSON, and a DER signature.
 export class SoftAuthenticator {
   readonly id: PasskeyId;
   readonly publicKey: PasskeyPublicKey;

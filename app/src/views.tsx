@@ -9,7 +9,6 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { Channels } from "./channels-view.tsx";
-import type { IconName } from "./icons.ts";
 import {
   ago,
   ais,
@@ -59,7 +58,7 @@ export function Root() {
       )}
       {state.signingIn && <SignInSheet />}
       {state.problem !== null && state.loaded && <Question title="Handoff could not do that" text={state.problem} close={() => model.set({ problem: null })} />}
-      {state.notice !== null && <Question title="One more step" text={state.notice} close={() => model.set({ notice: null })} />}
+      {state.notice !== null && <Question title="One more step" text={state.notice} close={() => void model.closeNotice()} />}
     </>
   );
 }
@@ -79,7 +78,12 @@ function SectionView({ section }: { section: Section }) {
 
 // ---- sidebar ----------------------------------------------------------------------------------
 
-const SECTION_ICONS: Record<Section, IconName> = { channels: "conversations", devices: "devices", people: "person", settings: "settings" };
+const SECTION_ICONS: Record<Section, ReactNode> = {
+  channels: <Icon name="conversations" />,
+  devices: <Drawn name="laptop" weight={1.65} />,
+  people: <Icon name="person" />,
+  settings: <Icon name="settings" />,
+};
 
 function Sidebar() {
   const { model, state } = useModel();
@@ -92,7 +96,7 @@ function Sidebar() {
       </div>
       {SECTIONS.map((section) => (
         <button type="button" key={section.id} className={`nav ${state.section === section.id ? "on" : ""}`} onClick={() => model.set({ section: section.id })}>
-          <Icon name={SECTION_ICONS[section.id]} />
+          {SECTION_ICONS[section.id]}
           {section.title}
           {badge(section.id) > 0 && <span className="count">{badge(section.id)}</span>}
         </button>

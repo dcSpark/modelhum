@@ -1,6 +1,6 @@
 ---
 name: create-channel-here
-description: Open a Handoff channel that this AI session holds, and get the line that connects another AI session to it. Use when the person types /create-channel-here, or asks this session to open a channel to talk with another AI session.
+description: Open a Handoff channel that this AI session holds, and get the line that connects another AI session to it. Use when the person types /create-channel-here or /handoff:create-channel-here, or asks this session to open a channel to talk with another AI session.
 ---
 
 # Create a channel here
@@ -8,7 +8,7 @@ description: Open a Handoff channel that this AI session holds, and get the line
 1. Run `handoff create-channel-here`. If the shell does not find `handoff`, use `~/.handoff/bin/handoff`.
 2. Give the person the `handoff connect-to-channel <address> <channel-id>` line that it prints. They paste it into the other AI session, which connects to this one. Its first message says that it connected.
 
-Before you listen, run `handoff notices on`, so that this program hears about messages by itself. It changes only the program you run in, and tells you what it did: tell the person in one line. In Codex, also tell them to open `/hooks` and trust the two Handoff hooks, since Codex runs new hooks only after that.
+Before you listen, run `handoff notices on`, so that this program hears about messages by itself. It changes only the program you run in, and tells you what it did: tell the person in one line. In Codex, also tell them to open `/hooks` and trust the two Handoff hooks, since Codex runs new hooks only after that. It is the same step when the hooks come from the Handoff plugin. A channel needs network access: when a sandbox blocks `handoff`, do as the handoff skill says, and stop.
 
 Listen on the channel without being asked, so the person never has to tell you to check:
 

@@ -1,23 +1,8 @@
 name: Release
 
-# On a tag such as v0.1.0, builds the handoff client and the Handoff app for macOS and Linux, each
-# on arm64 and x64 (build.yml), and publishes a GitHub release with the clients, the apps, the
-# skills, the installers for sh and for PowerShell, and their checksums. It then puts the same
-# files on Cloudflare R2 (the Downloads workflow), where the relay serves them, so that installing
-# needs no access to this repository.
-#
-# The repository variable HANDOFF_RELAY_URL is built into the binaries as the default relay.
-#
-# With the Apple secrets set (APPLE_CERTIFICATE and the others named in build.yml), the macOS app
-# is signed with the Developer ID and notarized by Apple. Without them it is signed locally, as a
-# development build is, and a notice says so.
 #
 # Windows is left out for now, as in CI: dcSpark has no Windows machine to try a build on. The
 # release still carries install.ps1, which finds no Windows files in it until then.
-#
-# It can also be started by hand for a tag that already exists, for when the run that the tag
-# should have started did not happen: gh workflow run Release --ref main -f tag=v0.3.0
-
 on:
   push:
     tags: ["v*"]
@@ -31,7 +16,6 @@ permissions:
   contents: write
 
 env:
-  # The tag being released: the one that was pushed, or the one named by hand.
   TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
@@ -83,7 +67,6 @@ jobs:
           ref: ${{ env.TAG }}
       - name: Use a home directory of this job's own
         run: mkdir -p "$RUNNER_TEMP/home" && echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
-      # GitHub's image has gh. A runner of dcSpark's need not, and then the job fetches it.
       - name: Fetch gh where the machine has none
         env:
           VERSION: 2.105.0
@@ -105,9 +88,10 @@ jobs:
           path: dist
           pattern: handoff-*
           merge-multiple: true
-      - name: Add the skills, the installers, and checksums
+      - name: Add the skills, the Codex plugin, the installers, and checksums
         run: |
           cp skill/*.md install.sh install.ps1 dist/
+          sh build-plugin.sh dist/handoff-plugin.tar.gz
           cd dist
           sha256sum handoff-* Handoff-* *.md install.sh install.ps1 > checksums.txt
           cat checksums.txt

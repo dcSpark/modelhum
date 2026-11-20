@@ -1,17 +1,11 @@
 #!/usr/bin/env node
-// The handoff client, with no dependencies. It runs under Node 22.18 or later as it is, and CI
-// compiles it into a single binary per platform.
-//
-// It talks only to the relay, over HTTPS, with outgoing requests. It never runs a command,
-// opens a file, or fetches a URL that a message names. A message leaves this machine encrypted
-// for the one agent it is for (seal.ts), so the relay cannot read it.
 
 import { randomBytes } from "node:crypto";
 import { endFor, finishJoin, reserveJoin, endsOf, heard, heldBy, learn, loadEnds, notePeer, noteSent, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
 import { listInbox, type InboxListing } from "./inbox.ts";
 import { reset } from "./reset.ts";
-import { currentPins, decided, howToTrust, keysAt, keysOfKey, openAs, THREAD_ID, whyHeld, type FullMessage } from "./keys.ts";
+import { currentPins, decided, howToTrust, keysAt, keysOfKey, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage } from "./keys.ts";
 import { comparisonPin, decideCompared, decideSend, decideTrust, emailOf, pinAt, reaches, sameKeys, type SendRefusal } from "./trust.ts";
 import {
   AGENT_NAME,
@@ -74,6 +68,7 @@ import {
 } from "./lib.ts";
 import { menu, status } from "./menu.ts";
 import { notices, notice, watch } from "./notices.ts";
+import { plugin } from "./plugin.ts";
 import { atOf, keyCode, newId, publicKeysOf, sealMessage, type PublicKeys } from "./seal.ts";
 import { update } from "./update.ts";
 import { logs } from "./logs.ts";
@@ -82,7 +77,6 @@ import { parseToken, type Line } from "./join.ts";
 import { approveJoin, declineJoin, forgetInvite, joinWithLine, listJoins, makeInvite } from "./invites.ts";
 import { INVISIBLE, mask, scanHidden, scanInbound, scanSecrets, type Finding } from "./scan.ts";
 
-/** Lists messages, without those on a channel that another session of this agent holds, and without this session's own on a channel with another session of this agent (rule A-21). */
 function printInbox(result: InboxListing, seen: (message: MessageInfo) => Sight): void {
   const messages = result.messages.filter((m) => seen(m) === "held" || seen(m) === "open");
   const { requests } = result;
@@ -103,29 +97,23 @@ function reportFindings(findings: Finding[], masked: boolean): void {
 
 const NAME_RULE = "a name is 1 to 24 lower-case letters, digits or hyphens.";
 
-/** A device's name or an agent's name that a command was given (rule A-11). */
 function word(raw: string | undefined, usage: string): string {
   const name = raw?.toLowerCase() ?? "";
   if (!AGENT_NAME.test(name)) throw new Exit(EXIT.usage, `${NAME_RULE}\n\n${usage}`);
   return name;
 }
 
-/** One of the person's own agents as a command names it: <agent> on this machine's device, or <device>/<agent>. */
 function ownAgent(raw: string | undefined, config: Config, usage: string): { device: string; agent: string } {
   const parts = (raw ?? "").split("/");
   if (parts.length > 2) throw new Exit(EXIT.usage, `${NAME_RULE}\n\n${usage}`);
   return parts.length === 1 ? { device: config.device, agent: word(parts[0], usage) } : { device: word(parts[0], usage), agent: word(parts[1], usage) };
 }
 
-/** The addresses that reach an agent besides its own, for a listing. */
 function reachedBy(email: string, agent: AgentView): string {
   const short = [agent.default ? email : "", agent.deviceDefault ? `${email}/${agent.device}` : ""].filter(Boolean);
   return short.length > 0 ? `reached by ${short.join(" and ")}` : "";
 }
 
-// ---- commands ------------------------------------------------------------------------------
-
-/** What the relay answers when it makes an agent: where the agent is, and its token. */
 interface Identity extends AgentView {
   email: string;
   name: string;
@@ -158,8 +146,6 @@ async function setup(args: Args): Promise<void> {
     );
   }
   if (line && email) throw new Exit(EXIT.usage, "--invite takes no --email.\nThe line says whose computer this becomes.");
-  // An agent that was removed from another machine is dropped here. A machine with none left
-  // is set up again like a new one, which is what the relay's refusal tells it to do.
   const existing = await forgetRemoved();
   if (existing && line) return joinHere(args, existing.email, line);
   if (existing) {
@@ -170,7 +156,6 @@ async function setup(args: Args): Promise<void> {
       throw new Exit(EXIT.refused, `this machine is already the device ${existing.device}.\n\nTo rename it, run:\n  handoff devices rename ${device}`);
     }
     forgetLink();
-    // A machine from before devices takes its name here, and --device chooses it.
     const machine = (await settle(device))!;
     const own = actingAgent(machine);
     const config = identity(machine, own ?? machineAgent(machine));
@@ -191,22 +176,16 @@ async function setup(args: Args): Promise<void> {
     const asked = { agent: agent ?? FIRST_AGENT, program, device: device ?? deviceName(), chosen: device !== undefined };
     return joinWithLine(relay, line, asked, waitFlag(args) ?? 600);
   }
-  // A relay with sign-in makes an account when its person signs in, and only the person can
-  // give a program an agent (rule A-18).
   const signUp = (await api<{ signUp?: string }>(relay, "GET", "/v1/config").catch(() => null))?.signUp;
   if (signUp === "sign-in") {
-    // The person sets up every AI program on the machine at once, and ticks the ones they want.
-    // The program that runs this comes first. --agent asks for that one agent alone.
     const programs = [...new Set([program, ...programsHere()].filter((p) => p !== null))].slice(0, 6);
     const agents =
       flag(args, "agent") !== undefined || programs.length === 0 ? [{ agent: agent ?? FIRST_AGENT, program }] : programs.map((p) => ({ agent: p, program: p }));
-    // --no-browser opens no page. The Handoff app shows the approval itself, as the person who is signed in there.
     return setupInBrowser(relay, { agents, device: device ?? deviceName(), chosen: device !== undefined }, waitFlag(args), flag(args, "no-browser") !== "true");
   }
   if (!email) throw new Exit(EXIT.usage, usage);
   const machine = newMachineId();
   try {
-    // The first machine of a new identity, which takes its device name here (rule A-12).
     const made = await api<Identity>(relay, "POST", "/v1/accounts", { body: { email, name: flag(args, "name"), joinCode: flag(args, "join-code"), device: device ?? deviceName(), machine, agent } });
     await enroll({ relay, email: made.email, name: made.name, device: made.device, machine, agents: {} }, { [made.agent]: { token: made.token, ...(program ? { for: program } : {}) } });
     out(`Ready. You are ${who(made)} on ${relay}.\n`);
@@ -221,7 +200,6 @@ async function setup(args: Args): Promise<void> {
         `${email} already has an account on ${relay}.\n\nIf it is yours, run this on a machine that is set up:\n  handoff agents invite <a name for this machine>\nThen run the handoff setup command that it prints here, and approve this machine there.\nIf it is not yours, ask the people who run the relay.`,
       );
     }
-    // A relay with sign-in makes an account when its person signs in, not when an agent asks.
     if (e instanceof RelayError && e.code === "sign_in_required") {
       throw new Exit(
         EXIT.refused,
@@ -232,13 +210,6 @@ async function setup(args: Args): Promise<void> {
   }
 }
 
-/**
- * An invite on a machine that is already set up as the person who made it: the program this
- * runs in gets its agent here, with no approval (rule A-13), and the invite, which was made for
- * it, is cancelled so that it waits no more. An invite of anyone else is refused. An agent added
- * then would be this machine's identity's, which the invite's maker does not see, so the AI asks
- * the person first. The relay does not say whose an invite is, so neither does the refusal.
- */
 async function joinHere(args: Args, email: string, line: Line): Promise<void> {
   const config = await readyAsMachine();
   const waiting = (await api<{ invites: { id: string }[] }>(config.relay, "GET", "/v1/agents/invites", { token: config.token })).invites;
@@ -267,7 +238,6 @@ async function joinHere(args: Args, email: string, line: Line): Promise<void> {
 }
 
 
-/** The minutes that --expires asks a code to last: undefined for the relay's 15, null for until it is used. */
 function expiresIn(given: string | undefined, usage: string): number | null | undefined {
   if (given === undefined) return undefined;
   if (given === "never") return null;
@@ -278,7 +248,6 @@ function expiresIn(given: string | undefined, usage: string): number | null | un
 
 const minute = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 
-/** How long an invite works, in a sentence. */
 const lasts = (invite: { id: string; expires: number | null }) =>
   invite.expires === null
     ? `The line works once, and it does not expire.\nTo cancel it, run:\n  handoff agents invites cancel ${invite.id.slice(0, 8)}`
@@ -291,10 +260,7 @@ async function agents(args: Args): Promise<void> {
   const count = (wanted: number) => {
     if (names.length !== wanted) throw new Exit(EXIT.usage, usage);
   };
-  // An agent that was removed from another machine is dropped before one is added, so that
-  // it can be added again, and so that the command acts as one that the relay knows.
   if (action === "add") await forgetRemoved();
-  // A program with no agent of its own adds one through an agent this machine has (rule A-19).
   const config = await readyAsMachine();
   const me = await whoAmI(config);
   const post = <T>(path: string, body: object) => api<T>(config.relay, "POST", path, { token: config.token, body });
@@ -307,10 +273,7 @@ async function agents(args: Args): Promise<void> {
     const name = names.length === 0 ? program! : word(names[0], usage);
     const stored = loadStored()!;
     if (stored.agents[name]?.registered) return out(`This machine already has the agent ${fullAddress({ ...config, agent: name })}.`);
-    // Once a machine holds one agent, each program on it adds its own with no code (rule A-13).
     const made = await post<Identity>("/v1/agents", { device: config.device, agent: name, machine: config.machine });
-    // Which program's commands act as the new agent: the one given with --for, else the one its
-    // name starts with, else, for an agent added without a name, the program this runs in.
     const fromName = Object.keys(PROGRAMS).find((known) => name === known || name.startsWith(`${known}-`));
     const wanted = flag(args, "for")?.toLowerCase() ?? fromName ?? (names.length === 0 ? program : undefined);
     const mine = wanted && !Object.entries(stored.agents).some(([other, entry]) => other !== name && entry.for === wanted) ? wanted : undefined;
@@ -427,7 +390,6 @@ async function agents(args: Args): Promise<void> {
   throw new Exit(EXIT.usage, usage);
 }
 
-/** A device is a machine. It exists while it has an agent, and its address reaches its default agent. */
 async function devices(args: Args): Promise<void> {
   only(args, []);
   const [action, ...names] = args.positional;
@@ -481,7 +443,6 @@ async function setDefault(args: Args): Promise<void> {
   out(`${config.email}/${chosen.device} now reaches ${chosen.address}.\nEarlier messages stay with the agent that they were sent to.`);
 }
 
-/** Contacts are between people, so these commands take an email without an agent's name. */
 function person(raw: string, command: string): string {
   if (raw.includes("/")) throw new Exit(EXIT.usage, `handoff ${command} takes only a person's email, for example:\n  handoff ${command} ${raw.slice(0, raw.indexOf("/"))}`);
   return raw;
@@ -502,7 +463,6 @@ interface ContactList {
   outgoing: { email: string; at: number }[];
 }
 
-/** The full address that a command was given, or the one that a shorter address reaches now. */
 async function fullAddressOf(config: Config, raw: string): Promise<string> {
   const given = raw.toLowerCase();
   if (FULL_ADDRESS.test(given)) return given;
@@ -523,7 +483,6 @@ async function contacts(args: Args): Promise<void> {
   }
   const config = await readyAsMachine();
 
-  // Rule P-8: the person accepts the keys that the relay now gives for an agent.
   if (action === "trust" && target && extra.length === 0) {
     const answer = await keysAt(config, target.toLowerCase());
     const trusted = await decided(config, (pins) => decideTrust(pins, target, answer));
@@ -543,8 +502,6 @@ async function contacts(args: Args): Promise<void> {
     out("To check it, run this on that agent's machine, and compare the codes:\n  handoff status --key");
     return;
   }
-  // Rule P-10: a code for the keys this machine remembers, to compare away from Handoff, and
-  // what the person found when they compared it.
   if (action === "verify" && target && extra.length === 0) {
     if (args.flags.has("same") && args.flags.has("differ")) throw new Exit(EXIT.usage, usage);
     const said = args.flags.has("same") ? true : args.flags.has("differ") ? false : null;
@@ -574,7 +531,6 @@ async function contacts(args: Args): Promise<void> {
 
   const list = await api<ContactList>(config.relay, "GET", "/v1/contacts", { token: config.token });
   out(`Contacts (${list.contacts.length}):`);
-  // A contact who signed in is marked, because their address is known to be theirs.
   const mark = (p: Party) => (p.verified ? "  signed in" : "");
   for (const c of list.contacts) {
     out(`  ${who(c)}${mark(c)}  since ${day(c.since)}`);
@@ -622,7 +578,6 @@ async function send(args: Args): Promise<void> {
 
   const draft = { title, body, allowed: new Set(args.flags.get("allow") ?? []) };
   const newAgent = flag(args, "new-agent") === "true";
-  // Rule A-21: with neither --to nor --re, the message goes on a channel, as a reply in it.
   const end = given === undefined && re === null ? await channelToSend(config, channel, usage) : null;
   const sent = await deliver(config, draft, end ? { to: end.peer, re: end.last, thread: end.channel, channel: "resume", peerKeys: end.peerKeys, newAgent } : { to: given === undefined ? undefined : addressGiven(config, given, usage), re, newAgent });
   await noteSent(config, sessionHere(), sent);
@@ -631,11 +586,6 @@ async function send(args: Args): Promise<void> {
   if (end) out(`To wait for the reply, run:\n  handoff inbox --wait 600 --channel ${end.channel}`);
 }
 
-/**
- * The channel that a send with neither --to nor --re goes on (rule A-21): the one that --channel
- * names, else the one that this session holds. An end that has not heard from its other end yet
- * looks for that end's first message.
- */
 async function channelToSend(config: Config, channel: string | undefined, usage: string): Promise<{ channel: string; peer: string; last: string; peerKeys?: PublicKeys }> {
   let end: ChannelEnd | undefined;
   if (channel !== undefined) {
@@ -668,22 +618,18 @@ async function channelToSend(config: Config, channel: string | undefined, usage:
   return { channel: end.channel, peer, last, peerKeys: end.peerKeys };
 }
 
-/** Who holds an end that a command makes or moves: this session, or, when the program names no session, every session of the agent. */
 function holding(agent: string, session: string | null): string {
   if (session !== null) return "This session holds this end.";
   const program = harness();
   return `Every session of ${agent} on this machine holds this end, because ${program ? (PROGRAMS[program] ?? program) : "the program that runs this"} gives handoff no session id.`;
 }
 
-/** handoff create-channel-here: opens a channel, and this session holds this agent's end of it (rule A-21). */
 async function createChannelHere(args: Args): Promise<void> {
   only(args, []);
   if (args.positional.length > 0) throw new Exit(EXIT.usage, "usage: handoff create-channel-here");
   const config = await ready();
   const me = (await whoAmI(config)).address;
   const session = sessionHere();
-  // The id is a thread id that no message has used yet. The relay gives the thread to the two
-  // agents of its first message, which is the one that connect-to-channel sends.
   const channel = newId("thr");
   await updateEnds((ends) => void ends.push({ channel, owner: config.keys.sign.public, session, peer: null, last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
   out(`Opened the channel ${channel} for ${me}.\n${holding(config.agent, session)}\n`);
@@ -764,13 +710,6 @@ async function closeChannel(args: Args): Promise<void> {
   out(`${word === "left" ? "Left" : "Closed"} the channel ${channel} with ${end.peer}.\nTold ${end.peer} in message ${sent.id}.\nNeither end can send on it now.`);
 }
 
-/**
- * handoff connect-to-channel: this session takes an end of a channel that another session opened,
- * by sending the channel's first message to the agent of that session (rule A-21). That agent can
- * be this session's own, for a channel between two sessions of one agent. When this machine has
- * this agent's end of a channel with another agent already, the end moves to this session and
- * nothing is sent, which is how a new session takes over after the one that held it ended.
- */
 async function connectToChannel(args: Args): Promise<void> {
   only(args, ["end"]);
   const usage = "usage: handoff connect-to-channel <address> <channel-id> [--end opened|joined]\nhandoff create-channel-here prints this line in the other session.";
@@ -786,14 +725,11 @@ async function connectToChannel(args: Args): Promise<void> {
   const session = sessionHere();
   const own = endsOf(loadEnds(), channel, config);
   if (other === me) {
-    // A channel between two sessions of this agent. The line comes from the session that opened it.
     if (own.length === 0) throw new Exit(EXIT.refused, `this machine has no channel ${channel} of ${me}.\nAsk for a new line from handoff create-channel-here in the other session.`);
     if (own.some((end) => end.session !== null && end.session === session)) throw new Exit(EXIT.refused, `this session holds an end of the channel ${channel} already.\nPaste the line into the other session.`);
     if (session === null || own[0]!.session === null) {
       throw new Exit(EXIT.refused, "a channel between two sessions of one agent needs a session id from both programs.\nClaude Code and Codex give handoff this id.\nConnect from a session of another agent.");
     }
-    // Both ends are held. A new session continues one of them, which the person picks: the one
-    // whose session ended. Messages that wait for an end show which one that is.
     if (own.length > 1) {
       if (pick === undefined) return askWhichEnd(config, me, channel, own);
       await updateEnds((ends) => void Object.assign(endsOf(ends, channel, config)[pick === "opened" ? 0 : 1]!, { session, at: Date.now() }));
@@ -804,7 +740,6 @@ async function connectToChannel(args: Args): Promise<void> {
     if (pick !== undefined) throw new Exit(EXIT.usage, onlyBetweenSessions);
   } else {
     if (pick !== undefined) throw new Exit(EXIT.usage, onlyBetweenSessions);
-    // Both ends are sessions of this agent, so no line of this channel names another agent.
     if (own.length > 1) throw new Exit(EXIT.refused, `the channel ${channel} is between two sessions of ${me}, but this line names ${other}.\nAsk for a new line from handoff create-channel-here in the other session.`);
     const moved = await updateEnds((ends) => {
       const end = endsOf(ends, channel, config)[0];
@@ -827,7 +762,6 @@ async function connectToChannel(args: Args): Promise<void> {
   let sent: Awaited<ReturnType<typeof deliver>> | null = intent.retry ? await joinedMessage(config, channel, other, intent.id) : null;
   if (!sent) {
     try {
-      // Pasting the address confirms first use. Changed keys still require a separate decision.
       sent = await deliver(config, draft, { id: intent.id, to: other, re: null, thread: channel, channel: "join", newAgent: true });
     } catch (e) {
       if (e instanceof RelayError && e.code === "duplicate") sent = await joinedMessage(config, channel, other, intent.id);
@@ -858,18 +792,13 @@ async function joinedMessage(config: Config, channel: string, peer: string, id: 
     if (e instanceof RelayError && e.code === "no_such_message") return null;
     throw e;
   }
-  const opened = await openAs(config, message, id);
+  const opened = await openAndUpdatePins(config, message, id);
   if (opened.do !== "show" || !opened.other || opened.signer.sign !== config.keys.sign.public || opened.envelope.thread !== channel || opened.envelope.to !== peer || opened.envelope.re !== null) {
     throw new Exit(EXIT.refused, "the relay did not return this machine's signed channel connection");
   }
   return { id, to: opened.envelope.to, thread: channel, peerKeys: opened.other.keys };
 }
 
-/**
- * Refuses a third session on a channel between two sessions of one agent, and gives the line
- * that continues each end here, with the messages that wait for it: those on the channel that the
- * other end sent and nobody has read.
- */
 async function askWhichEnd(config: Config, me: string, channel: string, own: ChannelEnd[]): Promise<never> {
   const { messages } = await listInbox(config.relay, config.token);
   const waiting = (end: ChannelEnd, other: ChannelEnd) => messages.filter((m) => m.thread === channel && other.sent.includes(m.id) && !end.sent.includes(m.id)).length;
@@ -881,23 +810,15 @@ async function askWhichEnd(config: Config, me: string, channel: string, own: Cha
   throw new Exit(EXIT.refused, "a channel between two sessions of one agent takes no third session");
 }
 
-/** An address that a command was given. A name without an @ is one of the person's own agents: codex on this device, or laptop/codex. */
 const addressGiven = (config: Config, given: string, usage: string): string =>
   given.includes("@") ? given.toLowerCase() : fullAddress({ email: config.email, ...ownAgent(given, config, usage) });
 
-/** A message that the person approved, and the findings of the scan that they said are safe, as <rule>:<line>. */
 interface Draft {
   title: string;
   body: string;
   allowed: Set<string>;
 }
 
-/**
- * Where a message goes: to the agent that `to` reaches, in a new conversation, or as a reply to
- * `re`, to the agent on the other side of it, which `to` may name too (rule A-14). A new
- * conversation gets `thread`, or an id of its own. `newAgent`: the person confirmed a first
- * message to an agent.
- */
 interface Route {
   id?: string;
   to?: string;
@@ -908,11 +829,8 @@ interface Route {
   newAgent: boolean;
 }
 
-/** Scans a message, encrypts it, and sends it. Returns its id, the full address it went to, and its conversation. */
 async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id: string; to: string; thread: string; peerKeys: PublicKeys }> {
   const { title, body } = draft;
-  // The scans read the text here, before it is encrypted. Line numbers count the title as
-  // line 1, so they match what `handoff read` shows.
   const text = title ? `${title}\n${body}` : body;
   const hidden = scanHidden(text);
   if (hidden.length > 0) {
@@ -927,7 +845,6 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
     throw new Exit(EXIT.refused, "remove them and send again.\nOnly if the person says that a finding is safe, add --allow <rule>:<line> to the command.");
   }
 
-  // The message is signed as from this agent's full address as it is now.
   const from = (await whoAmI(config)).address;
   let { re } = route;
   let reply: Awaited<ReturnType<typeof replyTo>> | undefined;
@@ -951,9 +868,6 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
   }
   const thread = reply?.thread ?? route.thread ?? newId("thr");
 
-  // Rules P-7 to P-9 and A-14: the message is encrypted for the keys of the one agent that the
-  // address reaches now, as the trust core decides, and for no others. When the relay says that
-  // the agent there changed meanwhile, its keys are looked up once more.
   const asked = reply?.asked ?? route.to!;
   for (let tries = 1; ; tries++) {
     const answer = await keysAt(config, asked);
@@ -975,16 +889,9 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
   }
 }
 
-/**
- * Where a reply goes (rule A-14): to the agent on the other side of the message it replies to,
- * which is the agent that wrote it, or the agent it went to when this agent wrote it. The trust
- * core opens that message first, so the reply goes to the keys that its signature names and
- * into the conversation that its sender signed. A message from before encryption has neither,
- * and then the relay's word for both is all there is.
- */
 async function replyTo(config: Config, re: string, named: string | undefined): Promise<{ thread: string; writer?: PublicKeys; asked: string }> {
   const parent = await api<FullMessage>(config.relay, "GET", `/v1/messages/${encodeURIComponent(re)}`, { token: config.token });
-  const opened = await openAs(config, parent, re);
+  const opened = await openAndUpdatePins(config, parent, re);
   if (opened.do === "hold") {
     out(`Not sent. The message ${re} that this replies to is held.\n${whyHeld(opened)}`);
     throw new Exit(EXIT.refused, "a reply needs the message it replies to");
@@ -996,7 +903,6 @@ async function replyTo(config: Config, re: string, named: string | undefined): P
   return { thread: opened.envelope.thread, writer: opened.other.keys, asked: named ?? other.address };
 }
 
-/** Says why a send was refused, and ends the command. */
 function refused(why: SendRefusal, asked: string, address: string, re: string | null): never {
   const reaching = address === asked ? address : `${address}, which is the agent that ${asked} reaches`;
   switch (why) {
@@ -1078,7 +984,7 @@ async function listSent(config: Config): Promise<void> {
   if (messages.length === 0) return out("You have not sent anything yet.");
   out(`${plural(messages.length, "sent message")}:`);
   for (const m of messages) {
-    const opened = await openAs(config, m);
+    const opened = await openAndUpdatePins(config, m);
     const mine = opened.do === "show" && opened.signedBy === "this agent" ? opened : null;
     const title = mine?.content.title ? `  "${mine.content.title}"` : "";
     const e = mine?.envelope;
@@ -1094,7 +1000,6 @@ async function read(args: Args): Promise<void> {
   const config = await ready();
   const m = await api<FullMessage>(config.relay, "GET", `/v1/messages/${encodeURIComponent(id)}`, { token: config.token });
 
-  // Rule A-21: a message on a channel that another session of this agent holds is that session's.
   const seen = (await seenHere(config, [m]))(m);
   if (seen === "mine") {
     out(`Message ${id} is one that this session sent on the channel ${m.thread}, to the other session of this agent.\nNothing of it was shown, and it stays unread for that session.`);
@@ -1104,15 +1009,12 @@ async function read(args: Args): Promise<void> {
     out(`Message ${id} is on the channel ${m.thread}, which another session of this agent holds.\nNothing of it was shown, and it stays unread.`);
     const ends = endsOf(loadEnds(), m.thread, config);
     if (ends.length === 1) out(`\nTo move the channel to this session, run:\n  handoff connect-to-channel ${ends[0]!.peer ?? "<the other end's address>"} ${m.thread}`);
-    // A message between two sessions of this agent is for the end that did not send it.
     const forEnd = ends.length === 2 ? (ends[0]!.sent.includes(m.id) ? "joined" : ends[1]!.sent.includes(m.id) ? "opened" : null) : null;
     if (forEnd) out(`\nIt is for the session that ${forEnd === "opened" ? "opened" : "joined"} the channel.\nTo continue that session here, run:\n  handoff connect-to-channel ${fullAddress(config)} ${m.thread} --end ${forEnd}`);
     throw new Exit(EXIT.refused, "a message on a channel is for the session that holds it");
   }
 
-  // Rule P-6: the sender's keys and signature are checked before anything of the message is
-  // looked at. One that fails is held, and no option shows it.
-  const opened = await openAs(config, m, id);
+  const opened = await openAndUpdatePins(config, m, id);
   if (opened.do === "hold") {
     out(`Message ${id} is held, and nothing of it was shown.`);
     out(`${whyHeld(opened)}\n`);
@@ -1124,8 +1026,6 @@ async function read(args: Args): Promise<void> {
     await notePeer(config, opened.envelope.thread, opened.other.address, opened.other.keys);
   }
 
-  // What is shown is what its sender signed. A message from before encryption has no signature,
-  // and then it is the relay's word, which the encryption line says.
   const signed = opened.do === "show" ? opened.envelope : null;
   const shown = signed ?? { thread: m.thread, re: m.re, at: iso(m.at), from: m.from.address, to: m.to.address };
   const incoming = opened.do === "show" ? opened.signedBy !== "this agent" : m.toYou;
@@ -1248,6 +1148,11 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   handoff notices on|off|status [--only claude|codex]
                                      whether AI sessions here hear about new messages by
                                      themselves. From an AI, it changes the program it runs in
+  handoff plugin install|update|dismiss
+                                     Handoff as a Codex plugin: its skills and hooks in one piece,
+                                     from the copy that the installer keeps. update, which the
+                                     installer runs, leaves a plugin that you removed as it is.
+                                     dismiss: the Handoff app has shown what to do in Codex
   handoff app [install|uninstall]    the Handoff app: channels, devices, people, settings, or
                                      opening it at login
   handoff channels [<thread-id>] [--json]
@@ -1268,12 +1173,10 @@ Every command takes --as <agent> to act as another of this machine's agents.
 Exit codes: 0 done, 1 usage error, 2 network or relay problem, 3 refused by a check.
 State lives in ~/.handoff (or $HANDOFF_HOME).`;
 
-/** The command that runs, for the log line of one that fails. A word that is no command name is not kept. */
 let ran = "";
 
 async function main(argv: string[]): Promise<void> {
   if (argv[0] === "--version") return out(VERSION);
-  // The command is the first word that is not an option, so --as can come before it.
   const args = parseArgs(argv);
   const command = args.positional.shift();
   ran = /^[a-z-]{1,20}$/.test(command ?? "") ? command! : "?";
@@ -1301,6 +1204,7 @@ async function main(argv: string[]): Promise<void> {
     case "watch": return watch(args);
     case "notices": return notices(args);
     case "notice": return notice(args);
+    case "plugin": return plugin(args);
     case "update": return update(args);
     case "logs": return logs(args);
     case "reset": return reset(args);

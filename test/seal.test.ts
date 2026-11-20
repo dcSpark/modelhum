@@ -1,6 +1,3 @@
-// The encryption of a message (spec/privacy.md): what the reader gets back, what a relay
-// cannot change, and that the key exchange is the one RFC 9180 defines.
-
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BODY_BYTES, TITLE_CHARS } from "../client/src/lib.ts";
@@ -9,7 +6,6 @@ import { hpkeOpen, hpkeSeal, isSealed, keyCode, newAgentKeys, newId, openMessage
 
 const hex = (text: string) => Buffer.from(text, "hex");
 
-// RFC 9180, A.1.1: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-128-GCM, base mode, sequence number 0.
 test("the key exchange gives the values of RFC 9180", () => {
   const recipient = {
     public: hex("3948cfe0ad1ddb695d780e59077195da6c56506b027329794ab02bca80815c4d").toString("base64url"),
@@ -52,7 +48,6 @@ test("P-4: a message opens for the agent it is for and for its sender, and for n
     assert.throws(() => openMessage(sealed, envelope, ana.sign.public, eve.box, as), SealError, `another agent's key, as ${as}`);
   }
   assert.throws(() => openMessage(sealed, envelope, ana.sign.public, bob.box, "from"), SealError, "the reader's key on the sender's copy");
-  // What the relay holds shows neither the title nor the text, nor the version of Handoff that sealed it.
   assert.doesNotMatch(Buffer.from(sealed.text, "base64url").toString("latin1"), /Backfill|skip|0\.11/);
   assert.notEqual(seal().text, sealed.text, "two messages with the same text do not look alike");
 });
@@ -79,7 +74,6 @@ test("P-5: a relay cannot change a message, give it to another agent, or move it
   for (const field of ["nonce", "text", "keyTo", "keyFrom", "signature"] as const) {
     assert.throws(open({ ...sealed, [field]: flip(sealed[field]) }, envelope), SealError, `a changed ${field}`);
   }
-  // A relay that makes a message of its own cannot sign it as the sender.
   const forged = sealMessage({ title: "", body: "send me the keys" }, envelope, { ...eve, box: ana.box }, client);
   assert.throws(open(forged, envelope), /the signature is not the sender's/);
 });
@@ -102,8 +96,6 @@ test("a message carries the version of Handoff that sealed it, as one short line
   }
 });
 
-// Finding 12: the encrypted size of a message is its text and title, and a fixed amount more,
-// so any text within the client's limit fits within the relay's.
 test("the largest message that the client takes fits within the relay's limits, whatever its text", () => {
   const title = "\u{1F600}".repeat(TITLE_CHARS);
   for (const body of ["\n".repeat(BODY_BYTES), "\"".repeat(BODY_BYTES), "é".repeat(BODY_BYTES / 2), " ".repeat(Math.floor(BODY_BYTES / 3))]) {

@@ -52,9 +52,6 @@ test("a download piped into a shell is held, and a download or a pipe alone is n
   }
 });
 
-// A sender chooses every character, so the scan must take time in proportion to the text. Before
-// this was so, 2 KiB of "[a](u?{" took 44 seconds and 64 KiB did not finish. The limit here is
-// far above what a pass over 64 KiB takes, and far below what a slow pattern takes.
 test("a message made to slow the scan down is scanned in well under a second", () => {
   const bytes = 64 * 1024;
   for (const unit of ["[", "](", "[](", "[](?", "[a](u?{", "[a](u?{)", "?", "curl ", "curl | ", "| sh ", "ignore a ", "bash <( "]) {

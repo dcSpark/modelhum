@@ -4,3 +4,5 @@
 *.png binary
 *.icns binary
 *.ico binary
+# cmd reads a batch file best with Windows line ends.
+*.cmd text eol=crlf

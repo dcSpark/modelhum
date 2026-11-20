@@ -1,7 +1,3 @@
-// Deterministic scanners. Outbound rules (C-13, MVP-MSG-3) stop secrets and hidden characters
-// before anything leaves. Inbound rules (C-15, MVP-READ-4) are a tripwire that holds a message
-// for the person.
-
 export interface Finding {
   rule: string;
   line: number;
@@ -49,7 +45,7 @@ export function scanSecrets(text: string): Finding[] {
   text.split("\n").forEach((line, i) => {
     for (const m of line.matchAll(/[A-Za-z0-9+/_=-]{40,}/g)) {
       const token = m[0];
-      if (/^[a-f0-9]+$/i.test(token) && token.length <= 64) continue; // commit hashes and digests
+      if (/^[a-f0-9]+$/i.test(token) && token.length <= 64) continue;
       if (entropy(token) >= 4.5 && /[0-9]/.test(token) && /[A-Z]/.test(token) && /[a-z]/.test(token)) {
         if (!findings.some((f) => f.line === i + 1)) findings.push({ rule: "high-entropy", line: i + 1, match: token });
       }

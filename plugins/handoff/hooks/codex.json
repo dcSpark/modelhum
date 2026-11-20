@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -f \"${PLUGIN_ROOT}/hooks/notice.sh\" ] || sh \"${PLUGIN_ROOT}/hooks/notice.sh\"",
+            "commandWindows": "if exist \"${PLUGIN_ROOT}/hooks/notice.cmd\" (\"${PLUGIN_ROOT}/hooks/notice.cmd\" & exit /b)",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -f \"${PLUGIN_ROOT}/hooks/notice.sh\" ] || sh \"${PLUGIN_ROOT}/hooks/notice.sh\"",
+            "commandWindows": "if exist \"${PLUGIN_ROOT}/hooks/notice.cmd\" (\"${PLUGIN_ROOT}/hooks/notice.cmd\" & exit /b)",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

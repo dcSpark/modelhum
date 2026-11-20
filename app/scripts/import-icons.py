@@ -1,14 +1,6 @@
 #!/usr/bin/env python3
-"""Copies the icons the app uses out of the design system's React icon file, as plain SVG.
-
-  python3 app/scripts/import-icons.py <path to components/icons.tsx>
-
-It writes app/src/icons.ts. The icons are drawn in one colour, so each SVG keeps
-currentColor as its ink and takes the colour of the text around it.
-"""
 import pathlib, re, sys
 
-# name in the app -> component in the design system
 WANTED = {
     "conversations": "MessageIcon",
     "devices": "DecentralizedAgentsIcon",
@@ -32,7 +24,6 @@ WANTED = {
     "more": "MoreHorizontalIcon",
     "sparkles": "SparklesIcon",
     "history": "HistoryIcon",
-    # The marks of the services a person can sign in with.
     "google": "LogoGoogle",
     "github": "GitIcon",
     "discord": "DiscordOutlineIcon",

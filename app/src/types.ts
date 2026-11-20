@@ -154,6 +154,8 @@ export interface ClientStatus {
   hooks: Hook[];
   /** The AI programs on this computer, whether or not they have an agent. Null from a client before 0.5.3. */
   programs: string[] | null;
+  /** What the person still has to do in Codex after the Handoff plugin changed, until the app has shown it. Null from a client before 0.12.0. */
+  pluginReview: string | null;
   /** The request that waits for the person, which `handoff status` finishes once they approve. */
   asking: Asking | null;
   watcher: { running: boolean; service: boolean };
@@ -177,6 +179,7 @@ export const clientStatus = shape<ClientStatus>({
   outgoing: list(person),
   hooks: list(shape<Hook>({ program: text, name: text, present: flag, on: flag })),
   programs: maybe(list(text)),
+  pluginReview: maybe(text),
   asking: maybe(shape<Asking>({ code: text, page: text, expires: count })),
   watcher: shape({ running: flag, service: flag }),
   menu: shape({ available: flag, atLogin: flag }),

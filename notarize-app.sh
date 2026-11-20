@@ -1,7 +1,4 @@
 #!/bin/sh
-# Has Apple notarize a built Handoff.app and attaches Apple's ticket to it, so that macOS opens
-# the app without a warning, also when it was downloaded with a browser.
-#
 #   sh notarize-app.sh <path to Handoff.app>
 #
 # The app has to be signed with a Developer ID: build it with HANDOFF_SIGNING_IDENTITY set (see
@@ -31,7 +28,6 @@ echo
 status=$(plutil -extract status raw -o - "$work/answer.json" 2>/dev/null || true)
 id=$(plutil -extract id raw -o - "$work/answer.json" 2>/dev/null || true)
 if [ "$status" != Accepted ]; then
-  # Apple's log says which file it objected to, and why.
   if [ -n "$id" ]; then
     xcrun notarytool log "$id" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" || true
   fi
