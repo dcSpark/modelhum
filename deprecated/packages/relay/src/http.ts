@@ -73,7 +73,6 @@ async function readBody(req: IncomingMessage): Promise<Uint8Array> {
   return new Uint8Array(Buffer.concat(chunks));
 }
 
-// MVP-ID-2: the caller is the device whose key signed method, path, request id, time, and body hash.
 function authenticate(db: DatabaseSync, req: IncomingMessage, pathWithQuery: string, requestId: string, body: Uint8Array, now: number): Caller {
   const device = req.headers[HEADERS.device];
   const timestamp = req.headers[HEADERS.timestamp];
@@ -134,7 +133,6 @@ export function serve(routes: Route[], db: DatabaseSync, key: ResponseKey, now: 
         out = { status: 500, body: { error: "internal" } };
       }
     }
-    // MVP-NET-4: sign status, path, request id, time, and body, so a proxy cannot alter an answer.
     const bytes = utf8(JSON.stringify(out.body));
     const timestamp = new Date(now()).toISOString();
     const signature = sign(responseSigningString(out.status, pathWithQuery, requestId, timestamp, bytes), key.secretKey);

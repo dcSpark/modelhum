@@ -11,7 +11,6 @@ export interface Mail {
 
 export type Mailer = (mail: Mail) => void;
 
-// Development transport: one JSON file per email, read by the harness's person bot.
 export function dirMailer(dir: string): Mailer {
   return (mail) => {
     const box = join(dir, mail.to);

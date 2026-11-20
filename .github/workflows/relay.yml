@@ -1,15 +1,5 @@
 name: Relay
 
-# Tests the relay and puts it where it runs:
-#
-# - workers: runs the end-to-end tests against the relay on Cloudflare's local Workers runtime,
-#   then deploys it to Cloudflare Workers. The deploy needs the repository secrets
-#   CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. With the secret HANDOFF_JOIN_CODE set, the
-#   relay asks for that code at sign-up. The relay serves the release files from the R2 bucket
-#   that the Downloads workflow makes and fills, so that workflow has to have run once first.
-# - image: builds the same relay as a container image, for running it anywhere else, and
-#   publishes it to the GitHub Container Registry as ghcr.io/<owner>/<repository>-relay.
-
 on:
   pull_request:
     paths:
@@ -24,7 +14,6 @@ on:
       - relay/**
       - client/**
       - test/**
-      # The relay serves the installers, so a change to one is a change to the relay.
       - install.sh
       - install.ps1
       - .github/workflows/relay.yml
@@ -39,9 +28,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Both jobs run on dcSpark's own runners, which are several runners on one machine that a person
-  # also works on: see the note in ci.yml. So neither counts on a port or a name that something
-  # else on the machine could hold, and neither writes into the person's own settings.
   workers:
     name: Test on the Workers runtime and deploy
     if: github.event_name != 'pull_request'
@@ -59,7 +45,6 @@ jobs:
       - name: Run the end-to-end tests against the relay on the local Workers runtime
         run: |
           port=$(node -e 'const s = require("node:net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); })')
-          # A release in the local stand-in for the R2 bucket, to check that the relay serves it.
           printf 'v9.9.9\n' > "$RUNNER_TEMP/latest"
           printf 'checksums of v9.9.9\n' > "$RUNNER_TEMP/checksums.txt"
           (cd relay && npx --yes "wrangler@$WRANGLER_VERSION" r2 object put handoff-downloads/latest --file "$RUNNER_TEMP/latest" --local)
@@ -83,7 +68,6 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           HANDOFF_JOIN_CODE: ${{ secrets.HANDOFF_JOIN_CODE }}
-          # Public. When set, people sign in with this Clerk application.
           HANDOFF_CLERK_PUBLISHABLE_KEY: ${{ vars.HANDOFF_CLERK_PUBLISHABLE_KEY }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
@@ -104,7 +88,6 @@ jobs:
     # the machine's own. An arm64 runner would have to do both emulated.
     runs-on: [self-hosted, linux, x64]
     env:
-      # Named all the same, so that the image is amd64 wherever the job runs.
       PLATFORM: linux/amd64
     steps:
       - uses: actions/checkout@v7
@@ -122,7 +105,6 @@ jobs:
           echo "DOCKER_CONFIG=$RUNNER_TEMP/docker" >> "$GITHUB_ENV"
       - name: Build the image and check that it answers
         run: |
-          # A name of this run's own and a port that is free, and nothing left when the step ends.
           name="handoff-relay-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           image="handoff-relay:candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           trap 'docker rm -fv "$name" > /dev/null 2>&1 || true; docker rmi "$image" > /dev/null 2>&1 || true' EXIT
@@ -137,7 +119,6 @@ jobs:
           # The daemon and the job can have different host filesystems.
           docker cp "$files/." "$name:/releases"
           port=$(docker port "$name" 8080/tcp | head -n 1 | sed 's/.*://')
-          # The port accepts connections before the relay listens, so retry every kind of failure.
           if ! curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors "http://127.0.0.1:$port/healthz"; then
             docker logs "$name"
             exit 1
@@ -172,7 +153,6 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-      # The registry has the image now, so the machine need not keep each one.
       - name: Remove the image from this machine
         if: always() && steps.meta.outputs.tags != ''
         env:

@@ -1,18 +1,6 @@
-// handoff plugin install|update: Handoff as a plugin of Codex. The plugin gives Codex the Handoff
-// skills and the two hooks that tell a session about new messages, as one piece that Codex lists
-// among its plugins, as it lists Impeccable. Its files are in plugins/handoff of the repository.
-//
-// The installers unpack the release's copy of the plugin into ~/.handoff/plugin, which is a
-// marketplace named handoff with the one plugin handoff, and then run `handoff plugin update`.
-//
-// - install adds that marketplace to Codex and installs the plugin from it, or brings the plugin
-//   up to the version of the copy.
-// - update, which the installers run, does the same, except that it leaves alone a plugin that
-//   the person removed or turned off in Codex. On a machine without Codex it does nothing.
-//
-// Both use Codex's own command, codex plugin, and change Codex's settings only through it. When
-// the plugin is on, Codex no longer needs what Handoff gave it before the plugin: the hooks in
-// hooks.json, and the skills in ~/.agents/skills when no other program reads them there.
+// handoff plugin install|update: adds the copy of the Handoff plugin that the installers keep in
+// ~/.handoff/plugin to Codex, with Codex's own `codex plugin` command, or brings Codex's copy up to
+// it. update, which the installers run, leaves alone a plugin that the person removed or turned off.
 
 import { existsSync, readFileSync } from "node:fs";
 import { platform } from "node:os";
@@ -21,10 +9,8 @@ import { cachedVersions, codexHome, codexMarketplace, codexPlugin, onPath, PLUGI
 import { Exit, EXIT, harness, home, only, out, tidyCodexSkills, type Args } from "./lib.ts";
 import { dropCodexHooks } from "./notices.ts";
 
-/** The copy of the plugin that the installers keep, as a marketplace that Codex can add. */
 export const pluginCopy = () => join(home(), "plugin");
 
-/** The version in the copy's manifest, or "" when it has none. */
 function versionOf(folder: string): string {
   try {
     const manifest = JSON.parse(readFileSync(join(folder, "plugins", "handoff", ".codex-plugin", "plugin.json"), "utf8")) as { version?: unknown };
@@ -34,10 +20,8 @@ function versionOf(folder: string): string {
   }
 }
 
-/** A path as a person types it into a shell. */
 const typed = (path: string) => (/^[A-Za-z0-9_.:/\\-]+$/.test(path) ? path : platform() === "win32" ? `"${path}"` : `'${path.replaceAll("'", `'\\''`)}'`);
 
-/** The first line that Codex printed, to say why it failed. */
 const firstLine = (output: string) => output.split(/\r?\n/).find((line) => line.trim() !== "")?.trim().slice(0, 300) ?? "nothing";
 
 export async function plugin(args: Args): Promise<void> {
@@ -45,7 +29,6 @@ export async function plugin(args: Args): Promise<void> {
   const [action, ...extra] = args.positional;
   if (extra.length > 0 || (action !== "install" && action !== "update")) throw new Exit(EXIT.usage, "usage: handoff plugin install|update");
   const asked = action === "install";
-  /** A problem stops install, which a person runs. update, which the installers run, says it and ends. */
   const problem = (text: string) => {
     if (asked) throw new Exit(EXIT.refused, text);
     out(text.charAt(0).toUpperCase() + text.slice(1));
@@ -75,13 +58,12 @@ export async function plugin(args: Args): Promise<void> {
     const added = runCodex(codex, ["plugin", "marketplace", "add", folder]);
     if (!added.ok) return problem(`Codex did not add the Handoff marketplace in ${folder}.\nIt said: ${firstLine(added.output)}`);
   } else if (!sameFolder(registered, folder)) {
-    // As when the person added the repository as the marketplace. The installers keep to it.
+    // Codex takes one source for each marketplace name, as when the person added the repository.
     out(`Codex gets the Handoff plugin from ${registered || "another marketplace"}, so ${folder} was not added.`);
     if (!asked) return;
     version = "";
   }
-  // Codex asks for a new review of the hooks after any change to the plugin's files. Its version
-  // changes only with them, so a version that Codex does not have yet asks for one.
+  // Codex asks for a new review of the hooks after any change to the plugin's files, a new version too.
   const known = before?.enabled === true && version !== "" && cachedVersions(before.key).includes(version);
   const installed = runCodex(codex, ["plugin", "add", PLUGIN_KEY]);
   if (!installed.ok || codexPlugin()?.enabled !== true) return problem(`Codex did not install the Handoff plugin.\nIt said: ${firstLine(installed.output)}`);
@@ -90,12 +72,11 @@ export async function plugin(args: Args): Promise<void> {
   try {
     hooks = dropCodexHooks();
   } catch (e) {
-    // A hooks.json that is not valid JSON stays as it is. notices on says so too.
+    // notices on says when hooks.json is not valid JSON.
     if (!(e instanceof Exit)) throw e;
   }
   const skills = tidyCodexSkills();
   const numbered = version ? ` ${version}` : "";
-  // From another marketplace the version is not known here, so nothing is said of a review.
   const changed = before?.enabled === true && version !== "" && !known;
   if (!before?.enabled) {
     out(`Added the Handoff plugin${numbered} to Codex.`);

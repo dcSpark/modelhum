@@ -1,5 +1,3 @@
-// Cloudflare Workers configuration of the Handoff relay.
-// Deploy from this directory with: npx wrangler deploy
 {
   "name": "handoff-relay",
   "main": "src/worker.ts",
@@ -10,17 +8,7 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RelayObject"] }],
   "observability": { "enabled": true },
-  // The release files: the client for each platform, the app, the skill and their checksums.
-  // The relay serves them at /download, so installing needs no access to the repository. The
-  // Downloads workflow makes the bucket and puts each release in it.
   "r2_buckets": [{ "binding": "DOWNLOADS", "bucket_name": "handoff-downloads" }],
-  // The relay serves the installers at /install.sh and /install.ps1, so the scripts are bundled as text.
   "rules": [{ "type": "Text", "globs": ["**/*.sh", "**/*.ps1"], "fallthrough": true }],
-  // The install command on the front page fetches the installer from this relay:
-  //   curl -fsSL <relay address>/install.sh | sh
-  // Set HANDOFF_INSTALL_COMMAND under "vars" to show another command instead.
   "vars": {}
-  // HANDOFF_JOIN_CODE is a secret: npx wrangler secret put HANDOFF_JOIN_CODE
-  // HANDOFF_CLERK_PUBLISHABLE_KEY turns on sign-in with Clerk. It is public, and the Relay
-  // workflow passes it from the repository variable of the same name when that is set.
 }

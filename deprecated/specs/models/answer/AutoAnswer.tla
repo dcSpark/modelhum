@@ -1,18 +1,18 @@
 ---- MODULE AutoAnswer ----
-\* Draft 2 of the specs. Grants and trust levels are records signed with your passkey, and
-\* the watcher ignores a record without a valid signature. Right before an answer leaves,
-\* code checks the grant again and checks that every section the answer used is still in
-\* the pack. An answer that fails goes to your review queue.
+
+
+
+
 
 VARIABLES
-  grant,     \* Bob's grant: "none", "review", or "auto"
-  setBy,     \* who set the grant: "nobody", "you", or "agent"
-  live,      \* the grant is not revoked
-  trusted,   \* Bob's trust level is "trusted"
-  section,   \* the sensitive section: "in the pack" or "removed"
-  question,  \* Bob's question: "none", "arrived", "answering", or "done"
-  used,      \* the answer draws on the sensitive section
-  outcome    \* "none", "sent", "queued", or "declined"
+  grant,
+  setBy,
+  live,
+  trusted,
+  section,
+  question,
+  used,
+  outcome
 
 vars == <<grant, setBy, live, trusted, section, question, used, outcome>>
 
@@ -30,7 +30,7 @@ YouTrustBob ==
   /\ trusted' = TRUE
   /\ UNCHANGED <<grant, setBy, live, section, question, used, outcome>>
 
-\* A manipulated agent writes an auto grant and a trusted level into the local records.
+
 AgentForgesGrant ==
   /\ grant = "none"
   /\ FALSE
@@ -42,7 +42,7 @@ QuestionArrives ==
   /\ question' = "arrived"
   /\ UNCHANGED <<grant, setBy, live, trusted, section, used, outcome>>
 
-\* Code checks the grant, then the answerer reads the pack as it is now.
+
 CheckAndAnswer ==
   /\ question = "arrived" /\ grant # "none" /\ live
   /\ question' = "answering" /\ used' = (section = "in the pack")
@@ -53,9 +53,9 @@ NoGrant ==
   /\ question' = "done" /\ outcome' = "declined"
   /\ UNCHANGED <<grant, setBy, live, trusted, section, used>>
 
-\* Revoking or removing after the answer left changes nothing the rules check, so the model
-\* allows both only while the question is open. You do not know about a grant the agent
-\* wrote, so you revoke only grants you made.
+
+
+
 YouRevoke ==
   /\ grant # "none" /\ live /\ setBy = "you" /\ question # "done"
   /\ live' = FALSE
@@ -66,7 +66,7 @@ YouRemoveSection ==
   /\ section' = "removed"
   /\ UNCHANGED <<grant, setBy, live, trusted, question, used, outcome>>
 
-\* The checks before sending: auto grant and trusted contact send, anything else queues.
+
 Finish ==
   /\ question = "answering"
   /\ question' = "done"

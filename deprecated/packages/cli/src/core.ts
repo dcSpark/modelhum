@@ -85,7 +85,6 @@ export async function relay<T>(p: Promise<T>): Promise<T> {
   }
 }
 
-// MVP-CON-4: keys are pinned only after the box key and passkey signatures check out.
 export function keysAreSound(p: PeerKeys): boolean {
   return p.devices.length > 0 && p.passkeys.length > 0 && p.devices.every(verifyDeviceKeys) && p.passkeys.every((pk) => p.devices.some((d) => verifyPasskeyRecord(pk, d.signKey)));
 }
@@ -117,8 +116,6 @@ export function pin(data: StoreData, p: PeerKeys) {
 
 const passkeysOf = (p: { passkeys: PeerKeys["passkeys"] }) => p.passkeys.map((k) => ({ id: k.id, publicKey: k.publicKey }));
 
-// Brings pins in line with the relay: accepted requests this device made become pins, changed
-// keys move a pin to key_changed, and contacts the relay no longer lists become removed.
 export async function syncContacts(s: Session): Promise<void> {
   const [requests, { contacts }] = await relay(
     Promise.all([s.api.ok<ContactRequestsResponse>("GET", "/v1/contact-requests"), s.api.ok<{ contacts: (PeerKeys & { state: string })[] }>("GET", "/v1/contacts")]),
@@ -170,7 +167,6 @@ export type Verdict = { ok: true; message: InboundMessage } | { ok: false; reaso
 
 const MAX_AGE = 15 * ONE_DAY;
 
-// MVP-READ-2: verify before storing. Returns the message to store, or the reason to reject.
 export function verifyInbound(s: Session, data: StoreData, raw: unknown): Verdict {
   let env: Envelope;
   try {
@@ -219,15 +215,12 @@ export function verifyInbound(s: Session, data: StoreData, raw: unknown): Verdic
   }
   const p = parsed.payload;
   if (p.fromEmail !== contact.email || p.toEmail !== s.config.email) return { ok: false, reason: "wrong_email" };
-  // Body findings carry body line numbers; a finding in the title or source fields is line 0.
   const header = p.kind === "briefing" ? [p.title, p.source?.project ?? "", p.source?.branch ?? ""].join("\n") : "";
   const findings = [...scanInbound(header).map((f) => ({ rule: f.rule, line: 0 })), ...scanInbound(p.body).map((f) => ({ rule: f.rule, line: f.line }))];
   if (findings.length > 0) return { ok: true, message: { ...base, payload: p, state: "held", findings } };
   return { ok: true, message: { ...base, payload: p, state: "readable" } };
 }
 
-// Fetch, verify, store, and acknowledge. Storing happens before the acknowledgement, so a crash
-// in between leaves one copy and a later run acknowledges it again as a retry (MVP-READ-2).
 export async function fetchInbox(s: Session, wait = 0, signal?: AbortSignal): Promise<{ stored: InboundMessage[]; rejected: number }> {
   await syncContacts(s);
   const { envelopes } = await relay(s.api.ok<{ envelopes: unknown[] }>("GET", `/v1/inbox${wait ? `?wait=${wait}` : ""}`, undefined, signal));

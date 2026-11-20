@@ -1,9 +1,3 @@
-"""Writes specs/diagrams/README.md from the TLC output that build.sh produced.
-
-Run: python3 -I specs/models/write_readme.py
-build.sh runs it last, so the bug list and counts always match the charts.
-"""
-
 import json
 import pathlib
 import re

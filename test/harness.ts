@@ -1,9 +1,3 @@
-// Shared by the end-to-end tests: a relay on a local port, and simulated machines that run the
-// real client as a separate process.
-//
-// Set HANDOFF_BIN to test a compiled binary instead of the source. Set HANDOFF_TEST_RELAY to the
-// address of a relay that is already running, to test that one instead of starting the Node relay.
-
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -16,7 +10,6 @@ import type { FileStore } from "../relay/src/downloads.ts";
 import { atOf, newId, sealMessage, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
 import { serve, sqliteSql } from "../relay/src/node.ts";
 
-/** The header that this version of the client sends with every request, for a test that asks the relay itself. */
 export const PROTOCOL_HEADER = { "handoff-protocol": "3" };
 
 const SOURCE = join(import.meta.dirname, "../client/src/handoff.ts");
@@ -30,7 +23,6 @@ export interface Run {
 }
 
 export interface Running {
-  /** Resolves when the process ends. */
   done: Promise<Run>;
   output: () => { stdout: string; stderr: string };
   ended: () => boolean;
@@ -39,7 +31,6 @@ export interface Running {
 
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** Waits until check() returns something truthy, and fails after the timeout. */
 export async function until<T>(check: () => T | null | undefined | false, what: string, timeoutMs = 8000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
@@ -62,12 +53,10 @@ function windows(name: string, userHome: string): Record<string, string | undefi
   return { ...kept, USERPROFILE: userHome, APPDATA: join(userHome, "AppData", "Roaming"), HANDOFF_WINDOWS_RUN_KEY: `HKCU\\Software\\dcSpark\\HandoffTests\\${process.pid}-${name}` };
 }
 
-/** Starts a relay for this test file and returns a factory of simulated machines. With files, the relay holds releases. */
 export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: FileStore, [bin, binArgs]: [string, string[]] = [BIN, BIN_ARGS]) {
   const root = mkdtempSync(join(tmpdir(), "handoff-test-"));
   const sql = sqliteSql(join(root, "relay.db"));
   const { server, relay: local } = serve({ sql, ...options }, files);
-  // waiting() is the number of long-polls the local relay holds open, or null for another relay.
   const relay = { url: "", root, waiting: (): number | null => (process.env.HANDOFF_TEST_RELAY ? null : local.waiting()) };
   const running = new Set<Running>();
 
@@ -88,8 +77,6 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
     rmSync(root, { recursive: true, force: true });
   });
 
-  // One simulated machine: its own state folder and its own home directory, the same relay.
-  // Its name is its device name too, so that no test depends on what this computer is called.
   function machine(name: string) {
     const home = join(root, name);
     const userHome = join(root, `${name}-userhome`);
@@ -101,9 +88,7 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
       HANDOFF_HOME: home,
       HANDOFF_DEVICE: name,
       HANDOFF_RELAY: relay.url,
-      // Notifications go to a file, so a test run shows nothing on the desktop.
       HANDOFF_NOTIFY_LOG: join(root, `${name}-notifications.log`),
-      // The page that setup opens in a browser goes to a file too, so no test opens a browser.
       HANDOFF_OPEN_FILE: join(root, `${name}-asked.log`),
       // A service, such as the watcher that hooks install starts, is written and never started,
       // so no test leaves a process running on the computer it runs on.
@@ -143,7 +128,6 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
     };
 
     const run = (args: string[], stdin?: string, extra: Record<string, string> = {}): Promise<Run> => start(args, stdin, extra).done;
-    /** The terminal carries both streams, so all of it is in stdout, with line ends as a program writes them. */
     const tty = async (args: string[], extra: Record<string, string> = {}): Promise<Run> => {
       const result = await start(args, undefined, extra, true).done;
       return { ...result, stdout: result.stdout.replace(/\r\n/g, "\n") };
@@ -153,14 +137,8 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
       assert.equal(result.code, 0, `handoff ${args.join(" ")} failed: ${result.stderr}${result.stdout}`);
       return result.stdout;
     };
-    /** What config.json holds on this machine. Only tests read it: an agent never does. */
     const config = () => JSON.parse(readFileSync(join(home, "config.json"), "utf8")) as StoredConfig;
 
-    /**
-     * Sends as a client that skips its own checks would: the message goes straight to the relay,
-     * sealed for the agent that the address reaches. It is signed with the agent's own keys, or
-     * with `signer`, which makes a message whose signature does not hold.
-     */
     const sendRaw = async (agent: string, to: string, content: { title?: string; body: string }, signer?: AgentKeys): Promise<string> => {
       const { token, keys } = config().agents[agent]!;
       const ask = async (method: string, path: string, body?: object) => {
@@ -212,7 +190,6 @@ export async function joinWith(inviter: Joinable, joiner: Joinable, opts: { devi
   return done.stdout;
 }
 
-/** config.json as the client writes it. */
 export interface StoredConfig {
   relay: string;
   email: string;
@@ -225,7 +202,6 @@ export interface StoredConfig {
 export const messageId = (text: string) => /msg_[0-9A-Z]{26}/.exec(text)![0];
 export const threadId = (text: string) => /thr_[0-9A-Z]{26}/.exec(text)![0];
 
-/** The text between the BEGIN and END markers of a `handoff read`. */
 export function wrapped(output: string): string {
   const m = /-----BEGIN HANDOFF CONTENT ([0-9a-f]{8})-----\n([\s\S]*)\n-----END HANDOFF CONTENT \1-----/.exec(output);
   assert.ok(m, `no wrapped content in:\n${output}`);

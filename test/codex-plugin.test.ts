@@ -1,8 +1,5 @@
-// The Handoff plugin for Codex: its files in plugins/handoff, the marketplace that lists it, the
-// archive that a release carries, the hook that it runs, what the installer does with it, and how
-// `handoff plugin` and `handoff notices` work with it. Every test has its own HOME, HANDOFF_HOME
-// and Codex folder, and a stand-in for Codex's command. The real ~/.codex and ~/.handoff, and the
-// deployed relay, are never used.
+// Every test has its own HOME, HANDOFF_HOME and Codex folder, and a stand-in for Codex's command.
+// The real ~/.codex and ~/.handoff, and the deployed relay, are never used.
 
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
@@ -131,7 +128,7 @@ test("the plugin's hooks run its script at the start of a session and at each pr
 test("the plugin's version changes when its files change, so that Codex's new review of the hooks comes with a new version", () => {
   const files = pluginFiles();
   if (VERSION === RELEASED.version) {
-    assert.equal(files, RELEASED.files, `the plugin's files changed, and its version did not.\nCodex will ask people to trust its hooks again.\nGive plugins/handoff/.codex-plugin/plugin.json a new version, then put it and this hash in RELEASED:\n  ${files}`);
+    assert.equal(files, RELEASED.files, `the plugin's files changed, and its version did not.\nCodex will ask people to trust its hooks again.\nGive plugins/handoff/.codex-plugin/plugin.json a new version, then put it and this hash in RELEASED:\n  ${files}\nIf no release has this version yet, put only the new hash in RELEASED.`);
   } else {
     assert.fail(`the plugin has a new version, ${VERSION}.\nPut it and this hash in RELEASED:\n  ${files}`);
   }

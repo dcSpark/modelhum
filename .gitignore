@@ -6,9 +6,7 @@ dist
 *.db-wal
 .wrangler
 
-# The app: what Rust builds, and what Tauri writes next to it while building
 app/src-tauri/target
 app/src-tauri/gen
 
-# Output of the Quint model checker
 _apalache-out

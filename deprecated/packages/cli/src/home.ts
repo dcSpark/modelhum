@@ -46,15 +46,12 @@ export function writeConfig(c: Config) {
   atomicWrite(path("config.json"), JSON.stringify(c, null, 2) + "\n");
 }
 
-// Readers in other processes see the old file or the new one, never a half-written one.
 export function atomicWrite(file: string, data: string | Uint8Array) {
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, data, { mode: 0o600 });
   renameSync(tmp, file);
 }
 
-// MVP-ID-2 fallback: no keychain in this environment, so keys live in a 0600 file and every
-// approval page shows a warning. The macOS Keychain backend is not built yet.
 interface KeyFile {
   signPublic: string;
   signSecret: string;
@@ -63,7 +60,6 @@ interface KeyFile {
   storeKey: string;
 }
 
-export const keyBackend = (): "file" => "file";
 
 export function readKeys(): (DeviceKeys & { storeKey: Uint8Array }) | null {
   if (!existsSync(path("keys.json"))) return null;
@@ -81,8 +77,6 @@ export function writeKeys(k: DeviceKeys, storeKey: Uint8Array) {
 
 export const newStoreKey = secretboxKey;
 
-// MVP-READ-7: the store is one secretbox under a key that lives with the device keys, so a
-// search of ~/.handoff finds no message text, and an edit on disk fails to open.
 export function readStore(storeKey: Uint8Array): StoreData {
   if (!existsSync(path("store.bin"))) return emptyStore();
   const box = new Uint8Array(readFileSync(path("store.bin")));
@@ -106,7 +100,6 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-// A lock file holding the owner's pid. A lock whose owner died is taken over.
 export function withLock<T>(name: string, fn: () => T, timeoutMs = 10_000): T {
   ensureHome();
   const file = path(`${name}.lock`);

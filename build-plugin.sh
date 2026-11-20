@@ -1,27 +1,14 @@
 #!/bin/sh
-# Makes the Handoff plugin for Codex in plugins/handoff from the files that it shares with the rest
-# of the repository, so that each of them has one source:
-#
-#   skill/SKILL.md                      -> plugins/handoff/skills/handoff/SKILL.md
-#   skill/create-channel-here.SKILL.md  -> plugins/handoff/skills/create-channel-here/SKILL.md
-#   skill/connect-to-channel.SKILL.md   -> plugins/handoff/skills/connect-to-channel/SKILL.md
-#   app/src-tauri/icons/128x128@2x.png  -> plugins/handoff/assets/logo.png
-#   app/src-tauri/icons/64x64.png       -> plugins/handoff/assets/composer-icon.png
-#
-# Usage:
 #   sh build-plugin.sh
-#       writes those copies into plugins/handoff. Run it after a change to a skill or to the icon,
-#       and commit what it changes. A test fails while the copies differ from their sources.
+#       copies skill/*.md and the app's icons into plugins/handoff. Commit what it changes.
 #   sh build-plugin.sh <archive>
-#       packs the marketplace (.agents/plugins/marketplace.json and plugins/handoff), with the
-#       copies made from their sources, into <archive>, a .tar.gz. It does not change the
-#       repository. The release does this, and the installers unpack the archive into
-#       ~/.handoff/plugin.
+#       packs .agents/plugins/marketplace.json and plugins/handoff into <archive>, a .tar.gz,
+#       and does not change the repository. The release does this.
 #
-# The plugin keeps the version in its manifest, also in a release. Codex asks the person to trust
-# the plugin's hooks again after any change to the plugin's files, a new version too. So the
-# version changes only when the files change, and a release that changes none of them asks for
-# no new review. test/codex-plugin.test.ts fails when the files change and the version does not.
+# Codex asks the person to trust the plugin's hooks again after any change to the plugin's files,
+# a new version too. So a release keeps the version that is in the manifest, and the version
+# changes only when the files change. test/codex-plugin.test.ts fails when the files change and
+# the version does not.
 set -eu
 
 archive=""

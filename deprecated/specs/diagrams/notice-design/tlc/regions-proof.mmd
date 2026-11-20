@@ -5,7 +5,6 @@ config:
     useMaxWidth: false
 ---
 stateDiagram-v2
-  %% self-loops left out
   state "No handoff yet, watcher crashed | No session open" as p0
   state "No handoff yet, watcher crashed | Session busy" as p1
   state "No handoff yet, watcher crashed | Session idle, waiter armed" as p2

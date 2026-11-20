@@ -1,6 +1,3 @@
-// The trust core (client/src/trust.ts) on plain data: no relay, no files. Each test names the
-// rule of spec/privacy.md or the finding of the review that it holds the core to.
-
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newAgentKeys, newId, publicKeysOf, sealMessage, signStatement, type AgentKeys, type Envelope } from "../client/src/seal.ts";
@@ -22,7 +19,6 @@ const T1 = "2026-11-15T10:00:00Z";
 const T2 = "2026-11-15T11:00:00Z";
 const T3 = "2026-11-15T12:00:00Z";
 
-/** What an honest relay answers for an agent: the statement its machine signed. */
 const answer = (keys: AgentKeys, address: string, at: string, signer = keys): KeyAnswer => ({ address, keys: publicKeysOf(keys), statement: signStatement(signer, address, at) });
 const pin = (keys: AgentKeys, address: string | null, statedAt: string, email = "bob@acme.test"): Pin => ({ keys: publicKeysOf(keys), email, address, comparison: "unchecked", statedAt });
 const where = (pins: Pins) => Object.fromEntries(pins.map((p) => [p.keys.sign === claude.sign.public ? "claude" : p.keys.sign === helper.sign.public ? "helper" : p.keys.sign === fresh.sign.public ? "fresh" : "other", p.address]));
@@ -35,7 +31,6 @@ test("P-7: keys that this machine remembers at an address are used for it", () =
   const decided = send(known, BOB, answer(claude, BOB, T1));
   assert.equal(decided.do, "send");
   assert.deepEqual(decided.do === "send" && [decided.to, decided.keys, decided.first], [BOB, publicKeysOf(claude), false]);
-  // A short address reaches an agent under it.
   assert.equal(send(known, "bob@acme.test", answer(claude, BOB, T1)).do, "send");
   assert.equal(send(known, "Bob@acme.test/studio", answer(claude, BOB, T1)).do, "send");
 });
@@ -56,13 +51,10 @@ test("finding 1: an answer for another agent than the address reaches is refused
 });
 
 test("P-8: keys that the relay got remembered under another person's address do not take an address that other keys hold", () => {
-  // The relay's own keys, remembered by a first use as eve's.
   const pins: Pins = [...known, pin(relays, "eve@evil.test/x/y", T1, "eve@evil.test")];
-  // It answers for Bob with its own keys, and a statement that they are at Bob's address.
   const lied = answer(relays, BOB, T2);
   assert.deepEqual(send(pins, BOB, lied), { do: "look up", keys: publicKeysOf(claude) }, "the core asks where Bob's keys went");
   assert.deepEqual(send(pins, BOB, lied, { incumbent: null }), { do: "refuse", why: "changed", address: BOB });
-  // Nor with a statement that it made for the address that it was remembered at.
   assert.deepEqual(send(pins, BOB, { ...lied, statement: signStatement(relays, "eve@evil.test/x/y", T2) }), { do: "refuse", why: "bad statement", address: BOB });
 });
 
@@ -78,7 +70,6 @@ test("P-8: other keys at an address are refused until the person accepts them, a
   assert.deepEqual(where(trusted.pins), { claude: null, helper: HELPER, fresh: BOB });
   assert.equal(trusted.pins.find((p) => p.address === BOB)!.comparison, "unchecked");
   assert.equal(send(trusted.pins, BOB, reinstalled).do, "send");
-  // A message that the old keys signed before is shown, as signed with keys this machine used to trust.
   const old = decideOpen(trusted.pins, me, message(claude, BOB), { plainAllowed: false });
   assert.deepEqual(old.do === "show" && [old.signedBy, old.content.body], ["remembered", "hello"]);
   const again = decideTrust(trusted.pins, BOB, reinstalled);
@@ -88,24 +79,19 @@ test("P-8: other keys at an address are refused until the person accepts them, a
 });
 
 test("finding 11: a rename is no change of keys, and neither is a swap of names when the old holder signed where it went", () => {
-  // claude is renamed to archive, and signs that.
   const renamed = send(known, ARCHIVE, answer(claude, ARCHIVE, T2));
   assert.equal(renamed.do, "send");
   assert.deepEqual(renamed.do === "send" && where(renamed.pins), { claude: ARCHIVE, helper: HELPER });
 
-  // Then helper is renamed to claude. Where claude's keys went is asked, and settles it.
   const swapped = answer(helper, BOB, T3);
   assert.deepEqual(send(known, BOB, swapped), { do: "look up", keys: publicKeysOf(claude) });
   const moved = send(known, BOB, swapped, { incumbent: answer(claude, ARCHIVE, T2) });
   assert.equal(moved.do, "send");
   assert.deepEqual(moved.do === "send" && where(moved.pins), { claude: ARCHIVE, helper: BOB });
-  // Also when the two names are simply swapped.
   const both = send(known, BOB, swapped, { incumbent: answer(claude, HELPER, T2) });
   assert.deepEqual(both.do === "send" && where(both.pins), { claude: HELPER, helper: BOB });
 
-  // Without that evidence it is a change.
   assert.deepEqual(send(known, BOB, swapped, { incumbent: null }), { do: "refuse", why: "changed", address: BOB });
-  // Nor with evidence older than what was seen of claude's keys, or to an address that third keys hold, or of another person.
   const seen: Pins = [pin(claude, BOB, T2), pin(helper, HELPER, T1)];
   assert.deepEqual(send(seen, BOB, swapped, { incumbent: answer(claude, ARCHIVE, T1) }), { do: "refuse", why: "changed", address: BOB });
   const third: Pins = [...known, pin(fresh, ARCHIVE, T1)];
@@ -123,12 +109,10 @@ test("a name that its old holder left is a first use for the agent that took it"
 });
 
 test("a replayed old statement does not bring keys back to an address they left", () => {
-  // This machine saw claude's keys sign that they moved to archive.
   const pins: Pins = [pin(claude, ARCHIVE, T2), pin(helper, BOB, T3)];
   const replayed = answer(claude, BOB, T1);
   assert.deepEqual(send(pins, BOB, replayed), { do: "refuse", why: "bad statement", address: BOB });
   assert.deepEqual(decideTrust(pins, BOB, replayed), { do: "refuse", why: "bad statement", address: BOB });
-  // Nor as the evidence that claude's keys left an address.
   assert.deepEqual(send([pin(claude, BOB, T2)], BOB, answer(fresh, BOB, T3), { incumbent: answer(claude, ARCHIVE, T1) }), { do: "refuse", why: "changed", address: BOB });
 });
 
@@ -144,8 +128,6 @@ test("A-14: a reply goes only to the keys of the agent on the other side", () =>
   assert.equal(send(known, HELPER, answer(helper, HELPER, T1), { writer: helper }).do, "send");
 });
 
-// ---- opening ---------------------------------------------------------------------------------
-
 function message(signer: AgentKeys, from: string, change: Partial<Envelope> = {}, says: Partial<Received["relaySays"]> = {}, fromAnswer: KeyAnswer | null = null): Received {
   const envelope: Envelope = { id: newId("msg"), thread: newId("thr"), from, to: ANA, toBox: me.keys.box.public, re: null, at: T1, ...change };
   const sealed = sealMessage({ title: "", body: "hello" }, envelope, signer);
@@ -158,7 +140,6 @@ test("P-6: a message that remembered keys signed is shown whatever keys the rela
     assert.equal(opened.do, "show");
     assert.deepEqual(opened.do === "show" && [opened.signedBy, opened.content, opened.pins], ["pinned", { title: "", body: "hello" }, known]);
   }
-  // Also when it was signed as from an address that those keys left since.
   const moved: Pins = [pin(claude, ARCHIVE, T2)];
   const opened = decideOpen(moved, me, message(claude, BOB, {}, { from: ARCHIVE }), { plainAllowed: false });
   assert.deepEqual(opened.do === "show" && [opened.envelope.from, opened.nowAt, opened.other?.address], [BOB, ARCHIVE, ARCHIVE]);
@@ -194,7 +175,6 @@ test("finding 3: what the relay says of a message has to be what its sender sign
   })) {
     assert.deepEqual(decideOpen(known, me, { ...signed, relaySays: { ...signed.relaySays, ...says } }, { plainAllowed: false }), { do: "hold", why: "relabelled", about: BOB }, what);
   }
-  // A rename since changes the relay's addresses of today, and that is no relabelling.
   const renamed = decideOpen(known, me, { ...signed, relaySays: { ...signed.relaySays, from: ARCHIVE, to: "ana@acme.test/office/claude" } }, { plainAllowed: false });
   assert.equal(renamed.do, "show");
 });

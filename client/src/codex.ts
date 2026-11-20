@@ -1,25 +1,17 @@
-// What Handoff reads of Codex's settings, and the Handoff skills that Codex shares a folder for.
-//
-// Codex keeps its settings in $CODEX_HOME/config.toml, ~/.codex/config.toml by default. Adding a
-// marketplace there writes a table [marketplaces.<name>] with its source, and installing a plugin
-// writes [plugins."<plugin>@<marketplace>"] with enabled = true. Handoff's plugin is the plugin
-// handoff of the marketplace handoff: the copy that the installers keep in ~/.handoff/plugin,
-// or the repository itself. Codex lists a plugin's skills as handoff:<skill>, and the skills in
-// ~/.agents/skills under their own names, so with both a session sees each Handoff skill twice.
-//
-// This file uses nothing else of the client, so that lib.ts and notices.ts can both use it.
+// Codex keeps its settings in $CODEX_HOME/config.toml. `codex plugin marketplace add` writes
+// [marketplaces.<name>] with its source, and `codex plugin add` writes
+// [plugins."<plugin>@<marketplace>"] with enabled = true. Codex lists a plugin's skills as
+// <plugin>:<skill>, and the skills in ~/.agents/skills again under their own names.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 
 export const PLUGIN = "handoff";
 export const MARKETPLACE = "handoff";
 export const PLUGIN_KEY = `${PLUGIN}@${MARKETPLACE}`;
-/** The Handoff skills, as folders of ~/.agents/skills and as the plugin's skills. */
 export const SKILL_NAMES = ["handoff", "create-channel-here", "connect-to-channel"];
-/** The programs other than Codex that read ~/.agents/skills. */
 export const SHARED_SKILL_PROGRAMS = ["grok", "muse", "openclaw"];
 
 export const codexHome = () => process.env.CODEX_HOME || join(homedir(), ".codex");
@@ -27,7 +19,6 @@ export const sharedSkills = () => join(homedir(), ".agents", "skills");
 
 type Value = string | boolean;
 
-/** A TOML value as Codex writes them: a boolean, a string, or anything else as its text. */
 function valueOf(text: string): Value {
   if (text === "true" || text === "false") return text === "true";
   if (text.startsWith('"')) {
@@ -41,7 +32,6 @@ function valueOf(text: string): Value {
   return text;
 }
 
-/** A value without the comment after it. A # inside a string is part of the string. */
 function withoutComment(text: string): string {
   let quote = "";
   for (let at = 0; at < text.length; at++) {
@@ -54,7 +44,6 @@ function withoutComment(text: string): string {
   return text.trim();
 }
 
-/** The parts of a dotted TOML key, such as plugins."handoff@handoff". Null when it is not one. */
 function keyParts(text: string): string[] | null {
   const parts: string[] = [];
   const part = /\s*(?:([A-Za-z0-9_-]+)|"((?:[^"\\]|\\.)*)"|'([^']*)')\s*(\.|$)/y;
@@ -70,15 +59,9 @@ function keyParts(text: string): string[] | null {
   return parts;
 }
 
-/**
- * The tables of a config.toml, by their dotted name, each with its plain keys. It reads what
- * Codex writes, and passes over what it does not need: arrays of tables, values over several
- * lines, and anything it cannot read.
- */
 export function tomlTables(text: string): Map<string, Map<string, Value>> {
   const tables = new Map<string, Map<string, Value>>();
   let current: Map<string, Value> | null = null;
-  /** The end of a value over several lines, which this passes over. */
   let until: RegExp | null = null;
   let depth = 0;
   for (const raw of text.split(/\r?\n/)) {
@@ -127,31 +110,23 @@ function codexConfig(): Map<string, Map<string, Value>> {
   }
 }
 
-/**
- * Handoff's plugin as Codex has it installed: its key, handoff@<marketplace>, and whether it is
- * on. Null when Codex has not installed it. One that is on comes before one that is off.
- */
 export function codexPlugin(): { key: string; enabled: boolean } | null {
   const found: { key: string; enabled: boolean }[] = [];
   for (const [name, table] of codexConfig()) {
     const parts = JSON.parse(name) as string[];
-    // Codex writes enabled = true or false. A value that is neither does not count as on.
+    // Codex writes enabled = true or false.
     const enabled = table.get("enabled");
     if (parts.length === 2 && parts[0] === "plugins" && parts[1]!.startsWith(`${PLUGIN}@`)) found.push({ key: parts[1]!, enabled: enabled === undefined || enabled === true });
   }
   return found.find((plugin) => plugin.enabled) ?? found[0] ?? null;
 }
 
-/** The key of Handoff's plugin when Codex has it installed and on, otherwise null. */
 export const codexPluginOn = (): string | null => {
   const plugin = codexPlugin();
   return plugin?.enabled ? plugin.key : null;
 };
 
-/**
- * The versions of a plugin that Codex keeps in its cache, from where it runs the plugin:
- * $CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>. Codex keeps the one it installed.
- */
+// Codex runs a plugin from its copy in $CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>.
 export function cachedVersions(key: string): string[] {
   const [plugin, marketplace] = key.split("@");
   try {
@@ -161,7 +136,6 @@ export function cachedVersions(key: string): string[] {
   }
 }
 
-/** Where Codex gets the marketplace named handoff from: a folder, or a Git source. Null when Codex has none. */
 export function codexMarketplace(): string | null {
   const table = codexConfig().get(JSON.stringify(["marketplaces", MARKETPLACE]));
   if (!table) return null;
@@ -169,7 +143,7 @@ export function codexMarketplace(): string | null {
   return typeof source === "string" ? source : "";
 }
 
-/** Whether two paths name the same folder, also through a link such as macOS's /tmp. */
+// On macOS, /tmp is a link to /private/tmp.
 export function sameFolder(a: string, b: string): boolean {
   const real = (path: string) => {
     try {
@@ -181,10 +155,7 @@ export function sameFolder(a: string, b: string): boolean {
   return real(a) === real(b);
 }
 
-/**
- * A program's file on PATH, as the shell finds it, or null. On Windows only a file with one of the
- * endings in PATHEXT runs: npm puts codex.cmd next to codex, a script for sh that Windows cannot run.
- */
+// On Windows only a file with a PATHEXT ending runs. npm puts codex.cmd next to a script for sh named codex.
 export function onPath(name: string, system: string = platform()): string | null {
   const endings = system === "win32" ? (process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean) : [""];
   for (const folder of (process.env.PATH ?? "").split(delimiter)) {
@@ -201,7 +172,7 @@ export function onPath(name: string, system: string = platform()): string | null
   return null;
 }
 
-/** Runs Codex's command with these words. A .cmd on Windows, as npm installs, runs through cmd. */
+// Windows runs a .cmd, as npm installs, only through cmd.
 export function runCodex(program: string, words: string[]): { ok: boolean; output: string } {
   const batch = platform() === "win32" && /\.(?:cmd|bat)$/i.test(program);
   const quoted = (word: string) => (/^[A-Za-z0-9_.:@/\\-]+$/.test(word) ? word : `"${word}"`);
@@ -211,12 +182,6 @@ export function runCodex(program: string, words: string[]): { ok: boolean; outpu
   return { ok: run.status === 0, output: `${run.stdout ?? ""}${run.stderr ?? ""}${run.error ? String(run.error.message) : ""}`.trim() };
 }
 
-/**
- * Removes the Handoff skills from ~/.agents/skills, where Codex lists them a second time next to
- * its plugin's. Only a SKILL.md whose name is that skill's goes, and its folder too when nothing
- * else is left in it. The caller makes sure that no other program here reads that folder.
- * Returns whether it removed any.
- */
 export function dropSharedSkills(): boolean {
   let dropped = false;
   for (const name of SKILL_NAMES) {
@@ -239,6 +204,3 @@ export function dropSharedSkills(): boolean {
   }
   return dropped;
 }
-
-/** Whether ~/.agents/skills holds a Handoff skill. */
-export const hasSharedSkills = () => SKILL_NAMES.some((name) => existsSync(join(sharedSkills(), name, "SKILL.md")));

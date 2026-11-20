@@ -1,28 +1,22 @@
-// A relay that lies, in front of a real one: what a relay whose operator changed it could answer.
-// Each request goes to the real relay unless `pre` answers it first, and `post` may change what
-// the real relay answered. Tests point machines at `url`, so to them this is the relay.
-
+import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { PROTOCOL_HEADER } from "./harness.ts";
 
-/** One request, as the lying relay sees it. */
 export interface Asked {
   method: string;
-  /** The path with its query, such as /v1/keys?address=… */
   path: string;
-  /** The bearer token, or "". */
   token: string;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  body: any;
+  body: unknown;
 }
 
 export interface Lies {
-  /** An answer of its own, with status 200, or undefined to ask the real relay. */
   pre?: (asked: Asked) => unknown;
-  /** What to answer instead of the real relay's answer, when that was a success. */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  post?: (asked: Asked, answer: any) => unknown;
+  post?: (asked: Asked, answer: Record<string, unknown>) => unknown;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 export function lyingRelay() {
@@ -41,22 +35,22 @@ export function lyingRelay() {
       const up = await fetch(`${real}${req.url}`, { method: req.method, headers, body: text || undefined });
       status = up.status;
       answer = await up.json();
-      if (up.ok && lies.post) answer = lies.post(asked, answer);
+      if (up.ok && lies.post) {
+        assert.ok(isRecord(answer));
+        answer = lies.post(asked, answer);
+      }
     }
-    // A relay that lies still says that it speaks this version, as the real one does.
     res.writeHead(status, { "content-type": "application/json", ...PROTOCOL_HEADER });
     res.end(JSON.stringify(answer));
   });
   return {
     url: "",
-    /** Starts in front of the relay at `target`. */
     async start(target: string): Promise<string> {
       real = target;
       await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
       this.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
       return this.url;
     },
-    /** From now on, until honest(), it tells these lies. */
     lie(next: Lies): void {
       lies = next;
     },

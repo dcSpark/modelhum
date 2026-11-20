@@ -1,6 +1,4 @@
 #!/bin/sh
-# Builds the handoff client into one self-contained binary with Bun.
-#
 #   sh build-client.sh [target] [outfile]
 #
 # target is one of darwin-arm64, darwin-x64, linux-x64, linux-arm64, windows-x64, windows-arm64,

@@ -1,14 +1,5 @@
 name: Downloads
 
-# Puts a published release's files on Cloudflare R2, where the relay serves them at /download,
-# so that installing needs no access to this repository.
-#
-# The Release workflow runs this after it publishes a release. It can also be started by hand
-# for a release that already exists: gh workflow run Downloads --ref main -f tag=v0.4.0
-#
-# The files are the ones the GitHub release holds, checked against its checksums, and they go to
-# <bucket>/<tag>/<file>. The entry "latest" holds the newest release's tag, and is written last.
-#
 # It needs the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. The token needs
 # the permission "Workers R2 Storage: Edit", and R2 has to be switched on for the account, which
 # is done once in the Cloudflare dashboard.
@@ -35,12 +26,9 @@ concurrency:
 jobs:
   upload:
     name: Put the release files on R2
-    # One of dcSpark's own runners, which are several on one machine that a person also works
-    # on: see the note in ci.yml.
     runs-on: [self-hosted, linux]
     env:
       WRANGLER_VERSION: 4.160.0
-      # The relay's wrangler.jsonc binds the bucket of this name.
       BUCKET: handoff-downloads
       TAG: ${{ inputs.tag }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -56,7 +44,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-      # GitHub's image has gh. A runner of dcSpark's need not, and then the job fetches it.
       - name: Fetch gh where the machine has none
         env:
           VERSION: 2.105.0

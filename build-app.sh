@@ -1,6 +1,4 @@
 #!/bin/sh
-# Builds the Handoff app, with Tauri, for the system this runs on, or for Windows from Linux or macOS.
-#
 #   sh build-app.sh [target] [outdir]
 #
 # target is arm64 or x64, or empty for this machine's processor, for this machine's system. It
@@ -11,7 +9,6 @@
 #   macOS    Handoff.app
 #   Linux    Handoff.AppImage, and next to it Handoff, the program itself, which the tests run
 #   Windows  Handoff.exe
-#
 # HANDOFF_VERSION and HANDOFF_DEFAULT_RELAY are built into the app when set. CARGO_TARGET_DIR,
 # when set, is where Rust builds, as an absolute path.
 #

@@ -1,13 +1,3 @@
-// `handoff update` brings this machine to the latest release: the client, the skills, and the
-// Handoff app when the machine has it. `handoff update --check` only says whether there is a
-// newer one.
-//
-// The relay this machine uses says which release is the latest, and serves the installer the
-// machine was installed with: install.sh, or install.ps1 on Windows. The update runs that
-// installer for that release, so it does what installing again would do: it downloads the
-// release's files, checks them against the release's checksums, and puts them in place. Then it
-// restarts the background watcher, which would otherwise keep running the old client.
-
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { platform, tmpdir } from "node:os";
@@ -15,14 +5,9 @@ import { join } from "node:path";
 import { api, appProgram, BUILT_IN_RELAY, checkRelayUrl, Exit, EXIT, flag, home, loadStored, only, out, VERSION, type Args } from "./lib.ts";
 import { watcherState } from "./notices.ts";
 
-// A release's tag, such as v0.4.2, or v0.5.0-rc.1 for one that is not final.
 const TAG = /^v(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.]+)?$/;
 const INSTALL_MINUTES = 15;
 
-/**
- * Whether the release with tag `latest` is newer than the version `current` that is installed.
- * A build that carries no release number, such as one run from the source, counts as older.
- */
 export function isNewer(latest: string, current: string): boolean {
   const there = TAG.exec(latest);
   const here = TAG.exec(current.startsWith("v") ? current : `v${current}`);
@@ -32,7 +17,6 @@ export function isNewer(latest: string, current: string): boolean {
     const difference = Number(there[part]) - Number(here[part]);
     if (difference !== 0) return difference > 0;
   }
-  // With the same numbers, a release is newer than a build on the way to it, such as 0.4.2-dev.
   return there[4] === undefined && here[4] !== undefined;
 }
 
@@ -64,9 +48,7 @@ function interrupted(): { tag: string; app: boolean } | null {
 
 interface Found {
   relay: string;
-  /** The version on this machine, such as 0.4.1. */
   current: string;
-  /** The latest release, without the v of its tag. */
   latest: string;
   available: boolean;
 }
@@ -77,7 +59,6 @@ async function look(pending: ReturnType<typeof interrupted>, current: string): P
   if (typeof config.downloads !== "string" || config.downloads === "") {
     throw new Exit(EXIT.refused, `the relay at ${relay} does not hold Handoff's releases.\n\nTo update, run the install command again.`);
   }
-  // The files are asked from the relay itself, whatever address it gives for them.
   let tag = (await text(`${relay}/download/latest`, "the latest release")).trim();
   if (!TAG.test(tag)) throw new Exit(EXIT.network, `the relay at ${relay} named a latest release that does not look like one`);
   if (pending && isNewer(pending.tag, tag)) tag = pending.tag;
@@ -118,7 +99,6 @@ export async function update(args: Args): Promise<void> {
     const file = join(folder, name);
     writeFileSync(file, script, { mode: 0o700 });
     const hasApp = (!process.env.HANDOFF_NO_APP || process.env.HANDOFF_NO_APP === "0") && (pending?.app ?? appProgram() !== null);
-    // The installer is told which release to install, so that it is the one that was found.
     // HANDOFF_UPDATING says that this is an update, for install.ps1: Windows keeps no variable
     // whose value is empty, as HANDOFF_UPDATE_FROM is when no client was installed.
     const env = { ...process.env, HANDOFF_VERSION: `v${latest}`, HANDOFF_UPDATE_FROM: start ?? "", HANDOFF_UPDATING: "1", HANDOFF_HOME: home(), HANDOFF_NO_APP: hasApp ? "0" : "1" };
@@ -132,7 +112,6 @@ export async function update(args: Args): Promise<void> {
     rmSync(folder, { recursive: true, force: true });
   }
 
-  // A watcher that runs as a background service is still the old client. The new one restarts it.
   let watcher = "";
   const installed = join(home(), "bin", windows ? "handoff.exe" : "handoff");
   if (watcherState().service && existsSync(installed)) {
