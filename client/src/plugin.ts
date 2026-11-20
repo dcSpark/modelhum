@@ -182,20 +182,30 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
     version = "";
   }
   // Claude Code keeps an installed plugin by its version, and takes new files only with a new version.
-  const known = before?.enabled === true && version !== "" && claudeInstalledVersion(before.key) === version;
-  const step = before?.enabled ? ["plugin", "update", PLUGIN_KEY] : ["plugin", "install", PLUGIN_KEY];
-  const done = runProgram(claude, step);
+  const installedVersion = before ? claudeInstalledVersion(before.key) : "";
+  const known = before?.enabled === true && version !== "" && installedVersion === version;
+  // An installed plugin that is turned off is turned on with enable (https://code.claude.com/docs/en/plugins/cli-reference).
+  const turnOn = before !== null && !before.enabled && installedVersion !== "";
+  const update = ["plugin", "update", PLUGIN_KEY];
+  const steps = before?.enabled ? [update] : turnOn ? [["plugin", "enable", PLUGIN_KEY], ...(version !== "" && installedVersion !== version ? [update] : [])] : [["plugin", "install", PLUGIN_KEY]];
+  let done = { ok: true, output: "" };
+  for (const step of steps) {
+    done = runProgram(claude, step);
+    if (!done.ok) break;
+  }
   if (!done.ok || claudePlugin()?.enabled !== true) {
     if (registered === null) forgetMarketplace(claude);
     if (!before?.enabled) asFiles();
-    problem(`Claude Code did not ${before?.enabled ? "update" : "install"} the Handoff plugin.\nIt said: ${firstLine(done.output)}`);
+    problem(`Claude Code did not ${before?.enabled ? "update" : turnOn ? "turn on" : "install"} the Handoff plugin.\nIt said: ${firstLine(done.output)}`);
     return true;
   }
 
   const hooks = dropSettingsHooks("claude");
   const skills = tidyClaudeSkills();
   const numbered = version ? ` ${version}` : "";
-  if (!before?.enabled) {
+  if (turnOn) {
+    out(`Turned on the Handoff plugin${numbered} in Claude Code again.`);
+  } else if (!before?.enabled) {
     out(`Added the Handoff plugin${numbered} to Claude Code.`);
     out("It gives Claude Code the Handoff skills, and hooks that tell a session about new messages when it starts and at each prompt, and wake an idle session when one arrives.");
   } else if (known) {

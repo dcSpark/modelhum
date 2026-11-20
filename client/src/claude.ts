@@ -13,7 +13,8 @@ import { dirname, join } from "node:path";
 import { dropSharedSkills, MARKETPLACE, onPath, PLUGIN } from "./codex.ts";
 
 export const claudeDir = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
-export const claudeSkills = () => join(homedir(), ".claude", "skills");
+// The profile that CLAUDE_CONFIG_DIR selects has its own skills, so another profile's stay as they are.
+export const claudeSkills = () => join(claudeDir(), "skills");
 /** Where Claude Code keeps its plugins and what it knows of them. */
 const pluginsDir = () => process.env.CLAUDE_CODE_PLUGIN_CACHE_DIR || join(claudeDir(), "plugins");
 

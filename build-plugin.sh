@@ -26,7 +26,6 @@ elif [ $# -ne 0 ]; then
 fi
 cd "$(dirname "$0")"
 
-# Puts the skills into the plugin folder $1.
 skills() {
   for name in handoff create-channel-here connect-to-channel; do
     case "$name" in
@@ -38,7 +37,6 @@ skills() {
   done
 }
 
-# Puts the copies into the plugins folder $1.
 copies() {
   skills "$1/handoff"
   skills "$1/claude-code"

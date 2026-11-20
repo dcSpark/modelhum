@@ -277,6 +277,11 @@ switch (words.slice(0, 3).join(" ")) {
     settings.extraKnownMarketplaces = { ...settings.extraKnownMarketplaces, handoff: { source: { source: "directory", path: words[3] } } };
     break;
   }
+  case "plugin enable handoff@handoff": {
+    if (!installed.plugins["handoff@handoff"]) { console.error("plugin not installed"); process.exit(1); }
+    settings.enabledPlugins = { ...settings.enabledPlugins, "handoff@handoff": true };
+    break;
+  }
   case "plugin marketplace remove": {
     if (!(settings.extraKnownMarketplaces || {})[words[3]]) { console.error("marketplace '" + words[3] + "' not found"); process.exit(1); }
     delete settings.extraKnownMarketplaces[words[3]];
@@ -375,12 +380,16 @@ test("handoff plugin: install and update add the plugin to Claude Code with its 
   // The person turned it off, and then removed it: an update leaves it so, and adds no skills.
   write(settings, readFileSync(settings, "utf8").replace('"handoff@handoff": true', '"handoff@handoff": false'));
   assert.equal(await eve.ok(["plugin", "update"], undefined, { PATH: claude.path }), "");
+  // Asked, install turns it on again with Claude Code's enable, as for a plugin that is installed.
+  assert.equal(await eve.ok(["plugin", "install"], undefined, { PATH: claude.path }), "Turned on the Handoff plugin 9.8.8 in Claude Code again.\n\nNew Claude Code sessions get the plugin.\n\nTo get it in a session that is open now, run there:\n  /reload-plugins\n");
+  assert.equal(claude.calls(eve).at(-1), "plugin enable handoff@handoff");
+  write(settings, readFileSync(settings, "utf8").replace('"handoff@handoff": true', '"handoff@handoff": false'));
   const removed = json(settings);
   delete removed.enabledPlugins["handoff@handoff"];
   write(settings, JSON.stringify(removed));
   rmSync(join(eve.userHome, ".claude", "plugins", "installed_plugins.json"));
   assert.equal(await eve.ok(["plugin", "update"], undefined, { PATH: claude.path }), "");
-  assert.equal(claude.calls(eve).length, 4);
+  assert.equal(claude.calls(eve).length, 5);
   assert.equal(existsSync(claudeSkill(eve, "handoff")), false);
 
   // Claude Code's command fails: install says so and ends with code 3, and Claude Code gets the skills as files.
@@ -509,6 +518,20 @@ function install(home: string, from: string, path: string, args: string[] = []):
     );
   });
 }
+
+test("with another profile in CLAUDE_CONFIG_DIR, the plugin there takes out that profile's Handoff skills, and leaves the default profile's", { skip: onWindows }, async () => {
+  const ivo = machine("ivo");
+  await ivo.ok(["setup", "--email", "ivo@acme.test", "--name", "Ivo"]);
+  const work = join(ivo.userHome, ".claude-work");
+  write(join(work, "settings.json"), JSON.stringify({ enabledPlugins: { "handoff@handoff": true } }));
+  write(join(work, "plugins", "installed_plugins.json"), JSON.stringify({ version: 2, plugins: { "handoff@handoff": [{ scope: "user", version: "9.8.7" }] } }));
+  write(join(work, "skills", "handoff", "SKILL.md"), skillText("handoff"));
+  write(claudeSkill(ivo, "handoff"), skillText("handoff"));
+  const on = await ivo.ok(["notices", "on", "--only", "claude"], undefined, { CLAUDE_CONFIG_DIR: work });
+  assert.match(on, new RegExp(`^Claude Code: notices come from the plugin handoff@handoff\\.\\nRemoved the Handoff skills from ${join(work, "skills").replaceAll(".", "\\.")}, because the plugin has them\\.\\n`));
+  assert.equal(existsSync(join(work, "skills", "handoff", "SKILL.md")), false);
+  assert.equal(existsSync(claudeSkill(ivo, "handoff")), true, "the default profile has no plugin, so it keeps its skill");
+});
 
 test("the installer leaves the skills out of ~/.claude/skills where Claude Code's claude command is here, and has the client add the plugin", { skip: onWindows }, async () => {
   const from = release();

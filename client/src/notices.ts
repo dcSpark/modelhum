@@ -791,14 +791,14 @@ export async function notices(args: Args): Promise<void> {
       if (skills) out(`Removed the Handoff skills from ${skills}, because the plugin has them.`);
       out("Sessions hear about new messages when they start and at each prompt.");
       // Claude Code runs a plugin's hooks as soon as the plugin is on. Codex asks the person first.
-      out(target.canWake ? "An idle session wakes when a message arrives.\n" : `${target.name} runs new or changed hooks only after you review them.\nOpen ${target.name}, run /hooks, and trust the two Handoff hooks.\n`);
+      out(target.canWake ? "An idle session wakes when a message arrives.\n" : `${target.name} runs new or changed hooks only after you review them.\n\nTo trust the two Handoff hooks, run in ${target.name}:\n  /hooks\n`);
       continue;
     }
     const { doc, existed } = readHookFile(target.file);
     writeHookFile(target.file, doc, withOurs(hookMapOf(doc), target.canWake, target.harness), existed);
     out(`${target.name}: notices are on in ${target.file}.`);
     out("Sessions hear about new messages when they start and at each prompt.");
-    out(target.canWake ? "An idle session wakes when a message arrives.\n" : "Codex runs new or changed hooks only after you review them.\nOpen Codex, run /hooks, and trust the two Handoff hooks.\n");
+    out(target.canWake ? "An idle session wakes when a message arrives.\n" : "Codex runs new or changed hooks only after you review them.\n\nTo trust the two Handoff hooks, run in Codex:\n  /hooks\n");
     // Where the installer left the plugin, it can take the place of these hooks and of the skills.
     if (existsSync(join(home(), "plugin", ...target.marketplaceInCopy))) {
       out(`To get these hooks and the Handoff skills as one ${target.name} plugin instead, run:\n  handoff plugin install\n`);

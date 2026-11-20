@@ -500,7 +500,7 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
   // Without the plugin, as before: the hooks go into hooks.json. With the installer's copy here, a line offers the plugin.
   placePlugin(lia);
   const before = await lia.ok(["notices", "on", "--only", "codex"], undefined, dry);
-  assert.match(before, /^Codex: notices are on in \S+hooks\.json\.\n.*\nOpen Codex, run \/hooks, and trust the two Handoff hooks\.\n\nTo get these hooks and the Handoff skills as one Codex plugin instead, run:\n {2}handoff plugin install\n\n/s);
+  assert.match(before, /^Codex: notices are on in \S+hooks\.json\.\n.*\n\nTo trust the two Handoff hooks, run in Codex:\n {2}\/hooks\n\nTo get these hooks and the Handoff skills as one Codex plugin instead, run:\n {2}handoff plugin install\n\n/s);
   assert.equal(handoffHooks(), 2);
   assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: false, plugin: null });
 
@@ -521,7 +521,7 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
   assert.match(
     on,
     new RegExp(
-      `^Codex: notices come from the plugin handoff@handoff\\.\\nRemoved the Handoff hooks from ${hooksFile.replaceAll(".", "\\.")}, because the plugin has the same hooks\\.\\nRemoved the Handoff skills from \\S+skills, because the plugin has them\\.\\nSessions hear about new messages when they start and at each prompt\\.\\nCodex runs new or changed hooks only after you review them\\.\\nOpen Codex, run /hooks, and trust the two Handoff hooks\\.\\n\\n`,
+      `^Codex: notices come from the plugin handoff@handoff\\.\\nRemoved the Handoff hooks from ${hooksFile.replaceAll(".", "\\.")}, because the plugin has the same hooks\\.\\nRemoved the Handoff skills from \\S+skills, because the plugin has them\\.\\nSessions hear about new messages when they start and at each prompt\\.\\nCodex runs new or changed hooks only after you review them\\.\\n\\nTo trust the two Handoff hooks, run in Codex:\\n {2}/hooks\\n\\n`,
     ),
   );
   assert.equal(handoffHooks(), 0);
