@@ -199,8 +199,12 @@ listed() {
 if [ "$os" = windows ]; then
   fetch install.ps1
   verify install.ps1
-  # The files come from where this script found them, so that both install the same release.
+  # The files come from where this script found them, so that both install the same release. The
+  # relay's addresses, which a relay writes into this script and not into install.ps1 of the
+  # release, go along too, so that setup there uses the same relay.
   if [ "$source" = address ]; then HANDOFF_DOWNLOAD_BASE="$base" && export HANDOFF_DOWNLOAD_BASE; fi
+  if [ -n "$RELAY" ]; then HANDOFF_RELAY="$RELAY" && export HANDOFF_RELAY; fi
+  if [ -n "$SIGN_IN_RELAY" ]; then HANDOFF_SIGN_IN_RELAY="$SIGN_IN_RELAY" && export HANDOFF_SIGN_IN_RELAY; fi
   # The invite code and the program go along, as install.ps1's own -Join and -Harness.
   set -- -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -w "$tmp/install.ps1")"
   if [ -n "$JOIN" ]; then set -- "$@" -Join "$JOIN"; fi
