@@ -139,9 +139,23 @@ pub fn notice_clicked(section: Option<String>) {
     }
 }
 
+/// macOS: the app has a place in the Dock for as long as its window is open, as an open window
+/// has one in the taskbar of Windows and of a Linux desktop. With the window closed the app is
+/// in the menu bar only.
+#[cfg(target_os = "macos")]
+fn in_the_dock(app: &AppHandle, there: bool) {
+    let policy = if there { tauri::ActivationPolicy::Regular } else { tauri::ActivationPolicy::Accessory };
+    if let Err(problem) = app.set_activation_policy(policy) {
+        logs::write(&format!("could not {} the app's place in the Dock: {problem}", if there { "take" } else { "leave" }));
+    }
+}
+
 /// Brings the window to the front, showing it if it was closed.
 pub fn show_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        // Before the window comes to the front, so that macOS activates an app that has its place in the Dock and its menus.
+        #[cfg(target_os = "macos")]
+        in_the_dock(app, true);
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
@@ -412,10 +426,12 @@ fn main() {
             finish
         ])
         .setup(move |app| {
-            // Handoff lives in the tray, as it did in the menu bar: no place in the Dock.
-            #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let handle = app.handle().clone();
+            // tao starts every app with a place in the Dock. Handoff keeps it only when this start opens the window.
+            #[cfg(target_os = "macos")]
+            if mode != "window" {
+                in_the_dock(&handle, false);
+            }
             #[allow(unused_mut)]
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Handoff")
@@ -455,6 +471,8 @@ fn main() {
                 if !one_action() {
                     api.prevent_close();
                     let _ = window.hide();
+                    #[cfg(target_os = "macos")]
+                    in_the_dock(window.app_handle(), false);
                 }
             }
         })

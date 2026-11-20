@@ -267,7 +267,7 @@ The installer also puts the Handoff app next to the client, on macOS, Windows, a
 | Settings: Restore to factory settings, which also signs you out and shows the setup screen | `handoff reset --yes` |
 | The number of unread messages in the tray | `handoff status`, `handoff inbox`, and the watcher's desktop notifications |
 
-The app is for you, not for an agent. It lives in the tray: the menu bar on macOS, the notification area on Windows, and the panel of a Linux desktop that has one. Its item carries the number of unread messages and waiting requests, next to the icon on macOS and in its tooltip elsewhere, and it opens one window. Closing the window leaves the app in the tray, and starting the app again brings the window back, also on a desktop that shows no tray:
+The app is for you, not for an agent. It lives in the tray: the menu bar on macOS, the notification area on Windows, and the panel of a Linux desktop that has one. Its item carries the number of unread messages and waiting requests, next to the icon on macOS and in its tooltip elsewhere, and it opens one window. While the window is open, the app also has its place among the open apps: the Dock on macOS, and the taskbar on Windows and on a Linux desktop that has one. Closing the window leaves the app in the tray only, and starting the app again brings the window back, also on a desktop that shows no tray:
 
 ```bash
 ~/.handoff/bin/handoff app
