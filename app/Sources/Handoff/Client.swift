@@ -156,6 +156,8 @@ struct Conversation: Decodable, Identifiable, Hashable {
   let unread: Int
   /// A channel that an agent on this Mac holds an end of (rule A-21).
   let channel: Bool
+  /// When its first message that this Mac knows was sent, in milliseconds.
+  let started: Double
   let last: Message
 }
 

@@ -11,10 +11,11 @@ struct MenuList: Equatable {
     let thread: String
   }
 
-  /// A channel as a group of its own: its two ends, how it stands, and its newest message.
+  /// A channel as a group of its own, like a short report: its two ends, how it stands since
+  /// when, its messages, and its newest one.
   struct Channel: Equatable {
     let title: String
-    let status: String
+    let report: [String]
     let latest: Row
   }
 
@@ -50,21 +51,33 @@ struct MenuList: Equatable {
   /// The menu's lines of what waits, from the channels to the contact requests, for the test state.
   var lines: [String] {
     let group = { (title: String, rows: [Row], more: Int) in rows.isEmpty ? [] : [title] + rows.map(\.text) + (more > 0 ? [Self.more(more)] : []) }
-    return channels.flatMap { [$0.title, $0.status, $0.latest.text] } + (moreChannels > 0 ? [Self.more(moreChannels)] : [])
+    return channels.flatMap { [$0.title] + $0.report + [$0.latest.text] } + (moreChannels > 0 ? [Self.more(moreChannels)] : [])
       + group("Unread", unread, moreUnread) + requests + (moreRequests > 0 ? [Self.more(moreRequests)] : [])
   }
 }
 
-/// A channel's group: "Claude Code ↔ Codex", then "Active · 3 messages", or "Idle 2 days · expires
-/// in 28 days" after a day without a message, then its newest message, with a dot while unread.
+/// A channel's group, as a short report:
+///   Claude Code ↔ Codex
+///   Active · opened 2h ago                       Idle after a day without a message
+///   6 messages · 1 unread · expires in 30 days   the relay keeps a message 30 days
+///   Last from Codex: Updated draft · 31m ago     opens the channel
 private func channel(_ conversation: Conversation, _ now: Date) -> MenuList.Channel {
-  let days = Int(max(0, now.timeIntervalSince(conversation.last.date)) / 86_400)
-  let count = (conversation.messages == 1 ? "1 message" : "\(conversation.messages) messages")
-  let dayCount = { (n: Int) in n == 1 ? "1 day" : "\(n) days" }
-  // The relay keeps a message 30 days, so a channel ends 30 days after its newest one.
-  let status = days < 1 ? "Active · \(count)" : "Idle \(dayCount(days)) · expires in \(dayCount(max(0, 30 - days)))"
-  let newest = "\(conversation.unread > 0 ? "● " : "")\(clipped(firstLine(conversation.last), 40)) · \(age(conversation.last.date, now))"
-  return MenuList.Channel(title: who(conversation.last), status: status, latest: MenuList.Row(text: newest, thread: conversation.id))
+  let last = conversation.last
+  let idle = Int(max(0, now.timeIntervalSince(last.date)) / 86_400)
+  let days = { (n: Int) in n == 1 ? "1 day" : "\(n) days" }
+  let state = "\(idle < 1 ? "Active" : "Idle \(days(idle))") · opened \(ago(Date(timeIntervalSince1970: conversation.started / 1000), now))"
+  let counts = [conversation.messages == 1 ? "1 message" : "\(conversation.messages) messages", conversation.unread > 0 ? "\(conversation.unread) unread" : nil, "expires in \(days(max(0, 30 - idle)))"]
+  // The sender: one of the person's AIs by its program, or the other person by name.
+  let ours = last.from.email == last.to.email || !last.incoming
+  let sender = ours ? (last.from.agent.map { aiName(program: nil, agent: $0) } ?? "a removed agent") : (last.from.name.flatMap { $0.isEmpty ? nil : $0 } ?? last.from.email)
+  let newest = "Last from \(sender): \(clipped(firstLine(last), 32)) · \(ago(last.date, now))"
+  return MenuList.Channel(title: who(last), report: [state, counts.compactMap { $0 }.joined(separator: " · ")], latest: MenuList.Row(text: newest, thread: conversation.id))
+}
+
+/// "31m ago", or "just now".
+private func ago(_ date: Date, _ now: Date) -> String {
+  let short = age(date, now)
+  return short == "now" ? "just now" : "\(short) ago"
 }
 
 /// "Claude Code ↔ Grok: We moved the retries to… · 2m": who, the first line of the newest
@@ -121,10 +134,10 @@ struct MenuContent: View {
         }
       }
     }
-    // Each channel is a group: its ends as the header, how it stands, and its newest message.
+    // Each channel is a group: its ends as the header, then a short report, then its newest message.
     ForEach(list.channels, id: \.latest.thread) { channel in
       SwiftUI.Section(channel.title) {
-        Text(verbatim: channel.status)
+        ForEach(channel.report, id: \.self) { line in Text(verbatim: line) }
         Button(channel.latest.text) {
           model.selectedThread = channel.latest.thread
           show(.conversations)
