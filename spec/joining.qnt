@@ -26,7 +26,10 @@
 //
 // The clients' decisions are the pure definitions below, named so that a replay test can give
 // the same inputs to the client's code and compare, as test/trust-replay.test.ts does for
-// keys.qnt. That test is not written yet.
+// keys.qnt. test/join-replay.test.ts is that test: it samples histories of this model and gives
+// each step's inputs to client/src/join.ts, with real keys, HMACs and signatures. The invite
+// check in checkApproval is never the deciding one here, because this model has one live line;
+// a relay that holds a second live line of the same machine is not modeled yet.
 //   fingerprint, inviteId, requestOf, proofOf       what the line and a request carry
 //   checkProof, verify                              handoff agents joins (its `verified`)
 //   shows, approvable, listedAgents, statementFor   handoff agents approve

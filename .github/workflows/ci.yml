@@ -251,7 +251,7 @@ jobs:
       fail-fast: false
       matrix:
         # The step below says what each one runs.
-        model: [addresses, keys, "channels, 1 of 3", "channels, 2 of 3", "channels, 3 of 3"]
+        model: [addresses, keys, joining, "channels, 1 of 3", "channels, 2 of 3", "channels, 3 of 3"]
     env:
       QUINT: npx --yes @informalsystems/quint@0.33.1
     steps:
@@ -272,6 +272,10 @@ jobs:
             addresses) file=test/addresses-replay.test.ts; histories=5000 ;;
             # Against the client's trust core.
             keys) file=test/trust-replay.test.ts; histories=5000 ;;
+            # Against the client's decisions about a computer that joins, from a fixed seed. Each
+            # time the new computer waits, every approval that the relay could hand it is checked
+            # too, and histories end in each way that it joins, which random ones rarely reach.
+            joining) file=test/join-replay.test.ts; histories=20000 ;;
             # Besides the random ones, one history ends in each answer of the model, so 100
             # random ones are enough. Each history runs the client some 20 times, which is slow,
             # so three jobs run 34 each. Each job draws its own seed, so they are not the same 34.

@@ -152,14 +152,17 @@ const asPerson = (token: string, path: string, body: object) =>
 
 /**
  * Sets this machine up as a device of the signed-in person, with its first agent, as a test does
- * without the browser: the person makes an invite code for its device, and setup uses it.
+ * without the browser: setup shows its code, and the person approves it signed in (rule A-18).
+ * An invite needs an agent to make it, so a first machine is set up this way.
  */
 async function setUp(who: ReturnType<typeof machine>, token: string, agent: string, extra: Record<string, string> = {}): Promise<void> {
-  const { device } = JSON.parse(await who.ok(["status", "--json"])) as { device: string };
-  const invite = await asPerson(token, "/v1/agents/invites", { device });
-  assert.equal(invite.status, 201, await invite.clone().text());
-  const { email, code } = (await invite.json()) as { email: string; code: string };
-  await who.ok(["setup", "--email", email, "--invite", code, "--agent", agent], undefined, extra);
+  const asking = who.start(["setup", "--agent", agent, "--no-browser", "--wait", "120"], undefined, extra);
+  const code = await until(() => /enter the code ([A-Z]{4}-[A-Z]{4})\n/.exec(asking.output().stdout)?.[1] ?? (asking.ended() && assert.fail(`setup ended: ${asking.output().stderr}`)), "the code");
+  const seen = (await (await asPerson(token, "/v1/links/look", { code })).json()) as { address: string; agents: { agent: string }[] };
+  const answered = await asPerson(token, "/v1/links/answer", { code, approve: true, address: seen.address, agents: seen.agents.map((a) => a.agent) });
+  assert.equal(answered.status, 200, await answered.clone().text());
+  const done = await asking.done;
+  assert.equal(done.code, 0, `setup failed: ${done.stderr}${done.stdout}`);
 }
 
 const ana = machine("ana");
