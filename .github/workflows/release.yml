@@ -2,7 +2,8 @@ name: Release
 
 # On a tag such as v0.1.0, builds the handoff client and the Handoff app for macOS and Linux, each
 # on arm64 and x64 (build.yml), and publishes a GitHub release with the clients, the apps, the
-# skills, the installers for sh and for PowerShell, and their checksums. It then puts the same
+# skills, the Handoff plugin for Codex (build-plugin.sh), the installers for sh and for
+# PowerShell, and their checksums. It then puts the same
 # files on Cloudflare R2 (the Downloads workflow), where the relay serves them, so that installing
 # needs no access to this repository.
 #
@@ -105,9 +106,11 @@ jobs:
           path: dist
           pattern: handoff-*
           merge-multiple: true
-      - name: Add the skills, the installers, and checksums
+      - name: Add the skills, the Codex plugin, the installers, and checksums
         run: |
           cp skill/*.md install.sh install.ps1 dist/
+          # The marketplace with the Handoff plugin for Codex, with this release's version in it.
+          sh build-plugin.sh "$TAG" dist/handoff-codex-plugin.tar.gz
           cd dist
           sha256sum handoff-* Handoff-* *.md install.sh install.ps1 > checksums.txt
           cat checksums.txt

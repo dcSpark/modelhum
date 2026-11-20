@@ -10,11 +10,14 @@
 #     program here reads skills, as listed below
 #   - puts the Handoff app, without opening it: on macOS in /Applications, or in ~/Applications
 #     for a person who cannot write there, and on a Linux desktop in ~/.handoff
+#   - puts the Handoff plugin for Codex in ~/.handoff/codex-plugin, and, where Codex and its codex
+#     command are here, adds it to Codex with that command, as handoff plugin update does
 #   - with --join, asks the person who made the line to approve this computer, and once they
 #     approve it in the Handoff app on the computer that made it, sets up an agent here for the AI
 #     that runs this
 # It needs no administrator rights, writes nothing outside ~/.handoff, those skills folders, and
-# that Applications folder, and starts nothing that keeps running.
+# that Applications folder, changes Codex's settings only through Codex's own command, and starts
+# nothing that keeps running.
 #
 # Arguments, all optional:
 #   --join <token>          the invite in the line that the Handoff app gives under Add an AI, or
@@ -48,6 +51,13 @@
 #   ~/.claude/skills/<skill>   Claude Code
 #   ~/.agents/skills/<skill>   Codex, Grok, Muse, and OpenClaw, which all read this shared folder
 #   ~/.hermes/skills/<skill>   Hermes
+#
+# The release also has the Handoff plugin for Codex: the same skills and the two hooks that tell a
+# Codex session about new messages, as one piece that Codex lists among its plugins. It goes in
+# ~/.handoff/codex-plugin, a marketplace that Codex can add. Then the client adds the plugin to
+# Codex with Codex's command (handoff plugin update), where Codex has it on PATH. Codex then has
+# the skills from the plugin, so the client takes them out of ~/.agents/skills again, unless
+# Grok, Muse, or OpenClaw is here too. A plugin that the person removed from Codex stays removed.
 #
 # It also installs the Handoff app, when the release has one for this machine: on macOS in
 # Applications, and at ~/.handoff/Handoff.AppImage on a Linux machine with a desktop. The app
@@ -262,6 +272,22 @@ for name in create-channel-here connect-to-channel; do
   fi
 done
 
+# The Handoff plugin for Codex, which a release has when it is new enough: an archive of a
+# marketplace that holds it. It is unpacked here and checked, and put in place with the client.
+codex_plugin=""
+if listed handoff-codex-plugin.tar.gz; then
+  fetch handoff-codex-plugin.tar.gz
+  verify handoff-codex-plugin.tar.gz
+  mkdir "$tmp/codex-plugin"
+  tar -xzf "$tmp/handoff-codex-plugin.tar.gz" -C "$tmp/codex-plugin"
+  if [ ! -f "$tmp/codex-plugin/.agents/plugins/marketplace.json" ] || [ ! -f "$tmp/codex-plugin/plugins/handoff/.codex-plugin/plugin.json" ]; then
+    echo "handoff: the release's Codex plugin is incomplete." >&2
+    echo "Nothing was installed." >&2
+    exit 1
+  fi
+  codex_plugin=yes
+fi
+
 # The Handoff app is in the release's checksums when the release has one for this machine: an
 # archive of Handoff.app for macOS, and an AppImage for Linux. On macOS it goes where a Mac's apps
 # go: /Applications, or ~/Applications for a person who cannot write there. /Applications is the
@@ -432,6 +458,14 @@ if [ -n "$app" ] || [ -n "$no_app" ]; then
     rm -f "$DIR/bin/handoff-menu"
   fi
 fi
+# The plugin's folder is copied next to its place, and then takes it with one rename.
+if [ -n "$codex_plugin" ]; then
+  rm -rf "$DIR/.codex-plugin-new" "$DIR/.codex-plugin-old"
+  cp -R "$tmp/codex-plugin" "$DIR/.codex-plugin-new"
+  if [ -e "$DIR/codex-plugin" ]; then mv "$DIR/codex-plugin" "$DIR/.codex-plugin-old"; fi
+  mv "$DIR/.codex-plugin-new" "$DIR/codex-plugin"
+  rm -rf "$DIR/.codex-plugin-old"
+fi
 mv -f "$candidate" "$DIR/bin/handoff"
 rm -f "$DIR/update-pending"
 recover_stage
@@ -464,6 +498,9 @@ elif [ -n "$left_out" ]; then
   echo "Everything works from the command line."
   echo "To add the app later, run the install command again without HANDOFF_NO_APP."
 fi
+# The client adds the plugin to Codex, or brings it up to this version, and says what it did.
+# Nothing is wrong when it cannot: Codex then keeps the skills in ~/.agents/skills.
+if [ -n "$codex_plugin" ]; then "$DIR/bin/handoff" plugin update || :; fi
 echo
 if [ -n "$JOIN" ]; then
   # The line says whose this computer becomes. This computer asks to join, and waits until the

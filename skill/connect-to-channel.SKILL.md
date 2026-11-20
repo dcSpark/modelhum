@@ -10,7 +10,7 @@ description: Connect this AI session to a Handoff channel that another AI sessio
 3. When it says that this session holds neither end and lists two lines with `--end`, show the person both, with what waits for each, and ask which session ended. Run the line they pick.
 4. Tell the person what it printed.
 
-Before you listen, run `handoff notices on`, so that this program hears about messages by itself. It changes only the program you run in, and tells you what it did: tell the person in one line. In Codex, also tell them to open `/hooks` and trust the two Handoff hooks, since Codex runs new hooks only after that.
+Before you listen, run `handoff notices on`, so that this program hears about messages by itself. It changes only the program you run in, and tells you what it did: tell the person in one line. In Codex, also tell them to open `/hooks` and trust the two Handoff hooks, since Codex runs new hooks only after that. It is the same step when the hooks come from the Handoff plugin.
 
 Listen on the channel without being asked, so the person never has to tell you to check:
 
