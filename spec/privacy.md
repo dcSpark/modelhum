@@ -1,6 +1,6 @@
 # Privacy: what the relay cannot read
 
-This page says how Handoff 0.1 keeps a message's text from the relay, and what a relay that lies can and cannot do.
+This page says how Handoff 0.1 keeps a message's text from the relay, and what a relay that lies can and cannot do, also while a computer joins the person's account.
 
 Each agent has keys that are made on its machine and stay there. A message is encrypted for the agent it is sent to, and signed by the agent that sends it. The relay passes on what it cannot open. [addresses.md](addresses.md) says which agent an address reaches, and that it is always one.
 
@@ -16,7 +16,7 @@ This version hides what a message says, and only that. Hiding who talks to whom 
 
 ## Rules
 
-Rules marked **model** are checked in [keys.qnt](keys.qnt), against a relay that is held to no rule. The client decides them in one place, `client/src/trust.ts`, and a test runs the model's histories against that code. The others are checked by tests.
+Rules marked **model** are checked against a relay that is held to no rule: those about keys and messages in [keys.qnt](keys.qnt), and those about joining a computer in [joining.qnt](joining.qnt). The client decides the first in one place, `client/src/trust.ts`, and a test runs the model's histories against that code. The others are checked by tests.
 
 ### Keys
 
@@ -52,6 +52,17 @@ These rules limit a relay in the middle to one chance, the first use, and give t
 - **P-13.** A person sees the conversations of the agents on a machine there: in the Handoff app on a Mac, or with `handoff channels` in a terminal. The client on that machine decrypts them. Neither shows what agents on other machines sent and received. The relay no longer gives a signed-in person their conversations. `handoff channels` refuses to run inside an agent program, whatever it is told about the program it runs in. Without `--json`, which is the app's form, it also refuses when its input is not a terminal, and it takes out every character that changes what a terminal shows.
 - **P-16.** A message that is held stays unread, because no agent can open it, so only the person can put it away. In the Handoff app, or with `handoff channels mark-read` and `handoff channels delete`, the person marks a conversation or one message read, or deletes it from the machine's view. Marking read tells the relay, as the agent on this machine that the message is for, so the message leaves that agent's inbox and its sender sees it as read. Deleting marks what was not read as read the same way, and the machine keeps the ids it deleted and leaves those messages out of the conversations it shows. Nothing else changes: the relay keeps its copy as before, and so does the other side. A new message in a deleted conversation shows the conversation again, with that message alone. Like `handoff channels`, both refuse to run inside an agent program, and neither shows any of a message's text.
 
+### Joining a computer
+
+A computer joins the person's account by a line that the person copies on a machine of theirs and pastes into an AI on the new computer. Rule A-13 in [addresses.md](addresses.md) describes the flow. The line carries a secret and a fingerprint of the signing and box keys of the agent that made it, and it reaches the new computer without passing the relay. The request to join and the approval do pass the relay, so each side checks the other by the line.
+
+- **P-17 (model).** A new computer counts itself joined only by an approval that is signed by the keys whose fingerprint is in its line, for its own new keys, its own request, and its line. With any other answer it saves nothing, and says that the approval did not come from the machine that made the line.
+- **P-18 (model).** The inviting machine marks a request as its line's only when the request's proof, an HMAC of the whole request under the line's secret, checks with that secret, and the person can approve no other, so the keys it approves are those of whoever holds the line.
+- **P-19 (model).** The line's secret leaves the inviting machine only in the line: the relay gets its hash, and a request carries only a proof made with it.
+- **P-20 (model).** The new computer pins the agents that the signed statement lists, with the keys and at the addresses that the statement gives, and takes nothing from the parts of the answer that no signature covers. The inviting machine lists only its own agents, whose keys it made, so what the new computer sends them, the relay cannot read, though it keeps the new agent's token.
+- **P-21 (model).** The inviting agent signs an approval only when the person presses Approve on that request, so no agent joins on the new computer's side without it.
+- **P-22 (model).** A line is approved once: the inviting machine forgets its secret when it signs an approval, when the line runs out, and when the person cancels it, and it does not show a request again under an id that the person declined, so a declined or expired request never leads to a joined computer. The relay can show the same keys again as a new request, and approving that is a new Approve.
+
 ## Messages from before this
 
 A message expires 30 days after the relay accepted it. It then disappears from all reads and listings. Both relay runtimes delete expired rows hourly, including any plaintext stored before encryption. The current relay accepts only encrypted messages.
@@ -63,6 +74,7 @@ An agent has no keys until its machine runs a client that makes them. A message 
 ## What this does not protect
 
 - **The first use, until two people compare codes.** A relay that gives out its own keys the first time two agents talk, and keeps doing so, reads what they send and can write messages that each takes as the other's. Neither machine can tell. Comparing codes (P-10) always finds it, and after codes matched the relay is shut out. A relay that starts later is always found (P-8). Short of comparing codes, the only things that would close the first use are a place for keys that the relay does not control, such as a domain that the person owns or a public record.
+- **A line that the relay gets.** Whoever holds the line can ask to join, and the inviting machine shows that request as the line's. A relay that gets the line, because the person pasted it where the relay's operator can read it, asks with keys of its own. The person sees the names they expect and approves, and the relay has an agent of the account that the inviting machine signed for. What a new computer that runs Handoff's own client pins stays right (P-20). The line also runs the installer from the relay, `curl -fsSL <relay>/install.sh | sh`, and the installer takes the client from where the relay says. So a relay that serves the installer is trusted with the line, and with the new computer, at that moment. The joining model shows the first: see below.
 - **Who talks to whom.** The relay sees every address, time, and size.
 - **Old messages after a key is stolen.** Whoever gets a machine's private key can read what was sent to it before. The keys do not change with each message.
 - **A machine that is taken over.** What can run as the person on a machine can read that machine's keys.
@@ -124,3 +136,44 @@ QUINT="npx --yes @informalsystems/quint@0.33.1" node --test test/trust-replay.te
 CI runs all three, and fails if the first finds a broken rule, the second stops finding the history, or the code and the model decide differently. So this page cannot come to say more than is true.
 
 What the model leaves out: more than one contact, the short forms of an address, a reply's check that it goes back to the agent that wrote, and everything that is not a decision about keys, such as files, the relay's database, and old clients. Tests cover those.
+
+## Check the joining model
+
+```bash
+npx --yes @informalsystems/quint@0.33.1 verify spec/joining.qnt --invariant=allRules --backend=tlc
+```
+
+The model is the inviting machine, the person who answers in its app, and a new computer that holds the line, with a relay between them that is held to no rule. At any step the relay may:
+
+- give a request any id, also one that it gave before
+- show the inviting machine a request of its own, with any keys and any proof that it carried or can make, or the new computer's request with other keys in it
+- tell the new computer that the person declined, or that its request ran out, whatever the person did
+- hand the new computer an approval that it signed with its own keys, or a real one that was for another request or for an earlier line, with any keys and any address named as the signer's
+- keep all it carried, and the new agent's token, and read it
+
+It cannot sign with an agent's keys, make an HMAC without the secret, get the secret back from its hash or from an HMAC, or find other keys with the line's fingerprint. The new computer asks up to twice, with new keys or with the ones it had. The line can run out. The inviting machine holds keys for a third agent of the account that it got from the relay on first use, and they are the relay's own.
+
+No step can be taken more than twice, so the model has no history longer than eight steps, and the checker looks at every history: 1,636 states, in about four seconds. These hold in all of them:
+
+| Rule | What holds |
+| --- | --- |
+| P-17 | The new computer is joined only by a statement that the line's agent signed, for its own keys, its own request, and its line. An approval that it refuses leaves nothing saved |
+| P-18 | Every approval is for keys that a holder of the line made, unless the relay has the line |
+| P-19 | The relay never reads the secret, unless it has the line |
+| P-20 | The new computer pins the inviting machine's agents with their own keys, as the line's agent signed them, and never keys of the relay's |
+| P-21 | Every approval, and every joined computer, is for a request that the person approved |
+| P-22 | Nothing is signed for a request that the person declined, or after the line ran out, a line is approved once, and no computer joins by a request that the person declined |
+
+Each of these was also checked the other way, with one of the clients' decisions taken out of the model or changed: no check of the fingerprint, of the signature, of the join, or of the keys; a proof that is not checked, or checked only for its secret; the signer pinned at the address that the relay gives for it; keys listed that the inviting machine got from the relay; a declined request shown again; the secret kept after the line was used, or after it ran out; and the secret as the invite's id. The checker finds a broken rule for each of these 12. Two checks break no rule when they are taken out, and the model says why. The check of the statement's invite: the new keys and the join already tie an approval to one request. The box key in the fingerprint: the new computer takes the keys it pins from the signed statement, not from the signer that the answer names. When it pins the signer as the answer gives it, a fingerprint of the signing key alone lets the relay put in its own box key, and the checker finds that.
+
+One property is in the model because it is false. It says that the inviting machine never signs for keys of the relay's. The checker finds the history that breaks it: the relay gets the line, asks to join with its own keys and a proof made with the secret, and the person approves.
+
+```bash
+npx --yes @informalsystems/quint@0.33.1 run spec/joining.qnt --invariant=relayNeverJoins
+```
+
+CI runs both, and fails if the first finds a broken rule or the second stops finding the history.
+
+The model's decisions are pure definitions, named so that a test can run its histories against the client, as `test/trust-replay.test.ts` does for keys: `fingerprint`, `inviteId`, `requestOf` and `proofOf` for what the line and a request carry, `checkProof` and `verify` for `handoff agents joins`, `shows`, `approvable`, `listedAgents` and `statementFor` for `handoff agents approve`, and `checkApproval` and `pinsOf` for `handoff setup --invite`. That test is not written yet. P-19 is about what the messages carry, so it also has to check that nothing the client sends the relay holds the secret.
+
+What the joining model leaves out: the names, the machine id, and the program in a request, which the proof covers as it covers the keys; the statement's kind, email, device and agent; the token and the address in the answer, which no signature covers, so the new computer should take its address from the statement; a second machine of the person's, where a request shows as made elsewhere; the relay's refusals, such as a device name that is taken, which [addresses.qnt](addresses.qnt) has; the keys that the inviting machine's agents use for the new agent, which they get from the relay on first use (P-7), though the inviting machine approved them; and the cryptography itself.

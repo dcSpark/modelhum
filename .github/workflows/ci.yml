@@ -146,9 +146,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # addresses has the rules in spec/addresses.md, keys those in spec/privacy.md, and
-        # channels rule A-21.
-        model: [addresses, keys, channels]
+        # addresses has the rules in spec/addresses.md, keys and joining those in
+        # spec/privacy.md, and channels rule A-21.
+        model: [addresses, keys, channels, joining]
     env:
       QUINT: npx --yes @informalsystems/quint@0.33.1
     steps:
@@ -202,10 +202,24 @@ jobs:
               echo "::error::The model no longer finds the first-use attack that spec/privacy.md describes."
               exit 1 ;;
           esac
+      # A relay that has the line itself joins the account. The model must keep showing that,
+      # the same way.
+      - name: Check that the model still finds the relay that has the line
+        if: matrix.model == 'joining'
+        run: |
+          out=$($QUINT run spec/joining.qnt --invariant=relayNeverJoins 2>&1) || true
+          case "$out" in
+            *"Invariant violated"*) ;;
+            *)
+              printf '%s\n' "$out" | tail -n 20
+              echo "::error::The model no longer finds the relay that joins with the line, which spec/privacy.md describes."
+              exit 1 ;;
+          esac
 
   # The second way is deeper than every history can be checked: random ones of 12 steps. They
   # are new ones in every run, so no run skips them. Every history of the key model is 6 steps
-  # long, so it has none.
+  # long, and the joining model has no history longer than the ones the job above checks, so
+  # neither has any.
   model-random:
     name: Random histories of a model
     runs-on: [self-hosted, linux]
