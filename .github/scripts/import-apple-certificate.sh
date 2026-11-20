@@ -1,11 +1,4 @@
 #!/bin/sh
-# Puts the Apple Developer ID certificate into a keychain of its own on a GitHub runner, so that
-# codesign can use it, and names the identity to sign with in HANDOFF_SIGNING_IDENTITY for the
-# steps that follow. These are the steps that shinkai-apps and mcp-dockmaster use.
-#
-# The runner can be a Mac that a person uses too. The keychains that its account searches stay
-# in the list, after this one. The job removes this one when it ends: security delete-keychain.
-#
 #   APPLE_CERTIFICATE           the certificate and its private key, a .p12 file, in base64
 #   APPLE_CERTIFICATE_PASSWORD  the password of that file
 #   APPLE_SIGNING_IDENTITY      optional. The identity to sign with. Default: the Developer ID
@@ -16,7 +9,6 @@ set -eu
 
 certificate="$RUNNER_TEMP/certificate.p12"
 keychain="$RUNNER_TEMP/signing.keychain-db"
-# The keychain lives only as long as this job, so its password does too.
 password=$(openssl rand -hex 24)
 
 printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$certificate"
@@ -57,7 +49,6 @@ if [ -z "$identity" ]; then
   identity=$(security find-identity -v -p codesigning "$keychain" | awk -F'"' '/Developer ID Application/ { print $2; exit }')
 fi
 if [ -z "$identity" ]; then
-  # What the keychain holds, valid or not, and why not. These are names of certificates.
   security find-identity -p codesigning "$keychain" || true
   echo "::error::The keychain holds no valid Developer ID Application identity. The list above says what it holds."
   exit 1

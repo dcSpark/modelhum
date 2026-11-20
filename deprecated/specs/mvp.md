@@ -146,7 +146,6 @@ type DraftId = `drf_${Ulid}` // local to the CLI, never sent
 type Email = string & { readonly brand: "Email" } // see MVP-CON-1 for the accepted syntax
 type EmailHash = Hex // SHA-256 of the normalized email, used to key blocks
 
-// Relay records
 interface Account { id: AccountId; email: Email; createdAt: Instant }
 
 interface Device {
@@ -210,7 +209,6 @@ interface Approval {
 
 interface ApprovalRecord { account: AccountId; action: string; hash: Hex; issuedAt: Instant; checkedAt: Instant } // relay side, kept 30 days
 
-// CLI records
 interface PinnedContact {
   account: AccountId
   email: Email

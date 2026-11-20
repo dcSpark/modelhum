@@ -23,7 +23,6 @@ export interface PinnedContact {
   verifiedAt: string | null;
 }
 
-// A contact request this device approved. The requester pins the other side only for one of these (MVP-CON-2).
 export interface MyRequest {
   email: Email;
   createdAt: string;
@@ -52,8 +51,6 @@ export type OutboundState =
   | "failed"
   | "revoked_after_delivery";
 
-// specs/mvp.md "Outbound message". Every state change goes through moveOutbound, so a state
-// the chart does not allow cannot be written.
 const NEXT: Record<OutboundState, OutboundState[]> = {
   awaiting_approval: ["sending", "key_changed"],
   sending: ["queued", "failed", "key_changed", "delivered", "rejected", "undeliverable", "expired"],

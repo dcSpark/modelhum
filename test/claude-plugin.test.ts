@@ -7,7 +7,7 @@
 // deployed relay are never used.
 
 import assert from "node:assert/strict";
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -138,6 +138,8 @@ function runHook(event: string, at: number, env: Record<string, string>, input: 
     child.stdout.on("data", (d) => (stdout += d));
     child.stderr.on("data", (d) => (stderr += d));
     child.on("close", (code) => resolve({ code, stdout, stderr }));
+    // A hook without a client ends before it reads the event, and on Linux a write to that closed pipe fails with EPIPE.
+    child.stdin.on("error", () => {});
     child.stdin.end(input);
   });
 }
@@ -175,8 +177,8 @@ test("the plugin's hook script gives the event to the client, passes on the wait
     "notice waiter --harness claude",
   ]);
   // The script runs nothing for a word it does not know.
-  const script = execFileSync("sh", [join(PLUGIN, "hooks", "claude.sh"), "read"], { env: { ...env, PATH: PATH_WITHOUT_CLAUDE }, input: "{}", encoding: "utf8" });
-  assert.equal(script, "");
+  const script = spawnSync("sh", [join(PLUGIN, "hooks", "claude.sh"), "read"], { env: { ...env, PATH: PATH_WITHOUT_CLAUDE }, input: "{}", encoding: "utf8" });
+  assert.deepEqual([script.status, script.stdout], [0, ""]);
   assert.equal(readFileSync(join(home, "args"), "utf8").trim().split("\n").length, 5);
 
   // Git Bash on Windows finds the client as handoff.exe.

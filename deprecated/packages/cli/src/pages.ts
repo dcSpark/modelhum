@@ -5,7 +5,6 @@ import { INVISIBLE } from "./scan.ts";
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-// Every invisible or bidirectional control character shows as a visible escape (MVP-ID-5).
 export const visible = (s: string) => s.replace(new RegExp(INVISIBLE.source, "gu"), (c) => `\\u{${c.codePointAt(0)!.toString(16).toUpperCase()}}`);
 
 const STYLE = `body{font:15px/1.45 system-ui,sans-serif;max-width:820px;margin:32px auto;padding:0 16px;color:#1d1d1f;background:#fff}
@@ -65,8 +64,6 @@ export const pageParts = {
 
 export type PostHandler = (path: string, body: unknown) => Promise<{ status: string; final?: boolean }>;
 
-// Serves one page on 127.0.0.1 at a random port. It answers only requests whose Host is its
-// own localhost origin, and POSTs only from that origin, so other sites cannot drive it.
 export async function servePage(spec: PageSpec, onPost: PostHandler, lifetimeMs: number): Promise<{ url: string; finished: Promise<void> }> {
   const script = spec.kind === "signin" ? SIGNIN_SCRIPT : APPROVE_SCRIPT;
   const page = html(spec.kind, spec.title, spec.body, script, spec.data);

@@ -18,7 +18,7 @@ import {
   type PayloadKind,
   type RequestId,
 } from "@handoff/protocol";
-import { audit, keyBackend, path, readConfig } from "./home.ts";
+import { audit, path, readConfig } from "./home.ts";
 import { moveOutbound } from "./model.ts";
 import { DEFAULT_RELAY } from "./relays.ts";
 import { INVISIBLE, mask, scanHidden, scanSecrets } from "./scan.ts";
@@ -104,7 +104,7 @@ export const commands: Record<string, (args: Args, out: Out) => Promise<number>>
     out(`account: ${s.config.account}`);
     out(`device: ${s.config.device}`);
     out(`relay: ${s.config.relayUrl}`);
-    out(`keys: ${keyBackend() === "file" ? "file ~/.handoff/keys.json (no keychain available)" : "keychain"}`);
+    out("keys: file ~/.handoff/keys.json (no keychain available)");
     return EXIT.ok;
   },
 
@@ -417,7 +417,6 @@ export class Args {
       } else this.positionals.push(arg);
     }
   }
-  // Unknown flags are an error, so no flag can quietly change behavior (MVP-SKILL-8).
   only(allowed: string[]) {
     for (const f of this.flags.keys()) if (!allowed.includes(f)) throw new Exit(EXIT.usage, `unknown flag --${f}`);
   }

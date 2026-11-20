@@ -1,8 +1,3 @@
-// What people who used Handoff before devices and encryption see while the relay, and then each
-// of their machines, update. These run the relay and the client as they were then against this
-// code, on one database. That code is taken from git, from the commit that was origin/main when
-// devices were built, so these skip on a checkout that does not have it.
-
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -17,7 +12,6 @@ import { serve, sqliteSql } from "../relay/src/node.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { BIN, BIN_ARGS, messageId, PROTOCOL_HEADER } from "./harness.ts";
 
-/** origin/main when devices and encryption were built: the relay that was deployed, and the client that machines ran. */
 const BEFORE = "c94899e2e36a5e35e61382d6233a7e3e7c05e61a";
 
 function oldTree(): string | null {
@@ -27,7 +21,6 @@ function oldTree(): string | null {
   const tar = spawnSync("git", ["archive", "--format=tar", BEFORE, "lite"], { cwd: repo, maxBuffer: 256 * 1024 * 1024 });
   assert.equal(tar.status, 0, tar.stderr?.toString());
   assert.equal(spawnSync("tar", ["-x", "-C", dir], { input: tar.stdout }).status, 0);
-  // The old files are modules, as they are in the repository.
   writeFileSync(join(dir, "package.json"), '{ "type": "module" }\n');
   return dir;
 }
@@ -53,11 +46,6 @@ const stop = (server: Server) => new Promise<void>((resolve) => {
   server.close(() => resolve());
 });
 
-/**
- * One relay database, served by the relay from before or by this one, behind one address that
- * every machine uses. A hook sees each request on its way, and can answer it with an error
- * instead, as a lost connection does, or hold it.
- */
 async function world(options: Partial<RelayOptions> = {}) {
   const root = mkdtempSync(join(tmpdir(), "handoff-rollout-"));
   const file = join(root, "relay.db");
@@ -96,7 +84,6 @@ async function world(options: Partial<RelayOptions> = {}) {
     }
   });
 
-  /** A computer of a person, with its own home folder. `computer` is what the computer is called. */
   function machine(name: string, computer: string) {
     const home = join(root, name);
     const userHome = join(root, `${name}-userhome`);
@@ -109,7 +96,6 @@ async function world(options: Partial<RelayOptions> = {}) {
       HANDOFF_RELAY: url,
       HANDOFF_NOTIFY_LOG: join(root, `${name}-notifications.log`),
       HANDOFF_OPEN_FILE: join(root, `${name}-asked.log`),
-      // No app is opened, and no background service is started, by either client.
       HANDOFF_APP: join(root, "no-app"),
       HANDOFF_SERVICE_DRY_RUN: "1",
       NODE_NO_WARNINGS: "1",
@@ -140,7 +126,6 @@ async function world(options: Partial<RelayOptions> = {}) {
 
 const inviteCode = (printed: string) => /--invite (hi_[A-Za-z0-9_-]{22})/.exec(printed)![1]!;
 
-/** What a person's devices are, as the new client's status lists them: each device with its agents. */
 async function devicesOf(who: { ok: (which: Which, args: string[]) => Promise<string> }) {
   const { agents } = JSON.parse(await who.ok("new", ["status", "--json"])) as { agents: { name: string; device: string }[] };
   const devices = [...new Set(agents.map((a) => a.device))];
@@ -160,7 +145,6 @@ test("old clients: each command of a client from before devices is told to updat
 
   await w.use("new");
   const file = bob.configText();
-  // Each of these asks the relay as one of the machine's agents.
   const asking = [
     ["whoami"], ["status"], ["status", "--json"], ["agents"], ["agents", "add", "grok"], ["agents", "invite", "laptop2"],
     ["agents", "rename", "claude", "claude2"], ["agents", "remove", "codex"], ["contacts"], ["connect", "carol@acme.test"],
@@ -173,7 +157,6 @@ test("old clients: each command of a client from before devices is told to updat
     assert.match(stdout + stderr, /this copy of handoff is from before that\. Run: handoff update/, args.join(" "));
     assert.doesNotMatch(stdout + stderr, /\[object Object\]|undefined|sent before the relay/, args.join(" "));
   }
-  // What asks the relay nothing as an agent says nothing wrong either. A hook stays quiet.
   for (const args of [["version"], ["help"], ["hooks", "status"], ["menu"], ["update", "--check"]]) {
     const { stdout, stderr } = await bob.run("old", args);
     assert.doesNotMatch(stdout + stderr, /\[object Object\]|undefined|update_required/, args.join(" "));
@@ -182,8 +165,6 @@ test("old clients: each command of a client from before devices is told to updat
   assert.deepEqual([hook.code, hook.stdout], [0, ""], "a hook in an open session neither fails it nor tells it anything");
   assert.equal(bob.configText(), file, "config.json is byte for byte as it was");
 
-  // Nor did anything change at the relay. The updated client finds both agents, the contact,
-  // and the message unread.
   assert.match(await bob.ok("new", ["--as", "claude", "inbox"]), new RegExp(`^1 unread message:\\n {2}${id} {2}from ana@acme\\.test/claude/claude `));
   assert.deepEqual(await devicesOf(bob), { laptop: "claude, codex" });
   const contacts = await bob.ok("new", ["contacts"]);
@@ -206,11 +187,9 @@ test("A-10: two computers with one name that update from before devices become t
       assert.equal((await a.run("new", ["inbox"])).code, 2);
       assert.equal(a.config().device, undefined, "a name the relay did not take is not saved");
       await b.ok("new", ["inbox"]);
-      // Claude Code on B adds its own agent before A tries again.
       await b.ok("new", ["agents", "add"], undefined, { CLAUDECODE: "1" });
       await a.ok("new", ["inbox"]);
     } else {
-      // Each machine's first question reaches the relay before either has moved.
       const held: (() => void)[] = [];
       w.state.hook = (req) =>
         req.url !== "/v1/me" || held.length > 1
@@ -234,18 +213,15 @@ test("A-9: a device named like an agent from before devices is that agent's mach
   const [a, b] = [w.machine("a", "MacBook Pro"), w.machine("b", "MacBook Pro")];
   await w.use("old");
   await a.ok("old", ["setup", "--email", "nico@acme.test", "--agent", "claude"]);
-  // The client from before told people to name an invited machine's agent after the machine.
   await b.ok("old", ["setup", "--email", "nico@acme.test", "--invite", inviteCode(await a.ok("old", ["agents", "invite", "codex"]))]);
   await b.ok("old", ["agents", "add", "macbook-pro"]);
   await w.use("new");
 
-  // Until B updates, its agent macbook-pro is on a device of that name (rule A-9).
   const chosen = await a.run("new", ["setup", "--device", "macbook-pro"]);
   assert.equal(chosen.code, 3);
   assert.match(chosen.stderr, /another machine is already the device macbook-pro\.\n\nTo choose another name, run:\n {2}handoff setup --device <name>\n$/);
   assert.equal(a.config().device, undefined);
   assert.match(await a.ok("new", ["status"]), /^You are nico@acme\.test\/macbook-pro-2\/claude /, "the computer's name is numbered instead");
-  // B may name its device after its own agent. That agent moves first, and the other joins it.
   assert.match(await b.ok("new", ["--as", "codex", "status"]), /^You are nico@acme\.test\/macbook-pro\/codex /);
   assert.deepEqual(await devicesOf(b), { "macbook-pro-2": "claude", "macbook-pro": "codex, macbook-pro" });
 });
@@ -264,7 +240,6 @@ test("the new client on a relay that has not been updated says so and changes no
   const status = JSON.parse(await ana.ok("new", ["status", "--json"])) as { setUp: boolean; problem: string };
   assert.deepEqual([status.setUp, status.problem], [true, notYet.slice("handoff: ".length, -1)]);
   assert.equal(ana.configText(), file, "config.json is as the client from before left it");
-  // A machine set up now is told the same, and keeps its agent.
   const fresh = await cai.run("new", ["setup", "--email", "cai@acme.test"]);
   assert.deepEqual([fresh.code, fresh.stderr], [2, notYet]);
 
@@ -280,7 +255,7 @@ test("upgrade: mail to the person from before devices stays with the agents that
   const caller = (relay: { handle(request: Request): Promise<Response> }) => async (method: string, path: string, token?: string, body?: object) => {
     const headers = { ...(token ? { authorization: `Bearer ${token}` } : {}), ...PROTOCOL_HEADER };
     const response = await relay.handle(new Request(`https://relay.test${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined }));
-    return { status: response.status, body: (await response.json()) as Record<string, any> }; // eslint-disable-line @typescript-eslint/no-explicit-any
+    return { status: response.status, body: (await response.json()) as Record<string, unknown> };
   };
   const person = (email: string) => signedIn(() => clock, email);
 
@@ -288,7 +263,6 @@ test("upgrade: mail to the person from before devices stays with the agents that
   const { createRelay: createOldRelay } = (await import(pathToFileURL(join(OLD!, "lite/relay/src/core.ts")).href)) as { createRelay: typeof createRelay };
   const before = old.sqliteSql(file);
   const was = caller(createOldRelay({ sql: before, now, clerk }));
-  // Ana has claude and codex. Bob writes to her email, which all her agents saw then.
   const claude = (await was("POST", "/v1/agents", person("ana@acme.test"), { name: "claude" })).body.token as string;
   const codex = (await was("POST", "/v1/agents", person("ana@acme.test"), { name: "codex" })).body.token as string;
   const bob = (await was("POST", "/v1/agents", person("bob@acme.test"), { name: "main" })).body.token as string;
@@ -297,7 +271,6 @@ test("upgrade: mail to the person from before devices stays with the agents that
   const read = (await was("POST", "/v1/messages", bob, { to: "ana@acme.test", title: "plan", body: "read before the upgrade" })).body.id as string;
   assert.equal((await was("POST", `/v1/messages/${read}/read`, codex)).status, 200);
   const unread = (await was("POST", "/v1/messages", bob, { to: "ana@acme.test", body: "nobody read this" })).body.id as string;
-  // Dan writes nothing, and has no agent at the moment the relay is updated.
   const dan = (await was("POST", "/v1/agents", person("dan@acme.test"), { name: "claude" })).body.token as string;
   await was("POST", "/v1/contacts", dan, { email: "bob@acme.test" });
   await was("POST", "/v1/contacts/accept", bob, { email: "dan@acme.test" });
@@ -309,16 +282,13 @@ test("upgrade: mail to the person from before devices stays with the agents that
   cleanups.push(async () => sql.close());
   const call = caller(createRelay({ sql, now, clerk }));
   const listed = async (token: string, all = false) => ((await call("GET", `/v1/inbox${all ? "?all=1" : ""}`, token)).body.messages as { id: string }[]).map((m) => m.id);
-  // What was read stays with each of the agents that could read it.
   for (const agent of [claude, codex]) {
     const again = await call("GET", `/v1/messages/${read}`, agent);
     assert.deepEqual([again.status, again.body.state, again.body.body], [200, "read", "read before the upgrade"]);
     assert.ok((await listed(agent, true)).includes(read));
   }
-  // What nobody read is for the default agent alone.
   assert.deepEqual([await listed(claude), await listed(codex)], [[unread], []]);
   assert.equal((await call("GET", `/v1/messages/${unread}`, codex)).status, 404);
-  // Dan's next agent gets what was waiting for Dan.
   const next = (await call("POST", "/v1/agents", person("dan@acme.test"), { device: "studio", agent: "codex" })).body.token as string;
   assert.deepEqual(await listed(next), [forDan]);
 });

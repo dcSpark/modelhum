@@ -1,20 +1,11 @@
-// What Handoff reads of Claude Code's settings, for the Handoff plugin.
-//
-// Claude Code keeps its settings in $CLAUDE_CONFIG_DIR/settings.json, ~/.claude/settings.json by
-// default. `claude plugin marketplace add <folder>` declares the marketplace there under
-// extraKnownMarketplaces, as {"source": {"source": "directory", "path": <folder>}}.
-// `claude plugin install handoff@handoff` writes "handoff@handoff": true under enabledPlugins, and
-// records the install in plugins/installed_plugins.json. Turning the plugin off writes false there,
-// and removing it takes the key out of both files and keeps the marketplace. Handoff's plugin is
-// the plugin handoff of the marketplace handoff: the copy that the installers keep in
-// ~/.handoff/plugin, or the repository itself.
-//
-// The plugin has the Handoff skills, so with it Claude Code needs no copies in ~/.claude/skills,
-// where the installers put them before. Claude Code would list each one there as a skill of the
-// person's own, next to the plugin's /handoff:<skill>, and that copy would also take the short
-// name /<skill> from the plugin's.
-//
-// This file uses nothing else of the client but codex.ts, so that lib.ts and notices.ts can both use it.
+// What Claude Code 2.1 writes for a plugin (https://code.claude.com/docs/en/plugins/loading.md):
+// `claude plugin marketplace add <folder>` puts {"source": {"source": "directory", "path": <folder>}}
+// under extraKnownMarketplaces in settings.json, and `claude plugin install <key>` puts true under
+// enabledPlugins and records the install in plugins/installed_plugins.json. Turning a plugin off
+// writes false, and removing it takes the key out of both files and keeps the marketplace.
+// A copy of a skill in ~/.claude/skills would show next to the plugin's /handoff:<skill>, and take
+// its short name /<skill>.
+// This file imports nothing of the client but codex.ts, so that lib.ts and notices.ts can both use it.
 
 import { existsSync, readFileSync } from "node:fs";
 import { homedir, platform } from "node:os";
@@ -22,7 +13,6 @@ import { dirname, join } from "node:path";
 import { dropSharedSkills, MARKETPLACE, onPath, PLUGIN } from "./codex.ts";
 
 export const claudeDir = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
-/** Where the installers put the Handoff skills for Claude Code without the plugin. */
 export const claudeSkills = () => join(homedir(), ".claude", "skills");
 /** Where Claude Code keeps its plugins and what it knows of them. */
 const pluginsDir = () => process.env.CLAUDE_CODE_PLUGIN_CACHE_DIR || join(claudeDir(), "plugins");

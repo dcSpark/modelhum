@@ -1,9 +1,9 @@
 ---- MODULE Notice ----
-\* Draft 2 of the specs, after the review of the notice design (MVP-NET-2, MVP-NET-3,
-\* MVP-NOTICE-1 to MVP-NOTICE-3, MVP-SKILL-6). Every path that stores a handoff marks it
-\* announced in the same write, under the store lock. SessionStart, UserPromptSubmit, Stop,
-\* and StopFailure all start the session's single waiter, and SessionStart records what the
-\* session heard. A notice is about unread handoffs the session has not heard of yet.
+
+
+
+
+
 EXTENDS Naturals
 
 VARIABLES arrived, onRelay, stored, announced, pending, watcher, crashes, seq, open, busy, waiter, heard, told, stale, read
@@ -23,19 +23,19 @@ HandoffArrives ==
   /\ arrived' = TRUE /\ onRelay' = TRUE
   /\ UNCHANGED <<pending, stored, announced, watcher, crashes, seq, open, busy, waiter, heard, told, stale, read>>
 
-\* Storing and announcing are one write, so a crash leaves either both or neither.
+
 WatcherStores ==
   /\ watcher = "running" /\ onRelay
   /\ onRelay' = FALSE /\ stored' = TRUE /\ announced' = TRUE /\ seq' = seq + 1
   /\ UNCHANGED <<pending, arrived, watcher, crashes, open, busy, waiter, heard, told, stale, read>>
 
-\* Kept so the two models share steps. Nothing is ever stored without being announced.
+
 WatcherAnnounces ==
   /\ watcher = "running" /\ pending
   /\ announced' = TRUE /\ seq' = seq + 1 /\ pending' = FALSE
   /\ UNCHANGED <<arrived, onRelay, stored, watcher, crashes, open, busy, waiter, heard, told, stale, read>>
 
-\* handoff inbox stores and announces exactly as the watcher does.
+
 AgentFetches ==
   /\ open /\ busy /\ onRelay
   /\ onRelay' = FALSE /\ stored' = TRUE /\ announced' = TRUE /\ seq' = seq + 1
@@ -51,14 +51,14 @@ WatcherRestarts ==
   /\ watcher' = "running"
   /\ UNCHANGED <<pending, arrived, onRelay, stored, announced, crashes, seq, open, busy, waiter, heard, told, stale, read>>
 
-\* SessionStart tells the session about unread handoffs, records the sequence, and starts a waiter.
+
 YouOpenSession ==
   /\ ~open
   /\ open' = TRUE /\ waiter' = TRUE /\ heard' = seq
   /\ IF stored /\ ~read THEN Tell ELSE UNCHANGED <<told, stale>>
   /\ UNCHANGED <<pending, arrived, onRelay, stored, announced, watcher, crashes, seq, busy, read>>
 
-\* UserPromptSubmit tells the session about unread news and replaces the waiter.
+
 YouPrompt ==
   /\ open /\ ~busy
   /\ busy' = TRUE /\ waiter' = TRUE /\ heard' = seq
@@ -70,13 +70,13 @@ TurnEnds ==
   /\ busy' = FALSE /\ waiter' = TRUE
   /\ UNCHANGED <<pending, arrived, onRelay, stored, announced, watcher, crashes, seq, open, heard, told, stale, read>>
 
-\* After Esc, the waiter that the prompt started is still armed.
+
 YouInterrupt ==
   /\ busy
   /\ busy' = FALSE
   /\ UNCHANGED <<pending, arrived, onRelay, stored, announced, watcher, crashes, seq, open, waiter, heard, told, stale, read>>
 
-\* The waiter checks, under the session lock, that there is unread news, then exits 2.
+
 WaiterWakes ==
   /\ open /\ ~busy /\ waiter /\ heard < seq /\ ~read
   /\ Tell /\ heard' = seq /\ busy' = TRUE /\ waiter' = FALSE

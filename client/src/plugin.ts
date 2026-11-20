@@ -1,24 +1,8 @@
-// handoff plugin install|update [--only claude|codex]: Handoff as a plugin of Claude Code and of
-// Codex. The plugin gives each program the Handoff skills and the hooks that tell a session about
-// new messages, as one piece that the program lists among its plugins, as Codex lists Impeccable.
-// Each program has its plugin in a folder of its own: plugins/handoff for Codex, and
-// plugins/claude-code for Claude Code, both with the same skills. Codex takes every file in its
-// plugin's folder into the trust of the plugin's hooks, so a file of Claude Code's there would make
-// Codex ask for a new review whenever that file changes.
-//
-// The installers unpack the release's copy of the plugin into ~/.handoff/plugin, which is a
-// marketplace named handoff with the one plugin handoff, for both programs, and then run
-// `handoff plugin update`.
-//
-// - install adds that marketplace to the program and installs the plugin from it, or brings the
-//   plugin up to the version of the copy. Run from an AI, it changes only the program it runs in.
-// - update, which the installers run, does the same for each program on this machine, except that
-//   it leaves alone a plugin that the person removed or turned off there.
-//
-// Both use each program's own command, claude plugin and codex plugin, and change the program's
-// settings only through it. When the plugin is on, the program no longer needs what Handoff gave it
-// before the plugin: the hooks in Claude Code's settings.json or Codex's hooks.json, and the skills
-// in ~/.claude/skills, or in ~/.agents/skills when no other program reads them there.
+// handoff plugin install|update [--only claude|codex] adds the copy of the plugins that the
+// installers keep in ~/.handoff/plugin to Claude Code and Codex, with each program's own command.
+// update, which the installers run, leaves alone a plugin that the person removed or turned off.
+// Each program has its plugin in a folder of its own, plugins/claude-code and plugins/handoff,
+// because Codex takes every file in its plugin's folder into the trust of the plugin's hooks.
 
 import { existsSync, readFileSync } from "node:fs";
 import { platform } from "node:os";
@@ -31,7 +15,6 @@ import { dropHooksOf } from "./notices.ts";
 /** The copy of the plugin that the installers keep, as a marketplace that both programs can add. */
 export const pluginCopy = () => join(home(), "plugin");
 
-/** The programs that take the plugin, in the order that they are done. */
 const TAKERS = ["claude", "codex"] as const;
 type Taker = (typeof TAKERS)[number];
 
@@ -45,13 +28,10 @@ function versionOf(folder: string, manifest: string): string {
   }
 }
 
-/** A path as a person types it into a shell. */
 const typed = (path: string) => (/^[A-Za-z0-9_.:/\\-]+$/.test(path) ? path : platform() === "win32" ? `"${path}"` : `'${path.replaceAll("'", `'\\''`)}'`);
 
-/** The first line that a program printed, to say why it failed. */
 const firstLine = (output: string) => output.split(/\r?\n/).find((line) => line.trim() !== "")?.trim().slice(0, 300) ?? "nothing";
 
-/** Whether the program is on this machine, or the command runs in it. */
 const isHere = (program: Taker) => existsSync(program === "claude" ? claudeDir() : codexHome()) || harness() === program;
 
 export async function plugin(args: Args): Promise<void> {
@@ -149,12 +129,8 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
 }
 
 /**
- * Claude Code's part. Returns whether it printed anything. Claude Code runs a plugin's hooks as
- * soon as the plugin is on, with no review, and the plugin's waiter wakes an idle session.
- *
- * Where the installer finds Claude Code's claude command, it leaves the skills out of
- * ~/.claude/skills, because the plugin has them. So when the plugin cannot be on here after all,
- * this puts the skills there from the copies that the installer kept, as before the plugin.
+ * Claude Code's part. Returns whether it printed anything. Where the claude command is here, the
+ * installers leave the skills out of ~/.claude/skills, so a plugin that cannot be on gets them as files.
  */
 async function forClaude(asked: boolean, folder: string): Promise<boolean> {
   const problem = problemFor(asked);
@@ -228,12 +204,7 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
   return true;
 }
 
-/**
- * Takes out the marketplace that this run added, after the plugin did not install from it. A
- * marketplace without the plugin is what a plugin that the person removed leaves, and update leaves
- * that as it is. So without this, no later update would try again. Both programs' commands have
- * plugin marketplace remove.
- */
+/** A marketplace without the plugin looks like a plugin that the person removed, which update leaves alone, so a failed first install takes it out again. */
 function forgetMarketplace(program: string): void {
   runProgram(program, ["plugin", "marketplace", "remove", MARKETPLACE]);
 }

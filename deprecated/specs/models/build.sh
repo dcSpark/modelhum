@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# Regenerates every chart in specs/diagrams from the TLA+ models in this folder.
-# Each flow has a model of the first draft and a model of draft 2. The run fails when
-# the first draft breaks a different set of rules than listed here, or when draft 2
-# breaks any rule.
-#
 # Needs node and Java. Set TLA2TOOLS to tla2tools.jar 1.7.4, or the statechart skill
 # installs TLC with mise. Set STATECHART to statechart.mjs from the pstack statechart skill.
 set -euo pipefail

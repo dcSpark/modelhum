@@ -1,13 +1,3 @@
-// Push notices. Two parts:
-//
-// - `handoff watch` keeps one outgoing request open to the relay for each of this machine's
-//   agents, records what is unread in ~/.handoff/watch.json, and shows a desktop notification
-//   when something arrives.
-// - `handoff notice` is run by Claude Code and Codex hooks. It tells a session how many
-//   messages arrived for its agent and from which address, and nothing a sender wrote.
-//
-// A notice is built from counts and addresses that pass a strict pattern. Titles and bodies never reach a notice or a notification.
-
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
@@ -21,30 +11,23 @@ import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { watcherAtLogin } from "./startup.ts";
 
 const POLL_SECONDS = 25;
-/** A watcher that has not written its state for this long is treated as stopped. */
 const STALE_MS = 90_000;
-/** Without a watcher, hooks ask the relay themselves, at most this often. */
 const RELAY_CHECK_EVERY_MS = 60_000;
 const RELAY_CHECK_TIMEOUT_MS = 1500;
-/** A session is woken at most this often for a message that is not on its channels. */
 const WAKE_EVERY_MS = 120_000;
 /** A message on a channel that the session holds is part of a conversation the person started, so it wakes the session again soon. */
 const CHANNEL_WAKE_EVERY_MS = 5_000;
 /** Without a watcher, a waiter asks the relay itself, at most this often for each agent. */
 const WAITER_RELAY_EVERY_MS = Number(process.env.HANDOFF_WAITER_RELAY_MS ?? 5_000);
-/** A prompt event this soon after a wake is taken to be the wake itself, not the person typing. */
 const WAKE_GRACE_MS = Number(process.env.HANDOFF_WAKE_GRACE_MS ?? 5000);
 const WAITER_POLL_MS = Number(process.env.HANDOFF_WAITER_POLL_MS ?? 1500);
-/** How long one waiter lives. The hook that starts it has a timeout a little longer. */
 const WAITER_SECONDS = 3500;
 const WAITER_HOOK_TIMEOUT = 3600;
 const SESSION_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 
 interface Item {
   id: string;
-  /** Its conversation, which is a channel's id when it is on a channel. "" when it does not look like one. */
   thread: string;
-  /** The sender's address, or "" when it does not look like one. */
   from: string;
   at: number;
 }
@@ -54,7 +37,6 @@ interface Snapshot {
   requests: number;
 }
 
-/** What the watcher last heard for one agent, and when. */
 interface AgentWatch extends Snapshot {
   heartbeat: number;
 }
@@ -63,19 +45,15 @@ interface WatchState {
   pid: number;
   /** The version of the client that runs the watcher. A watcher of an older client writes none. */
   version?: string;
-  /** When the watcher last heard from the relay for any agent. Zero once it has stopped. */
   heartbeat: number;
   relay: string;
   email: string;
-  /** One entry for each of this machine's agents. */
   agents: Record<string, AgentWatch>;
 }
 
 interface SessionState {
-  /** Ids of unread messages this session has been told about. */
   heard: string[];
   requestsHeard: number;
-  /** Set by a wake, cleared when the person types. While set, the gate denies `handoff read`. */
   woken: boolean;
   wokenAt: number;
   lastWake: number;
@@ -115,9 +93,6 @@ function alive(pid: number): boolean {
   }
 }
 
-// ---- what a notice may say -----------------------------------------------------------------
-
-// An address in any of its three forms: ana@example.com, ana@example.com/studio, ana@example.com/studio/codex.
 const SENDER = /^[a-z0-9._+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?){0,2}$/;
 
 const itemOf = (raw: { id: string; thread?: unknown; from?: unknown; at: unknown }): Item => ({
@@ -137,17 +112,11 @@ function cleanSnapshot(raw: Partial<Snapshot> | null): Snapshot {
   };
 }
 
-/**
- * What one session of an agent may hear of what is unread (rule A-21): all of it but the messages
- * on a channel that another session holds, and its own on a channel with another session of its
- * agent. `held` names the channels that the session holds.
- */
 function seenBy(ends: ChannelEnd[], config: Config, session: string, snap: Snapshot): { snap: Snapshot; held: Set<string> } {
   const look = (i: Item) => sight(ends, config, i, session);
   return { snap: { unread: snap.unread.filter((i) => look(i) === "held" || look(i) === "open"), requests: snap.requests }, held: new Set(snap.unread.filter((i) => look(i) === "held").map((i) => i.thread)) };
 }
 
-/** `held`: the channels that the session being told holds. A message on one of them says so. */
 function describe(items: Item[], newRequests: number, held = new Set<string>()): string {
   const parts: string[] = [];
   if (items.length > 0) {
@@ -178,18 +147,11 @@ const WINDOWS_TOAST = [
   "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($page))",
 ].join("; ");
 
-/**
- * Shows a notification on the desktop. On a machine with the Handoff app, the app shows it, so
- * that it carries the app's name and icon and a click on it opens the app. Elsewhere, and when
- * the app cannot, the system's own command shows it. Resolves once it has been handed over.
- */
 function desktopNotify(text: string): Promise<void> {
   if (process.env.HANDOFF_NO_DESKTOP) return Promise.resolve();
   const log = process.env.HANDOFF_NOTIFY_LOG;
   const plain = () => {
-    // Tests collect notifications in a file instead of showing them.
     if (log) return appendFileSync(log, `${text}\n`);
-    // The text travels as an argument or in the environment, never inside a script.
     const [command, args, env]: [string, string[], NodeJS.ProcessEnv?] =
       platform() === "darwin"
         ? ["osascript", ["-e", "on run argv", "-e", 'display notification (item 1 of argv) with title "Handoff"', "-e", "end run", text]]
@@ -201,10 +163,8 @@ function desktopNotify(text: string): Promise<void> {
       child.on("error", () => {});
       child.unref();
     } catch {
-      // A machine without a notification command still gets notices in its sessions.
     }
   };
-  // A test reaches an app only when it names one.
   const app = !log || process.env.HANDOFF_APP ? appProgram() : null;
   if (!app) {
     plain();
@@ -212,8 +172,6 @@ function desktopNotify(text: string): Promise<void> {
   }
   return new Promise((resolve) => {
     let settled = false;
-    // The app's program ends with 0 when it showed the notification, and also when the person
-    // has switched Handoff's notifications off. With anything else the notification is still owed.
     const settle = (shown: boolean) => {
       if (settled) return;
       settled = true;
@@ -230,16 +188,12 @@ function desktopNotify(text: string): Promise<void> {
   });
 }
 
-// ---- the watcher ---------------------------------------------------------------------------
-
 function readWatch(): WatchState | null {
   const state = readJson<Partial<WatchState>>(watchFile());
-  // A file without agents was written by a watcher from before agents. It counts as no watcher.
   if (!state || typeof state.pid !== "number" || typeof state.agents !== "object" || state.agents === null) return null;
   return { pid: state.pid, version: typeof state.version === "string" ? state.version : undefined, heartbeat: Number(state.heartbeat) || 0, relay: String(state.relay), email: String(state.email), agents: state.agents };
 }
 
-/** What a running watcher last heard for this agent. Null when no watcher covers it. */
 function freshWatch(config: Config): Snapshot | null {
   const state = readWatch();
   if (!state || state.email !== config.email || state.relay !== config.relay) return null;
@@ -253,11 +207,8 @@ async function runWatcher(once: boolean): Promise<void> {
   const previous = readWatch();
   const running = previous !== null && alive(previous.pid) && Date.now() - previous.heartbeat < STALE_MS;
   if (!once && running && previous.pid !== process.pid) return out(`A watcher is already running (process ${previous.pid}).`);
-  // A single check while a watcher runs leaves the state file in that watcher's name, and with its version.
   const state: WatchState = { pid: once && running ? previous.pid : process.pid, version: once && running ? previous.version : VERSION, heartbeat: previous?.heartbeat ?? 0, relay: stored.relay, email: stored.email, agents: {} };
-  // What the last watcher saw is not announced again after a restart.
   const known = new Map<string, Snapshot>();
-  /** Notifications on their way to the desktop. A single check waits for them before it ends. */
   const notifying: Promise<void>[] = [];
   if (previous && previous.email === stored.email && previous.relay === stored.relay) {
     for (const [agent, last] of Object.entries(previous.agents)) {
@@ -278,11 +229,8 @@ async function runWatcher(once: boolean): Promise<void> {
   process.on("SIGINT", stop);
   if (!once) out(`Watching ${stored.relay} for ${stored.email}.\nTo stop, press Ctrl+C.`);
 
-  /** Records what one agent has unread now. Returns whether anything in it is new. */
   function record(agent: string, now: Snapshot): boolean {
     const before = known.get(agent);
-    // A contact request is the person's, so every agent's answer counts it. It is shown on the
-    // desktop once.
     const seen = [...known.values()];
     const seenIds = new Set(seen.flatMap((snap) => snap.unread.map((i) => i.id)));
     const fresh = now.unread.filter((i) => !seenIds.has(i.id));
@@ -300,7 +248,6 @@ async function runWatcher(once: boolean): Promise<void> {
 
   const revoked = new Map<string, string>();
 
-  /** Keeps one request open for one agent, until that agent is gone from this machine. */
   async function follow(agent: string, token: string): Promise<void> {
     let revision: string | undefined;
     let first = true;
@@ -318,14 +265,10 @@ async function runWatcher(once: boolean): Promise<void> {
         if (!once && loadStored()?.agents[agent]?.token !== token) break;
         const news = record(agent, cleanSnapshot({ unread: toItems(result.messages), requests: result.requests }));
         if (once) return;
-        // A relay that answers at once without news, such as an older one that ignores the
-        // counts, is not asked again right away.
         if (!first && !news && Date.now() - started < 1000) await sleep(5000);
         first = false;
       } catch (e) {
         if (e instanceof RelayError && e.status === 401) {
-          // The only agent here: the machine needs setting up again. One of several: that agent
-          // was removed, and the others are still watched.
           const local = loadStored()?.agents ?? {};
           if (local[agent]?.token === token && Object.keys(local).length <= 1) {
             throw new Exit(EXIT.refused, "the relay does not accept this machine's token.\n\nTo set up this machine again, run:\n  handoff setup");
@@ -334,7 +277,6 @@ async function runWatcher(once: boolean): Promise<void> {
           break;
         }
         if (once) throw e;
-        // While the relay is out of reach the state file goes stale, and hooks ask the relay themselves.
         await sleep(backoff);
         backoff = Math.min(backoff * 2, 60_000);
       }
@@ -349,7 +291,6 @@ async function runWatcher(once: boolean): Promise<void> {
     await Promise.all(notifying);
     return;
   }
-  // An agent that is added to this machine later is picked up without a restart.
   const following = new Map<string, Promise<void>>();
   for (;;) {
     for (const [agent, entry] of Object.entries(loadStored()?.agents ?? {})) {
@@ -359,9 +300,6 @@ async function runWatcher(once: boolean): Promise<void> {
   }
 }
 
-// ---- the watcher as a background service ---------------------------------------------------
-
-/** The command that runs this client: the binary, or the runtime and the script. */
 export function selfCommand(): string[] {
   const script = process.argv[1] ?? "";
   return /\.(?:ts|js|mjs)$/.test(script) ? [process.execPath, script] : [process.execPath];
@@ -425,7 +363,6 @@ export function serviceInstalled(): boolean {
 }
 
 
-/** For handoff status: whether a watcher runs, whether it starts at login, and the ids each agent has unread. */
 export function watcherState(): { running: boolean; service: boolean; unread: Record<string, string[]> } {
   const installed = serviceInstalled();
   const state = readWatch();
@@ -457,8 +394,6 @@ export async function watch(args: Args): Promise<void> {
   await runWatcher(flag(args, "once") === "true");
 }
 
-// ---- what each session has heard -----------------------------------------------------------
-
 function loadSession(id: string): SessionState {
   const raw = readJson<Partial<SessionState>>(sessionFile(id));
   return {
@@ -470,8 +405,6 @@ function loadSession(id: string): SessionState {
   };
 }
 
-// A hook and a waiter of the same session can run at the same moment, so changes to a session's
-// file happen under a lock.
 function updateSession<T>(id: string, change: (state: SessionState) => T): Promise<T> {
   return withLock(join(sessionsDir(), `${id}.lock`), () => {
     const state = loadSession(id);
@@ -481,7 +414,6 @@ function updateSession<T>(id: string, change: (state: SessionState) => T): Promi
   });
 }
 
-/** Marks everything in the snapshot as heard and returns what the session had not heard yet. */
 function takeUnheard(state: SessionState, snap: Snapshot): { items: Item[]; requests: number } {
   const heard = new Set(state.heard);
   const items = snap.unread.filter((i) => !heard.has(i.id));
@@ -491,11 +423,9 @@ function takeUnheard(state: SessionState, snap: Snapshot): { items: Item[]; requ
   return { items, requests };
 }
 
-/** What is unread now: from the watcher when it is running, otherwise from the relay, asked at most once in every ms. */
 async function currentSnapshot(config: Config, every = RELAY_CHECK_EVERY_MS): Promise<Snapshot | null> {
   const watching = freshWatch(config);
   if (watching) return watching;
-  // The last answer from the relay is kept for each agent.
   type Check = Partial<Snapshot> & { at?: number; email?: string; failed?: boolean };
   const checks = readJson<Record<string, Check>>(cacheFile()) ?? {};
   const cached = checks[config.agent];
@@ -509,7 +439,6 @@ async function currentSnapshot(config: Config, every = RELAY_CHECK_EVERY_MS): Pr
     keep(snap);
     return snap;
   } catch {
-    // A slow or unreachable relay delays one prompt, not every prompt in the next minute.
     keep({ failed: true });
     return null;
   }
@@ -522,11 +451,8 @@ function forgetOldSessions(): void {
       if (Date.now() - statSync(file).mtimeMs > SESSION_KEEP_MS) rmSync(file, { recursive: true, force: true });
     }
   } catch {
-    // Nothing to forget.
   }
 }
-
-// ---- the hook entry points -----------------------------------------------------------------
 
 interface HookInput {
   session_id?: unknown;
@@ -534,10 +460,8 @@ interface HookInput {
   tool_input?: { command?: unknown };
 }
 
-/** SessionStart and UserPromptSubmit: say what this session has not heard yet. */
 async function hookAnnounce(config: Config, session: string, input: HookInput): Promise<void> {
   mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
-  // The session the person used last is the one a waiter may wake.
   writeAtomic(activeFile(), session);
   const snap = await currentSnapshot(config);
   if (snap) await learn(config, snap.unread.map((i) => ({ id: i.id, thread: i.thread, at: i.at, from: i.from || null })));
@@ -562,7 +486,6 @@ async function hookAnnounce(config: Config, session: string, input: HookInput): 
 /** A background hook that ends with code 2, which wakes an idle Claude Code session. */
 async function hookWaiter(config: Config, session: string): Promise<void> {
   mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
-  // One waiter per session: a newer one takes over by writing its own process id.
   writeAtomic(waiterFile(session), String(process.pid));
   const deadline = Date.now() + WAITER_SECONDS * 1000;
   while (Date.now() < deadline) {
@@ -571,13 +494,10 @@ async function hookWaiter(config: Config, session: string): Promise<void> {
     // Without a watcher, as over SSH where launchd does not start one, the waiter asks the relay.
     const snap = await currentSnapshot(config, WAITER_RELAY_EVERY_MS);
     if (!snap) continue;
-    // Only the session the person used last wakes, and a session for a message on a channel that
-    // it holds. A message on a channel that another session holds wakes no other (rule A-21).
     const seen = seenBy(loadEnds(), config, session, snap);
     const last = readText(activeFile()) === session;
     if (!last && seen.held.size === 0) continue;
     const news = await updateSession(session, (state) => {
-      // A session that the person did not use last hears now of its channels, and of the rest at its next prompt.
       const mine = last ? seen.snap : { unread: seen.snap.unread.filter((i) => seen.held.has(i.thread) || state.heard.includes(i.id)), requests: state.requestsHeard };
       const fresh = mine.unread.filter((i) => !state.heard.includes(i.id));
       const requests = mine.requests > state.requestsHeard;
@@ -604,11 +524,8 @@ async function hookWaiter(config: Config, session: string): Promise<void> {
   }
 }
 
-// Any program whose file name contains "handoff", so a renamed client is covered too. Options
-// such as --as codex can stand before the command.
 const READS_A_MESSAGE = /(?:^|[\s;&|(/'"])[^\s/'"]*handoff[^\s/'"]*["']?\s+(?:--[a-z-]+(?:=\S+|\s+\S+)\s+)*read\b/;
 
-/** PreToolUse: after a wake, deny `handoff read` until the person types. */
 function hookGate(session: string, input: HookInput): void {
   const command = typeof input.tool_input?.command === "string" ? input.tool_input.command : "";
   if (!READS_A_MESSAGE.test(command) || !loadSession(session).woken) return;
@@ -630,7 +547,6 @@ export async function notice(args: Args): Promise<void> {
   if (args.positional.length !== 1 || !["hook", "waiter", "gate"].includes(mode ?? "") || process.stdin.isTTY) {
     throw new Exit(EXIT.usage, "agent hooks run handoff notice, with the hook's JSON on stdin.\n\nTo turn the hooks on, run:\n  handoff notices on");
   }
-  // A hook must never break the session it runs in, so every problem ends quietly.
   try {
     const input = JSON.parse(await readStdin()) as HookInput;
     const session = typeof input.session_id === "string" && SESSION_ID.test(input.session_id) ? input.session_id : null;
@@ -640,12 +556,9 @@ export async function notice(args: Args): Promise<void> {
     else if (mode === "waiter") await hookWaiter(config, session);
     else hookGate(session, input);
   } catch (e) {
-    // Quiet on purpose, and in the log, which is the only place it shows.
     logFailure(`notice ${mode}`, 0, e);
   }
 }
-
-// ---- installing the hooks ------------------------------------------------------------------
 
 interface Handler {
   type?: string;
@@ -675,11 +588,6 @@ const shellQuote = (parts: string[]) =>
     })
     .join(" ");
 
-// A hook is ours when it runs `notice hook`, `notice waiter`, or `notice gate` through this
-// client, or through any program whose file name contains "handoff". Release binaries have
-// names such as handoff-linux-x64, and a person may have moved or renamed theirs.
-// A hook names the program it is installed in (--harness claude), so that its session hears
-// what is for that program's agent. Hooks from before agents carry no such name.
 const OURS = /(?:^|[\s/'"])[^\s/'"]*handoff[^\s/'"]*["']?\s+notice\s+(?:hook|waiter|gate)(?:\s+--harness\s+[a-z0-9-]+)?\s*$/;
 const isOurs = (handler: Handler) => {
   if (typeof handler?.command !== "string") return false;
@@ -726,7 +634,6 @@ function withOurs(map: HookMap, wake: boolean, harness: string): HookMap {
 
 interface Target {
   name: "Claude Code" | "Codex";
-  /** The name this program's hooks pass, and the name its agent gets by default. */
   harness: "claude" | "codex";
   dir: string;
   file: string;
@@ -736,9 +643,7 @@ interface Target {
    * plugin has the same hooks, so then they are not also written into the settings file.
    */
   plugin: () => string | null;
-  /** The marketplace file for this program in the installer's copy of the plugin. */
-  marketplace: string[];
-  /** With the plugin on, takes out the Handoff skills that the installers put where this program reads skills. Returns that folder when it took some. */
+  marketplaceInCopy: string[];
   tidySkills: () => string | null;
 }
 
@@ -746,8 +651,8 @@ function targets(): Target[] {
   const claude = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
   const codex = process.env.CODEX_HOME || join(homedir(), ".codex");
   return [
-    { name: "Claude Code", harness: "claude", dir: claude, file: join(claude, "settings.json"), canWake: true, plugin: claudePluginOn, marketplace: [".claude-plugin", "marketplace.json"], tidySkills: tidyClaudeSkills },
-    { name: "Codex", harness: "codex", dir: codex, file: join(codex, "hooks.json"), canWake: false, plugin: codexPluginOn, marketplace: [".agents", "plugins", "marketplace.json"], tidySkills: tidyCodexSkills },
+    { name: "Claude Code", harness: "claude", dir: claude, file: join(claude, "settings.json"), canWake: true, plugin: claudePluginOn, marketplaceInCopy: [".claude-plugin", "marketplace.json"], tidySkills: tidyClaudeSkills },
+    { name: "Codex", harness: "codex", dir: codex, file: join(codex, "hooks.json"), canWake: false, plugin: codexPluginOn, marketplaceInCopy: [".agents", "plugins", "marketplace.json"], tidySkills: tidyCodexSkills },
   ];
 }
 
@@ -769,7 +674,6 @@ function readHookFile(file: string): { doc: Record<string, unknown>; existed: bo
 function writeHookFile(file: string, doc: Record<string, unknown>, map: HookMap, existed: boolean): void {
   if (Object.keys(map).length > 0) doc.hooks = map;
   else delete doc.hooks;
-  // The first change keeps a copy of the file as it was.
   if (existed && !existsSync(`${file}.handoff-backup`)) copyFileSync(file, `${file}.handoff-backup`);
   const mode = existed ? statSync(file).mode & 0o777 : 0o644;
   writeAtomic(file, `${JSON.stringify(doc, null, 2)}\n`, mode);
@@ -780,7 +684,6 @@ const hookMapOf = (doc: Record<string, unknown>): HookMap =>
 
 const handlersOf = (map: HookMap): Handler[] => Object.values(map).flatMap((groups) => (Array.isArray(groups) ? groups.flatMap((g) => (Array.isArray(g?.hooks) ? g.hooks : [])) : []));
 
-/** Takes the Handoff hooks out of a program's settings file. Returns whether the file had some. */
 function dropHooks(target: Target): boolean {
   const { doc, existed } = readHookFile(target.file);
   if (!existed || !handlersOf(hookMapOf(doc)).some(isOurs)) return false;
@@ -788,27 +691,18 @@ function dropHooks(target: Target): boolean {
   return true;
 }
 
-/**
- * Takes the Handoff hooks out of a program's settings: Claude Code's settings.json or Codex's
- * hooks.json, where the program would run them next to the same hooks of its plugin. Returns the
- * file when it had some, otherwise null.
- */
+/** Takes the Handoff hooks out of the program's settings file, where it would run them next to its plugin's. Returns the file when it had some. */
 export function dropHooksOf(program: "claude" | "codex"): string | null {
   const target = targets().find((t) => t.harness === program)!;
   return dropHooks(target) ? target.file : null;
 }
 
-/**
- * For handoff status: which programs are on this machine, and whether their sessions hear notices.
- * `plugin` is the key of Handoff's plugin when the program's notices come from it.
- */
 export function hooksState(): { program: string; name: string; present: boolean; on: boolean; wake: boolean; plugin: string | null }[] {
   return targets().map((target) => {
     let ours: Handler[] = [];
     try {
       ours = handlersOf(hookMapOf(readHookFile(target.file).doc)).filter(isOurs);
     } catch {
-      // A settings file that cannot be read has no hooks of ours that we can see.
     }
     const plugin = target.plugin();
     // Claude Code's plugin has the waiter too, so an idle session wakes.
@@ -901,7 +795,7 @@ export async function notices(args: Args): Promise<void> {
     out("Sessions hear about new messages when they start and at each prompt.");
     out(target.canWake ? "An idle session wakes when a message arrives.\n" : "Codex runs new or changed hooks only after you review them.\nOpen Codex, run /hooks, and trust the two Handoff hooks.\n");
     // Where the installer left the plugin, it can take the place of these hooks and of the skills.
-    if (existsSync(join(home(), "plugin", ...target.marketplace))) {
+    if (existsSync(join(home(), "plugin", ...target.marketplaceInCopy))) {
       out(`To get these hooks and the Handoff skills as one ${target.name} plugin instead, run:\n  handoff plugin install\n`);
     }
   }
