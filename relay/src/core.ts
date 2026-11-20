@@ -118,6 +118,7 @@ const SCHEMA = [
      from_agent TEXT, to_agent TEXT, sealed TEXT, envelope TEXT)`,
   `CREATE INDEX IF NOT EXISTS messages_to ON messages (to_account, read_at, created_at)`,
   `CREATE INDEX IF NOT EXISTS messages_from ON messages (from_account, created_at)`,
+  `CREATE INDEX IF NOT EXISTS messages_thread ON messages (thread)`,
   // The two agents of a channel, by its thread, kept after its messages expire and until one of
   // them is removed.
   `CREATE TABLE IF NOT EXISTS channel_routes (thread TEXT PRIMARY KEY, first_agent TEXT NOT NULL, second_agent TEXT NOT NULL, closes_at INTEGER)`,
@@ -426,7 +427,7 @@ function parseKeys(raw: unknown): PublicKeys {
   return { sign: keys.sign as string, box: keys.box as string };
 }
 
-const SEALED_BYTES = { nonce: 12, key: 80, signature: 64, tag: 16 } as const;
+export const SEALED_BYTES = { nonce: 12, key: 80, signature: 64, tag: 16 } as const;
 
 function sealedIn(body: Record<string, unknown>): Sealed {
   const raw = body.sealed;
