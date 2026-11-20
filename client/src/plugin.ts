@@ -125,10 +125,9 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
   if (hooks) out(`Removed the Handoff hooks from ${hooks}, because the plugin has the same hooks.`);
   if (skills) out(`Removed the Handoff skills from ${skills}, because the plugin has them.`);
   if (!before?.enabled || hooks) {
-    out("\nCodex runs the plugin's hooks only after you review them.\nOpen Codex, run /hooks, and trust the two Handoff hooks.");
-    out("New Codex sessions get the plugin.");
+    out("\nNew Codex sessions get the plugin.\nCodex runs the plugin's hooks only after you review them.\n\nTo trust the two Handoff hooks, run in Codex:\n  /hooks");
   } else if (changed) {
-    out("\nCodex asks for a new review of the plugin's hooks after each change to the plugin.\nOpen Codex, run /hooks, and trust the two Handoff hooks again.");
+    out("\nCodex asks for a new review of the plugin's hooks after each change to the plugin.\n\nTo trust the two Handoff hooks again, run in Codex:\n  /hooks");
   }
   return true;
 }

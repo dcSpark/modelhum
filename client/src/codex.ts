@@ -4,7 +4,7 @@
 // <plugin>:<skill>, and the skills in ~/.agents/skills again under their own names.
 
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync } from "node:fs";
+import { accessSync, constants, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 
@@ -59,6 +59,23 @@ function keyParts(text: string): string[] | null {
   return parts;
 }
 
+/** How many arrays a line opens, less how many it closes. A bracket in a string or a comment does not count. */
+function bracketDepth(line: string): number {
+  let depth = 0;
+  let quote = "";
+  for (let at = 0; at < line.length; at++) {
+    const char = line[at]!;
+    if (quote) {
+      if (quote === '"' && char === "\\") at++;
+      else if (char === quote) quote = "";
+    } else if (char === '"' || char === "'") quote = char;
+    else if (char === "#") break;
+    else if (char === "[") depth++;
+    else if (char === "]") depth--;
+  }
+  return depth;
+}
+
 export function tomlTables(text: string): Map<string, Map<string, Value>> {
   const tables = new Map<string, Map<string, Value>>();
   let current: Map<string, Value> | null = null;
@@ -70,7 +87,7 @@ export function tomlTables(text: string): Map<string, Map<string, Value>> {
       continue;
     }
     if (depth > 0) {
-      depth += (raw.match(/\[/g)?.length ?? 0) - (raw.match(/\]/g)?.length ?? 0);
+      depth += bracketDepth(raw);
       continue;
     }
     const line = raw.trim();
@@ -94,7 +111,7 @@ export function tomlTables(text: string): Map<string, Map<string, Value>> {
     }
     if (until) continue;
     if (value.startsWith("[")) {
-      depth = (value.match(/\[/g)?.length ?? 0) - (value.match(/\]/g)?.length ?? 0);
+      depth = bracketDepth(value);
       if (depth > 0) continue;
     }
     if (current) current.set(keyParts(pair[1]!)?.[0] ?? pair[1]!, valueOf(withoutComment(value)));
@@ -163,7 +180,10 @@ export function onPath(name: string, system: string = platform()): string | null
     for (const ending of endings) {
       const file = join(folder, name + ending);
       try {
-        if (statSync(file).isFile()) return file;
+        if (!statSync(file).isFile()) continue;
+        // As a shell does, a file that cannot run is passed over for one later on PATH.
+        if (system !== "win32") accessSync(file, constants.X_OK);
+        return file;
       } catch {
         // Not in this folder.
       }

@@ -265,6 +265,43 @@ function placePlugin(who: Machine, version?: string) {
 const sharedSkill = (who: Machine, name: string) => join(who.userHome, ".agents", "skills", name, "SKILL.md");
 const handoffSkill = (name: string) => `---\nname: ${name}\ndescription: The ${name} skill.\n---\n\n# ${name}\n`;
 
+test("Codex's config.toml: a bracket in a string or a comment opens no array, so the tables after it are read", () => {
+  const tables = tomlTables(
+    [
+      'args = ["-e", "console.log(\'[ready\')"] # [',
+      "list = [",
+      '  "a]", # ]',
+      "  'b[',",
+      "]",
+      '[plugins."handoff@handoff"]',
+      "enabled = false",
+      "[marketplaces.handoff]",
+      'source = "/x"',
+    ].join("\n"),
+  );
+  assert.deepEqual(
+    [...tables].map(([name, table]) => [JSON.parse(name), Object.fromEntries(table)]),
+    [
+      [["plugins", "handoff@handoff"], { enabled: false }],
+      [["marketplaces", "handoff"], { source: "/x" }],
+    ],
+  );
+});
+
+test("onPath passes over a file that cannot run, as a shell does, and finds the one after it", { skip: onWindows }, () => {
+  const first = mkdtempSync(join(root, "path-a-"));
+  const second = mkdtempSync(join(root, "path-b-"));
+  writeFileSync(join(first, "codex"), "", { mode: 0o644 });
+  writeFileSync(join(second, "codex"), "#!/bin/sh\n", { mode: 0o755 });
+  const saved = process.env.PATH;
+  process.env.PATH = `${first}:${second}`;
+  try {
+    assert.equal(onPath("codex"), join(second, "codex"));
+  } finally {
+    process.env.PATH = saved;
+  }
+});
+
 test("Codex's config.toml is read as Codex writes it", () => {
   const tables = tomlTables(
     [
@@ -305,7 +342,7 @@ test("Codex's config.toml is read as Codex writes it", () => {
 
 test("on Windows, Codex's command is the file with a PATHEXT ending, not the script for sh next to it", () => {
   const folder = mkdtempSync(join(root, "npm-bin-"));
-  writeFileSync(join(folder, "codex"), "#!/bin/sh\n");
+  writeFileSync(join(folder, "codex"), "#!/bin/sh\n", { mode: 0o755 });
   // Windows finds a file in any case. Its PATHEXT is in capitals, so the file is named so too.
   writeFileSync(join(folder, "codex.CMD"), "@echo off\r\n");
   const saved = { PATH: process.env.PATH, PATHEXT: process.env.PATHEXT };
@@ -368,7 +405,7 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
       "It gives Codex the Handoff skills, and two hooks that tell a session about new messages when it starts and at each prompt.\n" +
       `Removed the Handoff hooks from ${hooksFile}, because the plugin has the same hooks.\n` +
       `Removed the Handoff skills from ${skillsFolder}, because the plugin has them.\n` +
-      "\nCodex runs the plugin's hooks only after you review them.\nOpen Codex, run /hooks, and trust the two Handoff hooks.\nNew Codex sessions get the plugin.\n",
+      "\nNew Codex sessions get the plugin.\nCodex runs the plugin's hooks only after you review them.\n\nTo trust the two Handoff hooks, run in Codex:\n  /hooks\n",
   );
   assert.deepEqual(codex.calls(ida), [`plugin marketplace add ${folder}`, "plugin add handoff@handoff"]);
   assert.deepEqual(json(hooksFile), { hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo mine" }] }] } }, "the person's own hooks stay");
@@ -383,7 +420,7 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
   placePlugin(ida, "9.8.8");
   assert.equal(
     await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }),
-    "The Handoff plugin in Codex is now version 9.8.8.\n\nCodex asks for a new review of the plugin's hooks after each change to the plugin.\nOpen Codex, run /hooks, and trust the two Handoff hooks again.\n",
+    "The Handoff plugin in Codex is now version 9.8.8.\n\nCodex asks for a new review of the plugin's hooks after each change to the plugin.\n\nTo trust the two Handoff hooks again, run in Codex:\n  /hooks\n",
   );
   assert.deepEqual(codex.calls(ida).slice(2), ["plugin add handoff@handoff", "plugin add handoff@handoff"]);
 
