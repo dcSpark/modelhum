@@ -200,7 +200,11 @@ if [ "$os" = windows ]; then
   verify install.ps1
   # The files come from where this script found them, so that both install the same release.
   if [ "$source" = address ]; then HANDOFF_DOWNLOAD_BASE="$base" && export HANDOFF_DOWNLOAD_BASE; fi
-  powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -w "$tmp/install.ps1")"
+  # The invite code and the program go along, as install.ps1's own -Join and -Harness.
+  set -- -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -w "$tmp/install.ps1")"
+  if [ -n "$JOIN" ]; then set -- "$@" -Join "$JOIN"; fi
+  if [ -n "$HARNESS" ]; then set -- "$@" -Harness "$HARNESS"; fi
+  powershell.exe "$@"
   exit $?
 fi
 

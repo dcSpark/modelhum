@@ -14,12 +14,18 @@ name: Build
 #               app/build/Dockerfile, so that nothing the build needs is installed on a machine
 #               that a person also works on. The app's tests start the built app there too, on
 #               a display that nobody looks at.
-#   windows-*   on a Linux runner, in the same container, with cargo-xwin. dcSpark has no
-#               Windows runner, so nothing runs what was built, unless `windows-tests` names
-#               runners of GitHub's for it.
+#   windows-*   on a Linux runner, in the same container, with cargo-xwin. Nothing runs what was
+#               built. CI and Release leave Windows out for now: dcSpark has no Windows machine
+#               to try a build on.
 #
-# The Linux runners keep the container's image, and cargo's downloads and builds, in their own
-# tool folder, so that the next build starts from them.
+# What can be kept from one build to the next is kept on the machine that builds:
+#
+#   - on the Mac, the Rust toolchain, cargo's downloads, what cargo built, and npm's cache, in
+#     the runner's own tool folder (.github/actions/rust)
+#   - for the container, its image, and in the Docker volume handoff-build-cache the same for
+#     each target, with Tauri's tools and Microsoft's files for Windows. Docker keeps both,
+#     also for a runner that is itself a container and uses the Docker of the machine it is on
+#   - the client's Bun, which setup-bun keeps in GitHub's cache
 #
 # With the Apple secrets set (APPLE_CERTIFICATE and the others that the README names) and `sign`
 # on, the macOS app is signed with the Developer ID and notarized by Apple. Otherwise it is
@@ -52,10 +58,6 @@ on:
         description: Run the client's end-to-end tests against each client that its runner can run
         type: boolean
         default: false
-      windows-tests:
-        description: Runners of GitHub's that run the Windows builds' tests, as a JSON list of { target, runner }. Empty, none do
-        type: string
-        default: "[]"
       keep-days:
         description: How long the run keeps the files
         type: number
@@ -170,21 +172,25 @@ jobs:
           sh build-client.sh "$TARGET" "dist/$CLIENT"
       - name: Build the Handoff app
         env:
-          # npm's cache, for the Mac, whose home stays as it is.
-          npm_config_cache: ${{ runner.temp }}/npm
+          # npm's cache on the Mac, whose home stays as it is: in the runner's tool folder, kept.
+          npm_config_cache: ${{ runner.tool_cache }}/handoff-npm
+          HANDOFF_BUILD_CACHE: handoff-build-cache
         run: |
           case "$TARGET" in
             darwin-*)
               sh build-app.sh "${TARGET#*-}" dist
               if [ "$APPLE_SIGNING" != yes ]; then echo "::notice::The app is signed locally and is not notarized."; fi ;;
-            *) HANDOFF_BUILD_CACHE="$RUNNER_TOOL_CACHE/handoff-build" sh app/build/container.sh "$TARGET" dist ;;
+            *) sh app/build/container.sh "$TARGET" dist ;;
           esac
 
       # ---- what this runner can run ----
 
+      # --release, so that they reuse what the build compiled.
       - name: Run the app's own Rust tests
         if: matrix.target == 'linux-x64'
-        run: HANDOFF_BUILD_CACHE="$RUNNER_TOOL_CACHE/handoff-build" sh app/build/container.sh --run cargo test --manifest-path app/src-tauri/Cargo.toml
+        env:
+          HANDOFF_BUILD_CACHE: handoff-build-cache
+        run: sh app/build/container.sh --run cargo test --release --manifest-path app/src-tauri/Cargo.toml
       - name: Check that the client runs
         if: matrix.native
         run: |
@@ -202,9 +208,10 @@ jobs:
         if: matrix.native && (startsWith(matrix.target, 'linux-') || runner.environment == 'github-hosted' || vars.HANDOFF_APP_TESTS_ON_OWN_MAC == 'yes')
         env:
           HANDOFF_APP_TESTS: "1"
+          HANDOFF_BUILD_CACHE: handoff-build-cache
         run: |
           case "$TARGET" in
-            linux-*) HANDOFF_APP=/work/dist/Handoff HANDOFF_BUILD_CACHE="$RUNNER_TOOL_CACHE/handoff-build" sh app/build/container.sh --run xvfb-run -a dbus-run-session -- node --test --test-reporter=spec test/app.test.ts ;;
+            linux-*) HANDOFF_APP=/work/dist/Handoff sh app/build/container.sh --run xvfb-run -a dbus-run-session -- node --test --test-reporter=spec test/app.test.ts ;;
             *) HANDOFF_APP="$PWD/$BUILT_APP" node --test --test-reporter=spec test/app.test.ts ;;
           esac
       - name: Say that the app's tests did not run
@@ -234,7 +241,7 @@ jobs:
             darwin-*) ditto -c -k --keepParent dist/Handoff.app "dist/$APP_FILE" ;;
             linux-*) cp dist/Handoff.AppImage "dist/$APP_FILE" ;;
             # In the build container, which has zip, as a runner need not.
-            windows-*) HANDOFF_BUILD_CACHE="$RUNNER_TOOL_CACHE/handoff-build" sh app/build/container.sh --run sh -c "cd dist && zip -q -X \"$APP_FILE\" Handoff.exe" ;;
+            windows-*) HANDOFF_BUILD_CACHE=handoff-build-cache sh app/build/container.sh --run sh -c "cd dist && zip -q -X \"$APP_FILE\" Handoff.exe" ;;
           esac
       - uses: actions/upload-artifact@v7
         with:
@@ -253,45 +260,3 @@ jobs:
           /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$PWD/dist/Handoff.app" > /dev/null 2>&1 || true
           rm -rf dist/Handoff.app "$CARGO_TARGET_DIR/$TRIPLE/release/bundle/macos/Handoff.app"
           security delete-keychain "$RUNNER_TEMP/signing.keychain-db" > /dev/null 2>&1 || true
-
-  # The Windows builds, run where Windows is: runners of GitHub's, when the caller names them.
-  windows:
-    name: Test ${{ matrix.target }}
-    needs: build
-    if: inputs.windows-tests != '[]'
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(inputs.windows-tests) }}
-    defaults:
-      run:
-        # Git Bash, as on the other systems.
-        shell: bash
-    env:
-      TARGET: ${{ matrix.target }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref }}
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-      - uses: actions/download-artifact@v8
-        with:
-          name: handoff-${{ matrix.target }}
-          path: dist
-      - name: Unpack the Handoff app
-        run: powershell -NoProfile -Command "Expand-Archive -Path dist/Handoff-$TARGET.zip -DestinationPath dist -Force"
-      - name: Check that the client runs
-        run: |
-          "dist/handoff-$TARGET.exe" version
-          "dist/handoff-$TARGET.exe" help > /dev/null
-      - name: Run the app's tests against the built app
-        run: node --test --test-reporter=spec test/app.test.ts
-        env:
-          HANDOFF_APP_TESTS: "1"
-          HANDOFF_APP: ${{ github.workspace }}/dist/Handoff.exe
-      - name: Check the installer
-        shell: powershell
-        run: ./test/install-check.ps1 -Binary "dist/handoff-$env:TARGET.exe" -App dist/Handoff.exe

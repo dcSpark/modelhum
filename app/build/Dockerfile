@@ -47,8 +47,8 @@ RUN curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --n
   && rm -rf /opt/cargo/registry /opt/cargo/git \
   && chmod -R a+rwX /opt/rustup /opt/cargo
 
-# A build runs as the person whose folder it builds in, so that what it writes there is theirs.
-# Its home, cargo's downloads, and what it built are in the folder that container.sh gives it.
-# linuxdeploy, which makes the AppImage, is an AppImage itself, and runs here without FUSE.
+# A build's home, cargo's downloads, and what it built are in the volume that container.sh gives
+# it, which Docker keeps from one build to the next. linuxdeploy, which makes the AppImage, is an
+# AppImage itself, and runs here without FUSE.
 ENV APPIMAGE_EXTRACT_AND_RUN=1
 WORKDIR /work

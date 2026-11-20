@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { isNewer } from "../client/src/update.ts";
 import { relayAndMachines, until } from "./harness.ts";
@@ -87,14 +87,16 @@ test("a slow update cannot downgrade a newer release installed while it was down
 test("an update preserves the machine's choice of the optional app", async () => {
   const machine = withAppChoice.machine("app-choice");
   mkdirSync(machine.home, { recursive: true });
-  const other = join(machine.userHome, ".handoff/Handoff.app/Contents/MacOS");
-  mkdirSync(other, { recursive: true });
-  writeFileSync(join(other, "Handoff"), "the default installation's app");
+  // The app's program as the installer of this system leaves it in a state folder.
+  const program = process.platform === "darwin" ? "Handoff.app/Contents/MacOS/Handoff" : process.platform === "win32" ? "Handoff.exe" : "Handoff.AppImage";
+  const other = join(machine.userHome, ".handoff", program);
+  mkdirSync(dirname(other), { recursive: true });
+  writeFileSync(other, "the default installation's app");
   await machine.ok(["update"]);
   assert.equal(readFileSync(join(machine.home, "app-choice"), "utf8"), "1");
-  const app = join(machine.home, "Handoff.app");
-  mkdirSync(join(app, "Contents/MacOS"), { recursive: true });
-  writeFileSync(join(app, "Contents/MacOS/Handoff"), "");
+  const app = join(machine.home, program.split("/")[0]!);
+  mkdirSync(dirname(join(machine.home, program)), { recursive: true });
+  writeFileSync(join(machine.home, program), "");
   await machine.ok(["update"]);
   assert.equal(readFileSync(join(machine.home, "app-choice"), "utf8"), "0");
   // An interrupted app replacement can temporarily leave its active path empty.
@@ -104,7 +106,7 @@ test("an update preserves the machine's choice of the optional app", async () =>
   assert.equal(readFileSync(join(machine.home, "app-choice"), "utf8"), "0");
   await machine.ok(["update"], undefined, { HANDOFF_NO_APP: "1" });
   assert.equal(readFileSync(join(machine.home, "app-choice"), "utf8"), "1");
-  assert.equal(readFileSync(join(other, "Handoff"), "utf8"), "the default installation's app");
+  assert.equal(readFileSync(other, "utf8"), "the default installation's app");
 });
 
 test("a failure while staging a skill preserves the installed client and skills; a same-version retry finishes", async () => {

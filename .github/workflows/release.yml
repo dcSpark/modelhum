@@ -1,18 +1,19 @@
 name: Release
 
-# On a tag such as v0.1.0, builds the handoff client and the Handoff app for each system and
-# processor (build.yml), and publishes a GitHub release with the clients, the apps, the skills,
-# the installers for sh and for PowerShell, and their checksums. It then puts the same files on Cloudflare R2 (the Downloads workflow), where
-# the relay serves them, so that installing needs no access to this repository.
+# On a tag such as v0.1.0, builds the handoff client and the Handoff app for macOS and Linux, each
+# on arm64 and x64 (build.yml), and publishes a GitHub release with the clients, the apps, the
+# skills, the installers for sh and for PowerShell, and their checksums. It then puts the same
+# files on Cloudflare R2 (the Downloads workflow), where the relay serves them, so that installing
+# needs no access to this repository.
 #
 # The repository variable HANDOFF_RELAY_URL is built into the binaries as the default relay.
 #
 # With the Apple secrets set (APPLE_CERTIFICATE and the others named in build.yml), the macOS app
 # is signed with the Developer ID and notarized by Apple. Without them it is signed locally, as a
-# development build is, and a notice says so. The Windows programs are not signed.
+# development build is, and a notice says so.
 #
-# The Windows builds are tested only when the repository variable HANDOFF_WINDOWS_TESTS_ON_GITHUB
-# is "yes", on runners of GitHub's, because dcSpark has no Windows runner of its own.
+# Windows is left out for now, as in CI: dcSpark has no Windows machine to try a build on. The
+# release still carries install.ps1, which finds no Windows files in it until then.
 #
 # It can also be started by hand for a tag that already exists, for when the run that the tag
 # should have started did not happen: gh workflow run Release --ref main -f tag=v0.3.0
@@ -70,13 +71,7 @@ jobs:
         [{"target":"darwin-arm64","runner":["self-hosted","macos"],"native":true},
          {"target":"darwin-x64","runner":["self-hosted","macos"],"native":false},
          {"target":"linux-x64","runner":["self-hosted","linux","x64"],"native":true},
-         {"target":"linux-arm64","runner":["self-hosted","linux","arm64"],"native":true},
-         {"target":"windows-x64","runner":["self-hosted","linux"],"native":false},
-         {"target":"windows-arm64","runner":["self-hosted","linux"],"native":false}]
-      windows-tests: >-
-        ${{ vars.HANDOFF_WINDOWS_TESTS_ON_GITHUB == 'yes'
-          && '[{"target":"windows-x64","runner":"windows-latest"},{"target":"windows-arm64","runner":"windows-11-arm"}]'
-          || '[]' }}
+         {"target":"linux-arm64","runner":["self-hosted","linux","arm64"],"native":true}]
 
   release:
     name: Publish the release

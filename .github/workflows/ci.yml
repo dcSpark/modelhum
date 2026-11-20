@@ -1,10 +1,11 @@
 name: CI
 
-# The app is built for each system by the Build workflow (build.yml): on a pull request for three
-# targets, darwin-arm64, linux-x64 and windows-x64, and on main and when started by hand for all
-# six. On main, and when started by hand, the macOS builds are also signed with the Developer ID
-# and notarized by Apple, when the repository has the Apple secrets. That is how signing is
-# checked before a release needs it: gh workflow run CI --ref main
+# The app is built for each system by the Build workflow (build.yml): on a pull request for two
+# targets, darwin-arm64 and linux-x64, and on main and when started by hand for macOS and Linux,
+# each on arm64 and x64. Windows is left out for now. On main, and when started by hand, the
+# macOS builds are also signed with the Developer ID and notarized by Apple, when the repository
+# has the Apple secrets. That is how signing is checked before a release needs it:
+# gh workflow run CI --ref main
 
 on:
   push:
@@ -99,6 +100,10 @@ jobs:
         with:
           node-version: 26
           cache: npm
+          # The app's window has packages of its own.
+          cache-dependency-path: |
+            package-lock.json
+            app/package-lock.json
       - run: npm ci
       - run: npm run typecheck
       - name: Typecheck the app's window
@@ -133,6 +138,10 @@ jobs:
         with:
           node-version: 26
           cache: npm
+          # The app's window has packages of its own.
+          cache-dependency-path: |
+            package-lock.json
+            app/package-lock.json
       - run: npm ci
       - uses: ./.github/actions/chrome
       # test/app.test.ts runs the app's own code, and draws its window in headless Chrome, which
@@ -274,6 +283,10 @@ jobs:
         with:
           node-version: 26
           cache: npm
+          # The app's window has packages of its own.
+          cache-dependency-path: |
+            package-lock.json
+            app/package-lock.json
       - run: npm ci
       - name: Run the model's histories against the code
         env:
@@ -331,9 +344,9 @@ jobs:
         run: sh test/install-check.sh "$CLIENT_BINARY"
 
   # The app and the client for each system, built by build.yml on dcSpark's own runners: the Mac
-  # for macOS, and Linux runners for Linux and Windows. See there for what each runs. dcSpark
-  # has no Windows runner, so the Windows builds run nowhere, unless the repository variable
-  # HANDOFF_WINDOWS_TESTS_ON_GITHUB is "yes": then runners of GitHub's test them.
+  # for macOS, and Linux runners for Linux. See there for what each runs and what each keeps
+  # from one build to the next. Windows is left out for now: dcSpark has no Windows machine to
+  # try a build on. build.yml builds it from Linux when a target names it.
   app:
     name: Handoff app
     needs: changes
@@ -343,10 +356,6 @@ jobs:
     with:
       targets: >-
         ${{ github.event_name == 'pull_request'
-          && '[{"target":"darwin-arm64","runner":["self-hosted","macos"],"native":true},{"target":"linux-x64","runner":["self-hosted","linux","x64"],"native":true},{"target":"windows-x64","runner":["self-hosted","linux"],"native":false}]'
-          || '[{"target":"darwin-arm64","runner":["self-hosted","macos"],"native":true},{"target":"darwin-x64","runner":["self-hosted","macos"],"native":false},{"target":"linux-x64","runner":["self-hosted","linux","x64"],"native":true},{"target":"linux-arm64","runner":["self-hosted","linux","arm64"],"native":true},{"target":"windows-x64","runner":["self-hosted","linux"],"native":false},{"target":"windows-arm64","runner":["self-hosted","linux"],"native":false}]' }}
+          && '[{"target":"darwin-arm64","runner":["self-hosted","macos"],"native":true},{"target":"linux-x64","runner":["self-hosted","linux","x64"],"native":true}]'
+          || '[{"target":"darwin-arm64","runner":["self-hosted","macos"],"native":true},{"target":"darwin-x64","runner":["self-hosted","macos"],"native":false},{"target":"linux-x64","runner":["self-hosted","linux","x64"],"native":true},{"target":"linux-arm64","runner":["self-hosted","linux","arm64"],"native":true}]' }}
       sign: ${{ github.event_name != 'pull_request' }}
-      windows-tests: >-
-        ${{ vars.HANDOFF_WINDOWS_TESTS_ON_GITHUB != 'yes' && '[]'
-          || github.event_name == 'pull_request' && '[{"target":"windows-x64","runner":"windows-latest"}]'
-          || '[{"target":"windows-x64","runner":"windows-latest"},{"target":"windows-arm64","runner":"windows-11-arm"}]' }}

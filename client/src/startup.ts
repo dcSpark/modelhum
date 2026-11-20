@@ -242,8 +242,18 @@ export function watcherAtLogin(command: string[], log: string, stop: () => void)
 export function appAtLogin(program: string): AtLogin {
   const background = [program, "--background"];
   if (platform() === "darwin") return launchd(APP_LABEL, () => launchdPlist(APP_LABEL, background, "  <key>ProcessType</key>\n  <string>Interactive</string>\n"));
-  if (platform() === "win32") return runValue("Handoff", background.map(windowsQuote).join(" "), () => startApart(background));
+  if (platform() === "win32") return runValue("Handoff", windowsAppLine(background, process.env.HANDOFF_HOME), () => startApart(background));
   return autostart(APP_ENTRY, "Handoff", background);
+}
+
+/**
+ * The Run key's line for the app. A HANDOFF_HOME that this shell has, and the person's own
+ * environment may not, goes with it, as launchd's and the desktop's entries carry it: cmd sets it,
+ * conhost --headless keeps cmd's window from showing, and start hands the app on, so cmd ends at once.
+ */
+export function windowsAppLine(command: string[], home: string | undefined): string {
+  const app = command.map(windowsQuote).join(" ");
+  return home ? `conhost.exe --headless cmd.exe /d /s /c "set "HANDOFF_HOME=${home}" && start "" ${app}"` : app;
 }
 
 /** Starts the Handoff app with its window, apart from this command. */
