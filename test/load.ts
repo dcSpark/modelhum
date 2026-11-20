@@ -159,6 +159,14 @@ function client(base: URL): { call: Call; close: () => void } {
 
 const openFirstConnections = (call: Call): Promise<Answer[]> => Promise.all(Array.from({ length: 8 }, () => call("GET", "/healthz", {}, null)));
 
+function sealedText(answer: string): string | undefined {
+  try {
+    return (JSON.parse(answer) as { sealed?: { text?: string } }).sealed?.text;
+  } catch {
+    return undefined;
+  }
+}
+
 const percentile = (sorted: number[], p: number): number | null => {
   const value = sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))];
   return value === undefined ? null : Math.round(value);
@@ -220,15 +228,16 @@ export async function runLoad(options: LoadOptions): Promise<Step[]> {
         const from = sender();
         const message = messageBody(from.address, from.address, from.box, text);
         const started = performance.now();
-        const stages: [string, number, () => Promise<Answer>][] = [
+        const stages: [string, number, () => Promise<Answer>, ((answer: Answer) => boolean)?][] = [
           ["send", 201, () => call("POST", "/v1/messages", from.headers, message.json)],
           ["inbox", 200, () => call("GET", "/v1/inbox?pages=1", from.headers, null)],
-          ["read", 200, () => call("GET", `/v1/messages/${message.id}`, from.headers, null)],
+          ["read", 200, () => call("GET", `/v1/messages/${message.id}`, from.headers, null), (answer) => sealedText(answer.text) === text],
           ["mark", 200, () => call("POST", `/v1/messages/${message.id}/read`, from.headers, "{}")],
         ];
-        for (const [stage, want, step] of stages) {
+        for (const [stage, want, step, holds] of stages) {
           const answer = await step();
           if (answer.status !== want) return { status: answer.status, ms: performance.now() - started, text: `${stage}: ${answer.text}` };
+          if (holds && !holds(answer)) return { status: answer.status, ms: performance.now() - started, text: `${stage}: the text is not the one that was sent` };
         }
         return { status: 201, ms: performance.now() - started, text: "" };
       },
@@ -334,7 +343,7 @@ async function main(): Promise<void> {
       "- healthz: GET /healthz.",
       "- unknown-token: a whole send with a token that the relay does not know.",
       "- send: real sends. Each account writes to its own agent.",
-      "- cycle: a whole message. Send, list the inbox, read, mark read. A rate is messages a second.",
+      "- cycle: a whole message. Send, list the inbox, read, mark read. A rate is messages a second. A read whose text is not the text that was sent is a failure.",
       "",
       "send and cycle make accounts, so they need a relay without sign-in.",
     ].join("\n"));
