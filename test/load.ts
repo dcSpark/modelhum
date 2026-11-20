@@ -100,6 +100,9 @@ function client(base: URL): { call: Call; close: () => void } {
   }
 
   const SESSIONS = 32;
+  // HTTP/2 lets a connection receive 64 KiB until the receiver allows more (RFC 9113, section 6.9.2).
+  // With that default, a few answers of 64 KiB at one time wait for each other on this side.
+  const RECEIVE_WINDOW = 64 * 1024 * 1024;
   interface Session {
     link: http2.ClientHttp2Session;
     open: number;
@@ -110,7 +113,9 @@ function client(base: URL): { call: Call; close: () => void } {
     let best: Session | null = null;
     for (const s of sessions) if (!s.gone && !s.link.closed && !s.link.destroyed && (best === null || s.open < best.open)) best = s;
     if (best !== null && (best.open < (best.link.remoteSettings.maxConcurrentStreams ?? 100) || sessions.length >= SESSIONS)) return best;
-    const made: Session = { link: http2.connect(base.origin), open: 0, gone: false };
+    const link = http2.connect(base.origin, { settings: { initialWindowSize: RECEIVE_WINDOW } });
+    link.on("connect", () => link.setLocalWindowSize(RECEIVE_WINDOW));
+    const made: Session = { link, open: 0, gone: false };
     const drop = () => {
       made.gone = true;
       const index = sessions.indexOf(made);
