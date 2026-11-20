@@ -43,11 +43,13 @@ interface Seen {
   /** This Mac's device, as the client names it. */
   device: string;
   unread: number;
-  /** The conversations of this Mac's agents, newest first, each with its last message. */
+  /** The conversations of this Mac's agents, on channels and outside them, newest first, each with its last message. */
   conversations: (Shown & { id: string; messages: number; unread: number; with: string })[];
-  /** The messages of the conversation that is selected, oldest first. */
+  /** This Mac's ends of channels, as the client lists them, each with the group that Channels lists its channel in. */
+  channels: { id: string; agent: string; peer: string | null; role: "opened" | "joined"; state: "active" | "waiting" | "idle" | "closed" }[];
+  /** The messages of the channel or conversation on show, oldest first. */
   messages: (Shown & { id: string; from: string; to: string; incoming: boolean; encrypted: boolean })[];
-  conversationsProblem: string;
+  channelsProblem: string;
   contacts: { email: string; verified: boolean; agents: { address: string; default: boolean }[] }[];
   incoming: { email: string; verified: boolean }[];
   outgoing: string[];
@@ -353,7 +355,7 @@ test("conversations: the app shows what this Mac's agents exchanged, decrypted b
 
   // No sign-in is needed: the text comes from the client on this Mac, and the relay has none.
   const seen = await press(ana, "", "show");
-  assert.deepEqual([seen.signedIn, seen.conversationsProblem], [false, ""]);
+  assert.deepEqual([seen.signedIn, seen.channelsProblem], [false, ""]);
   assert.deepEqual(seen.conversations.map((c) => [c.with, c.messages, c.unread, c.title, c.text, c.held !== ""]), [
     ["Bob Lee", 1, 1, "", "", true],
     ["ana/claude and ana/codex", 1, 1, "", "between Ana's own agents", false],
@@ -488,7 +490,7 @@ test("settings: the switches change this Mac through the client", { skip }, asyn
 });
 
 test("the window draws each section", { skip }, async () => {
-  for (const section of ["conversations", "devices", "people", "settings"]) {
+  for (const section of ["channels", "devices", "people", "settings"]) {
     const file = SHOTS ? join(SHOTS, `section-${section}.png`) : join(ana.home, `${section}.png`);
     if (SHOTS) mkdirSync(SHOTS, { recursive: true });
     const result = await run(ana, anaToken(), ["--picture", file, "--section", section]);
@@ -515,6 +517,42 @@ test("on a relay without sign-in, the app works through the client, and shows th
   assert.deepEqual((await press(dan, "", "show")).conversations.map((c) => [c.with, c.messages, c.unread, c.title, c.text, c.held]), [["dan/main and dan/codex", 1, 1, "Note", "no sign-in, and still private", ""]]);
 });
 
+test("channels: the app groups this Mac's channels, closes one, and removes it from this Mac", { skip }, async () => {
+  // Lea has Claude Code and Codex, and each of their sessions is named, as in test/channels.test.ts.
+  const claude = (session: string) => ({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session });
+  const codex = (session: string) => ({ CODEX_THREAD_ID: session });
+  const line = /\n {2}handoff connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n$/;
+  const lea = plain.machine("lea");
+  await lea.ok(["setup", "--email", "lea@acme.test", "--name", "Lea"], undefined, claude("setup"));
+  await lea.ok(["agents", "add"], undefined, codex("setup"));
+  // A channel between two of Lea's sessions, and one that waits for its other side.
+  const [, address, open] = line.exec(await lea.ok(["create-channel-here"], undefined, claude("left")))!;
+  await lea.ok(["connect-to-channel", address!, open!], undefined, codex("right"));
+  const [, , waiting] = line.exec(await lea.ok(["create-channel-here"], undefined, claude("third")))!;
+  const ends = (seen: Seen) => seen.channels.map((c) => [c.id, c.agent, c.peer, c.role, c.state]).sort((a, b) => `${a[0]}${a[1]}`.localeCompare(`${b[0]}${b[1]}`));
+  const claudeAt = "lea@acme.test/lea/claude", codexAt = "lea@acme.test/lea/codex";
+
+  // Both ends of the open channel are on this Mac, so it comes once for each, and is active: its connect message is new.
+  const shown = await press(lea, "", "show");
+  assert.equal(shown.channelsProblem, "");
+  assert.deepEqual(ends(shown), [
+    [open, "claude", codexAt, "opened", "active"],
+    [open, "codex", claudeAt, "joined", "active"],
+    [waiting, "claude", null, "opened", "waiting"],
+  ].sort((a, b) => `${a[0]}${a[1]}`.localeCompare(`${b[0]}${b[1]}`)));
+  // Its activity is its messages, with their text, from the client on this Mac.
+  assert.ok((await press(lea, "", "thread", open!)).messages.length > 0, "the channel's messages are on show");
+
+  // Closing later leaves it active until then. Closing now closes both of this Mac's ends.
+  assert.deepEqual(ends(await press(lea, "", "close-channel", open!, "1h")).filter((e) => e[0] === open).map((e) => e[4]), ["active", "active"]);
+  await press(lea, "", "close-channel", open!);
+  const closed = await press(lea, "", "show");
+  assert.deepEqual(ends(closed).filter((e) => e[0] === open).map((e) => e[4]), ["closed", "closed"]);
+  assert.ok(closed.conversations.some((c) => c.id === open), "a closed channel keeps its messages until they are removed");
+  // Remove from this Mac takes its messages away here.
+  assert.equal((await press(lea, "", "delete", open!)).conversations.some((c) => c.id === open), false);
+});
+
 test("an app opened from inside an AI is no AI: it shows the conversations, and keeps logs", { skip }, async () => {
   const kim = plain.machine("kim");
   await kim.ok(["setup", "--email", "kim@acme.test", "--name", "Kim"]);
@@ -525,7 +563,7 @@ test("an app opened from inside an AI is no AI: it shows the conversations, and 
   const inside = await run(kim, "", ["--do", "export-logs"], { CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "cli", CODEX_THREAD_ID: "x" });
   assert.equal(inside.code, 0, inside.err + inside.out);
   const seen = seenIn(inside.out);
-  assert.equal(seen.conversationsProblem, "");
+  assert.equal(seen.channelsProblem, "");
   assert.deepEqual(seen.conversations.map((c) => [c.title, c.text]), [["Note", "read in the app"]]);
 
   const logs = join(kim.home, "logs");
