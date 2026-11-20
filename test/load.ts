@@ -147,8 +147,11 @@ function client(base: URL): { call: Call; close: () => void } {
       stream.on("data", (chunk: Buffer) => chunks.push(chunk));
       stream.on("end", () => finish(status, Buffer.concat(chunks).toString("utf8")));
       stream.on("error", (e: NodeJS.ErrnoException) => finish(0, e.code ?? e.message));
-      stream.on("close", () => finish(status, "closed"));
-      stream.setTimeout(30_000, () => stream.close(http2.constants.NGHTTP2_CANCEL));
+      stream.on("close", () => finish(0, "closed"));
+      stream.setTimeout(30_000, () => {
+        finish(0, "timeout");
+        stream.close(http2.constants.NGHTTP2_CANCEL);
+      });
       stream.end(body ?? undefined);
     });
   return { call, close: () => [...sessions].forEach((s) => s.link.close()) };
