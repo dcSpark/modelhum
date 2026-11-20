@@ -9,7 +9,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { platform } from "node:os";
 import { join, resolve } from "node:path";
 import { claudeDir, claudeInstalledVersion, claudeMarketplace, claudePlugin, runsShHooks, tidyClaudeSkills } from "./claude.ts";
-import { cachedVersions, codexHome, codexMarketplace, codexPlugin, MARKETPLACE, onPath, PLUGIN_KEY, runCodex as runProgram, sameFolder } from "./codex.ts";
+import { cachedVersions, codexHome, codexMarketplace, codexPlugin, findCommand, MARKETPLACE, PLUGIN_KEY, runCodex as runProgram, sameFolder } from "./codex.ts";
 import { Exit, EXIT, flag, harness, home, only, out, PROGRAMS, putSkills, writeAtomic, type Args } from "./lib.ts";
 import { dropHooksOf } from "./notices.ts";
 
@@ -58,6 +58,17 @@ const typed = (path: string) => (/^[A-Za-z0-9_.:/\\-]+$/.test(path) ? path : pla
 const firstLine = (output: string) => output.split(/\r?\n/).find((line) => line.trim() !== "")?.trim().slice(0, 300) ?? "nothing";
 
 const isHere = (program: Taker) => existsSync(program === "claude" ? claudeDir() : codexHome()) || harness() === program;
+
+/**
+ * Looks for the command of each program here, which puts the folders of the person's shell on
+ * PATH when a command is in none of this process's. `handoff update` does it before the
+ * installer runs, because the installer looks for the claude command on the PATH that it gets.
+ */
+export async function findPrograms(): Promise<void> {
+  for (const program of TAKERS) {
+    if (isHere(program)) await findCommand(program);
+  }
+}
 
 export async function plugin(args: Args): Promise<void> {
   only(args, ["only"]);
@@ -112,7 +123,7 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
   const removedOrOff = (before === null && installedHere()) || before?.enabled === false;
   if (!asked && removedOrOff) return false;
 
-  const codex = onPath("codex");
+  const codex = await findCommand("codex");
   if (!codex) {
     if (before?.enabled) out(`The Handoff plugin in Codex stays at its old version, because the codex command is not on PATH.\n\nTo update it, run:\n  codex plugin add ${PLUGIN_KEY}`);
     else out(`Did not add the Handoff plugin to Codex, because the codex command is not on PATH.\n\nCodex gets the Handoff skills and hooks only from the Handoff plugin.\n\nTo add it, run:\n  codex plugin marketplace add ${typed(folder)}\n  codex plugin add ${PLUGIN_KEY}`);
@@ -181,7 +192,7 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
     const skills = putSkills("claude");
     return skills ? `\n\nPut the Handoff skills in ${skills}, because Claude Code does not have them from the plugin.` : "";
   };
-  const claude = onPath("claude");
+  const claude = await findCommand("claude");
   if (!claude) {
     if (before?.enabled) {
       out(`The Handoff plugin in Claude Code stays at its old version, because the claude command is not on PATH.\n\nTo update it, run:\n  claude plugin update ${key}`);

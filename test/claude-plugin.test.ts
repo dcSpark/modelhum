@@ -9,7 +9,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
-import { BIN, BIN_ARGS, messageId, relayAndMachines } from "./harness.ts";
+import { BIN, BIN_ARGS, fakeShell, messageId, relayAndMachines } from "./harness.ts";
 
 const REPO = join(import.meta.dirname, "..");
 const PLUGIN = join(REPO, "plugins", "claude-code");
@@ -381,6 +381,17 @@ test("handoff plugin: install and update add the plugin to Claude Code with its 
   assert.match(await eve.ok(["plugin", "install"], undefined, { PATH: claude.path }), new RegExp(`^Added the Handoff plugin 9\\.8\\.8 to Claude Code\\.\\n\\n.*\\nRemoved the Handoff skills from ${skills.replaceAll(".", "\\.")}, because the plugin has them\\.\\n`));
   assert.equal(claude.calls(eve).at(-1), "plugin install handoff@handoff --scope user");
   assert.equal(existsSync(claudeSkill(eve, "handoff")), false);
+});
+
+test("handoff plugin: a claude command that only the person's shell has on its PATH is found, as when the Handoff app starts the update", { skip: onWindows }, async () => {
+  const kai = machine("kai");
+  const claude = fakeClaude();
+  placePlugin(kai);
+  mkdirSync(join(kai.userHome, ".claude"), { recursive: true });
+  const added = await kai.ok(["plugin", "update"], undefined, { PATH: PATH_WITHOUT_CLAUDE, SHELL: fakeShell(root, claude.path) });
+  assert.ok(added.startsWith("Added the Handoff plugin 9.8.7 to Claude Code.\n"), added);
+  assert.deepEqual(claude.calls(kai), [`plugin marketplace add ${join(kai.home, "plugin")}`, "plugin install handoff@handoff --scope user"]);
+  assert.equal(existsSync(join(kai.userHome, ".claude", "skills")), false, "the skills come from the plugin, not as files");
 });
 
 test("handoff plugin: when the first install fails after the marketplace was added, the marketplace goes, so the next update tries again", { skip: onWindows }, async () => {

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { onPath, tomlTables } from "../client/src/codex.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
-import { BIN, BIN_ARGS, messageId, relayAndMachines } from "./harness.ts";
+import { BIN, BIN_ARGS, fakeShell, messageId, relayAndMachines, until } from "./harness.ts";
 import { testRelease } from "./release.ts";
 
 const REPO = join(import.meta.dirname, "..");
@@ -195,6 +195,7 @@ function fakeCodex(): { path: string; calls: (who: Machine) => string[] } {
 dir="\${CODEX_HOME:-$HOME/.codex}"
 mkdir -p "$dir"
 printf '%s\\n' "$*" >> "$dir/calls.log"
+printf '%s\\n' "$PATH" > "$dir/path.log"
 if [ -n "\${FAKE_CODEX_FAIL:-}" ]; then echo "error: $FAKE_CODEX_FAIL" >&2; exit 1; fi
 if [ -n "\${FAKE_CODEX_FAIL_ADD:-}" ] && [ "$1 $2" = "plugin add" ]; then echo "error: $FAKE_CODEX_FAIL_ADD" >&2; exit 1; fi
 config="$dir/config.toml"
@@ -406,6 +407,42 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
   assert.equal((await ida.run(["plugin", "remove"])).code, 1);
 });
 
+test("handoff plugin: a codex command that only the person's shell has on its PATH is found, as when the Handoff app starts the update", { skip: onWindows }, async () => {
+  const una = machine("una");
+  const codex = fakeCodex();
+  placePlugin(una);
+  mkdirSync(join(una.userHome, ".codex"), { recursive: true });
+  const notAdded = /^Did not add the Handoff plugin to Codex, because the codex command is not on PATH\.\n/;
+
+  const failing = fakeShell(root, codex.path, "exit 3");
+  assert.match(await una.ok(["plugin", "update"], undefined, { PATH: NO_CODEX, SHELL: failing }), notAdded);
+  const silent = fakeShell(root, codex.path, "exit 0");
+  assert.match(await una.ok(["plugin", "update"], undefined, { PATH: NO_CODEX, SHELL: silent }), notAdded);
+  const stuck = fakeShell(root, codex.path, 'sleep 30 &\necho $! > "$0.left"\nwait');
+  const asked = Date.now();
+  assert.match(await una.ok(["plugin", "update"], undefined, { PATH: NO_CODEX, SHELL: stuck, HANDOFF_SHELL_WAIT_MS: "300" }), notAdded);
+  assert.ok(Date.now() - asked < 15_000, "the client does not wait for a shell that never answers");
+  const left = Number(readFileSync(`${stuck}.left`, "utf8"));
+  const runs = () => {
+    try {
+      return process.kill(left, 0);
+    } catch {
+      return false;
+    }
+  };
+  await until(() => !runs(), "the program that the shell's startup file left running to end");
+  assert.deepEqual(codex.calls(una), []);
+
+  const shell = fakeShell(root, codex.path);
+  const added = await una.ok(["plugin", "update"], undefined, { PATH: NO_CODEX, SHELL: shell });
+  assert.ok(added.startsWith(`Added the Handoff plugin ${VERSION} to Codex.\n`), added);
+  assert.deepEqual(codex.calls(una), [`plugin marketplace add ${join(una.home, "plugin")}`, "plugin add handoff@handoff"]);
+  assert.equal(readFileSync(join(una.userHome, ".codex", "path.log"), "utf8"), `${NO_CODEX}:${codex.path.split(":")[0]}\n`, "Codex's command gets the shell's folders too, for the programs that it starts");
+
+  assert.equal(await una.ok(["plugin", "update"], undefined, { PATH: codex.path, SHELL: shell }), `The Handoff plugin in Codex is up to date, at version ${VERSION}.\n`);
+  assert.equal(readFileSync(`${shell}.calls`, "utf8"), "-ilc\n", "the shell is asked once, and not when the command is on PATH");
+});
+
 test("handoff plugin: a first install that failed is tried again at the next update, and a removed plugin is not", { skip: onWindows }, async () => {
   const rae = machine("rae");
   const codex = fakeCodex();
@@ -600,6 +637,22 @@ test("handoff update runs the plugin step after the installer, and shows what it
   const said = await ora.ok(["update"]);
   assert.match(said, /^Updated Handoff from 0\.7\.0 to 9\.9\.9\.\n\nThe Handoff plugin in Codex is now version 9\.9\.9\.\nOpen Codex, run \/hooks, and trust the two Handoff hooks again\.\n$/);
   assert.equal(readFileSync(join(ora.home, "client-calls.log"), "utf8"), "plugin update\n", "the installer left the step to handoff update, which ran it once");
+});
+
+test("handoff update gives the installer the folders of the person's shell, so that it finds the claude command when the Handoff app starts the update", { skip: onWindows }, async () => {
+  const bin = mkdtempSync(join(root, "claude-bin-"));
+  writeFileSync(join(bin, "claude"), "#!/bin/sh\n", { mode: 0o755 });
+  const skill = (who: Machine) => join(who.userHome, ".claude", "skills", "handoff", "SKILL.md");
+
+  const uma = updating("uma");
+  mkdirSync(join(uma.userHome, ".claude"));
+  await uma.ok(["update"], undefined, { PATH: NO_CODEX, SHELL: fakeShell(root, `${bin}:${NO_CODEX}`) });
+  assert.equal(existsSync(skill(uma)), false, "the installer found the claude command, and left the skills to the plugin");
+
+  const val = updating("val");
+  mkdirSync(join(val.userHome, ".claude"));
+  await val.ok(["update"], undefined, { PATH: NO_CODEX });
+  assert.ok(existsSync(skill(val)), "with no shell to ask, the installer puts the skills in as files");
 });
 
 test("the installer puts each program's skills in its own folder, none in ~/.agents/skills but for Muse, and removes Handoff's old copies there", { skip: onWindows }, async () => {
