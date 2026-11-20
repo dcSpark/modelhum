@@ -406,32 +406,60 @@ export function run(command: string, args: string[]): number {
   return spawnSync(command, args, { stdio: "ignore" }).status ?? 1;
 }
 
+/** Why launchd did not start a service: what launchctl said, and whether this shell is outside the Mac's login session, as over SSH. */
+export interface LaunchdRefusal {
+  said: string;
+  outsideLogin: boolean;
+}
+
 /**
- * Starts a launchd service from its definition, in place of one that is loaded. launchd takes a
- * moment to let go of a service that is stopping and refuses to load it until then, so this
- * keeps trying for a few seconds.
+ * Starts a launchd service from its definition, in place of one that is loaded, and returns why
+ * not when it could not. launchd takes a moment to let go of a service that is stopping and
+ * refuses to load it until then, so this keeps trying for a few seconds. A shell outside the
+ * login session gets 125 at once, which no retry changes.
  */
-export async function launchdStart(label: string, file: string): Promise<boolean> {
+export async function launchdStart(label: string, file: string): Promise<LaunchdRefusal | null> {
+  if (process.env.HANDOFF_SERVICE_DRY_RUN) return null;
   const uid = process.getuid?.() ?? userInfo().uid;
   run("launchctl", ["bootout", `gui/${uid}/${label}`]);
+  let said = "";
   for (let attempt = 0; attempt < 40; attempt++) {
-    if (run("launchctl", ["bootstrap", `gui/${uid}`, file]) === 0) return true;
+    const tried = spawnSync("launchctl", ["bootstrap", `gui/${uid}`, file], { encoding: "utf8", stdio: ["ignore", "ignore", "pipe"] });
+    if (tried.status === 0) return null;
+    said = tried.stderr?.trim() || `launchctl ended with ${tried.status ?? tried.signal}`;
+    if (tried.status === 125) break;
     await sleep(250);
   }
-  return false;
+  const session = spawnSync("launchctl", ["managername"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).stdout?.trim();
+  return { said, outsideLogin: session !== undefined && session !== "" && session !== "Aqua" };
+}
+
+/**
+ * What to say when launchd did not start the service in file. Outside the login session the
+ * definition stays, and launchd starts it at the next login, so that is a note and not an error.
+ */
+export function notStarted(name: string, file: string, refusal: LaunchdRefusal): string {
+  const start = `  launchctl bootstrap gui/${process.getuid?.() ?? userInfo().uid} ${file}`;
+  if (!refusal.outsideLogin) throw new Exit(EXIT.refused, `launchctl could not start ${name[0]!.toLowerCase()}${name.slice(1)}.\nlaunchctl said: ${refusal.said}\n\nTo try again, run:\n${start}`);
+  return [
+    `${name} is installed, but it did not start.`,
+    "This shell is outside the Mac's login session, for example over SSH.",
+    "It starts the next time you log in on this Mac.",
+    "",
+    "To start it now, run this in Terminal on the Mac's own screen:",
+    start,
+  ].join("\n");
 }
 
 async function serviceInstall(): Promise<void> {
   await readyAsMachine();
   const { kind, file } = serviceFile();
   const log = join(home(), "watch.log");
-  const uid = process.getuid?.() ?? userInfo().uid;
   mkdirSync(dirname(file), { recursive: true });
   if (kind === "launchd") {
     writeAtomic(file, launchdPlist(selfCommand(), log), 0o644);
-    if (!(await launchdStart(LABEL, file))) {
-      throw new Exit(EXIT.refused, `wrote ${file}, but launchctl could not start it.\n\nTry:\n  launchctl bootstrap gui/${uid} ${file}`);
-    }
+    const refusal = await launchdStart(LABEL, file);
+    if (refusal) return out(notStarted("The watcher", file, refusal));
   } else {
     writeAtomic(file, systemdUnit(selfCommand()), 0o644);
     run("systemctl", ["--user", "daemon-reload"]);

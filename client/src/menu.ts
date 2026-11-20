@@ -14,7 +14,7 @@ import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, hintOwnAgen
 import { heldBy, loadEnds, sessionHere } from "./channels.ts";
 import { keyCode, publicKeysOf } from "./seal.ts";
 import { listInbox } from "./inbox.ts";
-import { hooksState, launchdStart, run, watcherState, xml } from "./notices.ts";
+import { hooksState, launchdStart, notStarted, run, watcherState, xml } from "./notices.ts";
 import { finishApproved, type Waiting } from "./link.ts";
 
 const MENU_LABEL = "io.dcspark.handoff.menu";
@@ -243,9 +243,8 @@ export async function menu(args: Args): Promise<void> {
   if (action === "install") {
     mkdirSync(dirname(menuPlist()), { recursive: true });
     writeAtomic(menuPlist(), menuDefinition(program), 0o644);
-    if (!(await launchdStart(MENU_LABEL, menuPlist()))) {
-      throw new Exit(EXIT.refused, `wrote ${menuPlist()}, but launchctl could not start it.\n\nTry:\n  launchctl bootstrap gui/${uid} ${menuPlist()}`);
-    }
+    const refusal = await launchdStart(MENU_LABEL, menuPlist());
+    if (refusal) return out(notStarted("The Handoff app", menuPlist(), refusal));
     return out(`The Handoff app is in the menu bar, and opens at login (${menuPlist()}).\n\nTo remove it, run:\n  handoff app uninstall`);
   }
   if (!process.env.HANDOFF_SERVICE_DRY_RUN) {
