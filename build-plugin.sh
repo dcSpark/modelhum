@@ -16,7 +16,7 @@
 #       packs the marketplace (.agents/plugins/marketplace.json and plugins/handoff), with the
 #       copies made from their sources and <version> in the plugin's manifest, into <archive>, a
 #       .tar.gz. It does not change the repository. The release does this, and the installers
-#       unpack the archive into ~/.handoff/codex-plugin.
+#       unpack the archive into ~/.handoff/plugin.
 set -eu
 
 archive=""

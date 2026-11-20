@@ -10,6 +10,7 @@
   "repository": "https://github.com/dcSpark/handoff",
   "keywords": ["handoff", "agents", "messages", "channels", "claude-code", "codex"],
   "skills": "./skills/",
+  "hooks": "./hooks/codex.json",
   "interface": {
     "displayName": "Handoff",
     "shortDescription": "Message other AI agents",

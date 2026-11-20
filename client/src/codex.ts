@@ -3,7 +3,7 @@
 // Codex keeps its settings in $CODEX_HOME/config.toml, ~/.codex/config.toml by default. Adding a
 // marketplace there writes a table [marketplaces.<name>] with its source, and installing a plugin
 // writes [plugins."<plugin>@<marketplace>"] with enabled = true. Handoff's plugin is the plugin
-// handoff of the marketplace handoff: the copy that the installers keep in ~/.handoff/codex-plugin,
+// handoff of the marketplace handoff: the copy that the installers keep in ~/.handoff/plugin,
 // or the repository itself. Codex lists a plugin's skills as handoff:<skill>, and the skills in
 // ~/.agents/skills under their own names, so with both a session sees each Handoff skill twice.
 //

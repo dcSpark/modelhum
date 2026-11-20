@@ -2,7 +2,7 @@
 // skills and the two hooks that tell a session about new messages, as one piece that Codex lists
 // among its plugins, as it lists Impeccable. Its files are in plugins/handoff of the repository.
 //
-// The installers unpack the release's copy of the plugin into ~/.handoff/codex-plugin, which is a
+// The installers unpack the release's copy of the plugin into ~/.handoff/plugin, which is a
 // marketplace named handoff with the one plugin handoff, and then run `handoff plugin update`.
 //
 // - install adds that marketplace to Codex and installs the plugin from it, or brings the plugin
@@ -22,7 +22,7 @@ import { Exit, EXIT, harness, home, only, out, tidyCodexSkills, type Args } from
 import { dropCodexHooks } from "./notices.ts";
 
 /** The copy of the plugin that the installers keep, as a marketplace that Codex can add. */
-export const pluginCopy = () => join(home(), "codex-plugin");
+export const pluginCopy = () => join(home(), "plugin");
 
 /** The version in the copy's manifest, or "" when it has none. */
 function versionOf(folder: string): string {

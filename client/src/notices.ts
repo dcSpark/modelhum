@@ -893,7 +893,7 @@ export async function notices(args: Args): Promise<void> {
     out("Sessions hear about new messages when they start and at each prompt.");
     out(target.canWake ? "An idle session wakes when a message arrives.\n" : "Codex runs new or changed hooks only after you review them.\nOpen Codex, run /hooks, and trust the two Handoff hooks.\n");
     // Where the installer left the plugin, it can take the place of these hooks and of the skills.
-    if (target.harness === "codex" && existsSync(join(home(), "codex-plugin", ".agents", "plugins", "marketplace.json"))) {
+    if (target.harness === "codex" && existsSync(join(home(), "plugin", ".agents", "plugins", "marketplace.json"))) {
       out("To get these hooks and the Handoff skills as one Codex plugin instead, run:\n  handoff plugin install\n");
     }
   }

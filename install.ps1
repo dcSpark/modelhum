@@ -8,7 +8,7 @@
 #   - puts it at ~\.handoff\bin\handoff.exe, and the skills that teach an AI to use it where each
 #     AI program here reads skills, as listed below
 #   - puts the Handoff app at ~\.handoff\Handoff.exe, without opening it
-#   - puts the Handoff plugin for Codex in ~\.handoff\codex-plugin, and, where Codex and its codex
+#   - puts the Handoff plugin for Codex in ~\.handoff\plugin, and, where Codex and its codex
 #     command are here, adds it to Codex with that command, as handoff plugin update does
 #   - with -Join, asks the person who made the line to approve this computer, and once they
 #     approve it in the Handoff app on the computer that made it, sets up an agent here for the AI
@@ -49,7 +49,7 @@
 #
 # The release also has the Handoff plugin for Codex: the same skills and the two hooks that tell a
 # Codex session about new messages, as one piece that Codex lists among its plugins. It goes in
-# ~\.handoff\codex-plugin, a marketplace that Codex can add. Then the client adds the plugin to
+# ~\.handoff\plugin, a marketplace that Codex can add. Then the client adds the plugin to
 # Codex with Codex's command (handoff plugin update), where Codex has it on PATH. Codex then has
 # the skills from the plugin, so the client takes them out of ~\.agents\skills again, unless
 # Grok, Muse, or OpenClaw is here too. A plugin that the person removed from Codex stays removed.
@@ -228,17 +228,17 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     # The Handoff plugin for Codex, which a release has when it is new enough: an archive of a
     # marketplace that holds it. It is unpacked here with the tar of Windows, and checked.
     $codexPlugin = ""
-    if (Test-Listed "handoff-codex-plugin.tar.gz") {
-      Get-ReleaseFile "handoff-codex-plugin.tar.gz"
-      Confirm-ReleaseFile "handoff-codex-plugin.tar.gz"
-      $codexPlugin = Join-Path $tmp "codex-plugin"
+    if (Test-Listed "handoff-plugin.tar.gz") {
+      Get-ReleaseFile "handoff-plugin.tar.gz"
+      Confirm-ReleaseFile "handoff-plugin.tar.gz"
+      $codexPlugin = Join-Path $tmp "plugin"
       New-Item -ItemType Directory -Path $codexPlugin | Out-Null
       # Windows' own tar, also where another tar, such as Git's, comes first on PATH.
       $tarProgram = Join-Path $env:SystemRoot "System32\tar.exe"
       if (-not (Test-Path -LiteralPath $tarProgram)) { $tarProgram = "tar.exe" }
-      & $tarProgram -xzf (Join-Path $tmp "handoff-codex-plugin.tar.gz") -C $codexPlugin
+      & $tarProgram -xzf (Join-Path $tmp "handoff-plugin.tar.gz") -C $codexPlugin
       if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $codexPlugin ".agents\plugins\marketplace.json")) -or -not (Test-Path -LiteralPath (Join-Path $codexPlugin "plugins\handoff\.codex-plugin\plugin.json"))) {
-        throw "handoff: the release's Codex plugin is incomplete.`nNothing was installed."
+        throw "handoff: the release's plugin is incomplete.`nNothing was installed."
       }
     }
 
@@ -298,9 +298,9 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     }
     # The plugin's folder is copied next to its place, and then takes it with one rename.
     if ($codexPlugin) {
-      $placed = Join-Path $Dir "codex-plugin"
-      $fresh = Join-Path $Dir ".codex-plugin-new"
-      $old = Join-Path $Dir ".codex-plugin-old"
+      $placed = Join-Path $Dir "plugin"
+      $fresh = Join-Path $Dir ".plugin-new"
+      $old = Join-Path $Dir ".plugin-old"
       foreach ($folder in @($fresh, $old)) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }
       Copy-Item -LiteralPath $codexPlugin -Destination $fresh -Recurse
       if (Test-Path -LiteralPath $placed) { Move-Item -LiteralPath $placed -Destination $old }
