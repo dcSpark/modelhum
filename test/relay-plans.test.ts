@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createRelay, FIRST_AGENT, type Sql, type SqlValue } from "../relay/src/core.ts";
-import { sqliteSql } from "../relay/src/node.ts";
+import { FIRST_AGENT, type Sql, type SqlValue } from "../relay/src/core.ts";
+import { localRelay, sqliteSql } from "../relay/src/node.ts";
 import { b64, keysBody, messageBody } from "./load.ts";
 
 test("S-11: no request on a message's way reads a whole table", async () => {
@@ -16,7 +16,7 @@ test("S-11: no request on a message's way reads a whole table", async () => {
     run: (query, ...params) => (note(query, params), sql.run(query, ...params)),
     tx: (fn) => sql.tx(fn),
   };
-  const relay = createRelay({ sql: recorded });
+  const relay = localRelay({ sql: recorded });
 
   const call = async (method: string, path: string, token: string | null, body: string | null, want: number): Promise<Record<string, unknown>> => {
     const response = await relay.handle(
@@ -38,7 +38,7 @@ test("S-11: no request on a message's way reads a whole table", async () => {
   await call("POST", "/v1/contacts", ana.token, JSON.stringify({ email: "bob@acme.test" }), 202);
   await call("POST", "/v1/contacts/accept", bob.token, JSON.stringify({ email: "ana@acme.test" }), 200);
   const text = b64(1024);
-  relay.cleanup();
+  await relay.cleanup();
 
   recording = true;
   const first = messageBody(ana.address, bob.address, bob.box, text);

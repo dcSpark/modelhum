@@ -26,10 +26,32 @@ export interface RelayOptions {
   agentsPerAccount?: number;
 }
 
-export interface Relay {
+/** An answer as plain data, which a call to the Durable Object can carry. */
+export interface Reply {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+/** A send as the edge parsed it. bytes is the size of the encrypted text. */
+export interface Outgoing {
+  sealed: Sealed;
+  envelope: Envelope;
+  channel: "join" | "resume" | null;
+  bytes: number;
+}
+
+/** What the edge asks of the core. On Cloudflare the core is in the Durable Object, and each method is a call to it. */
+export interface Core {
+  /** Every request but a send. */
   handle(request: Request, from?: string): Promise<Response>;
+  /** null when the token is an agent's, or the refusal that a send with it gets. */
+  confirm(agentHash: string | null): Promise<Reply | null>;
+  send(agentHash: string | null, outgoing: Outgoing): Promise<Reply>;
+  cleanup(): Promise<void>;
+}
+
+export interface Relay extends Core {
   waiting(): number;
-  cleanup(): void;
 }
 
 const TEXT_BYTES = 64 * 1024;
@@ -414,7 +436,7 @@ function deviceIn(body: Record<string, unknown>): string {
   return parseDevice(body.device);
 }
 
-function base64urlBytes(text: unknown): number {
+export function base64urlBytes(text: unknown): number {
   if (typeof text !== "string" || !/^[A-Za-z0-9_-]*$/.test(text) || text.length % 4 === 1) return -1;
   return Math.floor((text.length * 3) / 4);
 }
@@ -465,6 +487,17 @@ function envelopeIn(raw: unknown): Envelope {
     typeof e.at === "string" && AT.test(e.at);
   if (!fits) throw new HttpError(400, "bad_envelope", "envelope is { id: msg_<ULID>, thread: thr_<ULID>, from, to, toBox, re, at }, as the client signed it");
   return { id: e.id as string, thread: e.thread as string, from: e.from as string, to: e.to as string, toBox: e.toBox as string, re: e.re as string | null, at: e.at as string };
+}
+
+/** What a send's body holds, as the client made it. */
+export function sendIn(body: Record<string, unknown>): Omit<Outgoing, "bytes"> {
+  const sealed = sealedIn(body);
+  const envelope = envelopeIn(body.envelope);
+  let channel: Outgoing["channel"] = null;
+  if (body.channel === "join" || body.channel === "resume") channel = body.channel;
+  else if (body.channel !== undefined) throw new HttpError(400, "bad_channel");
+  if (channel === "join" && envelope.re !== null) throw new HttpError(400, "bad_channel", "a channel starts with a new conversation");
+  return { sealed, envelope, channel };
 }
 
 function statementIn(raw: unknown): Statement {
@@ -544,17 +577,61 @@ function parseName(raw: unknown, email: string): string {
   return name;
 }
 
-function json(status: number, body: object): Response {
+export function json(status: number, body: object): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", [PROTOCOL.header]: PROTOCOL.version },
   });
 }
 
+export function replyOf(e: unknown): Reply {
+  if (e instanceof HttpError) return { status: e.status, body: { error: e.code, ...(e.detail ? { detail: e.detail } : {}) } };
+  console.error("relay: internal error:", e instanceof Error ? e.message : e);
+  return { status: 500, body: { error: "internal" } };
+}
+
 const DAY = 24 * 60 * 60 * 1000;
 export const CLEANUP_INTERVAL_MS = DAY / 24;
 
 const signsIn = (call: { bearer: string }) => !call.bearer.startsWith("hk_") && looksLikeJwt(call.bearer);
+
+export const pathOf = (url: URL) => url.pathname.replace(/\/+$/, "") || "/";
+
+export function bearerOf(request: Request): string {
+  const header = request.headers.get("authorization") ?? "";
+  return header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+}
+
+export const agentHashOf = async (bearer: string): Promise<string | null> => (AGENT_TOKEN.test(bearer) ? sha256Hex(bearer) : null);
+
+/** Refuses a request under /v1/ from a client that speaks an older protocol, before anything is read or changed for it. */
+export function checkProtocol(request: Request, bearer: string): void {
+  if (!signsIn({ bearer }) && request.headers.get(PROTOCOL.header) !== PROTOCOL.version) throw updateRequired("this relay takes messages in a newer form");
+}
+
+export async function readJson(request: Request): Promise<Record<string, unknown>> {
+  const pieces: Uint8Array<ArrayBuffer>[] = [];
+  const reader = request.body?.getReader();
+  for (let size = 0; reader; ) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > LIMITS.requestBytes) {
+      await reader.cancel();
+      throw new HttpError(413, "too_large");
+    }
+    pieces.push(value);
+  }
+  const text = await new Blob(pieces).text();
+  let parsed: unknown;
+  try {
+    parsed = text === "" ? {} : JSON.parse(text);
+  } catch {
+    throw new HttpError(400, "bad_json");
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new HttpError(400, "bad_json");
+  return parsed as Record<string, unknown>;
+}
 
 export function createRelay(opts: RelayOptions): Relay {
   const { sql } = opts;
@@ -748,7 +825,7 @@ export function createRelay(opts: RelayOptions): Relay {
     sql.run("INSERT OR IGNORE INTO contacts (owner, peer, since) VALUES (?, ?, ?)", b, a, t);
   }
 
-  function authenticate(call: Call): Me {
+  function authenticate(call: { agentHash: string | null }): Me {
     if (call.agentHash === null) throw new HttpError(401, "unauthorized", "run handoff setup first");
     const agent = sql.all<Agent>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE token_hash = ?`, call.agentHash)[0];
     const account = agent ? accountById(agent.account) : undefined;
@@ -799,34 +876,9 @@ export function createRelay(opts: RelayOptions): Relay {
 
   const secret = async (value: string): Promise<Secret> => ({ value, hash: await sha256Hex(value) });
 
-  async function readJson(request: Request): Promise<Record<string, unknown>> {
-    const pieces: Uint8Array<ArrayBuffer>[] = [];
-    const reader = request.body?.getReader();
-    for (let size = 0; reader; ) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.length;
-      if (size > LIMITS.requestBytes) {
-        await reader.cancel();
-        throw new HttpError(413, "too_large");
-      }
-      pieces.push(value);
-    }
-    const text = await new Blob(pieces).text();
-    let parsed: unknown;
-    try {
-      parsed = text === "" ? {} : JSON.parse(text);
-    } catch {
-      throw new HttpError(400, "bad_json");
-    }
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new HttpError(400, "bad_json");
-    return parsed as Record<string, unknown>;
-  }
-
   async function gather(request: Request, from: string | null): Promise<Call> {
-    const header = request.headers.get("authorization") ?? "";
-    const bearer = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
-    const agentHash = AGENT_TOKEN.test(bearer) ? await sha256Hex(bearer) : null;
+    const bearer = bearerOf(request);
+    const agentHash = await agentHashOf(bearer);
     let person: Call["person"] = null;
     if (verifyPerson && !bearer.startsWith("hk_")) {
       try {
@@ -1561,15 +1613,8 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(200, { state: "removed" });
   }
 
-  function sendMessage(call: Call): Response {
-    const me = authenticate(call);
-    const body = bodyOf(call);
-    const sealed = sealedIn(body);
-    const envelope = envelopeIn(body.envelope);
-    const channel = body.channel;
-    if (channel !== undefined && channel !== "join" && channel !== "resume") throw new HttpError(400, "bad_channel");
-    if (channel === "join" && envelope.re !== null) throw new HttpError(400, "bad_channel", "a channel starts with a new conversation");
-
+  function sendMessage(agentHash: string | null, { sealed, envelope, channel, bytes }: Outgoing): Reply {
+    const me = authenticate({ agentHash });
     const from = fullAddress(me.email, me.agent);
     if (envelope.from !== from) throw new HttpError(409, "address_changed", `this agent's full address is ${from}, and a message is signed as from that address`);
     if (sql.all("SELECT id FROM messages WHERE id = ?", envelope.id).length > 0) throw new HttpError(409, "duplicate", `a message with the id ${envelope.id} was sent already`);
@@ -1613,10 +1658,10 @@ export function createRelay(opts: RelayOptions): Relay {
     if (channel && !route) sql.run("INSERT INTO channel_routes (thread, first_agent, second_agent) VALUES (?, ?, ?)", envelope.thread, me.agent.id, agent.id);
     sql.run(
       "INSERT INTO messages (id, thread, from_account, to_account, title, body, re, bytes, created_at, from_agent, to_agent, sealed, envelope) VALUES (?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?)",
-      envelope.id, envelope.thread, me.id, to.id, envelope.re, base64urlBytes(sealed.text), now(), me.agent.id, agent.id, JSON.stringify(sealed), JSON.stringify(envelope),
+      envelope.id, envelope.thread, me.id, to.id, envelope.re, bytes, now(), me.agent.id, agent.id, JSON.stringify(sealed), JSON.stringify(envelope),
     );
     notify(to.id);
-    return json(201, { id: envelope.id, thread: envelope.thread, state: "queued", to: { email: to.email, device: agent.device, agent: agent.name, address: fullAddress(to.email, agent) } });
+    return { status: 201, body: { id: envelope.id, thread: envelope.thread, state: "queued", to: { email: to.email, device: agent.device, agent: agent.name, address: fullAddress(to.email, agent) } } };
   }
 
   async function inbox(call: Call): Promise<Response> {
@@ -2029,7 +2074,7 @@ export function createRelay(opts: RelayOptions): Relay {
   function route(call: Call): Response | Promise<Response> {
     const { request, url } = call;
     const { method } = request;
-    const path = url.pathname.replace(/\/+$/, "") || "/";
+    const path = pathOf(url);
     const message = /^\/v1\/messages\/([A-Za-z0-9_]+)(\/read)?$/.exec(path);
 
     if (method === "GET" && path === "/") return landing(request, url);
@@ -2038,9 +2083,7 @@ export function createRelay(opts: RelayOptions): Relay {
     if (method === "GET" && path === "/install.ps1") return installer(url, true);
     if (method === "GET" && path === "/v1/config") return config(url);
     if (method === "GET" && path === "/link") return linkPage(url);
-    if (path.startsWith("/v1/") && !signsIn(call) && request.headers.get(PROTOCOL.header) !== PROTOCOL.version) {
-      throw updateRequired("this relay takes messages in a newer form");
-    }
+    if (path.startsWith("/v1/")) checkProtocol(request, call.bearer);
     if (method === "GET" && path === "/v1/person") return personProfile(call);
     if (method === "POST" && path === "/v1/accounts") return createAccount(call);
     if (method === "GET" && path === "/v1/me") return whoAmI(call);
@@ -2073,7 +2116,6 @@ export function createRelay(opts: RelayOptions): Relay {
     if (method === "POST" && path === "/v1/contacts/accept") return answerContact(call, true);
     if (method === "POST" && path === "/v1/contacts/decline") return answerContact(call, false);
     if (method === "POST" && path === "/v1/contacts/remove") return removeContact(call);
-    if (method === "POST" && path === "/v1/messages") return sql.tx(() => sendMessage(call));
     if (method === "GET" && path === "/v1/inbox") return inbox(call);
     if (method === "GET" && path === "/v1/sent") return sent(call);
     if (method === "GET" && path === "/v1/channels") return listChannels(call);
@@ -2084,16 +2126,30 @@ export function createRelay(opts: RelayOptions): Relay {
   }
 
   return {
-    async handle(request: Request, from?: string): Promise<Response> {
+    async handle(request, from) {
       try {
         return await route(await gather(request, from ? networkOf(from) : null));
       } catch (e) {
-        if (e instanceof HttpError) return json(e.status, { error: e.code, ...(e.detail ? { detail: e.detail } : {}) });
-        console.error("relay: internal error:", e instanceof Error ? e.message : e);
-        return json(500, { error: "internal" });
+        const reply = replyOf(e);
+        return json(reply.status, reply.body);
+      }
+    },
+    async confirm(agentHash) {
+      try {
+        authenticate({ agentHash });
+        return null;
+      } catch (e) {
+        return replyOf(e);
+      }
+    },
+    async send(agentHash, outgoing) {
+      try {
+        return sql.tx(() => sendMessage(agentHash, outgoing));
+      } catch (e) {
+        return replyOf(e);
       }
     },
     waiting: () => [...waiters.values()].reduce((n, set) => n + set.size, 0),
-    cleanup: () => cleanup(true),
+    cleanup: async () => cleanup(true),
   };
 }

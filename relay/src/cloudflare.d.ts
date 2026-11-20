@@ -31,9 +31,10 @@ declare module "cloudflare:workers" {
     toString(): string;
   }
 
-  export interface DurableObjectNamespace {
+  /** Stub is what get gives: the object's fetch, and its other public methods, each called over RPC. */
+  export interface DurableObjectNamespace<Stub> {
     idFromName(name: string): DurableObjectId;
-    get(id: DurableObjectId): { fetch(request: Request): Promise<Response>; cleanup(): Promise<void> };
+    get(id: DurableObjectId): Stub;
   }
 
   export interface R2Object {
