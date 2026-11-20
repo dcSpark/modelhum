@@ -207,13 +207,14 @@ jobs:
       # repository variable HANDOFF_APP_TESTS_ON_OWN_MAC is "yes", and AGENTS.md says why.
       - name: Run the app's tests against the built app
         if: matrix.native && (startsWith(matrix.target, 'linux-') || runner.environment == 'github-hosted' || vars.HANDOFF_APP_TESTS_ON_OWN_MAC == 'yes')
+        # A start of the app is ended after a minute, so a run that takes longer is stuck.
+        timeout-minutes: 20
         env:
           HANDOFF_APP_TESTS: "1"
           HANDOFF_BUILD_CACHE: handoff-build-cache
         run: |
           case "$TARGET" in
-            # Xvfb has no GPU, so WebKitGTK draws in software.
-            linux-*) HANDOFF_APP=/work/dist/Handoff sh app/build/container.sh --run env WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 xvfb-run -a dbus-run-session -- node --test --test-reporter=spec test/app.test.ts ;;
+            linux-*) HANDOFF_APP=/work/dist/Handoff sh app/build/container.sh --run sh app/build/app-tests.sh ;;
             *) HANDOFF_APP="$PWD/$BUILT_APP" node --test --test-reporter=spec test/app.test.ts ;;
           esac
       - name: Say that the app's tests did not run

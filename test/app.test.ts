@@ -13,7 +13,7 @@
 // save one there each. That needs Chrome and `npm run build` in app, and opens no window.
 
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -142,8 +142,32 @@ async function run(who: Machine, token: string, args: string[], extra: Record<st
     return doInNode(env, args[1] ?? "", args.slice(2));
   }
   return new Promise((resolve) => {
-    execFile(programOf(BUILT), args, { env: env as NodeJS.ProcessEnv, encoding: "utf8", timeout: 60_000 }, (error, out, err) => {
-      resolve({ code: error ? Number(error.code ?? 1) : 0, out, err });
+    // The app's own helpers, such as WebKit's processes, can keep its output open after it has
+    // ended. So a run is over when the app exits, and one that takes more than a minute is ended
+    // with all of them, as the group it leads.
+    const group = process.platform !== "win32";
+    const child = spawn(programOf(BUILT), args, { env: env as NodeJS.ProcessEnv, detached: group, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    child.stdout.setEncoding("utf8").on("data", (part: string) => (out += part));
+    child.stderr.setEncoding("utf8").on("data", (part: string) => (err += part));
+    const timer = setTimeout(() => {
+      err += "\nthe app did not finish within a minute, and was ended\n";
+      try {
+        if (group) process.kill(-child.pid!, "SIGKILL");
+        else child.kill("SIGKILL");
+      } catch {
+        // It ended meanwhile.
+      }
+    }, 60_000);
+    child.on("error", (problem) => {
+      clearTimeout(timer);
+      resolve({ code: 1, out, err: `${err}${problem.message}` });
+    });
+    child.on("exit", (code) => {
+      clearTimeout(timer);
+      // What the app printed last is still on its way through the pipes.
+      setTimeout(() => resolve({ code: code ?? 1, out, err }), 100);
     });
   });
 }
