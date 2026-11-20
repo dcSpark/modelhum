@@ -8,6 +8,9 @@
 //
 // The client builds the text from counts and addresses. Nothing a sender wrote
 // is in it.
+//
+// The running app shows notifications of its own too: one for each computer that asks to join
+// with a line from Add an AI, which names the computer and the AI, as names go (rule A-11).
 
 import AppKit
 import UserNotifications
@@ -30,15 +33,8 @@ enum Notices {
   static func show(_ text: String) -> Never {
     guard !text.isEmpty else { end(1, "usage: Handoff --notify <text>") }
     // Tests collect notifications in a file instead of showing them, as the client does.
-    if let log = ProcessInfo.processInfo.environment["HANDOFF_NOTIFY_LOG"], !log.isEmpty {
-      let line = Data((text + "\n").utf8)
-      if let handle = FileHandle(forWritingAtPath: log) {
-        handle.seekToEndOfFile()
-        handle.write(line)
-        try? handle.close()
-      } else if (try? line.write(to: URL(fileURLWithPath: log))) == nil {
-        end(2, "could not write \(log)")
-      }
+    if let log = testLog {
+      guard write(text, to: log) else { end(2, "could not write \(log)") }
       end(0, "written to \(log)")
     }
     guard Bundle.main.bundleIdentifier != nil else { end(2, "this program is not inside the Handoff app, so it has no name to notify under") }
@@ -85,6 +81,18 @@ enum Notices {
     }
   }
 
+  /// The file that a test names to collect notifications in, instead of showing them.
+  private static var testLog: String? { ProcessInfo.processInfo.environment["HANDOFF_NOTIFY_LOG"].flatMap { $0.isEmpty ? nil : $0 } }
+
+  private static func write(_ text: String, to log: String) -> Bool {
+    let line = Data((text + "\n").utf8)
+    guard let handle = FileHandle(forWritingAtPath: log) else { return (try? line.write(to: URL(fileURLWithPath: log))) != nil }
+    handle.seekToEndOfFile()
+    handle.write(line)
+    try? handle.close()
+    return true
+  }
+
   /// Says on standard error how the run went, for a person who runs it by hand, and ends it.
   private static func end(_ code: Int32, _ how: String) -> Never {
     AppDelegate.trace("notify: \(how)")
@@ -99,6 +107,33 @@ enum Notices {
   static func listen() {
     guard live else { return }
     UNUserNotificationCenter.current().delegate = Listener.shared
+  }
+
+  /// Shows a notification from the running app, such as for a computer that asks to join, which
+  /// opens the window on `section` when clicked. `id` names it, so it is shown once however often
+  /// it is handed over. A test's file gets the text instead. Says whether it was handed over, or
+  /// left out because the person switched Handoff's notifications off, which is theirs to decide.
+  static func tell(_ text: String, id: String, opens section: Section) async -> Bool {
+    if let log = testLog { return write(text, to: log) }
+    guard live else { return false }
+    let center = UNUserNotificationCenter.current()
+    switch await center.notificationSettings().authorizationStatus {
+    case .denied: return true
+    case .notDetermined:
+      guard (try? await center.requestAuthorization(options: [.alert])) == true else { return false }
+    default: break
+    }
+    let content = UNMutableNotificationContent()
+    content.title = "Handoff"
+    content.body = text
+    content.userInfo = ["section": section.rawValue]
+    do {
+      try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+      return true
+    } catch {
+      AppLog.write("macOS did not take a notification: \(error.localizedDescription)")
+      return false
+    }
   }
 
   /// Has macOS ask the person whether Handoff may show notifications, if it has not asked yet.
@@ -129,11 +164,13 @@ enum Notices {
       done([.banner, .list])
     }
 
-    /// The person clicked a notification: the window opens on their channels.
+    /// The person clicked a notification: the window opens on the section it names, else on their
+    /// channels, which is where a message is.
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
+      let named = response.notification.request.content.userInfo["section"] as? String
       Task { @MainActor in
         AppDelegate.trace("a notification was clicked")
-        AppDelegate.model.section = .channels
+        AppDelegate.model.section = named.flatMap(Section.init(rawValue:)) ?? .channels
         AppDelegate.showWindow()
         done()
         await AppDelegate.model.refresh()
