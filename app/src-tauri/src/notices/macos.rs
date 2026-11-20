@@ -124,7 +124,7 @@ define_class!(
             done.call((UNNotificationPresentationOptions::Banner | UNNotificationPresentationOptions::List,));
         }
 
-        /// The person clicked a notification: the window opens on their conversations.
+        /// The person clicked a notification: the window opens on their channels.
         #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
         fn did_receive(&self, _center: &UNUserNotificationCenter, _response: &UNNotificationResponse, done: &block2::DynBlock<dyn Fn()>) {
             trace("a notification was clicked");

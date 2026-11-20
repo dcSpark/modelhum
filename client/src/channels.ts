@@ -23,6 +23,8 @@ export interface ChannelEnd {
   owner: string;
   /** A join with an allocated message id that may still need its receipt. */
   joining?: true;
+  /** Whether this end opened the channel (create-channel-here) or joined it (connect-to-channel). */
+  role?: "opened" | "joined";
   /** The AI session holding this end. Null when the program gives no id, and then any session of that agent holds it. */
   session: string | null;
   /** The full address of the other end. Null until it connects. */
@@ -65,6 +67,7 @@ const isEnd = (value: unknown): value is ChannelEnd => {
     typeof end?.channel === "string" && THREAD_ID.test(end.channel) &&
     typeof end.owner === "string" && isKey(end.owner) &&
     (end.joining === undefined || (end.joining === true && typeof end.last === "string" && typeof end.peer === "string")) &&
+    (end.role === undefined || end.role === "opened" || end.role === "joined") &&
     orNull(end.session, (s) => SESSION_ID.test(s)) &&
     orNull(end.peer, (s) => FULL_ADDRESS.test(s)) &&
     orNull(end.last, (s) => MESSAGE_ID.test(s)) &&
@@ -106,7 +109,7 @@ export function reserveJoin(config: Config, channel: string, peer: string, sessi
       return { id: before.last!, retry: true, session: before.session };
     }
     const id = newId("msg");
-    ends.push({ channel, owner: config.keys.sign.public, session, peer, last: id, lastAt: 0, at: Date.now(), sent: [id], joining: true });
+    ends.push({ channel, owner: config.keys.sign.public, session, peer, last: id, lastAt: 0, at: Date.now(), sent: [id], joining: true, role: "joined" });
     return { id, retry: false, session };
   });
 }

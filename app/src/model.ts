@@ -1,8 +1,8 @@
 // What the app knows and how it finds out.
 //
 // Two sources. The handoff client on this computer, for what lives here: its device, the agents
-// that are set up on it, the hooks, the watcher, and the conversations of those agents. Only this
-// computer holds the keys that open their messages, so the relay has no text to give (rule P-13
+// that are set up on it, the hooks, the watcher, their channels, and their conversations. Only
+// this computer holds the keys that open their messages, so the relay has no text to give (rule P-13
 // in spec/privacy.md). types.ts has what the client says. And the relay, asked as the person who
 // is signed in: their contacts, and their agents on every device. Changes that touch this
 // machine go through the client, so its rules stay in one place.
@@ -15,8 +15,8 @@ import { ClerkSignIn } from "./signin.ts";
 import {
   clientStatus,
   contactList,
+  channelsListed,
   conversationDetail,
-  conversationList,
   inviteCode,
   linkRequest,
   parse,
@@ -29,6 +29,7 @@ import {
   type AgentAddress,
   type ClientStatus,
   type ContactList,
+  type ChannelEnd,
   type Conversation,
   type Hook,
   type InviteCode,
@@ -109,9 +110,9 @@ export function complaint(result: Output): string {
 
 // ---- what the window shows --------------------------------------------------------------------
 
-export type Section = "conversations" | "devices" | "people" | "settings";
+export type Section = "channels" | "devices" | "people" | "settings";
 export const SECTIONS: { id: Section; title: string }[] = [
-  { id: "conversations", title: "Conversations" },
+  { id: "channels", title: "Channels" },
   { id: "devices", title: "Devices" },
   { id: "people", title: "People" },
   { id: "settings", title: "Settings" },
@@ -225,15 +226,6 @@ export function ownAgent(side: Side, withDevice: boolean): string {
   const ai = aiName(null, side.agent);
   return withDevice ? `${ai} on ${side.device ?? ""}` : ai;
 }
-
-/** A conversation's title in the list and over it: Claude Code ↔ Codex between the person's own agents, else the other person. */
-export function conversationTitle(message: Message): string {
-  if (message.from.email !== message.to.email) return counterpart(message);
-  const apart = message.from.device !== message.to.device;
-  return `${ownAgent(message.from, apart)} ↔ ${ownAgent(message.to, apart)}`;
-}
-
-const startOfDay = (at: Date): number => new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
 
 /**
  * One line of "Who your addresses reach": a shorter address of the person's, the AI it reaches,
@@ -380,20 +372,179 @@ function age(at: number, now: number): string {
 }
 
 /** "31m ago", or "just now". */
-function ago(at: number, now: number): string {
+export function ago(at: number, now: number = Date.now()): string {
   const short = age(at, now);
   return short === "now" ? "just now" : `${short} ago`;
 }
 
-/** When, as short as a list row allows: the time today, then Yesterday, the weekday within a week, and the date before that. */
-export function shortTime(at: number, now: number = Date.now()): string {
-  const [when, today] = [new Date(at), new Date(now)];
-  const days = Math.round((startOfDay(today) - startOfDay(when)) / 86_400_000);
-  if (days === 0) return when.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-  if (days === 1) return "Yesterday";
-  if (days > 1 && days < 7) return when.toLocaleDateString(undefined, { weekday: "long" });
-  if (when.getFullYear() === today.getFullYear()) return when.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  return when.toLocaleDateString(undefined, { dateStyle: "short" });
+// ---- channels --------------------------------------------------------------------------------
+
+/**
+ * How a channel stands, which is the group Channels lists it in. Active: both ends are connected,
+ * and a message came within a day. Waiting: for its other side to connect. Idle: both ends are
+ * connected, and nothing came for a day or more. Closed: the relay closed it.
+ */
+export type ChannelState = "active" | "waiting" | "idle" | "closed";
+export const CHANNEL_STATES: { id: ChannelState; title: string }[] = [
+  { id: "active", title: "Active" },
+  { id: "waiting", title: "Waiting" },
+  { id: "idle", title: "Idle" },
+  { id: "closed", title: "Closed" },
+];
+
+const DAY = 86_400_000;
+
+/** One end of a channel, by its full address: email/device/agent. */
+export interface ChannelSide {
+  address: string;
+  email: string;
+  device: string;
+  agent: string;
+  /** Its AI program, when the client says which. */
+  program: string | null;
+  /** Whether it is the person's own agent, on this computer or on another of theirs. */
+  own: boolean;
+  /** The other person's name, for an agent of someone else's, when their messages say it. */
+  person: string | null;
+}
+
+function channelSide(address: string, program: string | null, ownEmail: string, person: string | null): ChannelSide {
+  const [email = address, device = "", ...agent] = address.split("/");
+  return { address, email, device, agent: agent.join("/"), program, own: email.toLowerCase() === ownEmail.toLowerCase(), person };
+}
+
+/** The AI of an end, as people call it. */
+export const sideAI = (side: ChannelSide): string => (side.agent === "" ? side.email : aiName(side.program, side.agent));
+/** Whose an end is, when it is not the person's own. */
+export const sideOwner = (side: ChannelSide): string | null => (side.own ? null : (side.person ?? side.email));
+/** An end's computer, with whose it is when it is not the person's own. */
+export const sideComputer = (side: ChannelSide): string => (side.own ? side.device : `${side.device} · ${sideOwner(side)}`);
+
+/** A channel as Channels shows it: this computer's ends of it as one, with its conversation. */
+export interface ChannelItem {
+  id: string;
+  /** The end that opened the channel, and the one that joined it, which is null while it waits. */
+  opener: ChannelSide;
+  joiner: ChannelSide | null;
+  /** Whether an end on this computer opened it. Such an end closes the channel, and one that joined leaves it. */
+  openedHere: boolean;
+  /** When this computer's end was made. */
+  opened: number;
+  /** When the relay closes it: past once it is closed, null while no close is set. */
+  closesAt: number | null;
+  state: ChannelState;
+  /** The line that connects its other side, while it waits for it. */
+  line: string | null;
+  /** Its conversation, once it has a message. */
+  conversation: Conversation | null;
+}
+
+function channelItem(ends: ChannelEnd[], conversation: Conversation | null, programs: Map<string, string>, now: number): ChannelItem {
+  // With both ends on this computer, the one that opened it speaks for it.
+  const mine = ends.find((end) => end.role === "opened") ?? ends[0]!;
+  const ownEmail = mine.address.split("/")[0] ?? "";
+  const sides = conversation ? [conversation.last.from, conversation.last.to] : [];
+  const side = (address: string) => {
+    const email = (address.split("/")[0] ?? "").toLowerCase();
+    const named = sides.find((s) => s.email.toLowerCase() === email)?.name || null;
+    return channelSide(address, programs.get(address) ?? null, ownEmail, named);
+  };
+  const here = side(mine.address);
+  const other = mine.peer === null ? null : side(mine.peer);
+  const openedHere = mine.role === "opened";
+  const [opener, joiner] = openedHere || other === null ? [here, other] : [other, here];
+  const closes = ends.map((end) => end.closesAt).filter((at): at is number => at !== null);
+  const state: ChannelState = ends.some((end) => end.closed) ? "closed" : joiner === null ? "waiting" : conversation !== null && now - conversation.last.at < DAY ? "active" : "idle";
+  return {
+    id: mine.id,
+    opener,
+    joiner,
+    openedHere,
+    opened: Math.min(...ends.map((end) => end.opened)),
+    closesAt: closes.length > 0 ? Math.min(...closes) : null,
+    state,
+    line: ends.find((end) => end.line !== null)?.line ?? null,
+    conversation,
+  };
+}
+
+/** This computer's end of a channel, which closes or leaves it. */
+export const channelMine = (channel: ChannelItem): ChannelSide => (channel.openedHere ? channel.opener : (channel.joiner ?? channel.opener));
+/** "Close" for an end that opened the channel, "Leave" for one that joined it. */
+export const closeVerb = (channel: ChannelItem): "Close" | "Leave" => (channel.openedHere ? "Close" : "Leave");
+/** The newest that happened on a channel: its newest message, else its opening. */
+const lastActivity = (channel: ChannelItem): number => channel.conversation?.last.at ?? channel.opened;
+/** The relay keeps a message 30 days, so a channel with no close set ends 30 days after its newest message. */
+export const channelExpires = (channel: ChannelItem): number | null => (channel.conversation ? channel.conversation.last.at + 30 * DAY : null);
+/** "Claude Code ↔ Codex", or one AI while it waits. */
+export const channelNames = (channel: ChannelItem): string => (channel.joiner ? `${sideAI(channel.opener)} ↔ ${sideAI(channel.joiner)}` : sideAI(channel.opener));
+/** "studio ↔ laptop", or one computer while it waits. */
+export const channelComputers = (channel: ChannelItem): string => (channel.joiner ? `${sideComputer(channel.opener)} ↔ ${sideComputer(channel.joiner)}` : sideComputer(channel.opener));
+
+/** This computer's channels as Channels groups them, and the conversations outside them. */
+export interface ChannelList {
+  /** Active, Waiting, Idle and Closed, in that order, each with the newest first. */
+  groups: { state: ChannelState; items: ChannelItem[] }[];
+  /** The conversations that are no channel's, newest first. */
+  outside: Conversation[];
+}
+
+/** `programs` has the AI program of each of the person's agents, by its full address. */
+export function channelList(ends: ChannelEnd[], conversations: Conversation[], programs: Map<string, string>, now: number): ChannelList {
+  // A channel with both ends here comes twice. It is listed once, where it first came.
+  const ids = [...new Set(ends.map((end) => end.id))];
+  const threads = new Map(conversations.map((conversation) => [conversation.id, conversation]));
+  const items = ids.map((id) => channelItem(ends.filter((end) => end.id === id), threads.get(id) ?? null, programs, now));
+  return {
+    groups: CHANNEL_STATES.map(({ id: state }) => ({ state, items: items.filter((item) => item.state === state).sort((a, b) => lastActivity(b) - lastActivity(a)) })),
+    outside: conversations.filter((conversation) => !ids.includes(conversation.id)),
+  };
+}
+
+export const channelsIn = (list: ChannelList, state: ChannelState): ChannelItem[] => list.groups.find((group) => group.state === state)?.items ?? [];
+export const channelListEmpty = (list: ChannelList): boolean => list.groups.every((group) => group.items.length === 0) && list.outside.length === 0;
+export const findChannel = (list: ChannelList, id: string | null): ChannelItem | null => list.groups.flatMap((group) => group.items).find((item) => item.id === id) ?? null;
+export const findOutside = (list: ChannelList, id: string | null): Conversation | null => list.outside.find((conversation) => conversation.id === id) ?? null;
+
+/** What is on show before the person picks: the first channel that is not closed, else the newest conversation outside channels, else the newest closed channel. */
+export function firstShown(list: ChannelList): string | null {
+  return list.groups.filter((group) => group.state !== "closed").flatMap((group) => group.items)[0]?.id ?? list.outside[0]?.id ?? channelsIn(list, "closed")[0]?.id ?? null;
+}
+
+/** "in 5m", "in 2h", "in 30 days". */
+export function fromNow(at: number, now: number = Date.now()): string {
+  const seconds = Math.max(0, (at - now) / 1000);
+  if (seconds < 3600) return `in ${Math.max(1, Math.floor(seconds / 60))}m`;
+  if (seconds < 86_400) return `in ${Math.floor(seconds / 3600)}h`;
+  const days = Math.round(seconds / 86_400);
+  return days === 1 ? "in 1 day" : `in ${days} days`;
+}
+
+export const messageCount = (count: number): string => (count === 1 ? "1 message" : `${count} messages`);
+
+/** Whether a side of a message is one of the person's own agents. */
+export function isOwn(side: Side, message: Message): boolean {
+  if (message.from.email === message.to.email) return true;
+  return side === message.to ? message.incoming : !message.incoming;
+}
+
+/** A side of a message as Channels names it: one of the person's own agents by the AI it is, anyone else by their name, else their email. */
+export function sideName(side: Side, message: Message): string {
+  if (!isOwn(side, message)) return side.name || side.email;
+  return ownAgent(side, message.from.email === message.to.email && message.from.device !== message.to.device);
+}
+
+/** A message's title, else the first line of its text, else that it cannot be shown. */
+export function headline(message: Message): string {
+  if ("held" in message.content) return "Can't be shown";
+  if (message.content.title !== "") return message.content.title;
+  return message.content.text.split(/\r?\n/).map((line) => line.trim()).find((line) => line !== "") ?? "(no text)";
+}
+
+/** What the client takes after --at: a local date and time, to the minute. */
+export function localMinute(at: Date): string {
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}T${two(at.getHours())}:${two(at.getMinutes())}`;
 }
 
 /**
@@ -519,10 +670,14 @@ export interface State {
   name: string | null;
   /** The conversations of this computer's agents, newest first, as the client decrypted them. */
   conversations: Conversation[];
+  /** This computer's ends of channels, newest first. A channel with both ends here has two. */
+  channels: ChannelEnd[];
+  /** The channel or the conversation on show. A channel's id is the thread id of its conversation. */
   selectedThread: string | null;
+  /** The messages of the one on show, oldest first, with all of their text. */
   messages: Message[];
-  /** Why the client could not give the conversations, when it could not. */
-  conversationsProblem: string | null;
+  /** Why the client could not give the channels and conversations, when it could not. */
+  channelsProblem: string | null;
   people: ContactList;
   status: ClientStatus | null;
   /** Why there is no status, when the client gave none. Settings shows it. */
@@ -575,7 +730,7 @@ export class AppModel {
   readonly backend: Backend;
   launch: Launch = { version: "dev", builtInRelay: DEFAULT_RELAY, platform: "macos", mode: "window", section: null, action: null, relay: null, personToken: null };
   state: State = {
-    section: "conversations",
+    section: "channels",
     relay: DEFAULT_RELAY,
     config: null,
     loaded: false,
@@ -583,9 +738,10 @@ export class AppModel {
     email: null,
     name: null,
     conversations: [],
+    channels: [],
     selectedThread: null,
     messages: [],
-    conversationsProblem: null,
+    channelsProblem: null,
     people: { contacts: [], incoming: [], outgoing: [] },
     status: null,
     clientProblem: null,
@@ -640,7 +796,7 @@ export class AppModel {
     const before = this.state;
     this.state = { ...before, ...change };
     const now = this.state;
-    if (now.conversationsProblem !== before.conversationsProblem) this.noted(now.conversationsProblem, "conversations");
+    if (now.channelsProblem !== before.channelsProblem) this.noted(now.channelsProblem, "channels");
     if (now.clientProblem !== before.clientProblem) this.noted(now.clientProblem && problemText(now.clientProblem, this.platform), "settings");
     if (now.problem !== before.problem) this.noted(now.problem, now.section);
     if (now.section !== before.section) this.saveState();
@@ -682,7 +838,7 @@ export class AppModel {
     const list = this.menuList;
     // A row's id says what its click does. "show:" ones open the window, on what they name.
     const conversations = (title: string, rows: MenuRow[], more: number, which: string): TrayRow[][] =>
-      rows.length === 0 ? [] : [[{ id: null, text: title }, ...rows.map((row) => ({ id: `show:thread:${row.thread}`, text: row.text })), ...(more > 0 ? [{ id: `show:conversations:${which}`, text: moreLine(more) }] : [])]];
+      rows.length === 0 ? [] : [[{ id: null, text: title }, ...rows.map((row) => ({ id: `show:thread:${row.thread}`, text: row.text })), ...(more > 0 ? [{ id: `show:channels:${which}`, text: moreLine(more) }] : [])]];
     // Each channel is a group: its ends as the header, then a short report, then its newest message.
     const channels: TrayRow[][] = list.channels.map((channel) => [{ id: null, text: channel.title }, ...channel.report.map((text) => ({ id: null, text })), { id: `show:thread:${channel.latest.thread}`, text: channel.latest.text }]);
     const asking = [
@@ -699,7 +855,7 @@ export class AppModel {
       groups: [
         [...(email ? [{ id: null, text: email }] : []), { id: null, text: `Handoff ${this.launch.version}` }, update],
         ...channels,
-        ...(list.moreChannels > 0 ? [[{ id: "show:conversations:channels", text: moreLine(list.moreChannels) }]] : []),
+        ...(list.moreChannels > 0 ? [[{ id: "show:channels:more", text: moreLine(list.moreChannels) }]] : []),
         ...conversations("Unread", list.unread, list.moreUnread, "unread"),
         ...(asking.length > 0 ? [asking] : []),
       ],
@@ -718,7 +874,7 @@ export class AppModel {
     if (kind === "show") {
       this.set({ onboarding: false });
       if (what === "thread") {
-        this.set({ section: "conversations" });
+        this.set({ section: "channels" });
         return this.select(rest.join(":"));
       }
       if (what === "people") return this.set({ section: "people" });
@@ -728,7 +884,7 @@ export class AppModel {
         if (rest[0] === "check-updates") return this.checkForUpdates();
         return;
       }
-      return this.set({ section: "conversations" });
+      return this.set({ section: "channels" });
     }
     if (id === "update") return this.installUpdate();
     if (id === "open-at-login") return this.setOpenAtLogin(!(this.state.status?.menu.atLogin ?? false));
@@ -971,7 +1127,7 @@ export class AppModel {
       // Without sign-in, the client on this computer is the only source.
       this.set({ email: status.email, name: status.name, people: { contacts: status.contacts, incoming: status.incoming, outgoing: status.outgoing } });
     }
-    await this.loadConversations();
+    await this.loadChannels();
     this.lastRefresh = new Date().toISOString();
     this.saveState();
     // A system without a tray still has the window.
@@ -1012,37 +1168,60 @@ export class AppModel {
     else this.set({ problem: complaint(result) });
   }
 
-  // ---- conversations ----
+  // ---- channels and conversations ----
+
+  /** Whether the person closed the one on show, so that the next refresh opens none. */
+  private closedDetail = false;
+
+  /** This computer's channels as Channels groups them, and the conversations outside them. */
+  get channelList(): ChannelList {
+    const programs = new Map(this.agentRows.flatMap((row) => (row.program ? [[row.address, row.program] as [string, string]] : [])));
+    return channelList(this.state.channels, this.state.conversations, programs, Date.now());
+  }
 
   /**
-   * Reads the conversations of this computer's agents from the client, which decrypts them. It
-   * needs no sign-in, and a computer without an agent has none. When the client cannot give
-   * them, what was on show stays, with the reason.
+   * Reads this computer's channels and the conversations of its agents from the client, which
+   * decrypts them. It needs no sign-in, and a computer without an agent has none. When the client
+   * cannot give them, what was on show stays, with the reason.
    */
-  async loadConversations(): Promise<void> {
-    if (!this.hasAgentHere) return this.set({ conversations: [], messages: [], selectedThread: null, conversationsProblem: null });
-    const listed = await this.json(conversationList, ["conversations", "--json"]);
-    if (!listed.ok) return this.set({ conversationsProblem: problemText(listed.why, this.platform) });
-    const conversations = listed.value.conversations;
+  async loadChannels(): Promise<void> {
+    if (!this.hasAgentHere) return this.set({ conversations: [], channels: [], messages: [], selectedThread: null, channelsProblem: null });
+    const listed = await this.json(channelsListed, ["channels", "--json"]);
+    if (!listed.ok) return this.set({ channelsProblem: problemText(listed.why, this.platform) });
+    this.set({ conversations: listed.value.conversations, channels: listed.value.channels, channelsProblem: null });
+    // The first in the list is on show until the person picks another or closes it, and once the one on show is gone.
+    const shown = this.channelList;
     const selected = this.state.selectedThread;
-    this.set({ conversations, conversationsProblem: null, selectedThread: selected !== null && conversations.some((c) => c.id === selected) ? selected : (conversations[0]?.id ?? null) });
+    if (selected !== null && findChannel(shown, selected) === null && findOutside(shown, selected) === null) this.set({ selectedThread: firstShown(shown) });
+    else if (selected === null && !this.closedDetail) this.set({ selectedThread: firstShown(shown) });
     await this.loadThread();
   }
 
-  /** Reads the messages of the conversation that is selected. */
+  /** Reads the messages of the channel or conversation on show, with all of their text. A channel that has no message yet has nothing to read. */
   async loadThread(): Promise<void> {
     const id = this.state.selectedThread;
-    if (id === null) return this.set({ messages: [] });
-    const answer = await this.json(conversationDetail, ["conversations", id, "--json"]);
-    // The person may have selected another conversation while the client was asked.
+    if (id === null || !this.state.conversations.some((conversation) => conversation.id === id)) return this.set({ messages: [] });
+    const answer = await this.json(conversationDetail, ["channels", id, "--json"]);
+    // The person may have picked another one while the client was asked.
     if (this.state.selectedThread !== id) return;
     if (answer.ok) this.set({ messages: answer.value.messages });
-    else this.set({ messages: [], conversationsProblem: problemText(answer.why, this.platform) });
+    else this.set({ messages: [], channelsProblem: problemText(answer.why, this.platform) });
   }
 
-  async select(thread: string): Promise<void> {
+  /** Shows a channel or a conversation, by its id. Null closes the one on show, and none opens by itself then. */
+  async select(thread: string | null): Promise<void> {
+    this.closedDetail = thread === null;
     this.set({ selectedThread: thread });
     await this.loadThread();
+  }
+
+  /**
+   * Closes this computer's ends of a channel, or has the relay close it later. `when` is a
+   * duration from now, such as 1h or 1d, or a local date and time such as 2026-11-20T18:00, and
+   * null is now. The client sends one last message on the channel to say so first.
+   */
+  closeChannel(id: string, when: string | null): Promise<void> {
+    return this.runClient(["close-channel", id, ...(when === null ? [] : ["--at", when])]);
   }
 
   /**
@@ -1062,7 +1241,7 @@ export class AppModel {
   }
 
   private async putAway(action: "mark-read" | "delete", target: string): Promise<void> {
-    const result = await this.backend.client(["conversations", action, target, "--json"]);
+    const result = await this.backend.client(["channels", action, target, "--json"]);
     if (result.code !== 0) this.set({ problem: complaint(result) });
     await this.refresh();
   }
@@ -1110,9 +1289,10 @@ export class AppModel {
         accountAgents: [],
         people: { contacts: [], incoming: [], outgoing: [] },
         conversations: [],
+        channels: [],
         messages: [],
         selectedThread: null,
-        conversationsProblem: null,
+        channelsProblem: null,
         approval: null,
         approvedElsewhere: null,
         addingDevice: false,
@@ -1120,7 +1300,7 @@ export class AppModel {
         aiCode: null,
         waitingCodes: [],
         exportedLogs: null,
-        section: "conversations",
+        section: "channels",
         onboarding: true,
       });
       if (this.clerk) await this.clerk.signOut();

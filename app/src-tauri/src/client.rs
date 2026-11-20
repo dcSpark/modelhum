@@ -78,7 +78,7 @@ pub fn run(args: &[String], input: Option<&str>, only_files: bool) -> Output {
     let mut starting = program(&command[0]);
     starting.args(&command[1..]).args(args);
     // The app is neither Claude Code nor Codex, whatever it was started from. The client acts as
-    // no program's agent, and `handoff conversations`, which refuses inside an agent program,
+    // no program's agent, and `handoff channels`, which refuses inside an agent program,
     // sees none of their variables.
     starting.env("HANDOFF_HARNESS", "none").env("NODE_NO_WARNINGS", "1");
     // Changing "open at login" from inside the app only writes or removes the definition.

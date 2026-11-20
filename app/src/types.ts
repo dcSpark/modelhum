@@ -257,7 +257,33 @@ export interface Conversation {
   last: Message;
 }
 
-export const conversationList = shape<{ conversations: Conversation[] }>({ conversations: list(shape<Conversation>({ id: text, messages: count, unread: count, channel: flag, started: count, last: message })) });
+/** One of this computer's ends of a channel (rule A-21). A channel with both ends here comes twice, once for each agent. */
+export interface ChannelEnd {
+  /** The channel's id, which is the thread id of its conversation once it has messages. */
+  id: string;
+  /** This computer's agent that holds this end, and its full address: email/device/agent. */
+  agent: string;
+  address: string;
+  /** The other end's full address. Null while it waits for the other side to connect. */
+  peer: string | null;
+  /** "opened" when this end opened the channel (create-channel-here), "joined" when it connected to one (connect-to-channel). */
+  role: string;
+  /** When this end was made, in milliseconds. */
+  opened: number;
+  /** When the relay closes the channel, in milliseconds: in the past once it is closed, and null while no close is set. */
+  closesAt: number | null;
+  closed: boolean;
+  /** The line that connects another AI session, while the channel waits for it. */
+  line: string | null;
+}
+
+const channelEnd = shape<ChannelEnd>({ id: text, agent: text, address: text, peer: maybe(text), role: text, opened: count, closesAt: maybe(count), closed: flag, line: maybe(text) });
+
+/** What `handoff channels --json` prints: this computer's conversations, and its ends of channels. */
+export const channelsListed = shape<{ conversations: Conversation[]; channels: ChannelEnd[] }>({
+  conversations: list(shape<Conversation>({ id: text, messages: count, unread: count, channel: flag, started: count, last: message })),
+  channels: list(channelEnd),
+});
 export const conversationDetail = shape<{ messages: Message[] }>({ messages: list(message) });
 
 /** What `handoff update --check --json` prints. */

@@ -120,12 +120,12 @@ static APP: OnceLock<AppHandle> = OnceLock::new();
 /// A notification was clicked before the app had started, as when the click is what opened it.
 static CLICKED_EARLY: AtomicBool = AtomicBool::new(false);
 
-/// The person clicked a notification: the window opens on their conversations.
+/// The person clicked a notification: the window opens on their channels.
 pub fn notice_clicked() {
     match APP.get() {
         Some(app) => {
             show_window(app);
-            tell(app, Told::Show { section: "conversations".into() });
+            tell(app, Told::Show { section: "channels".into() });
         }
         None => CLICKED_EARLY.store(true, Ordering::SeqCst),
     }
@@ -147,7 +147,7 @@ fn came(app: &AppHandle, url: &str) {
     if url.starts_with(&format!("{}://callback", place::SCHEME)) {
         tell(app, Told::Callback { url: url.to_string() });
     } else {
-        tell(app, Told::Show { section: "conversations".into() });
+        tell(app, Told::Show { section: "channels".into() });
     }
 }
 

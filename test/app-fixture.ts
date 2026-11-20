@@ -126,6 +126,18 @@ const own = await send(studio, "claude", ["--to", "codex", "--title", "Retry que
 await studio.run("codex", ["read", own]);
 await send(studio, "codex", ["--re", own], "billing-retries, with a 90 second visibility timeout.");
 
+// A channel between a Claude Code session and a Codex session on Ana's Mac, and one that waits for its other side.
+const claudeSession = (id: string) => ({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: id });
+const codexSession = (id: string) => ({ CODEX_THREAD_ID: id });
+const connectLine = /\n {2}handoff connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n$/;
+const [, channelAt, channelId] = connectLine.exec(await studio.run(null, ["create-channel-here"], "", claudeSession("review")))!;
+await studio.run(null, ["connect-to-channel", channelAt!, channelId!], "", codexSession("review"));
+await pause();
+await studio.run(null, ["send", "--title", "Review the retry worker"], "Please review the retry worker in billing/retry.ts before the flag goes on for the first tenant.", claudeSession("review"));
+await pause();
+await studio.run(null, ["send", "--title", "Updated draft"], "Looks right. I tightened the backoff and added a test for the 2024 backfill.", codexSession("review"));
+await studio.run(null, ["create-channel-here"], "", claudeSession("deploy"));
+
 const bin = [BIN, ...BIN_ARGS].join("\n");
 const folder = process.argv.indexOf("--pictures") > 0 ? process.argv[process.argv.indexOf("--pictures") + 1] : undefined;
 if (folder === undefined) {
@@ -153,7 +165,7 @@ if (folder === undefined) {
     await page.close();
     console.log(join(folder, `${name}.png`));
   };
-  for (const section of ["conversations", "devices", "people", "settings"]) {
+  for (const section of ["channels", "devices", "people", "settings"]) {
     const page = await browser.open(served.page(asAna, section, ["show"]), size);
     await ready(page);
     await save(page, section);

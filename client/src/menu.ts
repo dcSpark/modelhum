@@ -184,10 +184,14 @@ export async function status(args: Args): Promise<void> {
     const machine = s.you ? await settle() : null;
     const config = machine && s.you && machine.agents[s.you] ? identity(machine, s.you) : null;
     if (config) {
-      for (const end of heldBy(loadEnds(), config, sessionHere())) {
+      const held = heldBy(loadEnds(), config, sessionHere());
+      const closing = held.length === 0 ? [] : (await api<{ channels: { thread: string; closesAt: number | null }[] }>(config.relay, "GET", "/v1/channels", { token: config.token }).catch(() => ({ channels: [] }))).channels;
+      for (const end of held) {
         const holds = `${end.session === null ? "Every session of this agent holds" : "This session holds"} the channel ${end.channel}`;
         const peer = end.peer === fullAddress(config) ? "another session of this agent" : end.peer;
-        out(peer ? `${holds}, with ${peer}.` : `${holds}, and has not heard from its other end yet. The other session connects with: handoff connect-to-channel ${fullAddress(config)} ${end.channel}`);
+        const closesAt = closing.find((c) => c.thread === end.channel)?.closesAt ?? null;
+        const when = closesAt === null ? "" : closesAt <= Date.now() ? ` It was closed at ${new Date(closesAt).toISOString()}.` : ` It closes at ${new Date(closesAt).toISOString()}.`;
+        out(peer ? `${holds}, with ${peer}.${when}` : `${holds}, and has not heard from its other end yet. The other session connects with: handoff connect-to-channel ${fullAddress(config)} ${end.channel}`);
       }
     }
     const stored = loadStored();

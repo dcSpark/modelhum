@@ -51,6 +51,9 @@ import {
   ready,
   readyAsMachine,
   RelayError,
+  identities,
+  NOT_SET_UP,
+  pickAgent,
   settle,
   tellSkill,
   signAddresses,
@@ -573,9 +576,12 @@ async function channelToSend(config: Config, channel: string | undefined, usage:
     end = endFor(loadEnds(), channel, config, sessionHere());
     if (!end) throw new Exit(EXIT.refused, `this machine has no end of the channel ${channel} for the agent ${config.agent}. A session connects to a channel with the line that handoff create-channel-here prints.`);
   } else {
-    const held = heldBy(loadEnds(), config, sessionHere());
+    let held = heldBy(loadEnds(), config, sessionHere());
     if (held.length === 0) throw new Exit(EXIT.usage, usage);
     if (held.length > 1) {
+      // Each end learns its other end first, so the list says who each one is with.
+      await learn(config, (await listInbox(config.relay, config.token, { all: true })).messages.map(heard));
+      held = heldBy(loadEnds(), config, sessionHere());
       out(`Not sent. This session holds ${plural(held.length, "channel")}:`);
       for (const e of held) out(`  ${e.channel}  with ${e.peer ?? "no other end yet"}`);
       throw new Exit(EXIT.refused, "say which one the message is for with --channel <channel-id>");
@@ -613,10 +619,81 @@ async function createChannelHere(args: Args): Promise<void> {
   // The id is a thread id that no message has used yet. The relay gives the thread to the two
   // agents of its first message, which is the one that connect-to-channel sends.
   const channel = newId("thr");
-  await updateEnds((ends) => void ends.push({ channel, owner: config.keys.sign.public, session, peer: null, last: null, lastAt: 0, at: Date.now(), sent: [] }));
+  await updateEnds((ends) => void ends.push({ channel, owner: config.keys.sign.public, session, peer: null, last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
   out(`Opened the channel ${channel} for ${me}. ${holding(config.agent, session)}`);
   out("Tell the person to paste this line into the other AI session, which connects it to this one:");
   out(`  handoff connect-to-channel ${me} ${channel}`);
+}
+
+/** When --at asks a channel to close: a time from now such as 30m, 2h or 1d, or a date and time. */
+function closingTime(raw: string | undefined, usage: string): number | undefined {
+  if (raw === undefined) return undefined;
+  const span = /^([1-9][0-9]*)(m|h|d)$/.exec(raw);
+  const at = span ? Date.now() + Number(span[1]) * { m: 60_000, h: 3_600_000, d: 86_400_000 }[span[2] as "m" | "h" | "d"] : Date.parse(raw);
+  if (!Number.isFinite(at)) throw new Exit(EXIT.usage, `${usage}. --at is a time from now, such as 30m, 2h or 1d, or a date and time such as 2026-11-20T18:00`);
+  if (at <= Date.now()) throw new Exit(EXIT.refused, `${new Date(at).toISOString()} has passed. To close the channel now, leave out --at`);
+  return at;
+}
+
+/** "in 2 hours", for a time that is coming. */
+function fromNow(at: number): string {
+  const minutes = Math.max(1, Math.round((at - Date.now()) / 60_000));
+  return minutes < 90 ? `in ${plural(minutes, "minute")}` : minutes < 36 * 60 ? `in ${plural(Math.round(minutes / 60), "hour")}` : `in ${plural(Math.round(minutes / 1440), "day")}`;
+}
+
+/**
+ * handoff close-channel <channel-id> [--at <when>]: closes a channel now or at a time, after one
+ * last message that tells its other end (rule A-21). After that time the relay takes no message on
+ * it, from either end. From an AI session it closes the end that this session holds. From a
+ * terminal or the Handoff app it closes this machine's ends of it, both when both are here.
+ */
+async function closeChannel(args: Args): Promise<void> {
+  only(args, ["at"]);
+  const usage = "usage: handoff close-channel <channel-id> [--at <30m|2h|1d|2026-11-20T18:00>]";
+  const [channel, ...extra] = args.positional;
+  if (!channel || extra.length > 0 || !THREAD_ID.test(channel)) throw new Exit(EXIT.usage, usage);
+  const at = closingTime(flag(args, "at"), usage);
+  const machine = await settle();
+  if (!machine) throw new Exit(EXIT.refused, NOT_SET_UP);
+  const fromSession = harness() !== null;
+  const configs = fromSession ? [identity(machine, pickAgent(machine))] : identities(machine);
+  const ends = () => configs.flatMap((config) => {
+    const mine = fromSession ? [endFor(loadEnds(), channel, config, sessionHere())] : endsOf(loadEnds(), channel, config);
+    return mine.filter((end): end is ChannelEnd => end !== undefined).map((end) => ({ config, end }));
+  });
+  // An end learns its other end from the messages that arrived for it.
+  for (const config of configs) {
+    const { messages } = await listInbox(config.relay, config.token, { all: true });
+    await learn(config, messages.map(heard));
+  }
+  const found = ends();
+  if (found.length === 0) throw new Exit(EXIT.refused, `${fromSession ? "this session holds" : "this machine has"} no end of the channel ${channel}. handoff status lists the channels this session holds.`);
+
+  const { config, end } = found[0]!;
+  const word = end.role === "joined" ? "left" : "closed";
+  if (end.peer === null || end.last === null) {
+    // No other session connected, so the relay knows no channel, and there is no one to tell.
+    await updateEnds((all) => {
+      for (let i = all.length - 1; i >= 0; i--) if (all[i]!.channel === channel && configs.some((c) => c.keys.sign.public === all[i]!.owner)) all.splice(i, 1);
+    });
+    return out(`Closed the channel ${channel}, which no other session had connected to.`);
+  }
+  const stored = machine.agents[config.agent];
+  const program = stored?.for ?? (config.agent in PROGRAMS ? config.agent : null);
+  const ai = (program && PROGRAMS[program]) || config.agent;
+  const when = at === undefined ? null : `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  const draft = {
+    title: when ? `Closing this channel at ${when}` : word === "left" ? "Left this channel" : "Closed this channel",
+    body: when
+      ? `${ai} will close this channel at ${when} (${fromNow(at!)}). After that, nothing more can be sent on it, by either side.`
+      : `${ai} ${word} this channel. Nothing more can be sent on it, by either side.`,
+    allowed: new Set<string>(),
+  };
+  const sent = await deliver(config, draft, { to: end.peer, re: end.last, thread: channel, channel: "resume", peerKeys: end.peerKeys, newAgent: false });
+  await noteSent(config, sessionHere(), sent);
+  const closed = await api<{ closesAt: number }>(config.relay, "POST", "/v1/channels/close", { token: config.token, body: at === undefined ? { thread: channel } : { thread: channel, at } });
+  if (when) return out(`The channel ${channel} closes at ${new Date(closed.closesAt).toISOString()} (${fromNow(closed.closesAt)}). Told ${end.peer} in message ${sent.id}.`);
+  out(`${word === "left" ? "Left" : "Closed"} the channel ${channel} with ${end.peer}, and told it in message ${sent.id}. Nothing more can be sent on it.`);
 }
 
 /**
@@ -895,6 +972,12 @@ async function inbox(args: Args): Promise<void> {
   }
   const shown = (listing: InboxListing): InboxListing => (channel === undefined ? listing : { ...listing, messages: listing.messages.filter((m) => m.thread === channel), requests: 0 });
   let result = await listInbox(config.relay, config.token);
+  // A closed channel has nothing more to wait for, once what it last brought is read (rule A-21).
+  if (channel !== undefined && shown(result).messages.length === 0) {
+    const { channels } = await api<{ channels: { thread: string; closesAt: number | null }[] }>(config.relay, "GET", "/v1/channels", { token: config.token });
+    const closesAt = channels.find((c) => c.thread === channel)?.closesAt ?? null;
+    if (closesAt !== null && closesAt <= Date.now()) throw new Exit(EXIT.refused, `the channel ${channel} was closed at ${iso(closesAt)}. Stop listening on it, and tell the person.`);
+  }
   if (raw === undefined) return printInbox(shown(result), await seenHere(config, result.messages));
 
   const seconds = Number(raw);
@@ -960,7 +1043,7 @@ async function read(args: Args): Promise<void> {
   const opened = await openAs(config, m, id);
   if (opened.do === "hold") {
     out(`Message ${id} is held. Nothing of it was shown, because ${whyHeld(opened)}.`);
-    out(`Tell the person. It stays unread until they put it away, in the Handoff app or with: handoff conversations mark-read ${id}`);
+    out(`Tell the person. It stays unread until they put it away, in the Handoff app or with: handoff channels mark-read ${id}`);
     throw new Exit(EXIT.refused, "held for the person");
   }
 
@@ -1071,6 +1154,10 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      connect this AI session to that channel, or move this
                                      agent's end of it here. --end picks which end of a channel
                                      between two sessions of one agent this session continues
+  handoff close-channel <channel-id> [--at <30m|2h|1d|date and time>]
+                                     close a channel or leave it, now or at that time, after one
+                                     last message that tells its other end. Then neither end can
+                                     send on it
   handoff inbox [--wait <seconds>] [--channel <id>]
                                      unread messages, without their text. --wait waits until one
                                      arrives, and --channel keeps to that channel of this session
@@ -1079,12 +1166,13 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   handoff notices on|off|status [--only claude|codex]
                                      whether AI sessions here hear about new messages by
                                      themselves. From an AI, it changes the program it runs in
-  handoff app [install|uninstall]    the Handoff app: conversations, devices, people, settings,
-                                     or opening it at login
-  handoff conversations [<thread-id>] [--json]
-                                     this machine's conversations, decrypted, for a person at a
-                                     terminal (--json: for the Handoff app). Never for an agent
-  handoff conversations mark-read|delete <thread-id>|<message-id> [--json]
+  handoff app [install|uninstall]    the Handoff app: channels, devices, people, settings, or
+                                     opening it at login
+  handoff channels [<thread-id>] [--json]
+                                     this machine's channels and conversations, decrypted, for a
+                                     person at a terminal (--json: for the Handoff app). Never
+                                     for an agent
+  handoff channels mark-read|delete <thread-id>|<message-id> [--json]
                                      mark what an agent here has not read as read, a held message
                                      too, or also delete it from this machine's view. Never for an agent
   handoff update [--check]           install the latest release (--check: only say whether there is one)
@@ -1124,9 +1212,10 @@ async function main(argv: string[]): Promise<void> {
     case "send": return send(args);
     case "create-channel-here": return createChannelHere(args);
     case "connect-to-channel": return connectToChannel(args);
+    case "close-channel": return closeChannel(args);
     case "inbox": return inbox(args);
     case "read": return read(args);
-    case "conversations": return conversations(args);
+    case "channels": return conversations(args);
     case "watch": return watch(args);
     case "notices": return notices(args);
     case "notice": return notice(args);

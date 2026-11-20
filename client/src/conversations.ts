@@ -1,4 +1,4 @@
-// `handoff conversations` is how a person sees their conversations, in the Handoff app or at a
+// `handoff channels` is how a person sees the channels and conversations of this machine's agents, in the Handoff app or at a
 // terminal (rule P-13 in spec/privacy.md). The relay cannot read a message, so it gives a
 // signed-in person no text. This machine can open what its own agents sent and received, and
 // nothing else.
@@ -6,18 +6,23 @@
 // Without --json both forms print text for a person to read, and need a terminal for their
 // input. With --json they print what the app reads:
 //
-//   handoff conversations --json
-//     { "conversations": CONVERSATION[] }                      newest first
+//   handoff channels --json
+//     { "conversations": CONVERSATION[], "channels": CHANNEL[] }   newest first
 //     CONVERSATION = { "id": "thr_…", "messages": 3, "unread": 1, "channel": false, "started": 1700000000000, "last": MESSAGE & { "preview": string | null } }
 //     channel is true for a channel that an agent here holds an end of (rule A-21). started is
 //     when its first message that this machine knows was sent, in milliseconds.
+//     CHANNEL = { "id": "thr_…", "agent": "claude", "address": FULL ADDRESS, "peer": FULL ADDRESS | null,
+//                 "role": "opened" | "joined", "opened": ms, "closesAt": ms | null, "closed": boolean,
+//                 "line": "handoff connect-to-channel …" | null }
+//     One for each end that an agent here holds; peer is null until the other session connects,
+//     closesAt is when the relay closes it, and line is the connect line while it waits.
 //
-//   handoff conversations <thread-id> --json
+//   handoff channels <thread-id> --json
 //     { "id": "thr_…", "messages": (MESSAGE & { "body": string | null })[] }      oldest first
 //     Exit code 3 when this machine's agents have no message in that thread.
 //
-//   handoff conversations mark-read <thread-id>|<message-id> --json
-//   handoff conversations delete <thread-id>|<message-id> --json
+//   handoff channels mark-read <thread-id>|<message-id> --json
+//   handoff channels delete <thread-id>|<message-id> --json
 //     { "read": ["msg_…"], "deleted": ["msg_…"] }
 //     Exit code 3 when this machine's agents have no such message, or none in that thread.
 //
@@ -63,7 +68,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadEnds } from "./channels.ts";
+import { heard, learn, loadEnds } from "./channels.ts";
 import { listInbox } from "./inbox.ts";
 import { MESSAGE_ID, openAs, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
 import { api, Exit, EXIT, flag, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, settle, withLock, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
@@ -115,6 +120,8 @@ async function known(configs: Config[]): Promise<Map<string, Known>> {
         api<{ messages: FullMessage[] }>(config.relay, "GET", "/v1/sent", { token: config.token }),
       ]);
       for (const info of inbox.messages) all.set(info.id, { ...all.get(info.id), info, reader: config });
+      // A channel's end learns its other end from the messages that arrived for it.
+      await learn(config, inbox.messages.map(heard));
       for (const message of sent.messages) all.set(message.id, { info: message, ...all.get(message.id), sender: { config, message: { ...message, toYou: false } } });
     }),
   );
@@ -193,8 +200,8 @@ function printList(listed: Listed[]): void {
     const what = last.held !== null ? `held: ${oneLine(last.held)}` : [last.title ? `"${oneLine(last.title)}"` : "", oneLine(last.preview ?? "")].filter(Boolean).join(" ");
     out(`    ${iso(last.at)}  ${last.incoming ? "received" : "sent"}: ${what}`);
   }
-  out("Show one with: handoff conversations <thread-id>");
-  out("Put one away with: handoff conversations mark-read <thread-id>, or handoff conversations delete <thread-id>");
+  out("Show one with: handoff channels <thread-id>");
+  out("Put one away with: handoff channels mark-read <thread-id>, or handoff channels delete <thread-id>");
 }
 
 function printThread(id: string, messages: Shown[]): void {
@@ -222,7 +229,7 @@ function printThread(id: string, messages: Shown[]): void {
  */
 async function putAway(action: "mark-read" | "delete", target: string | undefined, json: boolean): Promise<void> {
   if (target === undefined || !(THREAD_ID.test(target) || MESSAGE_ID.test(target))) {
-    throw new Exit(EXIT.usage, `usage: handoff conversations ${action} <thread-id>|<message-id> [--json]`);
+    throw new Exit(EXIT.usage, `usage: handoff channels ${action} <thread-id>|<message-id> [--json]`);
   }
   const machine = await settle();
   if (!machine) throw new Exit(EXIT.refused, NOT_SET_UP);
@@ -269,27 +276,27 @@ export async function conversations(args: Args): Promise<void> {
   const [first, ...extra] = args.positional;
   const action = first === "mark-read" || first === "delete" ? first : null;
   if (action !== null) {
-    if (extra.length > 1) throw new Exit(EXIT.usage, `usage: handoff conversations ${action} <thread-id>|<message-id> [--json]`);
+    if (extra.length > 1) throw new Exit(EXIT.usage, `usage: handoff channels ${action} <thread-id>|<message-id> [--json]`);
     if (markedBy() !== null || harness() !== null) {
       throw new Exit(
         EXIT.refused,
-        `handoff conversations ${action} is for a person, in the Handoff app or at a terminal. What an agent has not read, and a message that is held, are the person's to put away, so it does not run inside an agent program.`,
+        `handoff channels ${action} is for a person, in the Handoff app or at a terminal. What an agent has not read, and a message that is held, are the person's to put away, so it does not run inside an agent program.`,
       );
     }
     return putAway(action, extra[0], json);
   }
   const thread = first;
   if (extra.length > 0 || (thread !== undefined && !THREAD_ID.test(thread))) {
-    throw new Exit(EXIT.usage, "usage: handoff conversations [<thread-id>] [--json], or handoff conversations mark-read|delete <thread-id>|<message-id> [--json]");
+    throw new Exit(EXIT.usage, "usage: handoff channels [<thread-id>] [--json], or handoff channels mark-read|delete <thread-id>|<message-id> [--json]");
   }
   if (markedBy() !== null || harness() !== null) {
     throw new Exit(
       EXIT.refused,
-      "handoff conversations is for a person, in the Handoff app or at a terminal. It prints the text of many messages without marking it as data, so it does not run inside an agent program. Read one message with: handoff read <message-id>",
+      "handoff channels is for a person, in the Handoff app or at a terminal. It prints the text of many messages without marking it as data, so it does not run inside an agent program. Read one message with: handoff read <message-id>",
     );
   }
   if (!json && !process.stdin.isTTY) {
-    throw new Exit(EXIT.refused, "handoff conversations shows a person their conversations, and runs only in a terminal. Read one message with: handoff read <message-id>");
+    throw new Exit(EXIT.refused, "handoff channels shows a person their conversations, and runs only in a terminal. Read one message with: handoff read <message-id>");
   }
   const machine = await settle();
   if (!machine) throw new Exit(EXIT.refused, NOT_SET_UP);
@@ -334,6 +341,50 @@ export async function conversations(args: Args): Promise<void> {
         last: { ...described(last), preview: body === null ? null : preview(body) },
       };
     });
-  if (json) return out(JSON.stringify({ conversations: listed }, null, 2));
+  const ends = await channelsOf(agents);
+  if (json) return out(JSON.stringify({ conversations: listed, channels: ends }, null, 2));
   printList(listed);
+  printChannels(ends);
+}
+
+type ChannelInfo = { id: string; agent: string; address: string; peer: string | null; role: "opened" | "joined"; opened: number; closesAt: number | null; closed: boolean; line: string | null };
+
+/** This machine's ends of channels, newest first, with when the relay closes each (rule A-21). */
+async function channelsOf(configs: Config[]): Promise<ChannelInfo[]> {
+  const closing = new Map<string, number | null>();
+  for (const config of configs) {
+    const { channels } = await api<{ channels: { thread: string; closesAt: number | null }[] }>(config.relay, "GET", "/v1/channels", { token: config.token });
+    for (const c of channels) closing.set(c.thread, c.closesAt);
+  }
+  return loadEnds()
+    .filter((end) => !end.joining)
+    .flatMap((end) => {
+      const config = configs.find((c) => c.keys.sign.public === end.owner);
+      if (!config) return [];
+      const address = `${config.email}/${config.device}/${config.agent}`;
+      const role = end.role ?? "opened";
+      const closesAt = closing.get(end.channel) ?? null;
+      return [{
+        id: end.channel,
+        agent: config.agent,
+        address,
+        peer: end.peer,
+        role,
+        opened: end.at,
+        closesAt,
+        closed: closesAt !== null && closesAt <= Date.now(),
+        line: role === "opened" && end.peer === null ? `handoff connect-to-channel ${address} ${end.channel}` : null,
+      }];
+    })
+    .sort((a, b) => b.opened - a.opened);
+}
+
+function printChannels(ends: ChannelInfo[]): void {
+  if (ends.length === 0) return;
+  out(`Channels (${ends.length}):`);
+  for (const end of ends) {
+    const state = end.closed ? `closed at ${iso(end.closesAt!)}` : end.closesAt !== null ? `closes at ${iso(end.closesAt)}` : end.peer === null ? "waiting for the other session" : "open";
+    out(`  ${end.id}  ${end.agent} ↔ ${end.peer ?? "no other end yet"}  ${state}`);
+  }
+  out("Close one with: handoff close-channel <channel-id> [--at <when>]");
 }

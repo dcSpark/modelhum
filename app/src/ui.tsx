@@ -48,15 +48,6 @@ export function WorksWith() {
   );
 }
 
-/** A button that is only an icon, named on hover and to a screen reader. */
-export function IconButton({ icon, label, run, danger = false, size = 14 }: { icon: IconName; label: string; run: () => void; danger?: boolean; size?: number }) {
-  return (
-    <button type="button" className={`icon-button ${danger ? "danger-text" : "secondary"}`} title={label} aria-label={label} onClick={run}>
-      <Icon name={icon} size={size} />
-    </button>
-  );
-}
-
 // The marks below are not in the design system's icon file. They are drawn here.
 const DRAWN = {
   /** Two arrows that pass each other: Handoff's own mark. */
@@ -103,9 +94,10 @@ export function ComputerMark({ here, size = 20 }: { here: boolean; size?: number
 // ---- small pieces ----
 
 /** A small rounded label, such as "delivered" or "signed in". */
-export function Pill({ text, tone = "tertiary", title }: { text: string; tone?: "tertiary" | "good" | "warn" | "brand"; title?: string }) {
+export function Pill({ text, tone = "tertiary", title }: { text: string; tone?: "tertiary" | "good" | "warn" | "brand" | "accent"; title?: string }) {
+  const color = tone === "brand" ? "var(--brand)" : tone === "accent" ? "var(--accent)" : null;
   return (
-    <span className={`pill ${tone === "brand" ? "" : tone}`} style={tone === "brand" ? { color: "var(--brand)" } : undefined} title={title}>
+    <span className={`pill ${color ? "" : tone}`} style={color ? { color } : undefined} title={title}>
       {text}
     </span>
   );

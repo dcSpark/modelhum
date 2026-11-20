@@ -21,9 +21,10 @@
 //   hook <program> on|off, open-at-login on|off
 //   check-updates, update
 //   export-logs                                   has the client write `handoff logs` into a file
-//   thread <thread-id>                            selects a conversation
+//   thread <thread-id>                            shows a channel, or a conversation outside channels
 //   mark-read <thread-id>|<message-id>            marks what this computer's agents have not read of it as read
-//   delete <thread-id>|<message-id>               deletes it from this computer's view, as the person confirmed it
+//   delete <thread-id>|<message-id>               removes it from this computer, as the person confirmed it
+//   close-channel <channel-id> [<when>]           closes or leaves a channel, now or at <when>: 1h, 1d, or 2026-11-20T18:00
 //   factory-reset                                 Restore to factory settings, as the person confirmed it
 //   finish-onboarding                             leaves the setup screen for Devices
 //   open-add-device                               opens Add device, in Devices
@@ -36,7 +37,7 @@
 // The exit code is 3 when the action left a problem for the person, and 1 when the action or
 // what it names is unknown.
 
-import { counterpart, linkCode, menuLines, onDevice, problemText, routeLine, routes, updateSummary, type AppModel } from "./model.ts";
+import { counterpart, findChannel, linkCode, menuLines, onDevice, problemText, routeLine, routes, updateSummary, type AppModel } from "./model.ts";
 import type { Message } from "./types.ts";
 
 /** What a run with --do ends with. */
@@ -142,6 +143,9 @@ export async function perform(model: AppModel, action: string, values: string[])
     case "delete":
       await model.deleteHere(value(0));
       break;
+    case "close-channel":
+      await model.closeChannel(value(0), values.length > 1 ? value(1) : null);
+      break;
     case "factory-reset":
       await model.factoryReset();
       break;
@@ -186,6 +190,7 @@ const shown = (message: Message) => ("held" in message.content ? { title: "", te
 export function seen(model: AppModel): Record<string, unknown> {
   const { state } = model;
   const status = state.status;
+  const channels = model.channelList;
   return {
     signedIn: state.signedIn,
     relayHasSignIn: model.relayHasSignIn,
@@ -194,7 +199,10 @@ export function seen(model: AppModel): Record<string, unknown> {
     unread: model.unread,
     conversations: state.conversations.map((c) => ({ ...shown(c.last), id: c.id, messages: c.messages, unread: c.unread, with: counterpart(c.last) })),
     messages: state.messages.map((m) => ({ ...shown(m), id: m.id, from: m.from.address, to: m.to.address, incoming: m.incoming, encrypted: m.encrypted })),
-    conversationsProblem: state.conversationsProblem ?? "",
+    // This computer's ends of channels, as the client lists them, each with the group that Channels
+    // lists its channel in: active, waiting, idle or closed.
+    channels: state.channels.map((end) => ({ id: end.id, agent: end.agent, peer: end.peer, role: end.role, state: findChannel(channels, end.id)?.state ?? "" })),
+    channelsProblem: state.channelsProblem ?? "",
     contacts: state.people.contacts.map((c) => ({ email: c.email, verified: c.verified ?? false, agents: (c.agents ?? []).map((a) => ({ address: a.address, default: a.default })) })),
     incoming: state.people.incoming.map((c) => ({ email: c.email, verified: c.verified ?? false })),
     outgoing: state.people.outgoing.map((c) => c.email),

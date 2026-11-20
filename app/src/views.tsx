@@ -1,5 +1,5 @@
-// The window: a sidebar and four sections. Conversations is the person's own view of what the
-// agents on this computer exchange. Devices lists the person's computers beside the AIs on the
+// The window: a sidebar and four sections. Channels, in channels-view.tsx, has the channels that
+// the AIs on this computer hold, and the conversations outside them. Devices lists the person's computers beside the AIs on the
 // one selected, which it adds, renames and removes. People has those they exchange it with.
 // Settings changes this computer. A computer that is not set up opens on a setup screen instead,
 // with the steps of the relay's page.
@@ -8,6 +8,7 @@
 // or markup to this app.
 
 import { useEffect, useState, type ReactNode } from "react";
+import { Channels } from "./channels-view.tsx";
 import type { IconName } from "./icons.ts";
 import {
   ais,
@@ -15,10 +16,8 @@ import {
   CLIENT,
   CODE_LIFETIMES,
   codeSummary,
-  conversationTitle,
   here,
   linkCode,
-  ownAgent,
   problemText,
   routeLabel,
   routes,
@@ -27,7 +26,6 @@ import {
   canApprove,
   setupCommand,
   shellAddress,
-  shortTime,
   spoken,
   windowsSetupCommand,
   stepTitle,
@@ -40,8 +38,8 @@ import {
   type UpdateState,
 } from "./model.ts";
 import { SignInSheet } from "./signin-view.tsx";
-import type { Conversation, Message, Person, Side } from "./types.ts";
-import { BrandMark, Card, ComputerMark, CopyBox, Drawn, Empty, Icon, IconButton, Menu, Page, Pill, Question, Sheet, Spinner, StepNumber, Switch, useContextMenu, useModel, VerifiedMark, when, WorksWith } from "./ui.tsx";
+import type { Person } from "./types.ts";
+import { BrandMark, Card, ComputerMark, CopyBox, Drawn, Empty, Icon, Menu, Page, Pill, Question, Sheet, Spinner, StepNumber, Switch, useModel, VerifiedMark, WorksWith } from "./ui.tsx";
 
 export function Root() {
   const { model, state } = useModel();
@@ -65,8 +63,8 @@ export function Root() {
 
 function SectionView({ section }: { section: Section }) {
   switch (section) {
-    case "conversations":
-      return <Conversations />;
+    case "channels":
+      return <Channels />;
     case "devices":
       return <Devices />;
     case "people":
@@ -78,11 +76,11 @@ function SectionView({ section }: { section: Section }) {
 
 // ---- sidebar ----------------------------------------------------------------------------------
 
-const SECTION_ICONS: Record<Section, IconName> = { conversations: "conversations", devices: "devices", people: "person", settings: "settings" };
+const SECTION_ICONS: Record<Section, IconName> = { channels: "conversations", devices: "devices", people: "person", settings: "settings" };
 
 function Sidebar() {
   const { model, state } = useModel();
-  const badge = (section: Section) => (section === "conversations" ? model.unread : section === "devices" ? (model.thisComputerWaits ? 1 : 0) : section === "people" ? model.waiting : 0);
+  const badge = (section: Section) => (section === "channels" ? model.unread : section === "devices" ? (model.thisComputerWaits ? 1 : 0) : section === "people" ? model.waiting : 0);
   return (
     <nav className="sidebar">
       <div className="brand">
@@ -211,181 +209,6 @@ function StepCard({ number, step, state }: { number: number; step: OnboardingSte
       </div>
       {content()}
     </Card>
-  );
-}
-
-// ---- conversations ----------------------------------------------------------------------------
-
-function Conversations() {
-  const { model, state } = useModel();
-  const platform = model.platform;
-  // The conversation the person asked to delete from this computer, while they confirm it.
-  const [deleting, setDeleting] = useState<Conversation | null>(null);
-  const confirmDelete = deleting && (
-    <Question
-      title={`Delete this conversation from ${here(platform)}?`}
-      text="Unread messages in it are marked read. The other side keeps its copy."
-      confirm={{ title: "Delete", run: () => void model.deleteHere(deleting.id) }}
-      danger
-      close={() => setDeleting(null)}
-    />
-  );
-  if (state.clientProblem) return <Empty icon="warning" title="The handoff client gave no answer" text={problemText(state.clientProblem, platform)} />;
-  if (!model.hasAgentHere) {
-    return (
-      <Empty
-        icon="conversations"
-        title={`No agent on ${here(platform)} yet`}
-        text={`Conversations appear once an AI on ${here(platform)} has its agent. Add one in Devices.`}
-        action={{ title: "Open Devices", run: () => model.set({ section: "devices" }) }}
-      />
-    );
-  }
-  if (state.conversations.length === 0 && state.conversationsProblem !== null) return <Empty icon="warning" title="The conversations could not be read" text={state.conversationsProblem} />;
-  if (state.conversations.length === 0) return <Empty icon="conversations" title="No conversations yet" text={`What the agents on ${here(platform)} send and receive appears here.`} />;
-  const shown = state.conversations.find((conversation) => conversation.id === state.selectedThread);
-  return (
-    <>
-      <div className="threads scroll">
-        {/* Only this computer holds the keys that open them, so the relay cannot show a person the rest. */}
-        <p className="note small tertiary">Conversations of the agents on {here(platform)}. Your other devices show their own.</p>
-        {state.conversationsProblem !== null && <p className="note small warn">{state.conversationsProblem}</p>}
-        {state.conversations.map((conversation) => (
-          <ConversationRow key={conversation.id} conversation={conversation} selected={conversation.id === state.selectedThread} select={() => void model.select(conversation.id)} remove={() => setDeleting(conversation)} />
-        ))}
-      </div>
-      <div className="conversation fill">
-        {shown && <ConversationHeader conversation={shown} remove={() => setDeleting(shown)} />}
-        <div className="messages scroll fill">
-          {state.messages.map((message) => (
-            <MessageCard key={message.id} message={message} />
-          ))}
-        </div>
-      </div>
-      {confirmDelete}
-    </>
-  );
-}
-
-/**
- * Over the open conversation: whom it is with, how many messages it has, and the only place
- * besides the list's right-click menu to mark it read or delete it (rule P-16).
- */
-function ConversationHeader({ conversation, remove }: { conversation: Conversation; remove: () => void }) {
-  const { model } = useModel();
-  const count = `${conversation.messages} message${conversation.messages === 1 ? "" : "s"}`;
-  return (
-    <header>
-      <div className="column fill" style={{ gap: 2 }}>
-        <span className="cut" style={{ fontSize: 14, fontWeight: 600 }}>
-          {conversationTitle(conversation.last)}
-        </span>
-        <span className="tertiary" style={{ fontSize: 11 }}>
-          {conversation.unread > 0 ? `${count} · ${conversation.unread} unread` : count}
-        </span>
-      </div>
-      {conversation.unread > 0 && <IconButton icon="check" label="Mark as read" run={() => void model.markRead(conversation.id)} />}
-      <IconButton icon="trash" label={`Delete from ${here(model.platform)}`} danger run={remove} />
-    </header>
-  );
-}
-
-function ConversationRow({ conversation, selected, select, remove }: { conversation: Conversation; selected: boolean; select: () => void; remove: () => void }) {
-  const { model } = useModel();
-  const last = conversation.last;
-  const unread = conversation.unread > 0;
-  const context = useContextMenu([
-    ...(unread ? [{ title: "Mark as read", run: () => void model.markRead(conversation.id) }] : []),
-    { title: `Delete from ${here(model.platform)}…`, danger: true, run: remove },
-  ]);
-  return (
-    <>
-      <button type="button" className={`thread ${selected ? "on" : ""} ${unread ? "unread" : ""}`} onClick={select} onContextMenu={context.open}>
-        <span className="row" style={{ gap: 8 }}>
-          <span className="title cut">{conversationTitle(last)}</span>
-          <span className="spacer" />
-          <span className="time tertiary">{shortTime(last.at)}</span>
-        </span>
-        <span className="row" style={{ gap: 6 }}>
-          {"held" in last.content ? (
-            <>
-              <span className="warn">
-                <Icon name="warning" size={11} />
-              </span>
-              <span className="preview warn">Can't be shown</span>
-            </>
-          ) : (
-            <span className="preview secondary">{last.content.title === "" ? last.content.text : last.content.title}</span>
-          )}
-          {unread && <span className="dot" style={{ background: "var(--brand)", flex: "none" }} title={`${conversation.unread} unread`} />}
-        </span>
-      </button>
-      {context.menu}
-    </>
-  );
-}
-
-/** How far a message got, in the words of the screen. */
-const PROGRESS: Record<string, { text: string; tone: "good" | "tertiary" | "warn" }> = {
-  read: { text: "read", tone: "good" },
-  delivered: { text: "delivered", tone: "tertiary" },
-  undelivered: { text: "not delivered", tone: "warn" },
-};
-
-function MessageCard({ message }: { message: Message }) {
-  // A message between the person's own agents is theirs on both sides.
-  const both = message.from.email === message.to.email;
-  const mine = !message.incoming || both;
-  const progress = PROGRESS[message.state] ?? { text: "waiting", tone: "tertiary" as const };
-  // One of the person's own agents by the AI it is, anyone else by their full address. Every full address is on hover.
-  const apart = both && message.from.device !== message.to.device;
-  const name = (side: Side, own: boolean) => (own ? ownAgent(side, apart) : side.address);
-  return (
-    <Card className="message">
-      <div className="row">
-        <span className={`avatar ${mine ? "mine" : "theirs"}`}>
-          <Icon name="agent" size={14} />
-        </span>
-        <span className="row fill" style={{ gap: 6 }}>
-          <span className="cut" style={{ fontSize: 12, fontWeight: 600 }} title={`From ${message.from.address} to ${message.to.address}`}>
-            {name(message.from, mine)} → {name(message.to, both || message.incoming)}
-          </span>
-          {!mine && <VerifiedMark verified={message.from.verified} />}
-        </span>
-        <Pill text={progress.text} tone={progress.tone} />
-        <span className="tertiary" style={{ fontSize: 10, whiteSpace: "nowrap" }}>
-          {when(message.at)}
-        </span>
-      </div>
-      {"held" in message.content ? (
-        <>
-          <span className="row warn" style={{ gap: 6 }}>
-            <Icon name="warning" size={13} />
-            This message can't be shown.
-          </span>
-          <HeldReason why={message.content.held} />
-        </>
-      ) : (
-        <>
-          {message.content.title !== "" && <span className="label select as-written">{message.content.title}</span>}
-          <span className="select as-written">{message.content.text}</span>
-        </>
-      )}
-      {!message.encrypted && <span className="small tertiary">Not encrypted: sent before Handoff encrypted messages.</span>}
-    </Card>
-  );
-}
-
-/** Why the client held a message, behind a toggle. The reason is the client's own words, and holds nothing that a sender wrote. */
-function HeldReason({ why }: { why: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <button type="button" className="why secondary" onClick={() => setOpen(!open)} aria-expanded={open}>
-        {open ? "Hide" : "Why?"}
-      </button>
-      {open && <span className="small tertiary select">Handoff held it because {why}.</span>}
-    </>
   );
 }
 

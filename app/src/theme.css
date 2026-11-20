@@ -655,86 +655,308 @@ input:focus-visible,
   color: var(--text-tertiary);
 }
 
-/* ---- conversations ---- */
+/* ---- channels ---- */
 
-.threads {
-  width: 300px;
+.channels {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 12px 28px 20px;
+  min-height: 0;
+}
+
+.channels-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 20px;
+}
+
+.channel-groups {
+  width: clamp(330px, 52%, 430px);
   flex: none;
-  padding: 8px;
-  border-right: 1px solid var(--divider);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 6px;
+  padding-bottom: 12px;
 }
 
-.threads .note {
-  padding: 0 10px 6px;
-  margin: 0;
-}
-
-/* Every row is this tall, whatever it shows, so the list reads evenly. */
-.thread {
+.channel-group {
   display: flex;
   flex-direction: column;
-  justify-content: center;
   gap: 4px;
-  height: 54px;
-  flex: none;
-  padding: 0 10px;
-  border-radius: var(--radius);
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.channel-group:last-child {
+  border-bottom: none;
+}
+
+.group-title {
+  gap: 6px;
+  padding: 10px 4px 2px;
+  font-size: 16px;
+}
+
+.group-toggle {
   text-align: left;
   width: 100%;
 }
 
-.thread.on {
-  background: var(--input);
+.chevron {
+  display: inline-flex;
+  transition: transform 0.12s;
 }
 
-.thread .title {
-  font-size: 13px;
-  font-weight: 500;
+.chevron.open {
+  transform: rotate(90deg);
 }
 
-.thread.unread .title {
-  font-weight: 600;
-}
-
-.thread .preview {
-  font-size: 12px;
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.thread .time {
-  font-size: 11px;
-  white-space: nowrap;
-  flex: none;
-}
-
-/* Over the open conversation: whom it is with, and what puts it away. */
-.conversation {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.conversation > header {
+/* A channel, or a conversation outside channels, in the list. The one on show is outlined. */
+.channel-row,
+.outside-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  height: 56px;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: calc(var(--radius) * 1.5);
+  border: 1.5px solid transparent;
+  text-align: left;
+}
+
+.outside-row {
+  padding: 9px 12px;
+}
+
+.channel-row.on,
+.outside-row.on {
+  background: var(--raised);
+  border-color: var(--accent);
+}
+
+.end-marks {
+  display: flex;
+  width: 42px;
   flex: none;
-  padding: 0 20px;
+}
+
+.end-mark {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--input);
+  box-shadow: 0 0 0 2px var(--background);
+}
+
+.end-mark + .end-mark {
+  margin-left: -10px;
+}
+
+.channel-status {
+  gap: 4px;
+  flex: none;
+  padding-left: 8px;
+  border-left: 1px solid var(--divider);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.status-line {
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.waiting-mark {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px dashed var(--text-secondary);
+  flex: none;
+}
+
+.waiting-mark.big {
+  width: 28px;
+  height: 28px;
+  border: 1.5px dashed var(--text-tertiary);
+  margin-bottom: 2px;
+}
+
+.copy-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* The one on show, on the right. */
+.detail-panel {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  background: var(--raised);
+  border: 1px solid var(--divider);
+  border-radius: calc(var(--radius) * 1.5);
+}
+
+.detail-panel.nothing {
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  background: color-mix(in srgb, var(--raised) 50%, transparent);
+}
+
+.detail-panel .put-away {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+}
+
+.ends {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 0 8px 16px;
   border-bottom: 1px solid var(--divider);
 }
 
-.conversation > header .column {
+.end-view {
+  flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
 }
 
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 28px;
+}
+
+.facts .contents {
+  display: contents;
+}
+
+.actions {
+  flex-wrap: wrap;
+}
+
+.divider {
+  height: 1px;
+  flex: none;
+  background: var(--divider);
+}
+
+/* What happened on a channel, on a line that ties it together. */
+.timeline {
+  display: flex;
+  flex-direction: column;
+}
+
+.moment {
+  display: grid;
+  grid-template-columns: 18px 64px 1fr;
+  gap: 0 12px;
+  position: relative;
+}
+
+.moment::before {
+  content: "";
+  position: absolute;
+  left: 8.5px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--border);
+}
+
+.moment.first::before {
+  top: 15px;
+}
+
+.moment.last::before {
+  bottom: auto;
+  height: 15px;
+}
+
+.moment.first.last::before {
+  display: none;
+}
+
+.moment-mark {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 18px;
+  margin-top: 6px;
+  background: var(--raised);
+}
+
+.moment-time {
+  font-size: 12px;
+  padding-top: 7px;
+  white-space: nowrap;
+}
+
+.moment-body {
+  min-width: 0;
+  padding: 6px 0 12px;
+}
+
+.moment:not(.last) .moment-body {
+  border-bottom: 1px solid var(--divider);
+}
+
+.marker {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.marker.start {
+  border: 1.5px solid var(--text-secondary);
+}
+
+.marker.end {
+  background: var(--danger);
+}
+
+.marker.later {
+  width: 10px;
+  height: 10px;
+  border: 1.5px dashed var(--warning);
+}
+
+.message-entry {
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+}
+
+.message-whole {
+  gap: 8px;
+  padding: 12px;
+  background: var(--sunken);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius);
+}
 .icon-button {
   display: grid;
   place-items: center;
@@ -799,17 +1021,6 @@ input:focus-visible,
   align-self: flex-start;
 }
 
-.messages {
-  padding: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.message {
-  padding: 14px;
-}
-
 .avatar {
   display: grid;
   place-items: center;
@@ -817,16 +1028,6 @@ input:focus-visible,
   height: 26px;
   border-radius: 50%;
   flex: none;
-}
-
-.avatar.mine {
-  background: color-mix(in srgb, var(--brand) 18%, transparent);
-  color: var(--brand);
-}
-
-.avatar.theirs {
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  color: var(--accent);
 }
 
 .avatar.person {
