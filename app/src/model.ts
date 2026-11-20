@@ -870,6 +870,8 @@ export class AppModel {
   /** Whether the person pressed Set up before signing in, so that it goes on once they have. */
   private setUpAfterSignIn = false;
   private pluginReviewShown = false;
+  /** Whether this app opened the installed one, after it saw that the client was updated. */
+  private reopening = false;
   /** Whether the problem on show came from loading, which the next good load clears. One that came from something the person did stays until they have seen it. */
   private loadingFailed = false;
   /** The last problem each section showed and when, and when the app last refreshed, for app-state.json. */
@@ -1266,12 +1268,25 @@ export class AppModel {
     const read = await this.json(clientStatus, ["status", "--json"]);
     if (read.ok) this.set({ status: read.value, clientProblem: null });
     else this.set({ status: null, clientProblem: read.why });
+    if (read.ok) await this.followClient(read.value.version);
     // After an update the app reopens, and only then can it show what the update asks of the person in Codex.
     const review = read.ok ? read.value.pluginReview : null;
     if (review && this.state.notice === null && !this.pluginReviewShown) {
       this.pluginReviewShown = true;
       this.set({ notice: review });
     }
+  }
+
+  /**
+   * After the client updated itself, this app is older than it. The installer puts the new app in
+   * place before the new client, so this app opens the installed one, as after its own update.
+   */
+  private async followClient(client: string): Promise<void> {
+    if (this.reopening || !isOlder(this.launch.version, client)) return;
+    if (this.launch.mode !== "window" && this.launch.mode !== "background") return;
+    this.reopening = true;
+    this.set({ update: { kind: "installed", latest: client } });
+    await this.backend.reopen();
   }
 
   /** Closes the notice. One about the plugin is then not shown again. */

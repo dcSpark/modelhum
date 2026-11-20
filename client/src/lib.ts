@@ -34,7 +34,7 @@ export interface Args {
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(["export", "release", "help", "once", "sent", "json", "check", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes"]);
+const BOOLEAN_FLAGS = new Set(["export", "release", "help", "once", "sent", "json", "check", "background", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes"]);
 export const GLOBAL_FLAGS = { as: "HANDOFF_AGENT", harness: "HANDOFF_HARNESS" } as const;
 
 export function parseArgs(argv: string[]): Args {
@@ -322,7 +322,7 @@ export const NEXT = "To add a contact, run:\n  handoff contacts add <colleague's
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-function alive(pid: number): boolean {
+export function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
@@ -594,7 +594,17 @@ export async function api<T>(relay: string, method: string, path: string, opts: 
   } catch {
     throw new Exit(EXIT.network, `the relay at ${relay} gave an answer that is not JSON (status ${response.status})`);
   }
-  if ((opts.token || response.status === 426) && response.headers.get(PROTOCOL.header) !== PROTOCOL.version) {
+  const spoken = response.headers.get(PROTOCOL.header);
+  if ((opts.token || response.status === 426) && spoken !== PROTOCOL.version) {
+    if (Number(spoken) > Number(PROTOCOL.version)) {
+      // update.ts imports this module, so a static import of it here would be a cycle.
+      const { updateItself } = await import("./update.ts");
+      const said = "this computer's Handoff is out of date, and the relay no longer accepts it.";
+      throw new Exit(
+        EXIT.network,
+        (await updateItself("refused")) ? `${said}\nIt is updating now, in the background.\n\nTry again in a minute.\nTo see how the update goes, run:\n  handoff logs` : `${said}\n\nTo update it, run:\n  handoff update`,
+      );
+    }
     throw new Exit(EXIT.network, `the relay at ${relay} is older than this version of handoff.\nTry again when the relay is updated.`);
   }
   if (!response.ok) {
