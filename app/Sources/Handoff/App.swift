@@ -310,7 +310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "device": model.status?.device ?? "",
       "unread": model.unread,
       "conversations": model.conversations.map { shown($0.last).merging(["id": $0.id, "messages": $0.messages, "unread": $0.unread, "with": counterpart($0.last)]) { $1 } },
-      "messages": model.messages.map { shown($0).merging(["id": $0.id, "from": $0.from.address, "to": $0.to.address, "incoming": $0.incoming, "encrypted": $0.encrypted]) { $1 } },
+      "messages": model.messages.map { shown($0).merging(["id": $0.id, "from": $0.from.address, "to": $0.to.address, "incoming": $0.incoming, "encrypted": $0.encrypted, "client": $0.client ?? ""]) { $1 } },
       // This Mac's ends of channels, as the client lists them, each with the group that Channels
       // lists its channel in: active, waiting, idle or closed.
       "channels": model.channels.map { end in ["id": end.id, "agent": end.agent, "peer": end.peer ?? NSNull(), "role": end.role, "state": channels.channel(end.id)?.state.rawValue ?? ""] as [String: Any] },
@@ -318,7 +318,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "contacts": model.people.contacts.map { ["email": $0.email, "verified": $0.verified ?? false, "agents": ($0.agents ?? []).map { ["address": $0.address, "default": $0.isDefault] }] },
       "incoming": model.people.incoming.map { ["email": $0.email, "verified": $0.verified ?? false] },
       "outgoing": model.people.outgoing.map(\.email),
-      "devices": model.devices.map { ["name": $0.name, "thisMac": $0.thisMac, "agents": $0.agents.map(\.name)] },
+      // Each device with what Devices says of its version of Handoff (rule P-23).
+      "devices": model.devices.map { device in
+        let version = model.handoffVersion(email: model.status?.email ?? model.email ?? "", device: device.name)
+        return ["name": device.name, "thisMac": device.thisMac, "agents": device.agents.map(\.name), "handoff": VersionLabel(version: version, mine: model.status?.version).words] as [String: Any]
+      },
       "agents": model.agentRows.map { ["name": $0.name, "device": $0.device, "address": $0.address, "here": $0.here, "program": $0.program ?? "", "default": flag($0.isDefault), "deviceDefault": flag($0.deviceDefault)] },
       "hooks": (model.status?.hooks ?? []).map { ["program": $0.program, "on": $0.on] },
       "programs": model.programsHere,

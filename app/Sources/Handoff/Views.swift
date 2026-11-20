@@ -667,6 +667,7 @@ private struct DeviceSection: View {
         ComputerMark(thisMac: device.thisMac, size: 18).foregroundStyle(Theme.textSecondary)
         Text(verbatim: device.name).font(Theme.body(17, .semibold)).textSelection(.enabled)
         if device.thisMac { Pill(text: "This Mac", color: Theme.success) }
+        VersionLabel(version: model.handoffVersion(email: model.status?.email ?? model.email ?? "", device: device.name), mine: model.status?.version)
         Spacer()
         // The client makes these changes as one of this Mac's agents, and does not remove the
         // device it is on. Another machine does that.
@@ -692,6 +693,42 @@ private struct DeviceSection: View {
         }
       }
     }
+  }
+}
+
+/// The version of Handoff on a computer, and a mark when it is older than this Mac's (rule P-23).
+/// A computer's version is known once a message from it opens on this Mac.
+struct VersionLabel: View {
+  let version: String?
+  /// This Mac's version, to compare with.
+  let mine: String?
+
+  /// What it says, in one line: "Handoff 0.11.0", "Handoff 0.9.9, older", or that it is not known.
+  var words: String {
+    guard let version else { return "Handoff version not known" }
+    return isOlder ? "Handoff \(version), older" : "Handoff \(version)"
+  }
+
+  private var isOlder: Bool { version.flatMap { v in mine.map { Handoff.isOlder(v, than: $0) } } ?? false }
+
+  var body: some View {
+    HStack(spacing: 6) {
+      if let version {
+        Text(verbatim: "Handoff \(version)").foregroundStyle(Theme.textTertiary)
+        if isOlder { Pill(text: "older", color: Theme.warning) }
+      } else {
+        Text("Handoff version not known").foregroundStyle(Theme.textTertiary)
+      }
+    }
+    .font(Theme.body(12))
+    .lineLimit(1)
+    .help(help)
+  }
+
+  private var help: String {
+    guard let version else { return "It shows once a message from this computer opens on this Mac." }
+    guard isOlder, let mine else { return "The newest message from this computer came from Handoff \(version)." }
+    return "This Mac has Handoff \(mine). To update that computer, run handoff update there."
   }
 }
 

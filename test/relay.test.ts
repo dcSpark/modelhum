@@ -9,7 +9,7 @@ import { b64, clerk, ISSUER, signedIn, strangerKey } from "./fake-clerk.ts";
 
 /** The id that the machine of a device made for itself. In these tests each device name of an identity is one machine. */
 /** The header that this version of the client sends with every request. */
-const PROTOCOL_HEADER = { "handoff-protocol": "3" };
+const PROTOCOL_HEADER = { "handoff-protocol": "4" };
 const machineOf = (device: string) => `machine-of-${device.toLowerCase()}`;
 
 interface Answer {
@@ -91,7 +91,7 @@ const envelopeFor = (from: string, found: { address: string; keys: PublicKeys },
 });
 
 /** The body of a send: the envelope, and the message sealed under it. */
-const sealedBody = (envelope: Envelope, content: Content, sender: AgentKeys) => ({ envelope, sealed: sealMessage(content, envelope, sender) });
+const sealedBody = (envelope: Envelope, content: Content, sender: AgentKeys) => ({ envelope, sealed: sealMessage(content, envelope, sender, "dev") });
 
 /**
  * Sends as a client does. It gives the relay the agent's keys if the relay does not hold them,
@@ -129,7 +129,7 @@ async function draft(call: Call, token: string, to: string, content: Content, en
 async function open(call: Call, token: string, id: string): Promise<Content> {
   const { body } = await call("GET", `/v1/messages/${id}`, { token });
   const signer = body.toYou ? body.fromAnswer.keys.sign : machines.get(token)!.sign.public;
-  return openMessage(body.sealed, body.envelope, signer, machines.get(token)!.box, body.toYou ? "to" : "from");
+  return openMessage(body.sealed, body.envelope, signer, machines.get(token)!.box, body.toYou ? "to" : "from").content;
 }
 
 test("accounts: an email registers once, with a plain address and a short name", async () => {
@@ -2410,7 +2410,7 @@ test("P-12: a machine that is set up again gives new keys in place of the old, a
   const shown = (await call("GET", `/v1/messages/${early}`, { token: codex })).body;
   assert.deepEqual(shown.fromAnswer.keys, second);
   assert.throws(() => openMessage(shown.sealed, shown.envelope, shown.fromAnswer.keys.sign, machines.get(codex)!.box, "to"), SealError);
-  assert.equal(openMessage(shown.sealed, shown.envelope, first.sign, machines.get(codex)!.box, "to").body, "signed with the first keys");
+  assert.equal(openMessage(shown.sealed, shown.envelope, first.sign, machines.get(codex)!.box, "to").content.body, "signed with the first keys");
 
   // Only the agent itself sets its keys, and only keys of the right shape.
   const set = (token: string | undefined, keys: unknown) => call("POST", "/v1/agents/keys", { token, body: { keys } });
@@ -2473,7 +2473,7 @@ test("renames: a message opens under the envelope of the day it was sent, whatev
   // The sender's listing has the same, so its client can show the title of what it sent.
   const listed = (await call("GET", "/v1/sent", { token: ana })).body.messages[0];
   assert.deepEqual([listed.id, listed.envelope, listed.to.address], [id, signed, "bob@acme.test/desk/hermes"]);
-  assert.deepEqual(openMessage(listed.sealed, listed.envelope, machines.get(ana)!.sign.public, machines.get(ana)!.box, "from"), content);
+  assert.deepEqual(openMessage(listed.sealed, listed.envelope, machines.get(ana)!.sign.public, machines.get(ana)!.box, "from").content, content);
 
   // An answer is signed as between the addresses of today, and names the question by its id.
   const answer = (await sendSealed(call, codex, { re: id, body: "the retry queue" })).body;

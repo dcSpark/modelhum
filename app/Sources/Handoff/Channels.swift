@@ -644,6 +644,9 @@ private struct EndView: View {
   /// Whose it is, for someone else's.
   var owner: String?
   let address: String
+  /// The version of Handoff on its computer, and this Mac's, to compare with (rule P-23).
+  let version: String?
+  let mine: String?
 
   var body: some View {
     VStack(spacing: 5) {
@@ -657,6 +660,7 @@ private struct EndView: View {
         .font(Theme.body(12)).foregroundStyle(Theme.textSecondary)
       }
       if let owner { Text(verbatim: owner).font(Theme.body(11)).foregroundStyle(Theme.textTertiary).lineLimit(1).truncationMode(.middle) }
+      VersionLabel(version: version, mine: mine)
     }
     .frame(maxWidth: .infinity)
     .help(address)
@@ -776,7 +780,10 @@ private struct ChannelDetail: View {
   }
 
   private func end(_ side: ChannelSide) -> some View {
-    EndView(icon: side.icon, tint: side.tint, name: side.ai, computer: side.device, owner: side.owner, address: side.address)
+    EndView(
+      icon: side.icon, tint: side.tint, name: side.ai, computer: side.device, owner: side.owner, address: side.address,
+      version: model.handoffVersion(email: side.email, device: side.device), mine: model.status?.version
+    )
   }
 
   private var facts: [Facts.Fact] {
@@ -863,7 +870,9 @@ private struct ConversationDetail: View {
       name: sideName(side, of: message),
       computer: device,
       owner: own ? nil : side.email,
-      address: side.address
+      address: side.address,
+      version: model.handoffVersion(email: side.email, device: device),
+      mine: model.status?.version
     )
   }
 }
@@ -990,7 +999,7 @@ private struct MessageEntry: View {
               .rotationEffect(.degrees(open ? 90 : 0))
             Pill(text: mark.text, color: mark.color)
           }
-          Text(verbatim: "\(sideName(message.from, of: message)) → \(sideName(message.to, of: message))")
+          Text(verbatim: "\(sideName(message.from, of: message)) → \(sideName(message.to, of: message))" + (message.client.map { " · Handoff \($0)" } ?? ""))
             .font(Theme.body(12)).foregroundStyle(Theme.textSecondary).lineLimit(1).truncationMode(.middle)
         }
         .contentShape(Rectangle())

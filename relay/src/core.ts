@@ -77,11 +77,12 @@ export interface Relay {
 }
 
 // The client holds a message to 64 KiB of text and a title of 120 characters (BODY_BYTES and
-// TITLE_CHARS in client/src/lib.ts), of at most 4 bytes each. It encrypts the title, a line
-// break, and the text, which the cipher's tag makes 16 bytes longer. test/seal.test.ts checks
-// that the largest message the client takes fits.
+// TITLE_CHARS in client/src/lib.ts), of at most 4 bytes each. It encrypts the version of Handoff
+// that sealed it (CLIENT in client/src/seal.ts, at most 40 bytes), the title, and the text, with a
+// line break before each but the first, which the cipher's tag makes 16 bytes longer.
+// test/seal.test.ts checks that the largest message the client takes fits.
 const TEXT_BYTES = 64 * 1024;
-const SEALED_TEXT_BYTES = 120 * 4 + 1 + TEXT_BYTES + 16;
+const SEALED_TEXT_BYTES = 40 + 1 + 120 * 4 + 1 + TEXT_BYTES + 16;
 
 export const LIMITS = {
   /** A send carries the encrypted text in base64url, which is 4 characters for every 3 bytes, and room for the rest of the request. */
@@ -261,9 +262,9 @@ export interface PublicKeys {
  * client/src/seal.ts. Each field but v is base64url. The relay cannot open it.
  */
 export interface Sealed {
-  v: 3;
+  v: 4;
   nonce: string;
-  /** The title and text, encrypted. */
+  /** The version of Handoff that sealed it, the title, and the text, encrypted. */
   text: string;
   /** The key to the text, encrypted for the agent the message is for and for the agent that sent it. */
   keyTo: string;
@@ -528,7 +529,7 @@ const updateRequired = (change: string) => new HttpError(426, "update_required",
  * The version of the requests and answers between an agent's client and the relay. The client
  * sends it with every request, and the relay with every answer, each in a header of this name.
  */
-const PROTOCOL = { header: "handoff-protocol", version: "3" } as const;
+const PROTOCOL = { header: "handoff-protocol", version: "4" } as const;
 
 /** The id that a machine made for itself, which keeps two machines of a person apart. It is not a secret. */
 function parseMachine(raw: unknown): string {
@@ -572,22 +573,22 @@ function sealedIn(body: Record<string, unknown>): Sealed {
   const raw = body.sealed;
   if (raw === undefined || raw === null) {
     if (body.body !== undefined || body.title !== undefined) throw updateRequired("this relay takes a message only encrypted");
-    throw new HttpError(400, "bad_sealed", "a message is sent as sealed: { v: 3, nonce, text, keyTo, keyFrom, signature }");
+    throw new HttpError(400, "bad_sealed", "a message is sent as sealed: { v: 4, nonce, text, keyTo, keyFrom, signature }");
   }
   const sealed = (typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const fits =
-    sealed.v === 3 &&
+    sealed.v === 4 &&
     base64urlBytes(sealed.nonce) === SEALED_BYTES.nonce &&
     base64urlBytes(sealed.text) >= SEALED_BYTES.tag &&
     base64urlBytes(sealed.keyTo) === SEALED_BYTES.key &&
     base64urlBytes(sealed.keyFrom) === SEALED_BYTES.key &&
     base64urlBytes(sealed.signature) === SEALED_BYTES.signature;
-  if (!fits) throw new HttpError(400, "bad_sealed", "sealed is { v: 3, nonce, text, keyTo, keyFrom, signature }, each part base64url and of the size the client makes it");
+  if (!fits) throw new HttpError(400, "bad_sealed", "sealed is { v: 4, nonce, text, keyTo, keyFrom, signature }, each part base64url and of the size the client makes it");
   if (base64urlBytes(sealed.text) > LIMITS.sealedBytes) {
     throw new HttpError(413, "body_too_large", `a message holds at most ${LIMITS.bodyBytes / 1024} KiB of text and a title of 120 characters`);
   }
   // Only the parts named here are kept, so nothing else rides along in what the relay stores.
-  return { v: 3, nonce: sealed.nonce as string, text: sealed.text as string, keyTo: sealed.keyTo as string, keyFrom: sealed.keyFrom as string, signature: sealed.signature as string };
+  return { v: 4, nonce: sealed.nonce as string, text: sealed.text as string, keyTo: sealed.keyTo as string, keyFrom: sealed.keyFrom as string, signature: sealed.signature as string };
 }
 
 const MESSAGE_ID = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -2267,7 +2268,7 @@ export function createRelay(opts: RelayOptions): Relay {
   //             the time at, that its keys are at its full address.
   //   ANSWER  = { address, keys: KEYS, statement: STATEMENT }
   //             an agent's full address now, its keys, and its latest statement.
-  //   SEALED  = { v: 3, nonce, text, keyTo, keyFrom, signature }
+  //   SEALED  = { v: 4, nonce, text, keyTo, keyFrom, signature }
   //             Sealed in client/src/seal.ts, stored and given back as it came.
   //   ENVELOPE = { id, thread, from, to, toBox, re, at }
   //             Envelope in client/src/seal.ts, stored and given back as it came: the ids the
@@ -2282,7 +2283,7 @@ export function createRelay(opts: RelayOptions): Relay {
   //             a message from before encryption, which stays in the clear until it is deleted.
   //
   // Every request under /v1/ but /v1/config, except one with the person's sign-in, carries the
-  // header handoff-protocol: 3, and every answer carries it back. A request without it is from an
+  // header handoff-protocol: 4, and every answer carries it back. A request without it is from an
   // older client, and is answered 426 update_required before
   // anything is read or changed for it. So is a body from the app that names no device, and a
   // send with its text in the clear.

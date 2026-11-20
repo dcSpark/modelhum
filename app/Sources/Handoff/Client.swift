@@ -120,12 +120,14 @@ struct Message: Decodable, Identifiable, Hashable {
   let incoming: Bool
   /// False for a message from before Handoff encrypted messages, which the relay could read.
   let encrypted: Bool
+  /// The version of Handoff that sent it, which its sender signed (rule P-23). Nil for a held one.
+  let client: String?
   let content: Content
 
   var date: Date { Date(timeIntervalSince1970: at / 1000) }
 
   enum CodingKeys: String, CodingKey {
-    case id, thread, at, state, from, to, incoming, encrypted, title, held, preview, body
+    case id, thread, at, state, from, to, incoming, encrypted, client, title, held, preview, body
   }
 
   init(from decoder: Decoder) throws {
@@ -138,6 +140,7 @@ struct Message: Decodable, Identifiable, Hashable {
     to = try values.decode(Side.self, forKey: .to)
     incoming = try values.decode(Bool.self, forKey: .incoming)
     encrypted = try values.decode(Bool.self, forKey: .encrypted)
+    client = try values.decodeIfPresent(String.self, forKey: .client)
     if let why = try values.decodeIfPresent(String.self, forKey: .held) {
       content = .held(why: why)
     } else {
@@ -161,6 +164,27 @@ struct Conversation: Decodable, Identifiable, Hashable {
   let last: Message
 
   var startedDate: Date { Date(timeIntervalSince1970: started / 1000) }
+}
+
+/// The version of Handoff on one of the computers that sent a message here: the one that its
+/// newest message carries (rule P-23).
+struct ClientVersion: Decodable, Hashable {
+  /// The computer's address: email/device.
+  let device: String
+  let client: String
+  /// When that message was sent, in milliseconds.
+  let at: Double
+}
+
+/// Whether the version `version` of Handoff is older than `than`. A build from source ("dev")
+/// is older than nothing, and nothing is older than it.
+func isOlder(_ version: String, than: String) -> Bool {
+  let parts = { (v: String) -> [Int]? in
+    let numbers = v.split(separator: "-").first?.split(separator: ".").map { Int($0) } ?? []
+    return numbers.count == 3 && numbers.allSatisfy { $0 != nil } ? numbers.compactMap { $0 } : nil
+  }
+  guard let a = parts(version), let b = parts(than) else { return false }
+  return a.lexicographicallyPrecedes(b)
 }
 
 // ---- channels -----------------------------------------------------------------------------

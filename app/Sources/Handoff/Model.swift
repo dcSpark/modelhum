@@ -335,6 +335,8 @@ final class AppModel: ObservableObject {
   @Published var conversations: [Conversation] = []
   /// This Mac's ends of channels, newest first. A channel with both ends here has two.
   @Published var channels: [ChannelEnd] = []
+  /// The version of Handoff on each computer that a message here came from (rule P-23).
+  @Published var clients: [ClientVersion] = []
   /// The channel or the conversation on show. A channel's id is the thread id of its conversation.
   @Published var selectedThread: String?
   /// The messages of the one on show, oldest first, with all of their text.
@@ -474,6 +476,14 @@ final class AppModel: ObservableObject {
     let local = (status?.agents ?? []).map { AgentRow(device: $0.device, name: $0.name, address: $0.address, here: $0.here, program: $0.program, unread: $0.unread, isDefault: $0.isDefault, deviceDefault: $0.deviceDefault) }
     let known = Set(local.map(\.address))
     return local + accountAgents.filter { !known.contains($0.address) }.map { AgentRow(device: $0.device, name: $0.agent, address: $0.address, here: false, program: nil, unread: nil, isDefault: $0.isDefault, deviceDefault: $0.deviceDefault) }
+  }
+
+  /// The version of Handoff on a computer: this Mac's own, or else the one that the newest message
+  /// from that computer carries. Nil when no message from it opened on this Mac.
+  func handoffVersion(email: String, device: String) -> String? {
+    if let status, status.setUp, device == status.device, email.lowercased() == (status.email ?? "").lowercased() { return status.version }
+    let address = "\(email)/\(device)".lowercased()
+    return clients.first { $0.device.lowercased() == address }?.client
   }
 
   /// The agents by device, with this Mac's device first.
@@ -694,6 +704,7 @@ final class AppModel: ObservableObject {
     guard hasAgentHere else {
       conversations = []
       channels = []
+      clients = []
       messages = []
       selectedThread = nil
       channelsProblem = nil
@@ -702,11 +713,13 @@ final class AppModel: ObservableObject {
     struct Listed: Decodable {
       let conversations: [Conversation]
       let channels: [ChannelEnd]
+      let clients: [ClientVersion]
     }
     switch await tool.json(Listed.self, ["channels", "--json"]) {
     case .success(let listed):
       conversations = listed.conversations
       channels = listed.channels
+      clients = listed.clients
       channelsProblem = nil
     case .failure(let why):
       channelsProblem = why.message

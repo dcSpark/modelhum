@@ -148,7 +148,7 @@ test("A-14: a reply goes only to the keys of the agent on the other side", () =>
 
 function message(signer: AgentKeys, from: string, change: Partial<Envelope> = {}, says: Partial<Received["relaySays"]> = {}, fromAnswer: KeyAnswer | null = null): Received {
   const envelope: Envelope = { id: newId("msg"), thread: newId("thr"), from, to: ANA, toBox: me.keys.box.public, re: null, at: T1, ...change };
-  const sealed = sealMessage({ title: "", body: "hello" }, envelope, signer);
+  const sealed = sealMessage({ title: "", body: "hello" }, envelope, signer, "dev");
   return { form: "sealed", sealed, envelope, fromAnswer, relaySays: { id: envelope.id, thread: envelope.thread, re: envelope.re, from, to: ANA, ...says } };
 }
 

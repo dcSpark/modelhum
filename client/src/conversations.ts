@@ -7,7 +7,7 @@
 // input. With --json they print what the app reads:
 //
 //   handoff channels --json
-//     { "conversations": CONVERSATION[], "channels": CHANNEL[] }   newest first
+//     { "conversations": CONVERSATION[], "channels": CHANNEL[], "clients": CLIENT[] }   newest first
 //     CONVERSATION = { "id": "thr_…", "messages": 3, "unread": 1, "channel": false, "started": 1700000000000, "last": MESSAGE & { "preview": string | null } }
 //     channel is true for a channel that an agent here holds an end of (rule A-21). started is
 //     when its first message that this machine knows was sent, in milliseconds.
@@ -16,6 +16,9 @@
 //                 "line": "handoff connect-to-channel …" | null }
 //     One for each end that an agent here holds; peer is null until the other session connects,
 //     closesAt is when the relay closes it, and line is the connect line while it waits.
+//     CLIENT = { "device": "ana@example.com/studio", "client": "0.11.0", "at": ms }
+//     For each device that sent a message that this machine opened, the version of Handoff
+//     that its newest one carries, and when it was sent.
 //
 //   handoff channels <thread-id> --json
 //     { "id": "thr_…", "messages": (MESSAGE & { "body": string | null })[] }      oldest first
@@ -36,7 +39,8 @@
 //     "incoming": true,              it is for an agent on this machine
 //     "encrypted": true,             false for a message from before encryption
 //     "title": string | null,
-//     "held": string | null          why the message is not shown. title, preview, and body are then null
+//     "client": string | null,       the version of Handoff that sent it, which its sender signed. null for a held one
+//     "held": string | null          why the message is not shown. title, client, preview, and body are then null
 //   }
 //   SIDE = { "email", "name", "device": string | null, "agent": string | null, "address", "verified": boolean }
 //          address is the agent's full address: email/device/agent. For a message that is shown
@@ -172,6 +176,7 @@ function described(s: Seen) {
     incoming: s.incoming,
     encrypted: opened.do !== "show plain",
     title: opened.do === "hold" ? null : opened.content.title,
+    client: opened.do === "show" ? opened.client : null,
     held: opened.do === "hold" ? whyHeld(opened) : null,
   };
 }
@@ -343,9 +348,20 @@ export async function conversations(args: Args): Promise<void> {
       };
     });
   const ends = await channelsOf(agents);
-  if (json) return out(JSON.stringify({ conversations: listed, channels: ends }, null, 2));
+  if (json) return out(JSON.stringify({ conversations: listed, channels: ends, clients: clientsOf(all) }, null, 2));
   printList(listed);
   printChannels(ends);
+}
+
+/** For each device that sent a message here that opened, the version of Handoff in its newest one. `seen` is oldest first. */
+function clientsOf(seen: Seen[]): { device: string; client: string; at: number }[] {
+  const newest = new Map<string, { device: string; client: string; at: number }>();
+  for (const s of seen) {
+    if (s.opened.do !== "show") continue;
+    const device = s.from.address.split("/").slice(0, 2).join("/");
+    newest.set(device, { device, client: s.opened.client, at: s.at });
+  }
+  return [...newest.values()].sort((a, b) => b.at - a.at);
 }
 
 type ChannelInfo = { id: string; agent: string; address: string; peer: string | null; role: "opened" | "joined"; opened: number; closesAt: number | null; closed: boolean; line: string | null };

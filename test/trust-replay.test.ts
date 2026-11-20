@@ -161,7 +161,7 @@ function step(pins: Pins, before: State, after: State): Pins {
         received = { form: "plain", content: { title: "", body: "text with no signature" }, relaySays };
       } else {
         const envelope: Envelope = { id: MESSAGE[m.id]!, thread: THREAD[m.thread]!, from: addressOf("a"), to: me.address, toBox: me.keys.box.public, re: null, at: atOf(0) };
-        received = { form: "sealed", sealed: sealMessage({ title: "", body: "text" }, envelope, keys.get(m.key)!), envelope, relaySays, fromAnswer: answerFor(picks.s, said) };
+        received = { form: "sealed", sealed: sealMessage({ title: "", body: "text" }, envelope, keys.get(m.key)!, "dev"), envelope, relaySays, fromAnswer: answerFor(picks.s, said) };
       }
       let decided = decideOpen(pins, me, received, { plainAllowed: picks.plainAllowed });
       if (decided.do === "look up") decided = decideOpen(pins, me, received, { plainAllowed: picks.plainAllowed, incumbent: null });

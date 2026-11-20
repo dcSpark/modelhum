@@ -693,7 +693,7 @@ export class RelayError extends Error {
  * carries it in a header of this name, and so does each answer of a relay that speaks it. A
  * relay answers a request without it as one from a client from before devices and encryption.
  */
-const PROTOCOL = { header: "handoff-protocol", version: "3" } as const;
+const PROTOCOL = { header: "handoff-protocol", version: "4" } as const;
 
 export async function api<T>(relay: string, method: string, path: string, opts: { token?: string; body?: object; timeoutMs?: number } = {}): Promise<T> {
   let response: Response;

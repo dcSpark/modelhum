@@ -48,13 +48,13 @@ interface Seen {
   /** This Mac's ends of channels, as the client lists them, each with the group that Channels lists its channel in. */
   channels: { id: string; agent: string; peer: string | null; role: "opened" | "joined"; state: "active" | "waiting" | "idle" | "closed" }[];
   /** The messages of the channel or conversation on show, oldest first. */
-  messages: (Shown & { id: string; from: string; to: string; incoming: boolean; encrypted: boolean })[];
+  messages: (Shown & { id: string; from: string; to: string; incoming: boolean; encrypted: boolean; client: string })[];
   channelsProblem: string;
   contacts: { email: string; verified: boolean; agents: { address: string; default: boolean }[] }[];
   incoming: { email: string; verified: boolean }[];
   outgoing: string[];
   /** The agents as Devices lists them, with this Mac's device first. */
-  devices: { name: string; thisMac: boolean; agents: string[] }[];
+  devices: { name: string; thisMac: boolean; agents: string[]; handoff: string }[];
   /** default and deviceDefault are null when the relay could not be asked. */
   agents: { name: string; device: string; address: string; here: boolean; program: string; default: boolean | null; deviceDefault: boolean | null }[];
   hooks: { program: string; on: boolean }[];
@@ -424,6 +424,10 @@ test("conversations: the app shows what this Mac's agents exchanged, decrypted b
     ["ana@acme.test/ana/claude", "bob@acme.test/bob/main", "Backfill", text, false, true, ""],
     ["bob@acme.test/bob/main", "ana@acme.test/ana/claude", "", "They were migrated by hand.", true, true, ""],
   ]);
+  // Each message says which version of Handoff sent it, and Devices says which one this Mac has
+  // (rule P-23). A client run from its source is "dev".
+  assert.deepEqual(thread.messages.map((m) => m.client), ["dev", "dev"]);
+  assert.deepEqual(thread.devices.map((d) => [d.name, d.handoff]), [["ana", "Handoff dev"]]);
 
   // The held message shows why it is held, and nothing that its sender wrote.
   const held = await run(ana, "", ["--do", "thread", seen.conversations[0]!.id]);

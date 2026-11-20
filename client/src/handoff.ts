@@ -962,7 +962,7 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
     const envelope = { id: route.id ?? newId("msg"), thread, from, to: decision.to, toBox: decision.keys.box, re, at: atOf(Date.now()) };
     try {
       const receipt = await api<{ id: string; thread: string; to: { address: string } } | null>(config.relay, "POST", "/v1/messages", {
-        token: config.token, body: { envelope, sealed: sealMessage({ title, body }, envelope, config.keys), channel: route.channel },
+        token: config.token, body: { envelope, sealed: sealMessage({ title, body }, envelope, config.keys, VERSION), channel: route.channel },
       });
       if (receipt?.id !== envelope.id || receipt.thread !== thread || receipt.to?.address !== envelope.to) {
         throw new Exit(EXIT.network, `the relay did not confirm message ${envelope.id}.\nTo retry a channel connection, run the same command again.\n\nTo see whether it was sent, run:\n  handoff inbox --sent`);

@@ -87,7 +87,7 @@ test("P-8: keys of the relay's own that a first use remembered under another add
     re: null,
     from: { ...template.from, email: "eve@evil.test", name: "Eve", device: "x", agent: "y", address: EVE },
     envelope,
-    sealed: sealMessage({ title: "", body: "hi, just saying hello" }, envelope, own),
+    sealed: sealMessage({ title: "", body: "hi, just saying hello" }, envelope, own, "dev"),
     fromAnswer: { address: EVE, keys: publicKeysOf(own), statement: signStatement(own, EVE, atOf(Date.now())) },
   };
   let captured = false;

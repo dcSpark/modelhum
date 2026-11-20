@@ -201,6 +201,8 @@ export type OpenDecision =
   | {
       do: "show";
       content: Content;
+      /** The version of Handoff that sealed it, which its sender signed. It is for the person, not for an AI. */
+      client: string;
       envelope: Envelope;
       signedBy: Signer;
       /** The keys it was signed with. */
@@ -251,7 +253,7 @@ export function decideOpen(pins: Pins, me: Reader, m: Received, opts: OpenOption
 
   const open = (as: "to" | "from", signer: PublicKeys, signedBy: Signer, nowAt: string | null, other: { address: string; keys: PublicKeys } | null, kept: Pins): OpenDecision => {
     try {
-      return { do: "show", content: openMessage(sealed, e, signer.sign, me.keys.box, as), envelope: e, signedBy, signer, other, nowAt, pins: kept };
+      return { do: "show", ...openMessage(sealed, e, signer.sign, me.keys.box, as), envelope: e, signedBy, signer, other, nowAt, pins: kept };
     } catch (error) {
       if (error instanceof SealError) return hold("does not open", e.to);
       throw error;

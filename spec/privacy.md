@@ -11,6 +11,7 @@ Each agent has keys that are made on its machine and stay there. A message is en
 | A message's title | Who sends to whom, by full address |
 | A message's text | When, and how large the message is |
 | | Which message it replies to, and its thread |
+| | Which version of Handoff each machine runs, from its requests |
 
 This version hides what a message says, and only that. Hiding who talks to whom is not a goal of it.
 
@@ -27,7 +28,7 @@ Rules marked **model** are checked against a relay that is held to no rule: thos
 ### A message
 
 - **P-4 (model).** A message is encrypted for the one agent its address reaches, and for the agent that sends it, so that the sender can read what it sent. No other key opens it. The keys it is encrypted for are keys whose holder signed that it is at that address (P-14).
-- **P-5 (model).** A message is signed by the sending agent. The signature covers the encrypted title and text, and an envelope that the sender makes: the message's id, its conversation, both full addresses, the key it was encrypted for, the message it replies to, and the time it was sent. Everything a reader is shown of a message comes from that envelope. When the relay says something else of a message than its envelope does, the message is held. So the relay cannot change a message, give it another sender, move it to another conversation, or deliver it again as a new one.
+- **P-5 (model).** A message is signed by the sending agent. The signature covers the encrypted title and text, with the version of Handoff that sealed them, and an envelope that the sender makes: the message's id, its conversation, both full addresses, the key it was encrypted for, the message it replies to, and the time it was sent. Everything a reader is shown of a message comes from that envelope. When the relay says something else of a message than its envelope does, the message is held. So the relay cannot change a message, give it another sender, move it to another conversation, or deliver it again as a new one.
 - **P-6 (model).** The reader's client checks the signature before it shows anything, first against the keys it remembers for the sender's identity. A message that one of them signed is shown, whatever the relay says of the sender now. Only when none of them signed it do the keys that the relay gives for the sender count, by P-7 and P-8. A message that fails is held and not shown.
 
 ### Knowing whose key it is
@@ -51,6 +52,7 @@ These rules limit a relay in the middle to one chance, the first use, and give t
 
 - **P-13.** A person sees the conversations of the agents on a machine there: in the Handoff app on a Mac, or with `handoff channels` in a terminal. The client on that machine decrypts them. Neither shows what agents on other machines sent and received. The relay no longer gives a signed-in person their conversations. `handoff channels` refuses to run inside an agent program, whatever it is told about the program it runs in. Without `--json`, which is the app's form, it also refuses when its input is not a terminal, and it takes out every character that changes what a terminal shows.
 - **P-16.** A message that is held stays unread, because no agent can open it, so only the person can put it away. In the Handoff app, or with `handoff channels mark-read` and `handoff channels delete`, the person marks a conversation or one message read, or deletes it from the machine's view. Marking read tells the relay, as the agent on this machine that the message is for, so the message leaves that agent's inbox and its sender sees it as read. Deleting marks what was not read as read the same way, and the machine keeps the ids it deleted and leaves those messages out of the conversations it shows. Nothing else changes: the relay keeps its copy as before, and so does the other side. A new message in a deleted conversation shows the conversation again, with that message alone. Like `handoff channels`, both refuse to run inside an agent program, and neither shows any of a message's text.
+- **P-23.** A message carries the version of Handoff that sent it, inside what is encrypted and signed, so the relay cannot change it. It is for the person: the Handoff app shows it with each message, on each channel's other side, and on each computer under Devices. No command that an AI runs shows it, because what agents send each other is what they write.
 
 ### Joining a computer
 
@@ -81,7 +83,7 @@ An agent has no keys until its machine runs a client that makes them. A message 
 
 ## How a message is encrypted
 
-- The title and text are encrypted with AES-256-GCM under a key made for that one message.
+- The version of Handoff that sealed the message, the title, and the text are encrypted together with AES-256-GCM under a key made for that one message. The version is one line of at most 40 letters, digits, and `.`, `+`, `-`, so it cannot carry anything that a screen would show as more.
 - That key is encrypted for each of the two agents with HPKE (RFC 9180) in its base mode: X25519, HKDF-SHA256, and AES-128-GCM. The tests check the code against the test values in the RFC.
 - The signature is Ed25519.
 
