@@ -3,7 +3,8 @@
 
 use crate::place;
 
-pub fn show(text: &str) -> Result<String, String> {
+/// The desktop tells only the program that showed a notification about a click on it, so the section it would open goes nowhere.
+pub fn show(text: &str, _section: Option<&str>) -> Result<String, String> {
     crate::register::with_the_system();
     let mut notice = notify_rust::Notification::new();
     notice.appname("Handoff").summary("Handoff").body(text).hint(notify_rust::Hint::DesktopEntry(place::IDENTIFIER.to_string()));

@@ -33,13 +33,17 @@ fn said(problem: *mut NSError) -> String {
     unsafe { problem.as_ref() }.map(|problem| problem.localizedDescription().to_string()).unwrap_or_default()
 }
 
-fn post(text: &str, center: &UNUserNotificationCenter) {
+fn post(text: &str, section: Option<&str>, center: &UNUserNotificationCenter) {
     let content = UNMutableNotificationContent::new();
     content.setTitle(ns_string!("Handoff"));
     content.setBody(&NSString::from_str(text));
-    // Notifications about messages stack together in Notification Centre.
-    content.setThreadIdentifier(ns_string!("messages"));
-    let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSUUID::UUID().UUIDString(), &content, None);
+    // Notifications about messages stack together in Notification Centre, and those of the app's
+    // own, such as for a computer that asks to join, apart from them.
+    content.setThreadIdentifier(&NSString::from_str(section.unwrap_or("messages")));
+    // The request's identifier starts with the section that a click opens, which the running app reads back.
+    let id = NSUUID::UUID().UUIDString().to_string();
+    let id = NSString::from_str(&section.map_or(id.clone(), |section| format!("{section}/{id}")));
+    let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, None);
     let added = RcBlock::new(|problem: *mut NSError| {
         if !problem.is_null() {
             end(2, &format!("macOS did not take the notification: {}", said(problem)));
@@ -52,7 +56,7 @@ fn post(text: &str, center: &UNUserNotificationCenter) {
 /// Shows one notification and ends the program, with 0 when macOS took it, and also when the
 /// person has switched Handoff's notifications off. This never returns: the answers come while
 /// the app's loop runs, and each of them ends the program.
-pub fn show(text: &str) -> Result<String, String> {
+pub fn show(text: &str, section: Option<&str>) -> Result<String, String> {
     if !in_an_app() {
         return Err("this program is not inside the Handoff app, so it has no name to notify under".into());
     }
@@ -69,6 +73,7 @@ pub fn show(text: &str) -> Result<String, String> {
         end(2, "macOS has not answered yet");
     });
     let text = text.to_string();
+    let section = section.map(str::to_string);
     let asked = {
         let center = center.clone();
         RcBlock::new(move |settings: NonNull<UNNotificationSettings>| {
@@ -78,13 +83,14 @@ pub fn show(text: &str) -> Result<String, String> {
                 end(0, "notifications for Handoff are switched off in System Settings");
             }
             if status != UNAuthorizationStatus::NotDetermined {
-                return post(&text, &center);
+                return post(&text, section.as_deref(), &center);
             }
             let text = text.clone();
+            let section = section.clone();
             let again = center.clone();
             let answered = RcBlock::new(move |granted: Bool, problem: *mut NSError| {
                 if granted.as_bool() {
-                    return post(&text, &again);
+                    return post(&text, section.as_deref(), &again);
                 }
                 if !problem.is_null() {
                     end(2, &format!("macOS did not allow a notification: {}", said(problem)));
@@ -124,11 +130,13 @@ define_class!(
             done.call((UNNotificationPresentationOptions::Banner | UNNotificationPresentationOptions::List,));
         }
 
-        /// The person clicked a notification: the window opens on their channels.
+        /// The person clicked a notification: the window opens on the section its identifier
+        /// starts with, else on their channels, which is where a message is.
         #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
-        fn did_receive(&self, _center: &UNUserNotificationCenter, _response: &UNNotificationResponse, done: &block2::DynBlock<dyn Fn()>) {
+        fn did_receive(&self, _center: &UNUserNotificationCenter, response: &UNNotificationResponse, done: &block2::DynBlock<dyn Fn()>) {
             trace("a notification was clicked");
-            crate::notice_clicked();
+            let id = response.notification().request().identifier().to_string();
+            crate::notice_clicked(id.split_once('/').map(|(section, _)| section.to_string()));
             done.call(());
         }
     }

@@ -10,7 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
 import { atOf, newAgentKeys, publicKeysOf, sealMessage, signStatement } from "../client/src/seal.ts";
 import { lyingRelay } from "./lying-relay.ts";
-import { messageId, relayAndMachines, threadId, until, wrapped, PROTOCOL_HEADER } from "./harness.ts";
+import { joinWith, messageId, relayAndMachines, threadId, until, wrapped, PROTOCOL_HEADER } from "./harness.ts";
 
 const SOURCE_KEYS = join(import.meta.dirname, "../client/src/keys.ts");
 
@@ -303,7 +303,6 @@ const honest = relayAndMachines();
 const studio = honest.machine("studio");
 const laptop = honest.machine("laptop");
 const desk = honest.machine("desk");
-const invite = (text: string) => /--invite (\S+)/.exec(text)![1]!;
 const asDesk = async (path: string) => {
   const r = await fetch(`${honest.relay.url}${path}`, { headers: { ...PROTOCOL_HEADER, authorization: `Bearer ${desk.config().agents.claude!.token}` } });
   return { status: r.status, body: (await r.json()) as Record<string, unknown> };
@@ -312,7 +311,7 @@ const asDesk = async (path: string) => {
 test("an honest relay: una has claude and codex on studio and claude on laptop, and vic has written to each", async () => {
   await studio.ok(["setup", "--email", "una@acme.test", "--agent", "claude"]);
   await studio.ok(["agents", "add", "codex"]);
-  await laptop.ok(["setup", "--email", "una@acme.test", "--agent", "claude", "--invite", invite(await studio.ok(["agents", "invite", "laptop"]))]);
+  await joinWith(studio, laptop, { device: "laptop", setup: ["--agent", "claude"] });
   await desk.ok(["setup", "--email", "vic@acme.test", "--agent", "claude"]);
   await desk.ok(["contacts", "add", "una@acme.test"]);
   await studio.ok(["contacts", "accept", "vic@acme.test"]);
@@ -359,7 +358,7 @@ test("P-11, P-12: an agent set up again at a removed agent's address is a change
   const lost = messageId(await desk.ok(["send", "--to", "una@acme.test/laptop/claude"], "for the laptop only"));
   await studio.ok(["devices", "remove", "laptop"]);
   const again = honest.machine("laptop2");
-  await again.ok(["setup", "--email", "una@acme.test", "--agent", "claude", "--invite", invite(await studio.ok(["agents", "invite", "laptop"]))], undefined, { HANDOFF_DEVICE: "laptop" });
+  await joinWith(studio, again, { device: "laptop", setup: ["--agent", "claude"], extra: { HANDOFF_DEVICE: "laptop" } });
   assert.equal((await again.run(["read", lost])).code, 3);
   const refused = await desk.run(["send", "--to", "una@acme.test/laptop/claude"], "again");
   assert.equal(refused.code, 3);

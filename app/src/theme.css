@@ -1227,3 +1227,8 @@ input:focus-visible,
 .menu > button.labelled:hover {
   background: none;
 }
+
+/* A field in Add an AI whose text is not a name yet. */
+.field.bad-field {
+  border-color: var(--warning);
+}

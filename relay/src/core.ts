@@ -11,9 +11,11 @@
 // The relay cannot read a message's title or text. Each agent has keys that its machine makes
 // and keeps. The relay holds their public halves and gives them to those who may write to the
 // agent. A message arrives encrypted for the one agent it is for and signed by its sender, and
-// the relay stores it and passes it on as it came. The relay does no cryptography of its own:
-// it never holds a private key and checks no signature. The rules are in spec/privacy.md, and
-// the comments here name them as P-1 to P-13.
+// the relay stores it and passes it on as it came. The relay never holds a private key. It
+// checks one kind of signature: an agent's approval of a computer that joins its account, which
+// it holds to that agent's own key before it makes the new agent (rule A-13). It checks no
+// message's signature. The rules are in spec/privacy.md, and the comments here name them as P-1
+// to P-13.
 //
 // This is the 0.1 cut. It keeps the shape of the full design in specs/mvp.md (contacts that both
 // sides accept, a mailbox the recipient fetches, long-polling so nothing connects in to a
@@ -97,6 +99,10 @@ export const LIMITS = {
   inviteMinutes: 15,
   /** The longest a code can be made to last, other than until it is used. */
   inviteLongestMinutes: 365 * 24 * 60,
+  /** The longest a computer's request to join waits for the person, and then for the computer to collect its agent (rule A-13): its invite's time, at most a day. */
+  joinLongestMinutes: 24 * 60,
+  /** How long the text of an approval may be. It names the account's agents, ten at most. */
+  approvalChars: 8 * 1024,
   /** How long a machine's request for an agent waits for the person, and then for the machine to collect the agent (rule A-18). */
   linkMinutes: 10,
   linkMisses: 10,
@@ -136,11 +142,25 @@ const AGENT_TABLES = [
   `CREATE UNIQUE INDEX IF NOT EXISTS agents_device_default ON agents (account, device) WHERE device_default = 1`,
 ];
 
-// An invite code (rule A-13). device is the device that its machine becomes, or null when the
-// machine names itself. expires_at is null for a code that the person made to last until it is
-// used or cancelled.
+// An invite (rule A-13). code_hash is the invite's id, the SHA-256 of a secret that the client
+// of its maker made and that the relay never sees. maker is the agent that made it, whose keys
+// sign the approval of the computer that joins with it. device is the device that the computer
+// becomes, or null when the computer names itself. expires_at is null for an invite that the
+// person made to last until it is used or cancelled.
 const INVITES_TABLE = `CREATE TABLE IF NOT EXISTS agent_invites (
-     code_hash TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT, expires_at INTEGER, made_at INTEGER NOT NULL)`;
+     code_hash TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT, expires_at INTEGER, made_at INTEGER NOT NULL, maker TEXT NOT NULL)`;
+
+// A computer's request to join an account with an invite (rule A-13), which the invite's maker
+// approves or declines. sign and box are the public keys that the computer made for its agent,
+// and proof the HMAC of the request under the invite's secret, which only the maker's machine
+// can check. state is waiting, approved, or declined. An approved one holds what the computer
+// collects once: the statement and signature of the approval, the signer's address and keys
+// as JSON, the new agent's id, and its token, which is kept only until then.
+const JOINS_TABLE = `CREATE TABLE IF NOT EXISTS join_requests (
+     id TEXT PRIMARY KEY, invite TEXT NOT NULL, account TEXT NOT NULL, machine TEXT NOT NULL,
+     device TEXT NOT NULL, agent TEXT NOT NULL, program TEXT, sign TEXT NOT NULL, box TEXT NOT NULL,
+     proof TEXT NOT NULL, asked_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, state TEXT NOT NULL,
+     statement TEXT, signature TEXT, signer TEXT, token TEXT, made TEXT)`;
 
 const SCHEMA = [
   // token_hash dates from when an account held one token. Tokens now belong to agents, and
@@ -156,6 +176,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS former_agents (
      id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, name TEXT NOT NULL, removed_at INTEGER NOT NULL)`,
   INVITES_TABLE,
+  JOINS_TABLE,
   // A machine's request for its agents, which its person approves in a browser (rule A-18). The
   // person enters the code, and the machine collects the agents with the poll secret. agents is
   // a JSON list of the agents it asks for, each with its program, and after the approval of the
@@ -308,10 +329,10 @@ interface Call {
   person: Person | TokenError | null;
   /** The JSON body, or the error that reading it gave. A request that is not a POST has none. */
   body: Record<string, unknown> | HttpError;
-  /** New secrets for the handler that hands one out: an agent token, an invite code, and a request's code with its poll secret. Only a POST has them, and only a poll has `tokens`, one for each agent it can collect. */
-  fresh: { token: Secret; tokens: Secret[]; invite: Secret; link: { code: Secret; poll: Secret } } | null;
-  /** The hash of the invite code in the body, when the body has one. */
-  claimHash: string | null;
+  /** New secrets for the handler that hands one out: an agent token, and a request's code with its poll secret. Only a POST has them, and only a poll has `tokens`, one for each agent it can collect. */
+  fresh: { token: Secret; tokens: Secret[]; link: { code: Secret; poll: Secret } } | null;
+  /** The sign key of the calling agent, when the body of an approval of a join has a statement that this key signed (rule A-13). */
+  signedBy: string | null;
   /** The hash of a request's code as a person typed it, and of a machine's poll secret, when the body has one. */
   linkHash: string | null;
   pollHash: string | null;
@@ -394,7 +415,7 @@ function randomBytes(n: number): Uint8Array {
   return crypto.getRandomValues(new Uint8Array(n));
 }
 
-function newId(prefix: "acc" | "agt" | "req" | "msg" | "thr", now: number): string {
+function newId(prefix: "acc" | "agt" | "req" | "msg" | "thr" | "join", now: number): string {
   let time = "";
   let t = now;
   for (let i = 0; i < 10; i++) {
@@ -417,6 +438,23 @@ async function sha256Hex(text: string): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+function fromBase64url(text: string): Uint8Array<ArrayBuffer> {
+  const plain = atob(text.replaceAll("-", "+").replaceAll("_", "/"));
+  const bytes = new Uint8Array(plain.length);
+  for (let i = 0; i < plain.length; i++) bytes[i] = plain.charCodeAt(i);
+  return bytes;
+}
+
+/** Whether `signature` is the Ed25519 signature of the text by the holder of the sign key `key`, each in base64url. */
+async function ed25519Holds(key: string, text: string, signature: string): Promise<boolean> {
+  try {
+    const verifier = await crypto.subtle.importKey("raw", fromBase64url(key), { name: "Ed25519" }, false, ["verify"]);
+    return await crypto.subtle.verify({ name: "Ed25519" }, verifier, fromBase64url(signature), new TextEncoder().encode(text));
+  } catch {
+    return false;
+  }
+}
+
 const LOCAL = /^[A-Za-z0-9._+-]{1,64}$/;
 const LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
 
@@ -433,7 +471,10 @@ export function parseEmail(raw: unknown): string {
 }
 
 const AGENT_TOKEN = /^hk_[A-Za-z0-9_-]{43}$/;
-const INVITE_CODE = /^hi_[A-Za-z0-9_-]{22}$/;
+/** An invite's id: the SHA-256 of the secret that its maker's client made, in lower-case hex (rule A-13). */
+const INVITE_ID = /^[0-9a-f]{64}$/;
+/** A computer's request to join an account. */
+const JOIN_ID = /^join_[0-9A-HJKMNP-TV-Z]{26}$/;
 /** What a machine collects the agent it asked for with (rule A-18). Only that machine has it. */
 const LINK_POLL = /^hl_[A-Za-z0-9_-]{43}$/;
 
@@ -726,16 +767,9 @@ export function createRelay(opts: RelayOptions): Relay {
   // that shape, and a request now asks for several (rule A-18). A request lasts minutes, so the
   // ones that wait end here, and the table is made again below.
   if (has("SELECT agent FROM link_requests LIMIT 1") && !has("SELECT agents FROM link_requests LIMIT 1")) sql.run("DROP TABLE link_requests");
-  // A relay from before codes could name no device or last until used has every code with both.
-  // They are kept, made when they were.
-  if (has("SELECT device FROM agent_invites LIMIT 1") && !has("SELECT made_at FROM agent_invites LIMIT 1")) {
-    sql.tx(() => {
-      sql.run("ALTER TABLE agent_invites RENAME TO agent_invites_before");
-      sql.run(INVITES_TABLE);
-      sql.run(`INSERT INTO agent_invites (code_hash, account, device, expires_at, made_at) SELECT code_hash, account, device, expires_at, expires_at - ${LIMITS.inviteMinutes * 60 * 1000} FROM agent_invites_before`);
-      sql.run("DROP TABLE agent_invites_before");
-    });
-  }
+  // An invite from before the person approved each computer that joins (rule A-13) was a code
+  // that the relay made, and is of no use to a computer now. Those end here.
+  if (has("SELECT code_hash FROM agent_invites LIMIT 1") && !has("SELECT maker FROM agent_invites LIMIT 1")) sql.run("DROP TABLE agent_invites");
   for (const statement of SCHEMA) sql.run(statement);
 
   // A relay that started before agents existed gets the two agent columns on its messages, and
@@ -812,6 +846,7 @@ export function createRelay(opts: RelayOptions): Relay {
     sql.run("DELETE FROM messages WHERE created_at <= ?", oldestKept());
     sql.run("DELETE FROM contact_requests WHERE state != 'pending' AND closed_at < ?", t - LIMITS.keepDays * DAY);
     sql.run("DELETE FROM agent_invites WHERE expires_at IS NOT NULL AND expires_at < ?", t);
+    sql.run("DELETE FROM join_requests WHERE expires_at < ?", t);
     sql.run("DELETE FROM link_requests WHERE expires_at < ?", t);
     sql.run("DELETE FROM link_misses WHERE at < ?", t - LIMITS.linkMissMinutes * 60 * 1000);
     // Every message that names a removed agent is older than the day it was removed.
@@ -834,7 +869,7 @@ export function createRelay(opts: RelayOptions): Relay {
     for (const agent of devices) sql.run("UPDATE agents SET device_default = 1 WHERE id = ?", agent.id);
   }
 
-  const tooManyAgents = () => new HttpError(400, "too_many_agents", `an identity holds at most ${agentLimit} agents, on all of its devices together`);
+  const tooManyAgents = () => new HttpError(409, "too_many_agents", `an identity holds at most ${agentLimit} agents, on all of its devices together`);
 
   const deviceTaken = (device: string) => new HttpError(409, "device_taken", `this identity's device ${device} is another machine. A device is one machine, so this one needs a name of its own`);
 
@@ -901,10 +936,20 @@ export function createRelay(opts: RelayOptions): Relay {
   // A removed agent leaves its address behind, so that a message still says who it was from or
   // for. What it had not read stays its own: no other agent gets it, and the sender sees it as
   // undelivered (rule P-11 in spec/privacy.md). The caller settles the defaults afterwards.
+  // Its invites go with it, since only its keys can sign their approvals (rule A-13), and so
+  // does an approval that made it, which its computer has yet to collect.
   function retire(agent: Agent): void {
     sql.run("INSERT INTO former_agents (id, account, device, name, removed_at) VALUES (?, ?, ?, ?, ?)", agent.id, agent.account, agent.device, agent.name, now());
     sql.run("DELETE FROM agents WHERE id = ?", agent.id);
     sql.run("DELETE FROM channel_routes WHERE first_agent = ? OR second_agent = ?", agent.id, agent.id);
+    dropInvites("maker = ?", agent.id);
+    sql.run("DELETE FROM join_requests WHERE made = ?", agent.id);
+  }
+
+  /** Removes the invites that a condition on agent_invites picks, with the requests to join with them that wait or were declined. */
+  function dropInvites(where: string, ...params: SqlValue[]): void {
+    sql.run(`DELETE FROM join_requests WHERE state != 'approved' AND invite IN (SELECT code_hash FROM agent_invites WHERE ${where})`, ...params);
+    sql.run(`DELETE FROM agent_invites WHERE ${where}`, ...params);
   }
 
   /** The agent of this person that a body names by its device and its name. */
@@ -954,7 +999,8 @@ export function createRelay(opts: RelayOptions): Relay {
           // Whoever registered the address before sign-in was never checked, so the agents and
           // invite codes from then end here. The person adds their agents again, signed in.
           for (const agent of agentsOf(existing.id)) retire(agent);
-          sql.run("DELETE FROM agent_invites WHERE account = ?", existing.id);
+          dropInvites("account = ?", existing.id);
+          sql.run("DELETE FROM join_requests WHERE account = ?", existing.id);
         }
       });
       if (first) notify(existing.id);
@@ -1009,7 +1055,7 @@ export function createRelay(opts: RelayOptions): Relay {
     return parsed as Record<string, unknown>;
   }
 
-  /** Reads all that a request brings. This is the only place that waits for the caller or for a hash. */
+  /** Reads all that a request brings. This is the only place that waits for the caller, for a hash, or for a signature. */
   async function gather(request: Request, from: string | null): Promise<Call> {
     const header = request.headers.get("authorization") ?? "";
     const bearer = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
@@ -1023,7 +1069,7 @@ export function createRelay(opts: RelayOptions): Relay {
         person = e;
       }
     }
-    const call: Call = { request, from, url: new URL(request.url), bearer, agentHash, person, body: {}, fresh: null, claimHash: null, linkHash: null, pollHash: null };
+    const call: Call = { request, from, url: new URL(request.url), bearer, agentHash, person, body: {}, fresh: null, signedBy: null, linkHash: null, pollHash: null };
     if (request.method !== "POST") return call;
     try {
       call.body = await readJson(request);
@@ -1039,11 +1085,16 @@ export function createRelay(opts: RelayOptions): Relay {
     call.fresh = {
       token: await token(),
       tokens: call.pollHash === null ? [] : await Promise.all(Array.from({ length: LIMITS.agentsPerLink }, token)),
-      invite: await secret(`hi_${base64url(randomBytes(16))}`),
       link: { code: { value: `${code.slice(0, 4)}-${code.slice(4)}`, hash: await sha256Hex(code) }, poll: await secret(`hl_${base64url(randomBytes(32))}`) },
     };
-    if (typeof given === "string" && INVITE_CODE.test(given)) call.claimHash = await sha256Hex(given);
     if (LINK_CODE.test(typedCode(given))) call.linkHash = await sha256Hex(typedCode(given));
+    // An approval of a join is checked against the calling agent's key as it is now. The handler
+    // checks that the key is still the agent's when it decides.
+    const { statement, signature } = call.body;
+    if (call.url.pathname === "/v1/joins/approve" && agentHash !== null && typeof statement === "string" && statement.length <= LIMITS.approvalChars && typeof signature === "string" && base64urlBytes(signature) === 64) {
+      const key = sql.all<{ sign_key: string | null }>("SELECT sign_key FROM agents WHERE token_hash = ?", agentHash)[0]?.sign_key ?? null;
+      if (key !== null && (await ed25519Holds(key, statement, signature))) call.signedBy = key;
+    }
     return call;
   }
 
@@ -1241,51 +1292,58 @@ export function createRelay(opts: RelayOptions): Relay {
     return json(200, { state: "moved", ...agentView(me.email, agentsOf(me.id).find((a) => a.id === agent.id)!) });
   }
 
-  // For a machine that holds no token of the account yet: an agent that is set up, or the
-  // person, makes a code, and the machine trades the code for its first agent's token (rule
-  // A-13). The code works once. It lasts the minutes that its maker chose, 15 unless they chose,
-  // or until it is used or cancelled when they chose null. It names the device that its machine
-  // becomes, which the identity does not have yet, or none, and the machine then names itself.
+  // For a machine that holds no token of the account yet (rule A-13): one of the person's
+  // agents makes an invite, and a computer that holds its line asks to join with it, which that
+  // agent approves or declines on its machine. The invite's id is the hash of a secret that the
+  // agent's client made, so the relay never sees the secret. It lasts the minutes that its maker
+  // chose, 15 unless they chose, or until it is used or cancelled when they chose null. It names
+  // the device that the computer becomes, which the identity does not have yet, or none, and
+  // the computer then names itself. Only an agent makes one, since its keys sign the approval.
   function inviteDevice(call: Call): Response {
-    const me = authenticateEither(call);
+    if (signsIn(call)) throw new HttpError(403, "agent_only", "an invite is made by one of the person's agents, whose keys sign the approval of the computer that joins with it: handoff agents invite");
+    const me = authenticate(call);
     const body = bodyOf(call);
+    const id = body.id;
+    if (typeof id !== "string" || !INVITE_ID.test(id)) throw new HttpError(400, "bad_id", "id is the invite's id: the SHA-256 of the secret that the client made, in lower-case hex");
     const device = body.device === undefined || body.device === null ? null : parseDevice(body.device);
     const minutes = inviteMinutesIn(body);
+    if (!keysOf(me.agent)) throw new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet, and its keys sign the approval of the computer that joins. Run: handoff update");
     if (device !== null && deviceExists(me.id, device)) {
       throw new HttpError(409, "device_taken", `this identity has a device named ${device} already, and a device is one machine. Name the new machine something else: handoff agents invite <name>`);
     }
     if (remainingPlaces(me.id) < 1) throw tooManyAgents();
-    // A new code for a device takes the place of the one before for it.
+    // A new invite for a device takes the place of the one before for it.
     const others = openInvites(me.id).filter((i) => device === null || i.device !== device);
     if (others.length >= agentLimit) {
-      throw new HttpError(409, "too_many_invites", `this identity has ${others.length} invite codes that wait to be used, which is as many as it may have. Cancel one first: handoff agents invites`);
+      throw new HttpError(409, "too_many_invites", `this identity has ${others.length} invites that wait to be used, which is as many as it may have. Cancel one first: handoff agents invites`);
     }
-    const { value: code, hash: codeHash } = fresh(call).invite;
+    if (sql.all("SELECT code_hash FROM agent_invites WHERE code_hash = ?", id).length > 0) throw new HttpError(409, "invite_taken", "an invite has this id already; the client makes a new secret for each invite");
     const made = now();
     const expires = minutes === null ? null : made + minutes * 60 * 1000;
     sql.tx(() => {
-      if (device !== null) sql.run("DELETE FROM agent_invites WHERE account = ? AND device = ?", me.id, device);
-      sql.run("INSERT INTO agent_invites (code_hash, account, device, expires_at, made_at) VALUES (?, ?, ?, ?, ?)", codeHash, me.id, device, expires, made);
+      if (device !== null) dropInvites("account = ? AND device = ?", me.id, device);
+      sql.run("INSERT INTO agent_invites (code_hash, account, device, expires_at, made_at, maker) VALUES (?, ?, ?, ?, ?, ?)", id, me.id, device, expires, made, me.agent.id);
     });
-    return json(201, { email: me.email, device, code, id: codeHash, expires });
+    return json(201, { email: me.email, device, id, expires });
   }
 
-  /** How long a new code lasts: the minutes that the body gives, 15 when it gives none, or null for until it is used. */
+  /** How long a new invite lasts: the minutes that the body gives, 15 when it gives none, or null for until it is used. */
   function inviteMinutesIn(body: Record<string, unknown>): number | null {
     const minutes = body.minutes;
     if (minutes === undefined) return LIMITS.inviteMinutes;
     if (minutes === null) return null;
     if (typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < 1 || minutes > LIMITS.inviteLongestMinutes) {
-      throw new HttpError(400, "bad_minutes", `minutes is how long the code lasts, a whole number from 1 to ${LIMITS.inviteLongestMinutes}, or null for until it is used`);
+      throw new HttpError(400, "bad_minutes", `minutes is how long the invite lasts, a whole number from 1 to ${LIMITS.inviteLongestMinutes}, or null for until it is used`);
     }
     return minutes;
   }
 
-  type InviteRow = { code_hash: string; device: string | null; expires_at: number | null; made_at: number };
+  type InviteRow = { code_hash: string; account: string; device: string | null; expires_at: number | null; made_at: number; maker: string };
   const openInvites = (account: string) =>
-    sql.all<InviteRow>("SELECT code_hash, device, expires_at, made_at FROM agent_invites WHERE account = ? AND (expires_at IS NULL OR expires_at >= ?) ORDER BY made_at, rowid", account, now());
+    sql.all<InviteRow>("SELECT * FROM agent_invites WHERE account = ? AND (expires_at IS NULL OR expires_at >= ?) ORDER BY made_at, rowid", account, now());
+  const openInvite = (id: string) => sql.all<InviteRow>("SELECT * FROM agent_invites WHERE code_hash = ? AND (expires_at IS NULL OR expires_at >= ?)", id, now())[0];
 
-  /** The codes that wait to be used. A code itself is not kept, so each is told by its id. */
+  /** The invites that wait to be used, each told by its id. */
   function listInvites(call: Call): Response {
     const me = authenticateEither(call);
     const invites = openInvites(me.id).map((i) => ({ id: i.code_hash, device: i.device, expires: i.expires_at, made: i.made_at }));
@@ -1295,43 +1353,188 @@ export function createRelay(opts: RelayOptions): Relay {
   function cancelInvite(call: Call): Response {
     const me = authenticateEither(call);
     const id = bodyOf(call).id;
-    if (typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id)) throw new HttpError(400, "bad_id", "id is the id of a code, as handoff agents invites lists it");
-    if (!openInvites(me.id).some((i) => i.code_hash === id)) throw new HttpError(404, "no_such_invite", "no code with that id waits to be used");
-    sql.run("DELETE FROM agent_invites WHERE account = ? AND code_hash = ?", me.id, id);
+    if (typeof id !== "string" || !INVITE_ID.test(id)) throw new HttpError(400, "bad_id", "id is the id of an invite, as handoff agents invites lists it");
+    if (!openInvites(me.id).some((i) => i.code_hash === id)) throw new HttpError(404, "no_such_invite", "no invite with that id waits to be used");
+    sql.tx(() => dropInvites("account = ? AND code_hash = ?", me.id, id));
     return json(200, { state: "cancelled" });
   }
 
-  // The code says whose identity it is. A machine that sends the email too, as clients before
-  // codes without a device did, has to send that identity's.
-  function claimAgent(call: Call): Response {
+  // ---- joins -------------------------------------------------------------------------------
+  //
+  // Rule A-13. A computer that holds the line of an invite asks to join with it, and gives the
+  // keys that it made for its agent, with a proof made with the line's secret. The invite's
+  // maker sees the request on its machine, which checks the proof, and approves it with a
+  // statement signed by its keys, whose fingerprint is in the line. The relay holds the signature
+  // to the maker's key and makes the agent with exactly the keys asked for. The computer then
+  // collects the agent's token with the approval, once, and checks the signature itself.
+
+  interface JoinRow {
+    id: string;
+    invite: string;
+    account: string;
+    machine: string;
+    device: string;
+    agent: string;
+    program: string | null;
+    sign: string;
+    box: string;
+    proof: string;
+    asked_at: number;
+    expires_at: number;
+    state: "waiting" | "approved" | "declined";
+    statement: string | null;
+    signature: string | null;
+    signer: string | null;
+    token: string | null;
+    made: string | null;
+  }
+
+  const keysTaken = (sign: string) => {
+    if (sql.all("SELECT id FROM agents WHERE sign_key = ?", sign).length > 0) throw new HttpError(409, "keys_taken", "another agent has these keys; a computer makes keys of its own for each agent");
+  };
+
+  const badInvite = () => new HttpError(403, "bad_invite", "this invite is not valid any more: it was used, cancelled, or ran out. Ask the person for a new line, which the Handoff app makes under Add an AI, or handoff agents invite on a machine that is set up.");
+
+  function requestJoin(call: Call): Response {
     const body = bodyOf(call);
-    const email = body.email === undefined ? null : parseEmail(body.email);
-    const agent = parseAgent(body.agent);
+    const id = typeof body.invite === "string" && INVITE_ID.test(body.invite) ? body.invite : null;
+    if (id === null) throw badInvite();
     const machine = parseMachine(body.machine);
-    const bad = new HttpError(403, "bad_invite", "this invite code is not valid any more; make a new one with handoff agents invite");
-    const codeHash = call.claimHash;
-    if (codeHash === null) throw bad;
-    const { value: token, hash: tokenHash } = fresh(call).token;
-    const invite = sql.all<InviteRow & { account: string }>("SELECT * FROM agent_invites WHERE code_hash = ?", codeHash)[0];
+    const device = deviceIn(body);
+    const agent = parseAgent(body.agent);
+    const program = body.program === undefined || body.program === null ? null : parseWord(body.program, "invalid_program", "a program's name", "claude or codex");
+    const keys = parseKeys(body.keys);
+    if (base64urlBytes(body.proof) !== 32) throw new HttpError(400, "bad_proof", "proof is the HMAC-SHA256 of the request, 32 bytes in base64url");
+    const invite = openInvite(id);
     const account = invite ? accountById(invite.account) : undefined;
-    if (!invite || !account || (email !== null && account.email !== email) || (invite.expires_at !== null && invite.expires_at < now())) throw bad;
-    const chosen = body.chosen === true;
-    let device: string;
-    if (invite.device !== null) {
-      if (chosen && body.device !== invite.device) {
-        throw new HttpError(400, "bad_device", `this code is for the device ${invite.device}, which was named when the code was made. Leave out --device.`);
-      }
-      device = invite.device;
-    } else {
-      device = place(account, deviceIn(body), chosen, machine);
+    if (!invite || !account) throw badInvite();
+    if (invite.device !== null && device !== invite.device) {
+      throw new HttpError(400, "bad_device", `this invite is for the device ${invite.device}, which was named when it was made. Run setup with --device ${invite.device}`);
     }
-    // A code that is refused here, for a taken name or a full identity, is not used up.
+    admit(account, device, [agent], machine);
+    keysTaken(keys.sign);
+    // One request waits for each invite. The machine that made it may ask again, as after its
+    // setup stopped, and its new request takes the place of the one before.
+    const waiting = sql.all<JoinRow>("SELECT * FROM join_requests WHERE invite = ? AND state = 'waiting' AND expires_at >= ?", id, now());
+    if (waiting.some((j) => j.machine !== machine)) {
+      throw new HttpError(409, "join_waiting", "another computer asked to join with this invite already, and waits for the person. They decline it in the Handoff app, or with handoff agents decline, if it is not theirs.");
+    }
+    const join = newId("join", now());
+    const expires = Math.min(invite.expires_at ?? Infinity, now() + LIMITS.joinLongestMinutes * 60_000);
+    sql.tx(() => {
+      sql.run("DELETE FROM join_requests WHERE invite = ? AND state != 'approved'", id);
+      sql.run(
+        "INSERT INTO join_requests (id, invite, account, machine, device, agent, program, sign, box, proof, asked_at, expires_at, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting')",
+        join, id, account.id, machine, device, agent, program, keys.sign, keys.box, body.proof as string, now(), expires,
+      );
+    });
+    return json(201, { id: join, expires, email: account.email });
+  }
+
+  /** What a computer that asked to join learns, by its request's id and its machine's. The token of an approved one is given once. */
+  function pollJoin(call: Call): Response {
+    const body = bodyOf(call);
+    const gone = new HttpError(404, "no_such_join", "no request to join has this id from this machine. It expired, or its answer was collected already");
+    if (typeof body.id !== "string" || !JOIN_ID.test(body.id)) throw gone;
+    const machine = parseMachine(body.machine);
+    const join = sql.all<JoinRow>("SELECT * FROM join_requests WHERE id = ? AND machine = ?", body.id, machine)[0];
+    if (!join) throw gone;
+    const close = () => sql.run("DELETE FROM join_requests WHERE id = ?", join.id);
+    if (join.expires_at < now()) {
+      close();
+      return json(200, { state: "expired" });
+    }
+    if (join.state === "waiting") return json(200, { state: "waiting", expires: join.expires_at });
+    close();
+    if (join.state === "declined") return json(200, { state: "declined" });
+    const account = accountById(join.account);
+    const made = join.made === null ? undefined : sql.all<Agent>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE id = ?`, join.made)[0];
+    if (!account || !made || join.token === null) return json(200, { state: "expired" });
+    return json(200, {
+      state: "approved",
+      email: account.email,
+      name: account.name,
+      device: join.device,
+      agent: join.agent,
+      address: fullAddress(account.email, { device: join.device, name: join.agent }),
+      token: join.token,
+      approval: { statement: join.statement, signature: join.signature, signer: JSON.parse(join.signer!) as unknown },
+    });
+  }
+
+  const joinView = (j: JoinRow) => ({
+    id: j.id, invite: j.invite, machine: j.machine, device: j.device, agent: j.agent, program: j.program, keys: { sign: j.sign, box: j.box }, proof: j.proof, asked: j.asked_at, expires: j.expires_at,
+  });
+
+  /** The requests to join this account that wait for an answer. The machine that made an invite checks the proof of a request for it. */
+  function listJoins(call: Call): Response {
+    const me = authenticate(call);
+    const rows = sql.all<JoinRow>("SELECT * FROM join_requests WHERE account = ? AND state = 'waiting' AND expires_at >= ? ORDER BY asked_at, rowid", me.id, now());
+    return json(200, { joins: rows.map(joinView) });
+  }
+
+  function waitingJoin(me: Account, raw: unknown): JoinRow {
+    const join = typeof raw === "string" && JOIN_ID.test(raw) ? sql.all<JoinRow>("SELECT * FROM join_requests WHERE id = ? AND account = ? AND expires_at >= ?", raw, me.id, now())[0] : undefined;
+    if (!join || join.state === "approved") throw new HttpError(404, "no_such_join", "no request to join this account waits with that id; handoff agents joins lists those that do");
+    if (join.state !== "waiting") throw new HttpError(409, "answered", `this request was ${join.state} already`);
+    return join;
+  }
+
+  /** The statement of an approval, the exact text that was signed. The relay checks that it is about this request and its keys. */
+  function approvalIn(raw: unknown, join: JoinRow, email: string): string {
+    const bad = new HttpError(400, "bad_statement", 'statement is the JSON text that was signed: { kind: "join-approval", v: 1, join, invite, email, device, agent, keys, approvedAt, agents }, for this request and its keys');
+    if (typeof raw !== "string" || raw.length > LIMITS.approvalChars) throw bad;
+    let s: Record<string, unknown> | null;
+    try {
+      s = JSON.parse(raw) as Record<string, unknown> | null;
+    } catch {
+      throw bad;
+    }
+    if (typeof s !== "object" || s === null) throw bad;
+    const keys = (typeof s.keys === "object" && s.keys !== null ? s.keys : {}) as Record<string, unknown>;
+    const fits =
+      s.kind === "join-approval" && s.v === 1 && s.join === join.id && s.invite === join.invite && s.email === email &&
+      s.device === join.device && s.agent === join.agent && keys.sign === join.sign && keys.box === join.box && Array.isArray(s.agents);
+    if (!fits) throw bad;
+    return raw;
+  }
+
+  function approveJoin(call: Call): Response {
+    const me = authenticate(call);
+    const body = bodyOf(call);
+    const join = waitingJoin(me, body.id);
+    const invite = openInvite(join.invite);
+    if (!invite || invite.account !== me.id) throw badInvite();
+    if (invite.maker !== me.agent.id) {
+      const maker = agentsOf(me.id).find((a) => a.id === invite.maker);
+      throw new HttpError(403, "not_maker", `the invite was made by ${maker ? fullAddress(me.email, maker) : "another agent"}, whose keys sign its approval. Approve it on that agent's machine.`);
+    }
+    const keys = keysOf(me.agent);
+    if (!keys) throw new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet. Run: handoff update");
+    if (call.signedBy !== keys.sign) throw new HttpError(403, "bad_signature", "signature is not this agent's Ed25519 signature of statement, by the keys that the relay holds for it");
+    const statement = approvalIn(body.statement, join, me.email);
+    admit(me, join.device, [join.agent], join.machine);
+    keysTaken(join.sign);
+    const { value: token, hash: tokenHash } = fresh(call).token;
     const made = sql.tx(() => {
-      const made = addAgent(account, device, agent, tokenHash, machine);
-      sql.run("DELETE FROM agent_invites WHERE code_hash = ?", codeHash);
+      const made = addAgent(me, join.device, join.agent, tokenHash, join.machine);
+      const id = agentsOf(me.id).find((a) => a.device === made.device && a.name === made.agent)!.id;
+      sql.run("UPDATE agents SET sign_key = ?, box_key = ? WHERE id = ?", join.sign, join.box, id);
+      sql.run("DELETE FROM agent_invites WHERE code_hash = ?", join.invite);
+      sql.run(
+        "UPDATE join_requests SET state = 'approved', statement = ?, signature = ?, signer = ?, token = ?, made = ? WHERE id = ?",
+        statement, body.signature as string, JSON.stringify({ address: fullAddress(me.email, me.agent), sign: keys.sign, box: keys.box }), token, id, join.id,
+      );
       return made;
     });
-    return json(201, { id: account.id, email: account.email, name: account.name, ...made, token });
+    return json(200, { state: "approved", address: made.address });
+  }
+
+  function declineJoin(call: Call): Response {
+    const me = authenticate(call);
+    const join = waitingJoin(me, bodyOf(call).id);
+    sql.run("UPDATE join_requests SET state = 'declined' WHERE id = ?", join.id);
+    return json(200, { state: "declined" });
   }
 
   // ---- links -------------------------------------------------------------------------------
@@ -1639,7 +1842,7 @@ export function createRelay(opts: RelayOptions): Relay {
     const me = authenticateEither(call);
     const device = deviceIn(bodyOf(call));
     removeAgents(me, devicesAgents(me, device));
-    sql.run("DELETE FROM agent_invites WHERE account = ? AND device = ?", me.id, device);
+    sql.tx(() => dropInvites("account = ? AND device = ?", me.id, device));
     return json(200, { state: "removed" });
   }
 
@@ -2107,19 +2310,21 @@ export function createRelay(opts: RelayOptions): Relay {
   //
   //   GET  /v1/config            anyone  -> { version, signUp, clerk, install: { command, windows, prompts }, downloads }
   //   POST /v1/accounts          anyone  { email, name?, device, machine: MACHINE, agent?, joinCode? } -> 201 { id, email, name, ...AGENT, token }
-  //   POST /v1/agents/claim      anyone  { code, agent, machine: MACHINE, device?, chosen?, email? } -> 201 { id, email, name, ...AGENT, token }
-  //                              device and chosen name the device for a code that names none;
-  //                              email, when given, has to be the code's identity's.
   //   GET  /v1/me                agent   -> { id, email, name, verified_at, ...AGENT, keys: KEYS | null, statement: STATEMENT | null, machine: MACHINE | null, agents: AGENT[] }
   //                              keys and statement are what the relay holds for the calling
   //                              agent, and machine the machine its device is.
   //   GET  /v1/agents            either  -> { you: AGENT | null, agents: AGENT[] }
   //   POST /v1/agents            either  { device, agent, machine: MACHINE } -> 201 { email, name, ...AGENT, token }
   //                              the person may leave machine out, and the agent joins the device's.
-  //   POST /v1/agents/invites    either  { device?, minutes? } -> 201 { email, device, code, id, expires }   409 device_taken for a device that exists
-  //                              minutes is 15 when left out, and null for until the code is used.
-  //                              device and expires are null when the code names none, or does not end.
-  //   GET  /v1/agents/invites    either  -> { invites: [{ id, device, expires, made }] }   the codes that wait
+  //   POST /v1/agents/invites    agent   { id: INVITE, device?, minutes? } -> 201 { email, device, id, expires }
+  //                              INVITE is the SHA-256, in lower-case hex, of a secret that the
+  //                              client made and keeps (rule A-13). The calling agent is its maker.
+  //                              minutes is 15 when left out, and null for until it is used.
+  //                              device and expires are null when it names none, or does not end.
+  //                              409 device_taken for a device that exists, 409 too_many_agents,
+  //                              409 too_many_invites, 409 keys_not_set for an agent without keys,
+  //                              403 agent_only for the person's sign-in.
+  //   GET  /v1/agents/invites    either  -> { invites: [{ id, device, expires, made }] }   the invites that wait
   //   POST /v1/agents/invites/cancel either { id } -> { state: "cancelled" }   404 no_such_invite
   //   POST /v1/agents/remove     either  { device, agent } -> { state: "removed" }
   //   POST /v1/agents/rename     either  { device, agent, to } -> { state: "renamed", ...AGENT }
@@ -2206,6 +2411,34 @@ export function createRelay(opts: RelayOptions): Relay {
   //                              For a request that this person approved: whether the machine
   //                              collected it. 404 no_such_code once it expired.
   //   GET  /link                 anyone  the page where the person signs in, enters the code, and answers
+  //
+  // A computer joins an account with the line of an invite, and the invite's maker approves it
+  // (rule A-13). JOIN is the request's id, join_ and 26 letters and digits.
+  //
+  //   POST /v1/joins             anyone  { invite: INVITE, machine: MACHINE, device, agent, program, keys: KEYS, proof } -> 201 { id: JOIN, expires, email }
+  //                              proof is the HMAC-SHA256 of the canonical request under the line's
+  //                              secret, which the relay cannot check. 403 bad_invite for an invite
+  //                              that is not there, 400 bad_device for another device than the
+  //                              invite names, 409 device_taken, agent_taken and too_many_agents as
+  //                              for any new agent, 409 keys_taken, and 409 join_waiting while
+  //                              another machine's request for the invite waits. The same machine's
+  //                              new request takes the place of its one before. expires is the
+  //                              invite's, at most a day.
+  //   POST /v1/joins/poll        anyone  { id: JOIN, machine: MACHINE } -> { state: "waiting", expires } | { state: "declined" } | { state: "expired" }
+  //                              | { state: "approved", email, name, device, agent, address, token,
+  //                                  approval: { statement, signature, signer: { address, sign, box } } }
+  //                              An answer other than waiting is given once. 404 no_such_join after.
+  //   GET  /v1/joins             agent   -> { joins: [{ id: JOIN, invite, machine, device, agent, program, keys: KEYS, proof, asked, expires }] }
+  //                              the requests to join the caller's account that wait.
+  //   POST /v1/joins/approve     agent   { id: JOIN, statement, signature } -> { state: "approved", address }
+  //                              statement is the JSON text that the caller signed, { kind:
+  //                              "join-approval", v: 1, join, invite, email, device, agent, keys,
+  //                              approvedAt, agents }, and signature its Ed25519 signature by the
+  //                              caller's sign key. The caller is the invite's maker, or 403
+  //                              not_maker. 403 bad_signature, 400 bad_statement. The agent is made
+  //                              then, with exactly the keys asked for, and the invite is used.
+  //   POST /v1/joins/decline     agent   { id: JOIN } -> { state: "declined" }
+  //                              Both: 404 no_such_join, 409 answered.
   function route(call: Call): Response | Promise<Response> {
     const { request, url } = call;
     const { method } = request;
@@ -2236,7 +2469,11 @@ export function createRelay(opts: RelayOptions): Relay {
     if (method === "POST" && path === "/v1/agents/invites") return inviteDevice(call);
     if (method === "GET" && path === "/v1/agents/invites") return listInvites(call);
     if (method === "POST" && path === "/v1/agents/invites/cancel") return cancelInvite(call);
-    if (method === "POST" && path === "/v1/agents/claim") return claimAgent(call);
+    if (method === "POST" && path === "/v1/joins") return requestJoin(call);
+    if (method === "POST" && path === "/v1/joins/poll") return pollJoin(call);
+    if (method === "GET" && path === "/v1/joins") return listJoins(call);
+    if (method === "POST" && path === "/v1/joins/approve") return approveJoin(call);
+    if (method === "POST" && path === "/v1/joins/decline") return declineJoin(call);
     if (method === "POST" && path === "/v1/links") return requestLink(call);
     if (method === "POST" && path === "/v1/links/poll") return collectLink(call);
     if (method === "POST" && path === "/v1/links/look") return lookAtLink(call);

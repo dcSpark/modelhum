@@ -24,8 +24,12 @@ const STALE_MS = 90_000;
 /** Without a watcher, hooks ask the relay themselves, at most this often. */
 const RELAY_CHECK_EVERY_MS = 60_000;
 const RELAY_CHECK_TIMEOUT_MS = 1500;
-/** A session is woken at most this often. */
+/** A session is woken at most this often for a message that is not on its channels. */
 const WAKE_EVERY_MS = 120_000;
+/** A message on a channel that the session holds is part of a conversation the person started, so it wakes the session again soon. */
+const CHANNEL_WAKE_EVERY_MS = 5_000;
+/** Without a watcher, a waiter asks the relay itself, at most this often for each agent. */
+const WAITER_RELAY_EVERY_MS = Number(process.env.HANDOFF_WAITER_RELAY_MS ?? 5_000);
 /** A prompt event this soon after a wake is taken to be the wake itself, not the person typing. */
 const WAKE_GRACE_MS = Number(process.env.HANDOFF_WAKE_GRACE_MS ?? 5000);
 const WAITER_POLL_MS = Number(process.env.HANDOFF_WAITER_POLL_MS ?? 1500);
@@ -473,15 +477,15 @@ function takeUnheard(state: SessionState, snap: Snapshot): { items: Item[]; requ
   return { items, requests };
 }
 
-/** What is unread now: from the watcher when it is running, otherwise from the relay. */
-async function currentSnapshot(config: Config): Promise<Snapshot | null> {
+/** What is unread now: from the watcher when it is running, otherwise from the relay, asked at most once in every ms. */
+async function currentSnapshot(config: Config, every = RELAY_CHECK_EVERY_MS): Promise<Snapshot | null> {
   const watching = freshWatch(config);
   if (watching) return watching;
   // The last answer from the relay is kept for each agent.
   type Check = Partial<Snapshot> & { at?: number; email?: string; failed?: boolean };
   const checks = readJson<Record<string, Check>>(cacheFile()) ?? {};
   const cached = checks[config.agent];
-  if (cached && cached.email === config.email && Date.now() - (cached.at ?? 0) < RELAY_CHECK_EVERY_MS) {
+  if (cached && cached.email === config.email && Date.now() - (cached.at ?? 0) < every) {
     return cached.failed ? null : cleanSnapshot(cached);
   }
   const keep = (check: Check) => writeAtomic(cacheFile(), JSON.stringify({ ...(readJson<Record<string, Check>>(cacheFile()) ?? {}), [config.agent]: { at: Date.now(), email: config.email, ...check } }));
@@ -550,8 +554,9 @@ async function hookWaiter(config: Config, session: string): Promise<void> {
   while (Date.now() < deadline) {
     await sleep(WAITER_POLL_MS);
     if (readText(waiterFile(session)) !== String(process.pid)) return;
-    const snap = freshWatch(config);
-    if (!snap) continue; // Only the watcher's state can wake a session.
+    // Without a watcher, as over SSH where launchd does not start one, the waiter asks the relay.
+    const snap = await currentSnapshot(config, WAITER_RELAY_EVERY_MS);
+    if (!snap) continue;
     // Only the session the person used last wakes, and a session for a message on a channel that
     // it holds. A message on a channel that another session holds wakes no other (rule A-21).
     const seen = seenBy(loadEnds(), config, session, snap);
@@ -560,12 +565,13 @@ async function hookWaiter(config: Config, session: string): Promise<void> {
     const news = await updateSession(session, (state) => {
       // A session that the person did not use last hears now of its channels, and of the rest at its next prompt.
       const mine = last ? seen.snap : { unread: seen.snap.unread.filter((i) => seen.held.has(i.thread) || state.heard.includes(i.id)), requests: state.requestsHeard };
-      const pending = mine.unread.some((i) => !state.heard.includes(i.id)) || mine.requests > state.requestsHeard;
-      if (!pending || Date.now() - state.lastWake < WAKE_EVERY_MS) return null;
-      const unheard = takeUnheard(state, mine);
+      const fresh = mine.unread.filter((i) => !state.heard.includes(i.id));
+      const requests = mine.requests > state.requestsHeard;
       // The person connected this session to the other end of its channels, so a message there is
       // this session's to read. Anything else waits until the person types.
-      const onChannels = unheard.requests === 0 && unheard.items.length > 0 && unheard.items.every((i) => seen.held.has(i.thread));
+      const onChannels = !requests && fresh.length > 0 && fresh.every((i) => seen.held.has(i.thread));
+      if ((fresh.length === 0 && !requests) || Date.now() - state.lastWake < (onChannels ? CHANNEL_WAKE_EVERY_MS : WAKE_EVERY_MS)) return null;
+      const unheard = takeUnheard(state, mine);
       if (!onChannels) {
         state.woken = true;
         state.wokenAt = Date.now();

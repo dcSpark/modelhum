@@ -127,9 +127,13 @@ interface Seen {
   signingIn: boolean;
   /** What the tray shows: the number next to its icon, or "", and its tooltip. */
   tray: { title: string; tooltip: string };
-  /** The line in Add an AI for the first program, with its invite code, and the codes that wait. */
+  /** The line in Add an AI, with its invite and the names that are good, what each name field says about what was typed in it, and the codes that wait. */
   aiLine: string;
+  aiLineProblems: { ai: string; computer: string };
   waitingCodes: { device: string; lasting: boolean }[];
+  /** The computers that ask to join with a line from Add an AI. verified is null for a line made on another computer. */
+  joins: { id: string; device: string; agent: string; verified: boolean | null }[];
+  joinsProblem: string;
 }
 
 /** A person who is signed in, as the app sees one: a token from the sign-in service. */
@@ -257,14 +261,17 @@ const asPerson = (token: string, path: string, body: object) =>
 
 /**
  * Sets this machine up as a device of the signed-in person, with its first agent, as a test does
- * without the browser: the person makes an invite code for its device, and setup uses it.
+ * without the browser: setup shows its code, and the person approves it signed in (rule A-18).
+ * An invite needs an agent to make it, so a first machine is set up this way.
  */
 async function setUp(who: ReturnType<typeof machine>, token: string, agent: string, extra: Record<string, string> = {}): Promise<void> {
-  const { device } = JSON.parse(await who.ok(["status", "--json"])) as { device: string };
-  const invite = await asPerson(token, "/v1/agents/invites", { device });
-  assert.equal(invite.status, 201, await invite.clone().text());
-  const { email, code } = (await invite.json()) as { email: string; code: string };
-  await who.ok(["setup", "--email", email, "--invite", code, "--agent", agent], undefined, extra);
+  const asking = who.start(["setup", "--agent", agent, "--no-browser", "--wait", "120"], undefined, extra);
+  const code = await until(() => /enter this code:\n {2}([A-Z]{4}-[A-Z]{4})\n/.exec(asking.output().stdout)?.[1] ?? (asking.ended() && assert.fail(`setup ended: ${asking.output().stderr}`)), "the code");
+  const seen = (await (await asPerson(token, "/v1/links/look", { code })).json()) as { address: string; agents: { agent: string }[] };
+  const answered = await asPerson(token, "/v1/links/answer", { code, approve: true, address: seen.address, agents: seen.agents.map((a) => a.agent) });
+  assert.equal(answered.status, 200, await answered.clone().text());
+  const done = await asking.done;
+  assert.equal(done.code, 0, `setup failed: ${done.stderr}${done.stdout}`);
 }
 
 const ana = machine("ana");
@@ -387,10 +394,51 @@ test("devices: the person sets this computer up in the app, and approves another
   // The line carries an invite code that names no device, so it joins whatever computer the AI
   // runs on. The person picks how long it lasts, here until it is used, and can cancel it.
   const lasting = await press(hal, token(), "make-ai-code", "never");
-  // One line for every AI: it puts its own program in --harness. It names the email the AI's
-  // address goes under, so a person with two emails sees which one the code is for.
-  assert.match(lasting.aiLine, /^Handoff lets my AI agents send each other encrypted messages\. Install it for me, and give yourself your own address under hal@acme\.test with the invite code in this command, with PROGRAM replaced by the program you run in \(claude, codex, grok, muse, openclaw, or hermes\): `curl -fsSL \S+\/install\.sh \| sh -s -- --join hi_[A-Za-z0-9_-]{22} --harness PROGRAM`/);
+  // One line for every AI: it puts its own program in --harness, and it names the email the AI's
+  // address goes under. The token holds the invite's
+  // secret and the fingerprint of the keys of the agent here, which approves the computer.
+  assert.match(lasting.aiLine, /^Handoff lets my AI agents send each other encrypted messages\. Install it for me, and give yourself your own address under hal@acme\.test with the invite in this command, with PROGRAM replaced by the program you run in \(claude, codex, grok, muse, openclaw, or hermes\): `curl -fsSL \S+\/install\.sh \| sh -s -- --join hi_[A-Za-z0-9_-]{22}\.[0-9A-HJKMNP-TV-Z]{16} --harness PROGRAM`/);
   assert.ok(lasting.waitingCodes.some((c) => c.device === "" && c.lasting), JSON.stringify(lasting.waitingCodes));
+
+  // The person can name the AI and its computer. A name goes into the line, and what is not one
+  // says why in its field and stays out of the line.
+  const named = await press(hal, token(), "make-ai-code", "15", "--ai-name", "scout", "--computer-name", "vm");
+  assert.match(named.aiLine, / --join hi_\S+ --harness PROGRAM --ai-name scout --computer-name vm`/);
+  assert.deepEqual(named.aiLineProblems, { ai: "", computer: "" });
+  const wrong = await press(hal, token(), "make-ai-code", "15", "--ai-name", "my ai", "--computer-name", "-vm");
+  assert.match(wrong.aiLine, / --join hi_\S+ --harness PROGRAM`/);
+  assert.deepEqual(wrong.aiLineProblems, { ai: "Use only a-z, 0-9 and hyphens.", computer: "Don't start or end with a hyphen." });
+
+  // An AI on a computer that is not Hal's yet joins with the line, as the installer runs setup
+  // with its names. Its setup asks and waits. Devices lists the request, the menu has a row for
+  // it, and a notification tells of it once.
+  const vm = machine("vm");
+  const joining = vm.start(["setup", "--invite", / --join (\S+) /.exec(named.aiLine)![1]!, "--harness", "grok", "--agent", "scout", "--device", "vm"]);
+  await until(() => /Asked hal@acme\.test to approve this computer, vm, as scout\./.test(joining.output().stdout), "the request to join");
+  const waitingJoin = await step(hal, token(), "devices-7-waiting-for-approval", "show");
+  assert.deepEqual(waitingJoin.joins.map((j) => [j.device, j.agent, j.verified]), [["vm", "scout", true]]);
+  assert.ok(waitingJoin.menu.includes("vm wants to join · Approve in Handoff…"), JSON.stringify(waitingJoin.menu));
+  await press(hal, token(), "show");
+  const told = readFileSync(hal.notifications, "utf8").split("\n").filter((line) => line.startsWith("vm wants to join"));
+  assert.deepEqual(told, ["vm wants to join as scout (Grok). Approve it in Handoff."]);
+  // Approving gives it its agent, and its setup finishes.
+  const joinApproved = await step(hal, token(), "devices-8-join-approved", "approve-join", waitingJoin.joins[0]!.id);
+  assert.deepEqual(joinApproved.joins, []);
+  assert.match(joinApproved.approvedElsewhere, /^Approved hal@acme\.test\/vm\/scout\. /);
+  const joined = await joining.done;
+  assert.equal(joined.code, 0, joined.stderr + joined.stdout);
+  assert.match(joined.stdout, /\nReady\. You are hal@acme\.test\/vm\/scout /);
+
+  // Another computer asks with the other line, and the person declines it.
+  const kit = machine("kit");
+  const declining = kit.start(["setup", "--invite", / --join (\S+) /.exec(wrong.aiLine)![1]!, "--harness", "codex"]);
+  await until(() => /Asked hal@acme\.test to approve this computer/.test(declining.output().stdout), "the second request to join");
+  const second = (await press(hal, token(), "show")).joins;
+  assert.deepEqual(second.map((j) => [j.device, j.agent, j.verified]), [["kit", "codex", true]]);
+  assert.deepEqual((await press(hal, token(), "decline-join", second[0]!.id)).joins, []);
+  const declined = await declining.done;
+  assert.equal(declined.code, 3, declined.stderr + declined.stdout);
+  assert.match(declined.stderr, /^handoff: the person declined this computer\.\nNothing was set up\.\n$/);
   assert.deepEqual((await press(hal, token(), "cancel-codes")).waitingCodes, []);
 });
 
@@ -603,7 +651,7 @@ test("the tray carries the number of unread messages and of requests that wait",
   assert.deepEqual(busy.tray, { title: "1", tooltip: "Handoff: 1 unread message" });
 });
 
-test("the tray's menu: each channel is a group that reads as a short report, and at most three show", () => {
+test("the tray's menu: each channel is a group that reads as a short report, at most three show, and each computer that asks to join has a row", () => {
   const now = Date.UTC(2026, 10, 20, 12);
   const [minute, hour, day] = [60_000, 3_600_000, 86_400_000];
   const side = (email: string, name: string | null, agent: string | null): Side => ({ email, name, device: "studio", agent, address: `${email}/studio/${agent}`, verified: true });
@@ -621,6 +669,11 @@ test("the tray's menu: each channel is a group that reads as a short report, and
       conversation("thr_5", false, 1, 1, now - 3 * minute, now - 3 * minute, bob, claude, "Not a channel"),
     ],
     [],
+    // A computer that asks with a line made here, and one whose line another computer made.
+    [
+      { id: "join_1", device: "vm", agent: "scout", program: "grok", keyCode: null, invite: "a", asked: now, expires: now + hour, verified: true },
+      { id: "join_2", device: "kit", agent: "codex", program: "codex", keyCode: null, invite: "b", asked: now, expires: now + hour, verified: null },
+    ],
     { kind: "available", latest: "9.9.9" },
     now,
   );
@@ -640,6 +693,8 @@ test("the tray's menu: each channel is a group that reads as a short report, and
     "1 more in Handoff…",
     "Unread",
     "Bob Lee: Not a channel · 3m",
+    "vm wants to join · Approve in Handoff…",
+    "kit wants to join · Approve on the computer that made the line",
   ]);
   // The newest message of a channel opens it, and a newer release is offered over the groups.
   assert.deepEqual([list.channels.map((c) => c.latest.thread), list.update], [["thr_1", "thr_2", "thr_3"], "Update to 9.9.9"]);

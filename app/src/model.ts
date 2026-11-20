@@ -18,6 +18,7 @@ import {
   channelsListed,
   conversationDetail,
   inviteCode,
+  joinsListed,
   linkRequest,
   parse,
   personProfile,
@@ -33,6 +34,7 @@ import {
   type Conversation,
   type Hook,
   type InviteCode,
+  type JoinRequest,
   type LinkRequest,
   type Message,
   type Person,
@@ -286,6 +288,9 @@ export interface MenuList {
   moreChannels: number;
   unread: MenuRow[];
   moreUnread: number;
+  /** "grok-vm wants to join · Approve in Handoff…", for each computer that asks to join. */
+  joins: string[];
+  moreJoins: number;
   requests: string[];
   moreRequests: number;
   update: string | null;
@@ -293,7 +298,7 @@ export interface MenuList {
 
 const MENU_ROWS = 3;
 
-export function menuList(conversations: Conversation[], waiting: Person[], update: UpdateState, now: number): MenuList {
+export function menuList(conversations: Conversation[], waiting: Person[], asking: JoinRequest[], update: UpdateState, now: number): MenuList {
   const channels = conversations.filter((conversation) => conversation.channel);
   const unread = conversations.filter((conversation) => !conversation.channel && conversation.unread > 0);
   return {
@@ -301,6 +306,10 @@ export function menuList(conversations: Conversation[], waiting: Person[], updat
     moreChannels: Math.max(0, channels.length - MENU_ROWS),
     unread: unread.slice(0, MENU_ROWS).map((conversation) => ({ text: menuLine(conversation, now), thread: conversation.id })),
     moreUnread: Math.max(0, unread.length - MENU_ROWS),
+    // What the person does about each in Devices: approve it, decline one that does not match the
+    // line, or approve it on the computer that made the line.
+    joins: asking.slice(0, MENU_ROWS).map((join) => `${join.device} wants to join · ${join.verified === true ? "Approve in Handoff…" : join.verified === false ? "Decline in Handoff…" : "Approve on the computer that made the line"}`),
+    moreJoins: Math.max(0, asking.length - MENU_ROWS),
     requests: waiting.slice(0, MENU_ROWS).map((person) => `${person.name || person.email} wants to connect`),
     moreRequests: Math.max(0, waiting.length - MENU_ROWS),
     update: update.kind === "available" ? `Update to ${update.latest}` : null,
@@ -310,13 +319,15 @@ export function menuList(conversations: Conversation[], waiting: Person[], updat
 /** "N more in Handoff…" under a group that has more than it shows. */
 export const moreLine = (count: number): string => `${count} more in Handoff…`;
 
-/** The menu's lines of what waits, from the channels to the contact requests, as the tests read them. */
+/** The menu's lines of what waits, from the channels to the computers that ask to join and the contact requests, as the tests read them. */
 export function menuLines(list: MenuList): string[] {
   const group = (title: string, rows: MenuRow[], more: number) => (rows.length === 0 ? [] : [title, ...rows.map((row) => row.text), ...(more > 0 ? [moreLine(more)] : [])]);
   return [
     ...list.channels.flatMap((channel) => [channel.title, ...channel.report, channel.latest.text]),
     ...(list.moreChannels > 0 ? [moreLine(list.moreChannels)] : []),
     ...group("Unread", list.unread, list.moreUnread),
+    ...list.joins,
+    ...(list.moreJoins > 0 ? [moreLine(list.moreJoins)] : []),
     ...list.requests,
     ...(list.moreRequests > 0 ? [moreLine(list.moreRequests)] : []),
   ];
@@ -573,33 +584,63 @@ export const setupCommand = (install: string, relay: string): string => (install
 export const windowsSetupCommand = (install: string, relay: string): string => `${install}; & "$env:USERPROFILE\\.handoff\\bin\\handoff.exe" setup --relay ${powershellAddress(relay)}`;
 
 /**
- * The Windows installer with an invite code, from the relay's command for PowerShell. A script
- * piped into iex takes no arguments, so it is made a script block that does. Null on a relay
- * that has no installer for Windows.
+ * The Windows installer with an invite, from the relay's command for PowerShell. A script piped
+ * into iex takes no arguments, so it is made a script block that does. Null on a relay that has
+ * no installer for Windows. `agent` and `device` are names (rule A-11), or null to leave them to
+ * the client.
  */
-export function windowsJoinCommand(windows: string | null, code: string): string | null {
+export function windowsJoinCommand(windows: string | null, token: string, agent: string | null = null, device: string | null = null): string | null {
   const address = windows?.match(/^irm (\S+) \| iex$/)?.[1];
-  return address ? `& ([scriptblock]::Create((irm ${address}))) -Join ${code} -Harness PROGRAM` : null;
+  const names = `${agent ? ` -AiName ${agent}` : ""}${device ? ` -ComputerName ${device}` : ""}`;
+  return address ? `& ([scriptblock]::Create((irm ${address}))) -Join ${token} -Harness PROGRAM${names}` : null;
 }
 
 /**
  * The line that adds an AI wherever it runs: the installer, which gives the AI the skill and
- * then joins with the code, so the AI gets its own agent with nothing more to approve (rule
- * A-13). A computer that is set up as the person needs no code, and the client cancels it. One
- * that is not becomes another of the person's devices. It is one line for every program: the AI
- * puts its own program in --harness, which the installer needs for those that cannot tell
- * Handoff which program they are, and which then tells the AI to keep passing it. An AI on
- * Windows has the installer for PowerShell. The line names the email that the AI's address goes
- * under, so a person with two can see which one the code is for.
+ * then joins with the invite token (rule A-13). A computer that is set up as the person needs no
+ * invite, and the client cancels it. One that is not asks to join, and becomes another of the
+ * person's devices once the person approves it on this computer, whose agent the token names by
+ * the fingerprint of its keys. It is one line for every program: the AI puts its own program in
+ * --harness, which names its agent unless the line names it, and which the installer needs for
+ * those that cannot tell Handoff which program they are. An AI on Windows has the installer for
+ * PowerShell. The line names the email that the AI's address goes under, so a person with two
+ * can see which one the invite is for. `agent` and `device` are names (rule A-11), or null to
+ * leave them to the client.
  */
-export function addAILine(install: { command: string; windows: string | null }, code: string, relay: string, email: string | null): string {
-  const command = install.command.endsWith("| sh")
-    ? `${install.command} -s -- --join ${code} --harness PROGRAM`
-    : `${install.command} && ${CLIENT} setup --relay ${shellAddress(relay)} --invite ${code} --harness PROGRAM`;
+export function addAILine(install: { command: string; windows: string | null }, token: string, relay: string, email: string | null, agent: string | null = null, device: string | null = null): string {
+  const piped = install.command.endsWith("| sh");
+  const names = `${agent ? ` ${piped ? "--ai-name" : "--agent"} ${agent}` : ""}${device ? ` ${piped ? "--computer-name" : "--device"} ${device}` : ""}`;
+  const command = piped
+    ? `${install.command} -s -- --join ${token} --harness PROGRAM${names}`
+    : `${install.command} && ${CLIENT} setup --relay ${shellAddress(relay)} --invite ${token} --harness PROGRAM${names}`;
   const ids = PROGRAMS.map((program) => program.id);
-  const windows = windowsJoinCommand(install.windows, code);
+  const windows = windowsJoinCommand(install.windows, token, agent, device);
   const onWindows = windows === null ? "" : ` On Windows, run this in PowerShell instead: \`${windows}\`.`;
-  return `Handoff lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address${email ? ` under ${email}` : ""} with the invite code in this command, with PROGRAM replaced by the program you run in (${ids.slice(0, -1).join(", ")}, or ${ids.at(-1)}): \`${command}\`.${onWindows} Tell me what it prints.`;
+  return `Handoff lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address${email ? ` under ${email}` : ""} with the invite in this command, with PROGRAM replaced by the program you run in (${ids.slice(0, -1).join(", ")}, or ${ids.at(-1)}): \`${command}\`.${onWindows} It may wait for me to approve this computer. Let it finish, and tell me what it prints.`;
+}
+
+/** A name as it goes into the line: without spaces around it, in small letters. */
+export const typedName = (typed: string): string => typed.trim().toLowerCase();
+
+/**
+ * Why a name typed in Add an AI is not one (rule A-11): 1 to 24 of a-z, 0-9 and hyphens, not
+ * starting or ending with a hyphen. Null for a name, and for none.
+ */
+export function nameProblem(typed: string): string | null {
+  const name = typedName(typed);
+  if (name === "" || /^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/.test(name)) return null;
+  if (/[^a-z0-9-]/.test(name)) return "Use only a-z, 0-9 and hyphens.";
+  if (name.length > 24) return "Use at most 24 characters.";
+  return "Don't start or end with a hyphen.";
+}
+
+/** A name typed in Add an AI as it goes into the line, or null for none and for one that is not a name. */
+const goodName = (typed: string): string | null => (typedName(typed) === "" || nameProblem(typed) !== null ? null : typedName(typed));
+
+/** What a computer that asks to join joins as: "Grok", or "scout (Grok)" for an AI that the line named. */
+export function joinsAs(join: JoinRequest): string {
+  const ai = aiName(join.program, join.agent);
+  return join.program === null || join.agent === join.program || ai === join.agent ? ai : `${join.agent} (${ai})`;
 }
 
 /** How long the code in a new line lasts, as the person picks it. null is until it is used. */
@@ -708,12 +749,23 @@ export interface State {
   /** Whether Add an AI is open, for the computer on show in Devices. */
   addingAI: boolean;
   /**
-   * The invite code that the line in Add an AI carries, how many minutes a new one lasts (null:
-   * until it is used), and the codes that wait to be used (rule A-13).
+   * The invite that the line in Add an AI carries, whether it is being made, how many minutes a
+   * new one lasts (null: until it is used), and the codes that wait to be used (rule A-13).
    */
   aiCode: InviteCode | null;
+  makingAICode: boolean;
   aiCodeMinutes: number | null;
   waitingCodes: WaitingCode[];
+  /**
+   * The names for the AI and its computer, as the person types them in Add an AI. Each goes into
+   * the line once it is a name (rule A-11), and an empty one leaves the choice to the client.
+   * Closing Add an AI clears them, as they are for one AI.
+   */
+  aiLineAgent: string;
+  aiLineDevice: string;
+  /** The computers that ask to join with a line from Add an AI, and why the client could not list them, when it could not. */
+  joins: JoinRequest[];
+  joinsProblem: string | null;
   /** Whether Restore to factory settings is under way. */
   resetting: boolean;
   /**
@@ -760,8 +812,13 @@ export class AppModel {
     addingDevice: false,
     addingAI: false,
     aiCode: null,
+    makingAICode: false,
     aiCodeMinutes: 15,
     waitingCodes: [],
+    aiLineAgent: "",
+    aiLineDevice: "",
+    joins: [],
+    joinsProblem: null,
     resetting: false,
     onboarding: false,
     signInRefused: null,
@@ -795,9 +852,11 @@ export class AppModel {
   /** Changes what the app knows, and tells the views. */
   set(change: Partial<State>): void {
     const before = this.state;
-    this.state = { ...before, ...change };
+    // The names typed in Add an AI are for one AI, so closing it clears them.
+    this.state = { ...before, ...change, ...(change.addingAI === false ? { aiLineAgent: "", aiLineDevice: "" } : {}) };
     const now = this.state;
     if (now.channelsProblem !== before.channelsProblem) this.noted(now.channelsProblem, "channels");
+    if (now.joinsProblem !== before.joinsProblem) this.noted(now.joinsProblem, "devices");
     if (now.clientProblem !== before.clientProblem) this.noted(now.clientProblem && problemText(now.clientProblem, this.platform), "settings");
     if (now.problem !== before.problem) this.noted(now.problem, now.section);
     if (now.section !== before.section) this.saveState();
@@ -829,19 +888,32 @@ export class AppModel {
     return this.state.people.incoming.length;
   }
 
-  /** What the tray shows: the number of unread messages and of contact requests that wait, and who is signed in. */
+  /** The computers that ask to join that the person answers on this computer. One whose line was made on another computer is answered there. */
+  get joinsToAnswer(): JoinRequest[] {
+    return this.state.joins.filter((join) => join.verified !== null);
+  }
+
+  /** What the tray shows: the number of unread messages, contact requests and computers asking to join that wait here, and who is signed in. */
   get tray(): Tray {
     const { unread, waiting } = this;
+    const joining = this.joinsToAnswer.length;
     const email = this.state.email;
     const messages = unread === 0 ? "No unread messages" : `${unread} unread message${unread === 1 ? "" : "s"}`;
     const requests = waiting > 0 ? `${waiting} contact request${waiting === 1 ? "" : "s"} waiting` : null;
-    const count = unread + waiting;
+    const joins = joining > 0 ? `${joining} computer${joining === 1 ? "" : "s"} asking to join` : null;
+    const count = unread + waiting + joining;
     const list = this.menuList;
     // A row's id says what its click does. "show:" ones open the window, on what they name.
     const conversations = (title: string, rows: MenuRow[], more: number, which: string): TrayRow[][] =>
       rows.length === 0 ? [] : [[{ id: null, text: title }, ...rows.map((row) => ({ id: `show:thread:${row.thread}`, text: row.text })), ...(more > 0 ? [{ id: `show:channels:${which}`, text: moreLine(more) }] : [])]];
     // Each channel is a group: its ends as the header, then a short report, then its newest message.
     const channels: TrayRow[][] = list.channels.map((channel) => [{ id: null, text: channel.title }, ...channel.report.map((text) => ({ id: null, text })), { id: `show:thread:${channel.latest.thread}`, text: channel.latest.text }]);
+    // A computer that asks to join is approved in Devices, which these open. Two can ask for the
+    // same name, so a row is known by its place.
+    const joinRows = [
+      ...list.joins.map((text, index) => ({ id: `show:devices:join-${index}`, text })),
+      ...(list.moreJoins > 0 ? [{ id: "show:devices:joins", text: moreLine(list.moreJoins) }] : []),
+    ];
     const asking = [
       ...list.requests.map((text, index) => ({ id: `show:people:${index}`, text })),
       ...(list.moreRequests > 0 ? [{ id: "show:people:more", text: moreLine(list.moreRequests) }] : []),
@@ -851,13 +923,14 @@ export class AppModel {
     const update: TrayRow = list.update !== null ? { id: "update", text: list.update } : { id: "show:settings:check-updates", text: "Check for Updates…" };
     return {
       title: count > 0 ? String(count) : "",
-      tooltip: count > 0 ? `Handoff: ${[unread > 0 ? messages : null, requests].filter(Boolean).join(", ")}` : "Handoff",
+      tooltip: count > 0 ? `Handoff: ${[unread > 0 ? messages : null, joins, requests].filter(Boolean).join(", ")}` : "Handoff",
       // Who is signed in, which Handoff this is, and a newer one.
       groups: [
         [...(email ? [{ id: null, text: email }] : []), { id: null, text: `Handoff ${this.launch.version}` }, update],
         ...channels,
         ...(list.moreChannels > 0 ? [[{ id: "show:channels:more", text: moreLine(list.moreChannels) }]] : []),
         ...conversations("Unread", list.unread, list.moreUnread, "unread"),
+        ...(joinRows.length > 0 ? [joinRows] : []),
         ...(asking.length > 0 ? [asking] : []),
       ],
       atLogin: this.state.status?.menu.atLogin ?? false,
@@ -866,7 +939,7 @@ export class AppModel {
 
   /** What the tray's menu lists of what waits for the person, made from what the app already knows. */
   get menuList(): MenuList {
-    return menuList(this.state.conversations, this.state.people.incoming, this.state.update, Date.now());
+    return menuList(this.state.conversations, this.state.people.incoming, this.state.joins, this.state.update, Date.now());
   }
 
   /** A row of the tray's menu was clicked. */
@@ -879,6 +952,7 @@ export class AppModel {
         return this.select(rest.join(":"));
       }
       if (what === "people") return this.set({ section: "people" });
+      if (what === "devices") return this.set({ section: "devices" });
       if (what === "add-ai") return this.set({ section: "devices", addingAI: true });
       if (what === "settings") {
         this.set({ section: "settings" });
@@ -1129,6 +1203,7 @@ export class AppModel {
       this.set({ email: status.email, name: status.name, people: { contacts: status.contacts, incoming: status.incoming, outgoing: status.outgoing } });
     }
     await this.loadChannels();
+    await this.loadJoins();
     this.lastRefresh = new Date().toISOString();
     this.saveState();
     // A system without a tray still has the window.
@@ -1300,6 +1375,8 @@ export class AppModel {
         addingAI: false,
         aiCode: null,
         waitingCodes: [],
+        joins: [],
+        joinsProblem: null,
         exportedLogs: null,
         section: "channels",
         onboarding: true,
@@ -1489,27 +1566,26 @@ export class AppModel {
   // ---- invite codes ----
 
   /**
-   * Makes the code for the line in Add an AI, lasting as long as the person chose. The code names
-   * no device, so it joins whatever computer the AI runs on. The one it replaces is cancelled, so
-   * that it does not wait on.
+   * Makes the invite for the line in Add an AI, lasting as long as the person chose. The client
+   * makes it as an agent of this computer, which keeps its secret and approves the computer that
+   * uses it, so a computer without an agent makes none. It names no device, so it joins whatever
+   * computer the AI runs on. The one it replaces is cancelled, so that it does not wait on.
    */
   async makeAICode(): Promise<void> {
     const old = this.state.aiCode?.id;
     if (old) await this.cancelCode(old);
     this.set({ aiCode: null });
+    if (!this.hasAgentHere) return;
     const minutes = this.state.aiCodeMinutes;
-    if (this.state.signedIn) {
-      try {
-        this.set({ aiCode: answered(inviteCode, await this.request("/v1/agents/invites", "POST", { minutes })) });
-      } catch (problem) {
-        this.set({ problem: said(problem) });
-      }
-      return this.loadWaitingCodes();
+    this.set({ makingAICode: true });
+    try {
+      const made = await this.json(inviteCode, ["agents", "invite", "--expires", minutes === null ? "never" : `${minutes}m`, "--json"]);
+      if (made.ok) this.set({ aiCode: made.value });
+      else this.set({ problem: problemText(made.why, this.platform) });
+    } finally {
+      this.set({ makingAICode: false });
     }
-    const result = await this.backend.client(["agents", "invite", "--expires", minutes === null ? "never" : `${minutes}m`]);
-    if (result.code !== 0) return this.set({ problem: complaint(result) });
-    const found = result.out.match(/hi_[A-Za-z0-9_-]{22}/);
-    if (found) this.set({ aiCode: { code: found[0], id: null, expires: null } });
+    await this.loadWaitingCodes();
   }
 
   /** Picks how long a new code lasts, which makes a new code and cancels the one before. */
@@ -1542,10 +1618,60 @@ export class AppModel {
     await this.loadWaitingCodes();
   }
 
-  /** The line on show in Add an AI, once its code is made. */
+  /** The line on show in Add an AI, with the names typed there that are names, once its invite is made. */
   get aiLine(): string | null {
     const { aiCode, config } = this.state;
-    return aiCode && config?.install ? addAILine(config.install, aiCode.code, this.state.relay, this.state.email) : null;
+    return aiCode && config?.install ? addAILine(config.install, aiCode.token, this.state.relay, this.state.email, goodName(this.state.aiLineAgent), goodName(this.state.aiLineDevice)) : null;
+  }
+
+  // ---- computers that ask to join ----
+
+  /**
+   * Reads the computers that ask to join with a line from Add an AI, which wait for the person
+   * (rule A-13). The client checks each against the line it made. Only an agent here can ask the
+   * relay, so a computer without one has none. When the client cannot list them, what was on show
+   * stays, with the reason.
+   */
+  async loadJoins(): Promise<void> {
+    if (!this.hasAgentHere) return this.set({ joins: [], joinsProblem: null });
+    const listed = await this.json(joinsListed, ["agents", "joins", "--json"]);
+    if (!listed.ok) return this.set({ joinsProblem: problemText(listed.why, this.platform) });
+    this.set({ joins: listed.value.joins, joinsProblem: null });
+    await this.tellNewJoins();
+  }
+
+  /** Tells the person about each request that is new, with a notification, once. One whose line was made on another computer is told there. */
+  private async tellNewJoins(): Promise<void> {
+    const before = await this.backend.told();
+    // Those that no longer wait are forgotten, so the file stays small.
+    const told = new Set(before.filter((id) => this.state.joins.some((join) => join.id === id)));
+    for (const join of this.state.joins) {
+      if (join.verified === null || told.has(join.id)) continue;
+      const text = join.verified ? `${join.device} wants to join as ${joinsAs(join)}. Approve it in Handoff.` : `${join.device} wants to join as ${joinsAs(join)}, and does not match the line you made. Check it in Handoff.`;
+      if (await this.backend.notify(text, "devices")) told.add(join.id);
+    }
+    const now = [...told].sort();
+    if (JSON.stringify(now) !== JSON.stringify([...before].sort())) await this.backend.keepTold(now);
+  }
+
+  /**
+   * Approves a computer that asked to join, which then gets its agent, or declines it. The client
+   * approves only one that proves it holds a line made here, signed with the key of the agent that
+   * made the line, which the new computer checks.
+   */
+  async answerJoin(join: JoinRequest, approve: boolean): Promise<void> {
+    const result = await this.backend.client(["agents", approve ? "approve" : "decline", join.id]);
+    if (result.code === 0) {
+      const said = result.out.trim();
+      this.set({
+        approvedElsewhere: approve ? `${said === "" ? `Approved ${join.device}.` : said} That computer finishes setting up by itself, or when its setup runs again.` : `Declined ${join.device}. That computer gets no agent.`,
+        // The line's invite is used once a computer is approved with it.
+        ...(approve && this.state.aiCode?.id === join.invite ? { aiCode: null } : {}),
+      });
+    } else {
+      this.set({ problem: complaint(result) });
+    }
+    await this.refresh();
   }
 
   // ---- devices ----

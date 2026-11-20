@@ -182,9 +182,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # addresses has the rules in spec/addresses.md, keys those in spec/privacy.md, and
-        # channels rule A-21.
-        model: [addresses, keys, channels]
+        # addresses has the rules in spec/addresses.md, keys and joining those in
+        # spec/privacy.md, and channels rule A-21.
+        model: [addresses, keys, channels, joining]
     env:
       QUINT: npx --yes @informalsystems/quint@0.33.1
     steps:
@@ -238,10 +238,24 @@ jobs:
               echo "::error::The model no longer finds the first-use attack that spec/privacy.md describes."
               exit 1 ;;
           esac
+      # A relay that has the line itself joins the account. The model must keep showing that,
+      # the same way.
+      - name: Check that the model still finds the relay that has the line
+        if: matrix.model == 'joining'
+        run: |
+          out=$($QUINT run spec/joining.qnt --invariant=relayNeverJoins 2>&1) || true
+          case "$out" in
+            *"Invariant violated"*) ;;
+            *)
+              printf '%s\n' "$out" | tail -n 20
+              echo "::error::The model no longer finds the relay that joins with the line, which spec/privacy.md describes."
+              exit 1 ;;
+          esac
 
   # The second way is deeper than every history can be checked: random ones of 12 steps. They
   # are new ones in every run, so no run skips them. Every history of the key model is 6 steps
-  # long, so it has none.
+  # long, and the joining model has no history longer than the ones the job above checks, so
+  # neither has any.
   model-random:
     name: Random histories of a model
     runs-on: [self-hosted, linux]
@@ -273,7 +287,7 @@ jobs:
       fail-fast: false
       matrix:
         # The step below says what each one runs.
-        model: [addresses, keys, "channels, 1 of 3", "channels, 2 of 3", "channels, 3 of 3"]
+        model: [addresses, keys, joining, "channels, 1 of 3", "channels, 2 of 3", "channels, 3 of 3"]
     env:
       QUINT: npx --yes @informalsystems/quint@0.33.1
     steps:
@@ -298,6 +312,10 @@ jobs:
             addresses) file=test/addresses-replay.test.ts; histories=5000 ;;
             # Against the client's trust core.
             keys) file=test/trust-replay.test.ts; histories=5000 ;;
+            # Against the client's decisions about a computer that joins, from a fixed seed. Each
+            # time the new computer waits, every approval that the relay could hand it is checked
+            # too, and histories end in each way that it joins, which random ones rarely reach.
+            joining) file=test/join-replay.test.ts; histories=20000 ;;
             # Besides the random ones, one history ends in each answer of the model, so 100
             # random ones are enough. Each history runs the client some 20 times, which is slow,
             # so three jobs run 34 each. Each job draws its own seed, so they are not the same 34.

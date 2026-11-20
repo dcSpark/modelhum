@@ -1,6 +1,6 @@
 // Notifications on Windows. The app's name and icon come from what it wrote in the registry
-// (register.rs), and a click opens the app's own address, which opens the app on the person's
-// conversations.
+// (register.rs), and a click opens the app's own address, which opens the app on the section the
+// address names: the person's channels, or Devices for a computer that asks to join.
 
 use windows::core::{Interface, HSTRING};
 use windows::Data::Xml::Dom::{IXmlNode, XmlDocument};
@@ -8,10 +8,10 @@ use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
 
 use crate::place;
 
-fn toast(text: &str) -> windows::core::Result<()> {
+fn toast(text: &str, section: &str) -> windows::core::Result<()> {
     let page = XmlDocument::new()?;
     page.LoadXml(&HSTRING::from(format!(
-        "<toast launch=\"{}://conversations\" activationType=\"protocol\"><visual><binding template=\"ToastGeneric\"><text>Handoff</text><text></text></binding></visual></toast>",
+        "<toast launch=\"{}://{section}\" activationType=\"protocol\"><visual><binding template=\"ToastGeneric\"><text>Handoff</text><text></text></binding></visual></toast>",
         place::SCHEME
     )))?;
     // The text goes in as text, never as markup.
@@ -22,9 +22,9 @@ fn toast(text: &str) -> windows::core::Result<()> {
     ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(place::IDENTIFIER))?.Show(&notice)
 }
 
-pub fn show(text: &str) -> Result<String, String> {
+pub fn show(text: &str, section: Option<&str>) -> Result<String, String> {
     crate::register::with_the_system();
-    match toast(text) {
+    match toast(text, section.unwrap_or("channels")) {
         Ok(()) => Ok("shown".into()),
         Err(problem) => Err(format!("Windows did not take the notification: {problem}")),
     }

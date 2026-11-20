@@ -45,10 +45,11 @@ pub fn trace(line: &str) {
     }
 }
 
-/// `Handoff --notify <text>`: shows one notification and ends the program.
-pub fn show(text: &str) -> ! {
+/// `Handoff --notify <text> [--section <name>]`: shows one notification and ends the program. A
+/// click on it opens the app on that section, where the system tells the app about a click.
+pub fn show(text: &str, section: Option<&str>) -> ! {
     if text.is_empty() {
-        end(1, "usage: Handoff --notify <text>");
+        end(1, "usage: Handoff --notify <text> [--section <name>]");
     }
     // Tests collect notifications in a file instead of showing them, as the client does.
     if let Some(log) = place::variable("HANDOFF_NOTIFY_LOG") {
@@ -60,7 +61,7 @@ pub fn show(text: &str) -> ! {
     }
     // Shown: the system took the notification, or the person has switched Handoff's notifications
     // off, which is theirs to decide. Not shown: the watcher then shows it its own way.
-    match system::show(text) {
+    match system::show(text, section) {
         Ok(how) => end(0, &how),
         Err(how) => {
             logs::write(&format!("a notification was not shown: {how}"));

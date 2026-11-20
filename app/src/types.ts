@@ -333,17 +333,48 @@ export interface LinkRequest {
 export const linkRequest = shape<LinkRequest>({ address: text, device: text, asked: text, agents: list(shape({ agent: text, program: maybe(text), address: text })), maxAgents: maybe(count) });
 
 /**
- * An invite code that the app made for the line in Add an AI (rule A-13). id is null when the
- * client made it, on a relay where the person does not sign in. expires is when it stops
- * working, in milliseconds, or null when it lasts until it is used.
+ * The invite that the client on this computer made for the line in Add an AI (rule A-13), as
+ * `handoff agents invite --json` gives it. The token holds a secret that never reaches the
+ * relay, and the fingerprint of the keys of the agent here that approves the computer that uses
+ * it. The relay knows the invite by its id. expires is when it stops working, in milliseconds,
+ * or null when it lasts until it is used.
  */
 export interface InviteCode {
-  code: string;
-  id: string | null;
+  token: string;
+  id: string;
   expires: number | null;
 }
 
-export const inviteCode = shape<InviteCode>({ code: text, id: maybe(text), expires: maybe(count) });
+export const inviteCode = shape<InviteCode>({ token: text, id: text, expires: maybe(count) });
+
+/**
+ * A computer that asks to join the person's account with a line from Add an AI, and waits for
+ * the person to approve it (rule A-13), as `handoff agents joins --json` lists it.
+ */
+export interface JoinRequest {
+  id: string;
+  /** The computer it becomes, and the agent its AI gets there. */
+  device: string;
+  agent: string;
+  program: string | null;
+  /** The short code of the new agent's keys, as `handoff contacts verify` shows codes. */
+  keyCode: string | null;
+  /** The id of the invite whose line it used. */
+  invite: string;
+  /** When it asked, and when it runs out, in milliseconds. */
+  asked: number;
+  expires: number;
+  /**
+   * Whether it proves that it holds the line: true when it does, false when it does not, so it
+   * may not be the person's AI, and null when the line was made on another computer, which is
+   * where it is approved.
+   */
+  verified: boolean | null;
+}
+
+export const joinsListed = shape<{ joins: JoinRequest[] }>({
+  joins: list(shape<JoinRequest>({ id: text, device: text, agent: text, program: maybe(text), keyCode: maybe(text), invite: text, asked: count, expires: count, verified: maybe(flag) })),
+});
 
 /** An invite code that waits to be used, as the relay lists it. The code itself is not kept. */
 export interface WaitingCode {

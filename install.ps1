@@ -8,22 +8,33 @@
 #   - puts it at ~\.handoff\bin\handoff.exe, and the skills that teach an AI to use it where each
 #     AI program here reads skills, as listed below
 #   - puts the Handoff app at ~\.handoff\Handoff.exe, without opening it
-#   - with -Join, sets up an agent for the AI that runs this, as the person who made the code
+#   - with -Join, asks the person who made the line to approve this computer, and once they
+#     approve it in the Handoff app on the computer that made it, sets up an agent here for the AI
+#     that runs this
 # It needs no administrator rights, writes nothing outside ~\.handoff and those skills folders,
 # and starts nothing that keeps running.
 #
 #   irm <relay address>/install.ps1 | iex
 #
-# Arguments, both optional, which a script piped into iex cannot take, so they are given this way:
-#   & ([scriptblock]::Create((irm <relay address>/install.ps1))) -Join hi_... -Harness grok
+# Arguments, all optional, which a script piped into iex cannot take, so they are given this way:
+#   & ([scriptblock]::Create((irm <relay address>/install.ps1))) -Join hi_... -Harness grok -AiName grok -ComputerName grok-vm
 #
-#   -Join <code>        an invite code from the person, which the Handoff app puts in the line it
-#                       gives under Add an AI, or handoff agents invite prints. After installing,
-#                       this computer joins that person: the AI that runs this gets its own agent,
-#                       and a computer that is not set up yet becomes one of the person's devices.
-#                       The code works once. It goes only to the relay, which keeps only its hash.
-#   -Harness <program>  the AI program that runs this: claude, codex, grok, muse, openclaw, or
-#                       hermes. Its skill is installed even when its folder is not there yet.
+#   -Join <token>          the invite in the line that the Handoff app gives under Add an AI, or
+#                          that handoff agents invite prints: hi_, a secret, a dot, and the
+#                          fingerprint of the keys of the computer that made it. After installing,
+#                          this computer asks to join that person, and waits until they approve it
+#                          there: the AI that runs this then gets its own agent, and a computer
+#                          that is not set up yet becomes one of the person's devices. The secret
+#                          never leaves this computer: the relay gets only its hash, and a proof
+#                          made with it. The line works once.
+#   -Harness <program>     the AI program that runs this: claude, codex, grok, muse, openclaw, or
+#                          hermes. Its skill is installed even when its folder is not there yet.
+#   -AiName <name>         with -Join, the name of the AI's agent. Without it the agent is named
+#                          after its program.
+#   -ComputerName <name>   with -Join, the name of the device that this computer becomes. Without
+#                          it the device is named after the computer.
+#                          A name is 1 to 24 lower-case letters, digits, or hyphens, and does not
+#                          start or end with a hyphen.
 #
 # It downloads the client for this machine from a release, checks it against the release's
 # checksums, and puts it at ~\.handoff\bin\handoff.exe. It copies the skills (handoff, and
@@ -62,16 +73,26 @@
 
 param(
   [string]$Join = "",
-  [string]$Harness = ""
+  [string]$Harness = "",
+  [string]$AiName = "",
+  [string]$ComputerName = ""
 )
 
 # Everything is inside one function, so that a problem ends the install and not the PowerShell
 # window of a person who pasted the line above.
-function Install-Handoff([string]$Join, [string]$Harness) {
+function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [string]$ComputerName) {
   $ErrorActionPreference = "Stop"
-  # Both are checked before anything is downloaded.
-  if ($Join -and $Join -cnotmatch "^hi_[A-Za-z0-9_-]{22}$") {
-    throw "handoff: $Join is not an invite code.`nA code starts with hi_, as in the line from the Handoff app."
+  # All are checked before anything is downloaded.
+  if ($Join -and $Join -cnotmatch "^hi_[A-Za-z0-9_-]{22}\.[0-9A-HJKMNP-TV-Z]{16}$") {
+    throw "handoff: $Join is not an invite.`nAn invite is hi_, 22 letters and digits, a dot, and 16 more, as in the line from the Handoff app."
+  }
+  foreach ($name in @($AiName, $ComputerName)) {
+    if ($name -and $name -cnotmatch "^[a-z0-9]([a-z0-9-]{0,22}[a-z0-9])?$") {
+      throw "handoff: $name is not a name.`nA name is 1 to 24 lower-case letters, digits, or hyphens.`nIt does not start or end with a hyphen."
+    }
+  }
+  if (-not $Join -and ($AiName -or $ComputerName)) {
+    throw "handoff: -AiName and -ComputerName work only with -Join.`nThey name the agent and the device that join."
   }
   if ($Harness -and $Harness -cnotin @("claude", "codex", "grok", "muse", "openclaw", "hermes")) {
     throw "handoff: -Harness is one of claude, codex, grok, muse, openclaw, or hermes, not $Harness"
@@ -315,15 +336,18 @@ function Install-Handoff([string]$Join, [string]$Harness) {
     }
     Write-Output ""
     if ($Join) {
-      # The code says whose this computer becomes. On a computer that is set up as that person, the
-      # client adds the agent with no code and cancels the code.
-      Write-Output "Joining with the invite code."
+      # The line says whose this computer becomes. This computer asks to join, and waits until the
+      # person approves it on the computer that made the line. On a computer that is set up as that
+      # person, the client adds the agent with no approval and cancels the invite.
+      Write-Output "Asking to join with the invite in the line."
       $joining = @("setup", "--invite", $Join)
       if ($Harness) { $joining += @("--harness", $Harness) }
+      if ($AiName) { $joining += @("--agent", $AiName) }
+      if ($ComputerName) { $joining += @("--device", $ComputerName) }
       $setupRelay = if ($SignInRelay) { $SignInRelay } else { $Relay }
       if ($setupRelay -and -not (Test-Path -LiteralPath (Join-Path $Dir "config.json"))) { $joining += @("--relay", $setupRelay) }
       & $client @joining
-      if ($LASTEXITCODE -ne 0) { throw "handoff: joining with the invite code did not finish.`nThe client is installed.`n`nTo try again, run:`n  $client $($joining -join " ")" }
+      if ($LASTEXITCODE -ne 0) { throw "handoff: joining with the invite did not finish.`nThe client is installed.`n`nTo try again, run:`n  $client $($joining -join " ")" }
       if ($Harness -and $Harness -notin @("claude", "codex", "openclaw")) {
         Write-Output ""
         Write-Output "The client cannot tell by itself that it runs in $Harness."
@@ -364,4 +388,4 @@ function Install-Handoff([string]$Join, [string]$Harness) {
   }
 }
 
-Install-Handoff $Join $Harness
+Install-Handoff $Join $Harness $AiName $ComputerName

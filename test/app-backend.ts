@@ -183,6 +183,24 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
       return false;
     },
     async openNoticeSettings() {},
+    // As the app's own --notify does under test: the text goes to the file that stands in for the desktop.
+    async notify(text) {
+      if (!env.HANDOFF_NOTIFY_LOG) return false;
+      appendFileSync(env.HANDOFF_NOTIFY_LOG, `${text}\n`);
+      return true;
+    },
+    async told() {
+      try {
+        const ids = JSON.parse(readFileSync(join(home, "app-told-joins.json"), "utf8")) as unknown;
+        return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
+      } catch {
+        return [];
+      }
+    },
+    async keepTold(ids) {
+      mkdirSync(home, { recursive: true });
+      writeFileSync(join(home, "app-told-joins.json"), JSON.stringify(ids));
+    },
     // macOS has not been asked about a test's definition, so nothing switched it off.
     async loginItemOff() {
       return false;

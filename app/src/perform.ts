@@ -29,15 +29,18 @@
 //   finish-onboarding                             leaves the setup screen for Devices
 //   open-add-device                               opens Add device, in Devices
 //   open-add-ai                                   opens Add an AI, for the computer on show
-//   make-ai-code <minutes>|never                  makes the code for Add an AI's line, lasting that long
+//   make-ai-code <minutes>|never [--ai-name <name>] [--computer-name <name>]
+//                                                 makes the invite for Add an AI's line, lasting that long,
+//                                                 with the names typed in its fields
 //   cancel-codes                                  cancels every invite code that waits to be used
+//   approve-join | decline-join <join-id>         answers a computer that asks to join, as its card in Devices does
 //   sign-in                                       opens the sign-in screen
 //   sign-out                                      signs the person out, also of a token given from outside
 //
 // The exit code is 3 when the action left a problem for the person, and 1 when the action or
 // what it names is unknown.
 
-import { counterpart, findChannel, linkCode, menuLines, onDevice, problemText, routeLine, routes, updateSummary, type AppModel } from "./model.ts";
+import { counterpart, findChannel, linkCode, menuLines, nameProblem, onDevice, problemText, routeLine, routes, updateSummary, type AppModel } from "./model.ts";
 import type { Message } from "./types.ts";
 
 /** What a run with --do ends with. */
@@ -164,7 +167,24 @@ export async function perform(model: AppModel, action: string, values: string[])
     case "make-ai-code": {
       const minutes = Number(value(0));
       if (value(0) !== "never" && !(Number.isInteger(minutes) && minutes > 0)) return unknown(`make-ai-code takes minutes or never, not ${value(0)}`);
+      // The names as the person types them, a good one or not.
+      for (let at = 1; at < values.length; at += 2) {
+        const [field, typed] = [values[at], values[at + 1]];
+        if (typed === undefined || (field !== "--ai-name" && field !== "--computer-name")) return unknown(`make-ai-code takes --ai-name <name> and --computer-name <name>, not ${field}`);
+        model.set(field === "--ai-name" ? { aiLineAgent: typed } : { aiLineDevice: typed });
+      }
       await model.setCodeLifetime(value(0) === "never" ? null : minutes);
+      break;
+    }
+    case "approve-join":
+    case "decline-join": {
+      const join = model.state.joins.find((asking) => asking.id === value(0));
+      if (!join) return unknown(`no computer asks to join with the id ${value(0)}`);
+      // As its card in Devices: one whose line was made elsewhere is answered there, and one that
+      // does not match the line made here can only be declined.
+      if (join.verified === null) return unknown(`${join.device} asks to join with a line made on another computer, which answers it`);
+      if (action === "approve-join" && join.verified === false) return unknown(`${join.device} does not match the line made here, so it can only be declined`);
+      await model.answerJoin(join, action === "approve-join");
       break;
     }
     case "cancel-codes":
@@ -231,11 +251,17 @@ export function seen(model: AppModel): Record<string, unknown> {
     // "Who your addresses reach" in Devices, line by line.
     routes: state.email ? routes(state.email, model.devices).map(routeLine) : [],
     sheet: model.devicesSheet ?? "",
-    // The tray's menu: what waits, line by line, from the channels to the contact requests.
+    // The tray's menu: what waits, line by line, from the channels to the computers that ask to
+    // join and the contact requests.
     menu: menuLines(model.menuList),
-    // The line in Add an AI, with its code, and the codes that wait.
+    // The line in Add an AI, with its invite and the names that are good, what each name field
+    // says about what was typed in it, and the codes that wait.
     aiLine: model.aiLine ?? "",
+    aiLineProblems: { ai: nameProblem(state.aiLineAgent) ?? "", computer: nameProblem(state.aiLineDevice) ?? "" },
     waitingCodes: state.waitingCodes.map((code) => ({ device: code.device ?? "", lasting: code.expires === null })),
+    // The computers that ask to join, as Devices shows them, and why the client could not list them.
+    joins: state.joins.map((join) => ({ id: join.id, device: join.device, agent: join.agent, verified: join.verified })),
+    joinsProblem: state.joinsProblem ?? "",
     signingIn: state.signingIn,
     // What the tray shows: the number next to its icon where the system has room for one, and its tooltip.
     tray: { title: model.tray.title, tooltip: model.tray.tooltip },

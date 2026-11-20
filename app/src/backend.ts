@@ -101,6 +101,16 @@ export interface Backend {
   noticesOff(): Promise<boolean>;
   /** Opens the system's settings where Handoff's notifications are switched on and off. */
   openNoticeSettings(): Promise<void>;
+  /**
+   * Shows a notification of the app's own, such as for a computer that asks to join, whose click
+   * opens the window on `section`. Under test it is written to HANDOFF_NOTIFY_LOG instead. Says
+   * whether it was handed over, or left out because the person switched Handoff's notifications
+   * off, which is theirs to decide.
+   */
+  notify(text: string, section: string): Promise<boolean>;
+  /** The ids that a notification of the app's own told the person about, kept in Handoff's folder, so that each is told once. */
+  told(): Promise<string[]>;
+  keepTold(ids: string[]): Promise<void>;
   /** Handoff is set to open at login, and macOS keeps it from doing so until the person allows it in Login Items. Elsewhere false. */
   loginItemOff(): Promise<boolean>;
   /** Opens Login Items in System Settings, on macOS. */

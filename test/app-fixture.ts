@@ -19,7 +19,7 @@
 // The relay cannot read a message, so the example's messages are sent and read by the real
 // client, one state folder for each machine in it.
 
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -77,10 +77,24 @@ function machine(device: string) {
       );
       child.stdin!.end(stdin);
     });
-  /** The person makes an invite code for this machine's device, and setup uses it to give the machine its first agent. */
+  /**
+   * Gives the machine its first agent as the person does without a browser: setup shows its code,
+   * and the person approves it signed in (rule A-18). An invite needs an agent to make it.
+   */
   const setUp = async (who: { token: string; email: string }, agent: string, extra: Record<string, string> = {}) => {
-    const { code } = await call<{ code: string }>(who.token, "POST", "/v1/agents/invites", { device });
-    await run(null, ["setup", "--email", who.email, "--invite", code, "--agent", agent], "", extra);
+    const child = spawn(BIN, [...BIN_ARGS, "setup", "--agent", agent, "--no-browser", "--wait", "120"], { env: { ...env, ...extra } as NodeJS.ProcessEnv });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    const done = new Promise<number | null>((resolve) => child.on("close", resolve));
+    let code: string | undefined;
+    for (let tries = 0; !code && tries < 200; tries++) {
+      code = /enter this code:\n {2}([A-Z]{4}-[A-Z]{4})\n/.exec(out)?.[1];
+      if (!code) await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    if (!code) throw new Error(`setup on ${device} showed no code: ${out}`);
+    const seen = await call<{ address: string; agents: { agent: string }[] }>(who.token, "POST", "/v1/links/look", { code });
+    await call(who.token, "POST", "/v1/links/answer", { code, approve: true, address: seen.address, agents: seen.agents.map((a) => a.agent) });
+    if ((await done) !== 0) throw new Error(`setup on ${device} failed: ${out}`);
   };
   return { home, userHome, env, run, setUp };
 }

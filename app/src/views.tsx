@@ -11,13 +11,16 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Channels } from "./channels-view.tsx";
 import type { IconName } from "./icons.ts";
 import {
+  ago,
   ais,
   aiName,
   CLIENT,
   CODE_LIFETIMES,
   codeSummary,
   here,
+  joinsAs,
   linkCode,
+  nameProblem,
   problemText,
   routeLabel,
   routes,
@@ -38,7 +41,7 @@ import {
   type UpdateState,
 } from "./model.ts";
 import { SignInSheet } from "./signin-view.tsx";
-import type { Person } from "./types.ts";
+import type { JoinRequest, Person } from "./types.ts";
 import { BrandMark, Card, ComputerMark, CopyBox, Drawn, Empty, Icon, Menu, Page, Pill, Question, Sheet, Spinner, StepNumber, Switch, useModel, VerifiedMark, WorksWith } from "./ui.tsx";
 
 export function Root() {
@@ -80,7 +83,7 @@ const SECTION_ICONS: Record<Section, IconName> = { channels: "conversations", de
 
 function Sidebar() {
   const { model, state } = useModel();
-  const badge = (section: Section) => (section === "channels" ? model.unread : section === "devices" ? (model.thisComputerWaits ? 1 : 0) : section === "people" ? model.waiting : 0);
+  const badge = (section: Section) => (section === "channels" ? model.unread : section === "devices" ? (model.thisComputerWaits ? 1 : 0) + model.joinsToAnswer.length : section === "people" ? model.waiting : 0);
   return (
     <nav className="sidebar">
       <div className="brand">
@@ -244,6 +247,8 @@ function Devices() {
             Add a device
           </button>
         </div>
+        {state.joins.length > 0 && <JoinsCard />}
+        {state.joinsProblem !== null && <span className="small tertiary as-written">Handoff could not list the computers that ask to join: {state.joinsProblem}</span>}
         {state.approvedElsewhere !== null && (
           <div className="told">
             <span className="secondary">{state.approvedElsewhere}</span>
@@ -510,6 +515,86 @@ function AddDeviceSheet() {
  * Adding an AI to the computer on show: one line to paste into any AI that Handoff knows, on this
  * computer or another one, and on this computer the AIs installed here that one click connects.
  */
+/** The computers that ask to join with a line from Add an AI, each with what the person can do about it here (rule A-13). */
+function JoinsCard() {
+  const { state } = useModel();
+  return (
+    <Card rows>
+      <span className="label" style={{ fontSize: 15 }}>
+        Waiting for your approval
+      </span>
+      {state.joins.map((join) => (
+        <JoinLine key={join.id} join={join} />
+      ))}
+    </Card>
+  );
+}
+
+/**
+ * A computer that asks to join: what it becomes, when it asked, the code of its new keys, and
+ * Approve and Decline. One that does not prove it holds the line made here may not be the
+ * person's AI, so it is only declined. One whose line came from another computer is answered there.
+ */
+function JoinLine({ join }: { join: JoinRequest }) {
+  const { model } = useModel();
+  const [answering, setAnswering] = useState(false);
+  const answer = (approve: boolean) => {
+    setAnswering(true);
+    void model.answerJoin(join, approve).finally(() => setAnswering(false));
+  };
+  return (
+    <div className="row top" style={{ gap: 12 }}>
+      <span className="secondary" style={{ paddingTop: 1 }}>
+        <ComputerMark here={false} size={18} />
+      </span>
+      <div className="column fill" style={{ gap: 4 }}>
+        <span style={{ fontSize: 14, fontWeight: 600 }}>
+          {join.device} wants to join as {joinsAs(join)}
+        </span>
+        <span className="row small tertiary" style={{ gap: 6, fontSize: 12 }}>
+          Asked {ago(join.asked)}
+          {join.keyCode !== null && (
+            <>
+              <span>·</span>
+              <span>Key code</span>
+              <span className="mono secondary select">{join.keyCode}</span>
+            </>
+          )}
+        </span>
+        {join.verified === false && <span className="small warn as-written">This request does not match the line you made, so it may not be your AI.</span>}
+        {join.verified === null && <span className="small secondary">Approve it on the computer that made the line.</span>}
+      </div>
+      {join.verified !== null && (
+        <span className="row" style={{ gap: 8 }}>
+          {answering && <Spinner />}
+          <button type="button" className="button quiet" disabled={answering} onClick={() => answer(false)}>
+            Decline
+          </button>
+          {join.verified && (
+            <button type="button" className="button" disabled={answering} onClick={() => answer(true)}>
+              Approve
+            </button>
+          )}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** A field for a name in the line of Add an AI, checked as it is typed (rule A-11). One that is not a name says why under it, and stays out of the line until it is one. */
+function NameField({ title, hint, typed, change }: { title: string; hint: string; typed: string; change: (typed: string) => void }) {
+  const problem = nameProblem(typed);
+  return (
+    <label className="column fill" style={{ gap: 4 }}>
+      <span className="small secondary" style={{ fontSize: 12, fontWeight: 500 }}>
+        {title}
+      </span>
+      <input className={`field mono ${problem ? "bad-field" : ""}`} value={typed} placeholder={hint} spellCheck={false} autoCapitalize="off" autoCorrect="off" onChange={(event) => change(event.target.value)} />
+      {problem && <span className="small warn">{problem}</span>}
+    </label>
+  );
+}
+
 function AddAISheet() {
   const { model, state } = useModel();
   const name = here(model.platform);
@@ -535,18 +620,35 @@ function AddAISheet() {
       <h2 className="display" style={{ fontSize: 20 }}>
         Add an AI
       </h2>
-      <span className="secondary">Paste this into the AI, on {name} or another computer. It installs Handoff and gives the AI its own address{state.email ? ` under ${state.email}` : ""}, with nothing more to approve.</span>
+      <span className="secondary">
+        Paste this into the AI, on {name} or another computer. It installs Handoff and gives the AI its own address{state.email ? ` under ${state.email}` : ""}. A computer that is not one of yours yet asks to join, and you approve it here, in Devices.
+      </span>
       <WorksWith />
-      {install && (
+      {!model.hasAgentHere && (
+        // The client makes the invite as an agent of this computer, which approves the computer that uses it.
+        <span className="tertiary">Set {name} up first. The line comes from {name}, which approves the computer that uses it.</span>
+      )}
+      {model.hasAgentHere && install && (
         <>
           {line !== null ? (
             <CopyBox text={line} mono={false} />
-          ) : (
+          ) : state.makingAICode ? (
             <span className="row secondary" style={{ gap: 8 }}>
               <Spinner />
-              Making the invite code…
+              Making the invite…
+            </span>
+          ) : (
+            // The one in the line was used or cancelled, or could not be made.
+            <span>
+              <button type="button" className="button" onClick={() => void model.makeAICode()}>
+                Make a new line
+              </button>
             </span>
           )}
+          <div className="row top" style={{ gap: 12 }}>
+            <NameField title="AI name" hint="Named after its program" typed={state.aiLineAgent} change={(typed) => model.set({ aiLineAgent: typed })} />
+            <NameField title="Computer name" hint="Named after the computer" typed={state.aiLineDevice} change={(typed) => model.set({ aiLineDevice: typed })} />
+          </div>
           <label className="row small secondary" style={{ gap: 6 }}>
             The code works once, and lasts
             {/* A new lifetime makes a new code, and the one before is cancelled. */}

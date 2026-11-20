@@ -100,13 +100,14 @@ try {
   if (-not $grok.ok -or -not (Test-Path -LiteralPath (Join-Path $home9 ".agents\skills\handoff\SKILL.md")) -or (Test-Path -LiteralPath (Join-Path $home9 ".claude\skills"))) { Fail "-Harness grok did not install the skill where Grok reads it, alone" }
   Write-Output "ok: -Harness installs the skill of the program that runs the installer"
 
-  # A code that is not one, or a program that is not one, is refused before anything is downloaded.
+  # An invite that is not one (an old code too), a program or a name that is not one, and a name
+  # without -Join are refused before anything is downloaded.
   $home10 = Join-Path $work "home10"
-  foreach ($wrong in @(@("-Join", "letmein"), @("-Harness", "clippy"))) {
+  foreach ($wrong in @(@("-Join", "letmein"), @("-Join", "hi_AAAAAAAAAAAAAAAAAAAAAA"), @("-Harness", "clippy"), @("-AiName", "my ai"), @("-ComputerName", "vm"))) {
     $refusedArgument = Install $home10 $release @{} $wrong
     if ($refusedArgument.ok -or (Test-Path -LiteralPath (Join-Path $home10 ".handoff"))) { Fail "the installer took $($wrong -join " ")" }
   }
-  Write-Output "ok: the installer refuses a code that is not one, and a program it does not know"
+  Write-Output "ok: the installer refuses an invite, a program or a name that is not one, and names without -Join"
 
   # A file that does not match the release's checksums installs nothing.
   Add-Content -LiteralPath (Join-Path $release $asset) -Value "tampered"

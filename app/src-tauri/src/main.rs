@@ -2,13 +2,15 @@
 //
 //   Handoff                      opens with its window
 //   Handoff --background         starts in the tray only, as it does at login
-//   Handoff --section <name>     opens on conversations, devices, people or settings
+//   Handoff --section <name>     opens on channels, devices, people or settings
 //   Handoff --do <action> [<value>...]
 //                                does what a button in the window does, prints what the app
 //                                then knows as JSON, and exits. This is how the buttons are
 //                                checked. The actions are listed in app/src/perform.ts.
-//   Handoff --notify <text>      shows a notification as the Handoff app and exits, without a
-//                                window or an item in the tray. The watcher runs it. See notices.
+//   Handoff --notify <text> [--section <name>]
+//                                shows a notification as the Handoff app and exits, without a
+//                                window or an item in the tray. The watcher runs it, and so does
+//                                the app for a notification of its own. See notices.
 //   ... --home <folder>          with any of these: Handoff's folder, in place of HANDOFF_HOME
 //
 // This side is what the window cannot do from inside a web view: it runs the handoff client,
@@ -17,7 +19,7 @@
 // reaches this side through the commands at the end of this file (Backend in app/src/backend.ts).
 //
 // A run with --do never uses the person's own sign-in. The tests give a token of their own
-// instead. Conversations need none: they come from the client on this computer.
+// instead. Channels and conversations need none: they come from the client on this computer.
 
 // Without this, Windows would open a console window next to the app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -117,17 +119,23 @@ pub fn tell(app: &AppHandle, told: Told) {
 
 /// The app, once it has started, for what arrives from the system outside any command.
 static APP: OnceLock<AppHandle> = OnceLock::new();
-/// A notification was clicked before the app had started, as when the click is what opened it.
-static CLICKED_EARLY: AtomicBool = AtomicBool::new(false);
+/// A notification was clicked before the app had started, as when the click is what opened it, with the section it opens.
+static CLICKED_EARLY: Mutex<Option<String>> = Mutex::new(None);
 
-/// The person clicked a notification: the window opens on their channels.
-pub fn notice_clicked() {
+/// The person clicked a notification: the window opens on the section it names, else on their
+/// channels, which is where a message is.
+pub fn notice_clicked(section: Option<String>) {
+    let section = section.unwrap_or_else(|| "channels".into());
     match APP.get() {
         Some(app) => {
             show_window(app);
-            tell(app, Told::Show { section: "channels".into() });
+            tell(app, Told::Show { section });
         }
-        None => CLICKED_EARLY.store(true, Ordering::SeqCst),
+        None => {
+            if let Ok(mut early) = CLICKED_EARLY.lock() {
+                *early = Some(section);
+            }
+        }
     }
 }
 
@@ -147,7 +155,10 @@ fn came(app: &AppHandle, url: &str) {
     if url.starts_with(&format!("{}://callback", place::SCHEME)) {
         tell(app, Told::Callback { url: url.to_string() });
     } else {
-        tell(app, Told::Show { section: "channels".into() });
+        // A notification's address names the section it opens, such as io.dcspark.handoff://devices. The window knows the sections.
+        let named = url.split_once("://").map_or("", |(_, rest)| rest).split(['/', '?', '#']).next().unwrap_or("");
+        let section = if named.is_empty() || named == "conversations" { "channels" } else { named };
+        tell(app, Told::Show { section: section.to_string() });
     }
 }
 
@@ -274,6 +285,37 @@ async fn notices_off() -> bool {
     notices::live() && tauri::async_runtime::spawn_blocking(notices::switched_off).await.unwrap_or(false)
 }
 
+/// Shows a notification of the app's own, as `Handoff --notify` does, from a program of its own
+/// that the system lets show it, and whose click opens the window on `section`. Says whether it
+/// was handed over, or left out because the person switched Handoff's notifications off.
+#[tauri::command]
+async fn notify(text: String, section: String) -> bool {
+    tauri::async_runtime::spawn_blocking(move || {
+        std::process::Command::new(place::this_program())
+            .args(["--notify", &text, "--section", &section])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// The ids that a notification of the app's own told the person about, kept in Handoff's folder.
+const TOLD: &str = "app-told-joins.json";
+
+#[tauri::command]
+fn told() -> Vec<String> {
+    std::fs::read_to_string(place::home().join(TOLD)).ok().and_then(|kept| serde_json::from_str(&kept).ok()).unwrap_or_default()
+}
+
+#[tauri::command]
+fn keep_told(ids: Vec<String>) {
+    let _ = std::fs::write(place::home().join(TOLD), serde_json::to_string(&ids).unwrap_or_default());
+}
+
 #[tauri::command]
 fn open_notice_settings() {
     if notices::live() {
@@ -323,7 +365,8 @@ fn main() {
         std::env::set_var("HANDOFF_HOME", home);
     }
     if let Some(at) = args.iter().position(|arg| arg == "--notify") {
-        notices::show(args.get(at + 1).map(String::as_str).unwrap_or(""));
+        let section = args.iter().position(|arg| arg == "--section").and_then(|at| args.get(at + 1));
+        notices::show(args.get(at + 1).map(String::as_str).unwrap_or(""), section.map(String::as_str));
     }
     logs::write(&format!(
         "launch: Handoff {}, pid {}, arguments [{}], removed agent variables: {}",
@@ -359,6 +402,9 @@ fn main() {
             tray,
             ask_for_notices,
             notices_off,
+            notify,
+            told,
+            keep_told,
             open_notice_settings,
             login_item_off,
             open_login_items,
@@ -398,8 +444,8 @@ fn main() {
                 show_window(&handle);
             }
             asked(&handle, &std::env::args().skip(1).collect::<Vec<_>>(), true);
-            if CLICKED_EARLY.swap(false, Ordering::SeqCst) {
-                notice_clicked();
+            if let Some(section) = CLICKED_EARLY.lock().ok().and_then(|mut early| early.take()) {
+                notice_clicked(Some(section));
             }
             Ok(())
         })
