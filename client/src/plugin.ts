@@ -4,13 +4,28 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { platform } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { cachedVersions, codexHome, codexMarketplace, codexPlugin, onPath, PLUGIN_KEY, runCodex, sameFolder } from "./codex.ts";
 import { Exit, EXIT, harness, home, only, out, writeAtomic, type Args } from "./lib.ts";
 import { dropCodexHooks } from "./notices.ts";
 
 export const pluginCopy = () => join(home(), "plugin");
-const installedOnce = () => join(home(), "plugin-installed");
+const installRecord = () => join(home(), "plugin-installed");
+
+function installedHomes(): string[] {
+  try {
+    return readFileSync(installRecord(), "utf8").split("\n").filter((line) => line !== "");
+  } catch {
+    return [];
+  }
+}
+
+const installedHere = () => installedHomes().some((folder) => sameFolder(folder, codexHome()));
+
+function recordInstall(): void {
+  if (installedHere()) return;
+  writeAtomic(installRecord(), [...installedHomes(), resolve(codexHome())].map((folder) => `${folder}\n`).join(""));
+}
 
 function versionOf(folder: string): string {
   try {
@@ -48,7 +63,7 @@ export async function plugin(args: Args): Promise<void> {
   const before = codexPlugin();
   const registered = codexMarketplace();
   if (before && before.key !== PLUGIN_KEY) return out(`Codex has the Handoff plugin from another marketplace, ${before.key}, so it was left as it is.`);
-  const removedOrOff = (before === null && existsSync(installedOnce())) || before?.enabled === false;
+  const removedOrOff = (before === null && installedHere()) || before?.enabled === false;
   if (!asked && removedOrOff) return;
 
   const codex = onPath("codex");
@@ -69,7 +84,7 @@ export async function plugin(args: Args): Promise<void> {
   const known = before?.enabled === true && version !== "" && cachedVersions(before.key).includes(version);
   const installed = runCodex(codex, ["plugin", "add", PLUGIN_KEY]);
   if (!installed.ok || codexPlugin()?.enabled !== true) return problem(`Codex did not install the Handoff plugin.\nIt said: ${firstLine(installed.output)}`);
-  writeAtomic(installedOnce(), `${PLUGIN_KEY}\n`);
+  recordInstall();
 
   let hooks: string | null = null;
   try {

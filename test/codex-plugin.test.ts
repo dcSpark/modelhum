@@ -394,6 +394,11 @@ test("handoff plugin: a first install that failed is tried again at the next upd
   writeFileSync(config(rae), "");
   assert.equal(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path }), "");
   assert.equal(codex.calls(rae).length, 3);
+  // Another Codex home with the same HANDOFF_HOME gets its first install.
+  const other = join(rae.userHome, "other-codex");
+  mkdirSync(other);
+  assert.match(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path, CODEX_HOME: other }), /^Added the Handoff plugin /);
+  assert.equal(readFileSync(join(rae.home, "plugin-installed"), "utf8").trim().split("\n").length, 2);
   assert.match(await rae.ok(["plugin", "install"], undefined, { PATH: codex.path }), /^Added the Handoff plugin /);
 });
 
