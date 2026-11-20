@@ -89,6 +89,8 @@
 #   HANDOFF_UPDATE_FROM    set by handoff update to the client version it found installed, or
 #                          empty for none. The install then stops if another one changed the
 #                          client meanwhile, and leaves update-pending until the client is in place
+#   HANDOFF_PLUGIN_LATER   1, set by handoff update, which then runs handoff plugin update itself and
+#                          shows what it says. The install then leaves that step out
 set -eu
 
 JOIN=""
@@ -489,7 +491,7 @@ elif [ -n "$left_out" ]; then
   echo "Everything works from the command line."
   echo "To add the app later, run the install command again without HANDOFF_NO_APP."
 fi
-if [ -n "$codex_plugin" ]; then "$DIR/bin/handoff" plugin update || :; fi
+if [ -n "$codex_plugin" ] && [ "${HANDOFF_PLUGIN_LATER:-}" != 1 ]; then "$DIR/bin/handoff" plugin update || :; fi
 echo
 if [ -n "$JOIN" ]; then
   echo "Asking to join with the invite in the line."

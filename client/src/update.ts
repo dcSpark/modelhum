@@ -101,7 +101,7 @@ export async function update(args: Args): Promise<void> {
     const hasApp = (!process.env.HANDOFF_NO_APP || process.env.HANDOFF_NO_APP === "0") && (pending?.app ?? appProgram() !== null);
     // HANDOFF_UPDATING says that this is an update, for install.ps1: Windows keeps no variable
     // whose value is empty, as HANDOFF_UPDATE_FROM is when no client was installed.
-    const env = { ...process.env, HANDOFF_VERSION: `v${latest}`, HANDOFF_UPDATE_FROM: start ?? "", HANDOFF_UPDATING: "1", HANDOFF_HOME: home(), HANDOFF_NO_APP: hasApp ? "0" : "1" };
+    const env = { ...process.env, HANDOFF_VERSION: `v${latest}`, HANDOFF_UPDATE_FROM: start ?? "", HANDOFF_UPDATING: "1", HANDOFF_PLUGIN_LATER: "1", HANDOFF_HOME: home(), HANDOFF_NO_APP: hasApp ? "0" : "1" };
     const [command, args] = windows ? ["powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file]] : ["sh", [file]];
     const ran = spawnSync(command!, args as string[], { env, encoding: "utf8", timeout: INSTALL_MINUTES * 60_000, windowsHide: true });
     if (ran.status !== 0) {
@@ -118,5 +118,10 @@ export async function update(args: Args): Promise<void> {
     const restarted = spawnSync(installed, ["watch", "install"], { encoding: "utf8", timeout: 60_000 });
     watcher = restarted.status === 0 ? "\nRestarted the background watcher." : "\nThe background watcher still runs the old version.\n\nTo restart it, run:\n  handoff notices on";
   }
-  out(`Updated Handoff from ${current} to ${latest}.${watcher}`);
+  let plugin = "";
+  if (existsSync(installed) && existsSync(join(home(), "plugin", ".agents", "plugins", "marketplace.json"))) {
+    const said = spawnSync(installed, ["plugin", "update"], { encoding: "utf8", timeout: 5 * 60_000 }).stdout?.trim() ?? "";
+    if (said) plugin = `\n\n${said}`;
+  }
+  out(`Updated Handoff from ${current} to ${latest}.${watcher}${plugin}`);
 }

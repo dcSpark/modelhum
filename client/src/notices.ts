@@ -749,6 +749,15 @@ export async function notices(args: Args): Promise<void> {
   }
 
   if (action === "off") {
+    const byPlugin = present.filter((target) => target.plugin() !== null);
+    if (byPlugin.length === present.length) {
+      for (const target of byPlugin) if (dropHooks(target)) out(`Removed the Handoff hooks from ${target.file}.`);
+      const [first] = byPlugin;
+      throw new Exit(
+        EXIT.refused,
+        `${first!.name}'s notices come from the Handoff plugin ${first!.plugin()}, so they stay on.\nTo turn them off, turn off the Handoff plugin in ${first!.name}.\nThat also takes away its Handoff skills.`,
+      );
+    }
     for (const target of present) {
       const plugin = target.plugin();
       if (plugin) {

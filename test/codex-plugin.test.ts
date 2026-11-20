@@ -9,7 +9,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { onPath, tomlTables } from "../client/src/codex.ts";
+import { memoryStore } from "../relay/src/downloads.ts";
 import { BIN, BIN_ARGS, messageId, relayAndMachines } from "./harness.ts";
+import { testRelease } from "./release.ts";
 
 const REPO = join(import.meta.dirname, "..");
 const PLUGIN = join(REPO, "plugins", "handoff");
@@ -268,6 +270,11 @@ test("Codex's config.toml is read as Codex writes it", () => {
   const tables = tomlTables(
     [
       'model = "gpt-5.5"',
+      'notify = ["sh", "-c", "echo ["]',
+      "hooks_list = [",
+      '  "a ]", # a comment with ] and [',
+      "  ['b [', 'c'],",
+      "]",
       'instructions = """',
       "[plugins.\"handoff@fake\"]",
       "enabled = true",
@@ -472,9 +479,17 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
   // Turning it on again changes nothing.
   assert.match(await lia.ok(["notices", "on", "--only", "codex"], undefined, dry), /^Codex: notices come from the plugin handoff@handoff\.\nSessions hear/);
 
-  // off cannot turn the plugin's hooks off, so it says how, and the watcher keeps running for them.
-  const off = await lia.ok(["notices", "off", "--only", "codex"], undefined, dry);
-  assert.equal(off, "Codex: notices stay on, because the plugin handoff@handoff has the Handoff hooks.\nTo turn them off, turn off the Handoff plugin in Codex.\nThat also takes away its Handoff skills.\n");
+  // off cannot turn the plugin's hooks off. Alone, as from the app's switch, it refuses, so the app shows why.
+  const off = await lia.run(["notices", "off", "--only", "codex"], undefined, dry);
+  assert.deepEqual(
+    [off.code, off.stdout, off.stderr],
+    [3, "", "handoff: Codex's notices come from the Handoff plugin handoff@handoff, so they stay on.\nTo turn them off, turn off the Handoff plugin in Codex.\nThat also takes away its Handoff skills.\n"],
+  );
+  // With Claude Code's hooks, those go, Codex's stay, and the watcher keeps running for them.
+  write(join(lia.userHome, ".claude", "settings.json"), "{}");
+  await lia.ok(["notices", "on", "--only", "claude"], undefined, dry);
+  const both = await lia.ok(["notices", "off"], undefined, dry);
+  assert.match(both, /^Claude Code: notices are off\.\nRemoved the Handoff hooks from \S+settings\.json\.\nCodex: notices stay on, because the plugin handoff@handoff has the Handoff hooks\.\nTo turn them off, turn off the Handoff plugin in Codex\.\nThat also takes away its Handoff skills\.\n$/);
 
   // A program that gets its agent gets no skill in ~/.agents/skills while Codex has the plugin (rule A-20).
   write(join(lia.home, "SKILL.md"), handoffSkill("handoff"));
@@ -558,6 +573,26 @@ test("the installer puts the release's plugin in ~/.handoff/plugin, and has the 
   assert.equal(old.code, 0, old.out);
   assert.equal(existsSync(join(older, ".handoff", "plugin")), false);
   assert.equal(existsSync(join(older, ".handoff", "client-calls.log")), false);
+});
+
+// A relay whose newest release, 9.9.9, has the plugin, and a client that notes how it is run.
+const updateRelease = testRelease("v9.9.9");
+const updateAsset = `v9.9.9/handoff-${process.platform}-${process.arch}`;
+const updateFiles: Record<string, string | Uint8Array> = { ...updateRelease.entries };
+updateFiles[updateAsset] = '#!/bin/sh\nif [ "$1" = version ]; then echo 9.9.9; exit 0; fi\nprintf \'%s\\n\' "$*" >> "$HANDOFF_HOME/client-calls.log"\nif [ "$1" = plugin ]; then echo "The Handoff plugin in Codex is now version 9.9.9."; echo "Open Codex, run /hooks, and trust the two Handoff hooks again."; fi\n';
+if (process.platform !== "win32") updateFiles["v9.9.9/handoff-plugin.tar.gz"] = readFileSync(builtPlugin().archive);
+updateFiles["v9.9.9/checksums.txt"] = Object.entries(updateFiles)
+  .filter(([key]) => key.startsWith("v9.9.9/") && key !== "v9.9.9/checksums.txt")
+  .map(([key, value]) => `${sha256(typeof value === "string" ? value : Buffer.from(value))}  ${key.slice("v9.9.9/".length)}\n`)
+  .join("");
+const { machine: updating } = relayAndMachines({ installScript: readFileSync(join(REPO, "install.sh"), "utf8") }, memoryStore(updateFiles), updateRelease.client("0.7.0"));
+
+test("handoff update runs the plugin step after the installer, and shows what it says, as when Codex asks for a new review", { skip: onWindows }, async () => {
+  const ora = updating("ora");
+  await ora.ok(["setup", "--email", "ora@acme.test", "--name", "Ora"]);
+  const said = await ora.ok(["update"]);
+  assert.match(said, /^Updated Handoff from 0\.7\.0 to 9\.9\.9\.\n\nThe Handoff plugin in Codex is now version 9\.9\.9\.\nOpen Codex, run \/hooks, and trust the two Handoff hooks again\.\n$/);
+  assert.equal(readFileSync(join(ora.home, "client-calls.log"), "utf8"), "plugin update\n", "the installer left the step to handoff update, which ran it once");
 });
 
 test("the installer refuses a plugin archive that does not match the release's checksums", { skip: onWindows }, async () => {
