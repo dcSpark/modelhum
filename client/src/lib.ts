@@ -312,7 +312,7 @@ export const programList = (programs: string[]): string => {
 export function tellSkill({ given, missing, plugin }: { given: string[]; missing: string[]; plugin: boolean }): void {
   if (given.length > 0) out(`Gave the Handoff skills to ${programList(given)}.`);
   if (missing.length > 0) out(`${programList(missing)} ${missing.length === 1 ? "has" : "have"} no Handoff skill, and this machine has no copy of it.\nTo install it, run the Handoff install command again.`);
-  if (plugin) out("Codex gets the Handoff skills and hooks from the Handoff plugin.\nTo add the plugin to Codex, run:\n  handoff plugin install");
+  if (plugin) out("Codex gets the Handoff skills and hooks from the Handoff plugin.\n\nTo add the plugin to Codex, run:\n  handoff plugin install --only codex");
 }
 
 export const NOT_SET_UP = "Handoff is not set up on this machine.\n\nTo set it up, run:\n  handoff setup";

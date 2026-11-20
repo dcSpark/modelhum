@@ -457,7 +457,7 @@ test("handoff plugin: Codex that gets its agent after the install is told how to
   const tom = machine("tom");
   await tom.ok(["setup", "--email", "tom@acme.test", "--name", "Tom"]);
   mkdirSync(join(tom.userHome, ".codex"));
-  assert.match(await tom.ok(["agents", "add", "codex"]), /\nCodex gets the Handoff skills and hooks from the Handoff plugin\.\nTo add the plugin to Codex, run:\n {2}handoff plugin install\n$/);
+  assert.match(await tom.ok(["agents", "add", "codex"]), /\nCodex gets the Handoff skills and hooks from the Handoff plugin\.\n\nTo add the plugin to Codex, run:\n {2}handoff plugin install --only codex\n$/);
   assert.equal(existsSync(join(tom.userHome, ".agents")), false);
 });
 
