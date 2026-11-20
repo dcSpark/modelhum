@@ -1285,7 +1285,6 @@ function Settings() {
           .map((hook) => (
             <Switch key={hook.program} label={`Tell ${hook.name} sessions about new messages`} on={hook.on} change={(on) => void model.setHook(hook, on)} />
           ))}
-        <Switch label="Watch for messages in the background" on={status?.watcher.service ?? false} change={(on) => void model.setWatcher(on)} />
         {state.noticesOff && status?.watcher.service === true && (
           <div className="row">
             <span className="warn">Notifications for Handoff are switched off in the system's settings, so a new message shows only as a number in the tray.</span>

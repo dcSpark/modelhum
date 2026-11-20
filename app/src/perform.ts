@@ -18,7 +18,7 @@
 //   device-default <device>/<agent>               its device's address now reaches it
 //   rename-device <device> <new name>
 //   remove-device <device>
-//   hook <program> on|off, watcher on|off, open-at-login on|off
+//   hook <program> on|off, open-at-login on|off
 //   check-updates, update
 //   export-logs                                   has the client write `handoff logs` into a file
 //   thread <thread-id>                            selects a conversation
@@ -122,9 +122,6 @@ export async function perform(model: AppModel, action: string, values: string[])
       await model.setHook(hook, value(1) === "on");
       break;
     }
-    case "watcher":
-      await model.setWatcher(value(0) === "on");
-      break;
     case "open-at-login":
       await model.setOpenAtLogin(value(0) === "on");
       break;

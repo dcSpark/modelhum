@@ -300,9 +300,9 @@ function Install-Handoff([string]$Join, [string]$Harness) {
       Write-Output "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, or Hermes, so no skill was installed."
     }
     if ($app) {
-      Write-Output "Installed the Handoff app at $appFile. Open it with: $client menu"
+      Write-Output "Installed the Handoff app at $appFile. Open it with: $client app"
     } elseif ($leftOut -eq "removed") {
-      Write-Output "Removed the Handoff app from $Dir, as HANDOFF_NO_APP asks. Everything works from the command line. If the app opened at login, also run: $client menu uninstall"
+      Write-Output "Removed the Handoff app from $Dir, as HANDOFF_NO_APP asks. Everything works from the command line. If the app opened at login, also run: $client app uninstall"
     } elseif ($leftOut) {
       Write-Output "Left out the Handoff app, as HANDOFF_NO_APP asks. Everything works from the command line. To add the app later, run the install command again without HANDOFF_NO_APP."
     }
@@ -330,13 +330,13 @@ function Install-Handoff([string]$Join, [string]$Harness) {
         Write-Output "      It opens the relay's page in this machine's browser, where you sign in and approve an agent for each AI program here."
         Write-Output "      Over SSH it shows an address and a code instead. Open the address in a browser on any device, sign in, and enter the code."
       }
-      Write-Output "Then: $client connect <colleague's email>"
-      Write-Output "Optional, to hear about new messages without asking: $client hooks install, and $client watch install"
+      Write-Output "Then: $client contacts add <colleague's email>"
+      Write-Output "Optional, to hear about new messages without asking: $client notices on"
     }
     # A watcher that was running before this install still runs the old client.
     $run = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue
     if ($run -and $run.HandoffWatch) {
-      Write-Output "The background watcher still runs the version from before. Restart it with: $client watch install"
+      Write-Output "The background watcher still runs the version from before. Restart it with: $client notices on"
     }
   } finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

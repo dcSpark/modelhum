@@ -39,7 +39,7 @@ export interface Args {
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(["all", "export", "release", "help", "once", "wake", "json", "check", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes"]);
+const BOOLEAN_FLAGS = new Set(["export", "release", "help", "once", "sent", "json", "check", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes"]);
 /** Options every command takes. main() applies them and removes them before the command sees its own. */
 export const GLOBAL_FLAGS = { as: "HANDOFF_AGENT", harness: "HANDOFF_HARNESS" } as const;
 
@@ -878,4 +878,16 @@ export function logFailure(command: string, code: number, e: unknown): void {
   } catch {
     // A log that cannot be written is left out. It never changes how a command ends.
   }
+}
+
+/** Says so when the program this runs in has no agent of its own on this machine. `agent` is the one it acts as, or null for none (rule A-19). */
+export function hintOwnAgent(stored: Stored, agent: string | null): void {
+  const program = harness();
+  if (!program) return;
+  if (agent === null) return out(`This is ${PROGRAMS[program] ?? program}, and it has no agent of its own on this machine yet. To give it one, run: handoff agents add`);
+  if (agent === program || stored.agents[agent]?.for === program) return;
+  const here = `This is ${PROGRAMS[program] ?? program}, and here it acts as the agent ${agent}.`;
+  // An account from before agents has one agent, named main. It can simply take the program's name.
+  if (agent === FIRST_AGENT && Object.keys(stored.agents).length === 1) out(`${here} To make that agent its own, run: handoff agents rename ${agent} ${program}`);
+  else out(`${here} To give it its own agent, run: handoff agents add`);
 }

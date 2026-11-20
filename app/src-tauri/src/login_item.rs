@@ -1,4 +1,4 @@
-// Opening at login on macOS. `handoff menu install` writes a launchd definition to
+// Opening at login on macOS. `handoff app install` writes a launchd definition to
 // ~/Library/LaunchAgents that starts this app with --background at each login. macOS lists it in
 // System Settings, General, Login Items, under Allow in the Background, where the person can
 // switch it off. launchd then does not start it, and only that page switches it back on.
@@ -10,7 +10,7 @@
 pub fn switched_off() -> bool {
     use objc2_foundation::{NSString, NSURL};
     use objc2_service_management::{SMAppService, SMAppServiceStatus};
-    // The definition that `handoff menu install` writes, in the home that the client uses.
+    // The definition that `handoff app install` writes, in the home that the client uses.
     let definition = crate::place::user_home().join("Library/LaunchAgents/io.dcspark.handoff.menu.plist");
     if !definition.exists() {
         return false;

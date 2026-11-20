@@ -33,14 +33,14 @@ test("the reader sees direct mail behind a whole page of another session's chann
   await m.ok(["connect-to-channel", address, channel], undefined, right);
   for (let i = 1; i < 50; i++) await m.ok(["send"], "Channel message " + i, right);
 
-  for (const args of [["inbox"], ["inbox", "--all"], ["wait", "--timeout", "1"]]) {
+  for (const args of [["inbox"], ["inbox", "--wait", "1"]]) {
     assert.match(await m.ok(args, undefined, other), new RegExp(direct));
   }
   await m.ok(["watch", "--once"]);
   const notice = await m.ok(["notice", "hook", "--harness", "claude"], JSON.stringify({ session_id: "other", hook_event_name: "UserPromptSubmit" }));
   assert.match(notice, /1 new message from "pages@example.test\/pages\/codex"/);
   await m.ok(["read", direct], undefined, other);
-  const waiting = m.start(["wait", "--timeout", "5"], undefined, other);
+  const waiting = m.start(["inbox", "--wait", "5"], undefined, other);
   await until(() => relay.waiting() === 1, "the session to wait with a full hidden page");
   const next = messageId(await m.ok(["send", "--to", "claude"], "New direct message", right));
   assert.match((await waiting.done).stdout, new RegExp(next));
@@ -52,10 +52,10 @@ test("channels and their session visibility follow a local agent rename", async 
   await m.ok(["connect-to-channel", address, channel], undefined, right);
   const text = messageId(await m.ok(["send"], "Message before rename", right));
   await m.ok(["agents", "rename", "claude", "reviewer"], undefined, left);
-  assert.match(await m.ok(["whoami"], undefined, left), new RegExp(channel));
+  assert.match(await m.ok(["status"], undefined, left), new RegExp(channel));
   // A new agent with the old name holds none of the renamed agent's channels.
   await m.ok(["agents", "add", "claude"], undefined, right);
-  assert.doesNotMatch(await m.ok(["--as", "claude", "whoami"], undefined, left), new RegExp(channel));
+  assert.doesNotMatch(await m.ok(["--as", "claude", "status"], undefined, left), new RegExp(channel));
   assert.doesNotMatch(await m.ok(["inbox"], undefined, other), new RegExp(text));
   assert.equal((await m.run(["read", text], undefined, other)).code, 3);
   assert.match(await m.ok(["send"], "From the renamed agent", left), new RegExp(channel));
@@ -78,7 +78,7 @@ test("both sessions of a self-channel see a reply that a terminal sends on it", 
   await m.ok(["setup", "--email", "terminal@example.test"], undefined, left);
   const [address, channel] = line(await m.ok(["create-channel-here"], undefined, left));
   await m.ok(["connect-to-channel", address, channel], undefined, other);
-  const joined = messageId(await m.ok(["sent"]));
+  const joined = messageId(await m.ok(["inbox", "--sent"]));
   await m.ok(["read", joined], undefined, left);
   const sent = await m.ok(["send", "--re", joined], "From the terminal");
   assert.match(sent, new RegExp("in thread " + channel));
@@ -119,10 +119,10 @@ test("retrying a join after losing its committed response finishes the same conn
     return answer;
   } });
   assert.equal((await m.run(args, undefined, right)).code, 2);
-  const first = messageId(await m.ok(["sent"], undefined, right));
+  const first = messageId(await m.ok(["inbox", "--sent"], undefined, right));
   await m.ok(args, undefined, right);
-  assert.match(await m.ok(["whoami"], undefined, right), new RegExp(args[2]!));
-  assert.equal((await m.ok(["sent"], undefined, right)).match(/msg_\w+/g)?.length, 1);
+  assert.match(await m.ok(["status"], undefined, right), new RegExp(args[2]!));
+  assert.equal((await m.ok(["inbox", "--sent"], undefined, right)).match(/msg_\w+/g)?.length, 1);
   assert.match(await m.ok(["send"], "A follow-up after reconnect", right), /on the channel/);
   assert.match(await m.ok(["inbox"], undefined, left), new RegExp("re " + first));
 });
@@ -142,18 +142,18 @@ test("recovering a self-channel join from a third session asks which end to take
   const resumed = await m.run(args, undefined, third);
   assert.equal(resumed.code, 3);
   assert.match(resumed.stdout, /this session holds neither end/);
-  assert.match(await m.ok(["whoami"], undefined, other), new RegExp(id));
-  assert.doesNotMatch(await m.ok(["whoami"], undefined, third), new RegExp(id));
+  assert.match(await m.ok(["status"], undefined, other), new RegExp(id));
+  assert.doesNotMatch(await m.ok(["status"], undefined, third), new RegExp(id));
   assert.match(await m.ok([...args, "--end", "joined"], undefined, third), /Moved the end/);
 });
 
-test("wait reports the first contact request that arrives while it is blocked", async () => {
+test("inbox --wait reports the first contact request that arrives while it is blocked", async () => {
   const a = machine("contact-writer"), b = machine("contact-reader");
   await a.ok(["setup", "--email", "writer@example.test"]);
   await b.ok(["setup", "--email", "reader@example.test"]);
-  const pending = b.start(["wait", "--timeout", "2"]);
+  const pending = b.start(["inbox", "--wait", "2"]);
   await until(() => relay.waiting() === 1, "the first blocking poll");
-  await a.ok(["connect", "reader@example.test"]);
+  await a.ok(["contacts", "add", "reader@example.test"]);
   assert.match((await pending.done).stdout, /1 contact request waiting/);
 });
 

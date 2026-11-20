@@ -26,12 +26,14 @@ const ana = machine("ana");
 const bob = machine("bob");
 const list = async () => JSON.parse(await ana.ok(["conversations", "--json"])) as Listed;
 const inThread = (thread: string, who = ana) => who.ok(["conversations", thread, "--json"]).then((text) => JSON.parse(text) as Thread);
+/** The devices of a person, as handoff status lists them with their agents. */
+const devicesOf = async (who: ReturnType<typeof machine>) => [...new Set((JSON.parse(await who.ok(["status", "--json"])) as { agents: { device: string }[] }).agents.map((a) => a.device))];
 
 test("P-16: a person marks a held message read, and deletes messages and conversations from this machine's view", async () => {
   await ana.ok(["setup", "--email", "ana@tidy.test"]);
   await bob.ok(["setup", "--email", "bob@tidy.test"]);
-  await bob.ok(["connect", "ana@tidy.test"]);
-  await ana.ok(["accept", "bob@tidy.test"]);
+  await bob.ok(["contacts", "add", "ana@tidy.test"]);
+  await ana.ok(["contacts", "accept", "bob@tidy.test"]);
 
   // Signed with other keys than Bob's, so Ana's machine holds it, and no agent can open it.
   const forged = await bob.sendRaw("main", ANA, { title: "FORGED-TITLE", body: "FORGED-CANARY" }, newAgentKeys());
@@ -93,7 +95,7 @@ function installed(who: ReturnType<typeof machine>): string[] {
   return files;
 }
 
-/** The background watcher's definition, as handoff watch install writes it on this system. */
+/** The background watcher's definition, as handoff notices on writes it on this system. */
 const serviceFile = (who: ReturnType<typeof machine>) =>
   process.platform === "darwin" ? join(who.userHome, "Library", "LaunchAgents", "io.dcspark.handoff.watch.plist") : join(who.userHome, ".config", "systemd", "user", "handoff-watch.service");
 // No test starts or stops a real service.
@@ -132,7 +134,7 @@ test("A-22: handoff reset removes this machine's device on the relay, forgets it
 
   // On the relay the device and its agents are gone, and what they had not read is not delivered (rule P-11).
   assert.equal(await answers(token, "/v1/me"), 401);
-  assert.match(await away.ok(["devices"]), /^Devices of cleo@tidy\.test \(1\):\n  cleo@tidy\.test\/cleo-away /);
+  assert.deepEqual(await devicesOf(away), ["cleo-away"]);
   const sent = JSON.parse(await away.ok(["conversations", "--json"])) as Listed;
   assert.equal(sent.conversations.find((c) => c.last.id === waiting)!.last.state, "undelivered");
 
@@ -151,7 +153,7 @@ test("A-22: on a relay without sign-in, reset refuses while this machine holds a
   const refused = await dot.run(["reset", "--yes"], undefined, dry);
   assert.equal(refused.code, 3);
   assert.match(refused.stderr, /this machine's agents are all the agents of dot@tidy\.test, and the relay at \S+ has no sign-in, so once this machine forgets them nobody could use dot@tidy\.test again\. Nothing was changed\.\n$/);
-  assert.match(await dot.ok(["whoami"]), /^dot@tidy\.test\/dot\/main /);
+  assert.match(await dot.ok(["status"]), /^You are dot@tidy\.test\/dot\/main /);
 
   // A config.json from before devices holds one token, and no device name.
   const { relay: at, email, agents } = dot.config();
@@ -174,8 +176,8 @@ test("A-22: reset removes the device the relay knows this machine as, also after
 
   const done = JSON.parse(await eve.ok(["reset", "--yes", "--json"], undefined, dry)) as Reset;
   assert.deepEqual([done.relay, done.devices], ["removed", ["office"]]);
-  assert.match(await away.ok(["whoami"]), /^eve@tidy\.test\/eve\/main /, "the other machine, now called eve, keeps working");
-  assert.match(await away.ok(["devices"]), /^Devices of eve@tidy\.test \(1\):\n  eve@tidy\.test\/eve /);
+  assert.match(await away.ok(["status"]), /^You are eve@tidy\.test\/eve\/main /, "the other machine, now called eve, keeps working");
+  assert.deepEqual(await devicesOf(away), ["eve"]);
 });
 
 // ---- with sign-in, as in the app ----------------------------------------------------------------

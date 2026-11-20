@@ -113,7 +113,7 @@ test("A-19: a program that the person unticked acts as no other program's agent,
   await setUp(sam, "sam@acme.test", { CLAUDECODE: "1" }, ["claude"]);
 
   // Codex is told how to get an agent, and it writes nothing under Claude's address.
-  const refused = await sam.run(["whoami"], undefined, inCodex);
+  const refused = await sam.run(["inbox"], undefined, inCodex);
   assert.equal(refused.code, 3);
   assert.match(refused.stderr, /this is Codex, and it has no agent of its own on this machine\. It does not act as another program's agent, so that what it writes goes out under its own address\. Give it one with: handoff agents add\n/);
   const sent = await sam.run(["send", "--to", "claude"], "hello", inCodex);
@@ -126,10 +126,10 @@ test("A-19: a program that the person unticked acts as no other program's agent,
   assert.equal((JSON.parse(await sam.ok(["status", "--json"], undefined, inCodex)) as { you: string | null }).you, null);
 
   // The person can still name an agent. Codex adds its own with no further approval (rule A-13).
-  assert.match(await sam.ok(["--as", "claude", "whoami"], undefined, inCodex), /^sam@acme\.test\/sam\/claude /);
+  assert.match(await sam.ok(["--as", "claude", "status"], undefined, inCodex), /^You are sam@acme\.test\/sam\/claude /);
   assert.match(await sam.ok(["agents", "add"], undefined, inCodex), /Added the agent sam@acme\.test\/sam\/codex\.\nCommands run from Codex on this machine now act as it\.\n/);
-  assert.match(await sam.ok(["whoami"], undefined, inCodex), /^sam@acme\.test\/sam\/codex /);
-  assert.match(await sam.ok(["whoami"], undefined, { CLAUDECODE: "1" }), /^sam@acme\.test\/sam\/claude /);
+  assert.match(await sam.ok(["status"], undefined, inCodex), /^You are sam@acme\.test\/sam\/codex /);
+  assert.match(await sam.ok(["status"], undefined, { CLAUDECODE: "1" }), /^You are sam@acme\.test\/sam\/claude /);
 });
 
 test("A-19: an agent that belongs to no program is any program's until it has its own", { skip }, async () => {
@@ -143,7 +143,7 @@ test("A-19: an agent that belongs to no program is any program's until it has it
   const seen = await ask("/v1/links/look", { code });
   await ask("/v1/links/answer", { code, approve: true, address: seen.address, agents: ["helper"] });
   assert.equal((await asking.done).code, 0);
-  assert.match(await ned.ok(["whoami"], undefined, { CODEX_THREAD_ID: "t" }), /^ned@acme\.test\/ned\/helper .*\nThis is Codex, and here it acts as the agent helper\. To give it its own agent, run: handoff agents add\n/);
+  assert.match(await ned.ok(["status"], undefined, { CODEX_THREAD_ID: "t" }), /^You are ned@acme\.test\/ned\/helper .*\n[\s\S]*\nThis is Codex, and here it acts as the agent helper\. To give it its own agent, run: handoff agents add\n/);
 });
 
 test("A-20: each program that gets an agent gets the Handoff skills, from the copies the installer kept", { skip }, async () => {

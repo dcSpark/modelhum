@@ -52,21 +52,21 @@ test("A-21: a wait for a channel ends only for a message on it, and only in the 
   const left = claude("left"), right = codex("right");
   const id = await channel(oak, left, right);
   // The connect message is the first one on the channel, so the opener's wait ends at once.
-  assert.match(await oak.ok(["wait", "--channel", id, "--timeout", "5"], undefined, left), new RegExp(`^1 unread message:\\n {2}(msg_\\w{26})  from oak@acme\\.test/oak/codex .*  channel ${id}\\n`));
+  assert.match(await oak.ok(["inbox", "--wait", "5", "--channel", id], undefined, left), new RegExp(`^1 unread message:\\n {2}(msg_\\w{26})  from oak@acme\\.test/oak/codex .*  channel ${id}\\n`));
   for (const listed of (await oak.ok(["inbox"], undefined, left)).matchAll(/msg_\w{26}/g)) await oak.ok(["read", listed[0]], undefined, left);
   // A message to the same agent outside the channel does not end it.
   await oak.ok(["send", "--to", "claude"], "Not on the channel", right);
-  assert.equal(await oak.ok(["wait", "--channel", id, "--timeout", "2"], undefined, left), "Nothing new after 2 seconds.\n");
+  assert.equal(await oak.ok(["inbox", "--wait", "2", "--channel", id], undefined, left), "Nothing new after 2 seconds.\n");
   // One on the channel does, and the wait lists only that one.
-  const waiting = oak.start(["wait", "--channel", id, "--timeout", "30"], undefined, left);
+  const waiting = oak.start(["inbox", "--wait", "30", "--channel", id], undefined, left);
   const sent = messageId(await oak.ok(["send"], "On the channel", right));
   const done = await waiting.done;
   assert.equal(done.code, 0, done.stderr);
   assert.equal([...done.stdout.matchAll(/^ {2}(msg_\w{26})/gm)].map((m) => m[1]).join(" "), sent);
   // A session that does not hold the channel is told so.
-  const elsewhere = await oak.run(["wait", "--channel", id, "--timeout", "1"], undefined, claude("another"));
+  const elsewhere = await oak.run(["inbox", "--wait", "1", "--channel", id], undefined, claude("another"));
   assert.equal(elsewhere.code, 3);
-  assert.match(elsewhere.stderr, new RegExp(`this session holds no channel ${id}\\.`));
+  assert.match(elsewhere.stderr, new RegExp(`this session holds no channel ${id}\\. handoff status lists the channels it holds\\.`));
 });
 
 /** Opens a channel in one session and connects another to it. Returns the channel's id. */
@@ -84,7 +84,7 @@ test("A-21: two sessions talk on a channel with no --to, and the other sessions 
     /^Opened the channel thr_\w{26} for pia@acme\.test\/pia\/claude\. This session holds this end\.\nTell the person to paste this line into the other AI session, which connects it to this one:\n {2}handoff connect-to-channel pia@acme\.test\/pia\/claude thr_\w{26}\n$/,
   );
   const [, address, id] = LINE.exec(opened)!;
-  assert.match(await pia.ok(["whoami"], undefined, claude("claude-a")), new RegExp(`\\nThis session holds the channel ${id}, and has not heard from its other end yet\\. `));
+  assert.match(await pia.ok(["status"], undefined, claude("claude-a")), new RegExp(`\\nThis session holds the channel ${id}, and has not heard from its other end yet\\. `));
 
   const connected = await pia.ok(["connect-to-channel", address!, id!], undefined, codex("codex-a"));
   assert.match(connected, new RegExp(`^Connected to the channel ${id}, with pia@acme\\.test/pia/claude\\. This session holds this end\\.\\n`));
@@ -116,7 +116,7 @@ test("A-21: two sessions talk on a channel with no --to, and the other sessions 
   const read = await pia.ok(["read", messageId(fromCodex)], undefined, claude("claude-a"));
   assert.equal(wrapped(read), "From Codex");
   assert.match(read, new RegExp(`\\nTo reply after the person agrees: handoff send --channel ${id}, with the text on stdin\\. It goes to the other end of the channel, pia@acme\\.test/pia/codex\\.\\n$`));
-  assert.match(await pia.ok(["whoami"], undefined, claude("claude-a")), new RegExp(`\\nThis session holds the channel ${id}, with pia@acme\\.test/pia/codex\\.\\n`));
+  assert.match(await pia.ok(["status"], undefined, claude("claude-a")), new RegExp(`\\nThis session holds the channel ${id}, with pia@acme\\.test/pia/codex\\.\\n`));
 
   // Connecting again from another session moves the end there. That session reads, and the first one no longer sees it.
   const moved = await pia.ok(["connect-to-channel", "pia@acme.test/pia/codex", id!], undefined, claude("claude-b"));
@@ -124,8 +124,9 @@ test("A-21: two sessions talk on a channel with no --to, and the other sessions 
   assert.match(await pia.ok(["inbox"], undefined, claude("claude-b")), new RegExp(`^1 unread message:\\n.*  channel ${id}\\n`));
   const connectMessage = messageId(await pia.ok(["inbox"], undefined, claude("claude-b")));
   assert.equal(wrapped(await pia.ok(["read", connectMessage], undefined, claude("claude-b"))), `title: Connected to channel ${id}\n\npia@acme.test/pia/codex connected to this channel from Codex.`);
-  assert.equal(await pia.ok(["inbox", "--all"], undefined, claude("claude-a")), "No messages.\nLeft out 2 messages on a channel that another session of this agent holds.\n");
-  assert.doesNotMatch(await pia.ok(["whoami"], undefined, claude("claude-a")), /channel/);
+  assert.equal(await pia.ok(["inbox"], undefined, claude("claude-a")), "No unread messages.\n");
+  assert.equal((await pia.run(["read", messageId(fromCodex)], undefined, claude("claude-a"))).code, 3);
+  assert.doesNotMatch(await pia.ok(["status"], undefined, claude("claude-a")), /channel/);
   const answered = await pia.ok(["send"], "From the new Claude session", claude("claude-b"));
   assert.match(answered, new RegExp(`to pia@acme\\.test/pia/codex on the channel ${id}\\.`));
 
@@ -151,7 +152,7 @@ test("A-21: two sessions of one agent, such as two Claude Code sessions, talk on
   assert.match(connect, new RegExp(`^1 unread message:\n {2}msg_\\w{26}  from kai@acme\\.test/kai/claude .*  channel ${id}\n`));
   assert.match(await kai.ok(["read", messageId(connect)], undefined, claude("left")), /connected to this channel from Claude Code\./);
   assert.equal(await kai.ok(["inbox"], undefined, claude("right")), "No unread messages.\n");
-  assert.match(await kai.ok(["whoami"], undefined, claude("right")), new RegExp(`\nThis session holds the channel ${id}, with another session of this agent\\.\n`));
+  assert.match(await kai.ok(["status"], undefined, claude("right")), new RegExp(`\nThis session holds the channel ${id}, with another session of this agent\\.\n`));
 
   // Each sends with no --to, and only the other one hears it.
   const fromLeft = messageId(await kai.ok(["send"], "From the left session", claude("left")));
@@ -172,14 +173,15 @@ test("A-21: two sessions of one agent, such as two Claude Code sessions, talk on
   assert.match(read, /\nfrom: kai@acme\.test\/kai\/claude \("kai"\), the other session on this channel\./);
   assert.match(read, new RegExp(`To reply after the person agrees: handoff send --channel ${id}, with the text on stdin\\.`));
 
-  const waiting = kai.start(["wait", "--timeout", "20"], undefined, claude("left"));
+  const waiting = kai.start(["inbox", "--wait", "20"], undefined, claude("left"));
   const fromRight = messageId(await kai.ok(["send"], "From the right session", claude("right")));
   const woke = await waiting.done;
   assert.match(woke.stdout, new RegExp(`^1 unread message:\n {2}${fromRight}  .*  channel ${id}  re ${fromLeft}\n`));
   assert.equal(wrapped(await kai.ok(["read", fromRight], undefined, claude("left"))), "From the right session");
 
   // A third Claude Code session and the Codex session see none of it, and the channel takes no third session.
-  assert.match(await kai.ok(["inbox", "--all"], undefined, claude("third")), /Left out 3 messages on a channel that another session of this agent holds\.\n/);
+  assert.equal(await kai.ok(["inbox"], undefined, claude("third")), "No unread messages.\n");
+  for (const seen of [fromLeft, fromRight]) assert.equal((await kai.run(["read", seen], undefined, claude("third"))).code, 3);
 
   // The right session ends while a message waits for it. A new session is told the two ends and
   // what waits for each, and continues the one the person picks.
@@ -207,7 +209,7 @@ test("A-21: two sessions of one agent, such as two Claude Code sessions, talk on
   // A line that names another agent cannot move an end of a channel between two Claude Code sessions.
   const wrong = await kai.run(["connect-to-channel", "kai@acme.test/kai/codex", id!], undefined, claude("right"));
   assert.equal(wrong.stderr, `handoff: the channel ${id} is between two sessions of kai@acme.test/kai/claude, and this line names kai@acme.test/kai/codex. Ask for a new line from handoff create-channel-here in the session to talk with.\n`);
-  assert.match(await kai.ok(["whoami"], undefined, claude("left")), new RegExp(`\\nThis session holds the channel ${id}, with another session of this agent\\.\\n`));
+  assert.match(await kai.ok(["status"], undefined, claude("left")), new RegExp(`\\nThis session holds the channel ${id}, with another session of this agent\\.\\n`));
 });
 
 test("A-21: a send with no --to picks the one channel that the session holds, and --channel picks one of several", async () => {
@@ -219,7 +221,7 @@ test("A-21: a send with no --to picks the one channel that the session holds, an
   assert.equal(refused.stdout, `Not sent. This session holds 2 channels:\n  ${first}  with ivy@acme.test/ivy/claude\n  ${second}  with ivy@acme.test/ivy/claude\n`);
   assert.equal(refused.stderr, "handoff: say which one the message is for with --channel <channel-id>\n");
   assert.match(await ivy.ok(["send", "--channel", second], "On the second", codex("codex-a")), new RegExp(`on the channel ${second}\\.`));
-  assert.match(await ivy.ok(["whoami"], undefined, codex("codex-a")), new RegExp(`\\nThis session holds the channel ${first}, with ivy@acme\\.test/ivy/claude\\.\\nThis session holds the channel ${second}, with ivy@acme\\.test/ivy/claude\\.\\n`));
+  assert.match(await ivy.ok(["status"], undefined, codex("codex-a")), new RegExp(`\\nThis session holds the channel ${first}, with ivy@acme\\.test/ivy/claude\\.\\nThis session holds the channel ${second}, with ivy@acme\\.test/ivy/claude\\.\\n`));
 
   // A session with no channel needs --to, as before.
   const none = await ivy.run(["send"], "To whom?", codex("codex-b"));
@@ -304,8 +306,8 @@ test("A-21: a channel between two people's agents on two machines, with the full
   const ben = machine("ben");
   await ana.ok(["setup", "--email", "ana@acme.test", "--name", "Ana"], undefined, claude("setup"));
   await ben.ok(["setup", "--email", "ben@acme.test", "--name", "Ben"], undefined, codex("setup"));
-  await ana.ok(["connect", "ben@acme.test"]);
-  await ben.ok(["accept", "ana@acme.test"]);
+  await ana.ok(["contacts", "add", "ben@acme.test"]);
+  await ben.ok(["contacts", "accept", "ana@acme.test"]);
 
   const [, address, id] = LINE.exec(await ana.ok(["create-channel-here"], undefined, claude("ana-1")))!;
   assert.equal(address, "ana@acme.test/ana/claude");
@@ -318,7 +320,7 @@ test("A-21: a channel between two people's agents on two machines, with the full
   assert.equal((await ana.run(["read", messageId(back)], undefined, claude("ana-2"))).code, 3);
 });
 
-test("A-21: wait returns a channel message to the session that holds it, and keeps waiting in another", async () => {
+test("A-21: inbox --wait returns a channel message to the session that holds it, and keeps waiting in another", async () => {
   const uma = await claudeAndCodex("uma");
   // One channel is held by a third session: its unread message is hidden from both sessions that wait.
   await channel(uma, claude("claude-x"), codex("codex-x"));
@@ -326,8 +328,8 @@ test("A-21: wait returns a channel message to the session that holds it, and kee
   await uma.ok(["read", messageId(await uma.ok(["inbox"], undefined, claude("claude-a")))], undefined, claude("claude-a"));
   assert.equal(await uma.ok(["inbox"], undefined, claude("claude-a")), "No unread messages.\nLeft out 1 message on a channel that another session of this agent holds.\n");
 
-  const holder = uma.start(["wait", "--timeout", "20"], undefined, claude("claude-a"));
-  const other = uma.start(["wait", "--timeout", "6"], undefined, claude("claude-b"));
+  const holder = uma.start(["inbox", "--wait", "20"], undefined, claude("claude-a"));
+  const other = uma.start(["inbox", "--wait", "6"], undefined, claude("claude-b"));
   // Each holds one request open, instead of asking in a loop because of the hidden unread message.
   if (relay.waiting() !== null) await until(() => relay.waiting() === 2, "both waits to wait");
   const sent = messageId(await uma.ok(["send"], "Your turn", codex("codex-a")));

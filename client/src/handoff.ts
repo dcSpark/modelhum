@@ -7,7 +7,6 @@
 // for the one agent it is for (seal.ts), so the relay cannot read it.
 
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { endFor, finishJoin, reserveJoin, endsOf, heard, heldBy, learn, loadEnds, notePeer, noteSent, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
 import { listInbox, type InboxListing } from "./inbox.ts";
@@ -18,6 +17,7 @@ import {
   AGENT_NAME,
   FIRST_AGENT,
   api,
+  hintOwnAgent,
   BODY_BYTES,
   BUILT_IN_RELAY,
   checkRelayUrl,
@@ -69,7 +69,7 @@ import {
   type Stored,
 } from "./lib.ts";
 import { menu, status } from "./menu.ts";
-import { hooks, notice, watch } from "./notices.ts";
+import { notices, notice, watch } from "./notices.ts";
 import { atOf, keyCode, newId, publicKeysOf, sealMessage, type PublicKeys } from "./seal.ts";
 import { update } from "./update.ts";
 import { logs } from "./logs.ts";
@@ -77,14 +77,13 @@ import { forgetLink, setupInBrowser } from "./link.ts";
 import { INVISIBLE, mask, scanHidden, scanInbound, scanSecrets, type Finding } from "./scan.ts";
 
 /** Lists messages, without those on a channel that another session of this agent holds, and without this session's own on a channel with another session of this agent (rule A-21). */
-function printInbox(result: InboxListing, all: boolean, seen: (message: MessageInfo) => Sight): void {
+function printInbox(result: InboxListing, seen: (message: MessageInfo) => Sight): void {
   const messages = result.messages.filter((m) => seen(m) === "held" || seen(m) === "open");
   const { requests } = result;
-  if (messages.length === 0) out(all ? "No messages." : "No unread messages.");
-  else out(`${plural(messages.length, all ? "message" : "unread message")}:`);
+  if (messages.length === 0) out("No unread messages.");
+  else out(`${plural(messages.length, "unread message")}:`);
   for (const m of messages) {
-    const read = all ? `  ${m.state === "read" ? "read" : "unread"}` : "";
-    out(`  ${m.id}  from ${who(m.from)}  ${size(m.bytes)}  ${iso(m.at)}${read}  ${seen(m) === "held" ? "channel" : "thread"} ${m.thread}${m.re ? `  re ${m.re}` : ""}`);
+    out(`  ${m.id}  from ${who(m.from)}  ${size(m.bytes)}  ${iso(m.at)}  ${seen(m) === "held" ? "channel" : "thread"} ${m.thread}${m.re ? `  re ${m.re}` : ""}`);
   }
   const left = result.messages.filter((m) => seen(m) === "hidden").length;
   if (left > 0) out(`Left out ${plural(left, "message")} on a channel that another session of this agent holds.`);
@@ -127,17 +126,6 @@ interface Identity extends AgentView {
   token: string;
 }
 
-/** Says so when the program this runs in has no agent of its own on this machine. `agent` is the one it acts as, or null for none (rule A-19). */
-function hintOwnAgent(stored: Stored, agent: string | null): void {
-  const program = harness();
-  if (!program) return;
-  if (agent === null) return out(`This is ${PROGRAMS[program] ?? program}, and it has no agent of its own on this machine yet. To give it one, run: handoff agents add`);
-  if (agent === program || stored.agents[agent]?.for === program) return;
-  const here = `This is ${PROGRAMS[program] ?? program}, and here it acts as the agent ${agent}.`;
-  // An account from before agents has one agent, named main. It can simply take the program's name.
-  if (agent === FIRST_AGENT && Object.keys(stored.agents).length === 1) out(`${here} To make that agent its own, run: handoff agents rename ${agent} ${program}`);
-  else out(`${here} To give it its own agent, run: handoff agents add`);
-}
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -174,7 +162,7 @@ async function setup(args: Args): Promise<void> {
     const me = await whoAmI(config);
     out(own === null ? `Already set up for ${me.email} on ${config.relay}.` : `Already set up. You are ${who(me)} on ${config.relay}.`);
     hintOwnAgent(machine, own);
-    out("Next: handoff connect <colleague's email>");
+    out("Next: handoff contacts add <colleague's email>");
     return;
   }
   const relay = checkRelayUrl(flag(args, "relay") ?? process.env.HANDOFF_RELAY ?? BUILT_IN_RELAY);
@@ -210,7 +198,7 @@ async function setup(args: Args): Promise<void> {
     await enroll({ relay, email: made.email, name: made.name, device: made.device, machine, agents: {} }, { [made.agent]: { token: made.token, ...(program ? { for: program } : {}) } });
     out(`Ready. You are ${who(made)} on ${relay}.`);
     if (invite) out("Each program on this machine now gets its own agent with: handoff agents add");
-    out("Next: handoff connect <colleague's email>");
+    out("Next: handoff contacts add <colleague's email>");
   } catch (e) {
     if (e instanceof RelayError && e.code === "device_taken") {
       throw new Exit(
@@ -261,28 +249,6 @@ async function joinHere(args: Args, email: string, code: string): Promise<void> 
   out("The invite code was not needed on this machine, and is cancelled.");
 }
 
-async function whoami(args: Args): Promise<void> {
-  only(args, ["key"]);
-  const config = await ready();
-  const me = await whoAmI(config);
-  if (flag(args, "key") === "true") {
-    out(`The key code of ${me.address} is ${keyCode(publicKeysOf(config.keys))}.`);
-    out(`A contact's machine shows the code it has for this agent with: handoff contacts verify ${me.address}`);
-    out("When the person and the contact compare the two, away from Handoff, and they are the same, the relay gave out the right keys.");
-    return;
-  }
-  out(`${who(me)} on ${config.relay}`);
-  const others = me.agents.filter((agent) => agent.address !== me.address);
-  if (others.length > 0) out(`Your other agents: ${others.map((agent) => agent.address).join(", ")}`);
-  // Rule A-21: a session that lost the id of its channel finds it here.
-  for (const end of heldBy(loadEnds(), config, sessionHere())) {
-    const holds = `${end.session === null ? "Every session of this agent holds" : "This session holds"} the channel ${end.channel}`;
-    const peer = end.peer === me.address ? "another session of this agent" : end.peer;
-    out(peer ? `${holds}, with ${peer}.` : `${holds}, and has not heard from its other end yet. The other session connects with: handoff connect-to-channel ${me.address} ${end.channel}`);
-  }
-  const stored = loadStored();
-  if (stored) hintOwnAgent(stored, config.agent);
-}
 
 /** The minutes that --expires asks a code to last: undefined for the relay's 15, null for until it is used. */
 function expiresIn(given: string | undefined, usage: string): number | null | undefined {
@@ -302,9 +268,9 @@ const lasts = (invite: { id: string; expires: number | null }) =>
     : `This code works once, until ${minute(invite.expires)}.`;
 
 async function agents(args: Args): Promise<void> {
-  const [action = "list", ...names] = args.positional;
+  const [action, ...names] = args.positional;
   const usage =
-    "usage: handoff agents [list] | add [<name>] [--for <program>] | invite [<device>] [--expires <minutes>m|<hours>h|<days>d|never] | invites [cancel <id>] | rename <agent> <new name> | remove <agent> | default <agent>. An agent on another device is named <device>/<agent>";
+    "usage: handoff agents add [<name>] [--for <program>] | invite [<device>] [--expires <minutes>m|<hours>h|<days>d|never] | invites [cancel <id>] | rename <agent> <new name> | remove <agent>. An agent on another device is named <device>/<agent>. handoff status lists them";
   const count = (wanted: number) => {
     if (names.length !== wanted) throw new Exit(EXIT.usage, usage);
   };
@@ -316,18 +282,6 @@ async function agents(args: Args): Promise<void> {
   const me = await whoAmI(config);
   const post = <T>(path: string, body: object) => api<T>(config.relay, "POST", path, { token: config.token, body });
 
-  if (action === "list") {
-    only(args, []);
-    count(0);
-    out(`Agents of ${me.email} (${me.agents.length}):`);
-    for (const a of me.agents) {
-      const notes = [a.address === me.address ? "you" : "", reachedBy(me.email, a), a.old ? "its machine has to update handoff" : ""].filter(Boolean).join(", ");
-      out(`  ${a.address}  since ${day(a.since)}${notes ? `  (${notes})` : ""}`);
-    }
-    out(`An address reaches one agent. ${me.email} reaches the default agent, and ${me.email}/<device> the default agent on that device.`);
-    out("Change them with: handoff agents default <agent>, and handoff devices default <agent>");
-    return;
-  }
   if (action === "add") {
     only(args, ["for"]);
     const program = flag(args, "for")?.toLowerCase() ?? harness() ?? undefined;
@@ -412,40 +366,18 @@ async function agents(args: Args): Promise<void> {
     out(`Removed the agent ${fullAddress({ email: config.email, ...gone })}. What it had not read can no longer be read by anyone, and its senders see it as not delivered.`);
     return;
   }
-  if (action === "default") {
-    only(args, []);
-    count(1);
-    const chosen = await post<AgentView>("/v1/agents/default", ownAgent(names[0], config, usage));
-    out(`${config.email} now reaches ${chosen.address}. Messages that were sent before stay with the agent they were sent to.`);
-    return;
-  }
   throw new Exit(EXIT.usage, usage);
 }
 
 /** A device is a machine. It exists while it has an agent, and its address reaches its default agent. */
 async function devices(args: Args): Promise<void> {
   only(args, []);
-  const [action = "list", ...names] = args.positional;
-  const usage = "usage: handoff devices [list] | default <agent> | rename [<device>] <new name> | remove <device>. An agent on another device is named <device>/<agent>";
+  const [action, ...names] = args.positional;
+  const usage = "usage: handoff devices rename [<device>] <new name> | remove <device>. handoff status lists them";
   const config = await readyAsMachine();
   const me = await whoAmI(config);
   const post = <T>(path: string, body: object) => api<T>(config.relay, "POST", path, { token: config.token, body });
 
-  if (action === "list" && names.length === 0) {
-    const all = [...new Set(me.agents.map((agent) => agent.device))];
-    out(`Devices of ${me.email} (${all.length}):`);
-    for (const device of all) {
-      const there = me.agents.filter((agent) => agent.device === device);
-      const reached = there.find((agent) => agent.deviceDefault)?.address ?? "no agent";
-      out(`  ${me.email}/${device}  reaches ${reached}  agents: ${there.map((agent) => agent.agent).join(", ")}${device === me.device ? "  (this machine)" : ""}`);
-    }
-    return;
-  }
-  if (action === "default" && names.length === 1) {
-    const chosen = await post<AgentView>("/v1/devices/default", ownAgent(names[0], config, usage));
-    out(`${config.email}/${chosen.device} now reaches ${chosen.address}. Messages that were sent before stay with the agent they were sent to.`);
-    return;
-  }
   if (action === "rename" && (names.length === 1 || names.length === 2)) {
     const [from, to] = names.length === 1 ? [config.device, word(names[0], usage)] : [word(names[0], usage), word(names[1], usage)];
     const renamed = await post<{ device: string; agents: AgentView[] }>("/v1/devices/rename", { device: from, to });
@@ -467,17 +399,38 @@ async function devices(args: Args): Promise<void> {
   throw new Exit(EXIT.usage, usage);
 }
 
+/**
+ * handoff default <address> <agent>: which agent a shorter address reaches. The person's email
+ * reaches one agent of all of theirs, and each device's address one agent on it (rules A-4, A-7).
+ */
+async function setDefault(args: Args): Promise<void> {
+  only(args, []);
+  const usage = "usage: handoff default <your email> <agent>, or handoff default <device> <agent>. An agent on another device is named <device>/<agent>";
+  const [address, agent, ...extra] = args.positional;
+  if (!address || !agent || extra.length > 0) throw new Exit(EXIT.usage, usage);
+  const config = await readyAsMachine();
+  const post = <T>(path: string, body: object) => api<T>(config.relay, "POST", path, { token: config.token, body });
+  const given = address.toLowerCase();
+  if (given === config.email) {
+    const chosen = await post<AgentView>("/v1/agents/default", ownAgent(agent, config, usage));
+    return out(`${config.email} now reaches ${chosen.address}. Messages that were sent before stay with the agent they were sent to.`);
+  }
+  if (given.includes("@") && !given.startsWith(`${config.email}/`)) throw new Exit(EXIT.refused, `${given} is not one of your addresses, which start with ${config.email}`);
+  const device = word(given.includes("/") ? given.slice(given.indexOf("/") + 1) : given, usage);
+  const chosen = await post<AgentView>("/v1/devices/default", ownAgent(agent.includes("/") ? agent : `${device}/${agent}`, config, usage));
+  if (chosen.device !== device) throw new Exit(EXIT.refused, `${chosen.address} is on ${chosen.device}, and ${config.email}/${device} reaches an agent on ${device}`);
+  out(`${config.email}/${chosen.device} now reaches ${chosen.address}. Messages that were sent before stay with the agent they were sent to.`);
+}
+
 /** Contacts are between people, so these commands take an email without an agent's name. */
 function person(raw: string, command: string): string {
   if (raw.includes("/")) throw new Exit(EXIT.usage, `handoff ${command} takes a person's email, without a device or an agent: ${raw.slice(0, raw.indexOf("/"))}`);
   return raw;
 }
 
-async function connect(args: Args): Promise<void> {
-  only(args, []);
-  const email = args.positional[0];
-  if (!email || args.positional.length !== 1) throw new Exit(EXIT.usage, "usage: handoff connect <email>");
-  person(email, "connect");
+/** handoff contacts add <email>: asks someone to become a contact. */
+async function addContact(email: string): Promise<void> {
+  person(email, "contacts add");
   const config = await readyAsMachine();
   const { state } = await api<{ state: string }>(config.relay, "POST", "/v1/contacts", { token: config.token, body: { email } });
   if (state === "connected") out(`Connected with ${email.toLowerCase()}. Your AIs and theirs can message each other now.`);
@@ -504,7 +457,11 @@ const NOT_EXPECTED = "Tell the person. Until they find out why, send nothing to 
 async function contacts(args: Args): Promise<void> {
   const [action, target, ...extra] = args.positional;
   only(args, action === "verify" ? ["same", "differ"] : []);
-  const usage = "usage: handoff contacts, or handoff contacts trust <address>, or handoff contacts verify <address> [--same | --differ]";
+  const usage = "usage: handoff contacts [add|accept|decline|remove <email>], or handoff contacts trust <address>, or handoff contacts verify <address> [--same | --differ]";
+  if (action === "add" || action === "accept" || action === "decline" || action === "remove") {
+    if (!target || extra.length > 0) throw new Exit(EXIT.usage, `usage: handoff contacts ${action} <email>`);
+    return action === "add" ? addContact(target) : answerRequest(target, action);
+  }
   const config = await readyAsMachine();
 
   // Rule P-8: the person accepts the keys that the relay now gives for an agent.
@@ -517,7 +474,7 @@ async function contacts(args: Args): Promise<void> {
       throw new Exit(EXIT.refused, `nothing was accepted. ${NOT_EXPECTED}`);
     }
     out(trusted.already ? `This machine already uses the keys that the relay gives for ${trusted.address}.` : `This machine now uses the keys that the relay gives for ${trusted.address}.`);
-    out(`Their code is ${keyCode(trusted.keys)}. It is the right agent's when its own machine shows the same code with: handoff whoami --key`);
+    out(`Their code is ${keyCode(trusted.keys)}. It is the right agent's when its own machine shows the same code with: handoff status --key`);
     return;
   }
   // Rule P-10: a code for the keys this machine remembers, to compare away from Handoff, and
@@ -533,7 +490,7 @@ async function contacts(args: Args): Promise<void> {
     if (!pin) throw new Exit(EXIT.refused, `this machine remembers no keys for ${full} yet. It remembers them with the first message to or from that agent.`);
     if (said === null) {
       out(`The key code that this machine has for ${full} is ${keyCode(pin.keys)}.`);
-      out(`It is the right agent's when its own machine shows the same code with: handoff whoami --key. The two people compare the codes away from Handoff. Then, as the person says, run: handoff contacts verify ${full} --same, or --differ`);
+      out(`It is the right agent's when its own machine shows the same code with: handoff status --key. The two people compare the codes away from Handoff. Then, as the person says, run: handoff contacts verify ${full} --same, or --differ`);
       return;
     }
     await decided(config, (pins) => {
@@ -558,7 +515,7 @@ async function contacts(args: Args): Promise<void> {
   if (list.contacts.some((c) => c.agents.length > 0)) out("A message to a contact's email reaches their default agent. To reach another agent, send to its full address.");
   if (list.incoming.length > 0) {
     out(`Requests to you (${list.incoming.length}). Accept one only when the person asks you to accept that address:`);
-    for (const r of list.incoming) out(`  ${who(r)}${mark(r)}  asked on ${day(r.at)}    accept with: handoff accept ${r.email}`);
+    for (const r of list.incoming) out(`  ${who(r)}${mark(r)}  asked on ${day(r.at)}    accept with: handoff contacts accept ${r.email}`);
   }
   if (list.outgoing.length > 0) {
     out(`Requests you sent, not yet accepted (${list.outgoing.length}):`);
@@ -568,23 +525,20 @@ async function contacts(args: Args): Promise<void> {
   if (unproven) out("An address without \"signed in\" is not verified by the relay. Confirm such a contact with the person through another channel.");
 }
 
-async function answerRequest(args: Args, action: "accept" | "decline" | "remove"): Promise<void> {
-  only(args, []);
-  const email = args.positional[0];
-  if (!email || args.positional.length !== 1) throw new Exit(EXIT.usage, `usage: handoff ${action} <email>`);
-  person(email, action);
+async function answerRequest(email: string, action: "accept" | "decline" | "remove"): Promise<void> {
+  person(email, `contacts ${action}`);
   const config = await readyAsMachine();
   await api(config.relay, "POST", `/v1/contacts/${action}`, { token: config.token, body: { email } });
   if (action === "accept") out(`Connected with ${email.toLowerCase()}. Your AIs and theirs can message each other now.`);
   else if (action === "decline") out(`Declined the request from ${email.toLowerCase()}.`);
-  else out(`Removed ${email.toLowerCase()}. Neither of you can message the other until you connect again.`);
+  else out(`Removed ${email.toLowerCase()}. Neither of you can message the other until one of you adds the other again.`);
 }
 
 async function send(args: Args): Promise<void> {
-  only(args, ["to", "title", "re", "file", "allow", "new-agent", "channel"]);
+  only(args, ["to", "title", "re", "allow", "new-agent", "channel"]);
   const config = await ready();
   const usage =
-    "usage: handoff send --to <address> [--title <one line>] [--re <message-id>] [--channel <channel-id>] [--file <path>] [--new-agent], with the text on stdin when there is no --file. A reply with --re needs no --to, and neither does a message on a channel that this session holds";
+    "usage: handoff send --to <address> [--title <one line>] [--re <message-id>] [--channel <channel-id>] [--new-agent], with the text on stdin. A reply with --re needs no --to, and neither does a message on a channel that this session holds";
   const given = flag(args, "to");
   const re = flag(args, "re") ?? null;
   const channel = flag(args, "channel");
@@ -592,9 +546,8 @@ async function send(args: Args): Promise<void> {
   if (channel !== undefined && !THREAD_ID.test(channel)) throw new Exit(EXIT.usage, "--channel takes a channel id: thr_ and 26 letters and digits");
   const title = flag(args, "title") ?? "";
   if ([...title].length > TITLE_CHARS || /[\r\n]/.test(title)) throw new Exit(EXIT.usage, `a title is one line of at most ${TITLE_CHARS} characters`);
-  const file = flag(args, "file");
-  if (!file && process.stdin.isTTY) throw new Exit(EXIT.usage, usage);
-  const body = file && file !== "-" ? readFileSync(file, "utf8") : await readStdin();
+  if (process.stdin.isTTY) throw new Exit(EXIT.usage, usage);
+  const body = await readStdin();
   if (body.trim() === "") throw new Exit(EXIT.usage, "the message is empty");
   if (Buffer.byteLength(body, "utf8") > BODY_BYTES) throw new Exit(EXIT.refused, `the message is larger than ${BODY_BYTES / 1024} KiB; shorten it`);
 
@@ -605,8 +558,8 @@ async function send(args: Args): Promise<void> {
   const sent = await deliver(config, draft, end ? { to: end.peer, re: end.last, thread: end.channel, channel: "resume", peerKeys: end.peerKeys, newAgent } : { to: given === undefined ? undefined : addressGiven(config, given, usage), re, newAgent });
   await noteSent(config, sessionHere(), sent);
   out(`Sent message ${sent.id} to ${sent.to} ${end ? "on the channel" : "in thread"} ${sent.thread}.`);
-  out("See whether it arrived with: handoff sent");
-  if (end) out(`Wait for the reply with: handoff wait --channel ${end.channel}`);
+  out("See whether it arrived with: handoff inbox --sent");
+  if (end) out(`Wait for the reply with: handoff inbox --wait 600 --channel ${end.channel}`);
 }
 
 /**
@@ -749,7 +702,7 @@ async function connectToChannel(args: Args): Promise<void> {
   if (intent.session !== session) return connectToChannel(args);
   const with_ = other === me ? "another session of this agent" : sent.to;
   out(`Connected to the channel ${channel}, with ${with_}. ${holding(config.agent, session)}`);
-  out(`On the channel, handoff send with no --to goes to the other end. Listen for its messages with: handoff wait --channel ${channel}`);
+  out(`On the channel, handoff send with no --to goes to the other end. Listen for its messages with: handoff inbox --wait 600 --channel ${channel}`);
 }
 
 async function joinedMessage(config: Config, channel: string, peer: string, id: string): Promise<Awaited<ReturnType<typeof deliver>> | null> {
@@ -863,7 +816,7 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
         token: config.token, body: { envelope, sealed: sealMessage({ title, body }, envelope, config.keys), channel: route.channel },
       });
       if (receipt?.id !== envelope.id || receipt.thread !== thread || receipt.to?.address !== envelope.to) {
-        throw new Exit(EXIT.network, `the relay did not confirm message ${envelope.id}. Check handoff sent; a channel connection can be retried with the same command.`);
+        throw new Exit(EXIT.network, `the relay did not confirm message ${envelope.id}. Check handoff inbox --sent; a channel connection can be retried with the same command.`);
       }
     } catch (e) {
       if (e instanceof RelayError && e.code === "keys_changed" && tries < 2) continue;
@@ -921,32 +874,37 @@ function refused(why: SendRefusal, asked: string, address: string, re: string | 
   }
 }
 
-async function inbox(args: Args): Promise<void> {
-  only(args, ["all"]);
-  const config = await ready();
-  const all = flag(args, "all") === "true";
-  const result = await listInbox(config.relay, config.token, { all });
-  printInbox(result, all, await seenHere(config, result.messages));
-}
 
-async function wait(args: Args): Promise<void> {
-  only(args, ["timeout", "channel"]);
+
+/**
+ * handoff inbox [--wait <seconds>] [--channel <id>] [--sent]: what arrived for this agent, without
+ * its text. --wait waits until something arrives, --channel keeps to that channel of this session
+ * (rule A-21), and --sent lists what this agent sent instead.
+ */
+async function inbox(args: Args): Promise<void> {
+  only(args, ["wait", "channel", "sent"]);
   const config = await ready();
-  const seconds = Number(flag(args, "timeout") ?? 100);
-  if (!Number.isFinite(seconds) || seconds < 1 || seconds > 3600) throw new Exit(EXIT.usage, "--timeout is a number of seconds between 1 and 3600");
-  // With --channel, only a message on that channel of this session ends the wait (rule A-21).
+  const raw = flag(args, "wait");
   const channel = flag(args, "channel");
+  if (flag(args, "sent") === "true") {
+    if (raw !== undefined || channel !== undefined) throw new Exit(EXIT.usage, "usage: handoff inbox --sent, with neither --wait nor --channel");
+    return listSent(config);
+  }
   if (channel !== undefined && !heldBy(loadEnds(), config, sessionHere()).some((end) => end.channel === channel)) {
-    throw new Exit(EXIT.refused, `this session holds no channel ${channel}. handoff whoami lists the channels it holds.`);
+    throw new Exit(EXIT.refused, `this session holds no channel ${channel}. handoff status lists the channels it holds.`);
   }
   const shown = (listing: InboxListing): InboxListing => (channel === undefined ? listing : { ...listing, messages: listing.messages.filter((m) => m.thread === channel), requests: 0 });
-  const deadline = Date.now() + seconds * 1000;
   let result = await listInbox(config.relay, config.token);
+  if (raw === undefined) return printInbox(shown(result), await seenHere(config, result.messages));
+
+  const seconds = Number(raw);
+  if (!Number.isFinite(seconds) || seconds < 1 || seconds > 3600) throw new Exit(EXIT.usage, "--wait is a number of seconds between 1 and 3600");
+  const deadline = Date.now() + seconds * 1000;
   let previousRequests = result.requests;
   for (;;) {
     const seen = await seenHere(config, result.messages);
     const mine = shown(result);
-    if (mine.messages.some((m) => seen(m) === "held" || seen(m) === "open") || (channel === undefined && result.requests > previousRequests)) return printInbox(mine, false, seen);
+    if (mine.messages.some((m) => seen(m) === "held" || seen(m) === "open") || (channel === undefined && result.requests > previousRequests)) return printInbox(mine, seen);
     const left = Math.ceil((deadline - Date.now()) / 1000);
     if (left <= 0) break;
     const started = Date.now();
@@ -957,6 +915,21 @@ async function wait(args: Args): Promise<void> {
     if (result.revision === undefined && Date.now() - started < 500) await sleep(Math.min(500, Math.max(0, deadline - Date.now())));
   }
   out(`Nothing new after ${seconds} seconds.`);
+}
+
+/** What this agent sent, and whether it arrived. */
+async function listSent(config: Config): Promise<void> {
+  const { messages } = await api<{ messages: FullMessage[] }>(config.relay, "GET", "/v1/sent", { token: config.token });
+  if (messages.length === 0) return out("You have not sent anything yet.");
+  out(`${plural(messages.length, "sent message")}:`);
+  for (const m of messages) {
+    const opened = await openAs(config, m);
+    const mine = opened.do === "show" && opened.signedBy === "this agent" ? opened : null;
+    const title = mine?.content.title ? `  "${mine.content.title}"` : "";
+    const e = mine?.envelope;
+    out(`  ${m.id}  to ${e?.to ?? m.to.address}  ${m.state}  ${e?.at ?? iso(m.at)}  thread ${e?.thread ?? m.thread}${title}`);
+  }
+  out("queued: waiting on the relay. delivered: their agent listed it. read: their agent read it. undelivered: their agent was removed before it read it.");
 }
 
 async function read(args: Args): Promise<void> {
@@ -1048,24 +1021,6 @@ async function read(args: Args): Promise<void> {
   }
 }
 
-async function sent(args: Args): Promise<void> {
-  only(args, ["all"]);
-  const config = await ready();
-  const all = flag(args, "all") === "true";
-  const { messages } = await api<{ messages: FullMessage[] }>(config.relay, "GET", `/v1/sent${all ? "?all=1" : ""}`, { token: config.token });
-  if (messages.length === 0) return out(all ? "None of your agents has sent anything yet." : "You have not sent anything yet.");
-  out(`${plural(messages.length, "sent message")}:`);
-  for (const m of messages) {
-    const by = all ? `  by ${m.from.address}` : "";
-    // Only the agent that sent a message can open it here, so what another agent sent has no title.
-    const opened = await openAs(config, m);
-    const mine = opened.do === "show" && opened.signedBy === "this agent" ? opened : null;
-    const title = mine?.content.title ? `  "${mine.content.title}"` : "";
-    const e = mine?.envelope;
-    out(`  ${m.id}${by}  to ${e?.to ?? m.to.address}  ${m.state}  ${e?.at ?? iso(m.at)}  thread ${e?.thread ?? m.thread}${title}`);
-  }
-  out("queued: waiting on the relay. delivered: their agent listed it. read: their agent read it. undelivered: their agent was removed before it read it.");
-}
 
 const HELP = `handoff ${VERSION}: messages between coding agents, through a relay that cannot read them.
 
@@ -1080,9 +1035,9 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                 [--relay <address>] [--join-code <code>]
   handoff setup --invite <code> [--agent <name>] [--device <name>] [--relay <address>]
                                      join the person who made the code, as another device
-  handoff whoami [--key]             the agent this command acts as (--key: the code of its keys)
-  handoff status [--json]            the person, device, agents, contacts, requests, and notice settings
-  handoff agents                     this person's agents, and which addresses reach each
+  handoff status [--key] [--json]    who this command acts as, this device, the agents and the
+                                     address that reaches each, contacts, this session's
+                                     channels, and notices (--key: the code of this agent's keys)
   handoff agents add [<name>]        give the program this runs in its own agent on this machine
   handoff agents invite [<device>] [--expires 15m|2h|7d|never]
                                      a code that joins another machine, as that device or one
@@ -1091,24 +1046,22 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      the codes that wait to be used, or cancel one
   handoff agents rename <agent> <new name>
   handoff agents remove <agent>
-  handoff agents default <agent>     the agent that your email reaches
-  handoff devices                    this person's devices, and the agent each one's address reaches
-  handoff devices default <agent>    the agent that its device's address reaches
   handoff devices rename [<device>] <new name>      without <device>: this machine
   handoff devices remove <device>
+  handoff default <your email>|<device> <agent>
+                                     the agent that your email, or a device's address, reaches
                                      <agent> is a name on this machine, or <device>/<agent>
-  handoff connect <email>            ask someone to become a contact
   handoff contacts                   contacts with their agents, and waiting requests
+  handoff contacts add <email>       ask someone to become a contact
+  handoff contacts accept|decline|remove <email>
+                                     accept or decline a request, or remove a contact (only
+                                     when the person asks)
   handoff contacts verify <address> [--same|--differ]
                                      the code of the keys this machine remembers for that agent,
                                      and what the person found when they compared it
   handoff contacts trust <address>   accept the keys the relay now gives (only when the person asks)
-  handoff accept <email>             accept a request (only when the person asks)
-  handoff decline <email>
-  handoff remove <email>
-  handoff send --to <address> [--title <one line>] [--re <message-id>]
-               [--channel <channel-id>] [--file <path>] [--new-agent]
-               text on stdin when there is no --file. --to <agent> or --to <device>/<agent>
+  handoff send --to <address> [--title <one line>] [--re <message-id>] [--channel <channel-id>]
+               [--new-agent]         the text on stdin. --to <agent> or --to <device>/<agent>
                is an agent of your own. With --re and no --to it goes to the agent that wrote.
                The first message to an agent says so, and is sent when repeated with --new-agent.
                With neither --to nor --re, it goes to the other end of this session's channel.
@@ -1118,17 +1071,16 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      connect this AI session to that channel, or move this
                                      agent's end of it here. --end picks which end of a channel
                                      between two sessions of one agent this session continues
-  handoff inbox [--all]              list messages, without their text
-  handoff wait [--timeout <seconds>] [--channel <id>]
-                                     wait until a message arrives (default 100 seconds), or
-                                     one on that channel of this session
+  handoff inbox [--wait <seconds>] [--channel <id>]
+                                     unread messages, without their text. --wait waits until one
+                                     arrives, and --channel keeps to that channel of this session
+  handoff inbox --sent               what this agent sent, and whether it arrived
   handoff read <message-id> [--release]
-  handoff sent [--all]               what this agent sent and whether it arrived (--all: all your agents)
-  handoff watch [--once]             keep watching for messages and show desktop notifications
-  handoff watch install|uninstall|status      run the watcher as a background service
-  handoff hooks install|uninstall|status [--wake] [--only claude|codex]
-                                     tell Claude Code and Codex sessions about new messages
-  handoff menu [install|uninstall]   the Handoff app: conversations, devices, people, settings
+  handoff notices on|off|status [--only claude|codex]
+                                     whether AI sessions here hear about new messages by
+                                     themselves. From an AI, it changes the program it runs in
+  handoff app [install|uninstall]    the Handoff app: conversations, devices, people, settings,
+                                     or opening it at login
   handoff conversations [<thread-id>] [--json]
                                      this machine's conversations, decrypted, for a person at a
                                      terminal (--json: for the Handoff app). Never for an agent
@@ -1163,26 +1115,20 @@ async function main(argv: string[]): Promise<void> {
   if (!command || command === "help" || flag(args, "help") === "true") return out(HELP);
   switch (command) {
     case "setup": return setup(args);
-    case "whoami": return whoami(args);
     case "agents": return agents(args);
     case "devices": return devices(args);
+    case "default": return setDefault(args);
     case "status": return status(args);
-    case "menu": return menu(args);
-    case "connect": return connect(args);
+    case "app": return menu(args);
     case "contacts": return contacts(args);
-    case "accept": return answerRequest(args, "accept");
-    case "decline": return answerRequest(args, "decline");
-    case "remove": return answerRequest(args, "remove");
     case "send": return send(args);
     case "create-channel-here": return createChannelHere(args);
     case "connect-to-channel": return connectToChannel(args);
     case "inbox": return inbox(args);
-    case "wait": return wait(args);
     case "read": return read(args);
-    case "sent": return sent(args);
     case "conversations": return conversations(args);
     case "watch": return watch(args);
-    case "hooks": return hooks(args);
+    case "notices": return notices(args);
     case "notice": return notice(args);
     case "update": return update(args);
     case "logs": return logs(args);

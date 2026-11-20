@@ -1063,15 +1063,15 @@ export class AppModel {
   // ---- contacts ----
 
   answer(email: string, accept: boolean): Promise<void> {
-    return this.change(`/v1/contacts/${accept ? "accept" : "decline"}`, { email }, [accept ? "accept" : "decline", email]);
+    return this.change(`/v1/contacts/${accept ? "accept" : "decline"}`, { email }, ["contacts", accept ? "accept" : "decline", email]);
   }
 
   connect(email: string): Promise<void> {
-    return this.change("/v1/contacts", { email }, ["connect", email]);
+    return this.change("/v1/contacts", { email }, ["contacts", "add", email]);
   }
 
   remove(email: string): Promise<void> {
-    return this.change("/v1/contacts/remove", { email }, ["remove", email]);
+    return this.change("/v1/contacts/remove", { email }, ["contacts", "remove", email]);
   }
 
   // ---- agents ----
@@ -1232,7 +1232,7 @@ export class AppModel {
    * agent they were sent to.
    */
   makeDefault(agent: AgentRow, of: "identity" | "device"): Promise<void> {
-    return this.runClient([of === "identity" ? "agents" : "devices", "default", onDevice(agent)]);
+    return this.runClient(["default", of === "identity" ? (this.state.status?.email ?? this.state.email ?? "") : agent.device, onDevice(agent)]);
   }
 
   // ---- invite codes ----
@@ -1311,23 +1311,22 @@ export class AppModel {
 
   // ---- notices ----
 
+  /**
+   * Turns a program's notices on or off. On also starts the watcher, and off stops it once no
+   * program's notices are on. The watcher's notifications are shown as this app, which the system
+   * asks the person about once.
+   */
   async setHook(hook: Hook, on: boolean): Promise<void> {
-    await this.runClient(["hooks", on ? "install" : "uninstall", "--only", hook.program]);
-    if (on && hook.program === "codex") this.set({ notice: "Codex runs new or changed hooks only after you review them. Open Codex, run /hooks, and trust the two Handoff hooks." });
-  }
-
-  async setWatcher(on: boolean): Promise<void> {
-    await this.runClient(["watch", on ? "install" : "uninstall"]);
-    // The watcher's notifications are shown as this app, which the system asks the person about once.
-    if (on) {
-      await this.backend.askForNotices();
-      this.set({ noticesOff: await this.backend.noticesOff() });
-    }
+    await this.runClient(["notices", on ? "on" : "off", "--only", hook.program]);
+    if (!on) return;
+    if (hook.program === "codex") this.set({ notice: "Codex runs new or changed hooks only after you review them. Open Codex, run /hooks, and trust the two Handoff hooks." });
+    await this.backend.askForNotices();
+    this.set({ noticesOff: await this.backend.noticesOff() });
   }
 
   async setOpenAtLogin(on: boolean): Promise<void> {
     // Changing "open at login" from inside the app only writes or removes the definition.
-    const result = await this.backend.client(["menu", on ? "install" : "uninstall"], { onlyFiles: true });
+    const result = await this.backend.client(["app", on ? "install" : "uninstall"], { onlyFiles: true });
     const off = await this.backend.loginItemOff();
     this.set({ loginItemOff: off });
     // macOS asks the person on its own page, which Settings shows under the switch. A run for a

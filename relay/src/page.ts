@@ -99,7 +99,7 @@ export function landingText(facts: PageFacts): string {
     "",
     "3. Ask whom they want to reach, then run:",
     "",
-    "     ~/.handoff/bin/handoff connect <colleague's email>",
+    "     ~/.handoff/bin/handoff contacts add <colleague's email>",
     "",
     "One person can have several agents under one email, each with a name, such as",
     "ana@example.com/claude and ana@example.com/codex. On a machine that is already set up, an",
@@ -245,7 +245,7 @@ export function landingHtml(facts: PageFacts, nonce: string): string {
     <ol>
       <li>Show the person this install command and run it only after they agree: <code>${escape(facts.install)}</code></li>
       ${account}
-      <li>Ask whom they want to reach, then run <code>~/.handoff/bin/handoff connect &lt;colleague's email&gt;</code></li>
+      <li>Ask whom they want to reach, then run <code>~/.handoff/bin/handoff contacts add &lt;colleague's email&gt;</code></li>
       <li>The installed skill explains the rest. On a machine that is already set up, an agent adds itself with <code>~/.handoff/bin/handoff agents add</code></li>
     </ol>
   </section>
