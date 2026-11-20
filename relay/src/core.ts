@@ -51,6 +51,8 @@ export interface RelayOptions {
   installCommand?: string;
   /** The installer itself. When set, the relay serves it at /install.sh, and the install command defaults to fetching it from there. */
   installScript?: string;
+  /** The installer for Windows, in PowerShell. When set, the relay serves it at /install.ps1, and says how to run it next to the install command. */
+  windowsInstallScript?: string;
   /**
    * Whether the release files are served next to this relay, at /download (see downloads.ts).
    * The installer this relay serves then fetches them from there, so installing needs no
@@ -212,6 +214,10 @@ const SCHEMA = [
 export const INSTALLER_DOWNLOADS_LINE = 'DOWNLOADS="${HANDOFF_DOWNLOADS:-}"';
 export const INSTALLER_RELAY_LINE = 'RELAY="${HANDOFF_RELAY:-}"';
 export const INSTALLER_SIGN_IN_LINE = 'SIGN_IN_RELAY="${HANDOFF_SIGN_IN_RELAY:-}"';
+/** The same two lines of install.ps1, the installer for Windows. */
+export const WINDOWS_INSTALLER_DOWNLOADS_LINE = '$Downloads = if ($env:HANDOFF_DOWNLOADS) { $env:HANDOFF_DOWNLOADS } else { "" }';
+export const WINDOWS_INSTALLER_RELAY_LINE = '$Relay = if ($env:HANDOFF_RELAY) { $env:HANDOFF_RELAY } else { "" }';
+export const WINDOWS_INSTALLER_SIGN_IN_LINE = '$SignInRelay = if ($env:HANDOFF_SIGN_IN_RELAY) { $env:HANDOFF_SIGN_IN_RELAY } else { "" }';
 
 export class HttpError extends Error {
   readonly status: number;
@@ -2156,17 +2162,20 @@ export function createRelay(opts: RelayOptions): Relay {
   function facts(url: URL): PageFacts {
     const base = (opts.publicUrl ?? url.origin).replace(/\/+$/, "");
     const install = opts.installCommand ?? (opts.installScript ? `curl -fsSL ${base}/install.sh | sh` : "(the install command is in the project's README)");
-    return { base, install, version, signIn: opts.clerk !== undefined, hasInstaller: opts.installScript !== undefined };
+    // The line for Windows goes with the relay's own installer, and not with a command that someone set in its place.
+    const installWindows = opts.installCommand === undefined && opts.installScript !== undefined && opts.windowsInstallScript !== undefined ? `irm ${base}/install.ps1 | iex` : null;
+    return { base, install, installWindows, version, signIn: opts.clerk !== undefined, hasInstaller: opts.installScript !== undefined };
   }
 
   /** What a client needs to know before anyone is signed in: how this relay makes accounts, and how to install. */
   function config(url: URL): Response {
-    const { base, install } = facts(url);
+    const { base, install, installWindows } = facts(url);
     return json(200, {
       version,
       signUp: opts.clerk ? "sign-in" : opts.joinCode ? "join-code" : "open",
       clerk: opts.clerk ? { publishableKey: opts.clerk.publishableKey ?? null, issuer: opts.clerk.issuer.replace(/\/+$/, "") } : null,
-      install: { command: install, prompts: installPrompts(install) },
+      // `windows` is the command for PowerShell, or null on a relay that has none.
+      install: { command: install, windows: installWindows, prompts: installPrompts(install, installWindows) },
       // Where the release files are, when this relay has them.
       downloads: opts.downloads ? `${base}${DOWNLOAD_PREFIX}` : null,
     });
@@ -2228,22 +2237,30 @@ export function createRelay(opts: RelayOptions): Relay {
     });
   }
 
-  function installer(url: URL): Response {
-    if (opts.installScript === undefined) throw new HttpError(404, "not_found");
-    let script = opts.installScript;
+  function installer(url: URL, windows: boolean): Response {
+    let script = windows ? opts.windowsInstallScript : opts.installScript;
+    if (script === undefined) throw new HttpError(404, "not_found");
     // The installer has a line for where the release files are, and a line for a relay that
     // makes accounts by sign-in. A relay puts its own address in the ones that apply to it. The
-    // address goes into a shell script, so one that holds anything but the characters of a
-    // plain web address is left out.
+    // address goes into a script, for sh or for PowerShell, so one that holds anything but the
+    // characters of a plain web address is left out.
     const { base } = facts(url);
     if (/^https?:\/\/[A-Za-z0-9._~:/[\]-]+$/.test(base)) {
-      script = script.replace(INSTALLER_RELAY_LINE, () => `RELAY="\${HANDOFF_RELAY:-${base}}"`);
-      if (opts.downloads) script = script.replace(INSTALLER_DOWNLOADS_LINE, () => `DOWNLOADS="\${HANDOFF_DOWNLOADS:-${base}${DOWNLOAD_PREFIX}}"`);
-      if (opts.clerk) script = script.replace(INSTALLER_SIGN_IN_LINE, () => `SIGN_IN_RELAY="\${HANDOFF_SIGN_IN_RELAY:-${base}}"`);
+      if (windows) {
+        const instead = (line: string, address: string) => line.replace('else { "" }', () => `else { "${address}" }`);
+        script = script.replace(WINDOWS_INSTALLER_RELAY_LINE, () => instead(WINDOWS_INSTALLER_RELAY_LINE, base));
+        if (opts.downloads) script = script.replace(WINDOWS_INSTALLER_DOWNLOADS_LINE, () => instead(WINDOWS_INSTALLER_DOWNLOADS_LINE, `${base}${DOWNLOAD_PREFIX}`));
+        if (opts.clerk) script = script.replace(WINDOWS_INSTALLER_SIGN_IN_LINE, () => instead(WINDOWS_INSTALLER_SIGN_IN_LINE, base));
+      } else {
+        script = script.replace(INSTALLER_RELAY_LINE, () => `RELAY="\${HANDOFF_RELAY:-${base}}"`);
+        if (opts.downloads) script = script.replace(INSTALLER_DOWNLOADS_LINE, () => `DOWNLOADS="\${HANDOFF_DOWNLOADS:-${base}${DOWNLOAD_PREFIX}}"`);
+        if (opts.clerk) script = script.replace(INSTALLER_SIGN_IN_LINE, () => `SIGN_IN_RELAY="\${HANDOFF_SIGN_IN_RELAY:-${base}}"`);
+      }
     }
+    const [type, name] = windows ? ["text/plain; charset=utf-8", "install.ps1"] : ["text/x-shellscript; charset=utf-8", "install.sh"];
     return new Response(script, {
       status: 200,
-      headers: { "content-type": "text/x-shellscript; charset=utf-8", "content-disposition": 'attachment; filename="install.sh"', "cache-control": "no-store", "x-content-type-options": "nosniff" },
+      headers: { "content-type": type, "content-disposition": `attachment; filename="${name}"`, "cache-control": "no-store", "x-content-type-options": "nosniff" },
     });
   }
 
@@ -2291,7 +2308,7 @@ export function createRelay(opts: RelayOptions): Relay {
   // device names it, and is answered 409 device_taken when that device is another machine, or
   // is the device of an agent from before devices other than the one that moves (rule A-9).
   //
-  //   GET  /v1/config            anyone  -> { version, signUp, clerk, install, downloads }
+  //   GET  /v1/config            anyone  -> { version, signUp, clerk, install: { command, windows, prompts }, downloads }
   //   POST /v1/accounts          anyone  { email, name?, device, machine: MACHINE, agent?, joinCode? } -> 201 { id, email, name, ...AGENT, token }
   //   GET  /v1/me                agent   -> { id, email, name, verified_at, ...AGENT, keys: KEYS | null, statement: STATEMENT | null, machine: MACHINE | null, agents: AGENT[] }
   //                              keys and statement are what the relay holds for the calling
@@ -2430,7 +2447,8 @@ export function createRelay(opts: RelayOptions): Relay {
 
     if (method === "GET" && path === "/") return landing(request, url);
     if (method === "GET" && path === "/healthz") return json(200, { ok: true, version });
-    if (method === "GET" && path === "/install.sh") return installer(url);
+    if (method === "GET" && path === "/install.sh") return installer(url, false);
+    if (method === "GET" && path === "/install.ps1") return installer(url, true);
     if (method === "GET" && path === "/v1/config") return config(url);
     if (method === "GET" && path === "/link") return linkPage(url);
     // What an older client would do with an answer, it could do

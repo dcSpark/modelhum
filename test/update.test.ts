@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { isNewer } from "../client/src/update.ts";
 import { relayAndMachines, until } from "./harness.ts";
@@ -89,10 +89,12 @@ test("an update preserves the machine's choice of the optional app", async () =>
   mkdirSync(machine.home, { recursive: true });
   await machine.ok(["update"]);
   assert.equal(readFileSync(join(machine.home, "app-choice"), "utf8"), "1");
-  // The installer puts the app in Applications. A test's home has its own.
-  const app = join(machine.userHome, "Applications/Handoff.app");
-  mkdirSync(join(app, "Contents/MacOS"), { recursive: true });
-  writeFileSync(join(app, "Contents/MacOS/Handoff"), "");
+  // The app as the installer of this system leaves it: in Applications on macOS, of which a
+  // test's home has its own, and next to the client elsewhere.
+  const program = process.platform === "darwin" ? join(machine.userHome, "Applications/Handoff.app/Contents/MacOS/Handoff") : join(machine.home, process.platform === "win32" ? "Handoff.exe" : "Handoff.AppImage");
+  const app = process.platform === "darwin" ? join(machine.userHome, "Applications/Handoff.app") : program;
+  mkdirSync(dirname(program), { recursive: true });
+  writeFileSync(program, "");
   await machine.ok(["update"]);
   assert.equal(readFileSync(join(machine.home, "app-choice"), "utf8"), "0");
   // An interrupted app replacement can temporarily leave its active path empty.

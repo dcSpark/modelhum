@@ -14,8 +14,8 @@
   // The relay serves them at /download, so installing needs no access to the repository. The
   // Downloads workflow makes the bucket and puts each release in it.
   "r2_buckets": [{ "binding": "DOWNLOADS", "bucket_name": "handoff-downloads" }],
-  // The relay serves the installer at /install.sh, so the script is bundled as text.
-  "rules": [{ "type": "Text", "globs": ["**/*.sh"], "fallthrough": true }],
+  // The relay serves the installers at /install.sh and /install.ps1, so the scripts are bundled as text.
+  "rules": [{ "type": "Text", "globs": ["**/*.sh", "**/*.ps1"], "fallthrough": true }],
   // The install command on the front page fetches the installer from this relay:
   //   curl -fsSL <relay address>/install.sh | sh
   // Set HANDOFF_INSTALL_COMMAND under "vars" to show another command instead.

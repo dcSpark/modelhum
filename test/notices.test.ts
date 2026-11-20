@@ -19,7 +19,7 @@ interface Seen {
   requests: number;
 }
 // The watcher's state: when it last heard from the relay, and what each of the machine's agents has unread.
-const watchFile = (home: string) => JSON.parse(readFileSync(join(home, "watch.json"), "utf8")) as { pid: number; heartbeat: number; agents: Record<string, Seen & { heartbeat: number }> };
+const watchFile = (home: string) => JSON.parse(readFileSync(join(home, "watch.json"), "utf8")) as { pid: number; version?: string; heartbeat: number; agents: Record<string, Seen & { heartbeat: number }> };
 const watchState = () => {
   const state = watchFile(nora.home);
   return { pid: state.pid, heartbeat: state.heartbeat, unread: state.agents.main?.unread ?? [], requests: state.agents.main?.requests ?? 0 };
@@ -105,6 +105,8 @@ test("a running watcher learns of a message within seconds, and of a read too", 
 
   const second = await nora.run(["watch"]);
   assert.deepEqual([second.code, /already running/.test(second.stdout)], [0, true]);
+  // It says which version of the client runs it, so that notices on can start an old one again.
+  assert.equal(watchFile(nora.home).version, (await nora.ok(["--version"])).trim());
 
   const before = notifications();
   const started = Date.now();
@@ -289,6 +291,43 @@ test("watch install writes a service definition for this system, and notices off
   assert.equal(existsSync(file), false);
   assert.doesNotMatch(await nora.ok(["notices", "off"], undefined, dry), /Stopped the watcher/);
   assert.match(await nora.ok(["notices", "status"], undefined, dry), /\nWatcher: not running\.\n$/);
+});
+
+test("notices on starts the watcher again when the one that runs is another version, as the installers say, and leaves one of this version", async () => {
+  const dry = { HANDOFF_SERVICE_DRY_RUN: "1" };
+  writeFileSync(join(nora.userHome, ".claude", "settings.json"), "{}");
+  const file = join(nora.home, "watch.json");
+  const before = existsSync(file) ? readFileSync(file, "utf8") : null;
+  const version = (await nora.ok(["--version"])).trim();
+  // A watcher that runs: this test's own process, so that nothing is started or stopped.
+  const runs = (state: object) => writeFileSync(file, JSON.stringify({ pid: process.pid, heartbeat: Date.now(), relay: "", email: "", agents: {}, ...state }));
+  const restarted = async () => /\nThe watcher now runs in the background, and starts at login\.\n/.test(await nora.ok(["notices", "on", "--only", "claude"], undefined, dry));
+  try {
+    await nora.ok(["watch", "install"], undefined, dry);
+    runs({});
+    assert.equal(await restarted(), true, "a watcher of a client from before versions were kept");
+    runs({ version: "0.0.1" });
+    assert.equal(await restarted(), true, "a watcher of another version");
+    runs({ version, heartbeat: 0 });
+    assert.equal(await restarted(), true, "a watcher of this version that stopped");
+    runs({ version });
+    assert.equal(await restarted(), false, "a watcher of this version that runs");
+  } finally {
+    await nora.ok(["notices", "off"], undefined, dry);
+    if (before === null) rmSync(file, { force: true });
+    else writeFileSync(file, before);
+  }
+});
+
+test("on Linux, the watcher's unit goes where systemd looks for it: under XDG_CONFIG_HOME when it is set", { skip: process.platform !== "linux" && "systemd is on Linux only" }, async () => {
+  const config = join(nora.userHome, "elsewhere");
+  const moved = { HANDOFF_SERVICE_DRY_RUN: "1", XDG_CONFIG_HOME: config };
+  await nora.ok(["watch", "install"], undefined, moved);
+  assert.ok(existsSync(join(config, "systemd", "user", "handoff-watch.service")), "the unit is under XDG_CONFIG_HOME");
+  assert.equal(existsSync(join(nora.userHome, ".config", "systemd", "user", "handoff-watch.service")), false, "and not under ~/.config");
+  assert.match(await nora.ok(["notices", "status"], undefined, moved), /\nWatcher: not running, starts at login\.\n$/);
+  await nora.ok(["notices", "off"], undefined, moved);
+  assert.equal(existsSync(join(config, "systemd", "user", "handoff-watch.service")), false);
 });
 
 test("on a Mac, a watcher that launchd does not start says why, and outside the login session it starts at the next login", { skip: process.platform !== "darwin" && "launchd is on macOS only" }, async () => {

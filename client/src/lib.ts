@@ -139,17 +139,23 @@ export const newMachineId = () => randomBytes(16).toString("base64url");
 export const home = () => process.env.HANDOFF_HOME || join(homedir(), ".handoff");
 
 /**
- * The Handoff app's program on this Mac. The installer puts the app in /Applications, or in
- * ~/Applications for a person who cannot write there. /Applications is the Mac's own, so a home
- * that is not this user's, as a test makes, has only its own Applications folder.
+ * The Handoff app's program on this machine. On macOS the installer puts the app in
+ * /Applications, or in ~/Applications for a person who cannot write there. /Applications is the
+ * Mac's own, so a home that is not this user's, as a test makes, has only its own Applications
+ * folder. On Windows the app is one program, and on Linux one AppImage, next to the client in
+ * Handoff's folder.
  */
 export function appProgram(): string | null {
-  const inside = (app: string) => join(app, "Contents", "MacOS", "Handoff");
+  const inside = (app: string) => (app.endsWith(".app") ? join(app, "Contents", "MacOS", "Handoff") : app);
   // HANDOFF_APP names the app, and then nowhere else is looked at.
   if (process.env.HANDOFF_APP) return existsSync(inside(process.env.HANDOFF_APP)) ? inside(process.env.HANDOFF_APP) : null;
-  const own = platform() === "darwin" && homedir() === userInfo().homedir;
-  const folders = own ? ["/Applications", join(homedir(), "Applications")] : [join(homedir(), "Applications")];
-  return folders.map((folder) => inside(join(folder, "Handoff.app"))).find((file) => existsSync(file)) ?? null;
+  if (platform() === "darwin") {
+    const own = homedir() === userInfo().homedir;
+    const folders = own ? ["/Applications", join(homedir(), "Applications")] : [join(homedir(), "Applications")];
+    return folders.map((folder) => inside(join(folder, "Handoff.app"))).find((file) => existsSync(file)) ?? null;
+  }
+  const name = platform() === "win32" ? "Handoff.exe" : "Handoff.AppImage";
+  return [home(), join(homedir(), ".handoff")].map((folder) => join(folder, name)).find((file) => existsSync(file)) ?? null;
 }
 export const configPath = () => join(home(), "config.json");
 
@@ -238,7 +244,7 @@ export function harness(): string | null {
 // The variables that each of these programs sets for the commands it runs. One started from
 // inside another carries both marks. The inner one is more likely the one with fewer users on a
 // machine, so the order is Codex, OpenClaw, then Claude Code. The Handoff app removes these from
-// its environment (AgentVariables in app/Sources/Handoff/Client.swift), so a new mark goes there too.
+// its environment (is_agent_variable in app/src-tauri/src/client.rs), so a new mark goes there too.
 const MARKS: [string, string[]][] = [
   ["codex", ["CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_SANDBOX"]],
   ["openclaw", ["OPENCLAW_SHELL"]],

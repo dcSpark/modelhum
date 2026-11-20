@@ -8,12 +8,13 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { createRelay, INSTALLER_DOWNLOADS_LINE, INSTALLER_SIGN_IN_LINE, type RelayOptions } from "../relay/src/core.ts";
+import { createRelay, INSTALLER_DOWNLOADS_LINE, INSTALLER_SIGN_IN_LINE, WINDOWS_INSTALLER_DOWNLOADS_LINE, WINDOWS_INSTALLER_RELAY_LINE, WINDOWS_INSTALLER_SIGN_IN_LINE, type RelayOptions } from "../relay/src/core.ts";
 import { memoryStore, serveDownload } from "../relay/src/downloads.ts";
 import { folderStore, serve, sqliteSql } from "../relay/src/node.ts";
 import { clerk } from "./fake-clerk.ts";
 
 const INSTALLER = readFileSync(new URL("../install.sh", import.meta.url), "utf8");
+const WINDOWS_INSTALLER = readFileSync(new URL("../install.ps1", import.meta.url), "utf8");
 
 // ---- the route ----------------------------------------------------------------------------------
 
@@ -121,6 +122,41 @@ test("downloads: a relay that has the release files points the installer it serv
   for (const publicUrl of ["https://relay.example.com/$(touch /tmp/x)", 'https://relay.example.com/";id;"', "https://relay.example.com/`id`", "https://relay.example.com/a b"]) {
     assert.equal((await served({ clerk, downloads: true, publicUrl })).script, INSTALLER, publicUrl);
   }
+});
+
+test("downloads: the installer for Windows gets the same addresses, and the relay says how to run it", async () => {
+  assert.equal(WINDOWS_INSTALLER.split(WINDOWS_INSTALLER_DOWNLOADS_LINE).length, 2, "the installer for Windows has the line that a relay rewrites, once");
+  assert.equal(WINDOWS_INSTALLER.split(WINDOWS_INSTALLER_RELAY_LINE).length, 2, "and the line for the relay's own address, once");
+  assert.equal(WINDOWS_INSTALLER.split(WINDOWS_INSTALLER_SIGN_IN_LINE).length, 2, "and the line for a sign-in relay, once");
+
+  const served = async (options: Partial<RelayOptions>) => {
+    const relay = createRelay({ sql: sqliteSql(":memory:"), installScript: INSTALLER, windowsInstallScript: WINDOWS_INSTALLER, ...options });
+    const get = (path: string) => relay.handle(new Request(`https://relay.test${path}`));
+    const file = await get("/install.ps1");
+    return { status: file.status, script: await file.text(), install: ((await (await get("/v1/config")).json()) as { install: { command: string; windows: string | null; prompts: { prompt: string }[] } }).install };
+  };
+
+  const both = await served({ clerk, downloads: true, publicUrl: "https://relay.example.com" });
+  assert.ok(both.script.includes('\n  $Downloads = if ($env:HANDOFF_DOWNLOADS) { $env:HANDOFF_DOWNLOADS } else { "https://relay.example.com/download" }\n'));
+  assert.ok(both.script.includes('\n  $Relay = if ($env:HANDOFF_RELAY) { $env:HANDOFF_RELAY } else { "https://relay.example.com" }\n'));
+  assert.ok(both.script.includes('\n  $SignInRelay = if ($env:HANDOFF_SIGN_IN_RELAY) { $env:HANDOFF_SIGN_IN_RELAY } else { "https://relay.example.com" }\n'));
+  assert.equal(both.script.length, WINDOWS_INSTALLER.length + "https://relay.example.com/download".length + 2 * "https://relay.example.com".length, "nothing else in it changes");
+  // The app and each AI are told the command for PowerShell next to the one for sh.
+  assert.equal(both.install.windows, "irm https://relay.example.com/install.ps1 | iex");
+  assert.ok(both.install.prompts.every((p) => p.prompt.includes("Run `curl -fsSL https://relay.example.com/install.sh | sh` and follow what it prints. On Windows without sh, run `irm https://relay.example.com/install.ps1 | iex` in PowerShell instead.")));
+
+  const plain = (await served({ publicUrl: "https://relay.example.com" })).script;
+  assert.equal(plain, WINDOWS_INSTALLER.replace(WINDOWS_INSTALLER_RELAY_LINE, '$Relay = if ($env:HANDOFF_RELAY) { $env:HANDOFF_RELAY } else { "https://relay.example.com" }'), "a relay without release files or sign-in puts in only its own address");
+  // The address goes into a script. One that could run something there is left out.
+  for (const publicUrl of ["https://relay.example.com/$(calc)", 'https://relay.example.com/";calc;"', "https://relay.example.com/`calc`", "https://relay.example.com/a b"]) {
+    assert.equal((await served({ clerk, downloads: true, publicUrl })).script, WINDOWS_INSTALLER, publicUrl);
+  }
+
+  // A relay without that installer serves none and names no command for Windows. Nor does one whose install command was set by hand.
+  const without = await served({ windowsInstallScript: undefined });
+  assert.deepEqual([without.status, without.install.windows], [404, null]);
+  assert.ok(without.install.prompts.every((p) => !p.prompt.includes("Windows")));
+  assert.equal((await served({ installCommand: "brew install handoff" })).install.windows, null);
 });
 
 // ---- an install from a relay --------------------------------------------------------------------

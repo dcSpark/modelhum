@@ -1248,7 +1248,8 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   handoff notices on|off|status [--only claude|codex]
                                      whether AI sessions here hear about new messages by
                                      themselves. From an AI, it changes the program it runs in
-  handoff app [install|uninstall]    the Handoff app on macOS, or opening it at login
+  handoff app [install|uninstall]    the Handoff app: channels, devices, people, settings, or
+                                     opening it at login
   handoff channels [<thread-id>] [--json]
                                      this machine's channels and conversations, decrypted, for a
                                      person at a terminal (--json: for the Handoff app). Never

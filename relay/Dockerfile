@@ -9,7 +9,7 @@ ENV NODE_ENV=production \
 RUN install -d -o node -g node /data
 WORKDIR /opt/handoff/relay
 COPY --chown=node:node relay/src ./src
-COPY --chown=node:node install.sh /opt/handoff/install.sh
+COPY --chown=node:node install.sh install.ps1 /opt/handoff/
 
 USER node
 EXPOSE 8080
