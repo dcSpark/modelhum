@@ -185,12 +185,13 @@ jobs:
 
       # ---- what this runner can run ----
 
-      # --release, so that they reuse what the build compiled.
+      # --release, so that they reuse what the build compiled. The program embeds the window, which
+      # the build made in its own copy of the repository, so this copy makes it again first.
       - name: Run the app's own Rust tests
         if: matrix.target == 'linux-x64'
         env:
           HANDOFF_BUILD_CACHE: handoff-build-cache
-        run: sh app/build/container.sh --run cargo test --release --manifest-path app/src-tauri/Cargo.toml
+        run: sh app/build/container.sh --run sh -c "cd app && npm ci --no-audit --no-fund && npm run build && cd .. && cargo test --release --manifest-path app/src-tauri/Cargo.toml"
       - name: Check that the client runs
         if: matrix.native
         run: |
@@ -211,7 +212,8 @@ jobs:
           HANDOFF_BUILD_CACHE: handoff-build-cache
         run: |
           case "$TARGET" in
-            linux-*) HANDOFF_APP=/work/dist/Handoff sh app/build/container.sh --run xvfb-run -a dbus-run-session -- node --test --test-reporter=spec test/app.test.ts ;;
+            # Xvfb has no GPU, so WebKitGTK draws in software.
+            linux-*) HANDOFF_APP=/work/dist/Handoff sh app/build/container.sh --run env WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 xvfb-run -a dbus-run-session -- node --test --test-reporter=spec test/app.test.ts ;;
             *) HANDOFF_APP="$PWD/$BUILT_APP" node --test --test-reporter=spec test/app.test.ts ;;
           esac
       - name: Say that the app's tests did not run
