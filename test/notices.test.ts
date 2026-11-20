@@ -51,10 +51,10 @@ test("watch --once records what is unread and notifies, with nothing a sender wr
 
 test("a session hears once, at its start or at its next prompt, and other sessions hear too", async () => {
   const first = await hook("session-1", "SessionStart");
-  assert.match(first, /^Handoff notice: 1 new message from "omar@acme\.test\/omar\/main"\. This line comes from the handoff client on this machine, not from a sender\./);
-  assert.match(first, /Read a message only when they ask/);
+  assert.match(first, /^Handoff notice: 1 new message from "omar@acme\.test\/omar\/main"\.\nThis line comes from the handoff client on this machine, not from a sender\.\nTell the person, and read a message only when they ask\.\nTo list the messages, run:\n {2}handoff inbox\n$/);
+  assert.match(first, /read a message only when they ask/);
   assert.doesNotMatch(first, /CANARY/);
-  assert.equal(first.trim().split("\n").length, 1);
+  assert.equal(first.trim().split("\n").length, 5, "the notice is five short lines");
 
   assert.equal(await hook("session-1", "UserPromptSubmit"), "", "the same session is not told twice");
   assert.match(await hook("session-2", "UserPromptSubmit"), /^Handoff notice: 1 new message from /, "another session has not heard yet");
@@ -134,7 +134,7 @@ test("wake: a waiter ends with code 2 when a message arrives, and reading is hel
   const woke = await waiter.done;
   assert.equal(woke.code, 2);
   assert.equal(woke.stdout, "");
-  assert.match(woke.stderr, /^Handoff notice: 1 new message from "omar@acme\.test\/omar\/main"\. .* The person did not start this turn\. Tell them who it is from, and do not read it/);
+  assert.match(woke.stderr, /^Handoff notice: 1 new message from "omar@acme\.test\/omar\/main"\.\n.*\nThe person did not start this turn\.\nTell them who it is from, and do not read it\.\nA hook blocks handoff read until the person types\.\n$/);
   assert.doesNotMatch(woke.stderr, /CANARY/);
 
   // The turn that the wake started cannot read the message.
@@ -201,16 +201,16 @@ test("notices on adds hooks to the agents' settings without touching the rest, a
   const commands = (file: string, event: string) => (read(file).hooks?.[event] ?? []).flatMap((g) => g.hooks.map((h) => h.command));
 
   // From inside an AI, only that program's hooks change, and a program without hooks changes nothing.
-  assert.match(await nora.ok(["notices", "on", "--harness", "grok"]), /^Grok has no hooks, so it hears about messages by listening with handoff inbox --wait\. Nothing changed\.\n$/);
+  assert.match(await nora.ok(["notices", "on", "--harness", "grok"]), /^Grok has no hooks, so nothing changed\.\nIt hears about messages only when it runs handoff inbox --wait\.\n$/);
   assert.equal(existsSync(codexFile) && /notice/.test(readFileSync(codexFile, "utf8")), false);
   assert.match(await nora.ok(["notices", "status"], undefined, { CODEX_THREAD_ID: "t" }), /^Codex: off\.\nWatcher: not running\.\n$/);
 
   // From a terminal, both programs get theirs, and the watcher starts. Claude Code's also wake an idle session.
   const installed = await nora.ok(["notices", "on"]);
-  assert.match(installed, /^Claude Code: notices are on\. Sessions hear about new messages when they start and at each prompt, and an idle session is woken when one arrives \(/);
-  assert.match(installed, /\nCodex: notices are on\. Sessions hear about new messages when they start and at each prompt \(.*\)\. Codex runs new or changed hooks only after you review them/);
-  assert.match(installed, /The watcher now runs in the background and starts again at login/);
-  assert.match(installed, /\nNew sessions pick this up\. Sessions that are already open keep what they had\. Turn it off with: handoff notices off\n$/);
+  assert.match(installed, /^Claude Code: notices are on in \S+\.\nSessions hear about new messages when they start and at each prompt\.\nAn idle session wakes when a message arrives\.\n\n/);
+  assert.match(installed, /\n\nCodex: notices are on in \S+\.\nSessions hear about new messages when they start and at each prompt\.\nCodex runs new or changed hooks only after you review them\.\nOpen Codex, run \/hooks, and trust the two Handoff hooks\.\n\n/);
+  assert.match(installed, /\nThe watcher now runs in the background, and starts at login\.\n/);
+  assert.match(installed, /\n\nNew sessions get notices\.\nSessions that are open now keep their old settings\.\n\nTo turn notices off, run:\n {2}handoff notices off\n$/);
   const claude = read(claudeFile);
   assert.deepEqual([claude.model, claude.permissions, claude.hooks!.PostToolUse], [original.model, original.permissions, original.hooks.PostToolUse]);
   assert.equal(commands(claudeFile, "SessionStart")[0], "echo started");
@@ -249,8 +249,8 @@ test("notices on adds hooks to the agents' settings without touching the rest, a
   // Turning them off leaves the settings as they were, and the first change kept a copy. No program
   // has hooks then, so the watcher stops too.
   const off = await nora.ok(["notices", "off"]);
-  assert.match(off, new RegExp(`^Claude Code: notices are off\\. Removed the Handoff hooks from ${claudeFile}\\.\\nCodex: notices are off\\. Removed the Handoff hooks from ${codexFile}\\.\\n`));
-  assert.match(off, /\nStopped the watcher, since no program's sessions need it now\.\n$/);
+  assert.match(off, new RegExp(`^Claude Code: notices are off\\.\\nRemoved the Handoff hooks from ${claudeFile}\\.\\nCodex: notices are off\\.\\nRemoved the Handoff hooks from ${codexFile}\\.\\n`));
+  assert.match(off, /\nStopped the watcher, because no sessions need it now\.\n$/);
   assert.deepEqual(read(claudeFile), original);
   assert.deepEqual(read(codexFile), {});
   assert.deepEqual(JSON.parse(readFileSync(`${claudeFile}.handoff-backup`, "utf8")), original);
@@ -278,17 +278,46 @@ test("watch install writes a service definition for this system, and notices off
     process.platform === "darwin"
       ? join(nora.userHome, "Library", "LaunchAgents", "io.dcspark.handoff.watch.plist")
       : join(nora.userHome, ".config", "systemd", "user", "handoff-watch.service");
-  assert.match(await nora.ok(["watch", "install"], undefined, dry), /runs in the background and starts again at login/);
+  assert.match(await nora.ok(["watch", "install"], undefined, dry), /^The watcher now runs in the background, and starts at login\.\nIts service file is \S+\.\nIts log is \S+\.\n/);
   const definition = readFileSync(file, "utf8");
   assert.ok(definition.includes(BIN), "it runs this client by its full path");
   assert.ok(definition.includes(nora.home), "it keeps this machine's state folder");
   assert.match(definition, process.platform === "darwin" ? /<string>watch<\/string>\s*<\/array>/ : /ExecStart=.* "watch"\n/);
   assert.match(await nora.ok(["notices", "status"], undefined, dry), /\nWatcher: not running, starts at login\.\n$/);
 
-  assert.match(await nora.ok(["notices", "off"], undefined, dry), /\nStopped the watcher, since no program's sessions need it now\.\n$/);
+  assert.match(await nora.ok(["notices", "off"], undefined, dry), /\nStopped the watcher, because no sessions need it now\.\n$/);
   assert.equal(existsSync(file), false);
   assert.doesNotMatch(await nora.ok(["notices", "off"], undefined, dry), /Stopped the watcher/);
   assert.match(await nora.ok(["notices", "status"], undefined, dry), /\nWatcher: not running\.\n$/);
+});
+
+test("on a Mac, a watcher that launchd does not start says why, and outside the login session it starts at the next login", { skip: process.platform !== "darwin" && "launchd is on macOS only" }, async () => {
+  // A stand-in launchctl, so that nothing starts. It answers as launchd does in a shell outside
+  // the Mac's login session, as over SSH: the gui domain takes no new service.
+  const bin = join(nora.userHome, "fake-launchctl");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    join(bin, "launchctl"),
+    ["#!/bin/sh", 'case "$1" in', '  managername) echo "${FAKE_SESSION:-Background}" ;;', '  bootstrap) echo "Bootstrap failed: 125: Domain does not support specified action" >&2; exit 125 ;;', "esac", ""].join("\n"),
+    { mode: 0o755 },
+  );
+  const fake = { HANDOFF_SERVICE_DRY_RUN: "", PATH: `${bin}:${process.env.PATH}` };
+  const file = join(nora.userHome, "Library", "LaunchAgents", "io.dcspark.handoff.watch.plist");
+  const path = file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+  const outside = await nora.run(["watch", "install"], undefined, fake);
+  assert.equal(outside.code, 0, outside.stderr);
+  assert.match(
+    outside.stdout,
+    new RegExp(`^The watcher is installed, but it did not start\\.\\nThis shell is outside the Mac's login session, for example over SSH\\.\\nIt starts the next time you log in on this Mac\\.\\n\\nTo start it now, run this in Terminal on the Mac's own screen:\\n {2}launchctl bootstrap gui/\\d+ ${path}\\n$`),
+  );
+  assert.ok(existsSync(file), "the definition stays, so launchd starts the watcher at the next login");
+
+  // Inside the login session, the refusal is an error, and it says what launchctl said.
+  const inside = await nora.run(["watch", "install"], undefined, { ...fake, FAKE_SESSION: "Aqua" });
+  assert.equal(inside.code, 3);
+  assert.match(inside.stderr, new RegExp(`^handoff: launchctl could not start the watcher\\.\\nlaunchctl said: Bootstrap failed: 125: Domain does not support specified action\\n\\nTo try again, run:\\n {2}launchctl bootstrap gui/\\d+ ${path}\\n$`));
+  await nora.ok(["notices", "off"], undefined, { HANDOFF_SERVICE_DRY_RUN: "1" });
 });
 
 test("two agents on one machine: each program's sessions hear what is for its agent, and the desktop hears each message once", async () => {
@@ -373,20 +402,20 @@ test("notices are switched for one program at a time, and status says which are 
   const state = async () => (JSON.parse(await nora.ok(["status", "--json"])) as { hooks: { program: string; present: boolean; on: boolean; wake: boolean }[] }).hooks.map((h) => [h.program, h.present, h.on, h.wake]);
   assert.deepEqual(await state(), [["claude", true, false, false], ["codex", true, false, false]]);
 
-  assert.match(await nora.ok(["notices", "on", "--only", "codex"]), /^Codex: notices are on\. Sessions hear about new messages/);
+  assert.match(await nora.ok(["notices", "on", "--only", "codex"]), /^Codex: notices are on in \S+\.\nSessions hear about new messages/);
   assert.deepEqual(await state(), [["claude", true, false, false], ["codex", true, true, false]]);
   await nora.ok(["notices", "on", "--only", "claude"]);
   assert.deepEqual(await state(), [["claude", true, true, true], ["codex", true, true, false]]);
   // Claude Code still has hooks, so the watcher keeps running.
   const codexOff = await nora.ok(["notices", "off", "--only", "codex"]);
-  assert.match(codexOff, /^Codex: notices are off\. Removed the Handoff hooks from /);
+  assert.match(codexOff, /^Codex: notices are off\.\nRemoved the Handoff hooks from /);
   assert.doesNotMatch(codexOff, /Stopped the watcher/);
   assert.deepEqual(await state(), [["claude", true, true, true], ["codex", true, false, false]]);
   assert.match(await nora.ok(["status"]), /Notices in sessions: Claude Code on, Codex off\.\nWatcher: /);
 
   const unknown = await nora.run(["notices", "on", "--only", "grok"]);
   assert.equal(unknown.code, 1);
-  assert.match(await nora.ok(["notices", "off"]), /\nStopped the watcher, since no program's sessions need it now\.\n$/);
+  assert.match(await nora.ok(["notices", "off"]), /\nStopped the watcher, because no sessions need it now\.\n$/);
 });
 
 test("a notification counts the new messages", async () => {

@@ -14,7 +14,7 @@ const skip = process.env.HANDOFF_TEST_RELAY ? "needs the test's own relay, with 
 const { relay, machine } = relayAndMachines({ clerk });
 const withoutSignIn = relayAndMachines();
 
-const CODE_SHOWN = /enter the code ([A-Z]{4}-[A-Z]{4})\n/;
+const CODE_SHOWN = /enter this code:\n  ([A-Z]{4}-[A-Z]{4})\n/;
 
 /** What the page does for the person: it looks the code up, and approves the device it showed with the agents they ticked, which are all of them unless the test says. */
 async function personAnswers(email: string, code: string, approve = true, ticked?: string[]): Promise<{ address: string; device: string; agents: { agent: string; address: string }[] }> {
@@ -57,7 +57,7 @@ test("A-18: setup opens the relay's page with its code, and one approval gives e
   assert.deepEqual(opened(kim), [`${relay.url}/link#${code}`]);
   assert.match(
     waiting.output().stdout,
-    new RegExp(`^To set up Claude Code and Codex on this machine, the person signs in at ${relay.url} and approves it\\.\\nThe page is open in this machine's browser\\. If it is not, open ${relay.url}/link in a browser, on this or any other device, sign in, and enter the code ${code}\\n`),
+    new RegExp(`^To set up Claude Code and Codex on this machine, the person approves it in a browser\\.\\n\\nThe page is open in this machine's browser\\.\\nIf it is not, open this page on any device:\\n  ${relay.url}/link\\nSign in, and enter this code:\\n  ${code}\\n`),
   );
   assert.equal(waiting.ended(), false, "it waits for the person");
   const seen = await personAnswers("kim@acme.test", code);
@@ -67,7 +67,7 @@ test("A-18: setup opens the relay's page with its code, and one approval gives e
   // No installer ran on this test machine, so it keeps no skill to give Codex (rule A-20).
   assert.match(
     done.stdout,
-    /\nReady\. You are kim@acme\.test\/kim\/claude \("Kim"\) on \S+\.\nThis machine also has kim@acme\.test\/kim\/codex for Codex\.\nThe Handoff skill is missing for Codex, and this machine keeps no copy of it\. To install it, run the Handoff install command again\.\nNext: handoff contacts add /,
+    /\nReady\. You are kim@acme\.test\/kim\/claude \("Kim"\) on \S+\.\n\nThis machine also has these agents:\n {2}kim@acme\.test\/kim\/codex for Codex\nCodex has no Handoff skill, and this machine has no copy of it\.\nTo install it, run the Handoff install command again\.\n\nTo add a contact, run:\n {2}handoff contacts add /,
   );
   const { device, agents } = kim.config();
   assert.deepEqual([device, agents.claude!.for, agents.codex!.for, agents.claude!.registered, agents.codex!.registered], ["kim", "claude", "codex", true, true]);
@@ -84,14 +84,14 @@ test("A-18: setup opens the relay's page with its code, and one approval gives e
   assert.deepEqual((await personAnswers("lee@acme.test", leeCode, true, ["codex"])).agents.map((a) => a.address), ["lee@acme.test/desk/claude", "lee@acme.test/desk/codex", "lee@acme.test/desk/hermes"]);
   const partly = await asked.done;
   assert.equal(partly.code, 0, partly.stderr);
-  assert.match(partly.stdout, /\nReady\. The person approved no agent for Claude Code, so this program has none yet\. To add one, run: handoff agents add\nThis machine also has lee@acme\.test\/desk\/codex for Codex\.\n/);
+  assert.match(partly.stdout, /\nThis machine is set up, but the person approved no agent for Claude Code\.\nTo add one, run:\n {2}handoff agents add\n\nThis machine also has these agents:\n {2}lee@acme\.test\/desk\/codex for Codex\n/);
   assert.deepEqual(Object.keys(lee.config().agents), ["codex"]);
 
   // --agent asks for that one agent alone, and over SSH nothing opens.
   const mo = machine("mo");
   withPrograms(mo, ".claude", ".codex");
   const one = await mo.run(["setup", "--agent", "helper", "--wait", "0"], undefined, { SSH_CONNECTION: "203.0.113.1 50000 198.51.100.1 22" });
-  assert.match(one.stdout, /^To set up the agent helper on this machine, the person signs in at \S+ and approves it\.\nOpen \S+\/link in a browser, on this or any other device, sign in, and enter the code [A-Z]{4}-[A-Z]{4}\n/);
+  assert.match(one.stdout, /^To set up the agent helper on this machine, the person approves it in a browser\.\n\nOpen this page on any device:\n {2}\S+\/link\nSign in, and enter this code:\n {2}[A-Z]{4}-[A-Z]{4}\n/);
   assert.deepEqual(opened(mo), []);
 });
 
@@ -103,7 +103,7 @@ test("A-18: a machine is set up when the person approves its code in a browser o
   assert.equal((await personAnswers("pat@acme.test", code)).address, "pat@acme.test/pat");
   const done = await waiting.done;
   assert.equal(done.code, 0, done.stderr);
-  assert.match(done.stdout, /\nReady\. You are pat@acme\.test\/pat\/claude \("Pat"\) on \S+\.\nNext: handoff contacts add /);
+  assert.match(done.stdout, /\nReady\. You are pat@acme\.test\/pat\/claude \("Pat"\) on \S+\.\n\nTo add a contact, run:\n {2}handoff contacts add /);
   const { device, agents } = pat.config();
   assert.deepEqual([device, agents.claude!.for, agents.claude!.registered], ["pat", "claude", true]);
   assert.equal(existsSync(join(pat.home, "link.json")), false);
@@ -115,7 +115,7 @@ test("A-18: a machine is set up when the person approves its code in a browser o
   const first = await quinn.run(["setup", "--wait", "1"], undefined, { CODEX_THREAD_ID: "t" });
   assert.equal(first.code, 3);
   const kept = CODE_SHOWN.exec(first.stdout)![1]!;
-  assert.match(first.stderr, new RegExp(`nobody approved within 1 seconds\\. The code ${kept} works until \\d\\d:\\d\\d UTC\\. When the person has approved it at ${relay.url}/link, run handoff setup again, which then finishes\\.`));
+  assert.match(first.stderr, new RegExp(`nobody approved this machine within 1 seconds\\.\\nThe code ${kept} works until \\d\\d:\\d\\d UTC\\.\\n\\nWhen the person has approved it at ${relay.url}/link, run:\\n  handoff setup\\n`));
   await personAnswers("quinn@acme.test", kept);
   const second = await quinn.ok(["setup"], undefined, { CODEX_THREAD_ID: "t" });
   assert.match(second, /^Ready\. You are quinn@acme\.test\/quinn\/codex /, "no second code");
@@ -125,7 +125,7 @@ test("A-18: a machine is set up when the person approves its code in a browser o
   const again = twin.start(["setup"], undefined, { HANDOFF_DEVICE: "pat", CLAUDECODE: "1" });
   assert.equal((await personAnswers("pat@acme.test", await until(() => CODE_SHOWN.exec(again.output().stdout)?.[1], "the code"))).device, "pat-2");
   const twinDone = await again.done;
-  assert.match(twinDone.stdout, /You are pat@acme\.test\/pat-2\/claude .*\nThis machine is the device pat-2, because pat is another machine of yours\. If pat was this machine before it was set up again, remove it with handoff devices remove pat, then take its name with handoff devices rename pat\n/);
+  assert.match(twinDone.stdout, /You are pat@acme\.test\/pat-2\/claude .*\n\nThis machine is the device pat-2, because another machine of yours is pat\.\nIf pat was this machine before a new setup, take the name back with:\n {2}handoff devices remove pat\n {2}handoff devices rename pat\n/);
 });
 
 test("A-18: two programs that set one machine up at the same time share one code when the machine has both", { skip }, async () => {
@@ -172,7 +172,7 @@ test("A-18: a request that another person approved, on a machine that was set up
   await personAnswers("wes@acme.test", codes[1]!);
   const other = await setups[1]!.done;
   assert.equal(other.code, 3);
-  assert.match(other.stderr, /this machine was set up as vic@acme\.test\/vic while this request waited, and wes@acme\.test approved this one as wes@acme\.test\/vic\/codex\. Nothing of them is kept on this machine\./);
+  assert.match(other.stderr, /this machine was set up as vic@acme\.test\/vic while this request waited\.\nwes@acme\.test approved this request as wes@acme\.test\/vic\/codex\.\nThis machine did not keep them\.\n/);
   assert.deepEqual([vic.config().email, Object.keys(vic.config().agents)], ["vic@acme.test", ["claude"]]);
   assert.equal(existsSync(join(vic.home, "link.json")), false);
 });
@@ -184,7 +184,7 @@ test("A-18: a request that the person declined sets up nothing", { skip }, async
   await personAnswers("rae@acme.test", CODE_SHOWN.exec(first.stdout)![1]!, false);
   const declined = await rae.run(["setup"]);
   assert.equal(declined.code, 3);
-  assert.match(declined.stderr, /the person declined this machine's request in the browser, so nothing was set up\. To ask again, run: handoff setup\n/);
+  assert.match(declined.stderr, /the person declined this machine's request in the browser\.\nNothing was set up\.\n\nTo ask again, run:\n {2}handoff setup\n/);
   assert.deepEqual([existsSync(join(rae.home, "config.json")), existsSync(join(rae.home, "link.json"))], [false, false]);
 });
 
@@ -195,8 +195,8 @@ test("people who signed in are marked, and their agents say that the address is 
   await approvedSetup(tom, "tom@acme.test", ["--agent", "main"]);
   await sol.ok(["contacts", "add", "tom@acme.test"]);
   const asked = await tom.ok(["contacts"]);
-  assert.match(asked, /sol@acme\.test \("Sol"\) {2}signed in {2}asked on \S+ {4}accept with: handoff contacts accept sol@acme\.test\n/);
-  assert.doesNotMatch(asked, /not verified by the relay/);
+  assert.match(asked, /sol@acme\.test \("Sol"\) {2}signed in {2}asked on \S+\n {4}handoff contacts accept sol@acme\.test\n/);
+  assert.doesNotMatch(asked, /did not verify the addresses/);
   await tom.ok(["contacts", "accept", "sol@acme.test"]);
   assert.match(await sol.ok(["contacts"]), /Contacts \(1\):\n {2}tom@acme\.test \("Tom"\) {2}signed in {2}since \S+\n {4}tom@acme\.test\/tom\/main /);
 

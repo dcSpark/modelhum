@@ -242,7 +242,7 @@ test("A-9: a device named like an agent from before devices is that agent's mach
   // Until B updates, its agent macbook-pro is on a device of that name (rule A-9).
   const chosen = await a.run("new", ["setup", "--device", "macbook-pro"]);
   assert.equal(chosen.code, 3);
-  assert.match(chosen.stderr, /this identity already has a device named macbook-pro, on another machine\. Choose another name for this one: handoff setup --device <name>\n$/);
+  assert.match(chosen.stderr, /another machine is already the device macbook-pro\.\n\nTo choose another name, run:\n {2}handoff setup --device <name>\n$/);
   assert.equal(a.config().device, undefined);
   assert.match(await a.ok("new", ["status"]), /^You are nico@acme\.test\/macbook-pro-2\/claude /, "the computer's name is numbered instead");
   // B may name its device after its own agent. That agent moves first, and the other joins it.
@@ -256,7 +256,7 @@ test("the new client on a relay that has not been updated says so and changes no
   await w.use("old");
   await ana.ok("old", ["setup", "--email", "ana@acme.test", "--agent", "claude"]);
   const file = ana.configText();
-  const notYet = `handoff: the relay at ${w.url} has not been updated for this version of handoff yet. Try again once whoever runs it has updated it.\n`;
+  const notYet = `handoff: the relay at ${w.url} is older than this version of handoff.\nTry again when the relay is updated.\n`;
   for (const args of [["inbox"], ["status", "--key"], ["contacts"], ["send", "--to", "ana@acme.test", "--new-agent"]]) {
     const result = await ana.run("new", args, "some text\n");
     assert.deepEqual([result.code, result.stderr], [2, notYet], args.join(" "));

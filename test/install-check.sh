@@ -31,7 +31,8 @@ mkdir -p "$work/home/Library/LaunchAgents" "$work/home/.config/systemd/user"
 touch "$work/home/Library/LaunchAgents/io.dcspark.handoff.watch.plist" "$work/home/.config/systemd/user/handoff-watch.service"
 said=$(HOME="$work/home" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh)
 echo "$said"
-echo "$said" | grep -q "Restart it with: .*handoff notices on"
+echo "$said" | grep -q "^The background watcher still runs the old version.$"
+echo "$said" | grep -q "^  .*handoff notices on$"
 "$work/home/.handoff/bin/handoff" version >/dev/null
 if [ -n "$app" ]; then
   cmp -s "$app/Contents/MacOS/Handoff" "$work/home/Applications/Handoff.app/Contents/MacOS/Handoff"
@@ -45,9 +46,10 @@ fi
 # On a relay that makes accounts by sign-in, the next step is the relay's page, with or without the app.
 mkdir -p "$work/home6/.claude"
 said=$(HOME="$work/home6" HANDOFF_SIGN_IN_RELAY="https://relay.example.com" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh)
-echo "$said" | grep -F "Next: $work/home6/.handoff/bin/handoff setup --relay https://relay.example.com" >/dev/null
-echo "$said" | grep "It opens the relay's page in this machine's browser, where you sign in and approve an agent for each AI program here." >/dev/null
-echo "$said" | grep "Over SSH it shows an address and a code instead." >/dev/null
+echo "$said" | grep -F -x "  $work/home6/.handoff/bin/handoff setup --relay https://relay.example.com" >/dev/null
+echo "$said" | grep -x "It opens the relay's page in this machine's browser." >/dev/null
+echo "$said" | grep -x "There you sign in and approve an agent for each AI program on this machine." >/dev/null
+echo "$said" | grep -x "Over SSH, it shows an address and a code instead." >/dev/null
 if echo "$said" | grep 'setup --email <your email>$' >/dev/null; then
   echo "FAILED: the installer offered a step that a sign-in relay refuses" >&2
   exit 1
@@ -66,7 +68,7 @@ if [ "$os" = darwin ]; then
     echo "FAILED: HANDOFF_NO_APP=1 installed the app" >&2
     exit 1
   fi
-  echo "$said" | grep "Left out the Handoff app, as HANDOFF_NO_APP asks." >/dev/null
+  echo "$said" | grep -x "Did not install the Handoff app, because HANDOFF_NO_APP is set." >/dev/null
   echo "$said" | grep "It opens the relay's page in this machine's browser" >/dev/null
   HOME="$work/home8" HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh install.sh >/dev/null
   test -e "$work/home8/Applications/Handoff.app/Contents/MacOS/Handoff"
@@ -75,7 +77,7 @@ if [ "$os" = darwin ]; then
     echo "FAILED: HANDOFF_NO_APP left the app of an earlier install" >&2
     exit 1
   fi
-  echo "$said" | grep "Removed the Handoff app from .*, as HANDOFF_NO_APP asks." >/dev/null
+  echo "$said" | grep -x "Removed the Handoff app from .*, because HANDOFF_NO_APP is set." >/dev/null
   echo "ok: HANDOFF_NO_APP installs the client without the app and removes an earlier one, and without it the app comes too"
 fi
 
@@ -111,7 +113,7 @@ if [ ! -e "$work/home9/.agents/skills/handoff/SKILL.md" ] || [ -e "$work/home9/.
   echo "FAILED: --harness grok did not install the skill where Grok reads it, alone" >&2
   exit 1
 fi
-echo "$said" | grep -q "Next: $work/home9/.handoff/bin/handoff setup"
+echo "$said" | grep -q "^  $work/home9/.handoff/bin/handoff setup"
 echo "ok: --harness installs the skill of the program that runs the installer"
 # A code that is not one, or an argument that the installer does not take, is refused before
 # anything is downloaded.

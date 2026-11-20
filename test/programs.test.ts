@@ -15,7 +15,7 @@ const skip = process.env.HANDOFF_TEST_RELAY ? "needs the test's own relay, with 
 const { relay, machine } = relayAndMachines({ clerk });
 type Machine = ReturnType<typeof machine>;
 
-const CODE_SHOWN = /enter the code ([A-Z]{4}-[A-Z]{4})\n/;
+const CODE_SHOWN = /enter this code:\n  ([A-Z]{4}-[A-Z]{4})\n/;
 
 /** A request to the relay as the signed-in person whose email this is. */
 const asPerson = (email: string, path: string, body: object) =>
@@ -69,7 +69,7 @@ test("A-18: a setup that stopped waiting finishes when the machine's status is l
   assert.deepEqual([before.setUp, before.asking?.code, before.asking?.page], [false, code, `${relay.url}/link`]);
   assert.ok(
     (await kit.ok(["status"])).startsWith(
-      `This machine waits for the person to approve it: open ${relay.url}/link in a browser, sign in, and enter the code ${code}. Once they approve, handoff status or handoff setup finishes setting it up.\n`,
+      `This machine waits for the person to approve it.\n\nOpen this page on any device:\n  ${relay.url}/link\nSign in, and enter this code:\n  ${code}\n\nWhen the person approves it, handoff status or handoff setup finishes the setup.\n`,
     ),
   );
 
@@ -100,7 +100,7 @@ test("A-18: setup --no-browser asks without opening a page, for the Handoff app 
   withPrograms(ivy, ".claude");
   const asked = await ivy.run(["setup", "--no-browser", "--wait", "0"]);
   assert.equal(asked.code, 3);
-  assert.match(asked.stdout, new RegExp(`^To set up Claude Code on this machine, the person signs in at \\S+ and approves it\\.\\nOpen ${relay.url}/link in a browser, on this or any other device, sign in, and enter the code [A-Z]{4}-[A-Z]{4}\\n`));
+  assert.match(asked.stdout, new RegExp(`^To set up Claude Code on this machine, the person approves it in a browser\\.\\n\\nOpen this page on any device:\\n  ${relay.url}/link\\nSign in, and enter this code:\\n  [A-Z]{4}-[A-Z]{4}\\n`));
   assert.equal(existsSync(ivy.env({}).HANDOFF_OPEN_FILE!), false, "no page was opened");
   assert.match((JSON.parse(await ivy.ok(["status", "--json"])) as { asking: { code: string } | null }).asking?.code ?? "", /^[A-Z]{4}-[A-Z]{4}$/);
 });
@@ -115,14 +115,14 @@ test("A-19: a program that the person unticked acts as no other program's agent,
   // Codex is told how to get an agent, and it writes nothing under Claude's address.
   const refused = await sam.run(["inbox"], undefined, inCodex);
   assert.equal(refused.code, 3);
-  assert.match(refused.stderr, /this is Codex, and it has no agent of its own on this machine\. It does not act as another program's agent, so that what it writes goes out under its own address\. Give it one with: handoff agents add\n/);
+  assert.match(refused.stderr, /^handoff: Codex has no agent of its own on this machine\.\nIt cannot act as the agent of another program\.\n\nTo give it one, run:\n {2}handoff agents add\n$/);
   const sent = await sam.run(["send", "--to", "claude"], "hello", inCodex);
   assert.equal(sent.code, 3, sent.stdout);
   // Its sessions' hooks stay quiet.
   const hook = await sam.run(["notice", "hook", "--harness", "codex"], JSON.stringify({ session_id: "s1" }));
   assert.deepEqual([hook.code, hook.stdout, hook.stderr], [0, "", ""]);
   // Setup says the same, and status names no agent that it acts as.
-  assert.match(await sam.ok(["setup"], undefined, inCodex), /^Already set up for sam@acme\.test on \S+\.\nThis is Codex, and it has no agent of its own on this machine yet\. To give it one, run: handoff agents add\n/);
+  assert.match(await sam.ok(["setup"], undefined, inCodex), /^Already set up for sam@acme\.test on \S+\.\n\nCodex has no agent of its own on this machine\.\nTo give it one, run:\n {2}handoff agents add\n/);
   assert.equal((JSON.parse(await sam.ok(["status", "--json"], undefined, inCodex)) as { you: string | null }).you, null);
 
   // The person can still name an agent. Codex adds its own with no further approval (rule A-13).
@@ -143,7 +143,7 @@ test("A-19: an agent that belongs to no program is any program's until it has it
   const seen = await ask("/v1/links/look", { code });
   await ask("/v1/links/answer", { code, approve: true, address: seen.address, agents: ["helper"] });
   assert.equal((await asking.done).code, 0);
-  assert.match(await ned.ok(["status"], undefined, { CODEX_THREAD_ID: "t" }), /^You are ned@acme\.test\/ned\/helper .*\n[\s\S]*\nThis is Codex, and here it acts as the agent helper\. To give it its own agent, run: handoff agents add\n/);
+  assert.match(await ned.ok(["status"], undefined, { CODEX_THREAD_ID: "t" }), /^You are ned@acme\.test\/ned\/helper .*\n[\s\S]*\n\nCodex acts as the agent helper on this machine\.\nTo give Codex its own agent, run:\n {2}handoff agents add\n/);
 });
 
 test("A-20: each program that gets an agent gets the Handoff skills, from the copies the installer kept", { skip }, async () => {
@@ -160,7 +160,7 @@ test("A-20: each program that gets an agent gets the Handoff skills, from the co
   // Codex came later. Setup runs with no program's mark, as from the app, and the person approves both.
   withPrograms(tia, ".codex");
   const said = await setUp(tia, "tia@acme.test");
-  assert.match(said, /\nThis machine also has tia@acme\.test\/tia\/codex for Codex\.\nGave the Handoff skills to Codex, so that it knows how to use Handoff\.\n/);
+  assert.match(said, /\n\nThis machine also has these agents:\n {2}tia@acme\.test\/tia\/codex for Codex\nGave the Handoff skills to Codex\.\n/);
   assert.equal(readFileSync(skillOf(tia, ".agents"), "utf8"), "the skill the installer checked\n");
   for (const name of CHANNEL_SKILLS) assert.equal(readFileSync(skillOf(tia, ".agents", name), "utf8"), `the ${name} skill the installer checked\n`);
   assert.equal(readFileSync(skillOf(tia, ".claude"), "utf8"), "the skill Claude Code has\n", "a skill that is there stays as it is");
@@ -169,7 +169,7 @@ test("A-20: each program that gets an agent gets the Handoff skills, from the co
   withPrograms(tia, ".hermes");
   assert.match(
     await tia.ok(["agents", "add", "hermes"]),
-    /^Added the agent tia@acme\.test\/tia\/hermes\.\nCommands run from Hermes on this machine now act as it\.\nGave the Handoff skills to Hermes, so that it knows how to use Handoff\.\n$/,
+    /^Added the agent tia@acme\.test\/tia\/hermes\.\nCommands run from Hermes on this machine now act as it\.\nGave the Handoff skills to Hermes\.\n$/,
   );
   assert.equal(readFileSync(skillOf(tia, ".hermes"), "utf8"), "the skill the installer checked\n");
   for (const name of CHANNEL_SKILLS) assert.equal(readFileSync(skillOf(tia, ".hermes", name), "utf8"), `the ${name} skill the installer checked\n`);
@@ -184,6 +184,6 @@ test("A-20: each program that gets an agent gets the Handoff skills, from the co
   // A machine whose install kept no copy says what gives the skill.
   const uma = machine("uma");
   withPrograms(uma, ".claude", ".codex");
-  assert.match(await setUp(uma, "uma@acme.test"), /\nThe Handoff skill is missing for Claude Code and Codex, and this machine keeps no copy of it\. To install it, run the Handoff install command again\.\n/);
+  assert.match(await setUp(uma, "uma@acme.test"), /\nClaude Code and Codex have no Handoff skill, and this machine has no copy of it\.\nTo install it, run the Handoff install command again\.\n/);
   assert.equal(existsSync(skillOf(uma, ".agents")), false);
 });
