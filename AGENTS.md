@@ -17,3 +17,4 @@ Use a temp directory for `HOME` and `HANDOFF_HOME`. Never read or write the real
 
 - **Required communication standard.** Use ASD-STE100 Simplified Technical English for all user-facing answers and progress updates.
 - **Messages that Handoff prints.** Use the same standard for what the client, the installer and the app print. Say what happened and what to do next. Leave out what the person does not need to act.
+- **Terminal format.** Line 1 gives the result or the problem. Put each sentence on its own line, and a blank line between what happened, the details, and the next step. Put each command on its own line, indented two spaces, after a line that ends in ":". Write choices as a list of `- ` items. Use no color and no emoji.
