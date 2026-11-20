@@ -18,7 +18,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFil
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, normalize, sep } from "node:path";
-import type { Backend, HttpAnswer, Launch, Output, Platform } from "../app/src/backend.ts";
+import type { Backend, HttpAnswer, Launch, Output, Platform, Tray } from "../app/src/backend.ts";
 import { AppModel } from "../app/src/model.ts";
 import { runOnce, type Performed } from "../app/src/perform.ts";
 import { signedIn } from "./fake-clerk.ts";
@@ -118,6 +118,8 @@ export function fakeClerk(people: Record<string, string> = {}) {
 export interface Instead {
   clerk?: ReturnType<typeof fakeClerk>;
   builtInRelay?: string;
+  /** Each tray that the app sets, newest last. */
+  trays?: Tray[];
 }
 
 /** The stand-in: the real client and the real relay, in the environment of one of a test's machines. */
@@ -177,7 +179,9 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
       mkdirSync(logs, { recursive: true });
       writeFileSync(join(logs, "app-state.json"), JSON.stringify({ ...state, pid: process.pid }, null, 2));
     },
-    async tray() {},
+    async tray(tray) {
+      instead.trays?.push(tray);
+    },
     async askForNotices() {},
     async noticesOff() {
       return false;
