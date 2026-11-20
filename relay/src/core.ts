@@ -1786,8 +1786,8 @@ export function createRelay(opts: RelayOptions): Relay {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
         vary: `accept, user-agent, ${PROCESSOR_HINTS}`,
-        // The button for the installer names the visitor's processor. Critical-CH has a browser
-        // that can tell it ask for the page again with the headers, so that the first visit names it too.
+        // A browser sends the headers of Accept-CH from its second request on. Critical-CH has it
+        // ask for the page again with them at once: https://datatracker.ietf.org/doc/html/draft-davidben-http-client-hint-reliability
         ...(page.hasInstaller ? { "accept-ch": PROCESSOR_HINTS, "critical-ch": PROCESSOR_HINTS } : {}),
         "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
         "x-content-type-options": "nosniff",

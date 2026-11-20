@@ -21,7 +21,7 @@ export interface PageFacts {
 export type System = "windows" | "macos" | "linux";
 export type Processor = "x64" | "arm64";
 
-/** What a visitor's browser says of the computer it runs on. Null is what it does not say, or says of a computer that Handoff has no build for. */
+/** Null is what the visitor's browser does not say, or says of a computer that Handoff has no build for. */
 export interface Visitor {
   system: System | null;
   processor: Processor | null;
@@ -208,8 +208,8 @@ footer{color:var(--text-3);font-size:.850rem;border-top:1px solid var(--divider)
 `;
 
 /**
- * The file is chosen by system only, and the processor is named with it. One installer covers
- * each processor of its systems, because it finds the processor on the computer that runs it.
+ * One installer covers each processor of its systems, because it finds the processor on the
+ * computer that runs it.
  */
 function installerDownloads(facts: PageFacts, { system, processor }: Visitor): string {
   if (!facts.hasInstaller) return `<div class="actions">\n    <a class="button primary" href="#install">Install in one line</a>\n  </div>`;
