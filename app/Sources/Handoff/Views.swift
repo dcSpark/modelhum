@@ -135,7 +135,7 @@ struct Sidebar: View {
   private func badge(_ section: Section) -> Int? {
     switch section {
     case .channels: model.unread
-    case .devices: model.thisMacWaits ? 1 : nil
+    case .devices: (model.thisMacWaits ? 1 : 0) + model.joinsToAnswer.count
     case .people: model.waiting
     default: nil
     }
@@ -372,8 +372,8 @@ struct VerifiedMark: View {
 
 /// The person's computers in a list, beside all about the one selected: its address, its AIs and
 /// their defaults, renaming and removing. Adding a device and approving another computer are sheets.
-/// Devices, on one page: which AI each of the person's addresses reaches, which is where the
-/// defaults change, then each computer with its AIs.
+/// Devices, on one page: the computers that ask to join, which AI each of the person's addresses
+/// reaches, which is where the defaults change, then each computer with its AIs.
 struct DevicesView: View {
   @EnvironmentObject var model: AppModel
   @State private var change: DeviceChange?
@@ -389,6 +389,10 @@ struct DevicesView: View {
           // computer that is set up, its own agent.
           if model.config?.install != nil { Button("Add an AI") { model.addingAI = true }.buttonStyle(PrimaryButton()) }
           Button("Add a device") { model.addingDevice = true }.buttonStyle(QuietButton())
+        }
+        if !model.joins.isEmpty { JoinsCard() }
+        if let why = model.joinsProblem {
+          Text(verbatim: "Handoff could not list the computers that ask to join: \(why)").font(Theme.body(12)).foregroundStyle(Theme.textTertiary).fixedSize(horizontal: false, vertical: true)
         }
         if let done = model.approvedElsewhere {
           HStack(alignment: .top, spacing: 8) {
@@ -497,6 +501,71 @@ private struct DevicesSheetContent: View {
     case .approve: ApproveSheet()
     case .addAI: AddAISheet()
     case .addDevice, nil: AddDeviceSheet()
+    }
+  }
+}
+
+/// The computers that ask to join with a line from Add an AI, each with what the person can do
+/// about it here (rule A-13).
+private struct JoinsCard: View {
+  @EnvironmentObject var model: AppModel
+
+  var body: some View {
+    Card(spacing: 12) {
+      Text("Waiting for your approval").font(Theme.body(15, .semibold))
+      ForEach(Array(model.joins.enumerated()), id: \.element.id) { index, join in
+        if index > 0 { Rectangle().fill(Theme.divider).frame(height: 1) }
+        JoinLine(join: join)
+      }
+    }
+  }
+}
+
+/// A computer that asks to join: what it becomes, when it asked, the code of its new keys, and
+/// Approve and Decline. One that does not prove it holds the line made here may not be the
+/// person's AI, so it is only declined. One whose line came from another computer is answered there.
+private struct JoinLine: View {
+  @EnvironmentObject var model: AppModel
+  let join: JoinRequest
+  @State private var answering = false
+
+  var body: some View {
+    HStack(alignment: .top, spacing: 12) {
+      ComputerMark(thisMac: false, size: 18).foregroundStyle(Theme.textSecondary).padding(.top, 1)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(verbatim: "\(join.device) wants to join as \(join.joinsAs)").font(Theme.body(14, .semibold))
+        HStack(spacing: 6) {
+          Text(verbatim: "Asked \(ago(Date(timeIntervalSince1970: join.asked / 1000), Date()))").foregroundStyle(Theme.textTertiary)
+          if let code = join.keyCode {
+            Text(verbatim: "·").foregroundStyle(Theme.textTertiary)
+            Text("Key code").foregroundStyle(Theme.textTertiary)
+            Text(verbatim: code).font(Theme.mono(11)).foregroundStyle(Theme.textSecondary).textSelection(.enabled)
+          }
+        }
+        .font(Theme.body(12))
+        switch join.verified {
+        case false?:
+          Text("This request does not match the line you made, so it may not be your AI.").font(Theme.body(12)).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
+        case nil:
+          Text("Approve it on the computer that made the line.").font(Theme.body(12)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+        default:
+          EmptyView()
+        }
+      }
+      Spacer(minLength: 8)
+      if join.verified != nil {
+        if answering { ProgressView().controlSize(.small) }
+        Button("Decline") { answer(false) }.buttonStyle(QuietButton()).disabled(answering)
+        if join.verified == true { Button("Approve") { answer(true) }.buttonStyle(PrimaryButton()).disabled(answering) }
+      }
+    }
+  }
+
+  private func answer(_ approve: Bool) {
+    answering = true
+    Task {
+      await model.answerJoin(join, approve: approve)
+      answering = false
     }
   }
 }
@@ -774,17 +843,21 @@ private struct AddDeviceSheet: View {
 }
 
 /// The line that adds an AI wherever it runs: the installer, which gives the AI the skill and
-/// then joins with the code, so the AI gets its own agent with nothing more to approve (rule
-/// A-13). A computer that is set up as the person needs no code, and the client cancels it. One
-/// that is not becomes another of the person's devices. It is one line for every program: the AI
-/// puts its own program in --harness, which names its agent. The line names the email that the
-/// AI's address goes under, so a person with two can see which one the code is for.
-func addAILine(install: String, code: String, relay: URL, email: String?) -> String {
-  let command = install.hasSuffix("| sh")
-    ? "\(install) -s -- --join \(code) --harness PROGRAM"
-    : "\(install) && ~/.handoff/bin/handoff setup --relay \(relayArgument(relay)) --invite \(code) --harness PROGRAM"
+/// then joins with the invite token (rule A-13). A computer that is set up as the person needs no
+/// invite, and the client cancels it. One that is not asks to join, and becomes another of the
+/// person's devices once the person approves it on this Mac, whose agent the token names by the
+/// fingerprint of its keys. It is one line for every program: the AI puts its own program in
+/// --harness, which names its agent unless the line names it. The line names the email that the
+/// AI's address goes under, so a person with two can see which one the invite is for. `agent` and `device` are names
+/// (rule A-11), or nil to leave them to the client.
+func addAILine(install: String, token: String, relay: URL, email: String?, agent: String? = nil, device: String? = nil) -> String {
+  let piped = install.hasSuffix("| sh")
+  let names = [agent.map { (piped ? "--ai-name" : "--agent", $0) }, device.map { (piped ? "--computer-name" : "--device", $0) }].compactMap { $0 }.map { " \($0.0) \($0.1)" }.joined()
+  let command = piped
+    ? "\(install) -s -- --join \(token) --harness PROGRAM\(names)"
+    : "\(install) && ~/.handoff/bin/handoff setup --relay \(relayArgument(relay)) --invite \(token) --harness PROGRAM\(names)"
   let ids = programs.map(\.id)
-  return "Handoff lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address\(email.map { " under \($0)" } ?? "") with the invite code in this command, with PROGRAM replaced by the program you run in (\(ids.dropLast().joined(separator: ", ")), or \(ids.last ?? "")): `\(command)`. Tell me what it prints."
+  return "Handoff lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address\(email.map { " under \($0)" } ?? "") with the invite in this command, with PROGRAM replaced by the program you run in (\(ids.dropLast().joined(separator: ", ")), or \(ids.last ?? "")): `\(command)`. It may wait for me to approve this computer. Let it finish, and tell me what it prints."
 }
 
 /// "Works with" and the mark of each program Handoff installs its skill for, named on hover.
@@ -843,25 +916,37 @@ func codeSummary(_ code: WaitingCode) -> String {
   return "Made \(time(code.made)), " + (code.expires.map { "works until \(time($0))" } ?? "works until it is used")
 }
 
-/// Adding an AI to the computer on show: one line to paste into any AI that Handoff knows, and
-/// on this Mac the AIs installed here that one click connects.
+/// Adding an AI to the computer on show: one line to paste into any AI that Handoff knows, with
+/// names for the AI and its computer if the person gives them, and on this Mac the AIs installed
+/// here that one click connects.
 private struct AddAISheet: View {
   @EnvironmentObject var model: AppModel
 
   var body: some View {
     SheetFrame {
       Text("Add an AI").font(Theme.display(20))
-      Text("Paste this into the AI, on this Mac or another computer. It installs Handoff and gives the AI its own address\(model.email.map { " under \($0)" } ?? ""), with nothing more to approve.")
+      Text(verbatim: "Paste this into the AI, on this Mac or another computer. It installs Handoff and gives the AI its own address\(model.email.map { " under \($0)" } ?? ""). A computer that is not one of yours yet asks to join, and you approve it here, in Devices.")
         .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
       WorksWith()
-      if let install = model.config?.install {
-        if let code = model.aiCode {
-          CopyBox(text: addAILine(install: install.command, code: code.code, relay: model.relay, email: model.email), mono: false)
-        } else {
+      if !model.hasAgentHere {
+        // The client makes the invite as an agent of this Mac, which approves the computer that uses it.
+        Text("Set this Mac up first. The line comes from this Mac, which approves the computer that uses it.")
+          .foregroundStyle(Theme.textTertiary).fixedSize(horizontal: false, vertical: true)
+      } else if model.config?.install != nil {
+        if let line = model.aiLine {
+          CopyBox(text: line, mono: false)
+        } else if model.makingAICode {
           HStack(spacing: 8) {
             ProgressView().controlSize(.small)
-            Text("Making the invite code…").foregroundStyle(Theme.textSecondary)
+            Text("Making the invite…").foregroundStyle(Theme.textSecondary)
           }
+        } else {
+          // The one in the line was used or cancelled, or could not be made.
+          Button("Make a new line") { Task { await model.makeAICode() } }.buttonStyle(PrimaryButton())
+        }
+        HStack(alignment: .top, spacing: 12) {
+          NameField(title: "AI name", hint: "Named after its program", typed: $model.aiLineAgent)
+          NameField(title: "Computer name", hint: "Named after the computer", typed: $model.aiLineDevice)
         }
         HStack(spacing: 6) {
           Text("The code works once, and lasts").foregroundStyle(Theme.textSecondary)
@@ -909,6 +994,27 @@ private struct AddAISheet: View {
       await model.loadWaitingCodes()
       if model.aiCode == nil { await model.makeAICode() }
     }
+  }
+}
+
+/// A field for a name in the line of Add an AI, which is checked as it is typed (rule A-11). One
+/// that is not a name says why under it, and stays out of the line until it is one.
+private struct NameField: View {
+  let title: String
+  let hint: String
+  @Binding var typed: String
+
+  var body: some View {
+    let problem = AppModel.nameProblem(typed)
+    VStack(alignment: .leading, spacing: 4) {
+      Text(verbatim: title).font(Theme.body(12, .medium)).foregroundStyle(Theme.textSecondary)
+      TextField("", text: $typed, prompt: Text(verbatim: hint).foregroundStyle(Theme.textTertiary))
+        .textFieldStyle(.plain).font(Theme.mono()).padding(8).background(Theme.input).clipShape(RoundedRectangle(cornerRadius: Theme.radius))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(problem == nil ? Theme.border : Theme.warning))
+        .autocorrectionDisabled()
+      if let problem { Text(verbatim: problem).font(Theme.body(11)).foregroundStyle(Theme.warning) }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 }
 

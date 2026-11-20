@@ -60,8 +60,9 @@ struct HandoffApp: App {
     MenuBarExtra {
       MenuContent().environmentObject(model)
     } label: {
-      // The number counts unread messages and contact requests that wait.
-      let waiting = model.unread + model.waiting
+      // The number counts unread messages, and the contact requests and computers asking to
+      // join that wait for the person here.
+      let waiting = model.unread + model.waiting + model.joinsToAnswer.count
       Image(systemName: "arrow.left.arrow.right")
       if waiting > 0 { Text("\(waiting)") }
       WindowOpener()
@@ -197,8 +198,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   ///   finish-onboarding                             leaves the setup screen for Devices
   ///   open-add-device                               opens Add device, in Devices
   ///   open-add-ai                                   opens Add an AI, for the computer on show
-  ///   make-ai-code <minutes>|never                  makes the code for Add an AI's line, lasting that long
+  ///   make-ai-code <minutes>|never [--ai-name <name>] [--computer-name <name>]
+  ///                                                 makes the invite for Add an AI's line, lasting that long,
+  ///                                                 with the names typed in its fields
   ///   cancel-codes                                  cancels every invite code that waits to be used
+  ///   approve-join | decline-join <join-id>         answers a computer that asks to join, as its card in Devices does
   ///
   /// The exit code is 3 when the action left a
   /// problem for the person, and 1 when the action or what it names is unknown.
@@ -270,10 +274,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     case "open-add-ai": model.addingAI = true
     case "make-ai-code":
       if value(0) == "never" { model.aiCodeMinutes = nil } else if let minutes = Int(value(0)), minutes > 0 { model.aiCodeMinutes = minutes } else { return unknown("make-ai-code takes minutes or never, not \(value(0))") }
+      // The names as the person types them, a good one or not.
+      var rest = values.dropFirst()
+      while let field = rest.popFirst() {
+        guard let typed = rest.popFirst(), field == "--ai-name" || field == "--computer-name" else { return unknown("make-ai-code takes --ai-name <name> and --computer-name <name>, not \(field)") }
+        if field == "--ai-name" { model.aiLineAgent = typed } else { model.aiLineDevice = typed }
+      }
       await model.makeAICode()
     case "cancel-codes":
       await model.loadWaitingCodes()
       for code in model.waitingCodes { await model.cancelCode(code.id) }
+    case "approve-join", "decline-join":
+      guard let join = model.joins.first(where: { $0.id == value(0) }) else { return unknown("no computer asks to join with the id \(value(0))") }
+      // As its card in Devices: one whose line was made elsewhere is answered there, and one
+      // that does not match the line made here can only be declined.
+      if join.verified == nil { return unknown("\(join.device) asks to join with a line made on another computer, which answers it") }
+      if action == "approve-join", join.verified == false { return unknown("\(join.device) does not match the line made here, so it can only be declined") }
+      await model.answerJoin(join, approve: action == "approve-join")
     default:
       return unknown("unknown action \(action)")
     }
@@ -326,11 +343,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // addDevice, approve, addAI, or "".
       "routes": model.email.map { email in routes(email: email, devices: model.devices).map(\.line) } ?? [],
       "sheet": model.devicesSheet?.rawValue ?? "",
-      // The line in Add an AI for the first program, with its code, and the codes that wait.
-      "aiLine": model.aiCode.flatMap { code in model.config?.install.map { addAILine(install: $0.command, code: code.code, relay: model.relay, email: model.email) } } ?? "",
-      // The menu bar item's menu: what waits, line by line, from Channels to the contact requests.
+      // The line in Add an AI, with its invite and the names that are good, what each name field
+      // says about what was typed in it, and the codes that wait.
+      "aiLine": model.aiLine ?? "",
+      "aiLineProblems": ["ai": AppModel.nameProblem(model.aiLineAgent) ?? "", "computer": AppModel.nameProblem(model.aiLineDevice) ?? ""],
+      // The menu bar item's menu: what waits, line by line, from Channels to the computers that
+      // ask to join and the contact requests.
       "menu": model.menuList.lines,
       "waitingCodes": model.waitingCodes.map { ["device": $0.device ?? "", "lasting": $0.expires == nil] },
+      // The computers that ask to join, as Devices shows them, and why the client could not list them.
+      "joins": model.joins.map { ["id": $0.id, "device": $0.device, "agent": $0.agent, "verified": flag($0.verified)] },
+      "joinsProblem": model.joinsProblem ?? "",
     ]
     if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) { print(String(decoding: data, as: UTF8.self)) }
     return model.problem == nil ? 0 : 3
