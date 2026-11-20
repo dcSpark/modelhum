@@ -624,14 +624,16 @@ test("settings: the switches change this computer through the client", { skip },
   assert.deepEqual([claudeOn.hooks.map((h) => h.on), claudeOn.watcher], [[true, false], true]);
   const claudeOff = await press(ana, anaToken(), "hook", "claude", "off");
   assert.deepEqual([claudeOff.hooks.map((h) => h.on), claudeOff.watcher], [[false, false], false]);
-  // Notices from Handoff's plugin stay on, so the switch says where to turn them off (test/claude-plugin.test.ts).
+  // Notices from Handoff's plugin stay on, and the app shows the client's refusal, which says where to turn them off.
   const pluginFiles = [join(ana.userHome, ".claude", "settings.json"), join(ana.userHome, ".claude", "plugins", "installed_plugins.json")];
   mkdirSync(join(ana.userHome, ".claude", "plugins"), { recursive: true });
   writeFileSync(pluginFiles[0]!, JSON.stringify({ enabledPlugins: { "handoff@handoff": true } }));
   writeFileSync(pluginFiles[1]!, JSON.stringify({ version: 2, plugins: { "handoff@handoff": [{ scope: "user", version: "9.9.9" }] } }));
-  const pluginOff = await press(ana, anaToken(), "hook", "claude", "off");
+  const refused = await run(ana, anaToken(), ["--do", "hook", "claude", "off"]);
+  assert.equal(refused.code, 3);
+  const pluginOff = seenIn(refused.out);
   assert.deepEqual(pluginOff.hooks.map((h) => h.on), [true, false]);
-  assert.equal(pluginOff.notice, "Claude Code gets its notices from the Handoff plugin, so they stay on. To turn them off, turn off the Handoff plugin in Claude Code.");
+  assert.equal(pluginOff.problem, "Claude Code's notices come from the Handoff plugin handoff@handoff, so they stay on.\nTo turn them off, turn off the Handoff plugin in Claude Code.\nThat also takes away its Handoff skills.");
   for (const file of pluginFiles) rmSync(file);
   const atLogin = await press(ana, anaToken(), "open-at-login", "on");
   assert.equal(atLogin.openAtLogin, true);

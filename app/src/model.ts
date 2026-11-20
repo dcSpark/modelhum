@@ -1691,12 +1691,10 @@ export class AppModel {
   /**
    * Turns a program's notices on or off. On also starts the watcher, and off stops it once no
    * program's notices are on. The watcher's notifications are shown as this app, which the system
-   * asks the person about once. Notices that come from Handoff's plugin stay on until the person
-   * turns the plugin off in the program.
+   * asks the person about once.
    */
   async setHook(hook: Hook, on: boolean): Promise<void> {
     await this.runClient(["notices", on ? "on" : "off", "--only", hook.program]);
-    if (!on && hook.plugin) this.set({ notice: `${hook.name} gets its notices from the Handoff plugin, so they stay on. To turn them off, turn off the Handoff plugin in ${hook.name}.` });
     if (!on) return;
     if (hook.program === "codex") this.set({ notice: "Codex runs new or changed hooks only after you review them. Open Codex, run /hooks, and trust the two Handoff hooks." });
     await this.backend.askForNotices();

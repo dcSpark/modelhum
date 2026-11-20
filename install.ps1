@@ -87,6 +87,8 @@
 #                          When set, nothing else is tried.
 #   HANDOFF_UPDATING       1, set by handoff update. The install then keeps update-pending until
 #                          every file is in place, so that handoff update finishes it if it stops
+#   HANDOFF_PLUGIN_LATER   1, set by handoff update, which then runs handoff plugin update itself and
+#                          shows what it says. The install then leaves that step out
 
 param(
   [string]$Join = "",
@@ -384,7 +386,7 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
       Write-Output "To add the app later, run the install command again without HANDOFF_NO_APP."
     }
     # The program that runs this goes along, for Claude Code before its folder is there.
-    if ($plugin) {
+    if ($plugin -and $env:HANDOFF_PLUGIN_LATER -ne "1") {
       $pluginStep = @("plugin", "update")
       if ($Harness) { $pluginStep += @("--harness", $Harness) }
       & $client @pluginStep

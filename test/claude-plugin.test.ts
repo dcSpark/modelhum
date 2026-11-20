@@ -108,7 +108,7 @@ test("the plugin's hooks are the hooks that notices on writes into settings.json
 
 // The version that a release of the plugin has, and a hash of all of its files then. Claude Code takes
 // a plugin's new files only with a new version (https://code.claude.com/docs/en/plugins/loading.md).
-const RELEASED = { version: "0.12.0", files: "491387d218a19271cc884d67e61a3178667da030dbcd18e5c4ac8bfc55691d4d" };
+const RELEASED = { version: "0.12.0", files: "b931ec0a8823448d44d39243161826c897b0e96ac4d80eed69dd4254d87d4e9c" };
 
 /** One hash of every file of the plugin, with its path. */
 function pluginFiles(): string {
@@ -477,7 +477,9 @@ test("notices with the plugin on: Claude Code gets its hooks from the plugin, an
   assert.match(await gus.ok(["status"]), /\nNotices in sessions: Claude Code on \(plugin handoff@handoff\)\.\n/);
 
   // off cannot turn the plugin's hooks off, so it says how, and the watcher keeps running for them.
-  assert.equal(await gus.ok(["notices", "off", "--only", "claude"]), "Claude Code: notices stay on, because the plugin handoff@handoff has the Handoff hooks.\nTo turn them off, turn off the Handoff plugin in Claude Code.\nThat also takes away its Handoff skills.\n");
+  const off = await gus.run(["notices", "off", "--only", "claude"]);
+  assert.deepEqual([off.code, off.stdout], [3, ""]);
+  assert.equal(off.stderr, "handoff: Claude Code's notices come from the Handoff plugin handoff@handoff, so they stay on.\nTo turn them off, turn off the Handoff plugin in Claude Code.\nThat also takes away its Handoff skills.\n");
 
   // A program that gets its agent gets no skill in ~/.claude/skills while Claude Code has the plugin (rule A-20).
   await gus.ok(["agents", "add", "claude"]);

@@ -125,8 +125,6 @@ export interface Hook {
   name: string;
   present: boolean;
   on: boolean;
-  /** The key of Handoff's plugin when the program's notices come from it. A client from before the plugin sends none. */
-  plugin: string | null;
 }
 
 /** A request of this computer that waits for the person to approve it on the relay's page. */
@@ -177,7 +175,7 @@ export const clientStatus = shape<ClientStatus>({
   contacts: list(person),
   incoming: list(person),
   outgoing: list(person),
-  hooks: list(shape<Hook>({ program: text, name: text, present: flag, on: flag, plugin: maybe(text) })),
+  hooks: list(shape<Hook>({ program: text, name: text, present: flag, on: flag })),
   programs: maybe(list(text)),
   asking: maybe(shape<Asking>({ code: text, page: text, expires: count })),
   watcher: shape({ running: flag, service: flag }),

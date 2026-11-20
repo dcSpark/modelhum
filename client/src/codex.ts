@@ -32,16 +32,21 @@ function valueOf(text: string): Value {
   return text;
 }
 
-function withoutComment(text: string): string {
+/** The text before a comment, and how many more arrays it opens than it closes. Strings count for neither. */
+function scan(text: string): { value: string; depth: number } {
   let quote = "";
+  let depth = 0;
   for (let at = 0; at < text.length; at++) {
     const char = text[at]!;
     if (quote === '"' && char === "\\") at++;
     else if (quote !== "" && char === quote) quote = "";
-    else if (quote === "" && (char === '"' || char === "'")) quote = char;
-    else if (quote === "" && char === "#") return text.slice(0, at).trim();
+    else if (quote !== "") continue;
+    else if (char === '"' || char === "'") quote = char;
+    else if (char === "#") return { value: text.slice(0, at).trim(), depth };
+    else if (char === "[") depth++;
+    else if (char === "]") depth--;
   }
-  return text.trim();
+  return { value: text.trim(), depth };
 }
 
 function keyParts(text: string): string[] | null {
@@ -59,23 +64,6 @@ function keyParts(text: string): string[] | null {
   return parts;
 }
 
-/** How many arrays a line opens, less how many it closes. A bracket in a string or a comment does not count. */
-function bracketDepth(line: string): number {
-  let depth = 0;
-  let quote = "";
-  for (let at = 0; at < line.length; at++) {
-    const char = line[at]!;
-    if (quote) {
-      if (quote === '"' && char === "\\") at++;
-      else if (char === quote) quote = "";
-    } else if (char === '"' || char === "'") quote = char;
-    else if (char === "#") break;
-    else if (char === "[") depth++;
-    else if (char === "]") depth--;
-  }
-  return depth;
-}
-
 export function tomlTables(text: string): Map<string, Map<string, Value>> {
   const tables = new Map<string, Map<string, Value>>();
   let current: Map<string, Value> | null = null;
@@ -87,7 +75,7 @@ export function tomlTables(text: string): Map<string, Map<string, Value>> {
       continue;
     }
     if (depth > 0) {
-      depth += bracketDepth(raw);
+      depth += scan(raw).depth;
       continue;
     }
     const line = raw.trim();
@@ -110,11 +98,12 @@ export function tomlTables(text: string): Map<string, Map<string, Value>> {
       if (value.startsWith(quotes) && !value.slice(3).includes(quotes)) until = new RegExp(quotes.replaceAll('"', '\\"'));
     }
     if (until) continue;
-    if (value.startsWith("[")) {
-      depth = bracketDepth(value);
-      if (depth > 0) continue;
+    const scanned = scan(value);
+    if (scanned.depth > 0) {
+      depth = scanned.depth;
+      continue;
     }
-    if (current) current.set(keyParts(pair[1]!)?.[0] ?? pair[1]!, valueOf(withoutComment(value)));
+    if (current) current.set(keyParts(pair[1]!)?.[0] ?? pair[1]!, valueOf(scanned.value));
   }
   return tables;
 }

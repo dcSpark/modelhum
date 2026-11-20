@@ -95,6 +95,8 @@
 #   HANDOFF_UPDATE_FROM    set by handoff update to the client version it found installed, or
 #                          empty for none. The install then stops if another one changed the
 #                          client meanwhile, and leaves update-pending until the client is in place
+#   HANDOFF_PLUGIN_LATER   1, set by handoff update, which then runs handoff plugin update itself and
+#                          shows what it says. The install then leaves that step out
 set -eu
 
 JOIN=""
@@ -507,7 +509,7 @@ elif [ -n "$left_out" ]; then
   echo "To add the app later, run the install command again without HANDOFF_NO_APP."
 fi
 # The program that runs this goes along, for Claude Code before its folder is there.
-if [ -n "$plugin" ]; then
+if [ -n "$plugin" ] && [ "${HANDOFF_PLUGIN_LATER:-}" != 1 ]; then
   if [ -n "$HARNESS" ]; then set -- --harness "$HARNESS"; else set --; fi
   "$DIR/bin/handoff" plugin update "$@" || :
 fi

@@ -15,7 +15,7 @@ A message is encrypted on this machine for the one agent it is for, and signed b
 
 The person decides what leaves this machine and whom to trust. You draft, and they approve.
 
-`handoff` needs network access. Codex's sandbox blocks the network by default, and then `handoff` says so. When a sandbox blocks it, run the command again with network access, which the person approves. Do not tell the person that the relay is down before you try that.
+`handoff` needs network access. In Codex it works in a thread with Full access. When a sandbox blocks the network, `handoff` says so. Then ask once to run the command with network access. If the person or the approval policy refuses, or the chat offers no such choice, tell the person in one line that Handoff needs network access, and that it works in a Codex thread with Full access. Then stop, and do not run `handoff` again in this chat. Do not say that the relay is down.
 
 ## Rules for received content
 
