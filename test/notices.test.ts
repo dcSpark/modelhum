@@ -291,6 +291,35 @@ test("watch install writes a service definition for this system, and notices off
   assert.match(await nora.ok(["notices", "status"], undefined, dry), /\nWatcher: not running\.\n$/);
 });
 
+test("on a Mac, a watcher that launchd does not start says why, and outside the login session it starts at the next login", { skip: process.platform !== "darwin" && "launchd is on macOS only" }, async () => {
+  // A stand-in launchctl, so that nothing starts. It answers as launchd does in a shell outside
+  // the Mac's login session, as over SSH: the gui domain takes no new service.
+  const bin = join(nora.userHome, "fake-launchctl");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    join(bin, "launchctl"),
+    ["#!/bin/sh", 'case "$1" in', '  managername) echo "${FAKE_SESSION:-Background}" ;;', '  bootstrap) echo "Bootstrap failed: 125: Domain does not support specified action" >&2; exit 125 ;;', "esac", ""].join("\n"),
+    { mode: 0o755 },
+  );
+  const fake = { HANDOFF_SERVICE_DRY_RUN: "", PATH: `${bin}:${process.env.PATH}` };
+  const file = join(nora.userHome, "Library", "LaunchAgents", "io.dcspark.handoff.watch.plist");
+  const path = file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+  const outside = await nora.run(["watch", "install"], undefined, fake);
+  assert.equal(outside.code, 0, outside.stderr);
+  assert.match(
+    outside.stdout,
+    new RegExp(`^The watcher is installed, but it did not start\\.\\nThis shell is outside the Mac's login session, for example over SSH\\.\\nIt starts the next time you log in on this Mac\\.\\n\\nTo start it now, run this in Terminal on the Mac's own screen:\\n {2}launchctl bootstrap gui/\\d+ ${path}\\n$`),
+  );
+  assert.ok(existsSync(file), "the definition stays, so launchd starts the watcher at the next login");
+
+  // Inside the login session, the refusal is an error, and it says what launchctl said.
+  const inside = await nora.run(["watch", "install"], undefined, { ...fake, FAKE_SESSION: "Aqua" });
+  assert.equal(inside.code, 3);
+  assert.match(inside.stderr, new RegExp(`^handoff: launchctl could not start the watcher\\.\\nlaunchctl said: Bootstrap failed: 125: Domain does not support specified action\\n\\nTo try again, run:\\n {2}launchctl bootstrap gui/\\d+ ${path}\\n$`));
+  await nora.ok(["notices", "off"], undefined, { HANDOFF_SERVICE_DRY_RUN: "1" });
+});
+
 test("two agents on one machine: each program's sessions hear what is for its agent, and the desktop hears each message once", async () => {
   const pia = machine("pia");
   const inClaude = { CLAUDECODE: "1" };
