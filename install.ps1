@@ -221,6 +221,22 @@ function Install-Handoff([string]$Join, [string]$Harness) {
     }
 
     New-Item -ItemType Directory -Force -Path (Join-Path $Dir "bin") | Out-Null
+    # An install waits for another one into this home, as when the line is pasted into two AIs at
+    # once, for up to two minutes, as install.sh does. The lock is a file that this install holds
+    # open alone. Windows lets go of it when this PowerShell ends, also when it is ended, so a
+    # killed install leaves nothing stale.
+    $lockFile = Join-Path $Dir ".install-lock"
+    $lock = $null
+    $deadline = (Get-Date).AddMinutes(2)
+    while (-not $lock) {
+      try {
+        $lock = [IO.File]::Open($lockFile, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+      } catch {
+        if ((Get-Date) -gt $deadline) { throw "handoff: another install of Handoff on this computer has not finished after two minutes. Try again once it has." }
+        Start-Sleep -Milliseconds 250
+      }
+    }
+    try {
     Set-Program (Join-Path $tmp $asset) (Join-Path $Dir "bin\handoff.exe")
     # The skills as checked against the release. The client gives them to a program that gets an
     # agent later, such as one installed after this ran, so that it knows Handoff (rule A-20).
@@ -257,6 +273,10 @@ function Install-Handoff([string]$Join, [string]$Harness) {
     if ((Test-Present @((Join-Path $UserHome ".claude"))) -or $Harness -eq "claude") { $skills += Install-Skill ".claude\skills" }
     if ((Test-Present @((Join-Path $UserHome ".codex"), (Join-Path $UserHome ".agents"), (Join-Path $UserHome ".grok"), (Join-Path $config "muse"), (Join-Path $UserHome ".openclaw"))) -or ($Harness -and $Harness -ne "claude" -and $Harness -ne "hermes")) { $skills += Install-Skill ".agents\skills" }
     if ((Test-Present @((Join-Path $UserHome ".hermes"))) -or $Harness -eq "hermes") { $skills += Install-Skill ".hermes\skills" }
+    } finally {
+      # The files are in place. Joining, below, is the client's, which has a lock of its own.
+      $lock.Dispose()
+    }
 
     $client = Join-Path $Dir "bin\handoff.exe"
     Write-Output "Installed handoff $(& $client version) at $client"
