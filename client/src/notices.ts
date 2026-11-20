@@ -4,6 +4,7 @@ import { homedir, platform } from "node:os";
 import { join } from "node:path";
 import { appProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, logFailure, only, out, plural, PROGRAMS, readStdin, readyAsMachine, RelayError, VERSION, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 import { codexPluginOn } from "./codex.ts";
+import { claudePluginOn, tidyClaudeSkills } from "./claude.ts";
 import { listInbox } from "./inbox.ts";
 import { learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
@@ -638,14 +639,16 @@ interface Target {
   file: string;
   canWake: boolean;
   plugin: () => string | null;
+  marketplaceInCopy: string[];
+  tidySkills: () => string | null;
 }
 
 function targets(): Target[] {
   const claude = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
   const codex = process.env.CODEX_HOME || join(homedir(), ".codex");
   return [
-    { name: "Claude Code", harness: "claude", dir: claude, file: join(claude, "settings.json"), canWake: true, plugin: () => null },
-    { name: "Codex", harness: "codex", dir: codex, file: join(codex, "hooks.json"), canWake: false, plugin: codexPluginOn },
+    { name: "Claude Code", harness: "claude", dir: claude, file: join(claude, "settings.json"), canWake: true, plugin: claudePluginOn, marketplaceInCopy: [".claude-plugin", "marketplace.json"], tidySkills: tidyClaudeSkills },
+    { name: "Codex", harness: "codex", dir: codex, file: join(codex, "hooks.json"), canWake: false, plugin: codexPluginOn, marketplaceInCopy: [".agents", "plugins", "marketplace.json"], tidySkills: () => null },
   ];
 }
 
@@ -684,10 +687,10 @@ function dropHooks(target: Target): boolean {
   return true;
 }
 
-// Codex runs the hooks in hooks.json and the same hooks of the plugin, each of them.
-export function dropCodexHooks(): string | null {
-  const codex = targets().find((target) => target.harness === "codex")!;
-  return dropHooks(codex) ? codex.file : null;
+// Claude Code and Codex run the hooks in their settings file and the same hooks of the plugin, each of them.
+export function dropHooksOf(program: "claude" | "codex"): string | null {
+  const target = targets().find((t) => t.harness === program)!;
+  return dropHooks(target) ? target.file : null;
 }
 
 export function hooksState(): { program: string; name: string; present: boolean; on: boolean; wake: boolean; plugin: string | null }[] {
@@ -698,7 +701,8 @@ export function hooksState(): { program: string; name: string; present: boolean;
     } catch {
     }
     const plugin = target.plugin();
-    return { program: target.harness, name: target.name, present: existsSync(target.dir), on: ours.length > 0 || plugin !== null, wake: ours.some((h) => h.asyncRewake === true), plugin };
+    // Claude Code's plugin has the waiter too, so an idle session wakes.
+    return { program: target.harness, name: target.name, present: existsSync(target.dir), on: ours.length > 0 || plugin !== null, wake: ours.some((h) => h.asyncRewake === true) || (plugin !== null && target.canWake), plugin };
   });
 }
 
@@ -710,9 +714,9 @@ export function hooksState(): { program: string; name: string; present: boolean;
  * learns of a message within seconds, shows a desktop notification, and is what wakes a session.
  * A watcher that runs another version of the client is started again as this one.
  * off takes the hooks out, and stops the watcher once no program has them.
- * Codex with Handoff's plugin on gets the hooks from the plugin. Then on takes the same hooks out
- * of hooks.json, so that Codex does not run them twice, and off cannot turn them off: the person
- * turns off the plugin in Codex.
+ * Claude Code or Codex with Handoff's plugin on gets the hooks from the plugin. Then on takes the
+ * same hooks out of settings.json or hooks.json, so that the program does not run them twice, and
+ * off cannot turn them off: the person turns off the plugin in that program.
  */
 export async function notices(args: Args): Promise<void> {
   only(args, ["only"]);
@@ -734,9 +738,9 @@ export async function notices(args: Args): Promise<void> {
       const on = ours(target);
       const plugin = target.plugin();
       if (plugin && on.length > 0) {
-        out(`${target.name}: on, through the plugin ${plugin} and through ${target.file}, so each hook runs twice.\nTo take the hooks out of ${target.file}, run:\n  handoff notices on --only ${target.harness}`);
+        out(`${target.name}: on, through the plugin ${plugin} and through ${target.file}, so each hook runs twice.\n\nTo take the hooks out of ${target.file}, run:\n  handoff notices on --only ${target.harness}\n`);
       } else if (plugin) {
-        out(`${target.name}: on, through the plugin ${plugin}.`);
+        out(`${target.name}: on, through the plugin ${plugin}${target.canWake ? ", and an idle session is woken" : ""}.`);
       } else {
         out(`${target.name}: ${on.length === 0 ? "off" : `on${on.some((h) => h.asyncRewake === true) ? ", and an idle session is woken" : ""}`}.`);
       }
@@ -755,7 +759,7 @@ export async function notices(args: Args): Promise<void> {
       const [first] = byPlugin;
       throw new Exit(
         EXIT.refused,
-        `${first!.name}'s notices come from the Handoff plugin ${first!.plugin()}, so they stay on.\nTo turn them off, turn off the Handoff plugin in ${first!.name}.\nThat also takes away its Handoff skills.`,
+        `${first!.name}'s notices come from the Handoff plugin ${first!.plugin()}, so they stay on.\n\nTo turn them off, turn off the Handoff plugin in ${first!.name}.\nThat also takes away its Handoff skills.`,
       );
     }
     for (const target of present) {
@@ -764,7 +768,7 @@ export async function notices(args: Args): Promise<void> {
         const dropped = dropHooks(target);
         out(`${target.name}: notices stay on, because the plugin ${plugin} has the Handoff hooks.`);
         if (dropped) out(`Removed the Handoff hooks from ${target.file}.`);
-        out(`To turn them off, turn off the Handoff plugin in ${target.name}.\nThat also takes away its Handoff skills.`);
+        out(`\nTo turn them off, turn off the Handoff plugin in ${target.name}.\nThat also takes away its Handoff skills.\n`);
         continue;
       }
       const { doc, existed } = readHookFile(target.file);
@@ -781,19 +785,23 @@ export async function notices(args: Args): Promise<void> {
     const plugin = target.plugin();
     if (plugin) {
       const dropped = dropHooks(target);
+      const skills = target.tidySkills();
       out(`${target.name}: notices come from the plugin ${plugin}.`);
       if (dropped) out(`Removed the Handoff hooks from ${target.file}, because the plugin has the same hooks.`);
+      if (skills) out(`Removed the Handoff skills from ${skills}, because the plugin has them.`);
       out("Sessions hear about new messages when they start and at each prompt.");
-      out(`${target.name} runs new or changed hooks only after you review them.\nOpen ${target.name}, run /hooks, and trust the two Handoff hooks.\n`);
+      // Claude Code runs a plugin's hooks as soon as the plugin is on. Codex asks the person first.
+      out(target.canWake ? "An idle session wakes when a message arrives.\n" : `${target.name} runs new or changed hooks only after you review them.\n\nTo trust the two Handoff hooks, run in ${target.name}:\n  /hooks\n`);
       continue;
     }
     const { doc, existed } = readHookFile(target.file);
     writeHookFile(target.file, doc, withOurs(hookMapOf(doc), target.canWake, target.harness), existed);
     out(`${target.name}: notices are on in ${target.file}.`);
     out("Sessions hear about new messages when they start and at each prompt.");
-    out(target.canWake ? "An idle session wakes when a message arrives.\n" : "Codex runs new or changed hooks only after you review them.\nOpen Codex, run /hooks, and trust the two Handoff hooks.\n");
-    if (target.harness === "codex" && existsSync(join(home(), "plugin", ".agents", "plugins", "marketplace.json"))) {
-      out("To get these hooks and the Handoff skills as one Codex plugin instead, run:\n  handoff plugin install\n");
+    out(target.canWake ? "An idle session wakes when a message arrives.\n" : "Codex runs new or changed hooks only after you review them.\n\nTo trust the two Handoff hooks, run in Codex:\n  /hooks\n");
+    // Where the installer left the plugin, it can take the place of these hooks and of the skills.
+    if (existsSync(join(home(), "plugin", ...target.marketplaceInCopy))) {
+      out(`To get these hooks and the Handoff skills as one ${target.name} plugin instead, run:\n  handoff plugin install --only ${target.harness}\n`);
     }
   }
   // The installers and handoff update tell the person to run this to restart a watcher that still

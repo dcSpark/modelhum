@@ -3,7 +3,7 @@
 // [plugins."<plugin>@<marketplace>"] with enabled = true.
 
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 
@@ -28,7 +28,6 @@ function valueOf(text: string): Value {
   return text;
 }
 
-/** The text before a comment, and how many more arrays it opens than it closes. Strings count for neither. */
 function scan(text: string): { value: string; depth: number } {
   let quote = "";
   let depth = 0;
@@ -63,7 +62,6 @@ function keyParts(text: string): string[] | null {
 const KEY = String.raw`(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')`;
 const PAIR = new RegExp(String.raw`^(${KEY}(?:\s*\.\s*${KEY})*)\s*=\s*(.*)$`, "s");
 
-/** The parts of an inline table's text, split at the commas outside strings, arrays and inner tables. */
 function inlineEntries(text: string): string[] {
   const entries: string[] = [];
   let quote = "";
@@ -210,7 +208,10 @@ export function onPath(name: string, system: string = platform()): string | null
     for (const ending of endings) {
       const file = join(folder, name + ending);
       try {
-        if (statSync(file).isFile()) return file;
+        if (!statSync(file).isFile()) continue;
+        // As a shell does, a file that cannot run is passed over for one later on PATH.
+        if (system !== "win32") accessSync(file, constants.X_OK);
+        return file;
       } catch {}
     }
   }

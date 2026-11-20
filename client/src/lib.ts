@@ -4,6 +4,7 @@ import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFil
 import { homedir, hostname, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type KeyPair, type PublicKeys, type Statement } from "./seal.ts";
+import { claudePluginOn, claudeSkills } from "./claude.ts";
 import { codexPluginOn } from "./codex.ts";
 
 declare const HANDOFF_DEFAULT_RELAY: string | undefined;
@@ -268,7 +269,7 @@ export function giveSkill(programs: string[]): { given: string[]; missing: strin
   for (const program of new Set(programs)) {
     if (program === "codex" && program !== running && !codexPluginOn()) plugin = true;
     const folder = SKILL_FOLDERS[program];
-    if (!folder || program === running) continue;
+    if (!folder || program === running || (program === "claude" && claudePluginOn())) continue;
     let gave = false;
     for (const { name, kept } of SKILLS) {
       const file = join(homedir(), folder, name, "SKILL.md");
@@ -287,6 +288,22 @@ export function giveSkill(programs: string[]): { given: string[]; missing: strin
   return { given, missing, plugin };
 }
 
+/** Writes the installer's kept copies of the skills where this program reads skills. Returns the folder when a file changed. */
+export function putSkills(program: string): string | null {
+  const folder = program === "claude" ? claudeSkills() : SKILL_FOLDERS[program] ? join(homedir(), SKILL_FOLDERS[program]) : null;
+  if (!folder) return null;
+  let changed = false;
+  for (const { name, kept } of SKILLS) {
+    const copy = join(home(), kept);
+    const file = join(folder, name, "SKILL.md");
+    if (!existsSync(copy) || (existsSync(file) && readFileSync(file).equals(readFileSync(copy)))) continue;
+    mkdirSync(dirname(file), { recursive: true });
+    copyFileSync(copy, file);
+    changed = true;
+  }
+  return changed ? folder : null;
+}
+
 export const programList = (programs: string[]): string => {
   const names = programs.map((program) => PROGRAMS[program] ?? program);
   return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
@@ -295,7 +312,7 @@ export const programList = (programs: string[]): string => {
 export function tellSkill({ given, missing, plugin }: { given: string[]; missing: string[]; plugin: boolean }): void {
   if (given.length > 0) out(`Gave the Handoff skills to ${programList(given)}.`);
   if (missing.length > 0) out(`${programList(missing)} ${missing.length === 1 ? "has" : "have"} no Handoff skill, and this machine has no copy of it.\nTo install it, run the Handoff install command again.`);
-  if (plugin) out("Codex gets the Handoff skills and hooks from the Handoff plugin.\nTo add the plugin to Codex, run:\n  handoff plugin install");
+  if (plugin) out("Codex gets the Handoff skills and hooks from the Handoff plugin.\n\nTo add the plugin to Codex, run:\n  handoff plugin install --only codex");
 }
 
 export const NOT_SET_UP = "Handoff is not set up on this machine.\n\nTo set it up, run:\n  handoff setup";

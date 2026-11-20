@@ -32,7 +32,7 @@ const sha256 = (data: string | Buffer) => createHash("sha256").update(data).dige
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
 // Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
-const RELEASED = { version: "0.12.0", files: "39b56460c8848d6386a6663bbb6ef6924c57456eb4bda138d19c6eb805775c1a" };
+const RELEASED = { version: "0.12.0", files: "8bcc204ca8050afce44006111b5062329f61f7a052d37860cb4ceb8f8257cd5d" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -131,6 +131,8 @@ test("the release's archive holds the marketplace and the plugin as they are in 
   assert.deepEqual(manifest, json(join(PLUGIN, ".codex-plugin", "plugin.json")));
   for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(unpacked, "plugins", "handoff", "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"));
   assert.deepEqual(readdirSync(join(unpacked, "plugins", "handoff")).sort(), [".codex-plugin", "assets", "hooks", "skills"]);
+  assert.deepEqual(readdirSync(join(unpacked, "plugins")).sort(), ["claude-code", "handoff"]);
+  assert.deepEqual(readdirSync(unpacked).sort(), [".agents", ".claude-plugin", "plugins"]);
   assert.equal(readdirSync(unpacked).some((name) => name.startsWith("._")), false, "no files of macOS's own");
 
   const refused = (() => {
@@ -166,7 +168,6 @@ test("without a client, the plugin's hook ends at once with code 0 and says noth
   const home = mkdtempSync(join(root, "no-client-"));
   const run = await runHook({ HOME: home }, '{"session_id":"s"}');
   assert.deepEqual(run, { code: 0, stdout: "", stderr: "" });
-  // A plugin folder without its script, as Codex could have it partway through an update.
   const hooks = json(join(PLUGIN, "hooks", "codex.json")).hooks;
   const command = hooks.SessionStart[0].hooks[0].command as string;
   assert.equal(execFileSync("sh", ["-c", command], { env: { PATH: process.env.PATH, PLUGIN_ROOT: join(home, "nothing") }, encoding: "utf8" }), "");
@@ -246,6 +247,20 @@ function placePlugin(who: Machine, version?: string) {
 const sharedSkill = (who: Machine, name: string) => join(who.userHome, ".agents", "skills", name, "SKILL.md");
 const handoffSkill = (name: string) => `---\nname: ${name}\ndescription: The ${name} skill.\n---\n\n# ${name}\n`;
 
+test("onPath passes over a file that cannot run, as a shell does, and finds the one after it", { skip: onWindows }, () => {
+  const first = mkdtempSync(join(root, "path-a-"));
+  const second = mkdtempSync(join(root, "path-b-"));
+  writeFileSync(join(first, "codex"), "", { mode: 0o644 });
+  writeFileSync(join(second, "codex"), "#!/bin/sh\n", { mode: 0o755 });
+  const saved = process.env.PATH;
+  process.env.PATH = `${first}:${second}`;
+  try {
+    assert.equal(onPath("codex"), join(second, "codex"));
+  } finally {
+    process.env.PATH = saved;
+  }
+});
+
 test("Codex's config.toml is read as Codex writes it", () => {
   const tables = tomlTables(
     [
@@ -304,7 +319,7 @@ test("Codex's config.toml is read as Codex writes it", () => {
 
 test("on Windows, Codex's command is the file with a PATHEXT ending, not the script for sh next to it", () => {
   const folder = mkdtempSync(join(root, "npm-bin-"));
-  writeFileSync(join(folder, "codex"), "#!/bin/sh\n");
+  writeFileSync(join(folder, "codex"), "#!/bin/sh\n", { mode: 0o755 });
   // Windows finds a file in any case. Its PATHEXT is in capitals, so the file is named so too.
   writeFileSync(join(folder, "codex.CMD"), "@echo off\r\n");
   const saved = { PATH: process.env.PATH, PATHEXT: process.env.PATHEXT };
@@ -336,14 +351,15 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
   placePlugin(ida);
   rmSync(join(ida.userHome, ".codex"), { recursive: true });
   assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }), "");
-  assert.equal(await ida.ok(["plugin", "install"], undefined, { PATH: codex.path }), "Codex is not on this machine, so there is nothing to change.\n");
+  assert.equal(await ida.ok(["plugin", "install"], undefined, { PATH: codex.path }), "Found neither Claude Code nor Codex on this machine, so there is nothing to change.\n");
+  assert.equal(await ida.ok(["plugin", "install", "--only", "codex"], undefined, { PATH: codex.path }), "Codex is not on this machine, so there is nothing to change.\n");
   assert.deepEqual(codex.calls(ida), []);
 
   mkdirSync(join(ida.userHome, ".codex"));
   const folder = join(ida.home, "plugin");
   assert.equal(
     await ida.ok(["plugin", "update"], undefined, { PATH: NO_CODEX }),
-    `Codex gets the Handoff skills and hooks only from the Handoff plugin.\nThe plugin was not added, because the codex command is not on PATH.\n\nTo add it, run:\n  codex plugin marketplace add ${folder}\n  codex plugin add handoff@handoff\n`,
+    `Did not add the Handoff plugin to Codex, because the codex command is not on PATH.\n\nCodex gets the Handoff skills and hooks only from the Handoff plugin.\n\nTo add it, run:\n  codex plugin marketplace add ${folder}\n  codex plugin add handoff@handoff\n`,
   );
 
   const ours = `${join(ida.home, "bin", "handoff")} notice hook --harness codex`;
@@ -354,9 +370,9 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
   assert.equal(
     added,
     `Added the Handoff plugin ${VERSION} to Codex.\n` +
-      "It gives Codex the Handoff skills, and two hooks that tell a session about new messages when it starts and at each prompt.\n" +
+      "\nIt gives Codex the Handoff skills, and two hooks that tell a session about new messages when it starts and at each prompt.\n" +
       `Removed the Handoff hooks from ${hooksFile}, because the plugin has the same hooks.\n` +
-      "\nCodex runs the plugin's hooks only after you review them.\nOpen Codex, run /hooks, and trust the two Handoff hooks.\nNew Codex sessions get the plugin.\n",
+      "\nNew Codex sessions get the plugin.\nCodex runs the plugin's hooks only after you review them.\n\nTo trust the two Handoff hooks, run in Codex:\n  /hooks\n",
   );
   assert.deepEqual(codex.calls(ida), [`plugin marketplace add ${folder}`, "plugin add handoff@handoff"]);
   const review = async () => (JSON.parse(await ida.ok(["status", "--json"])) as { pluginReview: string | null }).pluginReview;
@@ -369,7 +385,7 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
   placePlugin(ida, "9.8.8");
   assert.equal(
     await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }),
-    "The Handoff plugin in Codex is now version 9.8.8.\n\nCodex asks for a new review of the plugin's hooks after each change to the plugin.\nOpen Codex, run /hooks, and trust the two Handoff hooks again.\n",
+    "The Handoff plugin in Codex is now version 9.8.8.\n\nCodex asks for a new review of the plugin's hooks after each change to the plugin.\n\nTo trust the two Handoff hooks again, run in Codex:\n  /hooks\n",
   );
   assert.equal(await review(), "Codex asks for a new review of the plugin's hooks after each change to the plugin. Open Codex, run /hooks, and trust the two Handoff hooks again.");
   assert.deepEqual(codex.calls(ida).slice(2), ["plugin add handoff@handoff", "plugin add handoff@handoff"]);
@@ -384,8 +400,8 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
 
   const failed = await ida.run(["plugin", "install"], undefined, { PATH: codex.path, FAKE_CODEX_FAIL: "no network" });
   assert.equal(failed.code, 3);
-  assert.equal(failed.stderr, "handoff: Codex did not install the Handoff plugin.\nIt said: error: no network\n");
-  assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path, FAKE_CODEX_FAIL: "no network" }), "Codex did not install the Handoff plugin.\nIt said: error: no network\n");
+  assert.equal(failed.stderr, "handoff: Codex did not install the Handoff plugin.\n\nIt said: error: no network\n\nTo try again, run:\n  handoff plugin install --only codex\n");
+  assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path, FAKE_CODEX_FAIL: "no network" }), "Codex did not install the Handoff plugin.\n\nIt said: error: no network\n\nTo try again, run:\n  handoff plugin install --only codex\n");
 
   assert.equal((await ida.run(["plugin", "remove"])).code, 1);
 });
@@ -395,7 +411,7 @@ test("handoff plugin: a first install that failed is tried again at the next upd
   const codex = fakeCodex();
   placePlugin(rae);
   mkdirSync(join(rae.userHome, ".codex"));
-  assert.equal(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path, FAKE_CODEX_FAIL_ADD: "busy" }), "Codex did not install the Handoff plugin.\nIt said: error: busy\n");
+  assert.equal(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path, FAKE_CODEX_FAIL_ADD: "busy" }), "Codex did not install the Handoff plugin.\n\nIt said: error: busy\n\nTo try again, run:\n  handoff plugin install --only codex\n");
   assert.match(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path }), /^Added the Handoff plugin /);
   assert.deepEqual(codex.calls(rae), [`plugin marketplace add ${join(rae.home, "plugin")}`, "plugin add handoff@handoff", "plugin add handoff@handoff"]);
   writeFileSync(config(rae), readFileSync(config(rae), "utf8").replace(/\n\[plugins\."handoff@handoff"\]\nenabled = true\n/, "\n"));
@@ -425,7 +441,7 @@ test("handoff plugin: Codex that gets its agent after the install is told how to
   const tom = machine("tom");
   await tom.ok(["setup", "--email", "tom@acme.test", "--name", "Tom"]);
   mkdirSync(join(tom.userHome, ".codex"));
-  assert.match(await tom.ok(["agents", "add", "codex"]), /\nCodex gets the Handoff skills and hooks from the Handoff plugin\.\nTo add the plugin to Codex, run:\n {2}handoff plugin install\n$/);
+  assert.match(await tom.ok(["agents", "add", "codex"]), /\nCodex gets the Handoff skills and hooks from the Handoff plugin\.\n\nTo add the plugin to Codex, run:\n {2}handoff plugin install --only codex\n$/);
   assert.equal(existsSync(join(tom.userHome, ".agents")), false);
 });
 
@@ -451,7 +467,7 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
 
   placePlugin(lia);
   const before = await lia.ok(["notices", "on", "--only", "codex"], undefined, dry);
-  assert.match(before, /^Codex: notices are on in \S+hooks\.json\.\n.*\nOpen Codex, run \/hooks, and trust the two Handoff hooks\.\n\nTo get these hooks and the Handoff skills as one Codex plugin instead, run:\n {2}handoff plugin install\n\n/s);
+  assert.match(before, /^Codex: notices are on in \S+hooks\.json\.\n.*\n\nTo trust the two Handoff hooks, run in Codex:\n {2}\/hooks\n\nTo get these hooks and the Handoff skills as one Codex plugin instead, run:\n {2}handoff plugin install --only codex\n\n/s);
   assert.equal(handoffHooks(), 2);
   assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: false, plugin: null });
 
@@ -461,14 +477,14 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
   write(config(lia), 'model = "x"\n\n[plugins."handoff@handoff"]\nenabled = true\n');
   assert.equal(
     await lia.ok(["notices", "status", "--only", "codex"], undefined, dry),
-    `Codex: on, through the plugin handoff@handoff and through ${hooksFile}, so each hook runs twice.\nTo take the hooks out of ${hooksFile}, run:\n  handoff notices on --only codex\nWatcher: not running, starts at login.\n`,
+    `Codex: on, through the plugin handoff@handoff and through ${hooksFile}, so each hook runs twice.\n\nTo take the hooks out of ${hooksFile}, run:\n  handoff notices on --only codex\n\nWatcher: not running, starts at login.\n`,
   );
 
   const on = await lia.ok(["notices", "on", "--only", "codex"], undefined, dry);
   assert.match(
     on,
     new RegExp(
-      `^Codex: notices come from the plugin handoff@handoff\\.\\nRemoved the Handoff hooks from ${hooksFile.replaceAll(".", "\\.")}, because the plugin has the same hooks\\.\\nSessions hear about new messages when they start and at each prompt\\.\\nCodex runs new or changed hooks only after you review them\\.\\nOpen Codex, run /hooks, and trust the two Handoff hooks\\.\\n\\n`,
+      `^Codex: notices come from the plugin handoff@handoff\\.\\nRemoved the Handoff hooks from ${hooksFile.replaceAll(".", "\\.")}, because the plugin has the same hooks\\.\\nSessions hear about new messages when they start and at each prompt\\.\\nCodex runs new or changed hooks only after you review them\\.\\n\\nTo trust the two Handoff hooks, run in Codex:\\n {2}/hooks\\n\\n`,
     ),
   );
   assert.equal(handoffHooks(), 0);
@@ -481,12 +497,12 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
   const off = await lia.run(["notices", "off", "--only", "codex"], undefined, dry);
   assert.deepEqual(
     [off.code, off.stdout, off.stderr],
-    [3, "", "handoff: Codex's notices come from the Handoff plugin handoff@handoff, so they stay on.\nTo turn them off, turn off the Handoff plugin in Codex.\nThat also takes away its Handoff skills.\n"],
+    [3, "", "handoff: Codex's notices come from the Handoff plugin handoff@handoff, so they stay on.\n\nTo turn them off, turn off the Handoff plugin in Codex.\nThat also takes away its Handoff skills.\n"],
   );
   write(join(lia.userHome, ".claude", "settings.json"), "{}");
   await lia.ok(["notices", "on", "--only", "claude"], undefined, dry);
   const both = await lia.ok(["notices", "off"], undefined, dry);
-  assert.match(both, /^Claude Code: notices are off\.\nRemoved the Handoff hooks from \S+settings\.json\.\nCodex: notices stay on, because the plugin handoff@handoff has the Handoff hooks\.\nTo turn them off, turn off the Handoff plugin in Codex\.\nThat also takes away its Handoff skills\.\n$/);
+  assert.match(both, /^Claude Code: notices are off\.\nRemoved the Handoff hooks from \S+settings\.json\.\nCodex: notices stay on, because the plugin handoff@handoff has the Handoff hooks\.\n\nTo turn them off, turn off the Handoff plugin in Codex\.\nThat also takes away its Handoff skills\.\n\n$/);
 
   write(join(lia.home, "SKILL.md"), handoffSkill("handoff"));
   assert.doesNotMatch(await lia.ok(["agents", "add", "codex"]), /handoff plugin install/);

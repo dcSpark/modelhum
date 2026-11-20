@@ -1,6 +1,6 @@
 ---
 name: create-channel-here
-description: Open a Handoff channel that this AI session holds, and get the line that connects another AI session to it. Use when the person types /create-channel-here, or asks this session to open a channel to talk with another AI session.
+description: Open a Handoff channel that this AI session holds, and get the line that connects another AI session to it. Use when the person types /create-channel-here or /handoff:create-channel-here, or asks this session to open a channel to talk with another AI session.
 ---
 
 # Create a channel here
