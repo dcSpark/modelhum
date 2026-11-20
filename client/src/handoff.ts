@@ -234,7 +234,9 @@ async function setup(args: Args): Promise<void> {
 /**
  * An invite code on a machine that is already set up as the person who made it: the program
  * this runs in gets its agent here, with no code (rule A-13), and the code, which was made for
- * it, is cancelled so that it waits no more. A code of anyone else is refused.
+ * it, is cancelled so that it waits no more. A code of anyone else is refused. An agent added
+ * then would be this machine's identity's, which the code's maker does not see, so the AI asks
+ * the person first. The relay does not say whose a code is, so neither does the refusal.
  */
 async function joinHere(args: Args, email: string, code: string): Promise<void> {
   const config = await readyAsMachine();
@@ -243,7 +245,10 @@ async function joinHere(args: Args, email: string, code: string): Promise<void> 
   if (!waiting.some((i) => i.id === id)) {
     throw new Exit(
       EXIT.refused,
-      `this machine is already set up as ${email}, and the invite code is not one of ${email}'s that waits to be used. An AI here gets its own agent with: handoff agents add`,
+      `this machine is already set up as ${email}, and the invite code is not one of ${email}'s that waits to be used. Another identity made it, or it works no more. ` +
+        `An agent added here would be ${email}'s, and would not show for whoever made the code. Ask the person which they want before adding one. ` +
+        `To keep this machine as ${email}, an AI here gets its own agent with: handoff agents add. ` +
+        `To join whoever made the code, the person first restores this machine with Restore to factory settings in the Handoff app, or handoff reset --yes in a terminal, which removes its agents of ${email}. Then the line with the code runs again.`,
     );
   }
   const name = flag(args, "agent");
