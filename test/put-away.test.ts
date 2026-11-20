@@ -141,6 +141,11 @@ test("A-22: handoff reset removes this machine's device on the relay, forgets it
   // The name is free, so the machine joins again as cleo.
   const rejoin = /--invite (hi_[A-Za-z0-9_-]{22})/.exec(await away.ok(["agents", "invite", "cleo"]))![1]!;
   assert.match(await cleo.ok(["setup", "--email", "cleo@tidy.test", "--invite", rejoin]), /Ready\. You are cleo@tidy\.test\/cleo\/main /);
+  // At a terminal, reset says what it did and what comes next.
+  assert.equal(
+    await cleo.ok(["reset", "--yes"], undefined, dry),
+    "This machine is reset. It forgot its agents and keys.\n\nRemoved the device cleo and its agents from the relay.\n\nTo set up this machine again, run:\n  handoff setup\n",
+  );
 
   // A machine that was never set up has nothing to reset on the relay.
   const fresh = machine("cleo-new");

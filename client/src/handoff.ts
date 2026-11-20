@@ -1260,7 +1260,7 @@ async function main(argv: string[]): Promise<void> {
     case "logs": return logs(args);
     case "reset": return reset(args);
     case "version": return out(VERSION);
-    default: throw new Exit(EXIT.usage, `unknown command "${command}". Run handoff help.`);
+    default: throw new Exit(EXIT.usage, `unknown command "${command}".\n\nTo see the commands, run:\n  handoff help`);
   }
 }
 

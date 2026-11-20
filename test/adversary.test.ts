@@ -411,7 +411,7 @@ test("finding 4: a keys.json that cannot be read stops what needs it, in words, 
   for (const args of [["inbox", "--sent"], ["contacts", "verify", "una@acme.test/studio/claude"]]) {
     const got = await desk.run(args, "x");
     assert.equal(got.code, 3, args.join(" "));
-    assert.match(got.stderr, /keys\.json cannot be read\.\nIt has the keys of other agents\.\nUntil it can be read, nothing is sent or shown\.\n\nTell the person\. They can do one of these:\n- Put back a copy of the file\.\n- Delete the file\. /);
+    assert.match(got.stderr, /keys\.json cannot be read\.\nIt has the keys of other agents\.\nUntil it can be read, nothing is sent or shown\.\n\nTell the person\.\nThey can do one of these:\n- Put back a copy of the file\.\n- Delete the file\. /);
   }
   writeFileSync(file, kept);
 });

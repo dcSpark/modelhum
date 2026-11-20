@@ -54,7 +54,7 @@ const unreadable = () =>
   new Exit(
     EXIT.refused,
     `${pinsFile()} cannot be read.\nIt has the keys of other agents.\nUntil it can be read, nothing is sent or shown.\n\n` +
-      "Tell the person. They can do one of these:\n- Put back a copy of the file.\n- Delete the file. This machine then treats the keys of each agent as new, and asks again before the first message to each.",
+      "Tell the person.\nThey can do one of these:\n- Put back a copy of the file.\n- Delete the file. This machine then treats the keys of each agent as new, and asks again before the first message to each.",
   );
 
 /** This machine's own agents as pins. Their keys were made here, so no relay has a say in them. */
