@@ -606,7 +606,7 @@ async function send(args: Args): Promise<void> {
   await noteSent(config, sessionHere(), sent);
   out(`Sent message ${sent.id} to ${sent.to} ${end ? "on the channel" : "in thread"} ${sent.thread}.`);
   out("See whether it arrived with: handoff sent");
-  if (end) out("Wait for the reply with: handoff wait");
+  if (end) out(`Wait for the reply with: handoff wait --channel ${end.channel}`);
 }
 
 /**
@@ -749,7 +749,7 @@ async function connectToChannel(args: Args): Promise<void> {
   if (intent.session !== session) return connectToChannel(args);
   const with_ = other === me ? "another session of this agent" : sent.to;
   out(`Connected to the channel ${channel}, with ${with_}. ${holding(config.agent, session)}`);
-  out("On the channel, handoff send with no --to goes to the other end, and handoff wait waits for its reply.");
+  out(`On the channel, handoff send with no --to goes to the other end. Listen for its messages with: handoff wait --channel ${channel}`);
 }
 
 async function joinedMessage(config: Config, channel: string, peer: string, id: string): Promise<Awaited<ReturnType<typeof deliver>> | null> {
@@ -930,16 +930,23 @@ async function inbox(args: Args): Promise<void> {
 }
 
 async function wait(args: Args): Promise<void> {
-  only(args, ["timeout"]);
+  only(args, ["timeout", "channel"]);
   const config = await ready();
   const seconds = Number(flag(args, "timeout") ?? 100);
   if (!Number.isFinite(seconds) || seconds < 1 || seconds > 3600) throw new Exit(EXIT.usage, "--timeout is a number of seconds between 1 and 3600");
+  // With --channel, only a message on that channel of this session ends the wait (rule A-21).
+  const channel = flag(args, "channel");
+  if (channel !== undefined && !heldBy(loadEnds(), config, sessionHere()).some((end) => end.channel === channel)) {
+    throw new Exit(EXIT.refused, `this session holds no channel ${channel}. handoff whoami lists the channels it holds.`);
+  }
+  const shown = (listing: InboxListing): InboxListing => (channel === undefined ? listing : { ...listing, messages: listing.messages.filter((m) => m.thread === channel), requests: 0 });
   const deadline = Date.now() + seconds * 1000;
   let result = await listInbox(config.relay, config.token);
   let previousRequests = result.requests;
   for (;;) {
     const seen = await seenHere(config, result.messages);
-    if (result.messages.some((m) => seen(m) === "held" || seen(m) === "open") || result.requests > previousRequests) return printInbox(result, false, seen);
+    const mine = shown(result);
+    if (mine.messages.some((m) => seen(m) === "held" || seen(m) === "open") || (channel === undefined && result.requests > previousRequests)) return printInbox(mine, false, seen);
     const left = Math.ceil((deadline - Date.now()) / 1000);
     if (left <= 0) break;
     const started = Date.now();
@@ -1112,7 +1119,9 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      agent's end of it here. --end picks which end of a channel
                                      between two sessions of one agent this session continues
   handoff inbox [--all]              list messages, without their text
-  handoff wait [--timeout <seconds>] wait until a message arrives (default 100 seconds)
+  handoff wait [--timeout <seconds>] [--channel <id>]
+                                     wait until a message arrives (default 100 seconds), or
+                                     one on that channel of this session
   handoff read <message-id> [--release]
   handoff sent [--all]               what this agent sent and whether it arrived (--all: all your agents)
   handoff watch [--once]             keep watching for messages and show desktop notifications
