@@ -130,6 +130,36 @@ jobs:
       - uses: ./.github/actions/chrome
       - run: node --test --test-reporter=spec --test-shard=${{ matrix.part }}/${{ strategy.job-total }} 'test/**/*.test.ts'
 
+  # A real Claude Code session that Handoff's hooks wake (test/live-wake.test.ts). It needs a
+  # login, so it runs when the repository has the ANTHROPIC_API_KEY secret, and warns when not.
+  # A pull request from a fork gets no secrets, so it gets the warning.
+  live-wake:
+    name: Live wake (Claude Code)
+    runs-on: [self-hosted, linux]
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/own-home
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - name: Say that the test did not run
+        if: env.ANTHROPIC_API_KEY == ''
+        run: echo "::warning::The repository has no ANTHROPIC_API_KEY secret, so the live wake test did not run."
+      - name: Install Claude Code
+        if: env.ANTHROPIC_API_KEY != ''
+        run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/claude" @anthropic-ai/claude-code@2.1.316
+          echo "$RUNNER_TEMP/claude/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Wake a real session
+        if: env.ANTHROPIC_API_KEY != ''
+        run: HANDOFF_LIVE_CLAUDE=1 node --test --test-reporter=spec test/live-wake.test.ts
+
   # The models of spec/ are checked in three ways, and none needs another's result. The jobs
   # below are one for each way and each model.
   #

@@ -28,7 +28,7 @@ const WAKE_EVERY_MS = 120_000;
 /** A message on a channel that the session holds is part of a conversation the person started, so it wakes the session again soon. */
 const CHANNEL_WAKE_EVERY_MS = 5_000;
 /** Without a watcher, a waiter asks the relay itself, at most this often for each agent. */
-const WAITER_RELAY_EVERY_MS = Number(process.env.HANDOFF_WAITER_RELAY_MS ?? 10_000);
+const WAITER_RELAY_EVERY_MS = Number(process.env.HANDOFF_WAITER_RELAY_MS ?? 5_000);
 /** A prompt event this soon after a wake is taken to be the wake itself, not the person typing. */
 const WAKE_GRACE_MS = Number(process.env.HANDOFF_WAKE_GRACE_MS ?? 5000);
 const WAITER_POLL_MS = Number(process.env.HANDOFF_WAITER_POLL_MS ?? 1500);
