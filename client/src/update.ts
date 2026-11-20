@@ -4,6 +4,7 @@ import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { api, appProgram, BUILT_IN_RELAY, checkRelayUrl, Exit, EXIT, flag, home, loadStored, only, out, VERSION, type Args } from "./lib.ts";
 import { watcherState } from "./notices.ts";
+import { findPrograms } from "./plugin.ts";
 
 const TAG = /^v(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.]+)?$/;
 const INSTALL_MINUTES = 15;
@@ -90,6 +91,7 @@ export async function update(args: Args): Promise<void> {
     return out(current === latest ? `This machine has Handoff ${current}, which is the latest release.` : `This machine has Handoff ${current}.\nThe latest release is ${latest}, so there is nothing to update.`);
   }
 
+  await findPrograms();
   // Windows has no sh. Its installer is the same steps in PowerShell.
   const windows = platform() === "win32";
   const name = windows ? "install.ps1" : "install.sh";

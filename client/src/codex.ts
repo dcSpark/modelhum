@@ -2,10 +2,10 @@
 // [marketplaces.<name>] with its source, and `codex plugin add` writes
 // [plugins."<plugin>@<marketplace>"] with enabled = true.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { accessSync, constants, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
 
 export const PLUGIN = "handoff";
 export const MARKETPLACE = "handoff";
@@ -216,6 +216,66 @@ export function onPath(name: string, system: string = platform()): string | null
     }
   }
   return null;
+}
+
+const PATH_MARK = "__handoff_path__";
+const SHELL_WAIT_MS = Number(process.env.HANDOFF_SHELL_WAIT_MS ?? 10_000);
+
+/** The PATH that the person's shell has, or null when the shell gives none in time. */
+function shellPath(): Promise<string | null> {
+  const shell = process.env.SHELL;
+  if (platform() === "win32" || !shell) return Promise.resolve(null);
+  return new Promise((done) => {
+    // -i reads the file where most people set PATH, such as ~/.zshrc. An interactive shell takes
+    // the terminal for itself, so this one gets a session of its own, which has no terminal.
+    // DISABLE_AUTO_UPDATE keeps oh-my-zsh from updating itself before it answers.
+    const child = spawn(shell, ["-ilc", `printf %s%s%s ${PATH_MARK} "$PATH" ${PATH_MARK}`], { detached: true, stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, DISABLE_AUTO_UPDATE: "true" } });
+    let printed = "";
+    let ended = false;
+    const end = (found: string | null) => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(waiting);
+      // A startup file can leave a program running that holds the pipe open, so the shell's whole group ends here.
+      try {
+        if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+      } catch {}
+      child.stdout.destroy();
+      done(found);
+    };
+    const waiting = setTimeout(() => end(null), SHELL_WAIT_MS);
+    child.stdout.on("data", (chunk: Buffer) => {
+      // A startup file can print before the command does, so the PATH is what the two marks hold.
+      printed += chunk.toString("utf8");
+      const [, found, after] = printed.split(PATH_MARK);
+      if (after !== undefined) end(found ?? null);
+    });
+    child.on("error", () => end(null));
+    child.on("close", () => end(null));
+  });
+}
+
+let shellPathTaken: Promise<boolean> | undefined;
+
+/**
+ * Puts the folders that only the person's shell has on its PATH at the end of this process's
+ * PATH, once, and says whether there was one. The programs that this process starts get them too.
+ * A program that the desktop starts has only the system's folders: a Mac app that is opened from
+ * the Dock has /usr/bin:/bin:/usr/sbin:/sbin, without Homebrew's folder and ~/.local/bin.
+ */
+function takeShellPath(): Promise<boolean> {
+  shellPathTaken ??= shellPath().then((found) => {
+    const here = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
+    const more = [...new Set((found ?? "").split(delimiter))].filter((folder) => isAbsolute(folder) && !here.includes(folder));
+    if (more.length > 0) process.env.PATH = [...here, ...more].join(delimiter);
+    return more.length > 0;
+  });
+  return shellPathTaken;
+}
+
+/** Where a program's command is: on PATH, or else in a folder that the person's shell has on its PATH. */
+export async function findCommand(name: string): Promise<string | null> {
+  return onPath(name) ?? ((await takeShellPath()) ? onPath(name) : null);
 }
 
 // Windows runs a .cmd, as npm installs, only through cmd.

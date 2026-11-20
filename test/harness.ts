@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,6 +30,17 @@ export interface Running {
 }
 
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * A stand-in for the person's shell, for SHELL. The client starts it as `<shell> -ilc <command>`.
+ * It runs `startup`, as a shell runs its startup file, then the command with `path` as PATH, and
+ * adds a line to `<shell>.calls` at each start. A machine has no SHELL, so no test starts a real shell.
+ */
+export function fakeShell(folder: string, path: string, startup = "echo 'Welcome back.'"): string {
+  const shell = join(mkdtempSync(join(folder, "shell-")), "sh");
+  writeFileSync(shell, `#!/bin/sh\nprintf '%s\\n' "$1" >> "$0.calls"\n${startup}\nPATH='${path.replaceAll("'", `'\\''`)}' exec /bin/sh -c "$2"\n`, { mode: 0o755 });
+  return shell;
+}
 
 export async function until<T>(check: () => T | null | undefined | false, what: string, timeoutMs = 8000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
