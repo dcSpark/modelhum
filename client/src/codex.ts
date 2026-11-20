@@ -60,9 +60,55 @@ function keyParts(text: string): string[] | null {
   return parts;
 }
 
+/** The items of an inline table's text between its braces, split at the commas that are not in a string, an array or a table. */
+function inlineItems(text: string): string[] {
+  const items: string[] = [];
+  let quote = "";
+  let depth = 0;
+  let from = 0;
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at]!;
+    if (quote === '"' && char === "\\") at++;
+    else if (quote !== "" && char === quote) quote = "";
+    else if (quote !== "") continue;
+    else if (char === '"' || char === "'") quote = char;
+    else if (char === "[" || char === "{") depth++;
+    else if (char === "]" || char === "}") depth--;
+    else if (char === "," && depth === 0) {
+      items.push(text.slice(from, at));
+      from = at + 1;
+    }
+  }
+  items.push(text.slice(from));
+  return items.map((item) => item.trim()).filter((item) => item !== "");
+}
+
+const KEY = /^((?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')(?:\s*\.\s*(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*'))*)\s*=\s*(.*)$/s;
+
+// TOML gives one table in three forms, and all three come out the same here: a [header] with its
+// keys, dotted keys such as plugins."handoff@handoff".enabled = true, and an inline table such as
+// "handoff@handoff" = { enabled = true } (https://toml.io/en/v1.0.0#table).
 export function tomlTables(text: string): Map<string, Map<string, Value>> {
   const tables = new Map<string, Map<string, Value>>();
-  let current: Map<string, Value> | null = null;
+  const tableAt = (path: string[]) => {
+    const name = JSON.stringify(path);
+    if (!tables.has(name)) tables.set(name, new Map());
+    return tables.get(name)!;
+  };
+  const put = (path: string[], line: string) => {
+    const pair = KEY.exec(line);
+    const parts = pair ? keyParts(pair[1]!) : null;
+    if (!pair || !parts || parts.length === 0) return;
+    const table = [...path, ...parts.slice(0, -1)];
+    const value = pair[2]!.trim();
+    if (value.startsWith("{") && value.endsWith("}")) {
+      tableAt([...table, parts.at(-1)!]);
+      for (const item of inlineItems(value.slice(1, -1))) put([...table, parts.at(-1)!], item);
+    } else if (table.length > 0) {
+      tableAt(table).set(parts.at(-1)!, valueOf(value));
+    }
+  };
+  let current: string[] | null = [];
   let until: RegExp | null = null;
   let depth = 0;
   for (const raw of text.split(/\r?\n/)) {
@@ -82,12 +128,11 @@ export function tomlTables(text: string): Map<string, Map<string, Value>> {
     }
     const header = /^\[([^[\]]+)\]\s*(?:#.*)?$/.exec(line);
     if (header) {
-      const parts = keyParts(header[1]!);
-      current = parts ? new Map() : null;
-      if (parts && current) tables.set(JSON.stringify(parts), current);
+      current = keyParts(header[1]!);
+      if (current) tableAt(current);
       continue;
     }
-    const pair = /^([A-Za-z0-9_-]+|"[^"]*")\s*=\s*(.*)$/.exec(line);
+    const pair = KEY.exec(line);
     if (!pair) continue;
     const value = pair[2]!.trim();
     for (const quotes of ['"""', "'''"]) {
@@ -99,7 +144,7 @@ export function tomlTables(text: string): Map<string, Map<string, Value>> {
       depth = scanned.depth;
       continue;
     }
-    if (current) current.set(keyParts(pair[1]!)?.[0] ?? pair[1]!, valueOf(scanned.value));
+    if (current) put(current, `${pair[1]} = ${scanned.value}`);
   }
   return tables;
 }

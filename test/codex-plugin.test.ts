@@ -288,6 +288,16 @@ test("Codex's config.toml: a bracket in a string or a comment opens no array, so
   );
 });
 
+test("Codex's config.toml: a plugin's table as a header, as dotted keys, or as an inline table reads the same", () => {
+  const read = (text: string) => Object.fromEntries([...tomlTables(text)].map(([name, table]) => [JSON.parse(name).join(" / "), Object.fromEntries(table)]));
+  const expected = { "plugins / handoff@handoff": { enabled: false } };
+  assert.deepEqual(read('[plugins."handoff@handoff"]\nenabled = false\n'), expected);
+  assert.deepEqual(read('plugins."handoff@handoff".enabled = false\n'), expected);
+  assert.deepEqual(read('[plugins]\n"handoff@handoff" = { enabled = false }\n'), { plugins: {}, ...expected });
+  assert.deepEqual(read('plugins = { "handoff@handoff" = { enabled = false, note = "a, {b}" } }\n'), { plugins: {}, "plugins / handoff@handoff": { enabled: false, note: "a, {b}" } });
+  assert.deepEqual(read('model = "x"\n[marketplaces]\nhandoff.source = "/x"\n'), { marketplaces: {}, "marketplaces / handoff": { source: "/x" } });
+});
+
 test("onPath passes over a file that cannot run, as a shell does, and finds the one after it", { skip: onWindows }, () => {
   const first = mkdtempSync(join(root, "path-a-"));
   const second = mkdtempSync(join(root, "path-b-"));
