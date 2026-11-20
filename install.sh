@@ -570,5 +570,5 @@ if [ -e "$HOME/Library/LaunchAgents/io.dcspark.handoff.watch.plist" ] || [ -e "$
   echo
   echo "The background watcher still runs the old version."
   echo "To restart it, run:"
-  echo "  $DIR/bin/handoff notices on"
+  echo "  $DIR/bin/handoff watch install"
 fi

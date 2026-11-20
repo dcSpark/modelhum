@@ -67,7 +67,7 @@ import {
   type Stored,
 } from "./lib.ts";
 import { menu, status } from "./menu.ts";
-import { notices, notice, watch } from "./notices.ts";
+import { notices, notice, startWatcher, watch } from "./notices.ts";
 import { plugin } from "./plugin.ts";
 import { atOf, keyCode, newId, publicKeysOf, sealMessage, type PublicKeys } from "./seal.ts";
 import { update } from "./update.ts";
@@ -1148,6 +1148,9 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   handoff notices on|off|status [--only claude|codex]
                                      whether AI sessions here hear about new messages by
                                      themselves. From an AI, it changes the program it runs in
+  handoff watch install|stop         the watcher, which learns of new messages and shows a
+                                     notification. send, create-channel-here and
+                                     connect-to-channel start it. stop stops it until then
   handoff plugin install|update|dismiss
                                      Handoff as a Codex plugin: its skills and hooks in one piece,
                                      from the copy that the installer keeps. update, which the
@@ -1194,9 +1197,10 @@ async function main(argv: string[]): Promise<void> {
     case "status": return status(args);
     case "app": return menu(args);
     case "contacts": return contacts(args);
-    case "send": return send(args);
-    case "create-channel-here": return createChannelHere(args);
-    case "connect-to-channel": return connectToChannel(args);
+    // These are how an AI talks on Handoff, so each starts the watcher, which hears the answer.
+    case "send": return send(args).then(startWatcher);
+    case "create-channel-here": return createChannelHere(args).then(startWatcher);
+    case "connect-to-channel": return connectToChannel(args).then(startWatcher);
     case "close-channel": return closeChannel(args);
     case "inbox": return inbox(args);
     case "read": return read(args);

@@ -116,7 +116,7 @@ export async function update(args: Args): Promise<void> {
   const installed = join(home(), "bin", windows ? "handoff.exe" : "handoff");
   if (watcherState().service && existsSync(installed)) {
     const restarted = spawnSync(installed, ["watch", "install"], { encoding: "utf8", timeout: 60_000 });
-    watcher = restarted.status === 0 ? "\nRestarted the background watcher." : "\nThe background watcher still runs the old version.\n\nTo restart it, run:\n  handoff notices on";
+    watcher = restarted.status === 0 ? "\nRestarted the background watcher." : "\nThe background watcher still runs the old version.\n\nTo restart it, run:\n  handoff watch install";
   }
   let plugin = "";
   if (existsSync(installed) && existsSync(join(home(), "plugin", ".agents", "plugins", "marketplace.json"))) {

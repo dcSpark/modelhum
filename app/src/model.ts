@@ -1764,9 +1764,9 @@ export class AppModel {
   // ---- notices ----
 
   /**
-   * Turns a program's notices on or off. On also starts the watcher, and off stops it once no
-   * program's notices are on. The watcher's notifications are shown as this app, which the system
-   * asks the person about once.
+   * Turns a program's notices on or off. Off also stops the watcher once no program's notices are
+   * on. The watcher starts when an AI opens or joins a channel or sends a message. Its
+   * notifications are shown as this app, which the system asks the person about once.
    */
   async setHook(hook: Hook, on: boolean): Promise<void> {
     await this.runClient(["notices", on ? "on" : "off", "--only", hook.program]);

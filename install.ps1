@@ -459,7 +459,7 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
       Write-Output ""
       Write-Output "The background watcher still runs the old version."
       Write-Output "To restart it, run:"
-      Write-Output "  $client notices on"
+      Write-Output "  $client watch install"
     }
   } finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

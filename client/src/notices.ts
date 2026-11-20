@@ -348,6 +348,25 @@ async function serviceInstall(): Promise<void> {
   out(`Its service file is ${watcher.where}.\nIts log is ${watchLog()}.\n`);
 }
 
+/**
+ * Starts the watcher, unless one of this version runs. create-channel-here, connect-to-channel
+ * and send run this after they succeed, so that the answer is heard, and nothing else starts it.
+ * A watcher that does not start does not fail the command. It is said only the first time, when
+ * no definition was there yet, and client.log has each time.
+ */
+export async function startWatcher(): Promise<void> {
+  if (watcherIsCurrent()) return;
+  const first = !serviceInstalled();
+  let note: string | null;
+  try {
+    note = await service().install("The watcher");
+  } catch (e) {
+    logFailure("watch start", 0, e);
+    note = e instanceof Exit ? e.message : `The watcher did not start.\n${e instanceof Error ? e.message : String(e)}`;
+  }
+  if (note && first) out(`\n${note}`);
+}
+
 /** Stops the background watcher and removes its definition. Returns whether it was installed. */
 export function stopService(): boolean {
   return service().uninstall();
@@ -382,15 +401,20 @@ function watcherIsCurrent(): boolean {
 }
 
 /**
- * handoff watch [--once]: the watcher itself, which the service that `handoff notices on` installs
- * runs. `handoff watch install` writes that service again and restarts it, which `handoff update`
- * does with the new client.
+ * handoff watch [--once]: the watcher itself, which the service that startWatcher installs runs.
+ * `handoff watch install` writes that service again and restarts it, which `handoff update` does
+ * with the new client. `handoff watch stop` stops it and takes it out of login, until the next
+ * create-channel-here, connect-to-channel or send.
  */
 export async function watch(args: Args): Promise<void> {
   only(args, ["once"]);
   const [action, ...extra] = args.positional;
-  if (extra.length > 0 || (action !== undefined && action !== "install")) throw new Exit(EXIT.usage, "usage: handoff watch [--once]");
+  if (extra.length > 0 || (action !== undefined && action !== "install" && action !== "stop")) throw new Exit(EXIT.usage, "usage: handoff watch [--once]\n       handoff watch install|stop");
   if (action === "install") return serviceInstall();
+  if (action === "stop") {
+    if (!stopService()) return out("The watcher was not installed, so nothing changed.");
+    return out("Stopped the watcher.\nIt does not start at login now.\n\nIt starts again the next time an AI opens or joins a channel, or sends a message.");
+  }
   await runWatcher(flag(args, "once") === "true");
 }
 
@@ -710,9 +734,8 @@ export function hooksState(): { program: string; name: string; present: boolean;
  * handoff notices on|off|status [--only claude|codex]: whether AI sessions here hear about new
  * messages by themselves. Run from an AI, it changes the program it runs in and no other. on adds
  * that program's hooks to its settings, which tell a session about new messages when it starts and
- * at each prompt, and in Claude Code also wake an idle session. It also starts the watcher, which
- * learns of a message within seconds, shows a desktop notification, and is what wakes a session.
- * A watcher that runs another version of the client is started again as this one.
+ * at each prompt, and in Claude Code also wake an idle session. It does not start the watcher:
+ * create-channel-here, connect-to-channel and send do (startWatcher).
  * off takes the hooks out, and stops the watcher once no program has them.
  * Claude Code or Codex with Handoff's plugin on gets the hooks from the plugin. Then on takes the
  * same hooks out of settings.json or hooks.json, so that the program does not run them twice, and
@@ -804,11 +827,6 @@ export async function notices(args: Args): Promise<void> {
       out(`To get these hooks and the Handoff skills as one ${target.name} plugin instead, run:\n  handoff plugin install --only ${target.harness}\n`);
     }
   }
-  // The installers and handoff update tell the person to run this to restart a watcher that still
-  // runs the old client. So a watcher that is not installed, does not run, or runs another version
-  // is installed and started again. One of this version is left to run, because an AI runs this
-  // each time it opens or joins a channel.
-  if (!watcherState().service || !watcherIsCurrent()) await serviceInstall();
   out("New sessions get notices.\nSessions that are open now keep their old settings.\n");
   out("To turn notices off, run:\n  handoff notices off");
 }

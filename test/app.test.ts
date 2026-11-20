@@ -671,9 +671,11 @@ test("settings: the switches change this computer through the client", { skip },
   assert.deepEqual(on.hooks, [{ program: "claude", on: false }, { program: "codex", on: true }]);
   assert.match(on.notice, /Open Codex, run \/hooks/);
   assert.deepEqual((await press(ana, anaToken(), "hook", "codex", "off")).hooks.map((h) => h.on), [false, false]);
-  // Notices that are on need the watcher, so turning them on starts it, and turning the last ones off stops it.
+  // Turning notices on starts no watcher: an AI's first message, or a channel that it opens or joins,
+  // does. Turning the last ones off stops the one that runs.
   const claudeOn = await press(ana, anaToken(), "hook", "claude", "on");
-  assert.deepEqual([claudeOn.hooks.map((h) => h.on), claudeOn.watcher], [[true, false], true]);
+  assert.deepEqual([claudeOn.hooks.map((h) => h.on), claudeOn.watcher], [[true, false], false]);
+  await ana.ok(["watch", "install"]);
   const claudeOff = await press(ana, anaToken(), "hook", "claude", "off");
   assert.deepEqual([claudeOff.hooks.map((h) => h.on), claudeOff.watcher], [[false, false], false]);
   const pluginFiles = [join(ana.userHome, ".claude", "settings.json"), join(ana.userHome, ".claude", "plugins", "installed_plugins.json")];

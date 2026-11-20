@@ -850,7 +850,8 @@ test("status says in one answer how the machine is set up, with nothing a sender
   assert.deepEqual(s.contacts.map((c) => [c.email, c.agents]), [["bob@acme.test", [{ device: "bob", agent: "desk", address: "bob@acme.test/bob/desk", default: true, deviceDefault: true }]]]);
   assert.deepEqual([s.incoming, s.outgoing], [[{ email: "dave@acme.test", name: "Dave" }], []]);
   assert.deepEqual(s.hooks.map((h) => [h.program, h.present, h.on]), [["claude", false, false], ["codex", false, false]]);
-  assert.deepEqual(s.watcher, { running: false, service: false });
+  // Ana has sent messages, and send starts the watcher. A test writes its definition and starts nothing.
+  assert.deepEqual(s.watcher, { running: false, service: true });
   assert.match(await ana.ok(["--as", "main", "status"]), /Device: ana\nAgents: main \(you, \d+ unread\), codex \(\d+ unread\)\nAddresses: ana@acme\.test → ana\/main, ana@acme\.test\/ana → main\nContacts: 1\nContact requests for you: 1, from dave@acme\.test\n/);
 
   await joinWith(ana, machine("ana-tablet"), { device: "tablet" });
