@@ -343,7 +343,7 @@ test("finding 10: a message stays readable when the agent that sent it is remove
 test("finding 11: two agents that swap names are no change of keys, and a message from before the swap still opens", async () => {
   await studio.ok(["agents", "add", "helper"]);
   await desk.ok(["send", "--to", "una@acme.test/studio/helper", "--new-agent"], "hello helper");
-  const waiting = messageId(await studio.ok(["send", "--to", "vic@acme.test", "--new-agent", "--title", "From the first claude"], "Sent before any rename."));
+  const waiting = messageId(await studio.ok(["--as", "claude", "send", "--to", "vic@acme.test", "--new-agent", "--title", "From the first claude"], "Sent before any rename."));
   await studio.ok(["agents", "rename", "claude", "archive"]);
   await studio.ok(["--as", "archive", "agents", "rename", "helper", "claude"]);
   const sent = await desk.run(["send", "--to", "una@acme.test/studio/claude"], "to the new claude");
@@ -366,11 +366,11 @@ test("P-11, P-12: an agent set up again at a removed agent's address is a change
 });
 
 test("finding 10, P-12: a message from before the sender's machine was set up again opens before and after the person accepts the new keys", async () => {
-  const waiting = messageId(await studio.ok(["send", "--to", "vic@acme.test"], "sent before the reinstall"));
+  const waiting = messageId(await studio.ok(["--as", "archive", "send", "--to", "vic@acme.test"], "sent before the reinstall"));
   const before = studio.config();
   const { keys: _old, registered: _was, ...agent } = before.agents.archive!;
   writeFileSync(join(studio.home, "config.json"), JSON.stringify({ ...before, agents: { ...before.agents, archive: agent } }));
-  await studio.ok(["whoami"]);
+  await studio.ok(["--as", "archive", "whoami"]);
   assert.match(await desk.ok(["read", waiting]), /with the keys this machine remembers for it/);
   assert.match(await desk.ok(["contacts", "trust", "una@acme.test/studio/archive"]), /now uses the keys/);
   assert.match(await desk.ok(["read", waiting]), /with keys that this machine remembers for that agent from before the person accepted other keys at its address/);

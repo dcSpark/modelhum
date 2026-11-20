@@ -66,8 +66,6 @@ struct ClientStatus: Decodable {
   let name: String?
   /// This Mac's device name. On a Mac that is not set up, the name it would take.
   let device: String
-  /// The agent that the client acts as when the app runs it.
-  let you: String?
   /// Unread messages across this Mac's agents.
   let unread: Int
   let agents: [Agent]

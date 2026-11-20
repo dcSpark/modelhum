@@ -32,10 +32,6 @@ export interface InstallPrompt {
 }
 
 /**
- * The line a person pastes into each program. A program that cannot tell the client which one
- * it is gets told to say so, so that its messages come from its own agent.
- */
-/**
  * What a person pastes into a terminal on another computer: the installer, then setup, which
  * opens the relay's page on that computer. An install command that the relay does not know is
  * shown as it is.
@@ -44,13 +40,17 @@ const shellAddress = (url: string) => /^[a-z0-9.:/_~-]+$/i.test(url) ? url : "'"
 const setupAt = (base: string) => `~/.handoff/bin/handoff setup --relay ${shellAddress(base)}`;
 const setupCommand = (install: string, base: string) => install.startsWith("(") ? install : `${install} && ${setupAt(base)}`;
 
+/**
+ * The line a person pastes into each program. A program that cannot tell the client which one it
+ * is says so at setup, so that its agent is named after it.
+ */
 export function installPrompts(install: string): InstallPrompt[] {
   return HARNESSES.map((harness) => ({
     id: harness.id,
     name: harness.name,
     prompt:
       `Set up Handoff for me. Run \`${install}\` and follow what it prints.` +
-      (harness.knowsItself ? "" : ` You are running in ${harness.name}, so add \`--harness ${harness.id}\` to every handoff command.`),
+      (harness.knowsItself ? "" : ` You are running in ${harness.name}, so add \`--harness ${harness.id}\` to handoff setup.`),
   }));
 }
 

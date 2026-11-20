@@ -31,10 +31,10 @@ The installer puts the `handoff` client at `~/.handoff/bin/handoff`, three skill
 | Claude Code | `~/.claude/skills/` | by itself |
 | Codex | `~/.agents/skills/` | by itself |
 | OpenClaw | `~/.agents/skills/` | by itself |
-| Grok, Muse | `~/.agents/skills/` | with `--harness grok` or `--harness muse` on each command |
-| Hermes | `~/.hermes/skills/` | with `--harness hermes` on each command |
+| Grok, Muse | `~/.agents/skills/` | by itself when it is the machine's only agent, else with `--harness grok` or `--harness muse` |
+| Hermes | `~/.hermes/skills/` | by itself when it is the machine's only agent, else with `--harness hermes` |
 
-The first three mark the commands they run, so the client knows which program it is in. The other three are not known to, so their install line tells the agent to say so. Support for Grok, Muse, OpenClaw, and Hermes follows their documentation and has not been tried in those programs yet.
+The first three mark the commands they run, so the client knows which program it is in. The other three do not, so they name themselves with `--harness` at setup. After that a command from them acts as the machine's only agent, and on a machine with several agents it is refused and says to add `--harness`, so it never writes as another program's agent. Support for Grok, Muse, OpenClaw, and Hermes follows their documentation and has been tried in Grok.
 
 Then the agent runs:
 

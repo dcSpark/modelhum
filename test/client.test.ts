@@ -432,10 +432,15 @@ test("agents: one person has an agent in Claude Code and one in Codex on one mac
   assert.equal(statSync(join(cara.home, "config.json")).mode & 0o777, 0o600);
   assert.deepEqual(Object.values(cara.config().agents).map((agent) => [typeof agent.keys.sign.private, agent.registered]), [["string", true], ["string", true]], "each agent has keys of its own");
 
-  // Each program acts as its own agent. Outside both, the first agent is used, or the one named.
+  // Each program acts as its own agent. Outside both, a command could be either, so it says which
+  // one it is (rule A-19). Commands for the person, such as listing the agents, need no agent.
   assert.match(await codex(["whoami"]), /^cara@acme\.test\/cara\/codex \("Cara"\) on \S+\nYour other agents: cara@acme\.test\/cara\/claude\n$/);
   assert.match(await claude(["whoami"]), /^cara@acme\.test\/cara\/claude \("Cara"\) on \S+\nYour other agents: cara@acme\.test\/cara\/codex\n$/);
-  assert.match(await cara.ok(["whoami"]), /^cara@acme\.test\/cara\/claude /);
+  const outside = await cara.run(["send", "--to", "codex"], "from nowhere");
+  assert.equal(outside.code, 3);
+  assert.equal(outside.stderr, "handoff: this machine has the agents claude, codex, and this command does not say which one it is. From an AI, add --harness with its program, such as --harness hermes. From a terminal, add --as with the agent, such as --as claude.\n");
+  assert.match(await cara.ok(["agents"]), /^Agents of cara@acme\.test \(2\):\n/);
+  assert.match(await cara.ok(["--harness", "claude", "whoami"]), /^cara@acme\.test\/cara\/claude /);
   assert.match(await cara.ok(["--as", "codex", "whoami"]), /^cara@acme\.test\/cara\/codex /);
   assert.match(await cara.ok(["whoami"], undefined, { HANDOFF_AGENT: "codex" }), /^cara@acme\.test\/cara\/codex /);
   const unknown = await cara.run(["whoami", "--as", "grok"]);
@@ -556,7 +561,7 @@ test("A-7: an address reaches one agent, and the person names the default of the
   assert.match(first.stdout, /first message from this machine to bob@acme\.test\/laptop\/main, which is the agent that bob@acme\.test\/laptop reaches/);
   const forLaptop = messageId(await ana.ok(["send", "--to", "bob@acme.test/laptop", "--new-agent"], "for the laptop"));
   const forBob = messageId(await ana.ok(["send", "--to", "bob@acme.test"], "for bob"));
-  const [desk, away] = [await bob.ok(["inbox"]), await laptop.ok(["inbox"])];
+  const [desk, away] = [await bob.ok(["inbox"]), await laptop.ok(["--as", "main", "inbox"])];
   assert.ok(desk.includes(forBob) && !desk.includes(forLaptop), "the email reaches the default agent and no other");
   assert.ok(away.includes(forLaptop) && !away.includes(forBob), "the device's address reaches that device's default agent");
 
@@ -584,7 +589,7 @@ test("A-7: an address reaches one agent, and the person names the default of the
 test("A-12: a device is renamed and removed, and an agent is renamed and removed", async () => {
   assert.match(await bob.ok(["devices", "rename", "laptop", "travel"]), /^The device laptop is now travel\. Its agents are now bob@acme\.test\/travel\/main, bob@acme\.test\/travel\/codex\.\n/);
   // The machine itself learns its new name from the relay.
-  assert.match(await laptop.ok(["whoami"]), /^bob@acme\.test\/travel\/main /);
+  assert.match(await laptop.ok(["--as", "main", "whoami"]), /^bob@acme\.test\/travel\/main /);
   assert.equal(laptop.config().device, "travel");
   const here = await bob.run(["devices", "remove", "bob"]);
   assert.equal(here.code, 3);
@@ -598,7 +603,7 @@ test("A-12: a device is renamed and removed, and an agent is renamed and removed
   // To Ana's machine the renamed device's agent is a new address, so its first message there says so.
   const unread = messageId(await ana.ok(["send", "--to", "bob@acme.test/travel/main", "--new-agent"], "never read"));
   assert.match(await bob.ok(["devices", "remove", "travel"]), /Removed the device travel and its agents\./);
-  assert.equal((await laptop.run(["inbox"])).code, 3, "a removed agent's token stops working");
+  assert.equal((await laptop.run(["--as", "main", "inbox"])).code, 3, "a removed agent's token stops working");
   // P-11: what the removed agent had not read goes to no other agent, and its sender sees that.
   assert.ok(!(await bob.ok(["inbox", "--all"])).includes(unread));
   assert.match(await ana.ok(["sent"]), new RegExp(`${unread}  to bob@acme.test/travel/main  undelivered`));
@@ -622,7 +627,7 @@ test("status says in one answer how the machine is set up, with nothing a sender
   await dave.ok(["connect", "ana@acme.test"]);
   await ana.ok(["agents", "add", "codex"]);
   await bob.ok(["send", "--to", "ana@acme.test/ana/codex", "--title", "CANARY-TITLE", "--new-agent"], "CANARY-BODY");
-  const text = await ana.ok(["status", "--json"]);
+  const text = await ana.ok(["--as", "main", "status", "--json"]);
   assert.doesNotMatch(text, /CANARY/);
   assert.doesNotMatch(text, /hk_|private/, "and no token or key");
   const s = JSON.parse(text) as {
@@ -641,7 +646,7 @@ test("status says in one answer how the machine is set up, with nothing a sender
   assert.deepEqual([s.incoming, s.outgoing], [[{ email: "dave@acme.test", name: "Dave" }], []]);
   assert.deepEqual(s.hooks.map((h) => [h.program, h.present, h.on]), [["claude", false, false], ["codex", false, false]]);
   assert.deepEqual(s.watcher, { running: false, service: false });
-  assert.match(await ana.ok(["status"]), /Device: ana\nAgents: main \(you, \d+ unread\), codex \(\d+ unread\)\nContacts: 1\. 1 request waiting for you, from dave@acme\.test\.\n/);
+  assert.match(await ana.ok(["--as", "main", "status"]), /Device: ana\nAgents: main \(you, \d+ unread\), codex \(\d+ unread\)\nContacts: 1\. 1 request waiting for you, from dave@acme\.test\.\n/);
 
   // An agent on another device is listed too, without a count, because its mail is read there.
   const code = /--invite (hi_[A-Za-z0-9_-]{22})/.exec(await ana.ok(["agents", "invite", "tablet"]))![1]!;
@@ -676,7 +681,7 @@ test("P-13: the client gives the Handoff app the conversations of this machine's
   assert.ok(listed.conversations.some((c) => c.last.title === "CANARY-TITLE"));
 
   // One conversation, with what was received and what was sent, decrypted. Nothing is marked read.
-  await ana.ok(["send", "--re", id], "It does.");
+  await ana.ok(["--as", "main", "send", "--re", id], "It does.");
   const one = JSON.parse(await ana.ok(["conversations", thread, "--json"])) as One;
   assert.equal(one.id, thread);
   assert.deepEqual(one.messages.map((m) => [m.incoming, m.title, m.body.slice(0, 23), m.re]), [
@@ -684,7 +689,7 @@ test("P-13: the client gives the Handoff app the conversations of this machine's
     [false, "", "It does.", id],
   ]);
   assert.deepEqual(one.messages.map((m) => [m.from.address, m.to.address]), [["bob@acme.test/bob/desk", "ana@acme.test/ana/main"], ["ana@acme.test/ana/main", "bob@acme.test/bob/desk"]]);
-  assert.match(await ana.ok(["inbox"]), new RegExp(id), "looking at a conversation marks nothing read");
+  assert.match(await ana.ok(["--as", "main", "inbox"]), new RegExp(id), "looking at a conversation marks nothing read");
   assert.equal((JSON.parse(await ana.ok(["conversations", "--json"])) as Listed).conversations[0]!.unread, 1);
 
   // They print text without marking it as data, so they do not run inside an agent program.
@@ -698,7 +703,7 @@ test("P-13: the client gives the Handoff app the conversations of this machine's
   }
   const none = await ana.run(["conversations", `thr_${"0".repeat(26)}`, "--json"]);
   assert.equal(none.code, 3);
-  await ana.ok(["read", id]);
+  await ana.ok(["--as", "main", "read", id]);
 });
 
 test("P-13: a person at a terminal reads this machine's conversations as plain text, which no agent program and no pipe gets", async () => {
@@ -721,7 +726,7 @@ test("P-13: a person at a terminal reads this machine's conversations as plain t
       "  title: Escape ]0;pwned test\n  | First line\n  | [2J[31mred[0m and a bell\n  | last line\n",
   );
   for (const output of [list.stdout, one.stdout]) assert.doesNotMatch(output, /[\u001b\u0007]/, "nothing reaches the terminal that changes what it shows");
-  assert.match(await ana.ok(["inbox"]), new RegExp(id), "looking marks nothing read");
+  assert.match(await ana.ok(["--as", "main", "inbox"]), new RegExp(id), "looking marks nothing read");
 
   for (const program of [{ CLAUDECODE: "1" }, { HANDOFF_HARNESS: "hermes" }] as Record<string, string>[]) {
     const refused = await ana.tty(["conversations"], program);
@@ -731,7 +736,7 @@ test("P-13: a person at a terminal reads this machine's conversations as plain t
   const piped = await ana.run(["conversations", thread]);
   assert.deepEqual([piped.code, piped.stdout], [3, ""]);
   assert.match(piped.stderr, /handoff conversations shows a person their conversations, and runs only in a terminal\./);
-  await ana.ok(["read", id, "--release"]);
+  await ana.ok(["--as", "main", "read", id, "--release"]);
 });
 
 test("an agent named main takes the name of the program it is used from", async () => {
@@ -774,7 +779,7 @@ test("a machine whose agent or device was removed from another machine sets them
 
   // The other machine removes this machine's whole device. This machine joins again as a new one.
   await away.ok(["devices", "remove", "rho"]);
-  const none = await home.run(["inbox"]);
+  const none = await home.run(["--as", "claude", "inbox"]);
   assert.equal(none.code, 3);
   assert.match(none.stderr, /run handoff setup again/);
   const setup = await home.run(["setup", "--email", "rho@acme.test"]);
@@ -839,7 +844,7 @@ test("A-10: a machine from before devices takes a device name, and its agents mo
   write(zed, { relay: relayUrl, email: "zed@acme.test", name: "Zed", agents: { claude: { token: token("a"), for: "claude" }, codex: { token: token("c"), for: "codex" } } });
   // The first command of the updated client brings the machine up to date, whatever the command is.
   // Several start at one moment, as hooks in open sessions do, and each agent still gets one pair of keys.
-  const [inbox] = await Promise.all([zed.ok(["inbox"]), zed.ok(["whoami"], undefined, { CODEX_THREAD_ID: "t" }), zed.ok(["agents"]), zed.ok(["status"])]);
+  const [inbox] = await Promise.all([zed.ok(["--as", "claude", "inbox"]), zed.ok(["whoami"], undefined, { CODEX_THREAD_ID: "t" }), zed.ok(["agents"]), zed.ok(["status"])]);
   assert.match(inbox, /1 unread message/);
   const config = zed.config();
   assert.equal(config.device, "zed");

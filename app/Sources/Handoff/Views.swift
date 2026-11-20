@@ -1081,8 +1081,7 @@ private struct AddDeviceSheet: View {
 /// then joins with the code, so the AI gets its own agent with nothing more to approve (rule
 /// A-13). A computer that is set up as the person needs no code, and the client cancels it. One
 /// that is not becomes another of the person's devices. It is one line for every program: the AI
-/// puts its own program in --harness, which the installer needs for those that cannot tell
-/// Handoff which program they are, and which then tells the AI to keep passing it.
+/// puts its own program in --harness, which names its agent.
 func addAILine(install: String, code: String, relay: URL) -> String {
   let command = install.hasSuffix("| sh")
     ? "\(install) -s -- --join \(code) --harness PROGRAM"
