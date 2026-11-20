@@ -1,7 +1,7 @@
 #!/bin/sh
 #   sh build-plugin.sh
-#       copies skill/*.md into plugins/handoff (Codex) and plugins/claude-code (Claude Code), and
-#       the app's icons into plugins/handoff. Commit what it changes.
+#       copies skill/*.md and the app's icon into plugins/handoff (Codex) and plugins/claude-code
+#       (Claude Code), and the small icon into plugins/handoff. Commit what it changes.
 #   sh build-plugin.sh <archive>
 #       packs .agents/plugins/marketplace.json, .claude-plugin/marketplace.json and both plugins
 #       into <archive>, a .tar.gz, and does not change the repository. The release does this.
@@ -45,6 +45,8 @@ copies() {
   mkdir -p "$1/handoff/assets"
   cp app/src-tauri/icons/128x128@2x.png "$1/handoff/assets/logo.png"
   cp app/src-tauri/icons/64x64.png "$1/handoff/assets/composer-icon.png"
+  mkdir -p "$1/claude-code/assets"
+  cp app/src-tauri/icons/128x128@2x.png "$1/claude-code/assets/logo.png"
 }
 
 if [ -z "$archive" ]; then

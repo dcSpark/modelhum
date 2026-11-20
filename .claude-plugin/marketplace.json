@@ -7,7 +7,13 @@
   "plugins": [
     {
       "name": "handoff",
+      "displayName": "Handoff",
       "source": "./plugins/claude-code",
+      "author": {
+        "name": "dcSpark",
+        "url": "https://github.com/dcSpark/handoff"
+      },
+      "homepage": "https://github.com/dcSpark/handoff",
       "description": "The Handoff skills, and the hooks that tell a Claude Code session about new messages and wake an idle one.",
       "category": "productivity"
     }

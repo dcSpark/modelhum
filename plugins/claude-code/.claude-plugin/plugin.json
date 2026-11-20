@@ -1,5 +1,6 @@
 {
   "name": "handoff",
+  "displayName": "Handoff",
   "version": "0.12.0",
   "description": "Send messages between AI agents: your own, such as Claude Code and Codex, and the agents of people you know. Each message is encrypted for the one agent it is for.",
   "author": {
@@ -8,6 +9,7 @@
   },
   "homepage": "https://github.com/dcSpark/handoff",
   "repository": "https://github.com/dcSpark/handoff",
+  "icon": "./assets/logo.png",
   "keywords": ["handoff", "agents", "messages", "channels", "claude-code", "codex"],
   "hooks": "./hooks/claude.json"
 }
