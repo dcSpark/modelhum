@@ -103,7 +103,7 @@ test("the plugin's hooks are the hooks that notices on writes into settings.json
 
 // The version that a release of the plugin has, and a hash of all of its files then. Claude Code takes
 // a plugin's new files only with a new version (https://code.claude.com/docs/en/plugins/loading.md).
-const RELEASED = { version: "0.12.0", files: "b931ec0a8823448d44d39243161826c897b0e96ac4d80eed69dd4254d87d4e9c" };
+const RELEASED = { version: "0.13.3", files: "ccedfed80d87b545de7b53d284a7d3aee28a3381ef344012af9ec7ad596bac89" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -434,12 +434,12 @@ test("notices with the plugin on: Claude Code gets its hooks from the plugin, an
   assert.equal(ourHooks(), 7);
 
   write(settings, JSON.stringify({ ...json(settings), enabledPlugins: { "handoff@handoff": true } }));
-  assert.equal(await gus.ok(["notices", "status", "--only", "claude"]), "Claude Code: on, and an idle session is woken.\nWatcher: not running, starts at login.\n");
+  assert.equal(await gus.ok(["notices", "status", "--only", "claude"]), "Claude Code: on, and an idle session is woken.\nWatcher: not running.\n");
 
   write(join(gus.userHome, ".claude", "plugins", "installed_plugins.json"), JSON.stringify({ version: 2, plugins: { "handoff@handoff": [{ scope: "user", version: "9.8.7" }] } }));
   assert.equal(
     await gus.ok(["notices", "status", "--only", "claude"]),
-    `Claude Code: on, through the plugin handoff@handoff and through ${settings}, so each hook runs twice.\n\nTo take the hooks out of ${settings}, run:\n  handoff notices on --only claude\n\nWatcher: not running, starts at login.\n`,
+    `Claude Code: on, through the plugin handoff@handoff and through ${settings}, so each hook runs twice.\n\nTo take the hooks out of ${settings}, run:\n  handoff notices on --only claude\n\nWatcher: not running.\n`,
   );
 
   for (const name of Object.keys(SKILLS)) write(claudeSkill(gus, name), skillText(name));
@@ -452,7 +452,7 @@ test("notices with the plugin on: Claude Code gets its hooks from the plugin, an
   assert.equal(ourHooks(), 0);
   assert.deepEqual(json(settings).enabledPlugins, { "handoff@handoff": true });
   for (const name of Object.keys(SKILLS)) assert.equal(existsSync(claudeSkill(gus, name)), false);
-  assert.equal(await gus.ok(["notices", "status", "--only", "claude"]), "Claude Code: on, through the plugin handoff@handoff, and an idle session is woken.\nWatcher: not running, starts at login.\n");
+  assert.equal(await gus.ok(["notices", "status", "--only", "claude"]), "Claude Code: on, through the plugin handoff@handoff, and an idle session is woken.\nWatcher: not running.\n");
   assert.deepEqual(await claudeState(), { program: "claude", name: "Claude Code", present: true, on: true, wake: true, plugin: "handoff@handoff" });
   assert.match(await gus.ok(["status"]), /\nNotices in sessions: Claude Code on \(plugin handoff@handoff\)\.\n/);
 

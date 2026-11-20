@@ -32,7 +32,7 @@ const sha256 = (data: string | Buffer) => createHash("sha256").update(data).dige
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
 // Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
-const RELEASED = { version: "0.12.0", files: "8bcc204ca8050afce44006111b5062329f61f7a052d37860cb4ceb8f8257cd5d" };
+const RELEASED = { version: "0.13.3", files: "c4216af2151ce3859985aa61067a58a5485c9ea014d61f3df8a698d703a4b714" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -472,12 +472,12 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
   assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: false, plugin: null });
 
   write(config(lia), '[plugins."handoff@handoff"]\nenabled = false\n');
-  assert.equal(await lia.ok(["notices", "status", "--only", "codex"], undefined, dry), "Codex: on.\nWatcher: not running, starts at login.\n");
+  assert.equal(await lia.ok(["notices", "status", "--only", "codex"], undefined, dry), "Codex: on.\nWatcher: not running.\n");
 
   write(config(lia), 'model = "x"\n\n[plugins."handoff@handoff"]\nenabled = true\n');
   assert.equal(
     await lia.ok(["notices", "status", "--only", "codex"], undefined, dry),
-    `Codex: on, through the plugin handoff@handoff and through ${hooksFile}, so each hook runs twice.\n\nTo take the hooks out of ${hooksFile}, run:\n  handoff notices on --only codex\n\nWatcher: not running, starts at login.\n`,
+    `Codex: on, through the plugin handoff@handoff and through ${hooksFile}, so each hook runs twice.\n\nTo take the hooks out of ${hooksFile}, run:\n  handoff notices on --only codex\n\nWatcher: not running.\n`,
   );
 
   const on = await lia.ok(["notices", "on", "--only", "codex"], undefined, dry);
@@ -488,7 +488,7 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
     ),
   );
   assert.equal(handoffHooks(), 0);
-  assert.equal(await lia.ok(["notices", "status", "--only", "codex"], undefined, dry), "Codex: on, through the plugin handoff@handoff.\nWatcher: not running, starts at login.\n");
+  assert.equal(await lia.ok(["notices", "status", "--only", "codex"], undefined, dry), "Codex: on, through the plugin handoff@handoff.\nWatcher: not running.\n");
   assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: false, plugin: "handoff@handoff" });
   assert.match(await lia.ok(["status"]), /\nNotices in sessions: (?:Claude Code \w+, )?Codex on \(plugin handoff@handoff\)\.\n/);
 

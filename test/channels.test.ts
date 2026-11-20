@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { messageId, relayAndMachines, sleep, until, wrapped } from "./harness.ts";
@@ -84,8 +84,13 @@ test("A-21: two sessions talk on a channel with no --to, and the other sessions 
   const [, address, id] = LINE.exec(opened)!;
   assert.match(await pia.ok(["status"], undefined, claude("claude-a")), new RegExp(`\\nThis session holds the channel ${id}, and has not heard from its other end yet\\.\\nThe other session connects with:\\n  handoff connect-to-channel ${address} ${id}\\n`));
 
+  // Opening the channel started the watcher, and connecting starts it too. A test writes its definition and starts nothing.
+  const definition = process.platform === "darwin" ? join(pia.userHome, "Library", "LaunchAgents", "io.dcspark.handoff.watch.plist") : join(pia.userHome, ".config", "systemd", "user", "handoff-watch.service");
+  assert.equal(existsSync(definition), true, "create-channel-here starts the watcher");
+  rmSync(definition);
   const connected = await pia.ok(["connect-to-channel", address!, id!], undefined, codex("codex-a"));
   assert.match(connected, new RegExp(`^Connected to the channel ${id}, with pia@acme\\.test/pia/claude\\.\\nThis session holds this end\\.\\n\\nOn this channel, handoff send with no --to goes to the other end\\.\\nTo listen for its messages, run:\\n  handoff inbox --wait 600 --channel ${id}\\n$`));
+  assert.equal(existsSync(definition), true, "connect-to-channel starts the watcher");
 
   const fromClaude = await pia.ok(["send"], "From Claude", claude("claude-a"));
   assert.match(fromClaude, new RegExp(`^Sent message msg_\\w{26} to pia@acme\\.test/pia/codex on the channel ${id}\\.\\n`));
