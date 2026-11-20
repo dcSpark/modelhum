@@ -2425,60 +2425,71 @@ test("front page: a browser gets a page with the installer and one line for each
   assert.deepEqual(prompts.map((p) => /--harness (\w+)/.exec(p.prompt)?.[1] ?? null), [null, null, "grok", "muse", null, "hermes"], "a program that cannot say which it is is told to");
 });
 
-test("front page: the download is the installer for the visitor's system, and the page names the one for the others", async () => {
-  const BROWSERS = {
-    edgeOnWindows: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36 Edg/142.0.0.0",
-    chromeOnMac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
-    safariOnMac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
-    chromeOnLinux: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
-    firefoxOnArmLinux: "Mozilla/5.0 (X11; Linux aarch64; rv:144.0) Gecko/20100101 Firefox/144.0",
-    chromeOnAndroid: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
-    safariOnIphone: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1",
-  };
-  // What a Chromium browser sends to a site that asked for the processor.
-  const processor = (family: string, bits: string) => ({ "sec-ch-ua-arch": `"${family}"`, "sec-ch-ua-bitness": `"${bits}"` });
-  const page = (options: Partial<RelayOptions>, browser?: string, hints: Record<string, string> = {}) =>
-    start({ installScript: "#!/bin/sh\n", ...options }).relay.handle(new Request("https://relay.test/", { headers: { accept: "text/html", ...(browser ? { "user-agent": browser } : {}), ...hints } }));
-  /** The file and the words of the button, and the line under it. */
-  const offered = async (options: Partial<RelayOptions>, browser?: string, hints?: Record<string, string>) => {
-    const html = await (await page(options, browser, hints)).text();
-    const button = /<a class="button primary" href="\/([^"]+)" download="([^"]+)"><svg.*?<\/svg>([^<]+)<\/a>/.exec(html);
-    assert.equal(button?.[1], button?.[2], "the file is saved under its own name");
-    return [button?.[1], button?.[3], /<p class="other">(.*?)<\/p>/.exec(html)?.[1] ?? null];
-  };
-  const both = { windowsInstallScript: "# for PowerShell\n" };
-  const forWindows = 'On Windows, download <a href="/install.ps1" download="install.ps1">install.ps1</a> instead.';
-  const forTheOthers = 'On macOS or Linux, download <a href="/install.sh" download="install.sh">install.sh</a> instead.';
+const BROWSERS = {
+  edgeOnWindows: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36 Edg/142.0.0.0",
+  chromeOnMac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+  safariOnMac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+  chromeOnLinux: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+  firefoxOnArmLinux: "Mozilla/5.0 (X11; Linux aarch64; rv:144.0) Gecko/20100101 Firefox/144.0",
+  chromeOnAndroid: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+  safariOnIphone: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1",
+};
+const chromiumProcessorHints = (family: string, bits: string) => ({ "sec-ch-ua-arch": `"${family}"`, "sec-ch-ua-bitness": `"${bits}"` });
+const WITH_WINDOWS_INSTALLER = { windowsInstallScript: "# for PowerShell\n" };
+const INSTEAD_ON_WINDOWS = 'On Windows, download <a href="/install.ps1" download="install.ps1">install.ps1</a> instead.';
+const INSTEAD_ON_MAC_OR_LINUX = 'On macOS or Linux, download <a href="/install.sh" download="install.sh">install.sh</a> instead.';
 
-  assert.deepEqual(await offered(both, BROWSERS.edgeOnWindows, processor("x86", "64")), ["install.ps1", "Download the installer for Windows (x64)", forTheOthers]);
-  assert.deepEqual(await offered(both, BROWSERS.edgeOnWindows, processor("arm", "64")), ["install.ps1", "Download the installer for Windows (arm64)", forTheOthers]);
-  assert.deepEqual(await offered(both, BROWSERS.chromeOnMac, processor("arm", "64")), ["install.sh", "Download the installer for macOS (arm64)", forWindows]);
-  assert.deepEqual(await offered(both, BROWSERS.chromeOnLinux, processor("x86", "64")), ["install.sh", "Download the installer for Linux (x64)", forWindows]);
-  assert.deepEqual(await offered(both, BROWSERS.firefoxOnArmLinux), ["install.sh", "Download the installer for Linux (arm64)", forWindows]);
+function frontPageFor(options: Partial<RelayOptions>, browser?: string, hints: Record<string, string> = {}) {
+  const headers = { accept: "text/html", ...(browser ? { "user-agent": browser } : {}), ...hints };
+  return start({ installScript: "#!/bin/sh\n", ...options }).relay.handle(new Request("https://relay.test/", { headers }));
+}
 
-  // A browser that does not tell the processor says x64 in its User-Agent on an ARM computer too, so the page names the system only.
-  assert.deepEqual(await offered(both, BROWSERS.edgeOnWindows), ["install.ps1", "Download the installer for Windows", forTheOthers]);
-  assert.deepEqual(await offered(both, BROWSERS.safariOnMac), ["install.sh", "Download the installer for macOS", forWindows]);
-  assert.deepEqual(await offered(both, BROWSERS.chromeOnLinux), ["install.sh", "Download the installer for Linux", forWindows]);
-  // Handoff has no build for a 32-bit computer, and a header can hold any text.
-  for (const hints of [processor("x86", "32"), processor("arm", "32"), processor("toString", "64"), processor('"><img src=x>', "64"), { "sec-ch-ua-arch": '"x86"' }]) {
-    assert.deepEqual(await offered(both, BROWSERS.edgeOnWindows, hints), ["install.ps1", "Download the installer for Windows", forTheOthers], JSON.stringify(hints));
+async function installerOffered(options: Partial<RelayOptions>, browser?: string, hints?: Record<string, string>) {
+  const html = await (await frontPageFor(options, browser, hints)).text();
+  const [, file, savedAs, buttonText] = /<a class="button primary" href="\/([^"]+)" download="([^"]+)"><svg.*?<\/svg>([^<]+)<\/a>/.exec(html) ?? [];
+  assert.equal(savedAs, file);
+  const lineUnderButton = /<p class="other">(.*?)<\/p>/.exec(html)?.[1] ?? null;
+  return [file, buttonText, lineUnderButton];
+}
+
+test("front page: the download is the installer for the visitor's system, with the processor that the browser tells", async () => {
+  const offered = (browser: string, hints?: Record<string, string>) => installerOffered(WITH_WINDOWS_INSTALLER, browser, hints);
+  assert.deepEqual(await offered(BROWSERS.edgeOnWindows, chromiumProcessorHints("x86", "64")), ["install.ps1", "Download the installer for Windows (x64)", INSTEAD_ON_MAC_OR_LINUX]);
+  assert.deepEqual(await offered(BROWSERS.edgeOnWindows, chromiumProcessorHints("arm", "64")), ["install.ps1", "Download the installer for Windows (arm64)", INSTEAD_ON_MAC_OR_LINUX]);
+  assert.deepEqual(await offered(BROWSERS.chromeOnMac, chromiumProcessorHints("arm", "64")), ["install.sh", "Download the installer for macOS (arm64)", INSTEAD_ON_WINDOWS]);
+  assert.deepEqual(await offered(BROWSERS.chromeOnLinux, chromiumProcessorHints("x86", "64")), ["install.sh", "Download the installer for Linux (x64)", INSTEAD_ON_WINDOWS]);
+  assert.deepEqual(await offered(BROWSERS.firefoxOnArmLinux), ["install.sh", "Download the installer for Linux (arm64)", INSTEAD_ON_WINDOWS]);
+});
+
+test("front page: the download names the system only when the browser's User-Agent alone says x64, or the browser tells no processor that Handoff has a build for", async () => {
+  const offered = (browser: string, hints?: Record<string, string>) => installerOffered(WITH_WINDOWS_INSTALLER, browser, hints);
+  assert.deepEqual(await offered(BROWSERS.edgeOnWindows), ["install.ps1", "Download the installer for Windows", INSTEAD_ON_MAC_OR_LINUX]);
+  assert.deepEqual(await offered(BROWSERS.safariOnMac), ["install.sh", "Download the installer for macOS", INSTEAD_ON_WINDOWS]);
+  assert.deepEqual(await offered(BROWSERS.chromeOnLinux), ["install.sh", "Download the installer for Linux", INSTEAD_ON_WINDOWS]);
+  const noBuildOrNoProcessor = [chromiumProcessorHints("x86", "32"), chromiumProcessorHints("arm", "32"), chromiumProcessorHints("toString", "64"), chromiumProcessorHints('"><img src=x>', "64"), { "sec-ch-ua-arch": '"x86"' }];
+  for (const hints of noBuildOrNoProcessor) {
+    assert.deepEqual(await offered(BROWSERS.edgeOnWindows, hints), ["install.ps1", "Download the installer for Windows", INSTEAD_ON_MAC_OR_LINUX], JSON.stringify(hints));
   }
-  // A phone, or a caller that names no browser, is on none of the systems.
+});
+
+test("front page: a phone, and a caller that names no browser, get the download with no system named", async () => {
   for (const browser of [BROWSERS.chromeOnAndroid, BROWSERS.safariOnIphone, undefined]) {
-    assert.deepEqual(await offered(both, browser, processor("arm", "64")), ["install.sh", "Download the installer", forWindows], browser);
+    assert.deepEqual(await installerOffered(WITH_WINDOWS_INSTALLER, browser, chromiumProcessorHints("arm", "64")), ["install.sh", "Download the installer", INSTEAD_ON_WINDOWS], browser);
   }
-  // A relay without the installer for Windows has install.sh only, and does not say that it is for Windows.
-  assert.deepEqual(await offered({}, BROWSERS.edgeOnWindows, processor("x86", "64")), ["install.sh", "Download the installer", null]);
-  assert.deepEqual(await offered({}, BROWSERS.chromeOnMac, processor("x86", "64")), ["install.sh", "Download the installer for macOS (x64)", null]);
+});
 
-  // The page asks a browser for the processor, and for the first visit too. A relay with no installer to offer does not ask.
+test("front page: a relay without the installer for Windows offers install.sh only, and does not say that it is for Windows", async () => {
+  assert.deepEqual(await installerOffered({}, BROWSERS.edgeOnWindows, chromiumProcessorHints("x86", "64")), ["install.sh", "Download the installer", null]);
+  assert.deepEqual(await installerOffered({}, BROWSERS.chromeOnMac, chromiumProcessorHints("x86", "64")), ["install.sh", "Download the installer for macOS (x64)", null]);
+});
+
+test("front page: the relay asks a browser for the processor, for the first visit too, and only when it has an installer to offer", async () => {
   const asked = async (options: Partial<RelayOptions>) => {
-    const { headers } = await page(options, BROWSERS.edgeOnWindows);
+    const { headers } = await frontPageFor(options, BROWSERS.edgeOnWindows);
     return [headers.get("accept-ch"), headers.get("critical-ch"), headers.get("vary")];
   };
   const hints = "Sec-CH-UA-Arch, Sec-CH-UA-Bitness";
-  assert.deepEqual(await asked(both), [hints, hints, `accept, user-agent, ${hints}`]);
+  assert.deepEqual(await asked(WITH_WINDOWS_INSTALLER), [hints, hints, `accept, user-agent, ${hints}`]);
   assert.deepEqual(await asked({ installScript: undefined }), [null, null, `accept, user-agent, ${hints}`]);
 });
 
