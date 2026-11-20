@@ -4,8 +4,8 @@ import { test } from "node:test";
 import type { MessageInfo, Party } from "../client/src/lib.ts";
 import { atOf, newAgentKeys, newId, openMessage, publicKeysOf, registration, sealMessage, SealError, signStatement, statementHolds, type AgentKeys, type Content, type Envelope, type PublicKeys, type Sealed, type Statement } from "../client/src/seal.ts";
 import { statementFor, checkApproval, fingerprint, inviteId, checkProof, proofOf, signApproval, type JoinRequest, type KnownAgent, type WaitingJoin } from "../client/src/join.ts";
-import { CLEANUP_INTERVAL_MS, createRelay, LIMITS, type RelayOptions } from "../relay/src/core.ts";
-import { serve, sqliteSql } from "../relay/src/node.ts";
+import { CLEANUP_INTERVAL_MS, LIMITS, type RelayOptions } from "../relay/src/core.ts";
+import { localRelay, serve, sqliteSql } from "../relay/src/node.ts";
 import { b64, clerk, ISSUER, signedIn, strangerKey } from "./fake-clerk.ts";
 
 const PROTOCOL_HEADER = { "handoff-protocol": "4" };
@@ -65,7 +65,7 @@ interface Answer<T = Fields> {
 
 function start(options: Partial<RelayOptions> = {}) {
   let clock = Date.UTC(2026, 10, 11, 12);
-  const relay = createRelay({ sql: sqliteSql(":memory:"), now: () => clock, maxWaitMs: 1500, ...options });
+  const relay = localRelay({ sql: sqliteSql(":memory:"), now: () => clock, maxWaitMs: 1500, ...options });
   const call = async <M extends string, P extends string>(
     method: M,
     path: P,
@@ -402,7 +402,7 @@ test("channels: only the two agents that connected a channel send on it, also af
   assert.deepEqual(await refused(post(carol, "ana@acme.test", "join", { thread })), [409, "thread_taken"]);
 
   tick(LIMITS.keepDays * 86_400_000);
-  relay.cleanup();
+  await relay.cleanup();
   assert.deepEqual((await call("GET", "/v1/inbox?all=1", { token: bob })).body.messages, []);
   // The expired message is no parent, and the two agents go on without one.
   assert.deepEqual(await refused(post(bob, "ana@acme.test", "resume", { thread, re: first.body.id })), [400, "bad_re"]);
@@ -440,7 +440,7 @@ test("retention: expired mail is inaccessible on a quiet relay and scheduled cle
     const answer = await call("GET", path, { token });
     assert.deepEqual(answer.body.messages.map((m: { id: string }) => m.id), [recent]);
   }
-  relay.cleanup();
+  await relay.cleanup();
   assert.deepEqual(sql.all<{ id: string }>("SELECT id FROM messages").map(m => m.id), [recent]);
 });
 
@@ -2511,4 +2511,22 @@ test("front page: settings are shown as text, a relay without the installer offe
   assert.match(steps, /makes an account when a person signs in[\s\S]*opens the relay's page in this machine's browser[\s\S]*each AI program on the machine[\s\S]*in a browser on any device[\s\S]*run it again/);
   assert.match(steps, /this relay cannot read them/);
   assert.match(steps, /--invite <token>\n.*It waits until the person approves it on the machine that made the line\./);
+});
+
+test("S-7: a send through the edge is refused in the order it always was: the protocol, then the token, then the body", async () => {
+  const { relay, join } = start();
+  const ana = await join("ana@acme.test");
+  const unknown = `hk_${"A".repeat(43)}`;
+  const send = async (token: string, body: string, headers: Record<string, string> = PROTOCOL_HEADER) => {
+    const response = await relay.handle(new Request("https://relay.test/v1/messages", { method: "POST", headers: { ...headers, authorization: `Bearer ${token}` }, body }));
+    return [response.status, ((await response.json()) as Fields).error];
+  };
+  const tooLarge = JSON.stringify({ sealed: { text: "x".repeat(LIMITS.requestBytes) } });
+
+  assert.deepEqual(await send(unknown, "not JSON", {}), [426, "update_required"]);
+  for (const body of ["not JSON", "[]", tooLarge, "{}"]) assert.deepEqual(await send(unknown, body), [401, "unauthorized"], body.slice(0, 20));
+  assert.deepEqual(await send(ana, "not JSON"), [400, "bad_json"]);
+  assert.deepEqual(await send(ana, "[]"), [400, "bad_json"]);
+  assert.deepEqual(await send(ana, tooLarge), [413, "too_large"]);
+  assert.deepEqual(await send(ana, "{}"), [400, "bad_sealed"]);
 });

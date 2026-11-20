@@ -31,9 +31,9 @@ declare module "cloudflare:workers" {
     toString(): string;
   }
 
-  export interface DurableObjectNamespace {
+  export interface DurableObjectNamespace<Stub> {
     idFromName(name: string): DurableObjectId;
-    get(id: DurableObjectId): { fetch(request: Request): Promise<Response>; cleanup(): Promise<void> };
+    get(id: DurableObjectId): Stub;
   }
 
   export interface R2Object {

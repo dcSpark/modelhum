@@ -2,11 +2,14 @@ import { DurableObject, type DurableObjectNamespace, type DurableObjectState, ty
 import installScript from "../../install.sh";
 import windowsInstallScript from "../../install.ps1";
 import { clerkFromPublishableKey } from "./clerk.ts";
-import { createRelay, type Relay, type SqlValue } from "./core.ts";
+import { createRelay, type Core, type Outgoing, type Relay, type SqlValue } from "./core.ts";
 import { serveDownload, type FileStore } from "./downloads.ts";
+import { createEdge, type Edge } from "./edge.ts";
+
+type CoreCalls = Omit<Core, "handle">;
 
 interface Env {
-  RELAY: DurableObjectNamespace;
+  RELAY: DurableObjectNamespace<CoreCalls & { fetch(request: Request): Promise<Response> }>;
   DOWNLOADS?: R2Bucket;
   HANDOFF_JOIN_CODE?: string;
   HANDOFF_PUBLIC_URL?: string;
@@ -18,7 +21,7 @@ interface Env {
 
 const set = (value: string | undefined) => (value === undefined || value === "" ? undefined : value);
 
-export class RelayObject extends DurableObject<Env> {
+export class RelayObject extends DurableObject<Env> implements CoreCalls {
   private readonly relay: Relay;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -49,8 +52,16 @@ export class RelayObject extends DurableObject<Env> {
     return this.relay.handle(request, request.headers.get("cf-connecting-ip") ?? undefined);
   }
 
-  cleanup(): void {
-    this.relay.cleanup();
+  confirm(agentHash: string | null) {
+    return this.relay.confirm(agentHash);
+  }
+
+  send(agentHash: string | null, outgoing: Outgoing) {
+    return this.relay.send(agentHash, outgoing);
+  }
+
+  cleanup() {
+    return this.relay.cleanup();
   }
 }
 
@@ -67,15 +78,28 @@ function bucketStore(bucket: R2Bucket): FileStore {
   };
 }
 
+function coreIn(env: Env): Core {
+  const object = () => env.RELAY.get(env.RELAY.idFromName("relay"));
+  return {
+    handle: (request) => object().fetch(request),
+    confirm: (agentHash) => object().confirm(agentHash),
+    send: (agentHash, outgoing) => object().send(agentHash, outgoing),
+    cleanup: () => object().cleanup(),
+  };
+}
+
+let edge: Edge | undefined;
+const edgeOf = (env: Env): Edge => (edge ??= createEdge(coreIn(env)));
+
 export default {
   async scheduled(_event: unknown, env: Env): Promise<void> {
-    await env.RELAY.get(env.RELAY.idFromName("relay")).cleanup();
+    await edgeOf(env).cleanup();
   },
   async fetch(request: Request, env: Env): Promise<Response> {
     if (env.DOWNLOADS) {
       const download = await serveDownload(request, bucketStore(env.DOWNLOADS));
       if (download) return download;
     }
-    return env.RELAY.get(env.RELAY.idFromName("relay")).fetch(request);
+    return edgeOf(env).handle(request);
   },
 };

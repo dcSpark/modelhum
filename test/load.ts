@@ -100,6 +100,9 @@ function client(base: URL): { call: Call; close: () => void } {
   }
 
   const SESSIONS = 32;
+  // HTTP/2 starts a connection and each of its streams with a receive window of 65,535 bytes.
+  // SETTINGS changes the window of new streams only. The connection's window grows only by WINDOW_UPDATE (RFC 9113, section 6.9.2).
+  const RECEIVE_WINDOW = 64 * 1024 * 1024;
   interface Session {
     link: http2.ClientHttp2Session;
     open: number;
@@ -110,7 +113,9 @@ function client(base: URL): { call: Call; close: () => void } {
     let best: Session | null = null;
     for (const s of sessions) if (!s.gone && !s.link.closed && !s.link.destroyed && (best === null || s.open < best.open)) best = s;
     if (best !== null && (best.open < (best.link.remoteSettings.maxConcurrentStreams ?? 100) || sessions.length >= SESSIONS)) return best;
-    const made: Session = { link: http2.connect(base.origin), open: 0, gone: false };
+    const link = http2.connect(base.origin, { settings: { initialWindowSize: RECEIVE_WINDOW } });
+    link.on("connect", () => link.setLocalWindowSize(RECEIVE_WINDOW));
+    const made: Session = { link, open: 0, gone: false };
     const drop = () => {
       made.gone = true;
       const index = sessions.indexOf(made);
@@ -158,6 +163,14 @@ function client(base: URL): { call: Call; close: () => void } {
 }
 
 const openFirstConnections = (call: Call): Promise<Answer[]> => Promise.all(Array.from({ length: 8 }, () => call("GET", "/healthz", {}, null)));
+
+function sealedText(answer: string): string | undefined {
+  try {
+    return (JSON.parse(answer) as { sealed?: { text?: string } }).sealed?.text;
+  } catch {
+    return undefined;
+  }
+}
 
 const percentile = (sorted: number[], p: number): number | null => {
   const value = sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))];
@@ -220,15 +233,16 @@ export async function runLoad(options: LoadOptions): Promise<Step[]> {
         const from = sender();
         const message = messageBody(from.address, from.address, from.box, text);
         const started = performance.now();
-        const stages: [string, number, () => Promise<Answer>][] = [
+        const stages: [string, number, () => Promise<Answer>, ((answer: Answer) => boolean)?][] = [
           ["send", 201, () => call("POST", "/v1/messages", from.headers, message.json)],
           ["inbox", 200, () => call("GET", "/v1/inbox?pages=1", from.headers, null)],
-          ["read", 200, () => call("GET", `/v1/messages/${message.id}`, from.headers, null)],
+          ["read", 200, () => call("GET", `/v1/messages/${message.id}`, from.headers, null), (answer) => sealedText(answer.text) === text],
           ["mark", 200, () => call("POST", `/v1/messages/${message.id}/read`, from.headers, "{}")],
         ];
-        for (const [stage, want, step] of stages) {
+        for (const [stage, want, step, holds] of stages) {
           const answer = await step();
           if (answer.status !== want) return { status: answer.status, ms: performance.now() - started, text: `${stage}: ${answer.text}` };
+          if (holds && !holds(answer)) return { status: answer.status, ms: performance.now() - started, text: `${stage}: the text is not the one that was sent` };
         }
         return { status: 201, ms: performance.now() - started, text: "" };
       },
@@ -334,7 +348,7 @@ async function main(): Promise<void> {
       "- healthz: GET /healthz.",
       "- unknown-token: a whole send with a token that the relay does not know.",
       "- send: real sends. Each account writes to its own agent.",
-      "- cycle: a whole message. Send, list the inbox, read, mark read. A rate is messages a second.",
+      "- cycle: a whole message. Send, list the inbox, read, mark read. A rate is messages a second. A read whose text is not the text that was sent is a failure.",
       "",
       "send and cycle make accounts, so they need a relay without sign-in.",
     ].join("\n"));
