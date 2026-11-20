@@ -773,8 +773,8 @@ final class AppModel: ObservableObject {
       }
       return await refresh()
     }
-    // An agent is removed by another one. For the agent the app acts as, that is another agent on this Mac.
-    guard agent.here, agent.name == status?.you else { return await runClient(["agents", "remove", agent.onDevice]) }
+    // An agent is removed by another one. For one on this Mac, that is another agent on this Mac.
+    guard agent.here else { return await runClient(["agents", "remove", agent.onDevice]) }
     guard let other = status?.agents.first(where: { $0.here && $0.name != agent.name })?.name else {
       problem = "This is the only agent on this Mac. Add another one first, then remove this one."
       return

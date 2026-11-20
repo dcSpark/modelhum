@@ -171,7 +171,7 @@ async function replay(history: State[], n: number): Promise<void> {
     if (state.answer === "opened") channels.set(`T${state.made}`, /thr_[0-9A-Z]{26}/.exec(out)![0]);
     if (state.nextId > before.nextId && state.answer !== "opened") {
       // A connect prints no id: it is the one in the session's sent list that no step made before.
-      const fresh = (await m.ok(["sent"], undefined, env(s))).match(/msg_[0-9A-Z]{26}/g)?.filter((id) => !real.has(id)) ?? [];
+      const fresh = (await m.ok(s === undefined ? ["--as", "claude", "sent"] : ["sent"], undefined, env(s))).match(/msg_[0-9A-Z]{26}/g)?.filter((id) => !real.has(id)) ?? [];
       const id = state.answer === "sent" ? messageId(out) : fresh.length === 1 ? fresh[0]! : assert.fail(`${where}: sent lists ${fresh.length} new messages`);
       ids.set(before.nextId, id);
       real.set(id, before.nextId);

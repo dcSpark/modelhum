@@ -183,7 +183,7 @@ test("old clients: each command of a client from before devices is told to updat
 
   // Nor did anything change at the relay. The updated client finds both agents, the contact,
   // and the message unread.
-  assert.match(await bob.ok("new", ["inbox"]), new RegExp(`^1 unread message:\\n {2}${id} {2}from ana@acme\\.test/claude/claude `));
+  assert.match(await bob.ok("new", ["--as", "claude", "inbox"]), new RegExp(`^1 unread message:\\n {2}${id} {2}from ana@acme\\.test/claude/claude `));
   assert.deepEqual(await devicesOf(bob), { laptop: "claude, codex" });
   const contacts = await bob.ok("new", ["contacts"]);
   assert.match(contacts, /^Contacts \(1\):\n {2}ana@acme\.test /);
@@ -245,7 +245,7 @@ test("A-9: a device named like an agent from before devices is that agent's mach
   assert.equal(a.config().device, undefined);
   assert.match(await a.ok("new", ["whoami"]), /^nico@acme\.test\/macbook-pro-2\/claude /, "the computer's name is numbered instead");
   // B may name its device after its own agent. That agent moves first, and the other joins it.
-  assert.match(await b.ok("new", ["whoami"]), /^nico@acme\.test\/macbook-pro\/codex /);
+  assert.match(await b.ok("new", ["--as", "codex", "whoami"]), /^nico@acme\.test\/macbook-pro\/codex /);
   assert.deepEqual(await devicesOf(b), { "macbook-pro-2": "claude", "macbook-pro": "codex, macbook-pro" });
 });
 

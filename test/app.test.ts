@@ -494,7 +494,7 @@ test("on a relay without sign-in, the app works through the client, and shows th
   await dan.ok(["agents", "add", "codex"], undefined, { CODEX_THREAD_ID: "t" });
   assert.deepEqual((await press(dan, "", "show")).agents.map((a) => [a.address, a.program]), [["dan@acme.test/dan/main", ""], ["dan@acme.test/dan/codex", "codex"]]);
   // The text of a conversation needs this Mac's keys and nobody's sign-in.
-  await dan.ok(["send", "--to", "codex", "--title", "Note"], "no sign-in, and still private");
+  await dan.ok(["--as", "main", "send", "--to", "codex", "--title", "Note"], "no sign-in, and still private");
   assert.deepEqual((await press(dan, "", "show")).conversations.map((c) => [c.with, c.messages, c.unread, c.title, c.text, c.held]), [["dan/main and dan/codex", 1, 1, "Note", "no sign-in, and still private", ""]]);
 });
 
@@ -502,7 +502,7 @@ test("an app opened from inside an AI is no AI: it shows the conversations, and 
   const kim = plain.machine("kim");
   await kim.ok(["setup", "--email", "kim@acme.test", "--name", "Kim"]);
   await kim.ok(["agents", "add", "codex"], undefined, { CODEX_THREAD_ID: "t" });
-  await kim.ok(["send", "--to", "codex", "--title", "Note"], "read in the app");
+  await kim.ok(["--as", "main", "send", "--to", "codex", "--title", "Note"], "read in the app");
 
   // `open` from a shell inside Claude Code or Codex passes their variables on to the app.
   const inside = await run(kim, "", ["--do", "export-logs"], { CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "cli", CODEX_THREAD_ID: "x" });
