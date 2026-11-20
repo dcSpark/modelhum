@@ -1,23 +1,42 @@
-// The Handoff app for macOS, checked through two of its command-line modes. With --do it does
-// what a button in the window does and prints what the app then knows. With --picture it saves
-// its window to a file. The tests run on macOS once the app is built: sh build-app.sh
+// The Handoff app, checked through what it does and what it then knows.
+//
+// `Handoff --do <action>` does what a button in the window does and prints what the app then
+// knows (app/src/perform.ts). The tests here run that in one of two ways:
+//
+//   in Node     the app's own model, with a stand-in for the program around the window
+//               (app-backend.ts). This is the default. It opens nothing, and needs no build.
+//   the app     the built app itself, when HANDOFF_APP_TESTS=1. It starts the real app, which
+//               puts a tray item on the screen, so only CI sets it. See AGENTS.md.
+//
+// A picture of the window is taken in headless Chrome, from the built window (app/dist) with the
+// same stand-in behind it. With HANDOFF_SCREENSHOTS set to a folder, the steps of the onboarding
+// save one there each. That needs Chrome and `npm run build` in app, and opens no window.
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
+import { AppModel } from "../app/src/model.ts";
+import { doInNode, fakeClerk, standIn, windowBuilt, windowServer, type WindowServer } from "./app-backend.ts";
+import { eventually, findChrome, launch, type Browser } from "./browser.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { newAgentKeys } from "../client/src/seal.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
 import { BIN, BIN_ARGS, messageId, relayAndMachines, until, wrapped } from "./harness.ts";
 
-const APP = process.env.HANDOFF_APP ?? join(import.meta.dirname, "../dist/Handoff.app");
-const PROGRAM = join(APP, "Contents", "MacOS", "Handoff");
-// These tests start the real app, which puts windows on the screen. They run only when asked
-// for, which CI does. See AGENTS.md.
-const skip =
-  process.env.HANDOFF_APP_TESTS !== "1" ? "starts the app on this screen; set HANDOFF_APP_TESTS=1 to run them" : process.platform !== "darwin" ? "the app is for macOS" : !existsSync(PROGRAM) ? "the app is not built: sh build-app.sh" : process.env.HANDOFF_TEST_RELAY ? "needs the tests' own relay, with sign-in" : false;
+/** Where build-app.sh leaves the app: a bundle on macOS, and the program itself elsewhere. */
+const BUILT = process.env.HANDOFF_APP ?? join(import.meta.dirname, "../dist", process.platform === "darwin" ? "Handoff.app" : process.platform === "win32" ? "Handoff.exe" : "Handoff");
+const programOf = (app: string) => (app.endsWith(".app") ? join(app, "Contents", "MacOS", "Handoff") : app);
+/** Whether these tests start the built app. */
+const REAL = process.env.HANDOFF_APP_TESTS === "1";
+if (REAL) assert.ok(existsSync(programOf(BUILT)), `HANDOFF_APP_TESTS=1 needs the built app at ${BUILT}: sh build-app.sh`);
+const skip = process.env.HANDOFF_TEST_RELAY ? "needs the tests' own relay, with sign-in" : false;
+/** For what only the built app does: its tray, its notifications, and its own log. */
+const onlyTheApp = skip || (REAL ? false : "needs the built app, which only CI starts: HANDOFF_APP_TESTS=1");
+const chrome = findChrome();
+/** For what is checked in a picture of the window. */
+const onlyWithPictures = skip || (chrome === null ? "no Chrome on this machine" : !windowBuilt() ? "the window is not built: (cd app && npm ci && npm run build)" : false);
 
 const { relay, machine } = relayAndMachines({ clerk, installScript: "#!/bin/sh\n" });
 const plain = relayAndMachines();
@@ -26,6 +45,17 @@ const updates = relayAndMachines(
   { installScript: '#!/bin/sh\nprintf \'%s\' "$HANDOFF_VERSION" > "$HANDOFF_HOME/installed-release"\n' },
   memoryStore({ latest: "v9.9.9\n" }),
 );
+
+/** The app that the client finds on a test's machine: the built one, or an empty stand-in, which is enough for the client to say that the app is there. */
+function appFor(root: string): string {
+  if (REAL) return BUILT;
+  const app = join(root, process.platform === "darwin" ? "Handoff.app" : process.platform === "win32" ? "Handoff.exe" : "Handoff.AppImage");
+  if (!existsSync(programOf(app))) {
+    mkdirSync(join(programOf(app), ".."), { recursive: true });
+    writeFileSync(programOf(app), "");
+  }
+  return app;
+}
 
 /** What the app shows of a message. One that is held has the reason, and no title and no text. */
 interface Shown {
@@ -40,10 +70,10 @@ interface Seen {
   signedIn: boolean;
   relayHasSignIn: boolean;
   email: string;
-  /** This Mac's device, as the client names it. */
+  /** This computer's device, as the client names it. */
   device: string;
   unread: number;
-  /** The conversations of this Mac's agents, newest first, each with its last message. */
+  /** The conversations of this computer's agents, newest first, each with its last message. */
   conversations: (Shown & { id: string; messages: number; unread: number; with: string })[];
   /** The messages of the conversation that is selected, oldest first. */
   messages: (Shown & { id: string; from: string; to: string; incoming: boolean; encrypted: boolean })[];
@@ -51,18 +81,18 @@ interface Seen {
   contacts: { email: string; verified: boolean; agents: { address: string; default: boolean }[] }[];
   incoming: { email: string; verified: boolean }[];
   outgoing: string[];
-  /** The agents as Devices lists them, with this Mac's device first. */
-  devices: { name: string; thisMac: boolean; agents: string[] }[];
+  /** The agents as Devices lists them, with this computer's device first. */
+  devices: { name: string; thisComputer: boolean; agents: string[] }[];
   /** default and deviceDefault are null when the relay could not be asked. */
   agents: { name: string; device: string; address: string; here: boolean; program: string; default: boolean | null; deviceDefault: boolean | null }[];
   hooks: { program: string; on: boolean }[];
-  /** The AI programs on this Mac, and those of them that have no agent here yet. */
+  /** The AI programs on this computer, and those of them that have no agent here yet. */
   programs: string[];
   unconnected: string[];
-  /** The code of this Mac's request that waits for the person, or "". */
+  /** The code of this computer's request that waits for the person, or "". */
   asking: string;
-  /** The request on show in Devices for the person to approve in the app, or {}. */
-  approval: { code?: string; address?: string; agents?: string[]; thisMac?: boolean };
+  /** The request on show for the person to approve in the app, or {}. */
+  approval: { code?: string; address?: string; agents?: string[]; thisComputer?: boolean };
   /** What the app said after approving another computer's code, or "". */
   approvedElsewhere: string;
   watcher: boolean;
@@ -73,19 +103,23 @@ interface Seen {
   exportedLogs: string;
   prompts: string[];
   problem: string;
-  /** Why the client on this Mac gave the app no answer it can use. */
+  /** Why the client on this computer gave the app no answer it can use. */
   clientProblem: string;
   notice: string;
   signInRefused: string;
   /** Whether the setup screen fills the window, and where each of its steps stands. A relay without sign-in has no signIn step. */
   onboarding: boolean;
-  steps: Partial<Record<"signIn" | "thisMac" | "otherComputers" | "people", "done" | "current" | "later">>;
+  steps: Partial<Record<"signIn" | "thisComputer" | "otherComputers" | "people", "done" | "current" | "later">>;
   /** The section the window shows once the setup screen is gone. */
   section: string;
-  /** The device that Devices shows, this Mac's unless another was selected, or "" for a Mac that is not set up. */
+  /** The device that Devices shows, this computer's unless another was selected, or "" for a computer that is not set up. */
   selectedDevice: string;
   /** The sheet on show over Devices. */
   sheet: "" | "addDevice" | "approve" | "addAI";
+  /** Whether the app's sign-in screen is on show. */
+  signingIn: boolean;
+  /** What the tray shows: the number next to its icon, or "", and its tooltip. */
+  tray: { title: string; tooltip: string };
   /** The line in Add an AI for the first program, with its invite code, and the codes that wait. */
   aiLine: string;
   waitingCodes: { device: string; lasting: boolean }[];
@@ -94,11 +128,21 @@ interface Seen {
 /** A person who is signed in, as the app sees one: a token from the sign-in service. */
 const person = (email: string, name: string) => signedIn(Date.now, email, { name, exp: Math.floor(Date.now() / 1000) + 3600 });
 
-/** Runs the app once, the way a test stands in for a person at the window. */
-function run(who: ReturnType<typeof machine>, token: string, args: string[], extra: Record<string, string> = {}): Promise<{ code: number; out: string; err: string }> {
-  const env = who.env({ HANDOFF_APP_PERSON_TOKEN: token, HANDOFF_BIN: [BIN, ...BIN_ARGS].join("\n"), HANDOFF_APP: APP, HANDOFF_SERVICE_DRY_RUN: "1", ...extra });
+type Machine = ReturnType<typeof machine>;
+
+/** The environment of one run of the app on a test's machine. */
+const environment = (who: Machine, token: string, extra: Record<string, string> = {}) =>
+  who.env({ HANDOFF_APP_PERSON_TOKEN: token, HANDOFF_BIN: [BIN, ...BIN_ARGS].join("\n"), HANDOFF_APP: appFor(relay.root), HANDOFF_SERVICE_DRY_RUN: "1", ...extra });
+
+/** Runs the app once, the way a test stands in for a person at the window: `--do <action> [<value>...]`. */
+async function run(who: Machine, token: string, args: string[], extra: Record<string, string> = {}): Promise<{ code: number; out: string; err: string }> {
+  const env = environment(who, token, extra);
+  if (!REAL) {
+    assert.equal(args[0], "--do", "in Node, the app's model does one action");
+    return doInNode(env, args[1] ?? "", args.slice(2));
+  }
   return new Promise((resolve) => {
-    execFile(PROGRAM, args, { env: env as NodeJS.ProcessEnv, encoding: "utf8", timeout: 60_000 }, (error, out, err) => {
+    execFile(programOf(BUILT), args, { env: env as NodeJS.ProcessEnv, encoding: "utf8", timeout: 60_000 }, (error, out, err) => {
       resolve({ code: error ? Number(error.code ?? 1) : 0, out, err });
     });
   });
@@ -108,27 +152,55 @@ const seenIn = (out: string) => JSON.parse(out.trim().split("\n").at(-1)!) as Se
 
 // With HANDOFF_SCREENSHOTS set to a folder, the onboarding saves a picture of the window at each
 // step there, as browser.ts does for the relay's page. CI uploads them, so that a person reviews
-// the screens of a fresh Mac without the app on their own screen.
+// the screens of a fresh computer without the app on their own screen.
 const SHOTS = process.env.HANDOFF_SCREENSHOTS || null;
+if (SHOTS) assert.equal(onlyWithPictures, false, `HANDOFF_SCREENSHOTS needs the pictures: ${onlyWithPictures}`);
 
-/** Does an action, as press does, and saves a picture of Devices after it, named for the step, when SHOTS is set. A Mac that is not set up shows its setup screen instead. */
-async function step(who: ReturnType<typeof machine>, token: string, name: string, action: string, ...values: string[]): Promise<Seen> {
+let browser: Promise<Browser> | null = null;
+let served: Promise<WindowServer> | null = null;
+after(async () => {
+  await (await browser)?.close();
+  await (await served)?.close();
+});
+
+/**
+ * Draws the window in headless Chrome after one action, on a section, and saves the picture
+ * under `name` when SHOTS is set. Gives what the action ended with, and the picture.
+ */
+async function drawn(who: Machine, token: string, name: string, section: string, action: string[], extra: Record<string, string> = {}): Promise<{ code: number; err: string; seen: Seen; picture: Buffer }> {
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const page = await (await browser).open((await served).page(environment(who, token, extra), section, action), { width: 1040, height: 680 });
+  await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), `the window for ${name}`, 60_000);
+  // The views draw what the model just told them.
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  const ended = await page.run<{ code: number; err: string; seen: Seen }>("window.__handoff");
+  const picture = await page.shot();
+  assert.deepEqual(page.problems, [], `${name}: the window reported a problem`);
+  await page.close();
+  if (SHOTS) {
+    mkdirSync(SHOTS, { recursive: true });
+    writeFileSync(join(SHOTS, `${name}.png`), picture);
+  }
+  return { ...ended, picture };
+}
+
+/** Does an action, as press does, and saves a picture of Devices after it, named for the step, when SHOTS is set. A computer that is not set up shows its setup screen instead. */
+async function step(who: Machine, token: string, name: string, action: string, ...values: string[]): Promise<Seen> {
   return stepIn("devices", who, token, name, action, ...values);
 }
 
 /** step, with a picture of another section. */
-async function stepIn(section: string, who: ReturnType<typeof machine>, token: string, name: string, action: string, ...values: string[]): Promise<Seen> {
-  const file = SHOTS ? join(SHOTS, `${name}.png`) : null;
-  if (SHOTS) mkdirSync(SHOTS, { recursive: true });
-  const result = await run(who, token, [...(file ? ["--picture", file, "--section", section] : []), "--do", action, ...values]);
-  assert.equal(result.code, 0, `${name}: ${result.err}${result.out}`);
-  if (file) assert.ok(statSync(file).size > 20_000, `${name} is more than an empty window`);
-  const seen = seenIn(result.out);
-  assert.equal(seen.clientProblem, "", `${name}: the app could not use the client`);
-  return seen;
+async function stepIn(section: string, who: Machine, token: string, name: string, action: string, ...values: string[]): Promise<Seen> {
+  if (!SHOTS) return press(who, token, action, ...values);
+  const result = await drawn(who, token, name, section, [action, ...values]);
+  assert.equal(result.code, 0, `${name}: ${result.err}${result.seen?.problem ?? ""}`);
+  assert.ok(result.picture.length > 20_000, `${name} is more than an empty window`);
+  assert.equal(result.seen.clientProblem, "", `${name}: the app could not use the client`);
+  return result.seen;
 }
 
-async function press(who: ReturnType<typeof machine>, token: string, action: string, ...values: string[]): Promise<Seen> {
+async function press(who: Machine, token: string, action: string, ...values: string[]): Promise<Seen> {
   const result = await run(who, token, ["--do", action, ...values]);
   assert.equal(result.code, 0, `${action} ${values.join(" ")}: ${result.err}${result.out}`);
   const seen = seenIn(result.out);
@@ -157,7 +229,7 @@ const bob = machine("bob");
 const anaToken = () => person("ana@acme.test", "Ana Pérez");
 const bobToken = () => person("bob@acme.test", "Bob Lee");
 
-test("signed in, the app shows the person's agents on this Mac's device, and renames them", { skip }, async () => {
+test("signed in, the app shows the person's agents on this computer's device, and renames them", { skip }, async () => {
   await setUp(ana, anaToken(), "claude", { CLAUDECODE: "1" });
   const first = await press(ana, anaToken(), "show");
   assert.deepEqual([first.signedIn, first.relayHasSignIn, first.email, first.device], [true, true, "ana@acme.test", "ana"]);
@@ -165,27 +237,31 @@ test("signed in, the app shows the person's agents on this Mac's device, and ren
   await ana.ok(["agents", "add", "codex"]);
   const second = await press(ana, anaToken(), "show");
   assert.deepEqual(second.agents.map((a) => [a.address, a.program, a.default]), [["ana@acme.test/ana/claude", "claude", true], ["ana@acme.test/ana/codex", "codex", false]]);
-  assert.deepEqual(second.devices, [{ name: "ana", thisMac: true, agents: ["claude", "codex"] }]);
+  assert.deepEqual(second.devices, [{ name: "ana", thisComputer: true, agents: ["claude", "codex"] }]);
   assert.deepEqual(second.prompts, ["claude", "codex", "grok", "muse", "openclaw", "hermes"], "the install lines for the six programs come from the relay");
 
   const renamed = await press(ana, anaToken(), "rename-agent", "ana/codex", "codex-laptop");
   assert.deepEqual(renamed.agents.map((a) => a.address), ["ana@acme.test/ana/claude", "ana@acme.test/ana/codex-laptop"]);
   await press(ana, anaToken(), "rename-agent", "ana/codex-laptop", "codex");
+
+  // Sign out works for a sign-in given from outside too, for the rest of that run.
+  const out = await press(ana, anaToken(), "sign-out");
+  assert.deepEqual([out.signedIn, out.problem], [false, ""]);
 });
 
-test("devices: the person sets this Mac up, adds an AI that came later, and approves another computer's code", { skip }, async () => {
+test("devices: the person sets this computer up, adds an AI that came later, and approves another computer's code", { skip }, async () => {
   const fay = machine("fay");
   const token = () => person("fay@acme.test", "Fay Lin");
   for (const folder of [".claude", ".codex"]) mkdirSync(join(fay.userHome, folder), { recursive: true });
   const before = await press(fay, token(), "show");
   assert.deepEqual([before.agents, before.programs, before.unconnected], [[], ["claude", "codex"], ["claude", "codex"]]);
 
-  // Set up this Mac: the client opens the relay's page, which the test reads from the file that stands in for the browser.
+  // Set up this computer: the client opens the relay's page, which the test reads from the file that stands in for the browser.
   const opened = fay.env({}).HANDOFF_OPEN_FILE!;
   const settingUp = run(fay, token(), ["--do", "set-up"]);
   const code = await until(() => (existsSync(opened) ? /\/link#([A-Z]{4}-[A-Z]{4})$/m.exec(readFileSync(opened, "utf8"))?.[1] : undefined), "the page with the code");
   const seen = (await (await asPerson(token(), "/v1/links/look", { code })).json()) as { address: string; agents: { agent: string }[] };
-  assert.deepEqual(seen.agents.map((a) => a.agent), ["claude", "codex"], "the page asks for each AI on this Mac");
+  assert.deepEqual(seen.agents.map((a) => a.agent), ["claude", "codex"], "the page asks for each AI on this computer");
   const answered = await asPerson(token(), "/v1/links/answer", { code, approve: true, address: seen.address, agents: ["claude", "codex"] });
   assert.equal(answered.status, 200, await answered.clone().text());
   const done = await settingUp;
@@ -213,34 +289,34 @@ test("devices: the person sets this Mac up, adds an AI that came later, and appr
   assert.equal(readFileSync(opened, "utf8").trim().split("\n").length, lines);
 });
 
-test("devices: the person sets this Mac up in the app, and approves another computer's code there", { skip }, async () => {
+test("devices: the person sets this computer up in the app, and approves another computer's code there", { skip }, async () => {
   const hal = machine("hal");
   const token = () => person("hal@acme.test", "Hal Ito");
   mkdirSync(join(hal.userHome, ".claude"), { recursive: true });
   mkdirSync(join(hal.userHome, ".codex"), { recursive: true });
-  // A fresh Mac opens on the setup screen. The person is signed in, so setting up this Mac is the step to take.
+  // A fresh computer opens on the setup screen. The person is signed in, so setting up this computer is the step to take.
   const fresh = await step(hal, token(), "app-1-onboarding", "show");
-  assert.deepEqual([fresh.onboarding, fresh.steps], [true, { signIn: "done", thisMac: "current", otherComputers: "later", people: "later" }]);
-  // Done leaves the setup screen for Devices. The window shows it only once this Mac is set up,
+  assert.deepEqual([fresh.onboarding, fresh.steps], [true, { signIn: "done", thisComputer: "current", otherComputers: "later", people: "later" }]);
+  // Done leaves the setup screen for Devices. The window shows it only once this computer is set up,
   // and each run starts afresh, so pressing it here changes nothing for the runs that follow.
   const left = await press(hal, token(), "finish-onboarding");
   assert.deepEqual([left.onboarding, left.section], [false, "devices"]);
-  // Set up this Mac: the request is shown in the app, in the setup screen's second step, and no browser opens.
-  const asked = await step(hal, token(), "app-2-onboarding-approve-this-mac", "set-up-here");
-  assert.deepEqual([asked.approval.address, asked.approval.agents, asked.approval.thisMac, asked.agents], ["hal@acme.test/hal", ["claude", "codex"], true, []]);
+  // Set up this computer: the request is shown in the app, in the setup screen's second step, and no browser opens.
+  const asked = await step(hal, token(), "app-2-onboarding-approve-this-computer", "set-up-here");
+  assert.deepEqual([asked.approval.address, asked.approval.agents, asked.approval.thisComputer, asked.agents], ["hal@acme.test/hal", ["claude", "codex"], true, []]);
   assert.equal(asked.approval.code, asked.asking);
-  assert.deepEqual([asked.onboarding, asked.steps.thisMac], [true, "current"]);
+  assert.deepEqual([asked.onboarding, asked.steps.thisComputer], [true, "current"]);
   assert.equal(existsSync(hal.env({}).HANDOFF_OPEN_FILE!), false, "no page was opened");
-  // The person ticks Claude Code alone and approves. This Mac is set up when the app looks again,
+  // The person ticks Claude Code alone and approves. This computer is set up when the app looks again,
   // and the setup screen stays, with the next steps and Done, until the person leaves it.
-  const approved = await step(hal, token(), "app-3-onboarding-this-mac-set-up", "approve-here", "claude");
+  const approved = await step(hal, token(), "app-3-onboarding-this-computer-set-up", "approve-here", "claude");
   assert.deepEqual([approved.agents.map((a) => [a.address, a.program]), approved.unconnected, approved.asking, approved.approval], [[["hal@acme.test/hal/claude", "claude"]], ["codex"], "", {}]);
-  assert.deepEqual([approved.onboarding, approved.steps], [true, { signIn: "done", thisMac: "done", otherComputers: "current", people: "current" }]);
+  assert.deepEqual([approved.onboarding, approved.steps], [true, { signIn: "done", thisComputer: "done", otherComputers: "current", people: "current" }]);
 
-  // This Mac is set up now, so the app opens on Devices, with no setup screen, and shows this Mac.
-  const devices = await step(hal, token(), "devices-1-this-mac", "show");
+  // This computer is set up now, so the app opens on Devices, with no setup screen, and shows this computer.
+  const devices = await step(hal, token(), "devices-1-this-computer", "show");
   assert.deepEqual([devices.onboarding, devices.selectedDevice, devices.sheet], [false, "hal", ""]);
-  assert.deepEqual(devices.devices, [{ name: "hal", thisMac: true, agents: ["claude"] }]);
+  assert.deepEqual(devices.devices, [{ name: "hal", thisComputer: true, agents: ["claude"] }]);
   // + opens Add device, with the command for another computer and the field for the code it shows.
   const adding = await step(hal, token(), "devices-2-add-device", "open-add-device");
   assert.deepEqual([adding.sheet, adding.selectedDevice], ["addDevice", "hal"]);
@@ -251,19 +327,19 @@ test("devices: the person sets this Mac up in the app, and approves another comp
   const ssh = { SSH_CONNECTION: "203.0.113.1 50000 198.51.100.1 22", CLAUDECODE: "1" };
   const code = /enter the code ([A-Z]{4}-[A-Z]{4})\n/.exec((await box.run(["setup", "--wait", "0"], undefined, ssh)).stdout)![1]!;
   const shown = await step(hal, token(), "devices-3-approve-another-computer", "review-code", code);
-  assert.deepEqual([shown.approval.address, shown.approval.agents, shown.approval.thisMac, shown.sheet], ["hal@acme.test/box", ["claude"], false, "approve"]);
+  assert.deepEqual([shown.approval.address, shown.approval.agents, shown.approval.thisComputer, shown.sheet], ["hal@acme.test/box", ["claude"], false, "approve"]);
   const there = await step(hal, token(), "devices-4-another-computer-approved", "approve-code", code);
   assert.deepEqual([there.approval, there.sheet], [{}, ""]);
   assert.match(there.approvedElsewhere, /^Approved hal@acme\.test\/box\. That computer finishes setting up by itself/);
   assert.match(await box.ok(["setup"], undefined, ssh), /Ready\. You are hal@acme\.test\/box\/claude /);
 
-  // box is in the list now, after this Mac. Selecting it shows its AI.
+  // box is in the list now, after this computer. Selecting it shows its AI.
   const selected = await step(hal, token(), "devices-5-box-selected", "select-device", "box");
   assert.deepEqual([selected.selectedDevice, selected.sheet], ["box", ""]);
-  assert.deepEqual(selected.devices, [{ name: "hal", thisMac: true, agents: ["claude"] }, { name: "box", thisMac: false, agents: ["claude"] }]);
+  assert.deepEqual(selected.devices, [{ name: "hal", thisComputer: true, agents: ["claude"] }, { name: "box", thisComputer: false, agents: ["claude"] }]);
   const nowhere = await run(hal, token(), ["--do", "select-device", "nowhere"]);
   assert.equal(nowhere.code, 1);
-  // Any AI is added with its line, here or on another computer, and this Mac's found AIs with one click.
+  // Any AI is added with its line, here or on another computer, and this computer's found AIs with one click.
   assert.equal((await step(hal, token(), "devices-6-add-an-ai", "open-add-ai")).sheet, "addAI");
   // The line carries an invite code that names no device, so it joins whatever computer the AI
   // runs on. The person picks how long it lasts, here until it is used, and can cancel it.
@@ -275,7 +351,7 @@ test("devices: the person sets this Mac up in the app, and approves another comp
   assert.match(nowhere.err, /no device nowhere/);
 });
 
-test("devices: a setup that an AI on this Mac started finishes in the app once the person approves", { skip }, async () => {
+test("devices: a setup that an AI on this computer started finishes in the app once the person approves", { skip }, async () => {
   const gus = machine("gus");
   const token = () => person("gus@acme.test", "Gus Park");
   mkdirSync(join(gus.userHome, ".claude"), { recursive: true });
@@ -290,27 +366,27 @@ test("devices: a setup that an AI on this Mac started finishes in the app once t
   await press(gus, token(), "open-waiting");
   const lines = readFileSync(opened, "utf8").trim().split("\n");
   assert.deepEqual([lines.length, lines.at(-1)], [before + 1, `${relay.url}/link#${code}`]);
-  // The person approves, and the app's next look sets this Mac up, with nothing more to do.
+  // The person approves, and the app's next look sets this computer up, with nothing more to do.
   const seen = (await (await asPerson(token(), "/v1/links/look", { code })).json()) as { address: string };
   assert.equal((await asPerson(token(), "/v1/links/answer", { code, approve: true, address: seen.address, agents: ["claude"] })).status, 200);
   const done = await press(gus, token(), "show");
   assert.deepEqual([done.asking, done.agents.map((a) => [a.address, a.program])], ["", [["gus@acme.test/gus/claude", "claude"]]]);
 });
 
-test("the app lists the person's agents that this Mac holds no key for, and the person removes one", { skip }, async () => {
+test("the app lists the person's agents that this computer holds no key for, and the person removes one", { skip }, async () => {
   const dan = machine("dan");
   const token = () => person("dan@acme.test", "Dan Ruiz");
   const byAddress = (seen: Seen) => seen.agents.map((a) => [a.address, a.here, a.program]).sort();
   await setUp(dan, token(), "claude", { CLAUDECODE: "1" });
   assert.deepEqual(byAddress(await press(dan, token(), "show")), [["dan@acme.test/dan/claude", true, "claude"]]);
 
-  // Handoff is set up again on this Mac. The relay still has the agent, and its key is gone.
+  // Handoff is set up again on this computer. The relay still has the agent, and its key is gone.
   rmSync(dan.home, { recursive: true, force: true });
   const after = await press(dan, token(), "show");
-  assert.deepEqual(byAddress(after), [["dan@acme.test/dan/claude", false, ""]], "the app lists it, and this Mac does not hold it");
-  assert.deepEqual(after.devices, [{ name: "dan", thisMac: false, agents: ["claude"] }]);
+  assert.deepEqual(byAddress(after), [["dan@acme.test/dan/claude", false, ""]], "the app lists it, and this computer does not hold it");
+  assert.deepEqual(after.devices, [{ name: "dan", thisComputer: false, agents: ["claude"] }]);
 
-  // An agent on another device has no key on this Mac either. The person, signed in, removes it.
+  // An agent on another device has no key on this computer either. The person, signed in, removes it.
   assert.equal((await asPerson(token(), "/v1/agents", { device: "laptop", agent: "codex" })).status, 201);
   assert.deepEqual(byAddress(await press(dan, token(), "show")), [["dan@acme.test/dan/claude", false, ""], ["dan@acme.test/laptop/codex", false, ""]]);
   assert.deepEqual(byAddress(await press(dan, token(), "remove-agent", "laptop/codex")), [["dan@acme.test/dan/claude", false, ""]]);
@@ -338,7 +414,7 @@ test("people: the person asks, accepts, declines, and removes in the app", { ski
   assert.deepEqual((await press(ana, anaToken(), "decline", "cara@acme.test")).incoming, []);
 });
 
-test("conversations: the app shows what this Mac's agents exchanged, decrypted by the client, as plain text", { skip }, async () => {
+test("conversations: the app shows what this computer's agents exchanged, decrypted by the client, as plain text", { skip }, async () => {
   // Both agents were set up on their machines, and the message between them is encrypted.
   const text = "Why does the backfill skip 2024?\n\n[click here](https://example.com) <b>not markup</b>";
   const question = messageId(await ana.ok(["send", "--to", "bob@acme.test", "--title", "Backfill", "--new-agent"], text, { CLAUDECODE: "1" }));
@@ -348,7 +424,7 @@ test("conversations: the app shows what this Mac's agents exchanged, decrypted b
   // A message that Bob's agent did not sign: the relay stores it as his, and Ana's client holds it.
   const forged = await bob.sendRaw("main", "ana@acme.test/ana/claude", { title: "FORGED-TITLE", body: "FORGED-CANARY" }, newAgentKeys());
 
-  // No sign-in is needed: the text comes from the client on this Mac, and the relay has none.
+  // No sign-in is needed: the text comes from the client on this computer, and the relay has none.
   const seen = await press(ana, "", "show");
   assert.deepEqual([seen.signedIn, seen.conversationsProblem], [false, ""]);
   assert.deepEqual(seen.conversations.map((c) => [c.with, c.messages, c.unread, c.title, c.text, c.held !== ""]), [
@@ -375,6 +451,18 @@ test("conversations: the app shows what this Mac's agents exchanged, decrypted b
   // Looking at it in the app is not an agent reading it.
   assert.match(await ana.ok(["inbox"], undefined, { CLAUDECODE: "1" }), /2 unread messages/);
 
+  // The person puts away what no agent can open (rule P-16): the held message is marked read, and
+  // the conversation between Ana's own agents is deleted from this computer, which marks it read.
+  const [heldThread, ownThread] = [seen.conversations[0]!.id, seen.conversations[1]!.id];
+  const marked = await press(ana, "", "mark-read", heldThread);
+  assert.deepEqual(marked.conversations.map((c) => [c.id, c.unread]), seen.conversations.map((c) => [c.id, c.id === heldThread ? 0 : 1]));
+  assert.equal(marked.unread, 2);
+  const deleted = await press(ana, "", "delete", ownThread);
+  assert.deepEqual(deleted.conversations.map((c) => c.id), [heldThread, seen.conversations[2]!.id]);
+  assert.equal(deleted.unread, 1);
+  const nothing = await run(ana, "", ["--do", "delete", "thr_nonsense"]);
+  assert.equal(nothing.code, 3, "a conversation that is not there is a problem the person is told about");
+
   const removed = await press(ana, anaToken(), "remove-contact", "bob@acme.test");
   assert.deepEqual(removed.contacts, []);
 });
@@ -384,13 +472,13 @@ test("settings: the person chooses the default agents, and renames and removes a
   const token = () => person("eva@acme.test", "Eva Lind");
   await setUp(eva, token(), "claude", { CLAUDECODE: "1" });
   await eva.ok(["agents", "add", "codex"]);
-  // Another device of Eva's with one agent, which this Mac holds no key for.
+  // Another device of Eva's with one agent, which this computer holds no key for.
   assert.equal((await asPerson(token(), "/v1/agents", { device: "laptop", agent: "claude" })).status, 201);
   const defaults = (seen: Seen) => seen.agents.map((a) => [`${a.device}/${a.name}`, a.default, a.deviceDefault]);
 
   // The first agent is the default of the identity, and the first on each device of that device.
   const start = await press(eva, token(), "show");
-  assert.deepEqual(start.devices, [{ name: "eva", thisMac: true, agents: ["claude", "codex"] }, { name: "laptop", thisMac: false, agents: ["claude"] }]);
+  assert.deepEqual(start.devices, [{ name: "eva", thisComputer: true, agents: ["claude", "codex"] }, { name: "laptop", thisComputer: false, agents: ["claude"] }]);
   assert.deepEqual(defaults(start), [["eva/claude", true, true], ["eva/codex", false, false], ["laptop/claude", false, true]]);
 
   // The person makes Codex the agent that their email reaches, and then the one that this device's address reaches.
@@ -402,10 +490,10 @@ test("settings: the person chooses the default agents, and renames and removes a
   assert.equal(unknown.code, 1);
   assert.match(unknown.err, /no agent eva\/grok/);
 
-  // Renaming this Mac's device changes the full addresses of its agents, here and on the relay.
+  // Renaming this computer's device changes the full addresses of its agents, here and on the relay.
   const renamed = await press(eva, token(), "rename-device", "eva", "studio");
   assert.equal(renamed.device, "studio");
-  assert.deepEqual(renamed.devices.map((d) => [d.name, d.thisMac]), [["studio", true], ["laptop", false]]);
+  assert.deepEqual(renamed.devices.map((d) => [d.name, d.thisComputer]), [["studio", true], ["laptop", false]]);
   assert.deepEqual(renamed.agents.map((a) => a.address), ["eva@acme.test/studio/claude", "eva@acme.test/studio/codex", "eva@acme.test/laptop/claude"]);
   assert.equal(eva.config().device, "studio");
   assert.match(await eva.ok(["whoami"], undefined, { CLAUDECODE: "1" }), /^eva@acme\.test\/studio\/claude /);
@@ -414,45 +502,57 @@ test("settings: the person chooses the default agents, and renames and removes a
   // the oldest agent that is left takes that place.
   assert.deepEqual((await press(eva, token(), "rename-device", "laptop", "travel")).devices.map((d) => d.name), ["studio", "travel"]);
   const removed = await press(eva, token(), "remove-device", "travel");
-  assert.deepEqual(removed.devices, [{ name: "studio", thisMac: true, agents: ["claude", "codex"] }]);
+  assert.deepEqual(removed.devices, [{ name: "studio", thisComputer: true, agents: ["claude", "codex"] }]);
   assert.deepEqual(defaults(removed), [["studio/claude", true, false], ["studio/codex", false, true]]);
-  // This Mac's own device is not removed from this Mac.
+  // This computer's own device is not removed from it.
   const own = await run(eva, token(), ["--do", "remove-device", "studio"]);
   assert.equal(own.code, 3);
   assert.match(seenIn(own.out).problem, /is this machine's device/);
+});
+
+test("settings: Restore to factory settings takes this computer off the account, signs the person out, and opens the setup screen", { skip }, async () => {
+  const hana = machine("hana");
+  const token = () => person("hana@acme.test", "Hana Ito");
+  await setUp(hana, token(), "claude", { CLAUDECODE: "1" });
+  assert.equal((await press(hana, token(), "show")).onboarding, false);
+
+  // This computer holds all of Gus's agents, so the relay keeps its device for the client, which
+  // could not set the email up again without a sign-in. The app removes it with the person's.
+  const reset = await press(hana, token(), "factory-reset");
+  assert.deepEqual([reset.signedIn, reset.onboarding, reset.section, reset.notice, reset.problem], [false, true, "conversations", "", ""]);
+  assert.deepEqual([reset.agents, reset.devices, reset.conversations, reset.email], [[], [], [], ""]);
+  assert.equal(existsSync(join(hana.home, "config.json")), false);
+  const profile = await fetch(`${relay.url}/v1/person`, { headers: { authorization: `Bearer ${token()}` } });
+  assert.deepEqual(((await profile.json()) as { agents: unknown[] }).agents, []);
+
+  // Set up again, it is the person's computer as before.
+  await setUp(hana, token(), "claude", { CLAUDECODE: "1" });
+  assert.deepEqual((await press(hana, token(), "show")).agents.map((a) => a.address), ["hana@acme.test/hana/claude"]);
 });
 
 test("a client whose answer the app cannot read is not taken for a missing client", { skip }, async () => {
   const odd = machine("odd");
   mkdirSync(odd.home, { recursive: true });
   // A client from another version: it answers, and not with what this app reads.
-  const other = join(odd.home, "other-client");
-  writeFileSync(other, '#!/bin/sh\necho \'{"version":"0.0.1","agents":["claude"]}\'\n');
-  chmodSync(other, 0o755);
-  const unreadable = seenIn((await run(odd, "", ["--do", "show"], { HANDOFF_BIN: other })).out);
-  assert.match(unreadable.clientProblem, /could not read what the handoff client on this Mac answered/);
+  const other = join(odd.home, "other-client.mjs");
+  writeFileSync(other, 'console.log(JSON.stringify({ version: "0.0.1", agents: ["claude"] }));\n');
+  const unreadable = seenIn((await run(odd, "", ["--do", "show"], { HANDOFF_BIN: `${process.execPath}\n${other}` })).out);
+  assert.match(unreadable.clientProblem, /could not read what the handoff client on this (Mac|PC|computer) answered: setUp is missing/);
   assert.doesNotMatch(unreadable.clientProblem, /not installed/);
   const missing = seenIn((await run(odd, "", ["--do", "show"], { HANDOFF_BIN: join(odd.home, "no-client") })).out);
-  assert.match(missing.clientProblem, /^The handoff client is not installed on this Mac/);
+  assert.match(missing.clientProblem, /^The handoff client is not installed on this (Mac|PC|computer)/);
 });
 
-test("the item in the menu bar carries the number of unread messages", { skip }, async () => {
-  // A picture of the item is wider when a number stands next to the arrows.
-  const width = async (who: ReturnType<typeof machine>, token: string) => {
-    mkdirSync(who.home, { recursive: true });
-    const file = join(who.home, "menu-bar.png");
-    const result = await run(who, token, ["--picture", file, "--menu-bar"]);
-    assert.equal(result.code, 0, `no picture of the item for ${who.home}: ${result.err}${result.out}`);
-    return readFileSync(file).readUInt32BE(16);
-  };
-  const quiet = await width(machine("zed"), person("zed@acme.test", "Zed"));
-  // Ana's agents have three unread messages from the conversations above.
-  assert.equal((await press(ana, anaToken(), "show")).unread, 3);
-  const busy = await width(ana, anaToken());
-  assert.ok(busy > quiet, `the item with unread messages is ${busy} wide, and without ${quiet}`);
+test("the tray carries the number of unread messages and of requests that wait", { skip }, async () => {
+  const quiet = await press(machine("zed"), person("zed@acme.test", "Zed"), "show");
+  assert.deepEqual(quiet.tray, { title: "", tooltip: "Handoff" });
+  // Ana's agents have one unread message from the conversations above, once she put two away.
+  const busy = await press(ana, anaToken(), "show");
+  assert.equal(busy.unread, 1);
+  assert.deepEqual(busy.tray, { title: "1", tooltip: "Handoff: 1 unread message" });
 });
 
-test("settings: the switches change this Mac through the client", { skip }, async () => {
+test("settings: the switches change this computer through the client", { skip }, async () => {
   for (const folder of [".claude", ".codex"]) mkdirSync(join(ana.userHome, folder), { recursive: true });
   const on = await press(ana, anaToken(), "hook", "codex", "on");
   assert.deepEqual(on.hooks, [{ program: "claude", on: false }, { program: "codex", on: true }]);
@@ -461,23 +561,36 @@ test("settings: the switches change this Mac through the client", { skip }, asyn
   assert.equal((await press(ana, anaToken(), "watcher", "on")).watcher, true);
   assert.equal((await press(ana, anaToken(), "watcher", "off")).watcher, false);
   assert.equal((await press(ana, anaToken(), "open-at-login", "on")).openAtLogin, true);
-  assert.match(await ana.ok(["status"], undefined, { HANDOFF_APP: APP }), /Watcher: /);
+  assert.match(await ana.ok(["status"], undefined, { HANDOFF_APP: BUILT }), /Watcher: /);
   assert.equal((await press(ana, anaToken(), "open-at-login", "off")).openAtLogin, false);
 
-  // The agent the app acts as is removed through another one on this Mac. The last one stays.
+  // The agent the app acts as is removed through another one on this computer. The last one stays.
   assert.deepEqual((await press(ana, anaToken(), "remove-agent", "ana/claude")).agents.map((a) => a.address), ["ana@acme.test/ana/codex"]);
   const last = await run(ana, anaToken(), ["--do", "remove-agent", "ana/codex"]);
   assert.equal(last.code, 3);
 });
 
-test("the window draws each section", { skip }, async () => {
+test("the window draws each section, and the sign-in screen", { skip: onlyWithPictures }, async () => {
   for (const section of ["conversations", "devices", "people", "settings"]) {
-    const file = SHOTS ? join(SHOTS, `section-${section}.png`) : join(ana.home, `${section}.png`);
-    if (SHOTS) mkdirSync(SHOTS, { recursive: true });
-    const result = await run(ana, anaToken(), ["--picture", file, "--section", section]);
-    assert.equal(result.code, 0, `${section}: ${result.err}`);
-    assert.ok(statSync(file).size > 20_000, `${section} is more than an empty window`);
+    const { code, err, picture, seen } = await drawn(ana, anaToken(), `section-${section}`, section, ["show"]);
+    assert.equal(code, 0, `${section}: ${err}`);
+    assert.equal(seen.section, section);
+    assert.ok(picture.length > 20_000, `${section} is more than an empty window`);
   }
+  // A run for a picture uses nobody's sign-in, and its sign-in screen says so.
+  const refused = await drawn(machine("sol"), "", "sign-in-refused", "conversations", ["sign-in"]);
+  assert.deepEqual([refused.code, refused.seen.signingIn, refused.seen.signedIn], [0, true, false]);
+
+  // The sign-in screen as a person has it, with a stand-in for the sign-in service: the app's
+  // own screen, with the services that the Clerk application has on, and a code by email.
+  const page = await (await browser!).open((await served!).page(environment(machine("sun"), ""), null, null, { clerk: fakeClerk(), builtInRelay: relay.url }, "window"), { width: 1040, height: 680 });
+  await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), "the window with sign-in", 60_000);
+  await page.run(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Sign in").click()`);
+  const buttons = await eventually(() => page.run<string[]>(`[...document.querySelectorAll(".sign-in button")].map((button) => button.textContent)`).then((texts) => (texts.length > 0 ? texts : null)), "the sign-in screen");
+  assert.deepEqual(buttons, ["Continue with Google", "Continue with GitHub", "Email me a code", "Cancel"]);
+  if (SHOTS) writeFileSync(join(SHOTS, "sign-in.png"), await page.shot());
+  assert.deepEqual(page.problems, []);
+  await page.close();
 });
 
 test("the person's own sign-in is not used at a relay the app was not built for", { skip }, async () => {
@@ -486,14 +599,71 @@ test("the person's own sign-in is not used at a relay the app was not built for"
   assert.match(seen.signInRefused, /^This app signs people in only at /);
 });
 
-test("on a relay without sign-in, the app works through the client, and shows this Mac's conversations", { skip }, async () => {
+// The app's own sign-in screen works through Clerk's API, which a stand-in answers here
+// (fakeClerk in app-backend.ts). So this checks the app's steps, and not Clerk: a real sign-in is
+// a person's to make. It runs the app's model with a window's rights, at the relay it counts as
+// its own, which only the stand-in for the program around the window can arrange.
+test("sign-in: a person signs in on the app's own screen, by emailed code or through a service, and this computer is then set up there", { skip }, async () => {
+  const ivo = machine("ivo");
+  mkdirSync(join(ivo.userHome, ".claude"), { recursive: true });
+  const service = fakeClerk({ "pre@acme.test": "Pre Existing" });
+  const model = new AppModel(standIn(environment(ivo, ""), { mode: "window", section: null, action: null }, { clerk: service, builtInRelay: relay.url }));
+  try {
+    await model.start();
+    assert.deepEqual([model.state.signedIn, model.canSignIn, model.state.signInRefused], [false, true, null]);
+    assert.deepEqual(model.clerk!.providers().map((provider) => provider.name), ["Google", "GitHub"], "the services that the Clerk application has on");
+    assert.deepEqual(model.stepState("signIn"), "current");
+
+    // Setting this computer up before signing in opens the sign-in screen first.
+    await model.setUpHere();
+    assert.deepEqual([model.state.signingIn, model.state.approval], [true, null]);
+    // Someone without an account gets one, and the code verifies their address.
+    const step = await model.clerk!.sendCode("ivo@acme.test");
+    assert.equal(step.kind, "sign-up");
+    await assert.rejects(model.clerk!.verify(step, "000000"), /not the one that was sent/);
+    assert.equal(model.state.signedIn, false);
+    assert.equal(await model.clerk!.verify(step, service.CODE), true);
+    // Signed in: the screen closes, the relay knows the person, and what this computer asks is on show to approve.
+    await until(() => model.state.approval !== null, "this computer's request, after sign-in");
+    assert.deepEqual([model.state.signedIn, model.state.signingIn, model.state.email], [true, false, "ivo@acme.test"]);
+    assert.deepEqual([model.state.approval!.thisComputer, model.state.approval!.request.address, model.state.approval!.ticked], [true, "ivo@acme.test/ivo", ["claude"]]);
+    await model.answerHere(true);
+    assert.deepEqual(model.agentRows.map((agent) => [agent.address, agent.here]), [["ivo@acme.test/ivo/claude", true]]);
+    assert.equal(model.state.problem, null);
+
+    // Signing out forgets the sign-in on this computer. The agents stay, because they are the machine's.
+    await model.signOut();
+    await until(() => !model.state.signedIn, "the app to be signed out");
+    assert.equal(service.forgotten, true);
+    assert.deepEqual(model.agentRows.map((agent) => agent.address), ["ivo@acme.test/ivo/claude"]);
+
+    // A service signs the person in on its own page, in the browser, and comes back through the app's address.
+    const opened = ivo.env({}).HANDOFF_OPEN_FILE!;
+    await model.clerk!.withProvider("github");
+    const page = readFileSync(opened, "utf8").trim().split("\n").at(-1)!;
+    assert.match(page, /^https:\/\/accounts\.service\.test\/sign-in\?attempt=sia_\d+&back=io\.dcspark\.handoff%3A%2F%2Fcallback$/);
+    assert.equal(await model.clerk!.callback("https://evil.example/callback?rotating_token_nonce=n1"), false, "only the app's own address finishes a sign-in");
+    assert.equal(await model.clerk!.callback("io.dcspark.handoff://callback?rotating_token_nonce=n1"), true);
+    await until(() => model.state.signedIn && model.state.email === "pre@acme.test", "the person who came back from the service");
+    assert.equal(await model.clerk!.callback("io.dcspark.handoff://callback?rotating_token_nonce=n1"), false, "the way back works once");
+
+    // Someone with an account signs in with a code, and no account is made.
+    await model.signOut();
+    assert.equal((await model.clerk!.sendCode("pre@acme.test")).kind, "sign-in");
+    assert.ok(!service.asked.slice(-3).includes("POST /client/sign_ups"));
+  } finally {
+    model.stop();
+  }
+});
+
+test("on a relay without sign-in, the app works through the client, and shows this computer's conversations", { skip }, async () => {
   const dan = plain.machine("dan");
   await dan.ok(["setup", "--email", "dan@acme.test", "--name", "Dan"]);
   const seen = await press(dan, "", "connect", "eve@acme.test", "--");
   assert.deepEqual([seen.signedIn, seen.relayHasSignIn, seen.email, seen.device, seen.outgoing, seen.conversations], [false, false, "dan@acme.test", "dan", ["eve@acme.test"], []]);
   await dan.ok(["agents", "add", "codex"], undefined, { CODEX_THREAD_ID: "t" });
   assert.deepEqual((await press(dan, "", "show")).agents.map((a) => [a.address, a.program]), [["dan@acme.test/dan/main", ""], ["dan@acme.test/dan/codex", "codex"]]);
-  // The text of a conversation needs this Mac's keys and nobody's sign-in.
+  // The text of a conversation needs this computer's keys and nobody's sign-in.
   await dan.ok(["send", "--to", "codex", "--title", "Note"], "no sign-in, and still private");
   assert.deepEqual((await press(dan, "", "show")).conversations.map((c) => [c.with, c.messages, c.unread, c.title, c.text, c.held]), [["dan/main and dan/codex", 1, 1, "Note", "no sign-in, and still private", ""]]);
 });
@@ -512,7 +682,8 @@ test("an app opened from inside an AI is no AI: it shows the conversations, and 
   assert.deepEqual(seen.conversations.map((c) => [c.title, c.text]), [["Note", "read in the app"]]);
 
   const logs = join(kim.home, "logs");
-  assert.match(readFileSync(join(logs, "app.log"), "utf8"), /launch: Handoff \S+, pid \d+, .*removed agent variables: CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, CODEX_THREAD_ID\n/);
+  // The app says at launch which variables it removed. That line is the built app's own.
+  if (REAL) assert.match(readFileSync(join(logs, "app.log"), "utf8"), /launch: Handoff \S+, pid \d+, .*removed agent variables: CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, CODEX_THREAD_ID\n/);
   const state = JSON.parse(readFileSync(join(logs, "app-state.json"), "utf8")) as { setUp: boolean; signedIn: boolean; lastRefresh: string };
   assert.deepEqual([state.setUp, state.signedIn, typeof state.lastRefresh], [true, false, "string"]);
   // Settings' Export logs: a machine without Downloads gets the file in the logs folder.
@@ -522,7 +693,7 @@ test("an app opened from inside an AI is no AI: it shows the conversations, and 
   assert.ok(!exported.includes(kim.config().agents.main!.token), "the export holds no token");
 });
 
-test("the watcher's notification is shown by the app", { skip }, async () => {
+test("the watcher's notification is shown by the app", { skip: onlyTheApp }, async () => {
   const fay = plain.machine("fay");
   const gus = plain.machine("gus");
   await fay.ok(["setup", "--email", "fay@acme.test", "--name", "Fay"]);
@@ -531,7 +702,7 @@ test("the watcher's notification is shown by the app", { skip }, async () => {
   // Under test the app writes the notification to a file, as the client does, and its trace
   // says that it was the app.
   const trace = join(fay.home, "trace.log");
-  await fay.ok(["watch", "--once"], undefined, { HANDOFF_APP: APP, HANDOFF_TRACE_FILE: trace });
+  await fay.ok(["watch", "--once"], undefined, { HANDOFF_APP: BUILT, HANDOFF_TRACE_FILE: trace });
   assert.equal(readFileSync(fay.notifications, "utf8"), "1 new contact request\n");
   assert.match(readFileSync(trace, "utf8"), /^notify: written to /);
 
@@ -541,7 +712,8 @@ test("the watcher's notification is shown by the app", { skip }, async () => {
   assert.match(bare.err, /usage: Handoff --notify <text>/);
 });
 
-test("updates: the app finds a newer release and has the client install it", { skip }, async () => {
+// The relays of this test serve an installer that is a line of sh, which Windows does not run.
+test("updates: the app finds a newer release and has the client install it", { skip: skip || (process.platform === "win32" ? "the stand-in for the installer is a shell script" : false) }, async () => {
   const hal = updates.machine("hal");
   await hal.ok(["setup", "--email", "hal@acme.test", "--name", "Hal"]);
   assert.equal((await press(hal, "", "show")).update, "unknown");

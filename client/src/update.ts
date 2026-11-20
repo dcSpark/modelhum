@@ -1,16 +1,16 @@
-// `handoff update` brings this machine to the latest release: the client, the skill, and on
-// macOS the Handoff app when the machine has it. `handoff update --check` only says whether
-// there is a newer one.
+// `handoff update` brings this machine to the latest release: the client, the skills, and the
+// Handoff app when the machine has it. `handoff update --check` only says whether there is a
+// newer one.
 //
 // The relay this machine uses says which release is the latest, and serves the installer the
-// machine was installed with. The update runs that installer for that release, so it does what
-// installing again would do: it downloads the release's files, checks them against the
-// release's checksums, and puts them in place. Then it restarts the background watcher, which
-// would otherwise keep running the old client.
+// machine was installed with: install.sh, or install.ps1 on Windows. The update runs that
+// installer for that release, so it does what installing again would do: it downloads the
+// release's files, checks them against the release's checksums, and puts them in place. Then it
+// restarts the background watcher, which would otherwise keep running the old client.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { api, BUILT_IN_RELAY, checkRelayUrl, Exit, EXIT, flag, home, loadStored, only, out, VERSION, type Args } from "./lib.ts";
 import { watcherState } from "./notices.ts";
@@ -85,8 +85,11 @@ async function look(pending: ReturnType<typeof interrupted>, current: string): P
   return { relay, current, latest, available: isNewer(tag, current) || (pending?.tag === tag && latest === current) };
 }
 
+/** The app's program as the installer of each system puts it in the state folder. */
+const INSTALLED_APP: Partial<Record<NodeJS.Platform, string>> = { darwin: "Handoff.app/Contents/MacOS/Handoff", win32: "Handoff.exe", linux: "Handoff.AppImage" };
+
 function installedVersion(): string | null {
-  const bin = join(home(), "bin", "handoff");
+  const bin = join(home(), "bin", platform() === "win32" ? "handoff.exe" : "handoff");
   const ran = spawnSync(bin, ["version"], { encoding: "utf8", timeout: 5000 });
   if ((ran.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
   if (ran.status !== 0 || !ran.stdout.trim()) throw new Exit(EXIT.refused, `could not read the installed client version at ${bin}`);
@@ -109,15 +112,19 @@ export async function update(args: Args): Promise<void> {
     return out(current === latest ? `This machine has Handoff ${current}, which is the latest release.` : `This machine has Handoff ${current}. The latest release is ${latest}, so there is nothing to update.`);
   }
 
-  const script = await text(`${relay}/install.sh`, "the installer");
+  // Windows has no sh. Its installer is the same steps in PowerShell.
+  const windows = platform() === "win32";
+  const name = windows ? "install.ps1" : "install.sh";
+  const script = await text(`${relay}/${name}`, "the installer");
   const folder = mkdtempSync(join(tmpdir(), "handoff-update-"));
   try {
-    const file = join(folder, "install.sh");
+    const file = join(folder, name);
     writeFileSync(file, script, { mode: 0o700 });
-    const hasApp = (!process.env.HANDOFF_NO_APP || process.env.HANDOFF_NO_APP === "0") && (pending?.app ?? existsSync(join(home(), "Handoff.app/Contents/MacOS/Handoff")));
+    const hasApp = (!process.env.HANDOFF_NO_APP || process.env.HANDOFF_NO_APP === "0") && (pending?.app ?? existsSync(join(home(), INSTALLED_APP[platform()] ?? INSTALLED_APP.linux!)));
     // The installer is told which release to install, so that it is the one that was found.
     const env = { ...process.env, HANDOFF_VERSION: `v${latest}`, HANDOFF_UPDATE_FROM: start ?? "", HANDOFF_HOME: home(), HANDOFF_NO_APP: hasApp ? "0" : "1" };
-    const ran = spawnSync("sh", [file], { env, encoding: "utf8", timeout: INSTALL_MINUTES * 60_000 });
+    const [command, args] = windows ? ["powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file]] : ["sh", [file]];
+    const ran = spawnSync(command!, args as string[], { env, encoding: "utf8", timeout: INSTALL_MINUTES * 60_000, windowsHide: true });
     if (ran.status !== 0) {
       const said = `${ran.stderr ?? ""}${ran.stdout ?? ""}`.trim();
       throw new Exit(EXIT.network, `the installer did not finish. Run handoff update again to finish installing ${latest}.${said ? `\n${said}` : ""}`);
@@ -128,7 +135,7 @@ export async function update(args: Args): Promise<void> {
 
   // A watcher that runs as a background service is still the old client. The new one restarts it.
   let watcher = "";
-  const installed = join(home(), "bin", "handoff");
+  const installed = join(home(), "bin", windows ? "handoff.exe" : "handoff");
   if (watcherState().service && existsSync(installed)) {
     const restarted = spawnSync(installed, ["watch", "install"], { encoding: "utf8", timeout: 60_000 });
     watcher = restarted.status === 0 ? " The background watcher was restarted." : " The background watcher still runs the old version. Restart it with: handoff watch install";

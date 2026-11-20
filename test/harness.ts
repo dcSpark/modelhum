@@ -50,6 +50,18 @@ export async function until<T>(check: () => T | null | undefined | false, what: 
   }
 }
 
+/**
+ * What a simulated machine needs on Windows besides the rest. Windows names the person's folder
+ * in USERPROFILE, and a program does not start without the system's own variables. What starts
+ * at login is a value in the registry, which no folder keeps apart, so each machine gets a key
+ * of its own under one that only the tests use.
+ */
+function windows(name: string, userHome: string): Record<string, string | undefined> {
+  if (process.platform !== "win32") return {};
+  const kept = Object.fromEntries(["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "TEMP", "TMP", "ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].map((variable) => [variable, process.env[variable]]));
+  return { ...kept, USERPROFILE: userHome, APPDATA: join(userHome, "AppData", "Roaming"), HANDOFF_WINDOWS_RUN_KEY: `HKCU\\Software\\dcSpark\\HandoffTests\\${process.pid}-${name}` };
+}
+
 /** Starts a relay for this test file and returns a factory of simulated machines. With files, the relay holds releases. */
 export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: FileStore, [bin, binArgs]: [string, string[]] = [BIN, BIN_ARGS]) {
   const root = mkdtempSync(join(tmpdir(), "handoff-test-"));
@@ -85,6 +97,7 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
     const environment = (extra: Record<string, string>) => ({
       PATH: process.env.PATH,
       HOME: userHome,
+      ...windows(name, userHome),
       HANDOFF_HOME: home,
       HANDOFF_DEVICE: name,
       HANDOFF_RELAY: relay.url,

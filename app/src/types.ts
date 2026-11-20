@@ -1,0 +1,335 @@
+// What the handoff client on this computer says, and what the relay says.
+//
+// The client prints JSON for the app in two places. `handoff status --json` says how this
+// computer is set up, in the shape that the comment above Status in client/src/menu.ts gives.
+// `handoff conversations --json` gives the conversations of this computer's agents, which only
+// this computer can decrypt, in the shape at the top of client/src/conversations.ts. The readers
+// here are those two shapes, so a change to either is made in one place.
+//
+// An answer is read field by field. When a field is not there, or is of another kind, the app
+// says which one, because that is what tells a client of another version from no client at all.
+
+// ---- reading an answer ----------------------------------------------------------------------
+
+/** An answer that is not in the form this app reads. `part` names the field, such as "agents[0].device is missing". */
+export class Unreadable extends Error {
+  readonly part: string;
+  constructor(part: string) {
+    super(part);
+    this.part = part;
+  }
+}
+
+/** Reads one value of an answer, and says where it is when it cannot. */
+export type Reader<T> = (value: unknown, path: string) => T;
+
+const wrongKind = (path: string) => new Unreadable(`${path || "the answer"} is not of the kind the app expects`);
+
+function required<T>(kind: (value: unknown) => value is T): Reader<T> {
+  return (value, path) => {
+    if (value === undefined) throw new Unreadable(`${path || "the answer"} is missing`);
+    if (!kind(value)) throw wrongKind(path);
+    return value;
+  };
+}
+
+const text = required((value): value is string => typeof value === "string");
+const flag = required((value): value is boolean => typeof value === "boolean");
+const count = required((value): value is number => typeof value === "number" && Number.isFinite(value));
+
+/** A field that may be left out or null. */
+const maybe =
+  <T>(read: Reader<T>): Reader<T | null> =>
+  (value, path) =>
+    value === undefined || value === null ? null : read(value, path);
+
+const list =
+  <T>(read: Reader<T>): Reader<T[]> =>
+  (value, path) => {
+    if (value === undefined) throw new Unreadable(`${path || "the answer"} is missing`);
+    if (!Array.isArray(value)) throw wrongKind(path);
+    return value.map((item, index) => read(item, `${path}[${index}]`));
+  };
+
+const shape =
+  <T>(fields: { [K in keyof T]: Reader<T[K]> }): Reader<T> =>
+  (value, path) => {
+    if (value === undefined) throw new Unreadable(`${path || "the answer"} is missing`);
+    if (typeof value !== "object" || value === null || Array.isArray(value)) throw wrongKind(path);
+    const read = {} as T;
+    for (const key of Object.keys(fields) as (keyof T & string)[]) {
+      read[key] = fields[key]((value as Record<string, unknown>)[key], path ? `${path}.${key}` : key);
+    }
+    return read;
+  };
+
+/** Reads what a command printed as JSON. Throws Unreadable with the part that could not be read. */
+export function parse<T>(read: Reader<T>, printed: string): T {
+  let value: unknown;
+  try {
+    value = JSON.parse(printed);
+  } catch {
+    throw new Unreadable("it is not JSON");
+  }
+  return read(value, "");
+}
+
+// ---- how this computer is set up ------------------------------------------------------------
+
+/** One of a person's agents, as the relay lists it and as the client lists a contact's. */
+export interface AgentAddress {
+  device: string;
+  agent: string;
+  /** The full address: email/device/agent. */
+  address: string;
+  /** Whether the person's email reaches it, and whether its device's address does. */
+  default: boolean;
+  deviceDefault: boolean;
+}
+
+const agentAddress = shape<AgentAddress>({ device: text, agent: text, address: text, default: flag, deviceDefault: flag });
+
+export interface Person {
+  email: string;
+  name: string | null;
+  agents: AgentAddress[] | null;
+  verified: boolean | null;
+}
+
+const person = shape<Person>({ email: text, name: maybe(text), agents: maybe(list(agentAddress)), verified: maybe(flag) });
+
+export interface ContactList {
+  contacts: Person[];
+  incoming: Person[];
+  outgoing: Person[];
+}
+
+export const contactList = shape<ContactList>({ contacts: list(person), incoming: list(person), outgoing: list(person) });
+
+/** One of the person's agents, on this computer or on another device. */
+export interface StatusAgent {
+  name: string;
+  device: string;
+  address: string;
+  /** Whether this computer holds its key, so that a program here can act as it. */
+  here: boolean;
+  program: string | null;
+  unread: number | null;
+  /** Whether the person's email reaches it, and whether its device's address does. Both are null when the client could not ask the relay. */
+  default: boolean | null;
+  deviceDefault: boolean | null;
+}
+
+export interface Hook {
+  program: string;
+  name: string;
+  present: boolean;
+  on: boolean;
+}
+
+/** A request of this computer that waits for the person to approve it on the relay's page. */
+export interface Asking {
+  code: string;
+  page: string;
+  expires: number;
+}
+
+export interface ClientStatus {
+  version: string;
+  /** Whether this computer has an agent. */
+  setUp: boolean;
+  reachable: boolean;
+  problem: string | null;
+  relay: string | null;
+  email: string | null;
+  name: string | null;
+  /** This computer's device name. On one that is not set up, the name it would take. */
+  device: string;
+  /** The agent that the client acts as when the app runs it. */
+  you: string | null;
+  /** Unread messages across this computer's agents. */
+  unread: number;
+  agents: StatusAgent[];
+  contacts: Person[];
+  incoming: Person[];
+  outgoing: Person[];
+  hooks: Hook[];
+  /** The AI programs on this computer, whether or not they have an agent. Null from a client before 0.5.3. */
+  programs: string[] | null;
+  /** The request that waits for the person, which `handoff status` finishes once they approve. */
+  asking: Asking | null;
+  watcher: { running: boolean; service: boolean };
+  /** Whether the app is installed where the client finds it, and whether it opens at login. */
+  menu: { available: boolean; atLogin: boolean };
+}
+
+export const clientStatus = shape<ClientStatus>({
+  version: text,
+  setUp: flag,
+  reachable: flag,
+  problem: maybe(text),
+  relay: maybe(text),
+  email: maybe(text),
+  name: maybe(text),
+  device: text,
+  you: maybe(text),
+  unread: count,
+  agents: list(shape<StatusAgent>({ name: text, device: text, address: text, here: flag, program: maybe(text), unread: maybe(count), default: maybe(flag), deviceDefault: maybe(flag) })),
+  contacts: list(person),
+  incoming: list(person),
+  outgoing: list(person),
+  hooks: list(shape<Hook>({ program: text, name: text, present: flag, on: flag })),
+  programs: maybe(list(text)),
+  asking: maybe(shape<Asking>({ code: text, page: text, expires: count })),
+  watcher: shape({ running: flag, service: flag }),
+  menu: shape({ available: flag, atLogin: flag }),
+});
+
+// ---- conversations --------------------------------------------------------------------------
+
+/** The sender or the reader of a message. The device and the agent are null, and the address is the email, when the relay no longer knows the agent. */
+export interface Side {
+  email: string;
+  name: string | null;
+  device: string | null;
+  agent: string | null;
+  address: string;
+  verified: boolean;
+}
+
+const side = shape<Side>({ email: text, name: maybe(text), device: maybe(text), agent: maybe(text), address: text, verified: flag });
+
+/**
+ * What the app may show of a message. A message that the client holds back has a reason and
+ * nothing that a sender wrote, so no view can show its text by mistake.
+ */
+export type Content = { held: string } | { title: string; text: string };
+
+export interface Message {
+  id: string;
+  thread: string;
+  at: number;
+  /** queued, delivered, read, or undelivered. */
+  state: string;
+  from: Side;
+  to: Side;
+  /** Whether it is for an agent on this computer. */
+  incoming: boolean;
+  /** False for a message from before Handoff encrypted messages, which the relay could read. */
+  encrypted: boolean;
+  content: Content;
+}
+
+interface PrintedMessage extends Omit<Message, "content"> {
+  title: string | null;
+  held: string | null;
+  preview: string | null;
+  body: string | null;
+}
+
+const printedMessage = shape<PrintedMessage>({
+  id: text,
+  thread: text,
+  at: count,
+  state: text,
+  from: side,
+  to: side,
+  incoming: flag,
+  encrypted: flag,
+  title: maybe(text),
+  held: maybe(text),
+  preview: maybe(text),
+  body: maybe(text),
+});
+
+/** The title, and the text: all of it in one conversation, its first line in a list. */
+const message: Reader<Message> = (value, path) => {
+  const { title, held, preview, body, ...rest } = printedMessage(value, path);
+  return { ...rest, content: held !== null ? { held } : { title: title ?? "", text: body ?? preview ?? "" } };
+};
+
+export interface Conversation {
+  id: string;
+  messages: number;
+  /** The messages for this computer's agents that they have not read. */
+  unread: number;
+  last: Message;
+}
+
+export const conversationList = shape<{ conversations: Conversation[] }>({ conversations: list(shape<Conversation>({ id: text, messages: count, unread: count, last: message })) });
+export const conversationDetail = shape<{ messages: Message[] }>({ messages: list(message) });
+
+/** What `handoff update --check --json` prints. */
+export const updateFound = shape<{ latest: string; available: boolean }>({ latest: text, available: flag });
+
+// ---- what the relay says --------------------------------------------------------------------
+
+export interface InstallPrompt {
+  id: string;
+  name: string;
+  prompt: string;
+}
+
+export interface RelayConfig {
+  version: string;
+  /** "sign-in" when people sign in to make an account, else "join-code" or "open". */
+  signUp: string;
+  clerk: { publishableKey: string | null; issuer: string } | null;
+  /** How Handoff is installed from this relay. `windows` is the command for PowerShell, or null on a relay that has none. */
+  install: { command: string; windows: string | null; prompts: InstallPrompt[] } | null;
+}
+
+export const relayConfig = shape<RelayConfig>({
+  version: text,
+  signUp: text,
+  clerk: maybe(shape({ publishableKey: maybe(text), issuer: text })),
+  install: maybe(shape({ command: text, windows: maybe(text), prompts: list(shape<InstallPrompt>({ id: text, name: text, prompt: text })) })),
+});
+
+export const personProfile = shape<{ email: string; name: string; agents: AgentAddress[] }>({ email: text, name: text, agents: list(agentAddress) });
+
+/**
+ * What a computer's request asks for, as the relay shows it to the signed-in person (rule A-18):
+ * the computer it becomes, and an agent for each AI program found there.
+ */
+export interface LinkRequest {
+  /** The computer's address that the person approves. */
+  address: string;
+  /** The computer's name, and the one it asked for, which differ when another machine has that name. */
+  device: string;
+  asked: string;
+  agents: { agent: string; program: string | null; address: string }[];
+  /** How many of them the person can still approve, when the account has room for fewer than all. */
+  maxAgents: number | null;
+}
+
+export const linkRequest = shape<LinkRequest>({ address: text, device: text, asked: text, agents: list(shape({ agent: text, program: maybe(text), address: text })), maxAgents: maybe(count) });
+
+/**
+ * An invite code that the app made for the line in Add an AI (rule A-13). id is null when the
+ * client made it, on a relay where the person does not sign in. expires is when it stops
+ * working, in milliseconds, or null when it lasts until it is used.
+ */
+export interface InviteCode {
+  code: string;
+  id: string | null;
+  expires: number | null;
+}
+
+export const inviteCode = shape<InviteCode>({ code: text, id: maybe(text), expires: maybe(count) });
+
+/** An invite code that waits to be used, as the relay lists it. The code itself is not kept. */
+export interface WaitingCode {
+  id: string;
+  device: string | null;
+  expires: number | null;
+  made: number;
+}
+
+export const waitingCodes = shape<{ invites: WaitingCode[] }>({ invites: list(shape<WaitingCode>({ id: text, device: maybe(text), expires: maybe(count), made: count })) });
+
+/**
+ * What `handoff reset --yes --json` prints (rule A-22). relay is what became of this computer's
+ * devices on the relay, devices their names, and kept, when the relay kept them, why.
+ */
+export const resetDone = shape<{ relay: string; devices: string[]; kept: string | null }>({ relay: text, devices: list(text), kept: maybe(text) });

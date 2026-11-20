@@ -1,7 +1,9 @@
 name: CI
 
-# On main, and when started by hand, the macOS job also signs the app with the Developer ID and
-# has Apple notarize it, when the repository has the Apple secrets. That is how signing is
+# The app is built for each system by the Build workflow (build.yml): on a pull request for three
+# targets, darwin-arm64, linux-x64 and windows-x64, and on main and when started by hand for all
+# six. On main, and when started by hand, the macOS builds are also signed with the Developer ID
+# and notarized by Apple, when the repository has the Apple secrets. That is how signing is
 # checked before a release needs it: gh workflow run CI --ref main
 
 on:
@@ -99,6 +101,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      - name: Typecheck the app's window
+        working-directory: app
+        run: |
+          npm ci
+          npm run typecheck
 
   # The test files are dealt out over the jobs of this list. --test-shard deals out whatever the
   # pattern finds, a new file included.
@@ -128,7 +135,27 @@ jobs:
           cache: npm
       - run: npm ci
       - uses: ./.github/actions/chrome
+      # test/app.test.ts runs the app's own code, and draws its window in headless Chrome, which
+      # needs the window built.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Build the app's window
+        working-directory: app
+        run: |
+          npm ci
+          npm run build
       - run: node --test --test-reporter=spec --test-shard=${{ matrix.part }}/${{ strategy.job-total }} 'test/**/*.test.ts'
+        env:
+          HANDOFF_SCREENSHOTS: ${{ runner.temp }}/screenshots
+      # The app's window at each step of the onboarding on a fresh computer, from the job that ran
+      # the app's tests, for a person to review.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots-app-${{ matrix.part }}
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: ignore
 
   # The models of spec/ are checked in three ways, and none needs another's result. The jobs
   # below are one for each way and each model.
@@ -279,7 +306,7 @@ jobs:
           node-version: 26
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.2.20
+          bun-version: 1.4.4
       # The file name matches a release build, so anything that depends on the name is tested
       # here. The runner is x64 or arm64, and the name says which.
       - name: Build the client for this runner
@@ -303,100 +330,23 @@ jobs:
       - name: Check the installer
         run: sh test/install-check.sh "$CLIENT_BINARY"
 
-  # dcSpark's own Mac. The app is built there. Its tests run there only when asked: see the step.
+  # The app and the client for each system, built by build.yml on dcSpark's own runners: the Mac
+  # for macOS, and Linux runners for Linux and Windows. See there for what each runs. dcSpark
+  # has no Windows runner, so the Windows builds run nowhere, unless the repository variable
+  # HANDOFF_WINDOWS_TESTS_ON_GITHUB is "yes": then runners of GitHub's test them.
   app:
-    name: Handoff app (macOS)
-    runs-on: [self-hosted, macos]
+    name: Handoff app
     needs: changes
     if: needs.changes.outputs.app == 'true'
-    defaults:
-      run:
-        # The Mac's runner is in a folder whose name has a space, and the runner gives a step's
-        # script to the shell by its path with no quotes around it. This is the shell that a step
-        # gets when it names none, with the quotes.
-        shell: bash -e "{0}"
-    env:
-      # "yes" when the repository has the Apple certificate, and this is not a pull request.
-      APPLE_SIGNING: ${{ secrets.APPLE_CERTIFICATE != '' && github.event_name != 'pull_request' && 'yes' || 'no' }}
-    steps:
-      # The app's package needs Xcode 26 or later. A machine can carry several, named as GitHub's
-      # image names them, and then the newest is used. The choice is for this job alone: the
-      # machine's own stays as it is. This is the first step because, on a Mac where no Xcode is
-      # chosen, git and xcodebuild each ask on its screen to install the developer tools. The step
-      # ends the job before either runs.
-      - name: Use the newest released Xcode
-        run: |
-          newest=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
-          chosen=$(xcode-select -p 2>/dev/null || true)
-          if [ -n "$newest" ]; then
-            export DEVELOPER_DIR="$newest/Contents/Developer"
-          elif [ "${chosen%.app/Contents/Developer}" != "$chosen" ]; then
-            : # The machine's own choice is an Xcode.
-          elif [ -d /Applications/Xcode.app ]; then
-            export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
-          else
-            echo "::error::This Mac has no Xcode in /Applications. The app's package needs Xcode 26 or later."
-            exit 1
-          fi
-          if [ -n "${DEVELOPER_DIR:-}" ]; then echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"; fi
-          xcodebuild -version
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-      # Sets HANDOFF_SIGNING_IDENTITY, which the app's build signs with.
-      - name: Put the Apple certificate in a keychain
-        if: env.APPLE_SIGNING == 'yes'
-        run: sh .github/scripts/import-apple-certificate.sh
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-      - name: Build the app
-        run: sh build-app.sh "" dist
-      - name: Check client lookup with a custom install directory
-        run: sh test/check-app-client-path.sh
-      # The tests start the real app, which shows on the screen of whoever is at the Mac, and
-      # AGENTS.md says never to do that on a person's machine. GitHub's runner is nobody's.
-      # dcSpark's own Mac may be somebody's, so there they run only when the repository variable
-      # HANDOFF_APP_TESTS_ON_OWN_MAC is "yes". Without it the job says that they did not run.
-      - name: Run its tests against the client's source
-        if: runner.environment == 'github-hosted' || vars.HANDOFF_APP_TESTS_ON_OWN_MAC == 'yes'
-        env:
-          HANDOFF_APP_TESTS: "1"
-          HANDOFF_SCREENSHOTS: ${{ runner.temp }}/screenshots
-        run: node --test --test-reporter=spec test/app.test.ts
-      - name: Say that the app's tests did not run
-        if: runner.environment != 'github-hosted' && vars.HANDOFF_APP_TESTS_ON_OWN_MAC != 'yes'
-        run: echo "::warning::The app was built, and its tests did not run, because they start the real app on this Mac's screen. To run them here, set the repository variable HANDOFF_APP_TESTS_ON_OWN_MAC to yes."
-      # The app's window at each step of the onboarding on a fresh Mac, for a person to review.
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: screenshots-app
-          path: ${{ runner.temp }}/screenshots
-          if-no-files-found: ignore
-      - name: Have Apple notarize the app
-        if: env.APPLE_SIGNING == 'yes'
-        run: sh notarize-app.sh dist/Handoff.app
-        env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      # The app as a release would ship it, to download and open on another Mac.
-      - name: Pack the app
-        run: ditto -c -k --keepParent dist/Handoff.app dist/Handoff-darwin-arm64.zip
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Handoff-darwin-arm64
-          path: dist/Handoff-darwin-arm64.zip
-          retention-days: 7
-          if-no-files-found: error
-      # The runner is a Mac that keeps its folders, and its account's keychains, from job to job.
-      # A built Handoff.app left here is one that macOS can start in place of an installed one.
-      - name: Take the built app and the certificate off this machine
-        if: always()
-        run: |
-          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$PWD/dist/Handoff.app" > /dev/null 2>&1 || true
-          rm -rf dist/Handoff.app
-          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" > /dev/null 2>&1 || true
+    uses: ./.github/workflows/build.yml
+    secrets: inherit
+    with:
+      targets: >-
+        ${{ github.event_name == 'pull_request'
+          && '[{"target":"darwin-arm64","runner":["self-hosted","macos"],"native":true},{"target":"linux-x64","runner":["self-hosted","linux","x64"],"native":true},{"target":"windows-x64","runner":["self-hosted","linux"],"native":false}]'
+          || '[{"target":"darwin-arm64","runner":["self-hosted","macos"],"native":true},{"target":"darwin-x64","runner":["self-hosted","macos"],"native":false},{"target":"linux-x64","runner":["self-hosted","linux","x64"],"native":true},{"target":"linux-arm64","runner":["self-hosted","linux","arm64"],"native":true},{"target":"windows-x64","runner":["self-hosted","linux"],"native":false},{"target":"windows-arm64","runner":["self-hosted","linux"],"native":false}]' }}
+      sign: ${{ github.event_name != 'pull_request' }}
+      windows-tests: >-
+        ${{ vars.HANDOFF_WINDOWS_TESTS_ON_GITHUB != 'yes' && '[]'
+          || github.event_name == 'pull_request' && '[{"target":"windows-x64","runner":"windows-latest"}]'
+          || '[{"target":"windows-x64","runner":"windows-latest"},{"target":"windows-arm64","runner":"windows-11-arm"}]' }}

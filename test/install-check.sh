@@ -1,10 +1,11 @@
 #!/bin/sh
 # Checks install.sh against a release directory built from a local binary, with a
 # throwaway home directory.
-# Usage: sh test/install-check.sh <path to a built handoff binary> [<path to a built Handoff.app>]
+# Usage: sh test/install-check.sh <path to a built handoff binary> [<path to the built app>]
+# The app is Handoff.app on macOS and Handoff.AppImage on Linux. Windows has install-check.ps1.
 set -eu
 cd "$(dirname "$0")/.."
-binary="${1:?usage: install-check.sh <path to a built handoff binary> [<path to a built Handoff.app>]}"
+binary="${1:?usage: install-check.sh <path to a built handoff binary> [<path to the built app>]}"
 app="${2:-}"
 
 case "$(uname -s)" in Darwin) os=darwin ;; *) os=linux ;; esac
@@ -23,8 +24,16 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/release" "$work/home/.claude" "$work/home/.codex" "$work/home2/.claude" "$work/home3/.grok" "$work/home3/.hermes" "$work/home4/.config/muse" "$work/home5"
 cp "$binary" "$work/release/$asset"
 cp skill/SKILL.md skill/create-channel-here.SKILL.md skill/connect-to-channel.SKILL.md "$work/release/"
-if [ -n "$app" ]; then ditto -c -k --keepParent "$app" "$work/release/Handoff-$os-$arch.zip"; fi
+# The app as a release holds it, and as the installer leaves it in Handoff's folder.
+case "$os" in
+  darwin) packed="Handoff-$os-$arch.zip"; installed=Handoff.app ;;
+  *) packed="Handoff-$os-$arch.AppImage"; installed=Handoff.AppImage ;;
+esac
+if [ -n "$app" ] && [ "$os" = darwin ]; then ditto -c -k --keepParent "$app" "$work/release/$packed"; fi
+if [ -n "$app" ] && [ "$os" = linux ]; then cp "$app" "$work/release/$packed"; fi
 (cd "$work/release" && sha256 * > checksums.txt)
+# On Linux the app is installed where the machine shows a desktop. This stands in for one.
+if [ "$os" = linux ]; then DISPLAY="${DISPLAY:-:99}" && export DISPLAY; fi
 
 # This home had a watcher from an earlier install, so the installer says how to restart it.
 mkdir -p "$work/home/Library/LaunchAgents" "$work/home/.config/systemd/user"
@@ -34,11 +43,16 @@ echo "$said"
 echo "$said" | grep -q "Restart it with: .*handoff watch install"
 "$work/home/.handoff/bin/handoff" version >/dev/null
 if [ -n "$app" ]; then
-  cmp -s "$app/Contents/MacOS/Handoff" "$work/home/.handoff/Handoff.app/Contents/MacOS/Handoff"
-  codesign --verify --deep "$work/home/.handoff/Handoff.app"
+  if [ "$os" = darwin ]; then
+    cmp -s "$app/Contents/MacOS/Handoff" "$work/home/.handoff/Handoff.app/Contents/MacOS/Handoff"
+    codesign --verify --deep "$work/home/.handoff/Handoff.app"
+  else
+    cmp -s "$app" "$work/home/.handoff/Handoff.AppImage"
+    test -x "$work/home/.handoff/Handoff.AppImage"
+  fi
   HOME="$work/home" "$work/home/.handoff/bin/handoff" status --json | grep -q '"available": true'
-  echo "ok: the Handoff app was installed where the client finds it, with its signature intact"
-elif [ -e "$work/home/.handoff/Handoff.app" ]; then
+  echo "ok: the Handoff app was installed where the client finds it, as the release has it"
+elif [ -e "$work/home/.handoff/$installed" ]; then
   echo "FAILED: an app was installed from a release that has none" >&2
   exit 1
 fi
@@ -54,29 +68,46 @@ if echo "$said" | grep 'setup --email <your email>$' >/dev/null; then
 fi
 echo "ok: on a sign-in relay the installer ends with the step that works there"
 
-# A stand-in app is enough to check HANDOFF_NO_APP, so this runs on any Mac.
+# A stand-in app is enough to check HANDOFF_NO_APP, so this runs on any Mac and any Linux machine.
+mkdir -p "$work/stand-in/Handoff.app/Contents/MacOS" "$work/release-app" "$work/home7" "$work/home8" "$work/home9"
+printf '#!/bin/sh\n' > "$work/stand-in/Handoff.app/Contents/MacOS/Handoff"
+chmod 755 "$work/stand-in/Handoff.app/Contents/MacOS/Handoff"
+cp "$work/release/$asset" "$work/release/SKILL.md" "$work/release-app/"
 if [ "$os" = darwin ]; then
-  mkdir -p "$work/stand-in/Handoff.app/Contents/MacOS" "$work/release-app" "$work/home7" "$work/home8"
-  printf '#!/bin/sh\n' > "$work/stand-in/Handoff.app/Contents/MacOS/Handoff"
-  cp "$work/release/$asset" "$work/release/SKILL.md" "$work/release-app/"
-  ditto -c -k --keepParent "$work/stand-in/Handoff.app" "$work/release-app/Handoff-$os-$arch.zip"
-  (cd "$work/release-app" && sha256 * > checksums.txt)
-  said=$(HOME="$work/home7" HANDOFF_NO_APP=1 HANDOFF_SIGN_IN_RELAY="https://relay.example.com" HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh install.sh)
-  if [ -e "$work/home7/.handoff/Handoff.app" ]; then
-    echo "FAILED: HANDOFF_NO_APP=1 installed the app" >&2
+  ditto -c -k --keepParent "$work/stand-in/Handoff.app" "$work/release-app/$packed"
+  program="$installed/Contents/MacOS/Handoff"
+else
+  cp "$work/stand-in/Handoff.app/Contents/MacOS/Handoff" "$work/release-app/$packed"
+  program="$installed"
+fi
+(cd "$work/release-app" && sha256 * > checksums.txt)
+said=$(HOME="$work/home7" HANDOFF_NO_APP=1 HANDOFF_SIGN_IN_RELAY="https://relay.example.com" HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh install.sh)
+if [ -e "$work/home7/.handoff/$installed" ]; then
+  echo "FAILED: HANDOFF_NO_APP=1 installed the app" >&2
+  exit 1
+fi
+echo "$said" | grep "Left out the Handoff app, as HANDOFF_NO_APP asks." >/dev/null
+echo "$said" | grep "It opens the relay's page in this machine's browser" >/dev/null
+HOME="$work/home8" HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh install.sh | grep "Installed the Handoff app at .*/$installed\. Open it with: " >/dev/null
+test -x "$work/home8/.handoff/$program"
+said=$(HOME="$work/home8" HANDOFF_NO_APP=yes HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh install.sh)
+if [ -e "$work/home8/.handoff/$installed" ]; then
+  echo "FAILED: HANDOFF_NO_APP left the app of an earlier install" >&2
+  exit 1
+fi
+echo "$said" | grep "Removed the Handoff app from .*, as HANDOFF_NO_APP asks." >/dev/null
+echo "ok: HANDOFF_NO_APP installs the client without the app and removes an earlier one, and without it the app comes too"
+
+# A Linux machine that shows no desktop, as a server reached over SSH, gets the client alone.
+if [ "$os" = linux ]; then
+  said=$(env -u DISPLAY -u WAYLAND_DISPLAY HOME="$work/home9" HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh install.sh)
+  if [ -e "$work/home9/.handoff/$installed" ]; then
+    echo "FAILED: the app was installed on a machine that shows no desktop" >&2
     exit 1
   fi
-  echo "$said" | grep "Left out the Handoff app, as HANDOFF_NO_APP asks." >/dev/null
-  echo "$said" | grep "It opens the relay's page in this machine's browser" >/dev/null
-  HOME="$work/home8" HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh install.sh >/dev/null
-  test -e "$work/home8/.handoff/Handoff.app/Contents/MacOS/Handoff"
-  said=$(HOME="$work/home8" HANDOFF_NO_APP=yes HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh install.sh)
-  if [ -e "$work/home8/.handoff/Handoff.app" ]; then
-    echo "FAILED: HANDOFF_NO_APP left the app of an earlier install" >&2
-    exit 1
-  fi
-  echo "$said" | grep "Removed the Handoff app from .*, as HANDOFF_NO_APP asks." >/dev/null
-  echo "ok: HANDOFF_NO_APP installs the client without the app and removes an earlier one, and without it the app comes too"
+  echo "$said" | grep "Left out the Handoff app, because this machine shows no desktop here." >/dev/null
+  "$work/home9/.handoff/bin/handoff" version >/dev/null
+  echo "ok: a Linux machine without a desktop gets the client and no app"
 fi
 
 for folder in .claude/skills .agents/skills; do

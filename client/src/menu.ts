@@ -3,20 +3,24 @@
 // what the Handoff app reads about this machine. It carries counts, names, and addresses, and no
 // message text.
 //
-// `handoff menu` opens the Handoff app on macOS, which lives in the menu bar, or makes it open
-// at login.
+// `handoff menu` opens the Handoff app, which lives in the tray (the menu bar on macOS), or
+// makes it open at login.
 
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { homedir, platform, userInfo } from "node:os";
-import { dirname, join } from "node:path";
-import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, plural, PROGRAMS, programsHere, RelayError, settle, unmarked, VERSION, who, whoAmI, writeAtomic, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
+import { platform } from "node:os";
+import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, plural, PROGRAMS, programsHere, RelayError, settle, VERSION, who, whoAmI, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
 import { listInbox } from "./inbox.ts";
-import { hooksState, launchdStart, run, watcherState, xml } from "./notices.ts";
+import { hooksState, watcherState } from "./notices.ts";
 import { finishApproved, type Waiting } from "./link.ts";
+import { appAtLogin, openApp } from "./startup.ts";
 
-const MENU_LABEL = "io.dcspark.handoff.menu";
-const menuPlist = () => join(homedir(), "Library", "LaunchAgents", `${MENU_LABEL}.plist`);
+/** Whether the Handoff app opens at login. A system without a way to say so has no such thing. */
+function opensAtLogin(): boolean {
+  try {
+    return appAtLogin(appProgram() ?? "").installed();
+  } catch {
+    return false;
+  }
+}
 
 /**
  * What `handoff status --json` prints. The Handoff app reads it to know this machine.
@@ -80,7 +84,7 @@ async function gather(): Promise<Status> {
     programs: programsHere(),
     asking,
     watcher: { running: watcher.running, service: watcher.service },
-    menu: { available: platform() === "darwin" && appProgram() !== null, atLogin: platform() === "darwin" && existsSync(menuPlist()) },
+    menu: { available: appProgram() !== null, atLogin: opensAtLogin() },
   };
   if (!before) return status;
   const ids = new Map<string, string[]>(Object.entries(watcher.unread));
@@ -158,26 +162,8 @@ export async function status(args: Args): Promise<void> {
   out(`Watcher: ${s.watcher.running ? "running" : "not running"}${s.watcher.service ? ", starts at login" : ""}.`);
 }
 
-function menuDefinition(program: string): string {
-  const env = process.env.HANDOFF_HOME ? `  <key>EnvironmentVariables</key>\n  <dict>\n    <key>HANDOFF_HOME</key>\n    <string>${xml(process.env.HANDOFF_HOME)}</string>\n  </dict>\n` : "";
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>${MENU_LABEL}</string>
-  <key>ProgramArguments</key>
-  <array>
-${[program, "--background"].map((part) => `    <string>${xml(part)}</string>`).join("\n")}
-  </array>
-  <key>RunAtLoad</key>
-  <true/>
-  <key>ProcessType</key>
-  <string>Interactive</string>
-${env}</dict>
-</plist>
-`;
-}
+/** Where the app's item is, in the words of this system. */
+const tray = () => (platform() === "darwin" ? "the menu bar" : "the tray");
 
 export async function menu(args: Args): Promise<void> {
   only(args, []);
@@ -185,28 +171,19 @@ export async function menu(args: Args): Promise<void> {
   if (extra.length > 0 || (action !== undefined && !["install", "uninstall"].includes(action))) {
     throw new Exit(EXIT.usage, "usage: handoff menu, or handoff menu install|uninstall");
   }
-  if (platform() !== "darwin") throw new Exit(EXIT.refused, "the Handoff app is for macOS. On other systems, handoff status shows the same things.");
-  const uid = process.getuid?.() ?? userInfo().uid;
-  if (action === "uninstall") {
-    run("launchctl", ["bootout", `gui/${uid}/${MENU_LABEL}`]);
-    const existed = existsSync(menuPlist());
-    rmSync(menuPlist(), { force: true });
-    return out(existed ? "The Handoff app is closed and no longer opens at login." : "The Handoff app was not set to open at login.");
-  }
   const program = appProgram();
+  if (action === "uninstall") {
+    const existed = appAtLogin(program ?? "").uninstall();
+    // launchd closes the app with its agent. Elsewhere the app runs on until the person quits it.
+    const closed = platform() === "darwin" ? "The Handoff app is closed and no longer opens at login." : "The Handoff app no longer opens at login.";
+    return out(existed ? closed : "The Handoff app was not set to open at login.");
+  }
   if (!program) throw new Exit(EXIT.refused, "the Handoff app is not installed on this machine. Run the Handoff install command again to get it.");
   if (action === "install") {
-    mkdirSync(dirname(menuPlist()), { recursive: true });
-    writeAtomic(menuPlist(), menuDefinition(program), 0o644);
-    if (!(await launchdStart(MENU_LABEL, menuPlist()))) {
-      throw new Exit(EXIT.refused, `wrote ${menuPlist()}, but launchctl could not start it. Try: launchctl bootstrap gui/${uid} ${menuPlist()}`);
-    }
-    return out(`The Handoff app is in the menu bar and opens again at login (${menuPlist()}). Remove it with: handoff menu uninstall`);
+    const atLogin = appAtLogin(program);
+    await atLogin.install();
+    return out(`The Handoff app is in ${tray()} and opens again at login (${atLogin.where}). Remove it with: handoff menu uninstall`);
   }
-  if (!process.env.HANDOFF_SERVICE_DRY_RUN) {
-    const child = spawn(program, [], { stdio: "ignore", detached: true, env: unmarked() });
-    child.on("error", () => {});
-    child.unref();
-  }
+  openApp(program);
   out("The Handoff app is open. To open it at every login, run: handoff menu install");
 }

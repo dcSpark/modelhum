@@ -7,6 +7,7 @@
 import { DurableObject, type DurableObjectNamespace, type DurableObjectState, type R2Bucket } from "cloudflare:workers";
 // The installer, as text, so that the relay can serve it. Wrangler bundles it (see wrangler.jsonc).
 import installScript from "../../install.sh";
+import windowsInstallScript from "../../install.ps1";
 import { clerkFromPublishableKey } from "./clerk.ts";
 import { createRelay, type Relay, type SqlValue } from "./core.ts";
 import { serveDownload, type FileStore } from "./downloads.ts";
@@ -45,6 +46,7 @@ export class RelayObject extends DurableObject<Env> {
       publicUrl: set(env.HANDOFF_PUBLIC_URL),
       installCommand: set(env.HANDOFF_INSTALL_COMMAND),
       installScript,
+      windowsInstallScript,
       downloads: env.DOWNLOADS !== undefined,
       version: set(env.HANDOFF_RELAY_VERSION),
       clerk: set(env.HANDOFF_CLERK_PUBLISHABLE_KEY) ? clerkFromPublishableKey(env.HANDOFF_CLERK_PUBLISHABLE_KEY!, set(env.HANDOFF_CLERK_AUDIENCE)) : undefined,

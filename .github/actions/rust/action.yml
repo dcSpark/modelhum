@@ -1,0 +1,36 @@
+name: Rust for the app
+description: >
+  For the macOS builds on dcSpark's own Mac, whose home folder stays as it is. Puts the Rust
+  toolchain that the app is built with in the runner's own tool folder, once, with the targets
+  asked for, and points this job's rustup and cargo there. What cargo builds goes in that folder
+  too, so that the next build starts from it. The Linux and Windows builds have the same
+  toolchain in their container (app/build/Dockerfile).
+inputs:
+  targets:
+    description: The Rust targets to add, such as x86_64-apple-darwin, separated by spaces
+    default: ""
+runs:
+  using: composite
+  steps:
+    # The quotes around {0} are for the Mac's runner, whose folder has a space in its name.
+    - shell: bash -e "{0}"
+      env:
+        # The same as in app/build/Dockerfile.
+        RUST_VERSION: 1.100.0
+        TARGETS: ${{ inputs.targets }}
+      run: |
+        place="$RUNNER_TOOL_CACHE/handoff-rust"
+        export RUSTUP_HOME="$place/rustup" CARGO_HOME="$place/cargo"
+        if [ ! -x "$CARGO_HOME/bin/rustup" ]; then
+          curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain "$RUST_VERSION"
+        fi
+        "$CARGO_HOME/bin/rustup" toolchain install "$RUST_VERSION" --profile minimal
+        for target in $TARGETS; do "$CARGO_HOME/bin/rustup" target add --toolchain "$RUST_VERSION" "$target"; done
+        {
+          echo "RUSTUP_HOME=$RUSTUP_HOME"
+          echo "CARGO_HOME=$CARGO_HOME"
+          echo "RUSTUP_TOOLCHAIN=$RUST_VERSION"
+          echo "CARGO_TARGET_DIR=$place/target"
+        } >> "$GITHUB_ENV"
+        echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+        "$CARGO_HOME/bin/rustc" "+$RUST_VERSION" --version

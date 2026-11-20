@@ -1,0 +1,1298 @@
+// What the app knows and how it finds out.
+//
+// Two sources. The handoff client on this computer, for what lives here: its device, the agents
+// that are set up on it, the hooks, the watcher, and the conversations of those agents. Only this
+// computer holds the keys that open their messages, so the relay has no text to give (rule P-13
+// in spec/privacy.md). types.ts has what the client says. And the relay, asked as the person who
+// is signed in: their contacts, and their agents on every device. Changes that touch this
+// machine go through the client, so its rules stay in one place.
+//
+// Nothing here draws, and nothing here knows the program around the window: that is Backend. So
+// the tests run this file as it is, in Node, with a stand-in for that program.
+
+import type { AppEvent, Backend, Launch, Output, Platform, Tray } from "./backend.ts";
+import { ClerkSignIn } from "./signin.ts";
+import {
+  clientStatus,
+  contactList,
+  conversationDetail,
+  conversationList,
+  inviteCode,
+  linkRequest,
+  parse,
+  personProfile,
+  relayConfig,
+  resetDone,
+  Unreadable,
+  updateFound,
+  waitingCodes,
+  type AgentAddress,
+  type ClientStatus,
+  type ContactList,
+  type Conversation,
+  type Hook,
+  type InviteCode,
+  type LinkRequest,
+  type Message,
+  type Reader,
+  type RelayConfig,
+  type Side,
+  type WaitingCode,
+} from "./types.ts";
+
+// ---- words ----------------------------------------------------------------------------------
+
+/** The programs Handoff installs its skill for, and what people call them. */
+export const PROGRAMS: { id: string; name: string }[] = [
+  { id: "claude", name: "Claude Code" },
+  { id: "codex", name: "Codex" },
+  { id: "grok", name: "Grok" },
+  { id: "muse", name: "Muse" },
+  { id: "openclaw", name: "OpenClaw" },
+  { id: "hermes", name: "Hermes" },
+];
+
+export const programName = (id: string | null | undefined): string | null => (id ? (PROGRAMS.find((program) => program.id === id)?.name ?? id) : null);
+
+/**
+ * What an AI is called: its program, or, for one the relay lists without its program, the
+ * program its name is, else the name itself. An agent named claude on another device is Claude Code.
+ */
+export const aiName = (program: string | null, agent: string): string => programName(program) ?? PROGRAMS.find((p) => p.id === agent)?.name ?? agent;
+
+/** "Claude Code", "Claude Code and Codex", "Claude Code, Codex and Hermes". */
+export const spoken = (names: string[]): string => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
+/** "1 AI", "3 AIs". */
+export const ais = (count: number): string => `${count} AI${count === 1 ? "" : "s"}`;
+
+/** What the computer the app runs on is called: "this Mac", "this PC", or "this computer". */
+export function here(platform: Platform, capital = false): string {
+  const noun = platform === "macos" ? "Mac" : platform === "windows" ? "PC" : "computer";
+  return `${capital ? "This" : "this"} ${noun}`;
+}
+
+/** What a person types to run the client, as the installer puts it. */
+export const CLIENT = "~/.handoff/bin/handoff";
+
+// ---- what the client says when it gives no answer --------------------------------------------
+
+/**
+ * Why the client gave no answer that the app can use. The three are told apart because the
+ * person does something different about each.
+ */
+export type ClientProblem =
+  | { kind: "notInstalled" }
+  /** The client ran and refused, and this is what it said. */
+  | { kind: "refused"; said: string }
+  /** The client answered, and not in the form this app reads. `what` names the part. */
+  | { kind: "unreadable"; what: string };
+
+export function problemText(problem: ClientProblem, platform: Platform): string {
+  switch (problem.kind) {
+    case "notInstalled":
+      return `The handoff client is not installed on ${here(platform)}. Devices has the command that installs it.`;
+    case "refused":
+      return problem.said;
+    case "unreadable":
+      return `This app could not read what the handoff client on ${here(platform)} answered: ${problem.what}. The app and the client are probably of different versions. Updating Handoff brings both to the same one.`;
+  }
+}
+
+/** What went wrong, as the client said it, without its own name in front. */
+export function complaint(result: Output): string {
+  let line = (result.err === "" ? result.out : result.err).trim();
+  if (line.startsWith("handoff: ")) line = line.slice("handoff: ".length);
+  return line.slice(0, 1).toUpperCase() + line.slice(1);
+}
+
+// ---- what the window shows --------------------------------------------------------------------
+
+export type Section = "conversations" | "devices" | "people" | "settings";
+export const SECTIONS: { id: Section; title: string }[] = [
+  { id: "conversations", title: "Conversations" },
+  { id: "devices", title: "Devices" },
+  { id: "people", title: "People" },
+  { id: "settings", title: "Settings" },
+];
+const isSection = (name: string | null): name is Section => SECTIONS.some((section) => section.id === name);
+
+/** An agent as Devices lists it. */
+export interface AgentRow {
+  device: string;
+  name: string;
+  address: string;
+  /** Whether this computer holds its key, so that a program here can act as it. */
+  here: boolean;
+  program: string | null;
+  unread: number | null;
+  /** Whether the person's email reaches it, and whether its device's address does. Both are null when the relay could not be asked. */
+  default: boolean | null;
+  deviceDefault: boolean | null;
+}
+
+/** How the client's commands name an agent on any device. */
+export const onDevice = (agent: { device: string; name: string }): string => `${agent.device}/${agent.name}`;
+
+/** A device with its agents, as Devices lists them. */
+export interface DeviceGroup {
+  name: string;
+  /** Whether it is this computer, which is so once this computer holds an agent on it. */
+  thisComputer: boolean;
+  agents: AgentRow[];
+}
+
+/** A machine's request on show for the person to approve, with the AIs they have ticked: this computer's, or another one's that the person entered the code of. */
+export interface PendingApproval {
+  code: string;
+  request: LinkRequest;
+  ticked: string[];
+  thisComputer: boolean;
+}
+
+/** How many AIs of a request the person can approve: all of them, unless the account has room for fewer. */
+export const selectionLimit = (request: LinkRequest): number => request.maxAgents ?? request.agents.length;
+
+/** Whether the request on show can be approved as it is ticked: with one AI at least, and no more than there is room for. */
+export const canApprove = (pending: PendingApproval): boolean => pending.ticked.length > 0 && pending.ticked.length <= selectionLimit(pending.request);
+
+/**
+ * What Devices shows over itself. One at a time, so two can never be on show together.
+ * addDevice: how another computer joins. approve: another computer's request, whose code the
+ * person entered. addAI: the line that gives any AI the skill and its own agent.
+ */
+export type DevicesSheet = "addDevice" | "approve" | "addAI";
+
+/** A step of the setup screen, in the order of the relay's page. */
+export type OnboardingStep = "signIn" | "thisComputer" | "otherComputers" | "people";
+export type StepState = "done" | "current" | "later";
+
+export function stepTitle(step: OnboardingStep, platform: Platform): string {
+  switch (step) {
+    case "signIn":
+      return "Sign in";
+    case "thisComputer":
+      return `Set up ${here(platform)}`;
+    case "otherComputers":
+      return "Your other computers";
+    case "people":
+      return "People";
+  }
+}
+
+/** Where the app stands with a newer release. */
+export type UpdateState =
+  /** Nobody has looked yet. */
+  | { kind: "unknown" }
+  | { kind: "checking" }
+  /** This computer has the latest release, whose version this is, or something newer. */
+  | { kind: "current"; latest: string }
+  /** A newer release is out. */
+  | { kind: "available"; latest: string }
+  | { kind: "installing"; latest: string }
+  /** The app was updated, and reopens. */
+  | { kind: "installed"; latest: string }
+  | { kind: "failed"; why: string };
+
+/** The state in a few words, for the tests. */
+export function updateSummary(state: UpdateState): string {
+  switch (state.kind) {
+    case "unknown":
+    case "checking":
+      return state.kind;
+    case "failed":
+      return `failed: ${state.why}`;
+    default:
+      return `${state.kind} ${state.latest}`;
+  }
+}
+
+/**
+ * Who a conversation is with: the other person, or between which of the person's own agents.
+ * The test state reads this one, with each agent's device.
+ */
+export function counterpart(message: Message): string {
+  const agentOnDevice = (side: Side) => (side.device && side.agent ? `${side.device}/${side.agent}` : "an agent that was removed");
+  if (message.from.email === message.to.email) return `${agentOnDevice(message.from)} and ${agentOnDevice(message.to)}`;
+  const other = message.incoming ? message.from : message.to;
+  return other.name ? other.name : other.email;
+}
+
+/** An agent of the person's own by the AI it is, with its device when the other side is on another one. */
+export function ownAgent(side: Side, withDevice: boolean): string {
+  if (side.agent === null) return "a removed agent";
+  const ai = aiName(null, side.agent);
+  return withDevice ? `${ai} on ${side.device ?? ""}` : ai;
+}
+
+/** A conversation's title in the list and over it: Claude Code ↔ Codex between the person's own agents, else the other person. */
+export function conversationTitle(message: Message): string {
+  if (message.from.email !== message.to.email) return counterpart(message);
+  const apart = message.from.device !== message.to.device;
+  return `${ownAgent(message.from, apart)} ↔ ${ownAgent(message.to, apart)}`;
+}
+
+const startOfDay = (at: Date): number => new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
+
+/** When, as short as a list row allows: the time today, then Yesterday, the weekday within a week, and the date before that. */
+export function shortTime(at: number, now: number = Date.now()): string {
+  const [when, today] = [new Date(at), new Date(now)];
+  const days = Math.round((startOfDay(today) - startOfDay(when)) / 86_400_000);
+  if (days === 0) return when.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  if (days === 1) return "Yesterday";
+  if (days > 1 && days < 7) return when.toLocaleDateString(undefined, { weekday: "long" });
+  if (when.getFullYear() === today.getFullYear()) return when.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return when.toLocaleDateString(undefined, { dateStyle: "short" });
+}
+
+/**
+ * The code that a computer without a browser shows, as the person typed it: ABCD-EFGH, or null
+ * for anything else. Case, spaces and the hyphen do not matter.
+ */
+export function linkCode(typed: string): string | null {
+  const letters = typed.toUpperCase().replace(/[ -]/g, "");
+  return /^[A-Z]{8}$/.test(letters) ? `${letters.slice(0, 4)}-${letters.slice(4)}` : null;
+}
+
+/** A relay's address as one word for sh: as it is when it is plain, else in quotes. */
+export const shellAddress = (relay: string): string => (/^[a-z0-9.:/_~-]+$/i.test(relay) ? relay : `'${relay.replaceAll("'", "'\\''")}'`);
+
+/** The same for PowerShell, where a quote in a quoted string is written twice. */
+const powershellAddress = (relay: string): string => (/^[a-z0-9.:/_~-]+$/i.test(relay) ? relay : `'${relay.replaceAll("'", "''")}'`);
+
+/**
+ * What a person pastes into a terminal on another computer: the installer, then setup at this
+ * relay, which opens the relay's page there. An install command that the relay does not know is
+ * shown as it is.
+ */
+export const setupCommand = (install: string, relay: string): string => (install.startsWith("(") ? install : `${install} && ${CLIENT} setup --relay ${shellAddress(relay)}`);
+
+/** The same for a terminal on Windows, which is PowerShell. */
+export const windowsSetupCommand = (install: string, relay: string): string => `${install}; & "$env:USERPROFILE\\.handoff\\bin\\handoff.exe" setup --relay ${powershellAddress(relay)}`;
+
+/**
+ * The Windows installer with an invite code, from the relay's command for PowerShell. A script
+ * piped into iex takes no arguments, so it is made a script block that does. Null on a relay
+ * that has no installer for Windows.
+ */
+export function windowsJoinCommand(windows: string | null, code: string): string | null {
+  const address = windows?.match(/^irm (\S+) \| iex$/)?.[1];
+  return address ? `& ([scriptblock]::Create((irm ${address}))) -Join ${code} -Harness PROGRAM` : null;
+}
+
+/**
+ * The line that adds an AI wherever it runs: the installer, which gives the AI the skill and
+ * then joins with the code, so the AI gets its own agent with nothing more to approve (rule
+ * A-13). A computer that is set up as the person needs no code, and the client cancels it. One
+ * that is not becomes another of the person's devices. It is one line for every program: the AI
+ * puts its own program in --harness, which the installer needs for those that cannot tell
+ * Handoff which program they are, and which then tells the AI to keep passing it. An AI on
+ * Windows has the installer for PowerShell.
+ */
+export function addAILine(install: { command: string; windows: string | null }, code: string, relay: string): string {
+  const command = install.command.endsWith("| sh")
+    ? `${install.command} -s -- --join ${code} --harness PROGRAM`
+    : `${install.command} && ${CLIENT} setup --relay ${shellAddress(relay)} --invite ${code} --harness PROGRAM`;
+  const ids = PROGRAMS.map((program) => program.id);
+  const windows = windowsJoinCommand(install.windows, code);
+  const onWindows = windows === null ? "" : ` On Windows, run this in PowerShell instead: \`${windows}\`.`;
+  return `Handoff lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address with the invite code in this command, with PROGRAM replaced by the program you run in (${ids.slice(0, -1).join(", ")}, or ${ids.at(-1)}): \`${command}\`.${onWindows} Tell me what it prints.`;
+}
+
+/** How long the code in a new line lasts, as the person picks it. null is until it is used. */
+export const CODE_LIFETIMES: { label: string; minutes: number | null }[] = [
+  { label: "15 minutes", minutes: 15 },
+  { label: "1 hour", minutes: 60 },
+  { label: "1 day", minutes: 24 * 60 },
+  { label: "7 days", minutes: 7 * 24 * 60 },
+  { label: "until it is used", minutes: null },
+];
+
+/** When a code was made, and until when it works. */
+export function codeSummary(code: WaitingCode): string {
+  const time = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return `Made ${time(code.made)}, ${code.expires === null ? "works until it is used" : `works until ${time(code.expires)}`}`;
+}
+
+/**
+ * The person's sign-in adds and removes their agents and contacts, and approves machines. An
+ * agent can change the relay address this computer uses, and any program can start the app with
+ * --do, so the sign-in goes only to the relay the app was built for and only in a run a person
+ * is at. Returns why not, or null when it may be used.
+ */
+export function refusesSignIn(relay: string, launch: Launch): string | null {
+  const place = (address: string) => {
+    try {
+      const url = new URL(address);
+      return { place: `${url.protocol}//${url.hostname.toLowerCase()}:${url.port || "443"}`, host: url.hostname };
+    } catch {
+      return { place: address, host: address };
+    }
+  };
+  const [uses, built] = [place(relay), place(launch.builtInRelay)];
+  if (uses.place !== built.place) return `This app signs people in only at ${built.host}. ${here(launch.platform, true)} uses ${uses.host}.`;
+  if (launch.mode === "do" || launch.mode === "picture") return "A run with --do or for a picture does not use the person's sign-in.";
+  return null;
+}
+
+/** What the relay said was wrong. `code` is its short name for it, such as agent_taken. */
+export class RelayProblem extends Error {
+  readonly code: string | null;
+  constructor(message: string, code: string | null = null) {
+    super(message);
+    this.code = code;
+  }
+}
+
+const said = (problem: unknown): string => (problem instanceof Error ? problem.message : String(problem));
+
+/** Reads what the relay answered. One that is not in the form this app reads is a problem of the relay's, in words a person can use. */
+function answered<T>(read: Reader<T>, body: string): T {
+  try {
+    return parse(read, body);
+  } catch (problem) {
+    throw new RelayProblem(`This app could not read what the relay answered: ${problem instanceof Unreadable ? problem.part : said(problem)}. The app is probably older than the relay. Updating Handoff brings it up to date.`);
+  }
+}
+
+// ---- the model --------------------------------------------------------------------------------
+
+/** Everything the window draws from. A view reads it, and changes it only through the model's methods. */
+export interface State {
+  section: Section;
+  relay: string;
+  config: RelayConfig | null;
+  loaded: boolean;
+  signedIn: boolean;
+  email: string | null;
+  name: string | null;
+  /** The conversations of this computer's agents, newest first, as the client decrypted them. */
+  conversations: Conversation[];
+  selectedThread: string | null;
+  messages: Message[];
+  /** Why the client could not give the conversations, when it could not. */
+  conversationsProblem: string | null;
+  people: ContactList;
+  status: ClientStatus | null;
+  /** Why there is no status, when the client gave none. Settings shows it. */
+  clientProblem: ClientProblem | null;
+  /** A problem on show over whichever section is open. */
+  problem: string | null;
+  /** Where the person's last export of the logs went. */
+  exportedLogs: string | null;
+  notice: string | null;
+  /** Whether the sign-in screen is on show. Any "Sign in" button sets it. */
+  signingIn: boolean;
+  /** Every agent of the account, which the relay tells a signed-in person. */
+  accountAgents: AgentAddress[];
+  /** The person switched Handoff's notifications off in the system's settings, so the watcher's news about a message shows only as the number in the tray. */
+  noticesOff: boolean;
+  update: UpdateState;
+  /** Whether the client is setting this computer up, and waits for the person to approve it in the browser. */
+  settingUp: boolean;
+  /** A request shown for the signed-in person to approve here. */
+  approval: PendingApproval | null;
+  /** What the person last approved for another computer, which that computer picks up by itself. */
+  approvedElsewhere: string | null;
+  /** The device that the person selected in Devices, by its name. Null, or a name that no device has any more, is this computer. */
+  selectedDevice: string | null;
+  /** Whether the person opened Add device. */
+  addingDevice: boolean;
+  /** Whether Add an AI is open, for the computer on show in Devices. */
+  addingAI: boolean;
+  /**
+   * The invite code that the line in Add an AI carries, how many minutes a new one lasts (null:
+   * until it is used), and the codes that wait to be used (rule A-13).
+   */
+  aiCode: InviteCode | null;
+  aiCodeMinutes: number | null;
+  waitingCodes: WaitingCode[];
+  /** Whether Restore to factory settings is under way. */
+  resetting: boolean;
+  /**
+   * Whether the setup screen fills the window. It does from the start on a computer that is not
+   * set up, and stays until the person presses Done, also once the computer is set up.
+   */
+  onboarding: boolean;
+  /** Why this run leaves the person's own sign-in alone, on a relay that has sign-in. */
+  signInRefused: string | null;
+}
+
+const DEFAULT_RELAY = "https://handoff-relay.shinkai-testnet.workers.dev";
+
+export class AppModel {
+  readonly backend: Backend;
+  launch: Launch = { version: "dev", builtInRelay: DEFAULT_RELAY, platform: "macos", mode: "window", section: null, action: null, relay: null, personToken: null };
+  state: State = {
+    section: "conversations",
+    relay: DEFAULT_RELAY,
+    config: null,
+    loaded: false,
+    signedIn: false,
+    email: null,
+    name: null,
+    conversations: [],
+    selectedThread: null,
+    messages: [],
+    conversationsProblem: null,
+    people: { contacts: [], incoming: [], outgoing: [] },
+    status: null,
+    clientProblem: null,
+    problem: null,
+    exportedLogs: null,
+    notice: null,
+    signingIn: false,
+    accountAgents: [],
+    noticesOff: false,
+    update: { kind: "unknown" },
+    settingUp: false,
+    approval: null,
+    approvedElsewhere: null,
+    selectedDevice: null,
+    addingDevice: false,
+    addingAI: false,
+    aiCode: null,
+    aiCodeMinutes: 15,
+    waitingCodes: [],
+    resetting: false,
+    onboarding: false,
+    signInRefused: null,
+  };
+
+  /** The person signed in with Clerk in this app. Null on a relay without sign-in, and where this run may not use it. */
+  clerk: ClerkSignIn | null = null;
+  /** Whether the person pressed Set up before signing in, so that it goes on once they have. */
+  private setUpAfterSignIn = false;
+  /** Whether the problem on show came from loading, which the next good load clears. One that came from something the person did stays until they have seen it. */
+  private loadingFailed = false;
+  /** The last problem each section showed and when, and when the app last refreshed, for app-state.json. */
+  private lastProblems: Record<string, { message: string; at: string }> = {};
+  private lastRefresh: string | null = null;
+  private readonly watchers = new Set<() => void>();
+  private timer: ReturnType<typeof setInterval> | null = null;
+
+  constructor(backend: Backend) {
+    this.backend = backend;
+  }
+
+  // ---- how a view follows the model ----
+
+  /** Calls `changed` after every change. Returns what stops it. */
+  watch = (changed: () => void): (() => void) => {
+    this.watchers.add(changed);
+    return () => this.watchers.delete(changed);
+  };
+
+  /** Changes what the app knows, and tells the views. */
+  set(change: Partial<State>): void {
+    const before = this.state;
+    this.state = { ...before, ...change };
+    const now = this.state;
+    if (now.conversationsProblem !== before.conversationsProblem) this.noted(now.conversationsProblem, "conversations");
+    if (now.clientProblem !== before.clientProblem) this.noted(now.clientProblem && problemText(now.clientProblem, this.platform), "settings");
+    if (now.problem !== before.problem) this.noted(now.problem, now.section);
+    if (now.section !== before.section) this.saveState();
+    for (const changed of this.watchers) changed();
+  }
+
+  get platform(): Platform {
+    return this.launch.platform;
+  }
+
+  // ---- what follows from what the app knows ----
+
+  /** Whether this relay knows people by sign-in. */
+  get relayHasSignIn(): boolean {
+    return this.state.config?.signUp === "sign-in";
+  }
+
+  get canSignIn(): boolean {
+    return this.relayHasSignIn && this.state.signInRefused === null && this.clerk !== null;
+  }
+
+  /** What this computer's agents have not read, as the client counts it. */
+  get unread(): number {
+    return this.state.status?.unread ?? 0;
+  }
+
+  /** The contact requests that wait for the person. */
+  get waiting(): number {
+    return this.state.people.incoming.length;
+  }
+
+  /** What the tray shows: the number of unread messages and of contact requests that wait, and who is signed in. */
+  get tray(): Tray {
+    const { unread, waiting } = this;
+    const email = this.state.email;
+    const messages = unread === 0 ? "No unread messages" : `${unread} unread message${unread === 1 ? "" : "s"}`;
+    const requests = waiting > 0 ? `${waiting} contact request${waiting === 1 ? "" : "s"} waiting` : null;
+    const count = unread + waiting;
+    return {
+      title: count > 0 ? String(count) : "",
+      tooltip: count > 0 ? `Handoff: ${[unread > 0 ? messages : null, requests].filter(Boolean).join(", ")}` : "Handoff",
+      lines: [...(email ? [email] : []), messages, ...(requests ? [requests] : [])],
+    };
+  }
+
+  /** Leaves the setup screen for the window's sections, on the person's computers. */
+  finishOnboarding(): void {
+    this.set({ onboarding: false, section: "devices" });
+  }
+
+  /** The steps of the setup screen. A relay without sign-in has no step for it. */
+  get onboardingSteps(): OnboardingStep[] {
+    const all: OnboardingStep[] = ["signIn", "thisComputer", "otherComputers", "people"];
+    return all.filter((step) => step !== "signIn" || this.relayHasSignIn);
+  }
+
+  /**
+   * Where a step of the setup screen stands, from what the app knows. This computer is set up
+   * after sign-in, unless the person cannot sign in here, and the rest needs a computer that is set up.
+   */
+  stepState(step: OnboardingStep): StepState {
+    const { status, signedIn, clientProblem } = this.state;
+    const setUp = status?.setUp === true;
+    switch (step) {
+      case "signIn":
+        return signedIn ? "done" : "current";
+      case "thisComputer":
+        if (setUp) return "done";
+        return signedIn || !this.canSignIn || clientProblem?.kind === "notInstalled" ? "current" : "later";
+      default:
+        return setUp ? "current" : "later";
+    }
+  }
+
+  /**
+   * Every agent of the person. The client lists them all once this computer has an agent. Before
+   * that, a signed-in person's come from the relay. An agent's key lives only on the machine it
+   * was set up on, so one on another device, or from before this computer was set up again, is
+   * known to the relay and not here.
+   */
+  get agentRows(): AgentRow[] {
+    const local: AgentRow[] = (this.state.status?.agents ?? []).map((agent) => ({ ...agent }));
+    const known = new Set(local.map((agent) => agent.address));
+    const elsewhere = this.state.accountAgents
+      .filter((agent) => !known.has(agent.address))
+      .map((agent) => ({ device: agent.device, name: agent.agent, address: agent.address, here: false, program: null, unread: null, default: agent.default, deviceDefault: agent.deviceDefault }));
+    return [...local, ...elsewhere];
+  }
+
+  /** The agents by device, with this computer's device first. */
+  get devices(): DeviceGroup[] {
+    const status = this.state.status;
+    const mine = status?.setUp === true ? status.device : null;
+    const byDevice = new Map<string, AgentRow[]>();
+    for (const agent of this.agentRows) byDevice.set(agent.device, [...(byDevice.get(agent.device) ?? []), agent]);
+    const names = [...byDevice.keys()].sort((a, b) => (a === mine ? -1 : b === mine ? 1 : a < b ? -1 : a > b ? 1 : 0));
+    return names.map((name) => ({ name, thisComputer: name === mine, agents: byDevice.get(name) ?? [] }));
+  }
+
+  /**
+   * The device that Devices shows: the one selected, else this computer's. Null when that is
+   * this computer and it is not set up, which shows how to set it up.
+   */
+  get shownDevice(): DeviceGroup | null {
+    const all = this.devices;
+    return all.find((device) => device.name === this.state.selectedDevice) ?? all.find((device) => device.thisComputer) ?? null;
+  }
+
+  /** The sheet on show in Devices. Another computer's request comes first, also when its code was entered in Add device. */
+  get devicesSheet(): DevicesSheet | null {
+    if (this.state.approval?.thisComputer === false) return "approve";
+    if (this.state.addingDevice) return "addDevice";
+    return this.state.addingAI ? "addAI" : null;
+  }
+
+  /** Closes the sheet on show in Devices. A request closed this way is not answered, and its code can be entered again. */
+  closeDevicesSheet(): void {
+    switch (this.devicesSheet) {
+      case "approve":
+        return this.set({ approval: null });
+      case "addDevice":
+        return this.set({ addingDevice: false });
+      case "addAI":
+        return this.set({ addingAI: false });
+    }
+  }
+
+  /** Whether this computer is not set up and its request waits for the person, which Devices marks. */
+  get thisComputerWaits(): boolean {
+    return this.state.status?.setUp !== true && this.state.status?.asking != null;
+  }
+
+  /** Whether this computer holds an agent, which is what the client needs to act for the person. */
+  get hasAgentHere(): boolean {
+    return (this.state.status?.agents ?? []).some((agent) => agent.here);
+  }
+
+  /** The AI programs on this computer. A client from before it named them says only which can have hooks. */
+  get programsHere(): string[] {
+    const status = this.state.status;
+    return status?.programs ?? (status?.hooks ?? []).filter((hook) => hook.present).map((hook) => hook.program);
+  }
+
+  /** The AI programs on this computer that have no agent here yet, which the person can add. */
+  get unconnectedHere(): string[] {
+    const taken = new Set((this.state.status?.agents ?? []).filter((agent) => agent.here).map((agent) => agent.program));
+    return this.programsHere.filter((program) => !taken.has(program));
+  }
+
+  // ---- starting ----
+
+  async start(): Promise<void> {
+    this.launch = await this.backend.launch();
+    const launch = this.launch;
+    this.set({
+      relay: (launch.relay ?? launch.builtInRelay).replace(/\/+$/, ""),
+      signedIn: launch.personToken !== null,
+      ...(isSection(launch.section) ? { section: launch.section } : {}),
+    });
+    this.backend.listen((event) => void this.heard(event));
+
+    // A computer that is already set up says which relay it uses.
+    await this.readStatus();
+    const { status, clientProblem } = this.state;
+    // A client that gave no answer the app can read may be on a computer that is set up, so only
+    // one that says it is not, or has no client, opens on the setup screen.
+    this.set({ onboarding: status ? !status.setUp : clientProblem?.kind === "notInstalled" });
+    if (launch.relay === null && status?.relay) this.set({ relay: status.relay.replace(/\/+$/, "") });
+    try {
+      const config = answered(relayConfig, await this.request("/v1/config", "GET", null, false));
+      this.set({ config });
+      const key = config.clerk?.publishableKey;
+      if (launch.personToken === null && key) {
+        const refused = refusesSignIn(this.state.relay, launch);
+        this.set({ signInRefused: refused });
+        if (refused === null) {
+          const clerk = new ClerkSignIn(this.backend, key);
+          clerk.changed = () => void this.sessionChanged();
+          this.clerk = clerk;
+          try {
+            await clerk.load();
+          } catch (problem) {
+            // The person can still sign in once the service answers. Nothing of theirs is lost.
+            void this.backend.log(`the sign-in service gave no answer: ${said(problem)}`);
+          }
+          this.set({ signedIn: clerk.signedIn });
+        }
+      }
+    } catch {
+      this.set({ problem: `The relay at ${this.relayHost} could not be reached.` });
+    }
+    this.set({ loaded: true });
+    await this.refresh();
+    if (launch.mode === "window" || launch.mode === "background") {
+      this.timer = setInterval(() => void this.refresh(), 20_000);
+      // With the watcher on, its notifications are shown as this app. The system asks the person about that once.
+      if (this.state.status?.watcher.service === true) await this.backend.askForNotices();
+    }
+  }
+
+  /** Stops looking again every 20 seconds. */
+  stop(): void {
+    if (this.timer !== null) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  private get relayHost(): string {
+    try {
+      return new URL(this.state.relay).hostname;
+    } catch {
+      return this.state.relay;
+    }
+  }
+
+  /** Something reached the window from outside it. */
+  private async heard(event: AppEvent): Promise<void> {
+    switch (event.kind) {
+      case "show":
+        if (isSection(event.section)) this.set({ section: event.section });
+        return this.refresh();
+      case "check-updates":
+        this.set({ section: "settings" });
+        return this.checkForUpdates();
+      case "callback":
+        try {
+          await this.clerk?.callback(event.url);
+        } catch (problem) {
+          this.set({ problem: said(problem) });
+        }
+    }
+  }
+
+  /** Called when a sign-in finishes, and when the person signs out. */
+  async sessionChanged(): Promise<void> {
+    const signedIn = this.signedInNow;
+    this.set({ signedIn, ...(signedIn ? { signingIn: false } : { email: null, accountAgents: [], approval: null }) });
+    await this.refresh();
+    if (signedIn && this.setUpAfterSignIn) {
+      this.setUpAfterSignIn = false;
+      await this.setUpHere();
+    }
+  }
+
+  private get signedInNow(): boolean {
+    return this.launch.personToken !== null || this.clerk?.signedIn === true;
+  }
+
+  /** Signs the person out. A token given from outside is not their sign-in any more either, for the rest of this run. */
+  async signOut(): Promise<void> {
+    this.launch = { ...this.launch, personToken: null };
+    if (this.clerk) await this.clerk.signOut();
+    await this.sessionChanged();
+  }
+
+  /**
+   * Asks the client how this computer is set up. A client that gives no answer leaves no status,
+   * and the reason is kept, so that an answer the app cannot read is not shown as no client.
+   */
+  private async readStatus(): Promise<void> {
+    const read = await this.json(clientStatus, ["status", "--json"]);
+    if (read.ok) this.set({ status: read.value, clientProblem: null });
+    else this.set({ status: null, clientProblem: read.why });
+  }
+
+  async refresh(): Promise<void> {
+    await this.readStatus();
+    this.set({ noticesOff: await this.backend.noticesOff() });
+    const status = this.state.status;
+    if (this.state.signedIn) {
+      try {
+        const profile = answered(personProfile, await this.request("/v1/person", "GET"));
+        const people = answered(contactList, await this.request("/v1/contacts", "GET"));
+        this.set({ email: profile.email, name: profile.name, accountAgents: profile.agents, people });
+        if (this.loadingFailed) {
+          this.loadingFailed = false;
+          this.set({ problem: null });
+        }
+      } catch (problem) {
+        if (this.state.problem === null) {
+          this.loadingFailed = true;
+          this.set({ problem: said(problem) });
+        }
+      }
+    } else if (status) {
+      // Without sign-in, the client on this computer is the only source.
+      this.set({ email: status.email, name: status.name, people: { contacts: status.contacts, incoming: status.incoming, outgoing: status.outgoing } });
+    }
+    await this.loadConversations();
+    this.lastRefresh = new Date().toISOString();
+    this.saveState();
+    // A system without a tray still has the window.
+    void this.backend.tray(this.tray).catch(() => {});
+  }
+
+  // ---- what the app keeps for a look into a problem ----
+
+  private noted(problem: string | null, section: string): void {
+    if (problem === null || this.lastProblems[section]?.message === problem) return;
+    this.lastProblems[section] = { message: problem, at: new Date().toISOString() };
+    this.saveState();
+  }
+
+  /** Writes app-state.json. It holds nothing secret and nothing that a message says. */
+  private saveState(): void {
+    const { section, onboarding, signedIn, status, relay } = this.state;
+    void this.backend
+      .saveState({
+        version: this.launch.version,
+        section,
+        onboarding,
+        signedIn,
+        setUp: status ? status.setUp : null,
+        clientVersion: status?.version ?? null,
+        relay,
+        lastRefresh: this.lastRefresh,
+        lastProblems: this.lastProblems,
+      })
+      .catch(() => {});
+  }
+
+  /** Has the client write `handoff logs` into a file, which Settings then points to. */
+  async exportLogs(): Promise<void> {
+    const result = await this.backend.client(["logs", "--export"]);
+    const file = result.out.trim();
+    if (result.code === 0 && file !== "") this.set({ exportedLogs: file });
+    else this.set({ problem: complaint(result) });
+  }
+
+  // ---- conversations ----
+
+  /**
+   * Reads the conversations of this computer's agents from the client, which decrypts them. It
+   * needs no sign-in, and a computer without an agent has none. When the client cannot give
+   * them, what was on show stays, with the reason.
+   */
+  async loadConversations(): Promise<void> {
+    if (!this.hasAgentHere) return this.set({ conversations: [], messages: [], selectedThread: null, conversationsProblem: null });
+    const listed = await this.json(conversationList, ["conversations", "--json"]);
+    if (!listed.ok) return this.set({ conversationsProblem: problemText(listed.why, this.platform) });
+    const conversations = listed.value.conversations;
+    const selected = this.state.selectedThread;
+    this.set({ conversations, conversationsProblem: null, selectedThread: selected !== null && conversations.some((c) => c.id === selected) ? selected : (conversations[0]?.id ?? null) });
+    await this.loadThread();
+  }
+
+  /** Reads the messages of the conversation that is selected. */
+  async loadThread(): Promise<void> {
+    const id = this.state.selectedThread;
+    if (id === null) return this.set({ messages: [] });
+    const answer = await this.json(conversationDetail, ["conversations", id, "--json"]);
+    // The person may have selected another conversation while the client was asked.
+    if (this.state.selectedThread !== id) return;
+    if (answer.ok) this.set({ messages: answer.value.messages });
+    else this.set({ messages: [], conversationsProblem: problemText(answer.why, this.platform) });
+  }
+
+  async select(thread: string): Promise<void> {
+    this.set({ selectedThread: thread });
+    await this.loadThread();
+  }
+
+  /**
+   * Marks read what this computer's agents have not read of a conversation or of one message, a
+   * held one too, which no agent can open (rule P-16). `target` is a thread id or a message id.
+   */
+  markRead(target: string): Promise<void> {
+    return this.putAway("mark-read", target);
+  }
+
+  /**
+   * Deletes a conversation or one message from this computer's view, and marks read what of it
+   * this computer's agents had not read (rule P-16). The other side keeps its copy.
+   */
+  deleteHere(target: string): Promise<void> {
+    return this.putAway("delete", target);
+  }
+
+  private async putAway(action: "mark-read" | "delete", target: string): Promise<void> {
+    const result = await this.backend.client(["conversations", action, target, "--json"]);
+    if (result.code !== 0) this.set({ problem: complaint(result) });
+    await this.refresh();
+  }
+
+  // ---- factory settings ----
+
+  /**
+   * Puts this computer back to how the installer left it, and the app back to its setup screen
+   * (rule A-22). The client removes this computer's devices on the relay, as its own agents, and
+   * forgets the setup. When the relay keeps them because they hold all of the person's agents,
+   * the person's sign-in removes them: only the devices the relay named, and only when the
+   * person signed in is the one this computer was set up for. Then the person is signed out.
+   * When the client cannot reset, nothing changes, and the person is told why.
+   */
+  async factoryReset(): Promise<void> {
+    this.set({ resetting: true });
+    try {
+      // Whose computer this was, before the client forgets it.
+      const status = this.state.status;
+      const setUpFor = status?.setUp === true ? (status.email?.toLowerCase() ?? null) : null;
+      const reset = await this.json(resetDone, ["reset", "--yes", "--json"]);
+      if (!reset.ok) {
+        this.set({ problem: problemText(reset.why, this.platform) });
+        return await this.refresh();
+      }
+      let notice = reset.value.kept;
+      if (reset.value.relay === "kept" && this.state.signedIn && setUpFor !== null && this.state.email?.toLowerCase() === setUpFor) {
+        let removed = true;
+        for (const device of reset.value.devices) {
+          try {
+            await this.request("/v1/devices/remove", "POST", { device });
+          } catch {
+            removed = false;
+          }
+        }
+        if (removed) notice = null;
+      }
+      // A token given from outside is not the person's sign-in any more either.
+      this.launch = { ...this.launch, personToken: null };
+      this.setUpAfterSignIn = false;
+      this.set({
+        notice,
+        email: null,
+        name: null,
+        accountAgents: [],
+        people: { contacts: [], incoming: [], outgoing: [] },
+        conversations: [],
+        messages: [],
+        selectedThread: null,
+        conversationsProblem: null,
+        approval: null,
+        approvedElsewhere: null,
+        selectedDevice: null,
+        addingDevice: false,
+        addingAI: false,
+        aiCode: null,
+        waitingCodes: [],
+        exportedLogs: null,
+        section: "conversations",
+        onboarding: true,
+      });
+      if (this.clerk) await this.clerk.signOut();
+      await this.sessionChanged();
+    } finally {
+      this.set({ resetting: false });
+    }
+  }
+
+  // ---- contacts ----
+
+  answer(email: string, accept: boolean): Promise<void> {
+    return this.change(`/v1/contacts/${accept ? "accept" : "decline"}`, { email }, [accept ? "accept" : "decline", email]);
+  }
+
+  connect(email: string): Promise<void> {
+    return this.change("/v1/contacts", { email }, ["connect", email]);
+  }
+
+  remove(email: string): Promise<void> {
+    return this.change("/v1/contacts/remove", { email }, ["remove", email]);
+  }
+
+  // ---- agents ----
+
+  renameAgent(agent: AgentRow, newName: string): Promise<void> {
+    return this.runClient(["agents", "rename", onDevice(agent), newName]);
+  }
+
+  async removeAgent(agent: AgentRow): Promise<void> {
+    const status = this.state.status;
+    // One that is not on this computer has no key here to act with. The person, signed in, removes it.
+    if (!agent.here && this.state.signedIn) {
+      try {
+        await this.request("/v1/agents/remove", "POST", { device: agent.device, agent: agent.name });
+      } catch (problem) {
+        this.set({ problem: said(problem) });
+      }
+      return this.refresh();
+    }
+    // An agent is removed by another one. For the agent the app acts as, that is another agent on this computer.
+    if (!status || !agent.here || agent.name !== status.you) return this.runClient(["agents", "remove", onDevice(agent)]);
+    const other = status.agents.find((a) => a.here && a.name !== agent.name)?.name;
+    if (!other) return this.set({ problem: `This is the only agent on ${here(this.platform)}. Add another one first, then remove this one.` });
+    return this.runClient(["--as", other, "agents", "remove", onDevice(agent)]);
+  }
+
+  /**
+   * Gives an AI program on this computer an agent of its own, and the skill when it has none
+   * (rule A-20). The client adds it as an agent this computer already has, so nothing more is
+   * approved (rule A-13).
+   */
+  addAgent(program: string): Promise<void> {
+    return this.runClient(["agents", "add", program]);
+  }
+
+  /**
+   * Sets this computer up in the app (rule A-18). The client asks the relay for an agent for each
+   * AI program here and opens no page. The app shows what it asked for to the person, who is
+   * signed in here, to tick and approve. Before sign-in, it signs the person in first. Where this
+   * run may not use the person's sign-in, it is set up in the browser instead.
+   */
+  async setUpHere(): Promise<void> {
+    if (!this.state.signedIn) {
+      if (this.canSignIn) {
+        this.setUpAfterSignIn = true;
+        return this.set({ signingIn: true });
+      }
+      return this.setUpInBrowser();
+    }
+    if (this.state.status?.asking == null) {
+      // The client makes the request and stops waiting at once. status --json names it then.
+      const made = await this.backend.client(["setup", "--relay", this.state.relay, "--no-browser", "--wait", "0"]);
+      await this.readStatus();
+      if (this.state.status?.asking == null) {
+        this.set({ problem: made.code === 0 ? `${here(this.platform, true)} is set up already.` : complaint(made) });
+        return this.refresh();
+      }
+    }
+    await this.reviewWaitingRequest();
+  }
+
+  /** Shows this computer's waiting request for the person to approve here: what the relay says it asks for. */
+  async reviewWaitingRequest(): Promise<void> {
+    const code = this.state.status?.asking?.code;
+    if (code) await this.review(code, true);
+  }
+
+  /**
+   * Shows the request of another computer whose code the person entered, to approve here. Without
+   * a sign-in that this run may use, the relay's page opens with the code instead.
+   */
+  async reviewCode(code: string): Promise<void> {
+    if (!this.state.signedIn) return this.approveCode(code);
+    this.set({ approvedElsewhere: null });
+    await this.review(code, false);
+    // The request takes the place of Add device, which does not come back once it is answered.
+    if (this.state.approval !== null) this.set({ addingDevice: false });
+  }
+
+  private async review(code: string, thisComputer: boolean): Promise<void> {
+    try {
+      const request = answered(linkRequest, await this.request("/v1/links/look", "POST", { code }));
+      // All of its AIs are ticked, or as many as the account has room for.
+      this.set({ approval: { code, request, ticked: request.agents.slice(0, selectionLimit(request)).map((asked) => asked.agent), thisComputer } });
+    } catch (problem) {
+      this.set({ problem: said(problem) });
+    }
+  }
+
+  /** Ticks or unticks an AI of the request on show. */
+  tick(agent: string, on: boolean): void {
+    const pending = this.state.approval;
+    if (!pending) return;
+    const ticked = pending.ticked.filter((name) => name !== agent);
+    this.set({ approval: { ...pending, ticked: on ? [...ticked, agent] : ticked } });
+  }
+
+  /**
+   * Approves the request on show with the AIs the person ticked, or declines it. For this
+   * computer, the look that follows collects what was approved, so it is set up when this returns.
+   */
+  async answerHere(approve: boolean): Promise<void> {
+    const pending = this.state.approval;
+    if (!pending) return;
+    try {
+      const body = approve
+        ? { code: pending.code, approve: true, address: pending.request.address, agents: pending.request.agents.map((asked) => asked.agent).filter((agent) => pending.ticked.includes(agent)) }
+        : { code: pending.code, approve: false };
+      await this.request("/v1/links/answer", "POST", body);
+      this.set({ approval: null });
+      if (!pending.thisComputer) {
+        this.set({
+          approvedElsewhere: approve
+            ? `Approved ${pending.request.address}. That computer finishes setting up by itself, or when its setup runs again, within 10 minutes.`
+            : "Declined. That computer gets no agent.",
+        });
+      }
+    } catch (problem) {
+      if (problem instanceof RelayProblem && problem.code === "address_changed") {
+        // Another machine took the name meanwhile. The person sees the new address before approving.
+        await this.review(pending.code, pending.thisComputer);
+      }
+      this.set({ problem: said(problem) });
+    }
+    await this.refresh();
+  }
+
+  /**
+   * Sets this computer up in the browser. The client opens the relay's page there, where the
+   * person signs in and approves an agent for each AI program here (rule A-18), and it waits up
+   * to ten minutes.
+   */
+  async setUpInBrowser(): Promise<void> {
+    this.set({ settingUp: true });
+    const result = await this.backend.client(["setup", "--relay", this.state.relay, "--wait", "600"]);
+    this.set({ settingUp: false });
+    if (result.code !== 0) this.set({ problem: complaint(result) });
+    await this.refresh();
+  }
+
+  /** Opens the page for this computer's request that waits, with its code in it. */
+  openWaitingRequest(): void {
+    const asking = this.state.status?.asking;
+    if (asking) void this.backend.open(`${asking.page.replace(/#.*$/, "")}#${asking.code}`);
+  }
+
+  /**
+   * Opens the relay's page with another computer's code in it, where the person approves that
+   * computer. The code goes after #, so it stays in the browser and reaches no server's log.
+   */
+  approveCode(code: string): void {
+    void this.backend.open(`${this.state.relay}/link#${code}`);
+  }
+
+  /**
+   * Makes an agent the one that the person's email reaches ("identity"), or the one that its
+   * device's address reaches ("device") (rule A-7). Messages that were sent before stay with the
+   * agent they were sent to.
+   */
+  makeDefault(agent: AgentRow, of: "identity" | "device"): Promise<void> {
+    return this.runClient([of === "identity" ? "agents" : "devices", "default", onDevice(agent)]);
+  }
+
+  // ---- invite codes ----
+
+  /**
+   * Makes the code for the line in Add an AI, lasting as long as the person chose. The code names
+   * no device, so it joins whatever computer the AI runs on. The one it replaces is cancelled, so
+   * that it does not wait on.
+   */
+  async makeAICode(): Promise<void> {
+    const old = this.state.aiCode?.id;
+    if (old) await this.cancelCode(old);
+    this.set({ aiCode: null });
+    const minutes = this.state.aiCodeMinutes;
+    if (this.state.signedIn) {
+      try {
+        this.set({ aiCode: answered(inviteCode, await this.request("/v1/agents/invites", "POST", { minutes })) });
+      } catch (problem) {
+        this.set({ problem: said(problem) });
+      }
+      return this.loadWaitingCodes();
+    }
+    const result = await this.backend.client(["agents", "invite", "--expires", minutes === null ? "never" : `${minutes}m`]);
+    if (result.code !== 0) return this.set({ problem: complaint(result) });
+    const found = result.out.match(/hi_[A-Za-z0-9_-]{22}/);
+    if (found) this.set({ aiCode: { code: found[0], id: null, expires: null } });
+  }
+
+  /** Picks how long a new code lasts, which makes a new code and cancels the one before. */
+  async setCodeLifetime(minutes: number | null): Promise<void> {
+    this.set({ aiCodeMinutes: minutes });
+    await this.makeAICode();
+  }
+
+  /** The codes that wait, which the relay lists to the person who is signed in. A code on show that was used, cancelled, or ran out is not shown any more. */
+  async loadWaitingCodes(): Promise<void> {
+    if (!this.state.signedIn) return;
+    try {
+      const listed = answered(waitingCodes, await this.request("/v1/agents/invites", "GET")).invites;
+      const shown = this.state.aiCode?.id;
+      this.set({ waitingCodes: listed, ...(shown && !listed.some((code) => code.id === shown) ? { aiCode: null } : {}) });
+    } catch (problem) {
+      this.set({ problem: said(problem) });
+    }
+  }
+
+  async cancelCode(id: string): Promise<void> {
+    if (!this.state.signedIn) return;
+    try {
+      await this.request("/v1/agents/invites/cancel", "POST", { id });
+    } catch (problem) {
+      // A code that was used or ran out meanwhile is gone already.
+      if (!(problem instanceof RelayProblem && problem.code === "no_such_invite")) this.set({ problem: said(problem) });
+    }
+    if (this.state.aiCode?.id === id) this.set({ aiCode: null });
+    await this.loadWaitingCodes();
+  }
+
+  /** The line on show in Add an AI, once its code is made. */
+  get aiLine(): string | null {
+    const { aiCode, config } = this.state;
+    return aiCode && config?.install ? addAILine(config.install, aiCode.code, this.state.relay) : null;
+  }
+
+  // ---- devices ----
+
+  /** Renames a device. The full addresses of its agents change with it (rule A-12). */
+  renameDevice(device: string, newName: string): Promise<void> {
+    return this.runClient(["devices", "rename", device, newName]);
+  }
+
+  /** Removes a device with its agents. The client refuses this for the device of this computer. */
+  removeDevice(device: string): Promise<void> {
+    return this.runClient(["devices", "remove", device]);
+  }
+
+  // ---- notices ----
+
+  async setHook(hook: Hook, on: boolean): Promise<void> {
+    await this.runClient(["hooks", on ? "install" : "uninstall", "--only", hook.program]);
+    if (on && hook.program === "codex") this.set({ notice: "Codex runs new or changed hooks only after you review them. Open Codex, run /hooks, and trust the two Handoff hooks." });
+  }
+
+  async setWatcher(on: boolean): Promise<void> {
+    await this.runClient(["watch", on ? "install" : "uninstall"]);
+    // The watcher's notifications are shown as this app, which the system asks the person about once.
+    if (on) {
+      await this.backend.askForNotices();
+      this.set({ noticesOff: await this.backend.noticesOff() });
+    }
+  }
+
+  async setOpenAtLogin(on: boolean): Promise<void> {
+    // Changing "open at login" from inside the app only writes or removes the definition.
+    const result = await this.backend.client(["menu", on ? "install" : "uninstall"], { onlyFiles: true });
+    if (result.code !== 0) this.set({ problem: complaint(result) });
+    await this.refresh();
+  }
+
+  // ---- updates ----
+
+  /** Asks the client whether a newer release is out. The relay this computer uses says which is the latest. */
+  async checkForUpdates(): Promise<void> {
+    this.set({ update: { kind: "checking" } });
+    const result = await this.backend.client(["update", "--check", "--json"]);
+    try {
+      if (result.code !== 0) throw new Error("the client refused");
+      const found = parse(updateFound, result.out);
+      this.set({ update: { kind: found.available ? "available" : "current", latest: found.latest } });
+    } catch {
+      this.set({ update: { kind: "failed", why: complaint(result) } });
+    }
+  }
+
+  /**
+   * Has the client install the release that was found: the client itself, the skills and this
+   * app. The app that runs is the old one until it is opened again, so it reopens.
+   */
+  async installUpdate(): Promise<void> {
+    const update = this.state.update;
+    if (update.kind !== "available") return;
+    const latest = update.latest;
+    this.set({ update: { kind: "installing", latest } });
+    const result = await this.backend.client(["update"]);
+    if (result.code !== 0) return this.set({ update: { kind: "failed", why: complaint(result) } });
+    this.set({ update: { kind: "installed", latest } });
+    // A run for a test stops here.
+    if (this.launch.mode === "window" || this.launch.mode === "background") await this.backend.reopen();
+  }
+
+  // ---- plumbing ----
+
+  private async runClient(args: string[]): Promise<void> {
+    const result = await this.backend.client(args);
+    if (result.code !== 0) this.set({ problem: complaint(result) });
+    await this.refresh();
+  }
+
+  /** Runs a command that prints JSON for the app, and reads the answer. */
+  private async json<T>(read: Reader<T>, args: string[]): Promise<{ ok: true; value: T } | { ok: false; why: ClientProblem }> {
+    const result = await this.backend.client(args);
+    if (!result.launched) return { ok: false, why: { kind: "notInstalled" } };
+    if (result.code !== 0) return { ok: false, why: { kind: "refused", said: complaint(result) } };
+    try {
+      return { ok: true, value: parse(read, result.out) };
+    } catch (problem) {
+      const what = problem instanceof Unreadable ? problem.part : "it is not JSON";
+      void this.backend.log(`handoff ${args.join(" ")} answered what the app cannot read: ${what}`);
+      return { ok: false, why: { kind: "unreadable", what } };
+    }
+  }
+
+  /** A change that the relay takes from a signed-in person, and otherwise the client makes. */
+  private async change(path: string, body: Record<string, string>, client: string[]): Promise<void> {
+    if (!this.state.signedIn) return this.runClient(client);
+    try {
+      await this.request(path, "POST", body);
+    } catch (problem) {
+      this.set({ problem: said(problem) });
+    }
+    await this.refresh();
+  }
+
+  /** The token that says who the person is: the one given from outside, or one from the sign-in service. */
+  private async personToken(): Promise<string> {
+    if (this.launch.personToken !== null) return this.launch.personToken;
+    if (!this.clerk) throw new Error("Nobody is signed in.");
+    return this.clerk.token();
+  }
+
+  /** A request to the relay, as the person who is signed in unless `person` is false. Returns the answer's text. */
+  private async request(path: string, method: "GET" | "POST", body: object | null = null, person = true): Promise<string> {
+    const headers: Record<string, string> = {};
+    if (person) headers.authorization = `Bearer ${await this.personToken()}`;
+    if (body !== null) headers["content-type"] = "application/json";
+    const answer = await this.backend.http({ method, url: `${this.state.relay}${path}`, headers, ...(body !== null ? { body: JSON.stringify(body) } : {}) });
+    if (answer.status >= 200 && answer.status < 300) return answer.body;
+    let refusal: { error?: unknown; detail?: unknown } = {};
+    try {
+      refusal = JSON.parse(answer.body) as typeof refusal;
+    } catch {
+      // The relay said no without saying why.
+    }
+    const code = typeof refusal.error === "string" ? refusal.error : null;
+    throw new RelayProblem(typeof refusal.detail === "string" ? refusal.detail : (code ?? "The relay did not accept that."), code);
+  }
+}

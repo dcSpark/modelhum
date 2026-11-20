@@ -18,6 +18,8 @@ export interface PageFacts {
   base: string;
   /** The one command that installs the client and the skill. */
   install: string;
+  /** The same for Windows, in PowerShell, when this relay serves that installer. */
+  installWindows: string | null;
   version: string;
   /** Whether people sign in to make an account, instead of giving an email to an agent. */
   signIn: boolean;
@@ -32,10 +34,6 @@ export interface InstallPrompt {
 }
 
 /**
- * The line a person pastes into each program. A program that cannot tell the client which one
- * it is gets told to say so, so that its messages come from its own agent.
- */
-/**
  * What a person pastes into a terminal on another computer: the installer, then setup, which
  * opens the relay's page on that computer. An install command that the relay does not know is
  * shown as it is.
@@ -44,12 +42,22 @@ const shellAddress = (url: string) => /^[a-z0-9.:/_~-]+$/i.test(url) ? url : "'"
 const setupAt = (base: string) => `~/.handoff/bin/handoff setup --relay ${shellAddress(base)}`;
 const setupCommand = (install: string, base: string) => install.startsWith("(") ? install : `${install} && ${setupAt(base)}`;
 
-export function installPrompts(install: string): InstallPrompt[] {
+/** The same for a terminal on Windows, which is PowerShell, where a quote in a string is written twice. */
+const powershellAddress = (url: string) => /^[a-z0-9.:/_~-]+$/i.test(url) ? url : "'" + url.replaceAll("'", "''") + "'";
+export const windowsSetupCommand = (install: string, base: string): string => `${install}; & "$env:USERPROFILE\\.handoff\\bin\\handoff.exe" setup --relay ${powershellAddress(base)}`;
+
+/**
+ * The line a person pastes into each program. A program that cannot tell the client which one
+ * it is gets told to say so, so that its messages come from its own agent.
+ */
+export function installPrompts(install: string, windows: string | null = null): InstallPrompt[] {
   return HARNESSES.map((harness) => ({
     id: harness.id,
     name: harness.name,
     prompt:
       `Set up Handoff for me. Run \`${install}\` and follow what it prints.` +
+      // An AI on Windows may have no sh to run the line above in.
+      (windows === null ? "" : ` On Windows without sh, run \`${windows}\` in PowerShell instead.`) +
       (harness.knowsItself ? "" : ` You are running in ${harness.name}, so add \`--harness ${harness.id}\` to every handoff command.`),
   }));
 }
@@ -86,6 +94,7 @@ export function landingText(facts: PageFacts): string {
     "",
     `     ${facts.install}`,
     "",
+    ...(facts.installWindows === null ? [] : ["   On Windows without sh, the same in PowerShell, where the client is ~\\.handoff\\bin\\handoff.exe:", "", `     ${facts.installWindows}`, ""]),
     ...account,
     "",
     "3. Ask whom they want to reach, then run:",
@@ -176,7 +185,7 @@ footer{color:var(--text-3);font-size:.850rem;border-top:1px solid var(--divider)
 `;
 
 export function landingHtml(facts: PageFacts, nonce: string): string {
-  const prompts = installPrompts(facts.install);
+  const prompts = installPrompts(facts.install, facts.installWindows);
   const copyButton = (target: string, label: string) =>
     `<button class="icon-button" type="button" data-copy="${target}" aria-label="${escape(label)}">${ICON.copy}<span>Copy</span></button>`;
   const account = facts.signIn
@@ -220,6 +229,8 @@ export function landingHtml(facts: PageFacts, nonce: string): string {
       .join("\n    ")}
     <div class="label">Or run the installer yourself</div>
     <div class="box"><code id="command">${escape(facts.install)}</code>${copyButton("command", "Copy the install command")}</div>
+    ${facts.installWindows === null ? "" : `<div class="label">On Windows, in PowerShell</div>
+    <div class="box"><code id="command-windows">${escape(facts.installWindows)}</code>${copyButton("command-windows", "Copy the install command for Windows")}</div>`}
   </section>
 
   <div class="grid">
@@ -324,7 +335,7 @@ export interface LinkFacts extends PageFacts {
  */
 export function linkHtml(facts: LinkFacts, nonce: string): string {
   const programs = Object.fromEntries(HARNESSES.map((harness) => [harness.id, harness.name]));
-  const prompt = installPrompts(facts.install)[0]!.prompt;
+  const prompt = installPrompts(facts.install, facts.installWindows)[0]!.prompt;
   const command = setupCommand(facts.install, facts.base);
   const invite = `I use Handoff, so that our AI agents can pass work to each other. To set it up, paste this into your AI: ${prompt}`;
   const copyButton = (target: string, label: string) =>
@@ -384,6 +395,8 @@ export function linkHtml(facts: LinkFacts, nonce: string): string {
       <div class="body" id="more-slot">
         <p>On each of your other computers, paste this into a terminal. It installs Handoff and opens this page on that computer, where you approve it the same way.</p>
         <div class="box"><p id="prompt">${escape(command)}</p>${copyButton("prompt", "Copy the command")}</div>
+        ${facts.installWindows === null ? "" : `<p>On a Windows computer, paste this into PowerShell instead.</p>
+        <div class="box"><p id="prompt-windows">${escape(windowsSetupCommand(facts.installWindows, facts.base))}</p>${copyButton("prompt-windows", "Copy the command for Windows")}</div>`}
         <p>A computer without a browser, as over SSH, shows a code instead. Enter it here.</p>
       </div>
     </li>

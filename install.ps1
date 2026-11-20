@@ -1,0 +1,312 @@
+# Handoff lets a person's AI agents send each other messages: Claude Code, Codex, Grok, Muse,
+# OpenClaw, and Hermes, on this computer or others, and the agents of people they know. Each
+# message is encrypted on the computer that sends it, for the one agent it is for, and the relay
+# that carries it cannot read it. Source: https://github.com/dcSpark/handoff
+#
+# This is install.sh for Windows, which has no sh, and does the same steps in the same order:
+#   - downloads the handoff client for this computer and checks it against the release's checksums
+#   - puts it at ~\.handoff\bin\handoff.exe, and the skills that teach an AI to use it where each
+#     AI program here reads skills, as listed below
+#   - puts the Handoff app at ~\.handoff\Handoff.exe, without opening it
+#   - with -Join, sets up an agent for the AI that runs this, as the person who made the code
+# It needs no administrator rights, writes nothing outside ~\.handoff and those skills folders,
+# and starts nothing that keeps running.
+#
+#   irm <relay address>/install.ps1 | iex
+#
+# Arguments, both optional, which a script piped into iex cannot take, so they are given this way:
+#   & ([scriptblock]::Create((irm <relay address>/install.ps1))) -Join hi_... -Harness grok
+#
+#   -Join <code>        an invite code from the person, which the Handoff app puts in the line it
+#                       gives under Add an AI, or handoff agents invite prints. After installing,
+#                       this computer joins that person: the AI that runs this gets its own agent,
+#                       and a computer that is not set up yet becomes one of the person's devices.
+#                       The code works once. It goes only to the relay, which keeps only its hash.
+#   -Harness <program>  the AI program that runs this: claude, codex, grok, muse, openclaw, or
+#                       hermes. Its skill is installed even when its folder is not there yet.
+#
+# It downloads the client for this machine from a release, checks it against the release's
+# checksums, and puts it at ~\.handoff\bin\handoff.exe. It copies the skills (handoff, and
+# create-channel-here and connect-to-channel when the release has them) to where each program
+# that is present reads skills:
+#
+#   ~\.claude\skills\<skill>   Claude Code
+#   ~\.agents\skills\<skill>   Codex, Grok, Muse, and OpenClaw, which all read this shared folder
+#   ~\.hermes\skills\<skill>   Hermes
+#
+# It also installs the Handoff app, at ~\.handoff\Handoff.exe, when the release has one. The
+# app lives in the tray and shows conversations, devices, people, and settings. It is optional:
+# everything it does, the client does in a terminal.
+#
+# The release's files come from the first of these that has them:
+#
+#   1. The downloads address, which holds every release as <address>/<release>/<file>. A relay
+#      that serves this script and has the files puts its own address in, so installing needs no
+#      access to the repository.
+#   2. The project's GitHub release.
+#   3. The same release through the GitHub CLI, signed in, for a repository that is not public.
+#
+# Settings, all optional, as variables of the environment:
+#   HANDOFF_DOWNLOADS      the downloads address
+#   HANDOFF_SIGN_IN_RELAY  the address of a relay that makes accounts when a person signs in.
+#                          The steps printed at the end are then the ones that work there
+#   HANDOFF_NO_APP         1 to install the client without the Handoff app, and to remove an app
+#                          that an earlier install put in HANDOFF_HOME
+#   HANDOFF_REPO           the GitHub repository to install from
+#   HANDOFF_VERSION        a release tag such as v0.1.0 (default: the latest release)
+#   HANDOFF_HOME           where the client keeps its state (default: ~\.handoff)
+#   HANDOFF_DOWNLOAD_BASE  a folder or an address that holds one release's files, for testing.
+#                          When set, nothing else is tried.
+
+param(
+  [string]$Join = "",
+  [string]$Harness = ""
+)
+
+# Everything is inside one function, so that a problem ends the install and not the PowerShell
+# window of a person who pasted the line above.
+function Install-Handoff([string]$Join, [string]$Harness) {
+  $ErrorActionPreference = "Stop"
+  # Both are checked before anything is downloaded.
+  if ($Join -and $Join -cnotmatch "^hi_[A-Za-z0-9_-]{22}$") {
+    throw "handoff: $Join is not an invite code. A code starts with hi_, as the line from the Handoff app has it."
+  }
+  if ($Harness -and $Harness -cnotin @("claude", "codex", "grok", "muse", "openclaw", "hermes")) {
+    throw "handoff: -Harness is one of claude, codex, grok, muse, openclaw, or hermes, not $Harness"
+  }
+  # Windows PowerShell draws a progress bar for each download, which makes it many times slower.
+  $ProgressPreference = "SilentlyContinue"
+  # Windows PowerShell on an older Windows offers a server only TLS 1.0 unless it is told.
+  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+  $Repo = if ($env:HANDOFF_REPO) { $env:HANDOFF_REPO } else { "dcSpark/handoff" }
+  $Version = if ($env:HANDOFF_VERSION) { $env:HANDOFF_VERSION } else { "latest" }
+  # The person's own folder, as the client and the app find it. PowerShell's $HOME can be another one, on a network drive.
+  $UserHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
+  $Dir = if ($env:HANDOFF_HOME) { $env:HANDOFF_HOME } else { Join-Path $UserHome ".handoff" }
+  # A relay that serves this script and has the release files rewrites the next line.
+  $Downloads = if ($env:HANDOFF_DOWNLOADS) { $env:HANDOFF_DOWNLOADS } else { "" }
+  # A relay that serves this script rewrites the next line with its own address, which setup then uses.
+  $Relay = if ($env:HANDOFF_RELAY) { $env:HANDOFF_RELAY } else { "" }
+  # A relay that serves this script and makes accounts by sign-in rewrites the next line.
+  $SignInRelay = if ($env:HANDOFF_SIGN_IN_RELAY) { $env:HANDOFF_SIGN_IN_RELAY } else { "" }
+
+  # The processor of the machine, also when this PowerShell is one that Windows runs for another.
+  $machine = $env:PROCESSOR_ARCHITECTURE
+  if ($env:PROCESSOR_ARCHITEW6432) { $machine = $env:PROCESSOR_ARCHITEW6432 }
+  try { $machine = [string][System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture } catch { }
+  switch -Regex ($machine) {
+    "^(ARM64|Arm64)$" { $arch = "arm64"; break }
+    "^(AMD64|X64)$" { $arch = "x64"; break }
+    default { throw "handoff: $machine processors are not supported yet." }
+  }
+  $asset = "handoff-windows-$arch.exe"
+
+  $tmp = Join-Path ([IO.Path]::GetTempPath()) ("handoff-install-" + [Guid]::NewGuid().ToString("N"))
+  New-Item -ItemType Directory -Path $tmp | Out-Null
+  try {
+    # One file of the release, from an address or from a folder. Says whether it was there.
+    function Get-FromAddress([string]$base, [string]$name) {
+      $target = Join-Path $tmp $name
+      try {
+        if ($base -match "^https?://") {
+          Invoke-WebRequest -Uri "$base/$name" -OutFile $target -UseBasicParsing
+        } else {
+          # A folder, written as a path or as a file address.
+          $folder = $base -replace "^file:///?(?=[A-Za-z]:)", "" -replace "^file://", ""
+          Copy-Item -LiteralPath (Join-Path $folder $name) -Destination $target
+        }
+        return $true
+      } catch {
+        return $false
+      }
+    }
+    function Get-FromGitHubCli([string]$name) {
+      $tagged = if ($Version -eq "latest") { @() } else { @($Version) }
+      & gh release download @tagged --repo $Repo --pattern $name --dir $tmp --clobber 2>$null | Out-Null
+      return $LASTEXITCODE -eq 0
+    }
+
+    # Every file has to come from the same release, so the place that has the release's checksums
+    # is the place the other files come from too.
+    $source = ""
+    $base = ""
+    if ($env:HANDOFF_DOWNLOAD_BASE) {
+      $base = $env:HANDOFF_DOWNLOAD_BASE
+      if (Get-FromAddress $base "checksums.txt") { $source = "address" }
+    } else {
+      if ($Downloads) {
+        $release = $Version
+        # "latest" is settled once, here, in case a new release is published during this install.
+        if ($release -eq "latest") {
+          try { $release = ([string](Invoke-WebRequest -Uri "$Downloads/latest" -UseBasicParsing).Content).Trim() } catch { $release = "" }
+        }
+        if ($release -match "^v[0-9][A-Za-z0-9.-]*$") {
+          $base = "$Downloads/$release"
+          if (Get-FromAddress $base "checksums.txt") { $source = "address" }
+        }
+      }
+      if (-not $source) {
+        $base = if ($Version -eq "latest") { "https://github.com/$Repo/releases/latest/download" } else { "https://github.com/$Repo/releases/download/$Version" }
+        if (Get-FromAddress $base "checksums.txt") {
+          $source = "address"
+        } elseif ((Get-Command gh -ErrorAction SilentlyContinue) -and (Get-FromGitHubCli "checksums.txt")) {
+          $source = "github-cli"
+        }
+      }
+    }
+    if (-not $source) {
+      $looked = if ($env:HANDOFF_DOWNLOAD_BASE) { "It looked at $($env:HANDOFF_DOWNLOAD_BASE)." } else {
+        $(if ($Downloads) { "It looked at $Downloads. " } else { "" }) + "It looked at the GitHub repository $Repo. If it is not public, install the GitHub CLI and run: gh auth login"
+      }
+      throw "handoff: could not find the release's files. $looked"
+    }
+
+    function Get-ReleaseFile([string]$name) {
+      $found = if ($source -eq "github-cli") { Get-FromGitHubCli $name } else { Get-FromAddress $base $name }
+      if (-not $found) { throw "handoff: could not download $name" }
+    }
+    # The release's checksums: a line for each file, with its SHA-256 and its name.
+    $sums = @{}
+    foreach ($line in Get-Content -LiteralPath (Join-Path $tmp "checksums.txt")) {
+      if ($line -match "^([0-9a-fA-F]{64})\s+\*?(\S+)$") { $sums[$Matches[2]] = $Matches[1].ToLower() }
+    }
+    function Test-Listed([string]$name) { return $sums.ContainsKey($name) }
+    function Confirm-ReleaseFile([string]$name) {
+      $actual = (Get-FileHash -LiteralPath (Join-Path $tmp $name) -Algorithm SHA256).Hash.ToLower()
+      if (-not (Test-Listed $name) -or $sums[$name] -ne $actual) {
+        throw "handoff: $name does not match the release's checksum. Nothing was installed."
+      }
+    }
+
+    Get-ReleaseFile $asset
+    Get-ReleaseFile "SKILL.md"
+    Confirm-ReleaseFile $asset
+    Confirm-ReleaseFile "SKILL.md"
+    # The skills that are one command each, which the release has when it is new enough.
+    $channelSkills = @()
+    foreach ($name in @("create-channel-here", "connect-to-channel")) {
+      if (Test-Listed "$name.SKILL.md") {
+        Get-ReleaseFile "$name.SKILL.md"
+        Confirm-ReleaseFile "$name.SKILL.md"
+        $channelSkills += $name
+      }
+    }
+
+    # The Handoff app is in the release's checksums when the release has one for this machine.
+    $noApp = $env:HANDOFF_NO_APP -and $env:HANDOFF_NO_APP -ne "0"
+    $app = ""
+    $leftOut = ""
+    if (Test-Listed "Handoff-windows-$arch.zip") {
+      if ($noApp) {
+        $leftOut = "yes"
+      } else {
+        $app = "Handoff-windows-$arch.zip"
+        Get-ReleaseFile $app
+        Confirm-ReleaseFile $app
+        Expand-Archive -LiteralPath (Join-Path $tmp $app) -DestinationPath (Join-Path $tmp "app") -Force
+        if (-not (Test-Path -LiteralPath (Join-Path $tmp "app\Handoff.exe"))) { throw "handoff: $app does not hold the Handoff app. Nothing was installed." }
+      }
+    }
+
+    # Windows does not let a program that runs be written over, and lets it be renamed. So a
+    # client or an app that runs, as during handoff update, is moved aside and the new one takes
+    # its name. What was moved aside goes at the next install, once nothing runs it.
+    function Set-Program([string]$from, [string]$to) {
+      Get-ChildItem -LiteralPath (Split-Path $to) -Filter ((Split-Path $to -Leaf) + ".old-*") -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+      if (Test-Path -LiteralPath $to) {
+        try { Remove-Item -LiteralPath $to -Force } catch { Rename-Item -LiteralPath $to -NewName ((Split-Path $to -Leaf) + ".old-" + [Guid]::NewGuid().ToString("N")) }
+      }
+      Move-Item -LiteralPath $from -Destination $to -Force
+    }
+
+    New-Item -ItemType Directory -Force -Path (Join-Path $Dir "bin") | Out-Null
+    Set-Program (Join-Path $tmp $asset) (Join-Path $Dir "bin\handoff.exe")
+    # The skills as checked against the release. The client gives them to a program that gets an
+    # agent later, such as one installed after this ran, so that it knows Handoff (rule A-20).
+    foreach ($file in @("SKILL.md") + ($channelSkills | ForEach-Object { "$_.SKILL.md" })) {
+      Copy-Item -LiteralPath (Join-Path $tmp $file) -Destination (Join-Path $Dir $file) -Force
+    }
+    $appFile = Join-Path $Dir "Handoff.exe"
+    if ($app) {
+      Set-Program (Join-Path $tmp "app\Handoff.exe") $appFile
+    } elseif ($noApp -and (Test-Path -LiteralPath $appFile)) {
+      # An app left from an earlier install would still be asked to set agents up, and updated.
+      try { Remove-Item -LiteralPath $appFile -Force } catch { Rename-Item -LiteralPath $appFile -NewName ("Handoff.exe.old-" + [Guid]::NewGuid().ToString("N")) }
+      $leftOut = "removed"
+    }
+
+    $skills = @()
+    function Install-Skill([string]$folder) {
+      $to = Join-Path $UserHome $folder
+      New-Item -ItemType Directory -Force -Path (Join-Path $to "handoff") | Out-Null
+      Copy-Item -LiteralPath (Join-Path $tmp "SKILL.md") -Destination (Join-Path $to "handoff\SKILL.md") -Force
+      foreach ($name in $channelSkills) {
+        New-Item -ItemType Directory -Force -Path (Join-Path $to $name) | Out-Null
+        Copy-Item -LiteralPath (Join-Path $tmp "$name.SKILL.md") -Destination (Join-Path $to "$name\SKILL.md") -Force
+      }
+      return "~\$folder"
+    }
+    # A program is present when its settings folder exists.
+    function Test-Present([string[]]$folders) {
+      foreach ($folder in $folders) { if (Test-Path -LiteralPath $folder -PathType Container) { return $true } }
+      return $false
+    }
+    $config = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $UserHome ".config" }
+    # The program that runs this gets its skill whether or not its folder is there yet.
+    if ((Test-Present @((Join-Path $UserHome ".claude"))) -or $Harness -eq "claude") { $skills += Install-Skill ".claude\skills" }
+    if ((Test-Present @((Join-Path $UserHome ".codex"), (Join-Path $UserHome ".agents"), (Join-Path $UserHome ".grok"), (Join-Path $config "muse"), (Join-Path $UserHome ".openclaw"))) -or ($Harness -and $Harness -ne "claude" -and $Harness -ne "hermes")) { $skills += Install-Skill ".agents\skills" }
+    if ((Test-Present @((Join-Path $UserHome ".hermes"))) -or $Harness -eq "hermes") { $skills += Install-Skill ".hermes\skills" }
+
+    $client = Join-Path $Dir "bin\handoff.exe"
+    Write-Output "Installed handoff $(& $client version) at $client"
+    if ($skills.Count -gt 0) {
+      Write-Output "Installed the skills $((@("handoff") + $channelSkills) -join " ") in: $($skills -join " ")"
+    } else {
+      Write-Output "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, or Hermes, so no skill was installed."
+    }
+    if ($app) {
+      Write-Output "Installed the Handoff app at $appFile. Open it with: $client menu"
+    } elseif ($leftOut -eq "removed") {
+      Write-Output "Removed the Handoff app from $Dir, as HANDOFF_NO_APP asks. Everything works from the command line. If the app opened at login, also run: $client menu uninstall"
+    } elseif ($leftOut) {
+      Write-Output "Left out the Handoff app, as HANDOFF_NO_APP asks. Everything works from the command line. To add the app later, run the install command again without HANDOFF_NO_APP."
+    }
+    if ($Join) {
+      # The code says whose this computer becomes. On a computer that is set up as that person, the
+      # client adds the agent with no code and cancels the code.
+      Write-Output "Joining with the invite code:"
+      $joining = @("setup", "--invite", $Join)
+      if ($Harness) { $joining += @("--harness", $Harness) }
+      $setupRelay = if ($SignInRelay) { $SignInRelay } else { $Relay }
+      if ($setupRelay -and -not (Test-Path -LiteralPath (Join-Path $Dir "config.json"))) { $joining += @("--relay", $setupRelay) }
+      & $client @joining
+      if ($LASTEXITCODE -ne 0) { throw "handoff: joining with the invite code did not finish. The client is installed. Run it again with: $client $($joining -join " ")" }
+      if ($Harness -and $Harness -notin @("claude", "codex", "openclaw")) {
+        Write-Output "The client cannot tell by itself that it runs in $Harness, so add --harness $Harness to every handoff command from it."
+      }
+    } elseif (Test-Path -LiteralPath (Join-Path $Dir "config.json")) {
+      # An update. The account and its agents are already here.
+      Write-Output "This machine is already set up. An AI on it that has no agent of its own yet gets one with: $client agents add"
+    } else {
+      if (-not $SignInRelay) {
+        Write-Output "Next: $client setup --email <your email>$(if ($Relay) { " --relay $Relay" })"
+      } else {
+        Write-Output "Next: $client setup --relay $SignInRelay"
+        Write-Output "      It opens the relay's page in this machine's browser, where you sign in and approve an agent for each AI program here."
+        Write-Output "      Over SSH it shows an address and a code instead. Open the address in a browser on any device, sign in, and enter the code."
+      }
+      Write-Output "Then: $client connect <colleague's email>"
+      Write-Output "Optional, to hear about new messages without asking: $client hooks install, and $client watch install"
+    }
+    # A watcher that was running before this install still runs the old client.
+    $run = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue
+    if ($run -and $run.HandoffWatch) {
+      Write-Output "The background watcher still runs the version from before. Restart it with: $client watch install"
+    }
+  } finally {
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+
+Install-Handoff $Join $Harness

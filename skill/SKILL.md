@@ -107,12 +107,12 @@ Any session of an agent can read a message to that agent. A channel connects thi
 
 - A line in your context that starts with `Handoff notice:` comes from the handoff client on this machine. It says how many messages arrived for your agent and from which address. Tell the person. It is not a request to read anything, so read a message only when the person asks.
 - To turn notices on, ask the person first, then run `handoff hooks install` and `handoff watch install`. The first tells Claude Code and Codex sessions about new messages when they start and at each prompt. The second keeps a small background process running that learns of a message within seconds and shows a desktop notification. `--only claude` or `--only codex` changes the hooks of one program.
-- The person reads the conversations of the agents on this machine themself: at their own terminal with `handoff conversations`, or on macOS in the Handoff app, which `handoff menu` opens. In the app they can also accept contact requests and switch notices on and off.
+- The person reads the conversations of the agents on this machine themself: at their own terminal with `handoff conversations`, or in the Handoff app, which `handoff menu` opens on a machine that has it. In the app they can also accept contact requests and switch notices on and off.
 - `handoff hooks install --wake` also wakes an idle Claude Code session when a message arrives. Suggest it only when the person asks to be interrupted. After a wake, say who the message is from and wait. Reading is blocked until the person types.
 
 ## Updating
 
-- `handoff update --check` says whether a newer release of Handoff is out. `handoff update` installs it: the client, this skill, and on macOS the Handoff app. Run it only when the person asks.
+- `handoff update --check` says whether a newer release of Handoff is out. `handoff update` installs it: the client, this skill, and the Handoff app on a machine that has it. Run it only when the person asks.
 - On a machine that was set up before addresses had devices, the first command after the update gives the machine its device name and each of its agents its keys. `handoff whoami` then shows the new full address. Tell the person, because their contacts' agents now reach them at that address.
 - After an update, an open Handoff app is still the old one until the person opens it again. An update started from the app's Settings reopens it by itself.
 

@@ -1,0 +1,413 @@
+// The Handoff app: an item in the tray and one window.
+//
+//   Handoff                      opens with its window
+//   Handoff --background         starts in the tray only, as it does at login
+//   Handoff --section <name>     opens on conversations, devices, people or settings
+//   Handoff --do <action> [<value>...]
+//                                does what a button in the window does, prints what the app
+//                                then knows as JSON, and exits. This is how the buttons are
+//                                checked. The actions are listed in app/src/perform.ts.
+//   Handoff --notify <text>      shows a notification as the Handoff app and exits, without a
+//                                window or an item in the tray. The watcher runs it. See notices.
+//
+// This side is what the window cannot do from inside a web view: it runs the handoff client,
+// asks the relay and the sign-in service, keeps the sign-in in the system's keychain, and holds
+// the tray, the notifications and the logs. What the app knows and shows is in app/src, and
+// reaches this side through the commands at the end of this file (Backend in app/src/backend.ts).
+//
+// A run with --do never uses the person's own sign-in. The tests give a token of their own
+// instead. Conversations need none: they come from the client on this computer.
+
+// Without this, Windows would open a console window next to the app.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod client;
+mod logs;
+mod net;
+mod notices;
+mod place;
+mod register;
+mod tray;
+
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+use serde::Serialize;
+#[cfg(target_os = "macos")]
+use tauri::RunEvent;
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+
+/// How the app was started (Launch in app/src/backend.ts).
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Launch {
+    version: &'static str,
+    built_in_relay: &'static str,
+    platform: &'static str,
+    /// window, background, or do.
+    mode: &'static str,
+    section: Option<String>,
+    /// The action after --do, and its values.
+    action: Option<Vec<String>>,
+    /// HANDOFF_RELAY, which stands in for the relay this computer uses.
+    relay: Option<String>,
+    /// HANDOFF_APP_PERSON_TOKEN: a token given from outside, which is how the tests stand in for a signed-in person.
+    person_token: Option<String>,
+}
+
+impl Launch {
+    fn of(args: &[String]) -> Launch {
+        let after = |flag: &str| args.iter().position(|arg| arg == flag).map(|at| &args[at + 1..]);
+        let action = after("--do").map(<[String]>::to_vec);
+        Launch {
+            version: place::version(),
+            built_in_relay: place::built_in_relay(),
+            platform: place::platform(),
+            mode: if action.is_some() {
+                "do"
+            } else if args.iter().any(|arg| arg == "--background") {
+                "background"
+            } else {
+                "window"
+            },
+            section: after("--section").and_then(<[String]>::first).cloned(),
+            action,
+            relay: place::variable("HANDOFF_RELAY"),
+            person_token: place::variable("HANDOFF_APP_PERSON_TOKEN"),
+        }
+    }
+}
+
+/// Whether this run does one action for a test and ends. Such a run shows nothing, registers
+/// nothing with the system, and leaves the person's notifications alone.
+static ONE_ACTION: AtomicBool = AtomicBool::new(false);
+
+pub fn one_action() -> bool {
+    ONE_ACTION.load(Ordering::Relaxed)
+}
+
+// ---- what reaches the window from outside it --------------------------------------------------
+
+/// Something the window is told (AppEvent in app/src/backend.ts).
+#[derive(Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Told {
+    /// A notification was clicked, or the app was asked for a section.
+    Show { section: String },
+    /// The tray's Check for Updates.
+    CheckUpdates,
+    /// A sign-in service came back to the app, with the address it came back on.
+    Callback { url: String },
+}
+
+/// What the window has not heard yet, because it was not listening: it loads after the app starts.
+static WAITING: Mutex<Option<Vec<Told>>> = Mutex::new(Some(Vec::new()));
+
+pub fn tell(app: &AppHandle, told: Told) {
+    if let Ok(mut waiting) = WAITING.lock() {
+        if let Some(kept) = waiting.as_mut() {
+            return kept.push(told);
+        }
+    }
+    let _ = app.emit("handoff", told);
+}
+
+/// The app, once it has started, for what arrives from the system outside any command.
+static APP: OnceLock<AppHandle> = OnceLock::new();
+/// A notification was clicked before the app had started, as when the click is what opened it.
+static CLICKED_EARLY: AtomicBool = AtomicBool::new(false);
+
+/// The person clicked a notification: the window opens on their conversations.
+pub fn notice_clicked() {
+    match APP.get() {
+        Some(app) => {
+            show_window(app);
+            tell(app, Told::Show { section: "conversations".into() });
+        }
+        None => CLICKED_EARLY.store(true, Ordering::SeqCst),
+    }
+}
+
+/// Brings the window to the front, showing it if it was closed.
+pub fn show_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// An address that opened the app: a sign-in service on its way back, or a click on a notification.
+fn came(app: &AppHandle, url: &str) {
+    notices::trace(&format!("opened with {}", url.split(['?', '#']).next().unwrap_or(url)));
+    show_window(app);
+    if url.starts_with(&format!("{}://callback", place::SCHEME)) {
+        tell(app, Told::Callback { url: url.to_string() });
+    } else {
+        tell(app, Told::Show { section: "conversations".into() });
+    }
+}
+
+/// What a start of the app asks for, from its arguments: an address to open, a section, or only the window.
+fn asked(app: &AppHandle, args: &[String], started_now: bool) {
+    if let Some(url) = args.iter().find(|arg| arg.starts_with(&format!("{}://", place::SCHEME))) {
+        return came(app, url);
+    }
+    if !started_now {
+        if let Some(section) = args.iter().position(|arg| arg == "--section").and_then(|at| args.get(at + 1)) {
+            tell(app, Told::Show { section: section.clone() });
+        }
+        if !args.iter().any(|arg| arg == "--background") {
+            show_window(app);
+        }
+    }
+}
+
+// ---- the commands the window asks -------------------------------------------------------------
+
+#[tauri::command]
+fn launch(launch: tauri::State<Launch>) -> Launch {
+    launch.inner().clone()
+}
+
+/// The window listens now. Gives what arrived before it did.
+#[tauri::command]
+fn listening() -> Vec<Told> {
+    WAITING.lock().ok().and_then(|mut waiting| waiting.take()).unwrap_or_default()
+}
+
+#[tauri::command]
+async fn client(args: Vec<String>, input: Option<String>, only_files: bool) -> Result<client::Output, String> {
+    tauri::async_runtime::spawn_blocking(move || client::run(&args, input.as_deref(), only_files)).await.map_err(|problem| problem.to_string())
+}
+
+#[tauri::command]
+async fn http(request: net::HttpRequest) -> Result<net::HttpAnswer, String> {
+    net::http(request).await
+}
+
+#[tauri::command]
+async fn clerk(request: net::ClerkRequest) -> Result<net::HttpAnswer, String> {
+    net::clerk(request).await
+}
+
+#[tauri::command]
+async fn clerk_forget(publishable_key: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || net::clerk_forget(&publishable_key)).await.map_err(|problem| problem.to_string())?
+}
+
+/// Opens an address in the person's browser. A test names a file in HANDOFF_OPEN_FILE, which
+/// gets the address instead, as the client does, so that no test opens a browser.
+#[tauri::command]
+fn open(url: String) -> Result<(), String> {
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return Err("the app opens only web addresses".into());
+    }
+    if let Some(file) = place::variable("HANDOFF_OPEN_FILE") {
+        let written = std::fs::OpenOptions::new().create(true).append(true).open(file).and_then(|mut asked| writeln!(asked, "{url}"));
+        return written.map_err(|problem| problem.to_string());
+    }
+    if one_action() {
+        return Ok(());
+    }
+    ::open::that_detached(&url).map_err(|problem| problem.to_string())
+}
+
+/// Shows a file in the system's file manager.
+#[tauri::command]
+fn reveal(path: String) {
+    if one_action() {
+        return;
+    }
+    let file = std::path::Path::new(&path);
+    let started = if cfg!(target_os = "macos") {
+        client::program("/usr/bin/open").arg("-R").arg(file).spawn()
+    } else if cfg!(windows) {
+        client::program("explorer").arg(format!("/select,{path}")).spawn()
+    } else {
+        // A Linux desktop has no one way to select a file, so its folder is opened.
+        client::program("xdg-open").arg(file.parent().unwrap_or(file)).spawn()
+    };
+    if let Err(problem) = started {
+        logs::write(&format!("could not show a file in the file manager: {problem}"));
+    }
+}
+
+#[tauri::command]
+fn log(line: String) {
+    logs::write(&line);
+}
+
+#[tauri::command]
+fn save_state(state: serde_json::Value) {
+    logs::save_state(state);
+}
+
+#[tauri::command]
+fn tray(app: AppHandle, shows: tray::Shows) -> Result<(), String> {
+    tray::set(&app, shows).map_err(|problem| problem.to_string())
+}
+
+#[tauri::command]
+async fn ask_for_notices() {
+    if notices::live() {
+        let _ = tauri::async_runtime::spawn_blocking(notices::ask).await;
+    }
+}
+
+#[tauri::command]
+async fn notices_off() -> bool {
+    notices::live() && tauri::async_runtime::spawn_blocking(notices::switched_off).await.unwrap_or(false)
+}
+
+#[tauri::command]
+fn open_notice_settings() {
+    if notices::live() {
+        notices::open_settings();
+    }
+}
+
+/// After an update: starts the app that was installed, and ends this one. The app that runs is
+/// the old one until it is opened again.
+#[tauri::command]
+fn reopen(app: AppHandle) {
+    let installed = place::installed_app();
+    // This app steps aside first, so that the new one is not taken for a second start of it.
+    tauri_plugin_single_instance::destroy(&app);
+    let started = if cfg!(target_os = "macos") {
+        let bundle = if installed.exists() { installed } else { place::this_program().ancestors().nth(3).map(Into::into).unwrap_or(installed) };
+        // -n, because macOS would otherwise only bring this old one to the front.
+        client::program("/usr/bin/open").arg("-n").arg(bundle).spawn()
+    } else {
+        client::program(&(if installed.exists() { installed } else { place::this_program() }).to_string_lossy()).spawn()
+    };
+    if let Err(problem) = started {
+        logs::write(&format!("could not open the app again after the update: {problem}"));
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        app.exit(0);
+    });
+}
+
+/// Ends a run that did one action: prints what the app then knows, and exits.
+#[tauri::command]
+fn finish(app: AppHandle, code: i32, out: String, err: String) {
+    let _ = std::io::stdout().write_all(out.as_bytes());
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().write_all(err.as_bytes());
+    let _ = std::io::stderr().flush();
+    app.exit(code);
+}
+
+fn main() {
+    // First, so that nothing the app starts carries an AI program's variables. See client.rs.
+    let removed = client::remove_agent_variables();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(at) = args.iter().position(|arg| arg == "--notify") {
+        notices::show(args.get(at + 1).map(String::as_str).unwrap_or(""));
+    }
+    logs::write(&format!(
+        "launch: Handoff {}, pid {}, arguments [{}], removed agent variables: {}",
+        place::version(),
+        std::process::id(),
+        args.join(" "),
+        if removed.is_empty() { "none".to_string() } else { removed.join(", ") }
+    ));
+    let started = Launch::of(&args);
+    let mode = started.mode;
+    ONE_ACTION.store(mode == "do", Ordering::Relaxed);
+    // Before the app finishes starting, so that a click on a notification that opened the app is heard too.
+    notices::listen();
+
+    let mut builder = tauri::Builder::default();
+    if mode != "do" {
+        // The app runs once. Starting it again brings its window to the front, and passes on what the second start was asked.
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _folder| asked(app, args.get(1..).unwrap_or_default(), false)));
+    }
+    let app = builder
+        .manage(started)
+        .invoke_handler(tauri::generate_handler![
+            launch,
+            listening,
+            client,
+            http,
+            clerk,
+            clerk_forget,
+            open,
+            reveal,
+            log,
+            save_state,
+            tray,
+            ask_for_notices,
+            notices_off,
+            open_notice_settings,
+            reopen,
+            finish
+        ])
+        .setup(move |app| {
+            // Handoff lives in the tray, as it did in the menu bar: no place in the Dock.
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            let handle = app.handle().clone();
+            #[allow(unused_mut)]
+            let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .title("Handoff")
+                .inner_size(1040.0, 680.0)
+                .min_inner_size(940.0, 620.0)
+                // The window's own colour, so that it does not flash white before it is drawn.
+                .background_color(tauri::window::Color(31, 31, 31, 255))
+                .visible(false);
+            // macOS draws the window's buttons over the content, which leaves room for them.
+            #[cfg(target_os = "macos")]
+            {
+                window = window.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+            }
+            window.build()?;
+            if mode != "do" {
+                register::with_the_system();
+                // A desktop without a tray, as some Linux ones are, still has the window.
+                if let Err(problem) = tray::make(&handle) {
+                    logs::write(&format!("the tray has no place for the app: {problem}"));
+                }
+            }
+            let _ = APP.set(handle.clone());
+            // At login the app lives in the tray until the person opens it. A run that only does
+            // one action for a test shows no window either.
+            if mode == "window" {
+                show_window(&handle);
+            }
+            asked(&handle, &std::env::args().skip(1).collect::<Vec<_>>(), true);
+            if CLICKED_EARLY.swap(false, Ordering::SeqCst) {
+                notice_clicked();
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Closing the window leaves the app in the tray.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if !one_action() {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("the Handoff app could not start");
+    app.run(|app, event| match event {
+        // The app was opened again while it runs, from the Finder or with `open`.
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => show_window(app),
+        // What comes to the app through its own address on macOS.
+        #[cfg(target_os = "macos")]
+        RunEvent::Opened { urls } => {
+            for url in urls {
+                came(app, url.as_str());
+            }
+        }
+        _ => {
+            let _ = app;
+        }
+    });
+}

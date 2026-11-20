@@ -1,0 +1,26 @@
+// Notifications on Linux, through the desktop's own notification service. The app's entry among
+// the applications (register.rs) gives them its name and icon.
+
+use crate::place;
+
+pub fn show(text: &str) -> Result<String, String> {
+    crate::register::with_the_system();
+    let mut notice = notify_rust::Notification::new();
+    notice.appname("Handoff").summary("Handoff").body(text).hint(notify_rust::Hint::DesktopEntry(place::IDENTIFIER.to_string()));
+    match notice.show() {
+        Ok(_) => Ok("shown".into()),
+        Err(problem) => Err(format!("the desktop did not take the notification: {problem}")),
+    }
+}
+
+/// A click on a notification is told only to the program that showed it, which has ended by then.
+pub fn listen() {}
+
+/// A Linux desktop shows notifications without asking first.
+pub fn ask() {}
+
+pub fn switched_off() -> bool {
+    false
+}
+
+pub fn open_settings() {}

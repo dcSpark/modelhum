@@ -16,6 +16,7 @@ on:
       - relay/Dockerfile
       - relay/Dockerfile.dockerignore
       - install.sh
+      - install.ps1
       - .github/workflows/relay.yml
   push:
     branches: [main]
@@ -23,8 +24,9 @@ on:
       - relay/**
       - client/**
       - test/**
-      # The relay serves the installer, so a change to it is a change to the relay.
+      # The relay serves the installers, so a change to one is a change to the relay.
       - install.sh
+      - install.ps1
       - .github/workflows/relay.yml
   workflow_dispatch:
 
@@ -72,6 +74,7 @@ jobs:
           test "$(curl --fail --silent "http://127.0.0.1:$port/download/latest/checksums.txt")" = "checksums of v9.9.9"
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:$port/download/v9.9.9/missing")" = 404
           curl --fail --silent "http://127.0.0.1:$port/install.sh" | grep --quiet --fixed-strings "HANDOFF_DOWNLOADS:-http://127.0.0.1:$port/download}"
+          curl --fail --silent "http://127.0.0.1:$port/install.ps1" | grep --quiet --fixed-strings "else { \"http://127.0.0.1:$port/download\" }"
           HANDOFF_TEST_RELAY="http://127.0.0.1:$port" node --test --test-reporter=spec test/client.test.ts test/notices.test.ts
       - name: Deploy to Cloudflare Workers
         if: github.ref == 'refs/heads/main'

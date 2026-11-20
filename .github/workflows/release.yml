@@ -1,15 +1,18 @@
 name: Release
 
-# On a tag such as v0.1.0, builds the handoff client for each platform and the Handoff app for
-# macOS, and publishes a GitHub release with the binaries, the app, the skill, the installer, and
-# their checksums. It then puts the same files on Cloudflare R2 (the Downloads workflow), where
+# On a tag such as v0.1.0, builds the handoff client and the Handoff app for each system and
+# processor (build.yml), and publishes a GitHub release with the clients, the apps, the skills,
+# the installers for sh and for PowerShell, and their checksums. It then puts the same files on Cloudflare R2 (the Downloads workflow), where
 # the relay serves them, so that installing needs no access to this repository.
 #
 # The repository variable HANDOFF_RELAY_URL is built into the binaries as the default relay.
 #
-# With the Apple secrets set (APPLE_CERTIFICATE and the others named below), the app is signed
-# with the Developer ID and notarized by Apple. Without them it is signed locally, as a
-# development build is, and a notice says so.
+# With the Apple secrets set (APPLE_CERTIFICATE and the others named in build.yml), the macOS app
+# is signed with the Developer ID and notarized by Apple. Without them it is signed locally, as a
+# development build is, and a notice says so. The Windows programs are not signed.
+#
+# The Windows builds are tested only when the repository variable HANDOFF_WINDOWS_TESTS_ON_GITHUB
+# is "yes", on runners of GitHub's, because dcSpark has no Windows runner of its own.
 #
 # It can also be started by hand for a tag that already exists, for when the run that the tag
 # should have started did not happen: gh workflow run Release --ref main -f tag=v0.3.0
@@ -31,143 +34,53 @@ env:
   TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
-  binaries:
-    name: Build ${{ matrix.target }}
-    runs-on: ${{ matrix.runner }}
-    defaults:
-      run:
-        # The Mac's runner is in a folder whose name has a space, and the runner gives a step's
-        # script to the shell by its path with no quotes around it. This is the shell that a step
-        # gets when it names none, with the quotes.
-        shell: bash -e "{0}"
-    env:
-      # "yes" when the repository has the Apple certificate to sign the app with.
-      APPLE_SIGNING: ${{ secrets.APPLE_CERTIFICATE != '' && 'yes' || 'no' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # macOS binaries are built on macOS so that they can be signed: on dcSpark's own Mac.
-          - { target: darwin-arm64, runner: [self-hosted, macos], native: true }
-          - { target: darwin-x64, runner: [self-hosted, macos], native: false }
-          # The Linux ones on dcSpark's own runners, which are several on one machine that a
-          # person also works on: see the note in ci.yml.
-          # Each on a runner of its own architecture, so that each is also tested there.
-          - { target: linux-x64, runner: [self-hosted, linux, x64], native: true }
-          - { target: linux-arm64, runner: [self-hosted, linux, arm64], native: true }
+  check:
+    name: Check the tag
+    runs-on: [self-hosted, linux]
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
     steps:
-      # The app's package needs Xcode 26 or later. A machine can carry several, named as GitHub's
-      # image names them, and then the newest is used. The choice is for this job alone: the
-      # machine's own stays as it is. This is the first step because, on a Mac where no Xcode is
-      # chosen, git and xcodebuild each ask on its screen to install the developer tools. The step
-      # ends the job before either runs.
-      - name: Use the newest released Xcode
-        if: startsWith(matrix.target, 'darwin-')
+      - id: tag
+        env:
+          RELAY: ${{ vars.HANDOFF_RELAY_URL }}
         run: |
-          newest=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
-          chosen=$(xcode-select -p 2>/dev/null || true)
-          if [ -n "$newest" ]; then
-            export DEVELOPER_DIR="$newest/Contents/Developer"
-          elif [ "${chosen%.app/Contents/Developer}" != "$chosen" ]; then
-            : # The machine's own choice is an Xcode.
-          elif [ -d /Applications/Xcode.app ]; then
-            export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
-          else
-            echo "::error::This Mac has no Xcode in /Applications. The app's package needs Xcode 26 or later."
-            exit 1
+          case "$TAG" in
+            v[0-9]*) ;;
+            *) echo "::error::$TAG is not a release tag. Release tags start with v and a number."; exit 1 ;;
+          esac
+          if [ -z "$RELAY" ]; then
+            echo "::warning::The repository variable HANDOFF_RELAY_URL is not set, so this release has no default relay."
           fi
-          if [ -n "${DEVELOPER_DIR:-}" ]; then echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"; fi
-          xcodebuild -version
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.TAG }}
-      # As .github/actions/own-home does. It is written out here because the job checks out the
-      # tag, and a tag from before that step existed does not have it.
-      - name: Use a home directory of this job's own
-        if: startsWith(matrix.target, 'linux-')
-        run: mkdir -p "$RUNNER_TEMP/home" && echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-      # setup-bun installs into ~/.bun. On the Mac, whose home stays as it is, that would be the
-      # bun of the person who uses it, so this step alone gets a home of its own.
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.2.20
-        env:
-          HOME: ${{ runner.temp }}/home
-      - name: Build
-        run: |
-          if [ -z "$HANDOFF_DEFAULT_RELAY" ]; then
-            echo "::warning::The repository variable HANDOFF_RELAY_URL is not set, so this client has no default relay."
-          fi
-          HANDOFF_VERSION="${TAG#v}" sh build-client.sh "${{ matrix.target }}" "dist/handoff-${{ matrix.target }}"
-        env:
-          HANDOFF_DEFAULT_RELAY: ${{ vars.HANDOFF_RELAY_URL }}
-      # Sets HANDOFF_SIGNING_IDENTITY, which the app's build signs with.
-      - name: Put the Apple certificate in a keychain
-        if: startsWith(matrix.target, 'darwin-') && env.APPLE_SIGNING == 'yes'
-        run: sh .github/scripts/import-apple-certificate.sh
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-      - name: Build the Handoff app
-        if: startsWith(matrix.target, 'darwin-')
-        run: |
-          target="${{ matrix.target }}"
-          HANDOFF_VERSION="${TAG#v}" sh build-app.sh "${target#darwin-}" dist
-          if [ "$APPLE_SIGNING" != yes ]; then
-            echo "::notice::The app is signed locally and is not notarized, because the repository has no APPLE_CERTIFICATE secret."
-          fi
-        env:
-          HANDOFF_DEFAULT_RELAY: ${{ vars.HANDOFF_RELAY_URL }}
-      - name: Run the end-to-end tests against the binary
-        if: matrix.native
-        run: node --test --test-reporter=spec test/client.test.ts test/notices.test.ts test/signin.test.ts test/update.test.ts test/app.test.ts
-        env:
-          HANDOFF_BIN: ${{ github.workspace }}/dist/handoff-${{ matrix.target }}
-          # Only the macOS builds have one. Elsewhere the app's tests skip themselves.
-          HANDOFF_APP: ${{ github.workspace }}/dist/Handoff.app
-      - name: Check the installer
-        if: matrix.native
-        run: |
-          if [ -d dist/Handoff.app ]; then
-            sh test/install-check.sh "dist/handoff-${{ matrix.target }}" dist/Handoff.app
-          else
-            sh test/install-check.sh "dist/handoff-${{ matrix.target }}"
-          fi
-      # After the tests, because Apple's ticket is attached to the app that is then packed.
-      - name: Have Apple notarize the Handoff app
-        if: startsWith(matrix.target, 'darwin-') && env.APPLE_SIGNING == 'yes'
-        run: sh notarize-app.sh dist/Handoff.app
-        env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      - name: Pack the Handoff app
-        if: startsWith(matrix.target, 'darwin-')
-        run: ditto -c -k --keepParent dist/Handoff.app "dist/Handoff-${{ matrix.target }}.zip"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: handoff-${{ matrix.target }}
-          # The client, and on macOS the app as an archive.
-          path: |
-            dist/handoff-${{ matrix.target }}
-            dist/Handoff-${{ matrix.target }}.zip
-          if-no-files-found: error
-      # The runner is a Mac that keeps its folders, and its account's keychains, from job to job.
-      # A built Handoff.app left here is one that macOS can start in place of an installed one.
-      - name: Take the built app and the certificate off this machine
-        if: always() && startsWith(matrix.target, 'darwin-')
-        run: |
-          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$PWD/dist/Handoff.app" > /dev/null 2>&1 || true
-          rm -rf dist/Handoff.app
-          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" > /dev/null 2>&1 || true
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+  # Each target on dcSpark's own runners, as CI builds them on main: see build.yml.
+  build:
+    name: Build
+    needs: check
+    uses: ./.github/workflows/build.yml
+    secrets: inherit
+    with:
+      ref: ${{ inputs.tag || github.ref_name }}
+      version: ${{ needs.check.outputs.version }}
+      relay: ${{ vars.HANDOFF_RELAY_URL }}
+      sign: true
+      client-tests: true
+      keep-days: 30
+      targets: >-
+        [{"target":"darwin-arm64","runner":["self-hosted","macos"],"native":true},
+         {"target":"darwin-x64","runner":["self-hosted","macos"],"native":false},
+         {"target":"linux-x64","runner":["self-hosted","linux","x64"],"native":true},
+         {"target":"linux-arm64","runner":["self-hosted","linux","arm64"],"native":true},
+         {"target":"windows-x64","runner":["self-hosted","linux"],"native":false},
+         {"target":"windows-arm64","runner":["self-hosted","linux"],"native":false}]
+      windows-tests: >-
+        ${{ vars.HANDOFF_WINDOWS_TESTS_ON_GITHUB == 'yes'
+          && '[{"target":"windows-x64","runner":"windows-latest"},{"target":"windows-arm64","runner":"windows-11-arm"}]'
+          || '[]' }}
 
   release:
     name: Publish the release
-    needs: binaries
+    needs: build
     runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v7
@@ -197,11 +110,11 @@ jobs:
           path: dist
           pattern: handoff-*
           merge-multiple: true
-      - name: Add the skills, the installer, and checksums
+      - name: Add the skills, the installers, and checksums
         run: |
-          cp skill/*.md install.sh dist/
+          cp skill/*.md install.sh install.ps1 dist/
           cd dist
-          sha256sum handoff-* Handoff-*.zip *.md install.sh > checksums.txt
+          sha256sum handoff-* Handoff-* *.md install.sh install.ps1 > checksums.txt
           cat checksums.txt
       - name: Publish
         run: |

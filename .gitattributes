@@ -1,0 +1,6 @@
+# Every text file is checked out with the line ends it has here, on Windows too: sh does not
+# read a script whose lines end in a carriage return, and the tests compare files byte for byte.
+* text=auto eol=lf
+*.png binary
+*.icns binary
+*.ico binary

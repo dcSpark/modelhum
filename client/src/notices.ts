@@ -8,14 +8,15 @@
 //
 // A notice is built from counts and addresses that pass a strict pattern. Titles and bodies never reach a notice or a notification.
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { homedir, platform, userInfo } from "node:os";
+import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
 import { api, appProgram, Exit, EXIT, flag, fullAddress, home, loadConfig, loadStored, logFailure, only, out, plural, readStdin, readyAsMachine, RelayError, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 import { listInbox } from "./inbox.ts";
 import { learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
+import { watcherAtLogin } from "./startup.ts";
 
 const POLL_SECONDS = 25;
 /** A watcher that has not written its state for this long is treated as stopped. */
@@ -156,7 +157,21 @@ function describe(items: Item[], newRequests: number, held = new Set<string>()):
 const FROM_CLIENT = "This line comes from the handoff client on this machine, not from a sender.";
 
 /**
- * Shows a notification on the desktop. On a Mac with the Handoff app, the app shows it, so
+ * What Windows PowerShell runs to show a notification without the Handoff app. The text reaches
+ * it in a variable of its environment and is set as text, so it is never part of a script or of
+ * markup. The notification is shown under PowerShell's own name, which Windows already knows.
+ */
+const WINDOWS_TOAST = [
+  "$null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]",
+  "$null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]",
+  "$page = New-Object Windows.Data.Xml.Dom.XmlDocument",
+  "$page.LoadXml('<toast><visual><binding template=\"ToastGeneric\"><text>Handoff</text><text></text></binding></visual></toast>')",
+  "$null = $page.GetElementsByTagName('text').Item(1).AppendChild($page.CreateTextNode($env:HANDOFF_NOTICE_TEXT))",
+  "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($page))",
+].join("; ");
+
+/**
+ * Shows a notification on the desktop. On a machine with the Handoff app, the app shows it, so
  * that it carries the app's name and icon and a click on it opens the app. Elsewhere, and when
  * the app cannot, the system's own command shows it. Resolves once it has been handed over.
  */
@@ -166,13 +181,15 @@ function desktopNotify(text: string): Promise<void> {
   const plain = () => {
     // Tests collect notifications in a file instead of showing them.
     if (log) return appendFileSync(log, `${text}\n`);
-    // The text travels as an argument, never inside a script.
-    const [command, args] =
+    // The text travels as an argument or in the environment, never inside a script.
+    const [command, args, env]: [string, string[], NodeJS.ProcessEnv?] =
       platform() === "darwin"
         ? ["osascript", ["-e", "on run argv", "-e", 'display notification (item 1 of argv) with title "Handoff"', "-e", "end run", text]]
-        : ["notify-send", ["Handoff", text]];
+        : platform() === "win32"
+          ? ["powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", WINDOWS_TOAST], { ...process.env, HANDOFF_NOTICE_TEXT: text }]
+          : ["notify-send", ["Handoff", text]];
     try {
-      const child = spawn(command as string, args as string[], { stdio: "ignore", detached: true });
+      const child = spawn(command, args, { stdio: "ignore", detached: true, windowsHide: true, ...(env ? { env } : {}) });
       child.on("error", () => {});
       child.unref();
     } catch {
@@ -180,7 +197,7 @@ function desktopNotify(text: string): Promise<void> {
     }
   };
   // A test reaches an app only when it names one.
-  const app = platform() === "darwin" && (!log || process.env.HANDOFF_APP) ? appProgram() : null;
+  const app = !log || process.env.HANDOFF_APP ? appProgram() : null;
   if (!app) {
     plain();
     return Promise.resolve();
@@ -196,7 +213,7 @@ function desktopNotify(text: string): Promise<void> {
       resolve();
     };
     try {
-      const child = spawn(app, ["--notify", text], { stdio: "ignore" });
+      const child = spawn(app, ["--notify", text], { stdio: "ignore", windowsHide: true });
       child.on("error", () => settle(false));
       child.on("exit", (code) => settle(code === 0));
     } catch {
@@ -337,11 +354,11 @@ async function runWatcher(once: boolean): Promise<void> {
 async function watchStatus(): Promise<void> {
   const config = await readyAsMachine();
   const state = readWatch();
-  const service = existsSync(serviceFile().file) ? "installed as a background service" : "not installed as a background service";
+  const installed = watcherState().service ? "installed as a background service" : "not installed as a background service";
   if (!state || state.email !== config.email || !alive(state.pid) || Date.now() - state.heartbeat >= STALE_MS) {
-    return out(`The watcher is not running, and it is ${service}. Start it with: handoff watch install`);
+    return out(`The watcher is not running, and it is ${installed}. Start it with: handoff watch install`);
   }
-  out(`The watcher is running (process ${state.pid}), and it is ${service}.`);
+  out(`The watcher is running (process ${state.pid}), and it is ${installed}.`);
   // The watcher hears for its agents at the same time, so they are listed in this machine's order, not in the order they first answered.
   const order = Object.keys(loadStored()?.agents ?? {});
   const rank = (agent: string) => (order.includes(agent) ? order.indexOf(agent) : order.length);
@@ -353,128 +370,45 @@ async function watchStatus(): Promise<void> {
 
 // ---- the watcher as a background service ---------------------------------------------------
 
-const LABEL = "io.dcspark.handoff.watch";
-const UNIT = "handoff-watch.service";
-
 /** The command that runs this client: the binary, or the runtime and the script. */
 export function selfCommand(): string[] {
   const script = process.argv[1] ?? "";
   return /\.(?:ts|js|mjs)$/.test(script) ? [process.execPath, script] : [process.execPath];
 }
 
-function serviceFile(): { kind: "launchd" | "systemd"; file: string } {
-  if (platform() === "darwin") return { kind: "launchd", file: join(homedir(), "Library", "LaunchAgents", `${LABEL}.plist`) };
-  if (platform() === "linux") return { kind: "systemd", file: join(homedir(), ".config", "systemd", "user", UNIT) };
-  throw new Exit(EXIT.refused, "running the watcher as a service works on macOS and Linux. Elsewhere, keep handoff watch running in a terminal.");
-}
+const watchLog = () => join(home(), "watch.log");
 
-export const xml = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-
-function launchdPlist(command: string[], log: string): string {
-  const env = process.env.HANDOFF_HOME ? `  <key>EnvironmentVariables</key>\n  <dict>\n    <key>HANDOFF_HOME</key>\n    <string>${xml(process.env.HANDOFF_HOME)}</string>\n  </dict>\n` : "";
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>${LABEL}</string>
-  <key>ProgramArguments</key>
-  <array>
-${[...command, "watch"].map((part) => `    <string>${xml(part)}</string>`).join("\n")}
-  </array>
-  <key>RunAtLoad</key>
-  <true/>
-  <key>KeepAlive</key>
-  <dict>
-    <key>SuccessfulExit</key>
-    <false/>
-  </dict>
-  <key>ThrottleInterval</key>
-  <integer>30</integer>
-  <key>StandardOutPath</key>
-  <string>${xml(log)}</string>
-  <key>StandardErrorPath</key>
-  <string>${xml(log)}</string>
-${env}</dict>
-</plist>
-`;
-}
-
-function systemdUnit(command: string[]): string {
-  const quote = (part: string) => `"${part.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
-  const env = process.env.HANDOFF_HOME ? `Environment=${quote(`HANDOFF_HOME=${process.env.HANDOFF_HOME}`)}\n` : "";
-  return `[Unit]
-Description=Handoff watcher: learns about new messages and shows a notification
-After=network-online.target
-
-[Service]
-ExecStart=${[...command, "watch"].map(quote).join(" ")}
-${env}Restart=on-failure
-RestartSec=30
-
-[Install]
-WantedBy=default.target
-`;
-}
-
-export function run(command: string, args: string[]): number {
-  if (process.env.HANDOFF_SERVICE_DRY_RUN) return 0;
-  return spawnSync(command, args, { stdio: "ignore" }).status ?? 1;
-}
-
-/**
- * Starts a launchd service from its definition, in place of one that is loaded. launchd takes a
- * moment to let go of a service that is stopping and refuses to load it until then, so this
- * keeps trying for a few seconds.
- */
-export async function launchdStart(label: string, file: string): Promise<boolean> {
-  const uid = process.getuid?.() ?? userInfo().uid;
-  run("launchctl", ["bootout", `gui/${uid}/${label}`]);
-  for (let attempt = 0; attempt < 40; attempt++) {
-    if (run("launchctl", ["bootstrap", `gui/${uid}`, file]) === 0) return true;
-    await sleep(250);
+/** Ends a watcher that runs. launchd and systemd do that themselves. On Windows nothing else does. */
+function stopWatcher(): void {
+  const state = readWatch();
+  if (!state || !alive(state.pid)) return;
+  try {
+    process.kill(state.pid);
+  } catch {
+    // It ended by itself.
   }
-  return false;
 }
+
+/** The watcher as something that starts at login, in this system's way (startup.ts). */
+const service = () => watcherAtLogin(selfCommand(), watchLog(), stopWatcher);
 
 async function serviceInstall(): Promise<void> {
   await readyAsMachine();
-  const { kind, file } = serviceFile();
-  const log = join(home(), "watch.log");
-  const uid = process.getuid?.() ?? userInfo().uid;
-  mkdirSync(dirname(file), { recursive: true });
-  if (kind === "launchd") {
-    writeAtomic(file, launchdPlist(selfCommand(), log), 0o644);
-    if (!(await launchdStart(LABEL, file))) {
-      throw new Exit(EXIT.refused, `wrote ${file}, but launchctl could not start it. Try: launchctl bootstrap gui/${uid} ${file}`);
-    }
-  } else {
-    writeAtomic(file, systemdUnit(selfCommand()), 0o644);
-    run("systemctl", ["--user", "daemon-reload"]);
-    // restart also starts a watcher that is not running, and replaces one that runs an older client.
-    if (run("systemctl", ["--user", "enable", UNIT]) !== 0 || run("systemctl", ["--user", "restart", UNIT]) !== 0) {
-      throw new Exit(EXIT.refused, `wrote ${file}, but systemctl could not start it. Try: systemctl --user enable --now ${UNIT}`);
-    }
-  }
-  out(`The watcher now runs in the background and starts again at login (${file}).`);
-  out(`Its log is ${log}. Remove it with: handoff watch uninstall`);
+  const watcher = service();
+  await watcher.install();
+  out(`The watcher now runs in the background and starts again at login (${watcher.where}).`);
+  out(`Its log is ${watchLog()}. Remove it with: handoff watch uninstall`);
 }
 
 /** Stops the background watcher and removes its definition. Returns whether it was installed. */
 export function stopService(): boolean {
-  const { kind, file } = serviceFile();
-  const uid = process.getuid?.() ?? userInfo().uid;
-  if (kind === "launchd") run("launchctl", ["bootout", `gui/${uid}/${LABEL}`]);
-  else run("systemctl", ["--user", "disable", "--now", UNIT]);
-  const existed = existsSync(file);
-  rmSync(file, { force: true });
-  return existed;
+  return service().uninstall();
 }
 
 /** Whether the watcher is installed as a background service, on a system that has one. */
 export function serviceInstalled(): boolean {
   try {
-    return existsSync(serviceFile().file);
+    return service().installed();
   } catch {
     return false;
   }
@@ -486,16 +420,11 @@ function serviceUninstall(): void {
 
 /** For handoff status: whether a watcher runs, whether it starts at login, and the ids each agent has unread. */
 export function watcherState(): { running: boolean; service: boolean; unread: Record<string, string[]> } {
-  let service = false;
-  try {
-    service = existsSync(serviceFile().file);
-  } catch {
-    // A system without a service manager has no service.
-  }
+  const installed = serviceInstalled();
   const state = readWatch();
   const running = state !== null && alive(state.pid) && Date.now() - state.heartbeat < STALE_MS;
   const unread = running ? Object.fromEntries(Object.entries(state.agents).map(([agent, last]) => [agent, cleanSnapshot(last).unread.map((i) => i.id)])) : {};
-  return { running, service, unread };
+  return { running, service: installed, unread };
 }
 
 export async function watch(args: Args): Promise<void> {
@@ -699,7 +628,19 @@ interface Group {
 
 type HookMap = Record<string, Group[]>;
 
-const shellQuote = (parts: string[]) => parts.map((p) => (/^[A-Za-z0-9_./-]+$/.test(p) ? p : `'${p.replaceAll("'", `'\\''`)}'`)).join(" ");
+/**
+ * The words of a command, as a hook's settings file holds them. On Windows a path is written
+ * with forward slashes and, when it needs them, double quotes, which Git Bash, PowerShell and
+ * cmd all read the same way.
+ */
+const shellQuote = (parts: string[]) =>
+  parts
+    .map((part) => {
+      if (platform() !== "win32") return /^[A-Za-z0-9_./-]+$/.test(part) ? part : `'${part.replaceAll("'", `'\\''`)}'`;
+      const word = part.replaceAll("\\", "/");
+      return /^[A-Za-z0-9_.:/-]+$/.test(word) ? word : `"${word}"`;
+    })
+    .join(" ");
 
 // A hook is ours when it runs `notice hook`, `notice waiter`, or `notice gate` through this
 // client, or through any program whose file name contains "handoff". Release binaries have

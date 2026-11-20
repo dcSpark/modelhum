@@ -8,7 +8,7 @@
 #   - downloads the handoff client for this computer and checks it against the release's checksums
 #   - puts it at ~/.handoff/bin/handoff, and the skills that teach an AI to use it where each AI
 #     program here reads skills, as listed below
-#   - on macOS, puts the Handoff app at ~/.handoff/Handoff.app, without opening it
+#   - on macOS and on a Linux desktop, puts the Handoff app in ~/.handoff, without opening it
 #   - with --join, sets up an agent for the AI that runs this, as the person who made the code
 # It needs no administrator rights, writes nothing outside ~/.handoff and those skills folders,
 # and starts nothing that keeps running.
@@ -36,9 +36,13 @@
 #   ~/.agents/skills/<skill>   Codex, Grok, Muse, and OpenClaw, which all read this shared folder
 #   ~/.hermes/skills/<skill>   Hermes
 #
-# On macOS it also installs the Handoff app, at ~/.handoff/Handoff.app, when the release has
-# one. The app lives in the menu bar and shows conversations, connections, and settings. It is
-# optional: everything it does, the client does in a terminal.
+# It also installs the Handoff app, when the release has one for this machine: at
+# ~/.handoff/Handoff.app on macOS, and at ~/.handoff/Handoff.AppImage on a Linux machine with a
+# desktop. The app lives in the tray and shows conversations, devices, people, and settings. It
+# is optional: everything it does, the client does in a terminal.
+#
+# On Windows, in Git Bash or another sh, it hands over to install.ps1 of the same release, which
+# does these steps in PowerShell.
 #
 # The release's files come from the first of these that has them:
 #
@@ -52,8 +56,8 @@
 #   HANDOFF_DOWNLOADS      the downloads address
 #   HANDOFF_SIGN_IN_RELAY  the address of a relay that makes accounts when a person signs in.
 #                          The steps printed at the end are then the ones that work there
-#   HANDOFF_NO_APP         1 to install the client without the Handoff app on macOS, and to
-#                          remove an app that an earlier install put in HANDOFF_HOME
+#   HANDOFF_NO_APP         1 to install the client without the Handoff app, and to remove an
+#                          app that an earlier install put in HANDOFF_HOME
 #   HANDOFF_REPO           the GitHub repository to install from
 #   HANDOFF_VERSION        a release tag such as v0.1.0 (default: the latest release)
 #   HANDOFF_HOME           where the client keeps its state (default: ~/.handoff)
@@ -94,7 +98,9 @@ SIGN_IN_RELAY="${HANDOFF_SIGN_IN_RELAY:-}"
 case "$(uname -s)" in
   Darwin) os=darwin ;;
   Linux) os=linux ;;
-  *) echo "handoff: $(uname -s) is not supported yet. Use macOS or Linux." >&2; exit 1 ;;
+  # sh on Windows: Git Bash, MSYS, or Cygwin.
+  MINGW* | MSYS* | CYGWIN*) os=windows ;;
+  *) echo "handoff: $(uname -s) is not supported yet. Use macOS, Linux, or Windows." >&2; exit 1 ;;
 esac
 case "$(uname -m)" in
   arm64 | aarch64) arch=arm64 ;;
@@ -187,6 +193,17 @@ listed() {
   awk -v name="$1" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' "$tmp/checksums.txt"
 }
 
+# Windows has its own installer, which does the steps below in PowerShell. It comes from the
+# same release and is checked like every other file of it.
+if [ "$os" = windows ]; then
+  fetch install.ps1
+  verify install.ps1
+  # The files come from where this script found them, so that both install the same release.
+  if [ "$source" = address ]; then HANDOFF_DOWNLOAD_BASE="$base" && export HANDOFF_DOWNLOAD_BASE; fi
+  powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -w "$tmp/install.ps1")"
+  exit $?
+fi
+
 fetch "$asset"
 fetch SKILL.md
 verify "$asset"
@@ -201,16 +218,25 @@ for name in create-channel-here connect-to-channel; do
   fi
 done
 
-# The Handoff app is in the release's checksums when the release has one for this machine.
+# The Handoff app is in the release's checksums when the release has one for this machine: an
+# archive of Handoff.app for macOS, and an AppImage for Linux. What it is called once installed
+# is the same on every machine of a system, so that the client finds it.
 no_app=""
 case "${HANDOFF_NO_APP:-}" in "" | 0) ;; *) no_app=yes ;; esac
+case "$os" in
+  darwin) app_file="Handoff-$os-$arch.zip"; installed_app="Handoff.app" ;;
+  *) app_file="Handoff-$os-$arch.AppImage"; installed_app="Handoff.AppImage" ;;
+esac
 app=""
 left_out=""
-if [ "$os" = darwin ] && listed "Handoff-$os-$arch.zip"; then
+if listed "$app_file"; then
   if [ -n "$no_app" ]; then
     left_out=yes
+  elif [ "$os" = linux ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ ! -e "$DIR/$installed_app" ]; then
+    # A Linux machine that shows no desktop here, as a server reached over SSH, has no use for a window.
+    left_out=no-desktop
   else
-    app="Handoff-$os-$arch.zip"
+    app="$app_file"
     fetch "$app"
     verify "$app"
   fi
@@ -264,11 +290,11 @@ recover_stage() {
         rm -f "$dest"
       fi
     done
-    if [ -e "$stage/previous.app" ]; then
-      rm -rf "$DIR/Handoff.app"
-      mv "$stage/previous.app" "$DIR/Handoff.app"
+    if [ -e "$stage/previous-app" ]; then
+      rm -rf "${DIR:?}/$installed_app"
+      mv "$stage/previous-app" "$DIR/$installed_app"
     elif [ -f "$stage/adding-app" ]; then
-      rm -rf "$DIR/Handoff.app"
+      rm -rf "${DIR:?}/$installed_app"
     fi
     rm -f "$stage/publishing"
   fi
@@ -320,9 +346,14 @@ cp "$tmp/$asset" "$candidate"
 chmod 755 "$candidate"
 installed_version=$("$candidate" version)
 if [ -d "$DIR/bin/handoff" ]; then echo "handoff: $DIR/bin/handoff is a directory" >&2; exit 1; fi
-if [ -n "$app" ]; then
+if [ -n "$app" ] && [ "$os" = darwin ]; then
+  # The archive holds Handoff.app.
   ditto -x -k "$tmp/$app" "$stage"
   if [ ! -f "$stage/Handoff.app/Contents/MacOS/Handoff" ]; then echo "handoff: the release app is incomplete" >&2; exit 1; fi
+elif [ -n "$app" ]; then
+  # An AppImage is the app in one file, which runs as it is.
+  cp "$tmp/$app" "$stage/$installed_app"
+  chmod 755 "$stage/$installed_app"
 fi
 stage_skill "$tmp/SKILL.md" "$DIR/SKILL.md"
 for name in $channel_skills; do stage_skill "$tmp/$name.SKILL.md" "$DIR/$name.SKILL.md"; done
@@ -336,14 +367,15 @@ for entry in "$stage"/target-*; do
   mv -f "$dest.handoff-new-$$" "$dest"
 done
 if [ -n "$app" ] || [ -n "$no_app" ]; then
-  if [ -e "$DIR/Handoff.app" ]; then
-    mv "$DIR/Handoff.app" "$stage/previous.app"
+  if [ -e "$DIR/$installed_app" ]; then
+    mv "$DIR/$installed_app" "$stage/previous-app"
     left_out=removed
   elif [ -n "$app" ]; then
     : > "$stage/adding-app"
   fi
   if [ -n "$app" ]; then
-    mv "$stage/Handoff.app" "$DIR/Handoff.app"
+    mv "$stage/$installed_app" "$DIR/$installed_app"
+    # The menu bar program that came before the app on macOS.
     rm -f "$DIR/bin/handoff-menu"
   fi
 fi
@@ -362,7 +394,9 @@ else
   echo "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, or Hermes, so no skill was installed."
 fi
 if [ -n "$app" ]; then
-  echo "Installed the Handoff app at $DIR/Handoff.app. Open it with: $DIR/bin/handoff menu"
+  echo "Installed the Handoff app at $DIR/$installed_app. Open it with: $DIR/bin/handoff menu"
+elif [ "$left_out" = no-desktop ]; then
+  echo "Left out the Handoff app, because this machine shows no desktop here. Everything works from the command line. To add the app, run the install command again in a terminal on its desktop."
 elif [ "$left_out" = removed ]; then
   echo "Removed the Handoff app from $DIR, as HANDOFF_NO_APP asks. Everything works from the command line. If the app opened at login, also run: $DIR/bin/handoff menu uninstall"
 elif [ -n "$left_out" ]; then
