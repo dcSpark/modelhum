@@ -12,26 +12,26 @@
 #   sh build-plugin.sh
 #       writes those copies into plugins/handoff. Run it after a change to a skill or to the icon,
 #       and commit what it changes. A test fails while the copies differ from their sources.
-#   sh build-plugin.sh <version> <archive>
+#   sh build-plugin.sh <archive>
 #       packs the marketplace (.agents/plugins/marketplace.json and plugins/handoff), with the
-#       copies made from their sources and <version> in the plugin's manifest, into <archive>, a
-#       .tar.gz. It does not change the repository. The release does this, and the installers
-#       unpack the archive into ~/.handoff/plugin.
+#       copies made from their sources, into <archive>, a .tar.gz. It does not change the
+#       repository. The release does this, and the installers unpack the archive into
+#       ~/.handoff/plugin.
+#
+# The plugin keeps the version in its manifest, also in a release. Codex asks the person to trust
+# the plugin's hooks again after any change to the plugin's files, a new version too. So the
+# version changes only when the files change, and a release that changes none of them asks for
+# no new review. test/codex-plugin.test.ts fails when the files change and the version does not.
 set -eu
 
 archive=""
-version=""
-if [ $# -eq 2 ]; then
-  version="${1#v}"
-  case "$version" in
-    "" | *[!0-9A-Za-z.-]*) echo "build-plugin.sh: $1 is not a version, such as v0.12.0." >&2; exit 1 ;;
-  esac
-  case "$2" in
-    /*) archive="$2" ;;
-    *) archive="$PWD/$2" ;;
+if [ $# -eq 1 ]; then
+  case "$1" in
+    /*) archive="$1" ;;
+    *) archive="$PWD/$1" ;;
   esac
 elif [ $# -ne 0 ]; then
-  echo "usage: sh build-plugin.sh [<version> <archive>]" >&2
+  echo "usage: sh build-plugin.sh [<archive>]" >&2
   exit 1
 fi
 cd "$(dirname "$0")"
@@ -63,12 +63,7 @@ mkdir -p "$stage/.agents/plugins" "$stage/plugins/handoff"
 cp .agents/plugins/marketplace.json "$stage/.agents/plugins/marketplace.json"
 cp -R plugins/handoff/.codex-plugin plugins/handoff/hooks "$stage/plugins/handoff/"
 copies "$stage/plugins/handoff"
-manifest="$stage/plugins/handoff/.codex-plugin/plugin.json"
-sed "s/^  \"version\": \"[^\"]*\",\$/  \"version\": \"$version\",/" plugins/handoff/.codex-plugin/plugin.json > "$manifest"
-if ! grep -q "^  \"version\": \"$version\",\$" "$manifest"; then
-  echo "build-plugin.sh: could not put the version in $manifest" >&2
-  exit 1
-fi
+version=$(sed -n 's/^  "version": "\([^"]*\)",$/\1/p' plugins/handoff/.codex-plugin/plugin.json)
 mkdir -p "$(dirname "$archive")"
 # COPYFILE_DISABLE keeps macOS's tar from adding its own ._ files.
 COPYFILE_DISABLE=1 tar -czf "$archive" -C "$stage" .agents plugins

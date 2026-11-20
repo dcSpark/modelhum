@@ -109,8 +109,8 @@ jobs:
       - name: Add the skills, the Codex plugin, the installers, and checksums
         run: |
           cp skill/*.md install.sh install.ps1 dist/
-          # The marketplace with the Handoff plugin for Codex, with this release's version in it.
-          sh build-plugin.sh "$TAG" dist/handoff-plugin.tar.gz
+          # The marketplace with the Handoff plugin for Codex. Its version is the one in its manifest.
+          sh build-plugin.sh dist/handoff-plugin.tar.gz
           cd dist
           sha256sum handoff-* Handoff-* *.md install.sh install.ps1 > checksums.txt
           cat checksums.txt

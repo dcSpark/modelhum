@@ -148,6 +148,19 @@ export const codexPluginOn = (): string | null => {
   return plugin?.enabled ? plugin.key : null;
 };
 
+/**
+ * The versions of a plugin that Codex keeps in its cache, from where it runs the plugin:
+ * $CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>. Codex keeps the one it installed.
+ */
+export function cachedVersions(key: string): string[] {
+  const [plugin, marketplace] = key.split("@");
+  try {
+    return readdirSync(join(codexHome(), "plugins", "cache", marketplace!, plugin!));
+  } catch {
+    return [];
+  }
+}
+
 /** Where Codex gets the marketplace named handoff from: a folder, or a Git source. Null when Codex has none. */
 export function codexMarketplace(): string | null {
   const table = codexConfig().get(JSON.stringify(["marketplaces", MARKETPLACE]));

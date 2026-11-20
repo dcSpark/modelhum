@@ -17,7 +17,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { platform } from "node:os";
 import { join } from "node:path";
-import { codexHome, codexMarketplace, codexPlugin, onPath, PLUGIN_KEY, runCodex, sameFolder } from "./codex.ts";
+import { cachedVersions, codexHome, codexMarketplace, codexPlugin, onPath, PLUGIN_KEY, runCodex, sameFolder } from "./codex.ts";
 import { Exit, EXIT, harness, home, only, out, tidyCodexSkills, type Args } from "./lib.ts";
 import { dropCodexHooks } from "./notices.ts";
 
@@ -80,6 +80,9 @@ export async function plugin(args: Args): Promise<void> {
     if (!asked) return;
     version = "";
   }
+  // Codex asks for a new review of the hooks after any change to the plugin's files. Its version
+  // changes only with them, so a version that Codex does not have yet asks for one.
+  const known = before?.enabled === true && version !== "" && cachedVersions(before.key).includes(version);
   const installed = runCodex(codex, ["plugin", "add", PLUGIN_KEY]);
   if (!installed.ok || codexPlugin()?.enabled !== true) return problem(`Codex did not install the Handoff plugin.\nIt said: ${firstLine(installed.output)}`);
 
@@ -92,16 +95,24 @@ export async function plugin(args: Args): Promise<void> {
   }
   const skills = tidyCodexSkills();
   const numbered = version ? ` ${version}` : "";
-  if (before?.enabled) {
-    out(`The Handoff plugin in Codex is now version${numbered || " of this release"}.`);
-  } else {
+  // From another marketplace the version is not known here, so nothing is said of a review.
+  const changed = before?.enabled === true && version !== "" && !known;
+  if (!before?.enabled) {
     out(`Added the Handoff plugin${numbered} to Codex.`);
     out("It gives Codex the Handoff skills, and two hooks that tell a session about new messages when it starts and at each prompt.");
+  } else if (known) {
+    out(`The Handoff plugin in Codex is up to date, at version ${version}.`);
+  } else if (version) {
+    out(`The Handoff plugin in Codex is now version ${version}.`);
+  } else {
+    out("Codex installed the Handoff plugin again, from where it gets it.");
   }
   if (hooks) out(`Removed the Handoff hooks from ${hooks}, because the plugin has the same hooks.`);
   if (skills) out(`Removed the Handoff skills from ${skills}, because the plugin has them.`);
   if (!before?.enabled || hooks) {
     out("\nCodex runs the plugin's hooks only after you review them.\nOpen Codex, run /hooks, and trust the two Handoff hooks.");
     out("New Codex sessions get the plugin.");
+  } else if (changed) {
+    out("\nCodex asks for a new review of the plugin's hooks after each change to the plugin.\nOpen Codex, run /hooks, and trust the two Handoff hooks again.");
   }
 }
