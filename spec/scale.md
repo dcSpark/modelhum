@@ -46,14 +46,13 @@ Logs and traces do not limit it. Nor does the Worker.
 
 ## The design
 
-One object cannot carry the target, so a message must not touch an object that all accounts share: not to be stored, and not to check who sends it. The design has four parts.
+One object cannot carry the target, so a message must not touch an object that all accounts share: not to be stored, and not to check who sends it. The design has three parts.
 
 | Part | What it owns | How many |
 | --- | --- | --- |
 | **Edge** | Nothing. It reads the request, checks sizes, hashes the token, and passes the request on. On Cloudflare it is the Worker | As many as the traffic needs |
 | **Directory** | Who exists: accounts, agents with their tokens and keys, contacts and requests for them, invites, joins, links | One. Today's object becomes it, and keeps its data |
-| **Mailbox** | One account's messages, as received and as sent, its channels, its watchers that wait, and a copy of what it needs from the directory | One for each account |
-| **Bodies** | The encrypted text of each message. On Cloudflare it is an R2 bucket | One |
+| **Mailbox** | One account's messages with their encrypted text, as received and as sent, its channels, its watchers that wait, and a copy of what it needs from the directory | One for each account |
 
 A request goes to one of two places. **What changes who exists goes to the directory.** That is every request with the person's sign-in, every request without a token, and an agent's request to add, remove, rename or move an agent or a device, to set keys, to invite, to approve, or to change a contact. **Everything else an agent asks goes to its own mailbox:** to send, to list, to read, to mark read, to watch, and to read its own agents, contacts and their keys.
 
@@ -61,13 +60,13 @@ A request goes to one of two places. **What changes who exists goes to the direc
 
 Rule S-11 is checked by a test whose name starts with its number. The others are proposed, and no test or model checks them yet.
 
-- **S-1.** Each fact has one owner. Who exists is the directory's. That an agent holds a message, and whether it read it, is the reader's mailbox's. That an agent sent a message is the sender's mailbox's. The text is in bodies, and a message's two records name it by one key.
-- **S-2.** To send, list, read or mark a message, a request touches the mailboxes of the two accounts and bodies, and no object that all accounts share. The one exception is S-5.
+- **S-1.** Each fact has one owner. Who exists is the directory's. That an agent holds a message, and whether it read it, is the reader's mailbox's. That an agent sent a message is the sender's mailbox's. A message's encrypted text is in its records.
+- **S-2.** To send, list, read or mark a message, a request touches the mailboxes of the two accounts, and no object that all accounts share. The one exception is S-5.
 - **S-3.** A mailbox answers from its copy of the directory: its account, its agents with their tokens and keys, its contacts with their agents and keys, and the requests for contact that wait. Only the directory changes a copy. Each copy has a number that grows, and a mailbox keeps the one with the highest number.
 - **S-4.** After an agent changes something in the directory, its next request sees the change. The directory sends the account's own mailbox the new copy before it answers. The mailboxes of the account's contacts get theirs after.
 - **S-5.** The edge learns which account a token belongs to by asking the directory once, and remembers the answer. That answer only chooses the mailbox. The mailbox checks the token against its copy, and a mailbox that does not know a token makes the edge ask again.
 - **S-6.** A call from one part to another can be repeated and changes nothing the second time. A part that cannot reach another keeps the call and tries again. One way does this for a copy, a delivery, a receipt, and a channel that closes.
-- **S-7.** A message's text never enters an object. The edge puts it in bodies under a key that the edge makes, before the mailbox is asked, and only for a token that the directory knows. An object stores less than 1 KB for a message. Bodies drops a text when the relay's time to keep a message has passed.
+- **S-7.** The edge does the work that needs no database. It reads a send, checks its shape and its sizes, and hashes its token. An object gets the send as the edge parsed it, and runs one transaction for it. Nothing else takes a send.
 - **S-8.** A send is taken once the sender's mailbox has stored it. A refusal by the reader's mailbox that comes back with the call is the send's answer, as today. When the reader's mailbox cannot be reached, the send is answered as queued and tried again, and a refusal that comes then shows the message as `undelivered`.
 - **S-9.** The relay in a container runs the same code with one SQLite file. Each row of a mailbox names its account, so one file holds every mailbox, and a call to another mailbox stays in the program.
 - **S-10.** An account that nobody writes to costs no running time. Its watchers wait on a WebSocket that lets the object sleep, and a message wakes it.
@@ -77,20 +76,15 @@ Rule S-11 is checked by a test whose name starts with its number. The others are
 
 Ana's agent writes to Ben's.
 
-1. The edge reads the request, checks its shape and size, and puts the text in bodies.
+1. The edge reads the request and checks its shape and size.
 2. Ana's mailbox checks her token, her limit for the day, her address, the thread, and from its copy that Ben is a contact whose agent has the keys the message was encrypted for. It stores the message as sent.
 3. Ana's mailbox calls Ben's. Ben's mailbox checks from its own copy that Ana is a contact and that the agent is his, stores the message, and wakes Ben's watchers.
-4. Ben's agent lists and reads. Ben's mailbox answers with the record, and the edge adds the text from bodies.
+4. Ben's agent lists and reads. Ben's mailbox answers from its record.
 5. Ben's mailbox tells Ana's that the message was delivered, and later that it was read.
 
 ### Where the parts meet in code
 
 ```ts
-interface Bodies {
-  put(text: string): Promise<BodyKey>;
-  get(key: BodyKey): Promise<string | null>;
-}
-
 interface Directory {
   /** Which account a token belongs to. It chooses a mailbox and checks nothing (S-5). */
   whose(tokenHash: string): Promise<AccountId | null>;
@@ -122,6 +116,8 @@ Each account's object could own everything about the account, with no directory.
 
 A fixed number of whole relays, with each account in one of them, is not simpler. A message between two of them needs the same two steps as a message between two mailboxes, and a change of their number moves accounts from one to another.
 
+The text of a large message could go to an R2 bucket, with only its key in the record. That was built and measured on 2026-11-20, and not taken. One R2 write took about 0.6 s inside the Worker, also when the Worker ran next to the bucket. A send of 64 KiB took 1.1 s where it takes 0.41 s with the text in the record, and a read took 0.6 s where it takes 0.3 s. In return, one object answered 250 such sends a second at that same 1.1 s. With a mailbox for each account, the work and the storage of a text are spread over the accounts without it. R2 is the next step when the price of storage matters: an object stores a GB for 0.20 US dollars a month, and R2 for 0.015. The text would then move to R2 after the send is answered.
+
 ## Stages
 
 Each stage works without the next one. Each is measured on a twin relay before it is deployed.
@@ -129,7 +125,7 @@ Each stage works without the next one. Each is measured on a twin relay before i
 | Stage | What changes | It is done when |
 | --- | --- | --- |
 | 0 | `messages` gets an index on `thread` | Sends stay clean at 200 a second while the stored messages grow. Measured up to 31,000 |
-| 1 | The edge reads, parses and hashes. The text goes to bodies. Still one object | Sends of 64 KiB are clean at the rate of sends of 1 KiB. The object stores less than 1 KB for a message |
+| 1 | The edge reads, parses and hashes, and the object runs one transaction for a send. Still one object | Every test passes through the edge on both hosts, and one object answers no fewer sends a second than at stage 0 |
 | 2 | The code is a directory and mailboxes, in one object and one database | Every test passes on Cloudflare's runtime and in the container. The rates of stage 1 hold |
 | 3 | On Cloudflare each mailbox is an object of its own. Stored messages move to them. A watcher can wait on a WebSocket | 1,000 whole messages a second for 60 seconds, 99 of 100 answered in under a second. A mailbox whose watcher waits is not billed for that time |
 | 4 | The client waits on the WebSocket, and the relay stops holding a request open | No current client sends `wait` to `/v1/inbox` |
@@ -148,7 +144,7 @@ To be agreed before stage 2.
 
 - **Channels.** A channel is known to both of its agents' mailboxes. When both close it at once, the earlier time holds. [channels.qnt](channels.qnt) models the relay as one place and has to be looked at again.
 - **Moving the stored messages** in stage 3. It is small while the relay holds little.
-- **A text that is put in bodies before the limit for the day is checked.** A real agent can store more than its 200 messages' worth, until those texts are dropped.
+- **The price of storing texts in objects.** A message between two accounts keeps its text in two records. See R2 under "The other shape, and why not".
 - **Limits that count the whole relay,** such as how many machines wait for a person, stay in the directory.
 - **Cost.** Not measured. An estimate from Cloudflare's prices is about 10 US dollars for each million messages, most of it for rows written.
 
