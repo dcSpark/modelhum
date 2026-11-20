@@ -1,18 +1,18 @@
 // handoff plugin install|update [--only claude|codex] adds the copy of the plugins that the
-// installers keep in ~/.handoff/plugin to Claude Code and Codex, with each program's own command.
-// update, which the installers run, leaves alone a plugin that the person removed or turned off.
-// Each program has its plugin in a folder of its own, plugins/claude-code and plugins/handoff,
-// because Codex takes every file in its plugin's folder into the trust of the plugin's hooks.
+// installers keep in ~/.handoff/plugin to Claude Code and Codex, with each program's own command,
+// or brings the program's copy up to it. update, which the installers run, leaves alone a plugin
+// that the person removed or turned off. Each program has its plugin in a folder of its own,
+// plugins/claude-code and plugins/handoff, because Codex takes every file in its plugin's folder
+// into the trust of the plugin's hooks.
 
 import { existsSync, readFileSync } from "node:fs";
 import { platform } from "node:os";
 import { join } from "node:path";
-import { claudeDir, claudeMarketplace, claudePlugin, runsShHooks, tidyClaudeSkills } from "./claude.ts";
-import { codexHome, codexMarketplace, codexPlugin, MARKETPLACE, onPath, PLUGIN_KEY, runCodex as runProgram, sameFolder } from "./codex.ts";
+import { claudeDir, claudeInstalledVersion, claudeMarketplace, claudePlugin, runsShHooks, tidyClaudeSkills } from "./claude.ts";
+import { cachedVersions, codexHome, codexMarketplace, codexPlugin, MARKETPLACE, onPath, PLUGIN_KEY, runCodex as runProgram, sameFolder } from "./codex.ts";
 import { Exit, EXIT, flag, harness, home, only, out, PROGRAMS, putSkills, tidyCodexSkills, type Args } from "./lib.ts";
 import { dropHooksOf } from "./notices.ts";
 
-/** The copy of the plugin that the installers keep, as a marketplace that both programs can add. */
 export const pluginCopy = () => join(home(), "plugin");
 
 const TAKERS = ["claude", "codex"] as const;
@@ -56,15 +56,11 @@ export async function plugin(args: Args): Promise<void> {
   }
   for (const [at, program] of programs.entries()) {
     const said = await (program === "claude" ? forClaude : forCodex)(asked, pluginCopy());
-    // A blank line between the two programs' parts.
     if (said && at < programs.length - 1) out("");
   }
 }
 
-/**
- * Says a problem: install, which a person runs, stops on it. update, which the installers run,
- * says it and goes on.
- */
+/** install, which a person runs, stops on a problem. update, which the installers run, says it and goes on. */
 const problemFor = (asked: boolean) => (text: string) => {
   if (asked) throw new Exit(EXIT.refused, text);
   out(text.charAt(0).toUpperCase() + text.slice(1));
@@ -98,11 +94,13 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
       return true;
     }
   } else if (!sameFolder(registered, folder)) {
-    // As when the person added the repository as the marketplace. The installers keep to it.
+    // Codex takes one source for each marketplace name, as when the person added the repository.
     out(`Codex gets the Handoff plugin from ${registered || "another marketplace"}, so ${folder} was not added.`);
     if (!asked) return true;
     version = "";
   }
+  // Codex asks for a new review of the hooks after any change to the plugin's files, a new version too.
+  const known = before?.enabled === true && version !== "" && cachedVersions(before.key).includes(version);
   const installed = runProgram(codex, ["plugin", "add", PLUGIN_KEY]);
   if (!installed.ok || codexPlugin()?.enabled !== true) {
     if (registered === null) forgetMarketplace(codex);
@@ -113,17 +111,24 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
   const hooks = dropSettingsHooks("codex");
   const skills = tidyCodexSkills();
   const numbered = version ? ` ${version}` : "";
-  if (before?.enabled) {
-    out(`The Handoff plugin in Codex is now version${numbered || " of this release"}.`);
-  } else {
+  const changed = before?.enabled === true && version !== "" && !known;
+  if (!before?.enabled) {
     out(`Added the Handoff plugin${numbered} to Codex.`);
     out("It gives Codex the Handoff skills, and two hooks that tell a session about new messages when it starts and at each prompt.");
+  } else if (known) {
+    out(`The Handoff plugin in Codex is up to date, at version ${version}.`);
+  } else if (version) {
+    out(`The Handoff plugin in Codex is now version ${version}.`);
+  } else {
+    out("Codex installed the Handoff plugin again, from where it gets it.");
   }
   if (hooks) out(`Removed the Handoff hooks from ${hooks}, because the plugin has the same hooks.`);
   if (skills) out(`Removed the Handoff skills from ${skills}, because the plugin has them.`);
   if (!before?.enabled || hooks) {
     out("\nCodex runs the plugin's hooks only after you review them.\nOpen Codex, run /hooks, and trust the two Handoff hooks.");
     out("New Codex sessions get the plugin.");
+  } else if (changed) {
+    out("\nCodex asks for a new review of the plugin's hooks after each change to the plugin.\nOpen Codex, run /hooks, and trust the two Handoff hooks again.");
   }
   return true;
 }
@@ -144,7 +149,6 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
   // A plugin that the person removed or turned off stays so, until they ask for it.
   if (!asked && ((before === null && registered !== null) || before?.enabled === false)) return false;
 
-  /** Puts the skills where Claude Code reads them without the plugin, and says so. */
   const asFiles = () => {
     const skills = putSkills("claude");
     if (skills) out(`Put the Handoff skills in ${skills}, because Claude Code does not have them from the plugin.`);
@@ -173,13 +177,13 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
       return true;
     }
   } else if (!sameFolder(registered, folder)) {
-    // As when the person added the repository as the marketplace. The installers keep to it.
+    // Claude Code takes one source for each marketplace name, as when the person added the repository.
     out(`Claude Code gets the Handoff plugin from ${registered || "another marketplace"}, so ${folder} was not added.`);
     if (!asked) return true;
     version = "";
   }
-  // install adds a plugin, and turns on one that is off. update brings one that is on to the
-  // version that its marketplace has, which for this copy is the release's.
+  // Claude Code keeps an installed plugin by its version, and takes new files only with a new version.
+  const known = before?.enabled === true && version !== "" && claudeInstalledVersion(before.key) === version;
   const step = before?.enabled ? ["plugin", "update", PLUGIN_KEY] : ["plugin", "install", PLUGIN_KEY];
   const done = runProgram(claude, step);
   if (!done.ok || claudePlugin()?.enabled !== true) {
@@ -192,11 +196,15 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
   const hooks = dropSettingsHooks("claude");
   const skills = tidyClaudeSkills();
   const numbered = version ? ` ${version}` : "";
-  if (before?.enabled) {
-    out(`The Handoff plugin in Claude Code is now version${numbered || " of this release"}.`);
-  } else {
+  if (!before?.enabled) {
     out(`Added the Handoff plugin${numbered} to Claude Code.`);
     out("It gives Claude Code the Handoff skills, and hooks that tell a session about new messages when it starts and at each prompt, and wake an idle session when one arrives.");
+  } else if (known) {
+    out(`The Handoff plugin in Claude Code is up to date, at version ${version}.`);
+  } else if (version) {
+    out(`The Handoff plugin in Claude Code is now version ${version}.`);
+  } else {
+    out("Claude Code updated the Handoff plugin from where it gets it.");
   }
   if (hooks) out(`Removed the Handoff hooks from ${hooks}, because the plugin has the same hooks.`);
   if (skills) out(`Removed the Handoff skills from ${skills}, because the plugin has them.`);
@@ -209,7 +217,7 @@ function forgetMarketplace(program: string): void {
   runProgram(program, ["plugin", "marketplace", "remove", MARKETPLACE]);
 }
 
-/** Takes the Handoff hooks out of the program's settings. A file that is not valid JSON stays as it is, as notices on says too. */
+/** notices on says when the settings file is not valid JSON, so this leaves such a file as it is. */
 function dropSettingsHooks(program: Taker): string | null {
   try {
     return dropHooksOf(program);

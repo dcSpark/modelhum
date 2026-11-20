@@ -1,8 +1,5 @@
-// The Handoff plugin for Codex: its files in plugins/handoff, the marketplace that lists it, the
-// archive that a release carries, the hook that it runs, what the installer does with it, and how
-// `handoff plugin` and `handoff notices` work with it. Every test has its own HOME, HANDOFF_HOME
-// and Codex folder, and a stand-in for Codex's command. The real ~/.codex and ~/.handoff, and the
-// deployed relay, are never used.
+// Every test has its own HOME, HANDOFF_HOME and Codex folder, and a stand-in for Codex's command.
+// The real ~/.codex and ~/.handoff, and the deployed relay, are never used.
 
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
@@ -33,11 +30,31 @@ after(() => rmSync(root, { recursive: true, force: true }));
 const json = (file: string) => JSON.parse(readFileSync(file, "utf8")) as Record<string, any>;
 const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 
+/** The plugin's version, in its manifest. */
+const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
+
+/**
+ * The plugin's files at its version. Codex asks the person to trust the plugin's hooks again after
+ * any change to the plugin's files, also to its version. So the version changes only with the
+ * files, and then both change here. A release that changes no file of the plugin asks for no new
+ * review.
+ */
+const RELEASED = { version: "0.12.0", files: "c4134e9e5d8d8f8145a41a6c286ab2fac2366fae5094a35e48816a030f386443" };
+
+/** One hash of every file of the plugin, with its path, as Codex copies the plugin. */
+function pluginFiles(): string {
+  const hash = createHash("sha256");
+  const walk = (folder: string, under = ""): string[] =>
+    readdirSync(folder, { withFileTypes: true }).flatMap((entry) => (entry.name === ".DS_Store" ? [] : entry.isDirectory() ? walk(join(folder, entry.name), `${under}${entry.name}/`) : [`${under}${entry.name}`]));
+  for (const file of walk(PLUGIN).sort()) hash.update(`${file}\0`).update(readFileSync(join(PLUGIN, file))).update("\0");
+  return hash.digest("hex");
+}
+
 /** The release's archive of the plugin, made by build-plugin.sh, unpacked into a new folder. */
-function builtPlugin(version: string): { archive: string; unpacked: string } {
+function builtPlugin(): { archive: string; unpacked: string } {
   const folder = mkdtempSync(join(root, "built-"));
   const archive = join(folder, "handoff-plugin.tar.gz");
-  execFileSync("sh", [join(REPO, "build-plugin.sh"), version, archive], { stdio: "pipe" });
+  execFileSync("sh", [join(REPO, "build-plugin.sh"), archive], { stdio: "pipe" });
   const unpacked = join(folder, "unpacked");
   mkdirSync(unpacked);
   execFileSync("tar", ["-xzf", archive, "-C", unpacked]);
@@ -108,13 +125,20 @@ test("the plugin's hooks run its script at the start of a session and at each pr
   if (process.platform !== "win32") assert.ok(statSync(join(PLUGIN, "hooks", "notice.sh")).mode & 0o100, "notice.sh can run");
 });
 
-test("the release's archive holds the marketplace, with the release's version, and leaves the repository as it is", () => {
-  const before = readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8");
-  const { unpacked } = builtPlugin("v9.8.7");
-  assert.equal(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8"), before);
+test("the plugin's version changes when its files change, so that Codex's new review of the hooks comes with a new version", () => {
+  const files = pluginFiles();
+  if (VERSION === RELEASED.version) {
+    assert.equal(files, RELEASED.files, `the plugin's files changed, and its version did not.\nCodex will ask people to trust its hooks again.\nGive plugins/handoff/.codex-plugin/plugin.json a new version, then put it and this hash in RELEASED:\n  ${files}\nIf no release has this version yet, put only the new hash in RELEASED.`);
+  } else {
+    assert.fail(`the plugin has a new version, ${VERSION}.\nPut it and this hash in RELEASED:\n  ${files}`);
+  }
+});
+
+test("the release's archive holds the marketplace and the plugin as they are in the repository, with its version", () => {
+  const { unpacked } = builtPlugin();
   assert.deepEqual(json(join(unpacked, ".agents", "plugins", "marketplace.json")), json(join(REPO, ".agents", "plugins", "marketplace.json")));
   const manifest = json(join(unpacked, "plugins", "handoff", ".codex-plugin", "plugin.json"));
-  assert.deepEqual(manifest, { ...json(join(PLUGIN, ".codex-plugin", "plugin.json")), version: "9.8.7" });
+  assert.deepEqual(manifest, json(join(PLUGIN, ".codex-plugin", "plugin.json")));
   for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(unpacked, "plugins", "handoff", "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"));
   assert.deepEqual(readdirSync(join(unpacked, "plugins", "handoff")).sort(), [".codex-plugin", "assets", "hooks", "skills"]);
   // Claude Code's plugin and marketplace are in it too, in a folder of their own (test/claude-plugin.test.ts).
@@ -124,13 +148,13 @@ test("the release's archive holds the marketplace, with the release's version, a
 
   const refused = (() => {
     try {
-      execFileSync("sh", [join(REPO, "build-plugin.sh"), "v1.0; rm -rf /", join(root, "x.tar.gz")], { stdio: "pipe" });
+      execFileSync("sh", [join(REPO, "build-plugin.sh"), "v1.0", join(root, "x.tar.gz")], { stdio: "pipe" });
       return null;
     } catch (e) {
       return String((e as { stderr: Buffer }).stderr);
     }
   })();
-  assert.match(refused ?? "", /is not a version/);
+  assert.match(refused ?? "", /^usage: sh build-plugin\.sh \[<archive>\]\n$/);
 });
 
 // ---- the hook ----------------------------------------------------------------------------------
@@ -206,6 +230,11 @@ case "$1 $2 $3" in
     grep -q "^\\[marketplaces.$4\\]" "$config" || { echo "Error: marketplace '$4' not found" >&2; exit 1; }
     awk -v table="[marketplaces.$4]" '$0 == table { skip = 1; next } /^\\[/ { skip = 0 } !skip' "$config" > "$config.new" && mv "$config.new" "$config" ;;
   "plugin add handoff@handoff")
+    # Codex copies the plugin into its cache, under the version in its manifest, in place of the one it had.
+    source=$(sed -n 's/^source = "\\(.*\\)"$/\\1/p' "$config" | head -n 1)
+    version=$(sed -n 's/^  "version": "\\([^"]*\\)",$/\\1/p' "$source/plugins/handoff/.codex-plugin/plugin.json" 2>/dev/null)
+    rm -rf "$dir/plugins/cache/handoff/handoff"
+    mkdir -p "$dir/plugins/cache/handoff/handoff/\${version:-unknown}"
     if grep -q '^\\[plugins."handoff@handoff"\\]' "$config"; then
       sed 's/^enabled = false$/enabled = true/' "$config" > "$config.new" && mv "$config.new" "$config"
     else
@@ -231,10 +260,13 @@ const write = (file: string, text: string) => {
   mkdirSync(join(file, ".."), { recursive: true });
   writeFileSync(file, text);
 };
-/** Puts the release's copy of the plugin where the installer puts it. */
-function placePlugin(who: Machine, version = "9.8.7") {
-  rmSync(join(who.home, "plugin"), { recursive: true, force: true });
-  cpSync(builtPlugin(version).unpacked, join(who.home, "plugin"), { recursive: true });
+/** Puts the release's copy of the plugin where the installer puts it, as of another version when given. */
+function placePlugin(who: Machine, version?: string) {
+  const placed = join(who.home, "plugin");
+  rmSync(placed, { recursive: true, force: true });
+  cpSync(builtPlugin().unpacked, placed, { recursive: true });
+  const manifest = join(placed, "plugins", "handoff", ".codex-plugin", "plugin.json");
+  if (version) writeFileSync(manifest, readFileSync(manifest, "utf8").replace(`"version": "${VERSION}"`, `"version": "${version}"`));
 }
 const sharedSkill = (who: Machine, name: string) => join(who.userHome, ".agents", "skills", name, "SKILL.md");
 const handoffSkill = (name: string) => `---\nname: ${name}\ndescription: The ${name} skill.\n---\n\n# ${name}\n`;
@@ -338,7 +370,7 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
   const skillsFolder = join(ida.userHome, ".agents", "skills");
   assert.equal(
     added,
-    "Added the Handoff plugin 9.8.7 to Codex.\n" +
+    `Added the Handoff plugin ${VERSION} to Codex.\n` +
       "It gives Codex the Handoff skills, and two hooks that tell a session about new messages when it starts and at each prompt.\n" +
       `Removed the Handoff hooks from ${hooksFile}, because the plugin has the same hooks.\n` +
       `Removed the Handoff skills from ${skillsFolder}, because the plugin has them.\n` +
@@ -351,19 +383,24 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
   assert.equal(existsSync(join(skillsFolder, "handoff")), false, "an empty skill folder goes too");
   assert.equal(existsSync(join(skillsFolder, "other", "SKILL.md")), true, "a skill of another name stays");
 
-  // An update brings it up to the new version, and adds the marketplace only once.
+  // An install of the same version says that the plugin is up to date: Codex keeps the trust.
+  assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }), `The Handoff plugin in Codex is up to date, at version ${VERSION}.\n`);
+  // A new version says that Codex asks for a new review. The marketplace is added only once.
   placePlugin(ida, "9.8.8");
-  assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }), "The Handoff plugin in Codex is now version 9.8.8.\n");
-  assert.deepEqual(codex.calls(ida).slice(2), ["plugin add handoff@handoff"]);
+  assert.equal(
+    await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }),
+    "The Handoff plugin in Codex is now version 9.8.8.\n\nCodex asks for a new review of the plugin's hooks after each change to the plugin.\nOpen Codex, run /hooks, and trust the two Handoff hooks again.\n",
+  );
+  assert.deepEqual(codex.calls(ida).slice(2), ["plugin add handoff@handoff", "plugin add handoff@handoff"]);
 
   // The person turned it off, and then removed it: an update leaves it so, and install adds it again.
   writeFileSync(config(ida), readFileSync(config(ida), "utf8").replace("enabled = true", "enabled = false"));
   assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }), "");
   writeFileSync(config(ida), readFileSync(config(ida), "utf8").replace(/\n\[plugins\."handoff@handoff"\]\nenabled = false\n/, "\n"));
   assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }), "");
-  assert.equal(codex.calls(ida).length, 3);
+  assert.equal(codex.calls(ida).length, 4);
   assert.match(await ida.ok(["plugin", "install"], undefined, { PATH: codex.path }), /^Added the Handoff plugin 9\.8\.8 to Codex\.\n/);
-  assert.deepEqual(codex.calls(ida).slice(3), ["plugin add handoff@handoff"]);
+  assert.deepEqual(codex.calls(ida).slice(4), ["plugin add handoff@handoff"]);
 
   // Codex's command fails: install says so and ends with code 3, update says so and ends with 0.
   const failed = await ida.run(["plugin", "install"], undefined, { PATH: codex.path, FAKE_CODEX_FAIL: "no network" });
@@ -385,7 +422,7 @@ test("handoff plugin: when the first install fails after the marketplace was add
   assert.deepEqual(codex.calls(ivy), [`plugin marketplace add ${folder}`, "plugin add handoff@handoff", "plugin marketplace remove handoff"]);
   assert.equal(readFileSync(config(ivy), "utf8").includes("[marketplaces.handoff]"), false, "no marketplace is left that looks like a removed plugin");
   assert.match(readFileSync(config(ivy), "utf8"), /^model = "x"$/m);
-  assert.match(await ivy.ok(["plugin", "update"], undefined, { PATH: codex.path }), /^Added the Handoff plugin 9\.8\.7 to Codex\.\n/);
+  assert.ok((await ivy.ok(["plugin", "update"], undefined, { PATH: codex.path })).startsWith(`Added the Handoff plugin ${VERSION} to Codex.\n`));
   assert.deepEqual(codex.calls(ivy).slice(3), [`plugin marketplace add ${folder}`, "plugin add handoff@handoff"]);
 });
 
@@ -397,7 +434,7 @@ test("handoff plugin: a marketplace from another source, such as the repository,
   assert.equal(await jon.ok(["plugin", "update"], undefined, { PATH: codex.path }), `Codex gets the Handoff plugin from dcSpark/handoff, so ${join(jon.home, "plugin")} was not added.\n`);
   assert.deepEqual(codex.calls(jon), []);
   // Asked, it installs the plugin from where Codex gets it, and names no version of its own copy.
-  assert.match(await jon.ok(["plugin", "install"], undefined, { PATH: codex.path }), /was not added\.\nThe Handoff plugin in Codex is now version of this release\.\n$/);
+  assert.match(await jon.ok(["plugin", "install"], undefined, { PATH: codex.path }), /was not added\.\nCodex installed the Handoff plugin again, from where it gets it\.\n$/);
   assert.deepEqual(codex.calls(jon), ["plugin add handoff@handoff"]);
 });
 
@@ -504,7 +541,7 @@ function release(withPlugin: boolean): string {
   const asset = `handoff-${process.platform}-${process.arch}`;
   writeFileSync(join(folder, asset), '#!/bin/sh\nif [ "$1" = version ]; then echo 9.8.7; exit 0; fi\nprintf \'%s\\n\' "$*" >> "${HANDOFF_HOME:-$HOME/.handoff}/client-calls.log"\necho "The client ran: $*"\n', { mode: 0o755 });
   for (const [name, source] of Object.entries(SKILLS)) writeFileSync(join(folder, name === "handoff" ? "SKILL.md" : `${name}.SKILL.md`), readFileSync(join(REPO, source)));
-  if (withPlugin) execFileSync("sh", [join(REPO, "build-plugin.sh"), "v9.8.7", join(folder, "handoff-plugin.tar.gz")], { stdio: "pipe" });
+  if (withPlugin) execFileSync("sh", [join(REPO, "build-plugin.sh"), join(folder, "handoff-plugin.tar.gz")], { stdio: "pipe" });
   const names = readdirSync(folder);
   writeFileSync(join(folder, "checksums.txt"), names.map((name) => `${sha256(readFileSync(join(folder, name)))}  ${name}\n`).join(""));
   return folder;
@@ -525,7 +562,7 @@ test("the installer puts the release's plugin in ~/.handoff/plugin, and has the 
   assert.equal(first.code, 0, first.out);
   assert.match(first.out, /\nThe client ran: plugin update\n\n/);
   const placed = join(home, ".handoff", "plugin");
-  assert.equal(json(join(placed, "plugins", "handoff", ".codex-plugin", "plugin.json")).version, "9.8.7");
+  assert.equal(json(join(placed, "plugins", "handoff", ".codex-plugin", "plugin.json")).version, VERSION);
   assert.ok(existsSync(join(placed, ".agents", "plugins", "marketplace.json")));
   assert.ok(statSync(join(placed, "plugins", "handoff", "hooks", "notice.sh")).mode & 0o100);
   assert.equal(readFileSync(join(home, ".handoff", "client-calls.log"), "utf8"), "plugin update\n");

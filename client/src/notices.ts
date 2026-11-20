@@ -638,10 +638,6 @@ interface Target {
   dir: string;
   file: string;
   canWake: boolean;
-  /**
-   * The key of Handoff's plugin when this program has it installed and on, otherwise null. The
-   * plugin has the same hooks, so then they are not also written into the settings file.
-   */
   plugin: () => string | null;
   marketplaceInCopy: string[];
   tidySkills: () => string | null;
@@ -691,7 +687,7 @@ function dropHooks(target: Target): boolean {
   return true;
 }
 
-/** Takes the Handoff hooks out of the program's settings file, where it would run them next to its plugin's. Returns the file when it had some. */
+// Claude Code and Codex run the hooks in their settings file and the same hooks of the plugin, each of them.
 export function dropHooksOf(program: "claude" | "codex"): string | null {
   const target = targets().find((t) => t.harness === program)!;
   return dropHooks(target) ? target.file : null;

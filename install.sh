@@ -272,9 +272,6 @@ for name in create-channel-here connect-to-channel; do
   fi
 done
 
-# The Handoff plugin for Claude Code and Codex, which a release has when it is new enough: an
-# archive of a marketplace that holds it. It is unpacked here and checked, and put in place with
-# the client.
 plugin=""
 if listed handoff-plugin.tar.gz; then
   fetch handoff-plugin.tar.gz
@@ -469,7 +466,6 @@ if [ -n "$app" ] || [ -n "$no_app" ]; then
     rm -f "$DIR/bin/handoff-menu"
   fi
 fi
-# The plugin's folder is copied next to its place, and then takes it with one rename.
 if [ -n "$plugin" ]; then
   rm -rf "$DIR/.plugin-new" "$DIR/.plugin-old"
   cp -R "$tmp/plugin" "$DIR/.plugin-new"
@@ -510,9 +506,7 @@ elif [ -n "$left_out" ]; then
   echo "Everything works from the command line."
   echo "To add the app later, run the install command again without HANDOFF_NO_APP."
 fi
-# The client adds the plugin to Claude Code and Codex, or brings it up to this version, and says
-# what it did. Nothing is wrong when it cannot: the program then has the skills as files. The
-# program that runs this goes along, for Claude Code before its folder is there.
+# The program that runs this goes along, for Claude Code before its folder is there.
 if [ -n "$plugin" ]; then
   if [ -n "$HARNESS" ]; then set -- --harness "$HARNESS"; else set --; fi
   "$DIR/bin/handoff" plugin update "$@" || :

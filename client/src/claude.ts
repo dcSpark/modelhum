@@ -62,6 +62,13 @@ export function claudePlugin(): { key: string; enabled: boolean } | null {
   return found.find((plugin) => plugin.enabled) ?? found[0] ?? null;
 }
 
+/** The version of the plugin that Claude Code has installed for the person, or "" when it has none. */
+export function claudeInstalledVersion(key: string): string {
+  const installs = objectIn(readObject(join(pluginsDir(), "installed_plugins.json")).plugins)[key];
+  const user = Array.isArray(installs) ? installs.map(objectIn).find((install) => install.scope === "user") : undefined;
+  return typeof user?.version === "string" ? user.version : "";
+}
+
 /** The key of Handoff's plugin when Claude Code has it installed and on, otherwise null. */
 export const claudePluginOn = (): string | null => {
   const plugin = claudePlugin();

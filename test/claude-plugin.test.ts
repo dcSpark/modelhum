@@ -104,10 +104,33 @@ test("the plugin's hooks are the hooks that notices on writes into settings.json
   assert.ok(fromPlugin.some((h) => JSON.parse(h).mode === "gate" && JSON.parse(h).matcher === "Bash"));
 });
 
-test("the release's archive has Claude Code's manifest and marketplace, with the release's version", { skip: onWindows }, () => {
-  const { unpacked } = builtPlugin("v9.8.7");
+// The version that a release of the plugin has, and a hash of all of its files then. Claude Code takes
+// a plugin's new files only with a new version (https://code.claude.com/docs/en/plugins/loading.md).
+const RELEASED = { version: "0.12.0", files: "4e74d60a5a9633a9b48070781dfe02b664b3430565aeaad9937ec4ce8ad3964e" };
+
+/** One hash of every file of the plugin, with its path. */
+function pluginFiles(): string {
+  const hash = createHash("sha256");
+  const walk = (folder: string, under = ""): string[] =>
+    readdirSync(folder, { withFileTypes: true }).flatMap((entry) => (entry.name === ".DS_Store" ? [] : entry.isDirectory() ? walk(join(folder, entry.name), `${under}${entry.name}/`) : [`${under}${entry.name}`]));
+  for (const file of walk(PLUGIN).sort()) hash.update(`${file}\0`).update(readFileSync(join(PLUGIN, file))).update("\0");
+  return hash.digest("hex");
+}
+
+test("the plugin's version changes when its files change, so that Claude Code takes the new files", () => {
+  const files = pluginFiles();
+  const version = json(join(PLUGIN, ".claude-plugin", "plugin.json")).version;
+  if (version === RELEASED.version) {
+    assert.equal(files, RELEASED.files, `the plugin's files changed, and its version did not.\nClaude Code will keep the old files.\nGive plugins/claude-code/.claude-plugin/plugin.json a new version, then put it and this hash in RELEASED:\n  ${files}\nIf no release has this version yet, put only the new hash in RELEASED.`);
+  } else {
+    assert.fail(`the plugin has a new version, ${version}.\nPut it and this hash in RELEASED:\n  ${files}`);
+  }
+});
+
+test("the release's archive has Claude Code's plugin and marketplace as they are in the repository", { skip: onWindows }, () => {
+  const { unpacked } = builtPlugin();
   assert.deepEqual(json(join(unpacked, ".claude-plugin", "marketplace.json")), json(join(REPO, ".claude-plugin", "marketplace.json")));
-  assert.deepEqual(json(join(unpacked, "plugins", "claude-code", ".claude-plugin", "plugin.json")), { ...json(join(PLUGIN, ".claude-plugin", "plugin.json")), version: "9.8.7" });
+  assert.deepEqual(json(join(unpacked, "plugins", "claude-code", ".claude-plugin", "plugin.json")), json(join(PLUGIN, ".claude-plugin", "plugin.json")));
   assert.deepEqual(json(join(unpacked, "plugins", "claude-code", "hooks", "claude.json")), json(join(PLUGIN, "hooks", "claude.json")));
   assert.ok(statSync(join(unpacked, "plugins", "claude-code", "hooks", "claude.sh")).mode & 0o100);
   assert.deepEqual(readdirSync(join(unpacked, "plugins", "claude-code")).sort(), [".claude-plugin", "hooks", "skills"]);
@@ -115,10 +138,10 @@ test("the release's archive has Claude Code's manifest and marketplace, with the
 });
 
 /** The release's archive of the plugin, made by build-plugin.sh, unpacked into a new folder. */
-function builtPlugin(version: string): { archive: string; unpacked: string } {
+function builtPlugin(): { archive: string; unpacked: string } {
   const folder = mkdtempSync(join(root, "built-"));
   const archive = join(folder, "handoff-plugin.tar.gz");
-  execFileSync("sh", [join(REPO, "build-plugin.sh"), version, archive], { stdio: "pipe" });
+  execFileSync("sh", [join(REPO, "build-plugin.sh"), archive], { stdio: "pipe" });
   const unpacked = join(folder, "unpacked");
   mkdirSync(unpacked);
   execFileSync("tar", ["-xzf", archive, "-C", unpacked]);
@@ -287,7 +310,9 @@ fs.writeFileSync(installedFile, JSON.stringify(installed, null, 2));
 /** Puts the release's copy of the plugin where the installer puts it, and the skills that the installer keeps. */
 function placePlugin(who: Machine, version = "9.8.7") {
   rmSync(join(who.home, "plugin"), { recursive: true, force: true });
-  cpSync(builtPlugin(version).unpacked, join(who.home, "plugin"), { recursive: true });
+  cpSync(builtPlugin().unpacked, join(who.home, "plugin"), { recursive: true });
+  const manifest = join(who.home, "plugin", "plugins", "claude-code", ".claude-plugin", "plugin.json");
+  writeFileSync(manifest, JSON.stringify({ ...json(manifest), version }, null, 2));
   for (const [name, source] of Object.entries(SKILLS)) write(join(who.home, name === "handoff" ? "SKILL.md" : `${name}.SKILL.md`), readFileSync(join(REPO, source), "utf8"));
 }
 const settingsOf = (who: Machine) => join(who.userHome, ".claude", "settings.json");
@@ -347,6 +372,7 @@ test("handoff plugin: install and update add the plugin to Claude Code with its 
   assert.equal(await eve.ok(["plugin", "update"], undefined, { PATH: claude.path }), "The Handoff plugin in Claude Code is now version 9.8.8.\n");
   assert.deepEqual(claude.calls(eve).slice(2), ["plugin update handoff@handoff"]);
   assert.equal(json(join(eve.userHome, ".claude", "plugins", "installed_plugins.json")).plugins["handoff@handoff"][0].version, "9.8.8");
+  assert.equal(await eve.ok(["plugin", "update"], undefined, { PATH: claude.path }), "The Handoff plugin in Claude Code is up to date, at version 9.8.8.\n");
 
   // The person turned it off, and then removed it: an update leaves it so, and adds no skills.
   write(settings, readFileSync(settings, "utf8").replace('"handoff@handoff": true', '"handoff@handoff": false'));
@@ -356,7 +382,7 @@ test("handoff plugin: install and update add the plugin to Claude Code with its 
   write(settings, JSON.stringify(removed));
   rmSync(join(eve.userHome, ".claude", "plugins", "installed_plugins.json"));
   assert.equal(await eve.ok(["plugin", "update"], undefined, { PATH: claude.path }), "");
-  assert.equal(claude.calls(eve).length, 3);
+  assert.equal(claude.calls(eve).length, 4);
   assert.equal(existsSync(claudeSkill(eve, "handoff")), false);
 
   // Claude Code's command fails: install says so and ends with code 3, and Claude Code gets the skills as files.
@@ -405,7 +431,7 @@ test("handoff plugin: a marketplace from another source is kept, and install fro
 
   // From Claude Code, install changes Claude Code alone, and leaves Codex, which is here too, as it is.
   const fromClaude = await fay.ok(["plugin", "install"], undefined, { PATH: claude.path, CLAUDECODE: "1" });
-  assert.equal(fromClaude, `Claude Code gets the Handoff plugin from dcSpark/handoff, so ${join(fay.home, "plugin")} was not added.\nThe Handoff plugin in Claude Code is now version of this release.\n`);
+  assert.equal(fromClaude, `Claude Code gets the Handoff plugin from dcSpark/handoff, so ${join(fay.home, "plugin")} was not added.\nClaude Code updated the Handoff plugin from where it gets it.\n`);
   assert.deepEqual(claude.calls(fay), ["plugin update handoff@handoff"]);
   // From a program that takes no plugin, nothing changes.
   assert.equal(await fay.ok(["plugin", "install", "--harness", "grok"], undefined, { PATH: claude.path }), "Grok takes no plugin, so nothing changed.\nIt has the Handoff skills as files.\n");
@@ -475,7 +501,7 @@ function release(): string {
   const asset = `handoff-${process.platform}-${process.arch}`;
   writeFileSync(join(folder, asset), '#!/bin/sh\nif [ "$1" = version ]; then echo 9.8.7; exit 0; fi\nprintf \'%s\\n\' "$*" >> "${HANDOFF_HOME:-$HOME/.handoff}/client-calls.log"\necho "The client ran: $*"\n', { mode: 0o755 });
   for (const [name, source] of Object.entries(SKILLS)) writeFileSync(join(folder, name === "handoff" ? "SKILL.md" : `${name}.SKILL.md`), readFileSync(join(REPO, source)));
-  execFileSync("sh", [join(REPO, "build-plugin.sh"), "v9.8.7", join(folder, "handoff-plugin.tar.gz")], { stdio: "pipe" });
+  execFileSync("sh", [join(REPO, "build-plugin.sh"), join(folder, "handoff-plugin.tar.gz")], { stdio: "pipe" });
   writeFileSync(join(folder, "checksums.txt"), readdirSync(folder).map((name) => `${sha256(readFileSync(join(folder, name)))}  ${name}\n`).join(""));
   return folder;
 }

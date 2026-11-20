@@ -286,6 +286,7 @@ export function giveSkill(programs: string[]): { given: string[]; missing: strin
   return { given, missing };
 }
 
+// Codex lists a plugin's skills, and the copies in ~/.agents/skills again under their own names.
 export function tidyCodexSkills(): string | null {
   if (!codexPluginOn()) return null;
   const running = harness();
@@ -587,8 +588,7 @@ export async function api<T>(relay: string, method: string, path: string, opts: 
       signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
     });
   } catch (e) {
-    // Codex marks a command that its sandbox keeps off the network. An agent that only reads
-    // "could not reach the relay" takes the relay to be down, and does not ask for network access.
+    // Codex sets this for a command that its sandbox keeps off the network.
     const sandboxed = process.env.CODEX_SANDBOX_NETWORK_DISABLED === "1" ? "\n\nCodex's sandbox blocks the network for this command.\nRun it again with network access, which the person approves." : "";
     throw new Exit(EXIT.network, `could not reach the relay at ${relay} (${e instanceof Error ? e.message : "network error"})${sandboxed}`);
   }

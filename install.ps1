@@ -233,8 +233,6 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
       }
     }
 
-    # The Handoff plugin for Claude Code and Codex, which a release has when it is new enough: an
-    # archive of a marketplace that holds it. It is unpacked here with the tar of Windows, and checked.
     $plugin = ""
     if (Test-Listed "handoff-plugin.tar.gz") {
       Get-ReleaseFile "handoff-plugin.tar.gz"
@@ -305,7 +303,6 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
       [IO.File]::WriteAllText("$pending.new", "$Version $mode`n")
       Move-Item -LiteralPath "$pending.new" -Destination $pending -Force
     }
-    # The plugin's folder is copied next to its place, and then takes it with one rename.
     if ($plugin) {
       $placed = Join-Path $Dir "plugin"
       $fresh = Join-Path $Dir ".plugin-new"
@@ -386,9 +383,7 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
       Write-Output "Everything works from the command line."
       Write-Output "To add the app later, run the install command again without HANDOFF_NO_APP."
     }
-    # The client adds the plugin to Claude Code and Codex, or brings it up to this version, and says
-    # what it did. Nothing is wrong when it cannot: the program then has the skills as files. The
-    # program that runs this goes along, for Claude Code before its folder is there.
+    # The program that runs this goes along, for Claude Code before its folder is there.
     if ($plugin) {
       $pluginStep = @("plugin", "update")
       if ($Harness) { $pluginStep += @("--harness", $Harness) }

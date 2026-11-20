@@ -1,42 +1,27 @@
 #!/bin/sh
-# Makes the Handoff plugins from the files that they share with the rest of the repository, so
-# that each of them has one source. The plugin for Codex is in plugins/handoff, and the plugin for
-# Claude Code in plugins/claude-code. Each program has a folder of its own, because Codex takes
-# every file in its plugin's folder into the trust of the plugin's hooks: a file that only Claude
-# Code reads would make Codex ask for a new review of the hooks when it changes.
-#
-#   skill/SKILL.md                      -> plugins/<plugin>/skills/handoff/SKILL.md
-#   skill/create-channel-here.SKILL.md  -> plugins/<plugin>/skills/create-channel-here/SKILL.md
-#   skill/connect-to-channel.SKILL.md   -> plugins/<plugin>/skills/connect-to-channel/SKILL.md
-#   app/src-tauri/icons/128x128@2x.png  -> plugins/handoff/assets/logo.png
-#   app/src-tauri/icons/64x64.png       -> plugins/handoff/assets/composer-icon.png
-#
-# Usage:
 #   sh build-plugin.sh
-#       writes those copies into plugins/handoff and plugins/claude-code. Run it after a change to
-#       a skill or to the icon, and commit what it changes. A test fails while the copies differ
-#       from their sources.
-#   sh build-plugin.sh <version> <archive>
-#       packs the marketplace (.agents/plugins/marketplace.json for Codex,
-#       .claude-plugin/marketplace.json for Claude Code, and both plugins), with the copies made
-#       from their sources and <version> in both manifests, into <archive>, a .tar.gz. It does not
-#       change the repository. The release does this, and the installers unpack the archive into
-#       ~/.handoff/plugin.
+#       copies skill/*.md into plugins/handoff (Codex) and plugins/claude-code (Claude Code), and
+#       the app's icons into plugins/handoff. Commit what it changes.
+#   sh build-plugin.sh <archive>
+#       packs .agents/plugins/marketplace.json, .claude-plugin/marketplace.json and both plugins
+#       into <archive>, a .tar.gz, and does not change the repository. The release does this.
+#
+# Codex asks the person to trust the plugin's hooks again after any change to the plugin's files,
+# a new version too, and takes every file in plugins/handoff into that. So Claude Code's plugin
+# has a folder of its own. A release keeps the version that is in each manifest, and a version
+# changes only when that plugin's files change: Claude Code also takes a plugin's new files only
+# with a new version. test/codex-plugin.test.ts and test/claude-plugin.test.ts fail when the
+# files change and the version does not.
 set -eu
 
 archive=""
-version=""
-if [ $# -eq 2 ]; then
-  version="${1#v}"
-  case "$version" in
-    "" | *[!0-9A-Za-z.-]*) echo "build-plugin.sh: $1 is not a version, such as v0.12.0." >&2; exit 1 ;;
-  esac
-  case "$2" in
-    /*) archive="$2" ;;
-    *) archive="$PWD/$2" ;;
+if [ $# -eq 1 ]; then
+  case "$1" in
+    /*) archive="$1" ;;
+    *) archive="$PWD/$1" ;;
   esac
 elif [ $# -ne 0 ]; then
-  echo "usage: sh build-plugin.sh [<version> <archive>]" >&2
+  echo "usage: sh build-plugin.sh [<archive>]" >&2
   exit 1
 fi
 cd "$(dirname "$0")"
@@ -53,8 +38,7 @@ skills() {
   done
 }
 
-# Puts the copies into the plugins folder $1: the skills into both plugins, and the icons, which
-# only Codex shows, into Codex's.
+# Puts the copies into the plugins folder $1.
 copies() {
   skills "$1/handoff"
   skills "$1/claude-code"
@@ -77,16 +61,9 @@ cp .claude-plugin/marketplace.json "$stage/.claude-plugin/marketplace.json"
 cp -R plugins/handoff/.codex-plugin plugins/handoff/hooks "$stage/plugins/handoff/"
 cp -R plugins/claude-code/.claude-plugin plugins/claude-code/hooks "$stage/plugins/claude-code/"
 copies "$stage/plugins"
-for manifest in handoff/.codex-plugin claude-code/.claude-plugin; do
-  source="plugins/$manifest/plugin.json"
-  manifest="$stage/plugins/$manifest/plugin.json"
-  sed "s/^  \"version\": \"[^\"]*\",\$/  \"version\": \"$version\",/" "$source" > "$manifest"
-  if ! grep -q "^  \"version\": \"$version\",\$" "$manifest"; then
-    echo "build-plugin.sh: could not put the version in $manifest" >&2
-    exit 1
-  fi
-done
+version=$(sed -n 's/^  "version": "\([^"]*\)",$/\1/p' plugins/handoff/.codex-plugin/plugin.json)
+claude_version=$(sed -n 's/^  "version": "\([^"]*\)",$/\1/p' plugins/claude-code/.claude-plugin/plugin.json)
 mkdir -p "$(dirname "$archive")"
 # COPYFILE_DISABLE keeps macOS's tar from adding its own ._ files.
 COPYFILE_DISABLE=1 tar -czf "$archive" -C "$stage" .agents .claude-plugin plugins
-echo "built $archive (version $version)"
+echo "built $archive (Codex plugin $version, Claude Code plugin $claude_version)"
