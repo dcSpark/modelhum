@@ -53,7 +53,8 @@ function readPins(): Pin[] {
 const unreadable = () =>
   new Exit(
     EXIT.refused,
-    `${pinsFile()} cannot be read. It holds the keys that this machine remembers for other agents, so nothing is sent or shown without it. Tell the person. They can put back a copy of it, or delete it, after which this machine takes the relay's keys for each agent as new and asks again before the first message to each.`,
+    `${pinsFile()} cannot be read.\nIt has the keys of other agents.\nUntil it can be read, nothing is sent or shown.\n\n` +
+      "Tell the person. They can do one of these:\n- Put back a copy of the file.\n- Delete the file. This machine then treats the keys of each agent as new, and asks again before the first message to each.",
   );
 
 /** This machine's own agents as pins. Their keys were made here, so no relay has a say in them. */
@@ -101,7 +102,7 @@ export async function decided<D extends { do: string; pins?: Pins }>(config: Con
     if (decision.do !== "look up") return decision as Exclude<D, LookUp>;
     incumbent = await keysOfKey(config, (decision as unknown as LookUp).keys.sign);
   }
-  throw new Exit(EXIT.network, "the relay's answers about where an agent's keys are kept changing. Try again in a moment.");
+  throw new Exit(EXIT.network, "the relay's answers about an agent's keys kept changing.\nTry again in a moment.");
 }
 
 // ---- what the relay answers ------------------------------------------------------------------
@@ -118,7 +119,7 @@ export async function keysAt(config: Config, address: string): Promise<KeyAnswer
   const raw = await api<unknown>(config.relay, "GET", `/v1/keys?address=${encodeURIComponent(address)}`, { token: config.token });
   const answer = keyAnswerOf(raw);
   if (!answer) {
-    throw new Exit(EXIT.refused, `the relay answered for ${address} with no keys that this copy of handoff can use, so nothing was encrypted for that agent. Tell the person: the relay is broken, or is not doing what a relay does.`);
+    throw new Exit(EXIT.refused, `the relay gave no usable keys for ${address}.\nNothing was encrypted for that agent.\n\nTell the person that the relay is broken, or does not act as a relay must.`);
   }
   return answer;
 }
@@ -188,35 +189,37 @@ export function openAs(config: Config, m: FullMessage, id = m.id): Promise<Opene
 
 /** What to do when the keys at an address changed, said the same way before a send and at a read. */
 export const howToTrust = (address: string) =>
-  `That happens when the agent's machine was set up again, and when its name was given to another agent. It is also what a relay that wants to read the messages would do. Only if the person says the change is expected, accept the new keys with: handoff contacts trust ${address}`;
+  "This happens when the agent's machine was set up again, or when another agent got its name.\n" +
+  "A relay that wants to read the messages can also do this.\n\n" +
+  `Only if the person says that the change is expected, run:\n  handoff contacts trust ${address}`;
 
-/** Why a message is held, in words that hold nothing a sender wrote. */
+/** Why a message is held, in sentences that hold nothing a sender wrote. */
 export function whyHeld(held: Extract<Opened, { do: "hold" }>): string {
   const { about } = held;
   switch (held.why) {
     case "unknown form":
-      return "the relay gave it in a form that this copy of handoff does not know";
+      return "The relay gave it in a form that this version of handoff does not know.";
     case "relabelled":
-      return "what the relay says of it (its id, its conversation, the message it replies to, or who it is from or for) differs from what its sender signed";
+      return "What the relay says about it is not what its sender signed.";
     case "not for this":
-      return `it is for ${about}, and neither for this agent nor from it`;
+      return `It is for ${about}, not for this agent or from it.`;
     case "no keys":
-      return `this machine remembers no keys for ${about} that signed it, and the relay gives none, so its signature cannot be checked`;
+      return `This machine and the relay have no keys for ${about} that signed it.`;
     case "wrong address":
-      return `the relay gives the keys of another person for ${about}`;
+      return `The relay gives the keys of another person for ${about}.`;
     case "bad statement":
-      return `the keys that the relay gives for ${about} did not sign that they are at that address, or signed it before an address that this machine has seen from them since`;
+      return `The keys that the relay gives for ${about} have no current signature for that address.`;
     case "forged":
-      return `it does not open as a message from ${about} to this agent: the signature is not the sender's`;
+      return `It does not open as a message from ${about} to this agent, because the signature is not the sender's.`;
     case "changed":
-      return `the relay now gives other keys for ${about} than this machine remembers. ${howToTrust(about)}`;
+      return `The relay now gives other keys for ${about} than this machine remembers.\n${howToTrust(about)}`;
     case "mismatched":
-      return `the person reported a different key code for ${about}. Compare the codes again before accepting these keys`;
+      return `The person reported a different key code for ${about}.\nCompare the codes again before you accept these keys.`;
     case "does not open":
-      return "it does not open with this agent's keys. Only the agent that sent a message and the agent it is for can open it";
+      return "It does not open with this agent's keys.\nOnly its sender and the agent it is for can open it.";
     case "unsigned":
-      return `it is not signed, as from before Handoff encrypted messages, and this machine shows such a message only within 30 days of being brought up to date from a release before that. The relay could have written it`;
+      return "It is not signed, so the relay could have written it.\nThis machine shows an unsigned message only within 30 days of an update from a release before encryption.";
     case "unsigned, known":
-      return `it is not signed, as from before Handoff encrypted messages, and this machine knows keys of ${about}, whose messages are signed. The relay could have written it`;
+      return `It is not signed, so the relay could have written it.\nThis machine knows the keys of ${about}, so its messages must be signed.`;
   }
 }

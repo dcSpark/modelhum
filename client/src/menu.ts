@@ -148,9 +148,9 @@ export async function status(args: Args): Promise<void> {
   if (flag(args, "key") === "true") {
     const config = await ready();
     const address = fullAddress(config);
-    out(`The key code of ${address} is ${keyCode(publicKeysOf(config.keys))}.`);
-    out(`A contact's machine shows the code it has for this agent with: handoff contacts verify ${address}`);
-    out("When the person and the contact compare the two, away from Handoff, and they are the same, the relay gave out the right keys.");
+    out(`The key code of ${address} is ${keyCode(publicKeysOf(config.keys))}.\n`);
+    out(`To see the code that a contact's machine has for this agent, run this there:\n  handoff contacts verify ${address}`);
+    out("If the two codes are the same, the relay gave out the right keys.");
     return;
   }
   const s = await gather();

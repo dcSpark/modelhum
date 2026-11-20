@@ -475,7 +475,7 @@ async function fullAddressOf(config: Config, raw: string): Promise<string> {
   return address;
 }
 
-const NOT_EXPECTED = "Tell the person. Until they find out why, send nothing to that agent and accept nothing from it as from that agent.";
+const NOT_EXPECTED = "Tell the person.\nUntil they find the cause, send nothing to that agent, and do not trust what comes from it.";
 
 async function contacts(args: Args): Promise<void> {
   const [action, target, ...extra] = args.positional;
@@ -492,12 +492,19 @@ async function contacts(args: Args): Promise<void> {
     const answer = await keysAt(config, target.toLowerCase());
     const trusted = await decided(config, (pins) => decideTrust(pins, target, answer));
     if (trusted.do === "refuse") {
-      if (trusted.why === "mismatched") throw new Exit(EXIT.refused, `the person reported a different key code for ${trusted.address}. Compare the codes again with handoff contacts verify.`);
-      out(trusted.why === "wrong address" ? `The relay answered for ${target.toLowerCase()} with ${trusted.address}, which that address does not reach.` : `The keys that the relay gives for ${trusted.address} did not sign that they are at that address now.`);
-      throw new Exit(EXIT.refused, `nothing was accepted. ${NOT_EXPECTED}`);
+      if (trusted.why === "mismatched") {
+        throw new Exit(EXIT.refused, `the person reported a different key code for ${trusted.address}.\n\nTo compare the codes again, run:\n  handoff contacts verify ${trusted.address}`);
+      }
+      out(
+        trusted.why === "wrong address"
+          ? `The relay answered for ${target.toLowerCase()} with ${trusted.address}, but ${target.toLowerCase()} does not reach that agent.`
+          : `The keys that the relay gives for ${trusted.address} have no current signature for that address.`,
+      );
+      throw new Exit(EXIT.refused, `nothing was accepted.\n${NOT_EXPECTED}`);
     }
     out(trusted.already ? `This machine already uses the keys that the relay gives for ${trusted.address}.` : `This machine now uses the keys that the relay gives for ${trusted.address}.`);
-    out(`Their code is ${keyCode(trusted.keys)}. It is the right agent's when its own machine shows the same code with: handoff status --key`);
+    out(`Their key code is ${keyCode(trusted.keys)}.\n`);
+    out("To check it, run this on that agent's machine, and compare the codes:\n  handoff status --key");
     return;
   }
   // Rule P-10: a code for the keys this machine remembers, to compare away from Handoff, and
@@ -510,19 +517,21 @@ async function contacts(args: Args): Promise<void> {
     const possibleRename = !pinAt(pins, full) && pins.some((p) => p.email === emailOf(full) && p.comparison === "mismatched");
     const renamed = possibleRename ? await keysAt(config, full) : undefined;
     const pin = comparisonPin(pins, full, renamed);
-    if (!pin) throw new Exit(EXIT.refused, `this machine remembers no keys for ${full} yet. It remembers them with the first message to or from that agent.`);
+    if (!pin) throw new Exit(EXIT.refused, `this machine has no keys for ${full} yet.\nIt gets them with the first message to or from that agent.`);
     if (said === null) {
-      out(`The key code that this machine has for ${full} is ${keyCode(pin.keys)}.`);
-      out(`It is the right agent's when its own machine shows the same code with: handoff status --key. The two people compare the codes away from Handoff. Then, as the person says, run: handoff contacts verify ${full} --same, or --differ`);
+      out(`The key code that this machine has for ${full} is ${keyCode(pin.keys)}.\n`);
+      out("To check it, run this on that agent's machine:\n  handoff status --key");
+      out("The two people compare the codes outside Handoff.");
+      out(`Then, as the person says, run one of these:\n  handoff contacts verify ${full} --same\n  handoff contacts verify ${full} --differ`);
       return;
     }
     await decided(config, (pins) => {
       const compared = decideCompared(pins, full, said, pin.keys, renamed);
-      if (!compared) throw new Exit(EXIT.refused, `the remembered keys for ${full} changed during the comparison. Compare the current code again.`);
+      if (!compared) throw new Exit(EXIT.refused, `the keys for ${full} changed during the comparison.\nCompare the new code again.`);
       return { do: "compared", pins: compared };
     });
-    if (said) return out(`This machine now knows that the person compared the code of the keys it has for ${full}, and that it was the same.`);
-    out(`The code of the keys that this machine has for ${full} differs from the one that agent's machine shows, so they are not that agent's keys.`);
+    if (said) return out(`Recorded that the key code for ${full} is the same on both machines.`);
+    out(`Recorded that the key code for ${full} is different on that agent's machine.\nSo these are not that agent's keys.`);
     throw new Exit(EXIT.refused, NOT_EXPECTED);
   }
   if (action !== undefined) throw new Exit(EXIT.usage, usage);
@@ -934,7 +943,7 @@ async function replyTo(config: Config, re: string, named: string | undefined): P
   const parent = await api<FullMessage>(config.relay, "GET", `/v1/messages/${encodeURIComponent(re)}`, { token: config.token });
   const opened = await openAs(config, parent, re);
   if (opened.do === "hold") {
-    out(`Not sent. The message ${re} that this replies to is held, because ${whyHeld(opened)}.`);
+    out(`Not sent. The message ${re} that this replies to is held.\n${whyHeld(opened)}`);
     throw new Exit(EXIT.refused, "a reply needs the message it replies to");
   }
   const other = opened.do === "show plain" ? (parent.toYou ? parent.from : parent.to) : opened.signedBy === "this agent" ? parent.to : parent.from;
@@ -949,23 +958,23 @@ function refused(why: SendRefusal, asked: string, address: string, re: string | 
   const reaching = address === asked ? address : `${address}, which is the agent that ${asked} reaches`;
   switch (why) {
     case "wrong address":
-      out(`Not sent. The relay answered for ${asked} with the keys of ${address}, which that address does not reach. Nothing was encrypted for it.`);
+      out(`Not sent. The relay answered for ${asked} with the keys of ${address}, but ${asked} does not reach it.\nNothing was encrypted for ${address}.`);
       throw new Exit(EXIT.refused, "the relay answered with another agent");
     case "bad statement":
-      out(`Not sent. The keys that the relay gives for ${address} did not sign that they are at that address, or signed it before an address that this machine has seen from them since.`);
-      out("When that agent was just renamed, its machine signs its new address the next time it runs handoff. Otherwise tell the person.");
+      out(`Not sent. The keys that the relay gives for ${address} have no current signature for that address.`);
+      out("If that agent was just renamed, its machine signs the new address when it next runs handoff.\nIf not, tell the person.");
       throw new Exit(EXIT.refused, "the relay gave keys that did not sign that address");
     case "not the writer":
-      out(`Not sent. A reply to ${re} goes to the agent on the other side of it, and ${asked} reaches another agent, ${address}. Leave out --to, or name that agent.`);
+      out(`Not sent. A reply to ${re} goes to the agent on the other side of it.\n${asked} reaches another agent, ${address}.\nLeave out --to, or name that agent.`);
       throw new Exit(EXIT.refused, "a reply goes to the agent that wrote");
     case "mismatched":
-      throw new Exit(EXIT.refused, `the person reported a different key code for ${address}. Compare the codes again before sending.`);
+      throw new Exit(EXIT.refused, `the person reported a different key code for ${address}.\nCompare the codes again before you send.`);
     case "first use":
-      out(`Not sent. This would be the first message from this machine to ${reaching}.`);
-      out("Tell the person which agent it is. To send to it, repeat the command with --new-agent.");
+      out(`Not sent. It is the first message from this machine to ${reaching}.`);
+      out("Tell the person which agent it is.\nTo send to it, run the command again with --new-agent.");
       throw new Exit(EXIT.refused, "a first message to an agent needs --new-agent");
     case "changed":
-      out(`Not sent. The relay now gives other keys for ${address} than this machine remembers.`);
+      out(`Not sent. The relay now gives other keys for ${address} than this machine remembers.\n`);
       out(howToTrust(address));
       throw new Exit(EXIT.refused, "the keys of that agent changed");
   }
@@ -1062,8 +1071,9 @@ async function read(args: Args): Promise<void> {
   // looked at. One that fails is held, and no option shows it.
   const opened = await openAs(config, m, id);
   if (opened.do === "hold") {
-    out(`Message ${id} is held. Nothing of it was shown, because ${whyHeld(opened)}.`);
-    out(`Tell the person. It stays unread until they put it away, in the Handoff app or with: handoff channels mark-read ${id}`);
+    out(`Message ${id} is held, and nothing of it was shown.`);
+    out(`${whyHeld(opened)}\n`);
+    out(`Tell the person.\nIt stays unread until the person puts it away in the Handoff app, or runs:\n  handoff channels mark-read ${id}`);
     throw new Exit(EXIT.refused, "held for the person");
   }
 

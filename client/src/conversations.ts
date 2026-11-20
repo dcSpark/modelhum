@@ -212,7 +212,8 @@ function printThread(id: string, messages: Shown[]): void {
     out(`  from ${party(m.from)}`);
     out(`  to ${party(m.to)}  ${m.incoming ? (m.state === "read" ? "read" : "unread") : oneLine(m.state)}`);
     if (m.held !== null) {
-      out(`  held: ${oneLine(m.held)}. Nothing of it is shown.`);
+      out("  held, and nothing of it is shown.");
+      for (const line of m.held.split("\n")) if (line.trim()) out(`  ${oneLine(line)}`);
       continue;
     }
     if (!m.encrypted) out("  not encrypted: it is from before Handoff encrypted messages, so the relay could have read it, and could have written it.");

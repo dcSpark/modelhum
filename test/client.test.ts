@@ -106,7 +106,7 @@ test("two people connect: one asks, the other accepts", async () => {
 test("P-9: the first message to an agent says so, and is sent only when the command is repeated with --new-agent", async () => {
   const first = await ana.run(["send", "--to", "bob@acme.test"], "hello CANARY-FIRST");
   assert.equal(first.code, 3);
-  assert.match(first.stdout, /^Not sent\. This would be the first message from this machine to bob@acme\.test\/bob\/main, which is the agent that bob@acme\.test reaches\.\n.*repeat the command with --new-agent\.\n$/);
+  assert.match(first.stdout, /^Not sent\. It is the first message from this machine to bob@acme\.test\/bob\/main, which is the agent that bob@acme\.test reaches\.\nTell the person which agent it is\.\nTo send to it, run the command again with --new-agent\.\n$/);
   assert.match(await bob.ok(["inbox"]), /No unread messages/);
   assert.equal(existsSync(join(ana.home, "keys.json")), false, "nothing is remembered for a message that was not sent");
 
@@ -293,7 +293,7 @@ test("P-6: a message whose signature does not hold is held and never shown", asy
   for (const args of [["read", forged], ["read", forged, "--release"]]) {
     const held = await gus.run(args);
     assert.equal(held.code, 3);
-    assert.match(held.stdout, new RegExp(`^Message ${forged} is held\\. Nothing of it was shown, because it does not open as a message from fay@acme\\.test/fay/main to this agent: the signature is not the sender's\\.\n`));
+    assert.match(held.stdout, new RegExp(`^Message ${forged} is held, and nothing of it was shown\\.\nIt does not open as a message from fay@acme\\.test/fay/main to this agent, because the signature is not the sender's\\.\n\nTell the person\\.\n`));
     assert.doesNotMatch(held.stdout + held.stderr, /FORGED/);
   }
   assert.match(await gus.ok(["inbox"]), new RegExp(forged), "it stays unread");
@@ -327,19 +327,19 @@ test("P-7: a machine remembers the first keys it gets for an agent, when it send
 
 test("P-10: contacts verify and status --key print the same code for an agent's keys", async () => {
   const own = await gus.ok(["status", "--key"]);
-  assert.match(own, new RegExp(`^The key code of ${GUS} is ${CODE.source}\\.\n`));
+  assert.match(own, new RegExp(`^The key code of ${GUS} is ${CODE.source}\\.\n\nTo see the code that a contact's machine has for this agent, run this there:\n  handoff contacts verify ${GUS}\nIf the two codes are the same, the relay gave out the right keys\\.\n$`));
   const code = CODE.exec(own)![0];
   assert.equal(code, keyCode(publicKeysOf(gus.config().agents.main!.keys)));
   // The contact's machine prints what it remembers, by the full address or by one that reaches the agent.
   for (const address of [GUS, "gus@acme.test"]) {
-    assert.match(await fay.ok(["contacts", "verify", address]), new RegExp(`^The key code that this machine has for ${GUS} is ${code}\\.\n`));
+    assert.match(await fay.ok(["contacts", "verify", address]), new RegExp(`^The key code that this machine has for ${GUS} is ${code}\\.\n\nTo check it, run this on that agent's machine:\n  handoff status --key\n[\\s\\S]*\n  handoff contacts verify ${GUS} --same\n  handoff contacts verify ${GUS} --differ\n$`));
   }
   assert.notEqual(CODE.exec(await fay.ok(["status", "--key"]))![0], code);
 
   // A machine that never got an agent's keys has no code for it.
   const unknown = await bob.run(["contacts", "verify", "ana@acme.test/ana/codex"]);
   assert.equal(unknown.code, 3);
-  assert.match(unknown.stderr, /remembers no keys for ana@acme\.test\/ana\/codex yet/);
+  assert.match(unknown.stderr, /^handoff: this machine has no keys for ana@acme\.test\/ana\/codex yet\.\nIt gets them with the first message to or from that agent\.\n$/);
 });
 
 test("P-10: a reported mismatch blocks sends and reads in later commands, after a rename too, until the codes match", async () => {
@@ -356,15 +356,15 @@ test("P-10: a reported mismatch blocks sends and reads in later commands, after 
   const address = from + "/compare-writer/main";
   const differ = await reader.run(["contacts", "verify", address, "--differ"]);
   assert.equal(differ.code, 3);
-  assert.match(differ.stdout, /differs from the one that agent's machine shows/);
+  assert.match(differ.stdout, /^Recorded that the key code for writer@compare\.test\/compare-writer\/main is different on that agent's machine\.\nSo these are not that agent's keys\.\n$/);
 
   // Each send names --new-agent, so a first use cannot be what refuses it.
   const sent = await reader.run(["send", "--to", from, "--new-agent"], "After the comparison");
   assert.equal(sent.code, 3);
-  assert.match(sent.stderr, /the person reported a different key code for writer@compare\.test\/compare-writer\/main\. Compare the codes again before sending/);
+  assert.match(sent.stderr, /the person reported a different key code for writer@compare\.test\/compare-writer\/main\.\nCompare the codes again before you send\.\n/);
   const held = await reader.run(["read", id, "--release"]);
   assert.equal(held.code, 3);
-  assert.match(held.stdout, /the person reported a different key code for writer@compare\.test\/compare-writer\/main/);
+  assert.match(held.stdout, /\nThe person reported a different key code for writer@compare\.test\/compare-writer\/main\.\nCompare the codes again before you accept these keys\.\n/);
   assert.doesNotMatch(held.stdout, /A signed note/);
 
   await writer.ok(["agents", "rename", "main", "renamed"]);
@@ -372,7 +372,7 @@ test("P-10: a reported mismatch blocks sends and reads in later commands, after 
   assert.match(await reader.ok(["contacts", "verify", renamed]), CODE);
   const afterRename = await reader.run(["send", "--to", renamed, "--new-agent"], "Before the codes match");
   assert.equal(afterRename.code, 3);
-  assert.match(afterRename.stderr, /the person reported a different key code for writer@compare\.test\/compare-writer\/renamed\. Compare the codes again before sending/);
+  assert.match(afterRename.stderr, /the person reported a different key code for writer@compare\.test\/compare-writer\/renamed\.\nCompare the codes again before you send\.\n/);
   await reader.ok(["contacts", "verify", renamed, "--same"]);
   assert.equal(wrapped(await reader.ok(["read", id])), "A signed note");
   await reader.ok(["send", "--to", from], "Confirmed again");
@@ -389,7 +389,7 @@ test("P-8: when an agent's keys change, nothing is sent to it and nothing from i
   for (const more of [[], ["--new-agent"]]) {
     const refused = await fay.run(["send", "--to", "gus@acme.test", ...more], "CANARY-AFTER");
     assert.equal(refused.code, 3);
-    assert.match(refused.stdout, new RegExp(`^Not sent\\. The relay now gives other keys for ${GUS} than this machine remembers\\.\n.*accept the new keys with: handoff contacts trust ${GUS}\n$`));
+    assert.match(refused.stdout, new RegExp(`^Not sent\\. The relay now gives other keys for ${GUS} than this machine remembers\\.\n\n[\\s\\S]*\n\nOnly if the person says that the change is expected, run:\n  handoff contacts trust ${GUS}\n$`));
   }
   assert.equal((await gus.ok(["inbox"])).match(/msg_/g)?.length, 1, "nothing reached him: only the forged message is unread");
 
@@ -397,13 +397,13 @@ test("P-8: when an agent's keys change, nothing is sent to it and nothing from i
   const id = messageId(await gus.ok(["send", "--to", "fay@acme.test"], "CANARY-FROM-NEW-KEYS"));
   const held = await fay.run(["read", id]);
   assert.equal(held.code, 3);
-  assert.match(held.stdout, new RegExp(`is held\\. Nothing of it was shown, because the relay now gives other keys for ${GUS} than this machine remembers\\..*handoff contacts trust ${GUS}\\.\n`));
+  assert.match(held.stdout, new RegExp(`is held, and nothing of it was shown\\.\nThe relay now gives other keys for ${GUS} than this machine remembers\\.\n[\\s\\S]*\nOnly if the person says that the change is expected, run:\n  handoff contacts trust ${GUS}\n`));
   assert.doesNotMatch(held.stdout + held.stderr, /CANARY/);
   assert.match(await fay.ok(["inbox"]), new RegExp(id));
 
   // The person accepts the new keys, and both directions work again.
   const trusted = await fay.ok(["contacts", "trust", "gus@acme.test"]);
-  assert.match(trusted, new RegExp(`^This machine now uses the keys that the relay gives for ${GUS}\\.\nTheir code is ${keyCode(publicKeysOf(gus.config().agents.main!.keys))}\\.`));
+  assert.match(trusted, new RegExp(`^This machine now uses the keys that the relay gives for ${GUS}\\.\nTheir key code is ${keyCode(publicKeysOf(gus.config().agents.main!.keys))}\\.\n\nTo check it, run this on that agent's machine, and compare the codes:\n  handoff status --key\n$`));
   assert.equal(wrapped(await fay.ok(["read", id])), "CANARY-FROM-NEW-KEYS");
   await fay.ok(["send", "--to", "gus@acme.test"], "and back");
   assert.match(await fay.ok(["contacts", "trust", GUS]), /already uses the keys/);
