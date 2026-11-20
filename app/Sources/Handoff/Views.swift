@@ -777,13 +777,14 @@ private struct AddDeviceSheet: View {
 /// then joins with the code, so the AI gets its own agent with nothing more to approve (rule
 /// A-13). A computer that is set up as the person needs no code, and the client cancels it. One
 /// that is not becomes another of the person's devices. It is one line for every program: the AI
-/// puts its own program in --harness, which names its agent.
-func addAILine(install: String, code: String, relay: URL) -> String {
+/// puts its own program in --harness, which names its agent. The line names the email that the
+/// AI's address goes under, so a person with two can see which one the code is for.
+func addAILine(install: String, code: String, relay: URL, email: String?) -> String {
   let command = install.hasSuffix("| sh")
     ? "\(install) -s -- --join \(code) --harness PROGRAM"
     : "\(install) && ~/.handoff/bin/handoff setup --relay \(relayArgument(relay)) --invite \(code) --harness PROGRAM"
   let ids = programs.map(\.id)
-  return "Handoff lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address with the invite code in this command, with PROGRAM replaced by the program you run in (\(ids.dropLast().joined(separator: ", ")), or \(ids.last ?? "")): `\(command)`. Tell me what it prints."
+  return "Handoff lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address\(email.map { " under \($0)" } ?? "") with the invite code in this command, with PROGRAM replaced by the program you run in (\(ids.dropLast().joined(separator: ", ")), or \(ids.last ?? "")): `\(command)`. Tell me what it prints."
 }
 
 /// "Works with" and the mark of each program Handoff installs its skill for, named on hover.
@@ -850,12 +851,12 @@ private struct AddAISheet: View {
   var body: some View {
     SheetFrame {
       Text("Add an AI").font(Theme.display(20))
-      Text("Paste this into the AI, on this Mac or another computer. It installs Handoff and gives the AI its own address, with nothing more to approve.")
+      Text("Paste this into the AI, on this Mac or another computer. It installs Handoff and gives the AI its own address\(model.email.map { " under \($0)" } ?? ""), with nothing more to approve.")
         .foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
       WorksWith()
       if let install = model.config?.install {
         if let code = model.aiCode {
-          CopyBox(text: addAILine(install: install.command, code: code.code, relay: model.relay), mono: false)
+          CopyBox(text: addAILine(install: install.command, code: code.code, relay: model.relay, email: model.email), mono: false)
         } else {
           HStack(spacing: 8) {
             ProgressView().controlSize(.small)
