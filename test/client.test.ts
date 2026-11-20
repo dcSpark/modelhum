@@ -496,12 +496,16 @@ test("A-13: a code for no device and with the lifetime its maker chose joins any
   assert.match(here, /This code works once, until \d{4}-\d\d-\d\d \d\d:\d\d UTC\./);
   assert.match(await hal.ok(["setup", "--invite", codeIn(here)], undefined, { CODEX_THREAD_ID: "t" }), /Added the agent hal@acme\.test\/hal\/codex\.[\s\S]*The invite code was not needed on this machine, and is cancelled\./);
   assert.match(await hal.ok(["agents", "invites"]), /No invite code waits to be used\./);
-  // A code of someone else is not used on a computer that is set up as another person.
+  // A code of someone else is not used on a computer that is set up as another person. An agent
+  // added there would be that person's and not show for the code's maker, so the AI that ran the
+  // line asks the person before it adds one, and learns how the computer joins the maker instead.
   const ana = machine("ana");
   const anas = codeIn(await ana.ok(["agents", "invite"]));
   const refused = await hal.run(["setup", "--invite", anas]);
   assert.equal(refused.code, 3);
   assert.match(refused.stderr, /already set up as hal@acme\.test, and the invite code is not one of hal@acme\.test's/);
+  assert.match(refused.stderr, /An agent added here would be hal@acme\.test's, and would not show for whoever made the code\. Ask the person which they want before adding one\./);
+  assert.match(refused.stderr, /To join whoever made the code, the person first restores this machine with Restore to factory settings in the Handoff app, or handoff reset --yes in a terminal/);
   const id = /([0-9a-f]{8}) {2}for a device named/.exec(await ana.ok(["agents", "invites"]))![1]!;
   assert.match(await ana.ok(["agents", "invites", "cancel", id]), /Cancelled the code [0-9a-f]{8}\. It works no more\./);
 
