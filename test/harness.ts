@@ -41,7 +41,19 @@ export async function until<T>(check: () => T | null | undefined | false, what: 
   }
 }
 
-export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: FileStore) {
+/**
+ * What a simulated machine needs on Windows besides the rest. Windows names the person's folder
+ * in USERPROFILE, and a program does not start without the system's own variables. What starts
+ * at login is a value in the registry, which no folder keeps apart, so each machine gets a key
+ * of its own under one that only the tests use.
+ */
+function windows(name: string, userHome: string): Record<string, string | undefined> {
+  if (process.platform !== "win32") return {};
+  const kept = Object.fromEntries(["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "TEMP", "TMP", "ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].map((variable) => [variable, process.env[variable]]));
+  return { ...kept, USERPROFILE: userHome, APPDATA: join(userHome, "AppData", "Roaming"), HANDOFF_WINDOWS_RUN_KEY: `HKCU\\Software\\dcSpark\\HandoffTests\\${process.pid}-${name}` };
+}
+
+export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: FileStore, [bin, binArgs]: [string, string[]] = [BIN, BIN_ARGS]) {
   const root = mkdtempSync(join(tmpdir(), "handoff-test-"));
   const sql = sqliteSql(join(root, "relay.db"));
   const { server, relay: local } = serve({ sql, ...options }, files);
@@ -72,17 +84,21 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
     const environment = (extra: Record<string, string>) => ({
       PATH: process.env.PATH,
       HOME: userHome,
+      ...windows(name, userHome),
       HANDOFF_HOME: home,
       HANDOFF_DEVICE: name,
       HANDOFF_RELAY: relay.url,
       HANDOFF_NOTIFY_LOG: join(root, `${name}-notifications.log`),
       HANDOFF_OPEN_FILE: join(root, `${name}-asked.log`),
+      // A service, such as the watcher that hooks install starts, is written and never started,
+      // so no test leaves a process running on the computer it runs on.
+      HANDOFF_SERVICE_DRY_RUN: "1",
       NODE_NO_WARNINGS: "1",
       ...extra,
     });
 
     const start = (args: string[], stdin?: string, extra: Record<string, string> = {}, terminal = false): Running => {
-      const [command, argv] = terminal ? ["python3", [...IN_A_TERMINAL, BIN, ...BIN_ARGS, ...args]] : [BIN, [...BIN_ARGS, ...args]];
+      const [command, argv] = terminal ? ["python3", [...IN_A_TERMINAL, bin, ...binArgs, ...args]] : [bin, [...binArgs, ...args]];
       const child = spawn(command, argv, { env: environment(extra), stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
       let stdout = "";
       let stderr = "";
@@ -139,7 +155,39 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
     return { home, userHome, notifications: join(root, `${name}-notifications.log`), env: environment, run, ok, start, tty, config, sendRaw };
   }
 
-  return { relay, machine };
+  return { relay, machine, server };
+}
+
+/** What a test needs of a simulated machine to join one to another. */
+interface Joinable {
+  ok: (args: string[], stdin?: string, extra?: Record<string, string>) => Promise<string>;
+  start: (args: string[], stdin?: string, extra?: Record<string, string>) => Running;
+}
+
+/** The id of the one request to join that the inviting machine lists, once it is there. */
+export async function waitingJoin(inviter: Joinable, extra: Record<string, string> = {}): Promise<{ id: string; verified: boolean | null; device: string; agent: string; keyCode: string }> {
+  for (let tries = 0; ; tries++) {
+    const { joins } = JSON.parse(await inviter.ok(["agents", "joins", "--json"], undefined, extra)) as { joins: { id: string; verified: boolean | null; device: string; agent: string; keyCode: string }[] };
+    if (joins.length > 0) return joins.at(-1)!;
+    if (tries > 100) assert.fail("no computer asked to join");
+    await sleep(100);
+  }
+}
+
+/**
+ * Joins `joiner` to the account of `inviter` as a person does (rule A-13): the inviter makes an
+ * invite, the joiner runs setup with its token and waits, and the inviter approves the request
+ * that its line made. `device` is the device that the invite names, which the joiner then names
+ * too. Returns what the joiner's setup printed.
+ */
+export async function joinWith(inviter: Joinable, joiner: Joinable, opts: { device?: string; setup?: string[]; extra?: Record<string, string>; inviterExtra?: Record<string, string> } = {}): Promise<string> {
+  const { token } = JSON.parse(await inviter.ok(["agents", "invite", ...(opts.device ? [opts.device] : []), "--json"], undefined, opts.inviterExtra)) as { token: string };
+  const asking = joiner.start(["setup", "--invite", token, ...(opts.device ? ["--device", opts.device] : []), ...(opts.setup ?? [])], undefined, opts.extra);
+  const { id } = await waitingJoin(inviter, opts.inviterExtra);
+  await inviter.ok(["agents", "approve", id], undefined, opts.inviterExtra);
+  const done = await asking.done;
+  assert.equal(done.code, 0, `the joining setup failed: ${done.stderr}${done.stdout}`);
+  return done.stdout;
 }
 
 export interface StoredConfig {

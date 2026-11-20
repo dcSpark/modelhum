@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { test } from "node:test";
 import type { MessageInfo, Party } from "../client/src/lib.ts";
 import { atOf, newAgentKeys, newId, openMessage, publicKeysOf, registration, sealMessage, SealError, signStatement, statementHolds, type AgentKeys, type Content, type Envelope, type PublicKeys, type Sealed, type Statement } from "../client/src/seal.ts";
-import { createRelay, LIMITS, type RelayOptions } from "../relay/src/core.ts";
-import { sqliteSql } from "../relay/src/node.ts";
+import { statementFor, checkApproval, fingerprint, inviteId, checkProof, proofOf, signApproval, type JoinRequest, type KnownAgent, type WaitingJoin } from "../client/src/join.ts";
+import { CLEANUP_INTERVAL_MS, createRelay, LIMITS, type RelayOptions } from "../relay/src/core.ts";
+import { serve, sqliteSql } from "../relay/src/node.ts";
 import { b64, clerk, ISSUER, signedIn, strangerKey } from "./fake-clerk.ts";
 
 const PROTOCOL_HEADER = { "handoff-protocol": "3" };
@@ -24,7 +25,7 @@ interface JsonReplies {
   "POST /v1/accounts": { token: string };
   "POST /v1/agents": { token: string };
   "POST /v1/agents/claim": { token: string };
-  "GET /v1/me": AgentView & { keys: PublicKeys | null; agents: AgentView[] };
+  "GET /v1/me": AgentView & { email: string; keys: PublicKeys | null; agents: AgentView[] };
   "GET /v1/person": { agents: AgentView[] };
   "GET /v1/contacts": { contacts: (Party & { agents: AgentView[] })[]; incoming: Party[]; outgoing: unknown[] };
   "GET /v1/inbox": { messages: MessageInfo[] };
@@ -35,6 +36,10 @@ interface JsonReplies {
   "POST /v1/agents/invites": Invite & { code: string };
   "GET /v1/agents/invites": { invites: Invite[] };
   "POST /v1/links": { code: string };
+  "POST /v1/links/look": { address: string; agents: { agent: string }[] };
+  "POST /v1/joins": { id: string };
+  "GET /v1/joins": { joins: WaitingJoin[] };
+  "POST /v1/joins/poll": { token: string; approval: { statement: string; signature: string; signer: KnownAgent } };
   "POST /v1/devices/rename": { agents: AgentView[] };
   [message: `GET /v1/messages/${string}`]: StoredMessage;
 }
@@ -316,6 +321,25 @@ test("messages: delivered means that a listing held the message", async () => {
   assert.equal(await state(oldest), "delivered");
 });
 
+test("inbox pages keep messages with equal arrival times, and the revision changes when unread mail is replaced", async () => {
+  const { call, pair } = start();
+  const { ana, bob } = await pair();
+  const ids = new Set<string>();
+  for (let i = 0; i <= LIMITS.listed; i++) ids.add(textField((await sendSealed(call, ana, { to: "bob@acme.test", body: String(i) })).body.id));
+  const inbox = (query: string) => call("GET", `/v1/inbox?pages=1${query}`, { token: bob });
+  const first = (await inbox("")).body;
+  const more = (await inbox("&before=" + encodeURIComponent(textField(first.next)))).body;
+  const inPages = [...more.messages, ...first.messages].map((m) => m.id);
+  assert.equal(inPages.length, ids.size);
+  assert.deepEqual(new Set(inPages), ids);
+  assert.equal(more.next, undefined);
+  await call("POST", `/v1/messages/${inPages[0]}/read`, { token: bob });
+  await sendSealed(call, ana, { to: "bob@acme.test", body: "replacement" });
+  const changed = (await inbox("")).body;
+  assert.notEqual(changed.revision, first.revision);
+  assert.equal(changed.messages.length, first.messages.length);
+});
+
 test("threads: a reply stays in its parent's thread", async () => {
   const { call, join, pair } = start();
   const { ana, bob } = await pair();
@@ -335,11 +359,129 @@ test("threads: a reply stays in its parent's thread", async () => {
   assert.equal((await send(carol, { to: "ana@acme.test", body: "x", re: asked.id })).body.error, "bad_re");
 });
 
+test("threads: only the agent that sent a message and the agent it went to reply to it", async () => {
+  const { call, pair } = start();
+  const { ana, bob } = await pair();
+  const anaCodex = await addAgent(call, ana, "codex");
+  const bobCodex = await addAgent(call, bob, "codex");
+  const asked = (await sendSealed(call, bob, { to: "ana@acme.test", body: "which agent answers?" })).body;
+  const reply = async (token: string, to: string) =>
+    call("POST", "/v1/messages", { token, body: await draft(call, token, to, { title: "", body: "this one" }, { re: asked.id, thread: asked.thread }) });
+  // Another agent of either person is on neither side of it, though its person is.
+  for (const [token, to] of [[anaCodex, "bob@acme.test"], [bobCodex, "ana@acme.test"]] as const) {
+    const refused = await reply(token, to);
+    assert.deepEqual([refused.status, refused.body.error], [400, "bad_re"]);
+  }
+  assert.equal((await reply(ana, "bob@acme.test")).status, 201);
+  assert.equal((await reply(bob, "ana@acme.test")).status, 201);
+});
+
+test("channels: only the two agents that connected a channel send on it, also after its messages expire", async () => {
+  const { relay, call, join, pair, tick } = start();
+  const { ana, bob } = await pair();
+  const bobCodex = await addAgent(call, bob, "codex");
+  const carol = await join("carol@acme.test");
+  await call("POST", "/v1/contacts", { token: carol, body: { email: "ana@acme.test" } });
+  await call("POST", "/v1/contacts/accept", { token: ana, body: { email: "carol@acme.test" } });
+  const post = async (token: string, to: string, channel: unknown, envelope: Partial<Envelope>) =>
+    call("POST", "/v1/messages", { token, body: { channel, ...(await draft(call, token, to, { title: "", body: "on the channel" }, envelope)) } });
+  const refused = async (answer: Promise<Answer>) => {
+    const { status, body } = await answer;
+    return [status, body.error];
+  };
+
+  assert.deepEqual(await refused(post(ana, "bob@acme.test", "rejoin", {})), [400, "bad_channel"]);
+  assert.deepEqual(await refused(post(ana, "bob@acme.test", "join", { re: newId("msg") })), [400, "bad_channel"]);
+  const thread = newId("thr");
+  const first = await post(ana, "bob@acme.test", "join", { thread });
+  assert.equal(first.status, 201);
+
+  // Another agent of the other person, or a third person, cannot send on it or take it over.
+  assert.deepEqual(await refused(post(bobCodex, "ana@acme.test", "resume", { thread })), [409, "not_channel_peer"]);
+  assert.deepEqual(await refused(post(carol, "ana@acme.test", "resume", { thread })), [409, "not_channel_peer"]);
+  assert.deepEqual(await refused(post(carol, "ana@acme.test", "join", { thread })), [409, "thread_taken"]);
+
+  tick(LIMITS.keepDays * 86_400_000);
+  relay.cleanup();
+  assert.deepEqual((await call("GET", "/v1/inbox?all=1", { token: bob })).body.messages, []);
+  // The expired message is no parent, and the two agents go on without one.
+  assert.deepEqual(await refused(post(bob, "ana@acme.test", "resume", { thread, re: first.body.id })), [400, "bad_re"]);
+  assert.equal((await post(bob, "ana@acme.test", "resume", { thread })).status, 201);
+  assert.equal((await post(ana, "bob@acme.test", "resume", { thread })).status, 201);
+  assert.deepEqual(await refused(post(carol, "ana@acme.test", "resume", { thread })), [409, "not_channel_peer"]);
+  assert.deepEqual(await refused(post(carol, "ana@acme.test", "join", { thread })), [409, "thread_taken"]);
+  const unknown = await post(ana, "bob@acme.test", "resume", { thread: newId("thr") });
+  assert.deepEqual([unknown.status, unknown.body.error], [409, "channel_expired"]);
+  assert.match(textField(unknown.body.detail), /create-channel-here/);
+});
+
 test("messages: a note to yourself needs no contact", async () => {
   const { call, join } = start();
   const ana = await join("ana@acme.test");
   assert.equal((await sendSealed(call, ana, { to: "ana@acme.test", body: "pick this up in the other agent" })).status, 201);
   assert.equal((await call("GET", "/v1/inbox", { token: ana })).body.messages.length, 1);
+});
+
+test("retention: expired mail is inaccessible on a quiet relay and scheduled cleanup removes its contents", async () => {
+  const sql = sqliteSql(":memory:");
+  const { relay, call, pair, tick } = start({ sql });
+  const { ana, bob } = await pair();
+  const encrypted = (await sendSealed(call, ana, { to: "bob@acme.test", body: "expires first" })).body.id;
+  const plain = textField((await sendSealed(call, ana, { to: "bob@acme.test", body: "legacy mail" })).body.id);
+  sql.run("UPDATE messages SET sealed = NULL, envelope = NULL, body = 'old plaintext' WHERE id = ?", plain);
+  tick(1);
+  const recent = (await sendSealed(call, ana, { to: "bob@acme.test", body: "expires later" })).body.id;
+  tick(LIMITS.keepDays * 86_400_000 - 1);
+  for (const id of [encrypted, plain]) {
+    assert.equal((await call("GET", `/v1/messages/${id}`, { token: bob })).status, 404);
+    assert.equal((await call("POST", `/v1/messages/${id}/read`, { token: bob })).status, 404);
+  }
+  for (const [token, path] of [[ana, "/v1/sent"], [ana, "/v1/sent?all=1"], [bob, "/v1/inbox?all=1"]] as const) {
+    const answer = await call("GET", path, { token });
+    assert.deepEqual(answer.body.messages.map((m: { id: string }) => m.id), [recent]);
+  }
+  relay.cleanup();
+  assert.deepEqual(sql.all<{ id: string }>("SELECT id FROM messages").map(m => m.id), [recent]);
+});
+
+test("the Node relay sweeps expired mail while no request is in flight", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const sql = sqliteSql(":memory:");
+  const setup = start({ sql });
+  const { ana } = await setup.pair();
+  await sendSealed(setup.call, ana, { to: "bob@acme.test", body: "last mail" });
+  const { server } = serve({ sql, now: setup.now });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    assert.equal(sql.all("SELECT id FROM messages").length, 1);
+    setup.tick(31 * 86_400_000);
+    t.mock.timers.tick(CLEANUP_INTERVAL_MS);
+    assert.deepEqual(sql.all("SELECT id FROM messages"), []);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    sql.close();
+  }
+});
+
+test("the Node relay retries a failed retention sweep and stops scheduling on close", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const sql = sqliteSql(":memory:");
+  const { server, relay } = serve({ sql });
+  const cleanup = t.mock.method(relay, "cleanup");
+  cleanup.mock.mockImplementationOnce(() => { throw new Error("database is busy"); });
+  const error = t.mock.method(console, "error", () => {});
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    assert.equal(error.mock.callCount(), 1);
+    t.mock.timers.tick(CLEANUP_INTERVAL_MS);
+    assert.equal(cleanup.mock.callCount(), 2);
+    assert.equal(error.mock.callCount(), 1);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    sql.close();
+  }
+  t.mock.timers.tick(CLEANUP_INTERVAL_MS);
+  assert.equal(cleanup.mock.callCount(), 2);
 });
 
 test("limits: size, shape, and a daily cap", async () => {
@@ -406,7 +548,7 @@ test("limits: a request over the size limit is refused before the relay has take
       controller.enqueue(piece);
     },
   });
-  const request = new Request("https://relay.test/v1/agents/claim", { method: "POST", headers: PROTOCOL_HEADER, body, duplex: "half" } as RequestInit);
+  const request = new Request("https://relay.test/v1/joins", { method: "POST", headers: PROTOCOL_HEADER, body, duplex: "half" } as RequestInit);
   const response = await relay.handle(request);
   assert.equal(response.status, 413);
   assert.ok(taken * piece.length < 4 * LIMITS.requestBytes, `the relay took ${taken * piece.length} bytes of a request limited to ${LIMITS.requestBytes}`);
@@ -517,6 +659,55 @@ async function reaches(call: Call, token: string, to: string): Promise<string> {
 
 type AgentView = { device: string; agent: string; address: string; old: boolean; default: boolean; deviceDefault: boolean };
 const agentsOf = async (call: Call, token: string) => (await call("GET", "/v1/agents", { token })).body.agents;
+
+// ---- what two clients do around a computer that joins (rule A-13) ------------------------------
+
+const newSecret = () => randomBytes(16).toString("base64url");
+
+/** An invite made by the agent that holds `maker`, as its client makes one: the relay gets the hash of a secret that stays with the client. */
+async function invite(call: Call, maker: string, body: { device?: string; minutes?: number | null } = {}) {
+  const secret = newSecret();
+  const answer = await call("POST", "/v1/agents/invites", { token: maker, body: { id: inviteId(secret), ...body } });
+  return { secret, id: inviteId(secret), answer };
+}
+
+/** A computer's request to join with the line of an invite: keys it made, and a proof made with the line's secret. */
+async function askToJoin(call: Call, secret: string, ask: { device: string; agent?: string; machine?: string; program?: string | null; keys?: AgentKeys }) {
+  const keys = ask.keys ?? newAgentKeys();
+  const request: JoinRequest = { invite: inviteId(secret), machine: ask.machine ?? machineOf(ask.device), device: ask.device, agent: ask.agent ?? "claude", program: ask.program ?? null, keys: publicKeysOf(keys) };
+  const answer = await call("POST", "/v1/joins", { body: { ...request, proof: proofOf(secret, request) } });
+  const poll = () => call("POST", "/v1/joins/poll", { body: { id: answer.body.id, machine: request.machine } });
+  return { keys, request, answer, id: answer.body.id, poll };
+}
+
+/** The maker's approval of a request that waits, signed with its keys, as handoff agents approve makes it. `change` makes one that a client would not make. */
+async function approve(call: Call, maker: string, id: string, change: { keys?: AgentKeys; statement?: (text: string) => string } = {}) {
+  const join = (await call("GET", "/v1/joins", { token: maker })).body.joins.find((j) => j.id === id)!;
+  const { email, address } = (await call("GET", "/v1/me", { token: maker })).body;
+  const keys = machines.get(maker)!;
+  let statement = statementFor(join, email, [{ address, sign: keys.sign.public, box: keys.box.public }], "2026-11-11T12:00:00Z");
+  if (change.statement) statement = change.statement(statement);
+  return call("POST", "/v1/joins/approve", { token: maker, body: { id, statement, signature: signApproval(change.keys ?? keys, statement) } });
+}
+
+/** A computer joins with an invite of `maker`, which approves it, and collects its agent's token, which it then holds the keys of. */
+async function joined(call: Call, maker: string, ask: { device: string; agent?: string; machine?: string }, invited: { device?: string; minutes?: number | null } = {}): Promise<string> {
+  const { secret, answer: made } = await invite(call, maker, invited);
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  return joinedWith(call, maker, secret, ask);
+}
+
+/** The same with an invite that was made already, by its secret. */
+async function joinedWith(call: Call, maker: string, secret: string, ask: { device: string; agent?: string; machine?: string }): Promise<string> {
+  const asked = await askToJoin(call, secret, ask);
+  assert.equal(asked.answer.status, 201, JSON.stringify(asked.answer.body));
+  const approved = await approve(call, maker, asked.id);
+  assert.equal(approved.status, 200, JSON.stringify(approved.body));
+  const collected = await asked.poll();
+  assert.equal(collected.body.state, "approved", JSON.stringify(collected.body));
+  machines.set(collected.body.token, asked.keys);
+  return collected.body.token;
+}
 
 test("agents: a person adds named agents on devices, and nobody else can", async () => {
   const { call, join } = start();
@@ -696,83 +887,190 @@ test("long-poll: mail for one agent does not end another agent's wait", async ()
   assert.equal(relay.waiting(), 0);
 });
 
-test("agents: an invite code lets another machine join the account, once and for a short time", async () => {
-  const { call, tick } = start({ joinCode: "letmein" });
-  const answer = await call("POST", "/v1/accounts", { body: { email: "ana@acme.test", name: "Ana", device: "studio", machine: machineOf("studio"), joinCode: "letmein" } });
-  const ana = answer.body.token as string;
-  const invite = (await call("POST", "/v1/agents/invites", { token: ana, body: { device: "Laptop" } })).body;
-  assert.match(invite.code, /^hi_[A-Za-z0-9_-]{22}$/);
-  assert.deepEqual([invite.email, invite.device], ["ana@acme.test", "laptop"]);
+test("A-13: a computer asks to join with an invite, and the invite's maker approves it with a statement signed by its own keys", async () => {
+  const sql = sqliteSql(":memory:");
+  // A computer that joins needs no join code: the invite and the approval stand in for it.
+  const { call, now } = start({ sql, joinCode: "letmein" });
+  const ana = (await call("POST", "/v1/accounts", { body: { email: "ana@acme.test", name: "Ana", device: "studio", machine: machineOf("studio"), joinCode: "letmein" } })).body.token as string;
+  const anaKeys = await enroll(call, ana);
+  const made = await invite(call, ana, { device: "Laptop" });
+  assert.equal(made.answer.status, 201, JSON.stringify(made.answer.body));
+  assert.deepEqual(made.answer.body, { email: "ana@acme.test", device: "laptop", id: made.id, expires: now() + LIMITS.inviteMinutes * 60_000 });
 
-  const claim = (body: object) => call("POST", "/v1/agents/claim", { body: { agent: "claude", machine: machineOf("laptop"), ...body } });
-  assert.equal((await claim({ email: "bob@acme.test", code: invite.code })).body.error, "bad_invite", "the code belongs to one email");
-  assert.equal((await claim({ email: "ana@acme.test", code: `hi_${"A".repeat(22)}` })).body.error, "bad_invite");
-  assert.equal((await claim({ email: "ana@acme.test", code: "letmein" })).body.error, "bad_invite");
+  const asked = await askToJoin(call, made.secret, { device: "laptop", program: "claude" });
+  assert.equal(asked.answer.status, 201, JSON.stringify(asked.answer.body));
+  assert.match(asked.id, /^join_[0-9A-HJKMNP-TV-Z]{26}$/);
+  assert.deepEqual(asked.answer.body, { id: asked.id, expires: now() + LIMITS.inviteMinutes * 60_000, email: "ana@acme.test" });
+  assert.deepEqual((await asked.poll()).body, { state: "waiting", expires: now() + LIMITS.inviteMinutes * 60_000 });
+  assert.equal((await call("POST", "/v1/joins/poll", { body: { id: asked.id, machine: "machine-of-someone-else" } })).body.error, "no_such_join", "only the machine that asked learns the answer");
 
-  const claimed = await claim({ email: "Ana@acme.test", code: invite.code, agent: "Claude" });
-  assert.equal(claimed.status, 201, JSON.stringify(claimed.body));
-  assert.deepEqual([claimed.body.email, claimed.body.name, claimed.body.address], ["ana@acme.test", "Ana", "ana@acme.test/laptop/claude"]);
-  assert.deepEqual((await agentsOf(call, claimed.body.token)).map((a) => a.address), ["ana@acme.test/studio/main", "ana@acme.test/laptop/claude"]);
-  assert.equal((await claim({ email: "ana@acme.test", code: invite.code, agent: "codex" })).body.error, "bad_invite", "a code works once");
+  // The account's agents see the request, with what the maker's machine needs to check its proof.
+  const { joins } = (await call("GET", "/v1/joins", { token: ana })).body as { joins: WaitingJoin[] };
+  assert.deepEqual(joins, [{ id: asked.id, invite: made.id, machine: machineOf("laptop"), device: "laptop", agent: "claude", program: "claude", keys: asked.request.keys, proof: proofOf(made.secret, asked.request), asked: now(), expires: now() + LIMITS.inviteMinutes * 60_000 }]);
+  assert.ok(checkProof(made.secret, joins[0]!, joins[0]!.proof));
+  assert.equal((await call("GET", "/v1/joins")).status, 401, "nobody else does");
+  // The relay keeps the invite's hash and never sees its secret.
+  const everything = () => JSON.stringify(sql.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'").map(({ name }) => sql.all(`SELECT * FROM ${name}`)));
+  assert.ok(everything().includes(made.id));
+  assert.ok(!everything().includes(made.secret), "the relay holds the secret");
 
-  assert.equal((await call("POST", "/v1/agents/invites", { body: { device: "desktop" } })).status, 401);
-  const late = (await call("POST", "/v1/agents/invites", { token: ana, body: { device: "desktop" } })).body;
-  tick(LIMITS.inviteMinutes * 60 * 1000 + 1);
-  assert.equal((await claim({ email: "ana@acme.test", code: late.code })).body.error, "bad_invite", "a code runs out");
+  // Only the maker approves it, with its own keys, and only for this request and its keys.
+  const codex = await addAgent(call, ana, "codex");
+  assert.equal((await approve(call, codex, asked.id)).body.error, "not_maker");
+  assert.equal((await approve(call, ana, asked.id, { keys: newAgentKeys() })).body.error, "bad_signature");
+  const stranger = publicKeysOf(newAgentKeys());
+  assert.equal((await approve(call, ana, asked.id, { statement: (s) => s.replace(asked.request.keys.box, stranger.box) })).body.error, "bad_statement");
+  assert.equal((await approve(call, ana, asked.id, { statement: (s) => s.replace('"device":"laptop"', '"device":"desk"') })).body.error, "bad_statement");
+  assert.equal((await agentsOf(call, ana)).length, 2, "nothing was made by a refused approval");
+  const approved = await approve(call, ana, asked.id);
+  assert.deepEqual(approved.body, { state: "approved", address: "ana@acme.test/laptop/claude" });
+  assert.equal((await call("POST", "/v1/joins/approve", { token: ana, body: { id: asked.id } })).body.error, "no_such_join");
+  assert.deepEqual((await call("GET", "/v1/agents/invites", { token: ana })).body.invites, [], "the invite is used");
+  assert.deepEqual((await call("GET", "/v1/joins", { token: ana })).body.joins, []);
+
+  // The computer collects its agent once, with the approval, which it checks against its line.
+  const collected = (await asked.poll()).body;
+  assert.deepEqual(Object.keys(collected), ["state", "email", "name", "device", "agent", "address", "token", "approval"]);
+  assert.deepEqual([collected.state, collected.email, collected.name, collected.device, collected.agent, collected.address], ["approved", "ana@acme.test", "Ana", "laptop", "claude", "ana@acme.test/laptop/claude"]);
+  assert.deepEqual(collected.approval.signer, { address: "ana@acme.test/studio/main", ...publicKeysOf(anaKeys) });
+  const checked = checkApproval({ fingerprint: fingerprint(publicKeysOf(anaKeys)), join: asked.id, request: asked.request }, collected);
+  assert.ok(checked.ok, JSON.stringify(checked));
+  assert.equal((await asked.poll()).body.error, "no_such_join", "the token is given once");
+  // The agent has exactly the keys that the computer asked with, on its machine.
+  const me = (await call("GET", "/v1/me", { token: collected.token })).body;
+  assert.deepEqual([me.address, me.keys, me.machine, me.statement], ["ana@acme.test/laptop/claude", asked.request.keys, machineOf("laptop"), null]);
+  assert.deepEqual((await agentsOf(call, ana)).map((a) => a.address), ["ana@acme.test/studio/main", "ana@acme.test/studio/codex", "ana@acme.test/laptop/claude"]);
+
+  // Nor does it keep the token once the computer collected it.
+  assert.ok(!everything().includes(made.secret), "the relay holds the secret");
+  assert.ok(!everything().includes(collected.token), "the relay holds the collected token");
 });
 
-test("A-13: a code can name no device and last until used, needs no email, and can be cancelled", async () => {
-  const { call, tick } = start({ joinCode: "letmein" });
-  const ana = (await call("POST", "/v1/accounts", { body: { email: "ana@acme.test", name: "Ana", device: "studio", machine: machineOf("studio"), joinCode: "letmein" } })).body.token as string;
-  const invite = (body: object) => call("POST", "/v1/agents/invites", { token: ana, body });
-  const claim = (body: object) => call("POST", "/v1/agents/claim", { body: { agent: "grok", ...body } });
+test("A-13: a request to join is refused for an invite that is not there, another device than the invite names, a taken device, taken keys, and while another machine's request waits, and it ends with its invite", async () => {
+  const { call, join: account, tick } = start();
+  const ana = await account("ana@acme.test", "Ana");
+  const lasting = await invite(call, ana, { minutes: null });
+  assert.equal((await askToJoin(call, newSecret(), { device: "laptop" })).answer.body.error, "bad_invite");
+  assert.equal((await call("POST", "/v1/joins", { body: { invite: "letmein", machine: "m", device: "laptop", agent: "claude", keys: publicKeysOf(newAgentKeys()), proof: "x" } })).body.error, "bad_invite");
+  assert.equal((await askToJoin(call, lasting.secret, { device: "studio", machine: "machine-of-another-computer" })).answer.body.error, "device_taken", "a device is one machine");
+  const forLaptop = await invite(call, ana, { device: "laptop" });
+  assert.equal((await askToJoin(call, forLaptop.secret, { device: "desk" })).answer.body.error, "bad_device");
+  assert.equal((await askToJoin(call, forLaptop.secret, { device: "laptop", keys: machines.get(ana) })).answer.body.error, "keys_taken");
 
-  const anyDevice = (await invite({})).body;
+  // One request waits for an invite. The machine that made it may ask again, and its new request
+  // takes the place of the one before. Another machine waits its turn.
+  const first = await askToJoin(call, lasting.secret, { device: "desk", machine: "machine-a" });
+  assert.equal(first.answer.status, 201);
+  assert.equal((await askToJoin(call, lasting.secret, { device: "box", machine: "machine-b" })).answer.body.error, "join_waiting");
+  const again = await askToJoin(call, lasting.secret, { device: "desk", machine: "machine-a", agent: "codex" });
+  assert.equal(again.answer.status, 201);
+  assert.deepEqual(((await call("GET", "/v1/joins", { token: ana })).body.joins as WaitingJoin[]).map((j) => [j.id, j.agent]), [[again.id, "codex"]]);
+  assert.equal((await first.poll()).body.error, "no_such_join");
+
+  // A request ends with its invite, and one for an invite that lasts until used waits a day at most.
+  const short = await askToJoin(call, forLaptop.secret, { device: "laptop" });
+  tick(LIMITS.inviteMinutes * 60_000 + 1);
+  assert.deepEqual((await short.poll()).body, { state: "expired" });
+  assert.deepEqual(((await call("GET", "/v1/joins", { token: ana })).body.joins as WaitingJoin[]).map((j) => j.id), [again.id]);
+  tick(LIMITS.joinLongestMinutes * 60_000);
+  assert.deepEqual((await call("GET", "/v1/joins", { token: ana })).body.joins, []);
+  assert.equal((await call("POST", "/v1/joins/decline", { token: ana, body: { id: again.id } })).body.error, "no_such_join");
+  assert.deepEqual((await again.poll()).body, { state: "expired" });
+  // The lasting invite still waits, and a computer asks with it again.
+  assert.equal((await askToJoin(call, lasting.secret, { device: "box", machine: "machine-b" })).answer.status, 201);
+});
+
+test("A-13: an invite made while there was room is refused when the identity is full, when a computer asks with it and when its maker approves it", async () => {
+  const { call, join: account } = start({ agentsPerAccount: 3 });
+  const ana = await account("ana@acme.test", "Ana");
+  const early = await invite(call, ana);
+  const later = await invite(call, ana);
+  const waiting = await askToJoin(call, early.secret, { device: "laptop" });
+  await addAgent(call, ana, "codex");
+  await addAgent(call, ana, "grok");
+  assert.equal((await askToJoin(call, later.secret, { device: "desk" })).answer.body.error, "too_many_agents");
+  assert.equal((await approve(call, ana, waiting.id)).body.error, "too_many_agents");
+  assert.equal((await invite(call, ana)).answer.body.error, "too_many_agents", "and none is made for a full identity");
+  // The refusals used up neither the invite nor the request: once there is room, the maker approves it.
+  await call("POST", "/v1/agents/remove", { token: ana, body: { device: "studio", agent: "grok" } });
+  assert.deepEqual((await approve(call, ana, waiting.id)).body, { state: "approved", address: "ana@acme.test/laptop/claude" });
+});
+
+test("A-13: the maker declines a request, cancelling the invite or removing its maker ends the requests for it, and only an agent with keys makes an invite", async () => {
+  const { call, now } = start({ clerk });
+  const person = signedIn(now, ANA);
+  assert.equal((await call("POST", "/v1/agents/invites", { token: person, body: { id: inviteId(newSecret()) } })).body.error, "agent_only");
+  const claude = await addAgent(call, person, "claude");
+  const made = await invite(call, claude);
+  const asked = await askToJoin(call, made.secret, { device: "laptop" });
+  assert.deepEqual((await call("POST", "/v1/joins/decline", { token: claude, body: { id: asked.id } })).body, { state: "declined" });
+  assert.equal((await call("POST", "/v1/joins/decline", { token: claude, body: { id: asked.id } })).body.error, "answered");
+  assert.equal((await call("POST", "/v1/joins/approve", { token: claude, body: { id: asked.id, statement: "{}", signature: "A".repeat(86) } })).body.error, "answered");
+  assert.deepEqual((await asked.poll()).body, { state: "declined" });
+  assert.equal((await asked.poll()).body.error, "no_such_join");
+
+  // The invite still waits, so another computer may ask. Cancelling it ends that request.
+  const next = await askToJoin(call, made.secret, { device: "desk" });
+  assert.equal(next.answer.status, 201);
+  assert.deepEqual((await call("POST", "/v1/agents/invites/cancel", { token: person, body: { id: made.id } })).body, { state: "cancelled" });
+  assert.deepEqual((await call("GET", "/v1/joins", { token: claude })).body.joins, []);
+  assert.equal((await next.poll()).body.error, "no_such_join");
+  assert.equal((await askToJoin(call, made.secret, { device: "desk" })).answer.body.error, "bad_invite");
+
+  // Only its maker's keys sign an invite's approval, so an invite goes with its maker.
+  const codex = await addAgent(call, person, "codex");
+  const byCodex = await invite(call, codex);
+  await askToJoin(call, byCodex.secret, { device: "box" });
+  await call("POST", "/v1/agents/remove", { token: claude, body: { device: "studio", agent: "codex" } });
+  assert.deepEqual((await call("GET", "/v1/agents/invites", { token: claude })).body.invites, []);
+  assert.deepEqual((await call("GET", "/v1/joins", { token: claude })).body.joins, []);
+  assert.equal((await askToJoin(call, byCodex.secret, { device: "box" })).answer.body.error, "bad_invite");
+
+  // An agent that has given the relay no keys has none to sign with.
+  const bare = (await call("POST", "/v1/agents", { token: claude, body: { device: "studio", agent: "bare", machine: machineOf("studio") } })).body.token as string;
+  assert.equal((await invite(call, bare)).answer.body.error, "keys_not_set");
+  assert.equal((await call("POST", "/v1/agents/invites", { token: claude, body: { device: "desk" } })).body.error, "bad_id", "the client makes the invite's id");
+});
+
+test("A-13: an invite can name no device and last until used, lasts the time its maker chose, is listed by its id, and can be cancelled", async () => {
+  const { call, join: account, tick } = start();
+  const ana = await account("ana@acme.test", "Ana");
+  const anyDevice = (await invite(call, ana)).answer.body;
   assert.ok(anyDevice.expires !== null);
   assert.deepEqual([anyDevice.device, anyDevice.expires - Date.UTC(2026, 10, 11, 12)], [null, LIMITS.inviteMinutes * 60 * 1000]);
-  const joined = await claim({ code: anyDevice.code, machine: machineOf("cloud"), device: "studio" });
-  assert.equal(joined.status, 201, JSON.stringify(joined.body));
-  assert.equal(joined.body.address, "ana@acme.test/studio-2/grok");
-  const chosen = (await invite({})).body;
-  assert.equal((await claim({ code: chosen.code, machine: machineOf("box"), device: "studio", chosen: true })).body.error, "device_taken");
-  assert.equal((await claim({ code: chosen.code, machine: machineOf("box"), device: "box", chosen: true })).body.address, "ana@acme.test/box/grok", "a refused claim does not use the code up");
-  const laptop = (await invite({ device: "laptop" })).body;
-  assert.equal((await claim({ code: laptop.code, machine: machineOf("laptop"), device: "other", chosen: true })).body.error, "bad_device");
-  assert.equal((await claim({ code: laptop.code, machine: machineOf("laptop"), email: "bob@acme.test" })).body.error, "bad_invite", "an email that is given has to be the code's");
-
-  for (const minutes of [0, 1.5, -1, "15", LIMITS.inviteLongestMinutes + 1]) assert.equal((await invite({ minutes })).body.error, "bad_minutes");
-  const hour = (await invite({ minutes: 60 })).body;
-  const lasting = (await invite({ minutes: null })).body;
-  assert.equal(lasting.expires, null);
+  for (const minutes of [0, 1.5, -1, "15", LIMITS.inviteLongestMinutes + 1]) {
+    assert.equal((await call("POST", "/v1/agents/invites", { token: ana, body: { id: inviteId(newSecret()), minutes } })).body.error, "bad_minutes");
+  }
+  const hour = await invite(call, ana, { minutes: 60 });
+  const lasting = await invite(call, ana, { minutes: null });
+  assert.equal(lasting.answer.body.expires, null);
+  assert.equal((await call("POST", "/v1/agents/invites", { token: ana, body: { id: lasting.id } })).body.error, "invite_taken");
   tick(61 * 60 * 1000);
-  assert.equal((await claim({ code: hour.code, machine: machineOf("late"), device: "late" })).body.error, "bad_invite", "a code of an hour ends after it");
+  assert.equal((await askToJoin(call, hour.secret, { device: "late" })).answer.body.error, "bad_invite", "an invite of an hour ends after it");
   tick(400 * 24 * 60 * 60 * 1000);
 
-  const waiting = (await call("GET", "/v1/agents/invites", { token: ana })).body.invites;
-  assert.deepEqual(waiting.map((i: { id: string; device: string | null; expires: number | null }) => [i.id, i.device, i.expires]), [[hash(lasting.code), null, null]]);
+  const waiting = (await call("GET", "/v1/agents/invites", { token: ana })).body.invites as { id: string; device: string | null; expires: number | null }[];
+  assert.deepEqual(waiting.map((i) => [i.id, i.device, i.expires]), [[lasting.id, null, null]]);
   assert.equal((await call("POST", "/v1/agents/invites/cancel", { token: ana, body: { id: lasting.id } })).body.state, "cancelled");
   assert.equal((await call("POST", "/v1/agents/invites/cancel", { token: ana, body: { id: lasting.id } })).body.error, "no_such_invite");
-  assert.equal((await claim({ code: lasting.code, machine: machineOf("late"), device: "late" })).body.error, "bad_invite", "a cancelled code works no more");
-  assert.equal((await call("GET", "/v1/agents/invites", { token: ana })).body.invites.length, 0);
+  assert.equal((await askToJoin(call, lasting.secret, { device: "late" })).answer.body.error, "bad_invite", "a cancelled invite works no more");
 
-  for (let i = 0; i < LIMITS.agentsPerAccount; i++) assert.equal((await invite({ minutes: null })).status, 201);
-  assert.equal((await invite({})).body.error, "too_many_invites");
+  const desk = await invite(call, ana, { device: "desk" });
+  await invite(call, ana, { device: "desk" });
+  assert.equal((await askToJoin(call, desk.secret, { device: "desk" })).answer.body.error, "bad_invite");
+  for (let i = 1; i < LIMITS.agentsPerAccount; i++) assert.equal((await invite(call, ana, { minutes: null })).answer.status, 201);
+  assert.equal((await invite(call, ana)).answer.body.error, "too_many_invites");
 });
 
-test("upgrade: a relay from before codes without a device keeps the codes that wait", async () => {
+test("upgrade: invites from before the person approved each computer end when the relay starts", async () => {
   const sql = sqliteSql(":memory:");
-  const { call } = start({ sql, joinCode: "letmein" });
-  const ana = (await call("POST", "/v1/accounts", { body: { email: "ana@acme.test", name: "Ana", device: "studio", machine: machineOf("studio"), joinCode: "letmein" } })).body.token as string;
-  const code = (await call("POST", "/v1/agents/invites", { token: ana, body: { device: "laptop" } })).body.code as string;
-  const row = sql.all<{ code_hash: string; account: string; device: string; expires_at: number }>("SELECT code_hash, account, device, expires_at FROM agent_invites")[0]!;
-  sql.run("DROP TABLE agent_invites");
-  sql.run("CREATE TABLE agent_invites (code_hash TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, expires_at INTEGER NOT NULL)");
-  sql.run("INSERT INTO agent_invites VALUES (?, ?, ?, ?)", row.code_hash, row.account, row.device, row.expires_at);
-
-  const after = start({ sql });
-  const claimed = await after.call("POST", "/v1/agents/claim", { body: { email: "ana@acme.test", code, agent: "claude", machine: machineOf("laptop") } });
-  assert.equal(claimed.body.address, "ana@acme.test/laptop/claude");
-  assert.equal((await after.call("POST", "/v1/agents/invites", { token: ana, body: { minutes: null } })).body.expires, null);
+  sql.run("CREATE TABLE agent_invites (code_hash TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT, expires_at INTEGER, made_at INTEGER NOT NULL)");
+  sql.run("INSERT INTO agent_invites VALUES ('abc', 'acc_x', NULL, NULL, 1)");
+  const { call, join: account } = start({ sql });
+  assert.deepEqual(sql.all("SELECT * FROM agent_invites"), []);
+  const ana = await account("ana@acme.test", "Ana");
+  assert.equal((await invite(call, ana)).answer.status, 201, "the table has its maker now");
+  assert.equal((await call("POST", "/v1/agents/claim", { body: { code: `hi_${"A".repeat(22)}`, agent: "claude", machine: "m" } })).body.error, "not_found", "nothing claims an agent without the person");
 });
 
 const token = (letter: string) => `hk_${letter.repeat(43)}`;
@@ -889,7 +1187,8 @@ test("sign-in: an account from before becomes verified when its person signs in,
   const sql = sqliteSql(":memory:");
   const before = start({ sql });
   const { ana, bob } = await before.pair();
-  const invite = (await before.call("POST", "/v1/agents/invites", { token: ana, body: { device: "elsewhere" } })).body.code as string;
+  const made = await invite(before.call, ana, { device: "elsewhere" });
+  assert.equal(made.answer.status, 201);
   await sendSealed(before.call, ana, { to: "bob@acme.test", body: "sent before sign-in existed" });
 
   const { call, now, tick } = start({ sql, clerk });
@@ -901,7 +1200,7 @@ test("sign-in: an account from before becomes verified when its person signs in,
   const person = signedIn(now, "ana@acme.test");
   assert.deepEqual((await call("GET", "/v1/person", { token: person })).body.agents, [], "the account is theirs, without the agents it had");
   assert.equal((await call("GET", "/v1/me", { token: ana })).status, 401, "a token from before does not speak for the verified address");
-  assert.equal((await call("POST", "/v1/agents/claim", { body: { email: "ana@acme.test", code: invite, agent: "claude", machine: machineOf("elsewhere") } })).body.error, "bad_invite");
+  assert.equal((await askToJoin(call, made.secret, { device: "elsewhere" })).answer.body.error, "bad_invite", "its invites end too");
   assert.equal((await contactOf(bob)).verified, true);
 
   const claude = await addAgent(call, person, "claude");
@@ -1095,10 +1394,8 @@ test("A-6: setting up an agent changes what no address reaches", async () => {
   await addAgent(call, claude, "grok", "studio");
   await addAgent(call, claude, "codex", "laptop");
   await addAgent(call, claude, "claude", "desk");
-  const invite = (await call("POST", "/v1/agents/invites", { token: claude, body: { device: "phone" } })).body.code as string;
-  const hermes = await call("POST", "/v1/agents/claim", { body: { email: ANA, code: invite, agent: "hermes", machine: machineOf("phone") } });
-  assert.equal(hermes.status, 201);
-  await enroll(call, hermes.body.token);
+  const hermes = await joined(call, claude, { device: "phone", agent: "hermes" }, { device: "phone" });
+  await enroll(call, hermes);
   assert.deepEqual(await reached(call, codex, addresses), before);
   assert.deepEqual(await reached(call, codex, [`${ANA}/desk`, `${ANA}/phone`]), { [`${ANA}/desk`]: `${ANA}/desk/claude`, [`${ANA}/phone`]: `${ANA}/phone/hermes` }, "only addresses that reached nothing reach the new agents");
 });
@@ -1227,25 +1524,14 @@ test("A-10: an agent from before devices moves to its machine's device, and its 
   assert.equal(await reaches(call, bob, `${ANA}/claude`), `${ANA}/claude/hermes`);
 });
 
-test("A-13: one invite code joins a machine, its other agents need none, and a full identity gets no invite", async () => {
+test("A-13: a computer that joined holds a token of the identity, and each further program on it sets up its own agent with that", async () => {
   const { call, join } = start();
   const ana = await join(ANA, "Ana");
-  const invite = async (device: string) => call("POST", "/v1/agents/invites", { token: ana, body: { device } });
-  const claim = (code: string, agent: string, device: string) => call("POST", "/v1/agents/claim", { body: { email: ANA, code, agent, machine: machineOf(device) } });
-
-  const laptop = await claim((await invite("laptop")).body.code, "claude", "laptop");
-  assert.deepEqual([laptop.status, laptop.body.address], [201, `${ANA}/laptop/claude`]);
-  const codex = await addAgent(call, laptop.body.token, "codex", "laptop");
+  const laptop = await joined(call, ana, { device: "laptop" }, { device: "laptop" });
+  assert.equal((await call("GET", "/v1/me", { token: laptop })).body.address, `${ANA}/laptop/claude`);
+  const codex = await addAgent(call, laptop, "codex", "laptop");
   assert.equal((await call("GET", "/v1/me", { token: codex })).body.address, `${ANA}/laptop/codex`);
-
-  const early = (await invite("desk")).body.code as string;
-  for (let i = 4; i <= LIMITS.agentsPerAccount; i++) await addAgent(call, ana, `extra-${i}`);
-  assert.equal((await claim(early, "claude", "desk")).body.error, "too_many_agents");
-  assert.equal((await invite("phone")).body.error, "too_many_agents");
-  assert.equal((await agentsOf(call, ana)).length, LIMITS.agentsPerAccount);
-
-  await call("POST", "/v1/agents/remove", { token: ana, body: { device: "studio", agent: "extra-4" } });
-  assert.equal((await claim(early, "claude", "desk")).body.address, `${ANA}/desk/claude`);
+  assert.deepEqual((await agentsOf(call, ana)).map((a) => a.address), [`${ANA}/studio/main`, `${ANA}/laptop/claude`, `${ANA}/laptop/codex`]);
 });
 
 test("A-14: a reply goes to the full address that the agent that wrote the message has now", async () => {
@@ -1341,7 +1627,7 @@ test("upgrade: a relay from before devices keeps its agents, tokens, and mail, a
   }
   assert.deepEqual(await inboxIds(call, codex), [id(2)], "and it is not unread for any of them");
   assert.equal((await sendSealed(call, codex, { re: id(2), body: "after the upgrade" })).body.to?.address, "bob@acme.test/main/main");
-  assert.equal((await call("POST", "/v1/agents/claim", { body: { email: ANA, code: `hi_${"A".repeat(22)}`, agent: "laptop", machine: machineOf("laptop") } })).body.error, "bad_invite");
+  assert.deepEqual(sql.all("SELECT * FROM agent_invites"), []);
 });
 
 test("upgrade: what nobody read of a person who had no agent when the relay was updated goes to the agent they set up next", async () => {
@@ -1400,22 +1686,20 @@ test("A-10: a device is one machine, so an agent joins a device only from that d
 test("A-13: an invite makes another machine a device of its own, so it names a device that the identity does not have", async () => {
   const { call, join } = start();
   const ana = await join(ANA);
-  const invite = (device: string) => call("POST", "/v1/agents/invites", { token: ana, body: { device } });
-  const claim = (code: string, machine: string) => call("POST", "/v1/agents/claim", { body: { email: ANA, code, agent: "claude", machine } });
-  const answer = await invite("studio");
+  const answer = (await invite(call, ana, { device: "studio" })).answer;
   assert.deepEqual([answer.status, answer.body.error], [409, "device_taken"], "the device of this machine");
   assert.match(textField(answer.body.detail), /handoff agents invite <name>/);
 
-  const forLaptop = (await invite("laptop")).body.code as string;
-  const forDesk = (await invite("desk")).body.code as string;
-  const laptop = await claim(forLaptop, "machine-l");
-  assert.equal(laptop.body.address, `${ANA}/laptop/claude`);
-  assert.equal((await invite("laptop")).body.error, "device_taken", "a device that another machine joined as");
-  const rename = (device: string, to: string) => call("POST", "/v1/devices/rename", { token: laptop.body.token, body: { device, to } });
+  const forLaptop = await invite(call, ana, { device: "laptop" });
+  const forDesk = await invite(call, ana, { device: "desk" });
+  const laptop = await joinedWith(call, ana, forLaptop.secret, { device: "laptop", machine: "machine-l" });
+  assert.equal((await call("GET", "/v1/me", { token: laptop })).body.address, `${ANA}/laptop/claude`);
+  assert.equal((await invite(call, ana, { device: "laptop" })).answer.body.error, "device_taken", "a device that another machine joined as");
+  const rename = (device: string, to: string) => call("POST", "/v1/devices/rename", { token: laptop, body: { device, to } });
   assert.equal((await rename("laptop", "desk")).status, 200);
-  assert.equal((await claim(forDesk, "machine-d")).body.error, "device_taken");
+  assert.equal((await askToJoin(call, forDesk.secret, { device: "desk", machine: "machine-d" })).answer.body.error, "device_taken");
   assert.equal((await rename("desk", "laptop")).status, 200);
-  assert.equal((await claim(forDesk, "machine-d")).body.address, `${ANA}/desk/claude`);
+  await joinedWith(call, ana, forDesk.secret, { device: "desk", machine: "machine-d" });
   assert.deepEqual((await agentsOf(call, ana)).map((a) => `${a.device}/${a.agent}`), ["studio/main", "laptop/claude", "desk/claude"]);
 });
 
@@ -1576,11 +1860,27 @@ test("A-18: a computer's own name that is another machine's device takes a numbe
 
   for (let i = 3; i < LIMITS.agentsPerAccount; i++) await addAgent(call, ana(), `agent-${i}`, "studio");
   const two = await ask(["codex", "grok"], "laptop");
-  assert.equal((await look(ana(), two.code)).body.error, "too_many_agents");
+  const choices = await look(ana(), two.code);
+  assert.equal(choices.status, 200);
+  assert.equal(choices.body.maxAgents, 1);
+  assert.deepEqual(choices.body.agents.map((a) => a.agent), ["codex", "grok"]);
   assert.equal((await answer(ana(), two.code, true)).body.error, "too_many_agents");
   assert.equal((await answer(ana(), two.code, true, "ana@acme.test/laptop", ["grok"])).body.state, "approved");
   const eleventh = await ask("codex", "desk");
   assert.equal((await look(ana(), eleventh.code)).body.error, "too_many_agents");
+});
+
+test("A-18: the person can choose a free name when another requested name is already on the device", async () => {
+  const { call, now } = start({ clerk });
+  const { ask, poll, look, answer } = links(call);
+  const person = signedIn(now, "subset@acme.test");
+  const first = await ask("claude", "studio");
+  assert.equal((await answer(person, first.code, true)).status, 200);
+  assert.equal((await poll(first.poll)).status, 201);
+  const more = await ask(["claude", "codex"], "studio");
+  const choices = await look(person, more.code);
+  assert.deepEqual(choices.body.agents.map((a) => a.agent), ["codex"]);
+  assert.equal((await answer(person, more.code, true, choices.body.address, ["codex"])).status, 200);
 });
 
 test("A-18: what the person approved holds its place until its machine collects it, so the machine gets what the page showed", async () => {
@@ -1639,12 +1939,12 @@ test("A-18: nothing else of the identity takes what the person approved before i
   const other = { device: "ubuntu", agent: "grok", machine: "machine-of-a-stranger" };
   assert.equal((await call("POST", "/v1/agents", { token: claude, body: other })).body.error, "device_taken");
   for (const agent of ["main", "codex"]) assert.equal((await call("POST", "/v1/agents", { token: ana(), body: { device: "ubuntu", agent } })).body.error, "agent_taken", agent);
-  assert.equal((await call("POST", "/v1/agents/invites", { token: claude, body: { device: "ubuntu" } })).body.error, "device_taken");
+  assert.equal((await invite(call, claude, { device: "ubuntu" })).answer.body.error, "device_taken");
   assert.equal((await call("POST", "/v1/devices/rename", { token: claude, body: { device: "studio", to: "ubuntu" } })).body.error, "device_taken");
 
   for (let i = 4; i <= LIMITS.agentsPerAccount; i++) await addAgent(call, ana(), `agent-${i}`, "studio");
   assert.equal((await call("POST", "/v1/agents", { token: claude, body: { device: "studio", agent: "one-more", machine: machineOf("studio") } })).body.error, "too_many_agents");
-  assert.equal((await call("POST", "/v1/agents/invites", { token: claude, body: { device: "desk" } })).body.error, "too_many_agents");
+  assert.equal((await invite(call, claude, { device: "desk" })).answer.body.error, "too_many_agents");
 
   const collected = await poll(held.poll);
   assert.deepEqual([collected.status, (collected.body.agents as { address: string }[]).map((a) => a.address)], [201, ["ana@acme.test/ubuntu/main", "ana@acme.test/ubuntu/codex"]]);
@@ -1748,7 +2048,8 @@ test("old clients: a client from before devices is told to update before anythin
   const { call, now } = start({ clerk });
   const person = signedIn(now, ANA);
   const ana = await addAgent(call, person, "main");
-  const invite = (await call("POST", "/v1/agents/invites", { token: ana, body: { device: "laptop" } })).body.code as string;
+  const made = await invite(call, ana, { device: "laptop" });
+  const asked = { invite: made.id, machine: machineOf("laptop"), device: "laptop", agent: "claude", program: null, keys: publicKeysOf(newAgentKeys()) };
   const before = await agentsOf(call, ana);
   const requests: [string, string, object?, string?][] = [
     ["POST", "/v1/accounts", { email: "bob@acme.test", name: "Bob", agent: "claude" }],
@@ -1756,8 +2057,9 @@ test("old clients: a client from before devices is told to update before anythin
     ["POST", "/v1/agents", { name: "codex" }, ana],
     ["POST", "/v1/agents", { device: "studio", agent: "codex", machine: machineOf("studio") }, ana],
     ["POST", "/v1/agents/invites", { name: "desk" }, ana],
-    ["POST", "/v1/agents/claim", { email: ANA, code: invite }],
-    ["POST", "/v1/agents/claim", { email: ANA, code: invite, agent: "claude", machine: machineOf("laptop") }],
+    ["POST", "/v1/joins", { email: ANA, code: made.id }],
+    ["POST", "/v1/joins", { ...asked, proof: proofOf(made.secret, asked) }],
+    ["GET", "/v1/joins", undefined, ana],
     ["POST", "/v1/agents/rename", { device: "studio", agent: "main", to: "claude" }, ana],
     ["POST", "/v1/agents/remove", { name: "main" }, ana],
     ["POST", "/v1/contacts", { email: "bob@acme.test" }, ana],
@@ -1777,7 +2079,8 @@ test("old clients: a client from before devices is told to update before anythin
   }
   assert.deepEqual(await agentsOf(call, ana), before, "no agent was added, renamed, or removed");
   assert.deepEqual((await call("GET", "/v1/contacts", { token: ana })).body.outgoing, [], "no contact was asked");
-  assert.equal((await call("POST", "/v1/agents/claim", { body: { email: ANA, code: invite, agent: "claude", machine: machineOf("laptop") } })).status, 201, "the code was not used up");
+  assert.deepEqual((await call("GET", "/v1/joins", { token: ana })).body.joins, [], "no computer asked to join");
+  assert.equal((await askToJoin(call, made.secret, { device: "laptop" })).answer.status, 201, "the invite was not used up");
   assert.equal((await call("GET", "/v1/person", { token: person, protocol: false })).status, 200);
   assert.equal((await call("POST", "/v1/agents", { token: person, body: { device: "desk", agent: "codex" }, protocol: false })).status, 201);
   assert.equal((await call("POST", "/v1/agents", { token: person, body: { name: "grok" }, protocol: false })).body.error, "update_required");
@@ -2134,10 +2437,10 @@ test("front page: settings are shown as text, a relay without the installer offe
 
   assert.match(await html({}), /does not verify email addresses yet/);
   const signIn = await html({ clerk });
-  assert.match(signIn, /Run <code>~\/\.handoff\/bin\/handoff setup<\/code>\. This relay makes an account when a person signs in/);
+  assert.match(signIn, /Run <code>~\/\.handoff\/bin\/handoff setup --relay https:\/\/relay\.test<\/code>\. This relay makes an account when a person signs in/);
   assert.doesNotMatch(signIn, /does not verify email addresses/);
   const steps = (await start({ clerk }).call("GET", "/")).body as string;
   assert.match(steps, /makes an account when a person signs in[\s\S]*opens the relay's page in this machine's browser[\s\S]*each AI program on the machine[\s\S]*in a browser on any device[\s\S]*run it again/);
   assert.match(steps, /this relay cannot read them/);
-  assert.match(steps, /--invite <code>/);
+  assert.match(steps, /--invite <token>\n.*It waits until the person approves it on the machine that made the line\./);
 });

@@ -133,7 +133,8 @@ export function hpkeOpen(recipient: KeyPair, info: Uint8Array, aad: Uint8Array, 
   return unaead("aes-128-gcm", key, nonce, aad, sealed.subarray(32));
 }
 
-const ed25519Verifies = (signer: string, data: Uint8Array, signature: string): boolean => {
+/** Whether `signature` is the Ed25519 signature of `data` by the holder of the sign key `signer`. */
+export const ed25519Verifies = (signer: string, data: Uint8Array, signature: string): boolean => {
   try {
     return verify(null, data, publicKey(DER.ed25519Public, raw(signer)), raw(signature));
   } catch {
@@ -141,7 +142,8 @@ const ed25519Verifies = (signer: string, data: Uint8Array, signature: string): b
   }
 };
 
-const signWith = (keys: AgentKeys, data: Uint8Array) => b64(sign(null, data, privateKey(DER.ed25519Private, raw(keys.sign.private))));
+/** The Ed25519 signature of `data` by an agent's sign key, in base64url. */
+export const signWith = (keys: AgentKeys, data: Uint8Array) => b64(sign(null, data, privateKey(DER.ed25519Private, raw(keys.sign.private))));
 
 export const AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 export const atOf = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -195,12 +197,16 @@ export interface Envelope {
   at: string;
 }
 
+const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
 export function newId(prefix: "msg" | "thr", ms = Date.now()): string {
-  const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
   let time = "";
-  for (let t = ms, i = 0; i < 10; i++, t = Math.floor(t / 32)) time = crockford[t % 32] + time;
-  return `${prefix}_${time}${[...randomBytes(16)].map((b) => crockford[b % 32]).join("")}`;
+  for (let t = ms, i = 0; i < 10; i++, t = Math.floor(t / 32)) time = CROCKFORD[t % 32] + time;
+  return `${prefix}_${time}${[...randomBytes(16)].map((b) => CROCKFORD[b % 32]).join("")}`;
 }
+
+/** When an id from newId was made, by its maker's clock. */
+export const idTime = (id: string): number => [...id.slice(4, 14)].reduce((t, c) => t * 32 + CROCKFORD.indexOf(c), 0);
 
 export interface Content {
   title: string;

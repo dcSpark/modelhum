@@ -22,9 +22,9 @@ const env = (name: string) => {
   return value === undefined || value === "" ? undefined : value;
 };
 
-function installScript(): string | undefined {
+function installScript(name: "install.sh" | "install.ps1"): string | undefined {
   try {
-    return readFileSync(new URL("../../install.sh", import.meta.url), "utf8");
+    return readFileSync(new URL(`../../${name}`, import.meta.url), "utf8");
   } catch {
     return undefined;
   }
@@ -40,7 +40,8 @@ const { server } = serve(
     joinCode: env("HANDOFF_JOIN_CODE"),
     publicUrl: env("HANDOFF_PUBLIC_URL"),
     installCommand: env("HANDOFF_INSTALL_COMMAND"),
-    installScript: installScript(),
+    installScript: installScript("install.sh"),
+    windowsInstallScript: installScript("install.ps1"),
     version: env("HANDOFF_RELAY_VERSION"),
     clerk: env("HANDOFF_CLERK_PUBLISHABLE_KEY") ? clerkFromPublishableKey(env("HANDOFF_CLERK_PUBLISHABLE_KEY")!, env("HANDOFF_CLERK_AUDIENCE")) : undefined,
   },

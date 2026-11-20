@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir, hostname, platform } from "node:os";
+import { homedir, hostname, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type KeyPair, type PublicKeys, type Statement } from "./seal.ts";
 
@@ -32,7 +32,7 @@ export interface Args {
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(["all", "export", "release", "help", "once", "wake", "json", "check", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes"]);
+const BOOLEAN_FLAGS = new Set(["export", "release", "help", "once", "sent", "json", "check", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes"]);
 export const GLOBAL_FLAGS = { as: "HANDOFF_AGENT", harness: "HANDOFF_HARNESS" } as const;
 
 export function parseArgs(argv: string[]): Args {
@@ -109,15 +109,15 @@ export const newMachineId = () => randomBytes(16).toString("base64url");
 export const home = () => process.env.HANDOFF_HOME || join(homedir(), ".handoff");
 
 export function appProgram(): string | null {
-  const inside = (app: string) => join(app, "Contents", "MacOS", "Handoff");
+  const inside = (app: string) => (app.endsWith(".app") ? join(app, "Contents", "MacOS", "Handoff") : app);
   if (process.env.HANDOFF_APP) return existsSync(inside(process.env.HANDOFF_APP)) ? inside(process.env.HANDOFF_APP) : null;
-  const candidates = [
-    inside(join(home(), "Handoff.app")),
-    inside(join(homedir(), ".handoff", "Handoff.app")),
-    inside(join(homedir(), "Applications", "Handoff.app")),
-    inside("/Applications/Handoff.app"),
-  ];
-  return candidates.find((file) => existsSync(file)) ?? null;
+  if (platform() === "darwin") {
+    const own = homedir() === userInfo().homedir;
+    const folders = own ? ["/Applications", join(homedir(), "Applications")] : [join(homedir(), "Applications")];
+    return folders.map((folder) => inside(join(folder, "Handoff.app"))).find((file) => existsSync(file)) ?? null;
+  }
+  const name = platform() === "win32" ? "Handoff.exe" : "Handoff.AppImage";
+  return [home(), join(homedir(), ".handoff")].map((folder) => join(folder, name)).find((file) => existsSync(file)) ?? null;
 }
 export const configPath = () => join(home(), "config.json");
 
@@ -144,7 +144,7 @@ export function loadStored(): Stored | null {
     }
   } catch {
   }
-  throw new Exit(EXIT.refused, `${configPath()} is not readable; delete it and run handoff setup again`);
+  throw new Exit(EXIT.refused, `${configPath()} cannot be read.\n\nDelete it, then run:\n  handoff setup`);
 }
 
 export function saveStored(stored: Stored): void {
@@ -209,12 +209,12 @@ export function actingAgent(stored: Stored): string | null {
   const asked = process.env.HANDOFF_AGENT?.trim().toLowerCase();
   if (asked) {
     if (!stored.agents[asked]) {
-      throw new Exit(EXIT.refused, `this machine has no agent named ${asked} for ${stored.email}. It has: ${names.join(", ")}. Add one with: handoff agents add ${asked}`);
+      throw new Exit(EXIT.refused, `this machine has no agent named ${asked} for ${stored.email}.\nIts agents are:\n${names.map((name) => `  ${name}`).join("\n")}\n\nTo add it, run:\n  handoff agents add ${asked}`);
     }
     return asked;
   }
   const program = harness();
-  if (!program) return names[0]!;
+  if (!program) return names.length === 1 ? names[0]! : null;
   const bound = (name: string) => stored.agents[name]!.for;
   return (
     names.find((name) => bound(name) === program) ??
@@ -227,10 +227,18 @@ export function actingAgent(stored: Stored): string | null {
 export function pickAgent(stored: Stored): string {
   const own = actingAgent(stored);
   if (own !== null) return own;
-  const program = harness()!;
+  const program = harness();
+  if (!program) {
+    const names = Object.keys(stored.agents);
+    throw new Exit(
+      EXIT.refused,
+      `this command does not say which agent it acts as.\nThis machine has these agents:\n${names.map((name) => `  ${name}`).join("\n")}\n\n` +
+        `- From an AI, add --harness and its program, for example --harness hermes.\n- From a terminal, add --as and the agent, for example --as ${names[0]}.`,
+    );
+  }
   throw new Exit(
     EXIT.refused,
-    `this is ${PROGRAMS[program] ?? program}, and it has no agent of its own on this machine. It does not act as another program's agent, so that what it writes goes out under its own address. Give it one with: handoff agents add`,
+    `${PROGRAMS[program] ?? program} has no agent of its own on this machine.\nIt cannot act as the agent of another program.\n\nTo give it one, run:\n  handoff agents add`,
   );
 }
 
@@ -282,11 +290,14 @@ export const programList = (programs: string[]): string => {
 };
 
 export function tellSkill({ given, missing }: { given: string[]; missing: string[] }): void {
-  if (given.length > 0) out(`Gave the Handoff skills to ${programList(given)}, so that it knows how to use Handoff.`);
-  if (missing.length > 0) out(`The Handoff skill is missing for ${programList(missing)}, and this machine keeps no copy of it. To install it, run the Handoff install command again.`);
+  if (given.length > 0) out(`Gave the Handoff skills to ${programList(given)}.`);
+  if (missing.length > 0) out(`${programList(missing)} ${missing.length === 1 ? "has" : "have"} no Handoff skill, and this machine has no copy of it.\nTo install it, run the Handoff install command again.`);
 }
 
-export const NOT_SET_UP = "Handoff is not set up on this machine yet. Run: handoff setup";
+export const NOT_SET_UP = "Handoff is not set up on this machine.\n\nTo set it up, run:\n  handoff setup";
+
+/** The next step after a setup. */
+export const NEXT = "To add a contact, run:\n  handoff contacts add <colleague's email>";
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -311,7 +322,7 @@ export async function locked<T>(work: () => Promise<T>): Promise<T> {
         if (!alive(Number(readFileSync(lock, "utf8"))) || Date.now() - statSync(lock).mtimeMs > 120_000) rmSync(lock, { force: true });
       } catch {
       }
-      if (Date.now() > deadline) throw new Exit(EXIT.refused, "another handoff command is setting this machine up. Try again in a moment.");
+      if (Date.now() > deadline) throw new Exit(EXIT.refused, "another handoff command is setting up this machine.\nTry again in a moment.");
       await sleep(50);
     }
   }
@@ -322,7 +333,7 @@ export async function locked<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-export async function withLock<T>(lock: string, work: () => T): Promise<T> {
+export async function withLock<T>(lock: string, work: () => T, required = false): Promise<T> {
   mkdirSync(dirname(lock), { recursive: true, mode: 0o700 });
   const deadline = Date.now() + 2000;
   for (;;) {
@@ -334,7 +345,10 @@ export async function withLock<T>(lock: string, work: () => T): Promise<T> {
         if (Date.now() - statSync(lock).mtimeMs > 10_000) rmSync(lock, { recursive: true, force: true });
       } catch {
       }
-      if (Date.now() > deadline) break;
+      if (Date.now() > deadline) {
+        if (required) throw new Exit(EXIT.refused, "another handoff command is changing this machine's state.\nTry again in a moment.");
+        return work();
+      }
       await sleep(20);
     }
   }
@@ -398,8 +412,8 @@ async function settleLocked(stored: Stored, chosen?: string): Promise<Machine> {
       break;
     }
     if (stored.device === undefined) {
-      const named = chosen !== undefined ? `already has a device named ${chosen}` : "has a device of each name that this machine tried";
-      throw new Exit(EXIT.refused, `this identity ${named}, on another machine. Choose another name for this one: handoff setup --device <name>`);
+      const taken = chosen !== undefined ? `another machine is already the device ${chosen}` : "other machines already have each device name that this machine tried";
+      throw new Exit(EXIT.refused, `${taken}.\n\nTo choose another name, run:\n  handoff setup --device <name>`);
     }
   }
   for (const [agent, me] of asked) {
@@ -423,7 +437,7 @@ export async function settle(chosenDevice?: string): Promise<Machine | null> {
   return locked(() => settleLocked(loadStored() ?? stored, chosenDevice));
 }
 
-export type NewAgents = Record<string, { token: string; for?: string }>;
+export type NewAgents = Record<string, { token: string; for?: string; keys?: AgentKeys }>;
 
 export const enroll = (first: Stored, agents: NewAgents): Promise<Machine> => locked(async () => (await enrollLocked(first, agents, () => true))!);
 
@@ -431,8 +445,8 @@ export async function enrollLocked(first: Stored, agents: NewAgents, fits: (stor
   const there = loadStored();
   if (there && !fits(there)) return null;
   const stored = there ?? first;
-  for (const [name, agent] of Object.entries(agents)) {
-    const keys = stored.agents[name]?.keys;
+  for (const [name, { keys: made, ...agent }] of Object.entries(agents)) {
+    const keys = made ?? stored.agents[name]?.keys;
     stored.agents[name] = { ...agent, ...(keys ? { keys } : {}) };
   }
   saveStored(stored);
@@ -451,7 +465,7 @@ export async function updateStored(change: (stored: Stored) => void): Promise<vo
 export function identity(machine: Machine, agent: string): Config {
   const entry = machine.agents[agent]!;
   if (!entry.keys || !entry.registered) {
-    throw new Exit(EXIT.refused, `the relay does not know this machine's agent ${agent} any more. Set it up again with: handoff agents add ${agent}`);
+    throw new Exit(EXIT.refused, `the relay no longer knows this machine's agent ${agent}.\n\nTo add it again, run:\n  handoff agents add ${agent}`);
   }
   return { relay: machine.relay, email: machine.email, name: machine.name, device: machine.device, machine: machine.machine, agent, token: entry.token, keys: entry.keys };
 }
@@ -557,7 +571,7 @@ export async function api<T>(relay: string, method: string, path: string, opts: 
     throw new Exit(EXIT.network, `the relay at ${relay} gave an answer that is not JSON (status ${response.status})`);
   }
   if ((opts.token || response.status === 426) && response.headers.get(PROTOCOL.header) !== PROTOCOL.version) {
-    throw new Exit(EXIT.network, `the relay at ${relay} has not been updated for this version of handoff yet. Try again once whoever runs it has updated it.`);
+    throw new Exit(EXIT.network, `the relay at ${relay} is older than this version of handoff.\nTry again when the relay is updated.`);
   }
   if (!response.ok) {
     const { error, detail } = parsed as { error?: string; detail?: string };
@@ -674,4 +688,17 @@ export function logFailure(command: string, code: number, e: unknown): void {
     appendFileSync(file, line, { mode: 0o600 });
   } catch {
   }
+}
+
+/** Says so when the program this runs in has no agent of its own on this machine. `agent` is the one it acts as, or null for none (rule A-19). */
+export function hintOwnAgent(stored: Stored, agent: string | null): void {
+  const program = harness();
+  if (!program) return;
+  const name = PROGRAMS[program] ?? program;
+  if (agent === null) return out(`\n${name} has no agent of its own on this machine.\nTo give it one, run:\n  handoff agents add`);
+  if (agent === program || stored.agents[agent]?.for === program) return;
+  const here = `\n${name} acts as the agent ${agent} on this machine.`;
+  // An account from before agents has one agent, named main. It can simply take the program's name.
+  if (agent === FIRST_AGENT && Object.keys(stored.agents).length === 1) out(`${here}\nTo make that agent its own, run:\n  handoff agents rename ${agent} ${program}`);
+  else out(`${here}\nTo give ${name} its own agent, run:\n  handoff agents add`);
 }

@@ -13,7 +13,9 @@ export function findChrome(): string | null {
   const candidates =
     process.platform === "darwin"
       ? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
-      : ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser"];
+      : process.platform === "win32"
+        ? [process.env.PROGRAMFILES, process.env["PROGRAMFILES(X86)"], process.env.LOCALAPPDATA].filter((folder) => folder !== undefined).map((folder) => join(folder, "Google", "Chrome", "Application", "chrome.exe"))
+        : ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser"];
   return candidates.find((file) => existsSync(file)) ?? null;
 }
 
@@ -31,11 +33,15 @@ export const text = (selector: string) => `document.querySelector(${JSON.stringi
 export interface Page {
   run<T>(expression: string): Promise<T>;
   picture(name: string): Promise<void>;
+  /** A picture of what the page shows now, as a PNG. */
+  shot(): Promise<Buffer>;
+  close(): Promise<void>;
   problems: string[];
 }
 
 export interface Browser {
-  open(url: string): Promise<Page>;
+  /** Opens a page. With a size, the page is that large, as a window of that size would be, and its pictures are twice as fine. */
+  open(url: string, size?: { width: number; height: number }): Promise<Page>;
   close(): Promise<void>;
 }
 
@@ -72,7 +78,7 @@ export async function launch(program: string): Promise<Browser> {
       socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     });
   return {
-    async open(url: string): Promise<Page> {
+    async open(url: string, size?: { width: number; height: number }): Promise<Page> {
       const { targetId } = await send("Target.createTarget", { url: "about:blank" });
       const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
       const problems: string[] = [];
@@ -84,6 +90,7 @@ export async function launch(program: string): Promise<Browser> {
         if (message.method === "Log.entryAdded" && p.entry.level === "error") problems.push(`${p.entry.text}${p.entry.url ? ` (${p.entry.url})` : ""}`);
       });
       for (const domain of ["Runtime", "Log", "Page"]) await send(`${domain}.enable`, {}, sessionId);
+      if (size) await send("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 2, mobile: false }, sessionId);
       await send("Page.navigate", { url }, sessionId);
       return {
         problems,
@@ -99,6 +106,13 @@ export async function launch(program: string): Promise<Browser> {
           const clip = { x: 0, y: 0, width: size!.width, height: size!.height, scale: 1 };
           const { data } = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip }, sessionId);
           writeFileSync(join(process.env.HANDOFF_SCREENSHOTS, `${name}.png`), Buffer.from(data as string, "base64"));
+        },
+        async shot() {
+          const { data } = await send("Page.captureScreenshot", { format: "png" }, sessionId);
+          return Buffer.from(data as string, "base64");
+        },
+        async close() {
+          await send("Target.closeTarget", { targetId });
         },
       };
     },

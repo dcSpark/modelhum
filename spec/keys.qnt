@@ -9,7 +9,7 @@ module keys {
   pure val STEPS = 6
   
   type Statement = { key: int, address: str, at: int }
-  type Pin = { key: int, address: str, compared: bool, statedAt: int }
+  type Pin = { key: int, address: str, comparison: str, statedAt: int }
   type Signed = { id: int, thread: int, key: int }
 
   pure val NO_STATEMENT: Statement = { key: 0, address: "", at: 0 }
@@ -33,12 +33,13 @@ module keys {
   pure def placed(pins: Set[Pin], asked: str, s: Statement, signed: bool, left: Statement, leftSigned: bool): { outcome: str, pins: Set[Pin] } =
     if (s.address != asked) { outcome: "wrong address", pins: pins }
     else if (not(current(pins, s, signed))) { outcome: "bad statement", pins: pins }
+    else if (pinOf(pins, s.key).exists(p => p.comparison == "mismatched")) { outcome: "mismatched", pins: pins }
     else {
       val free = vacated(pins, asked, s.key, left, leftSigned)
       val there = keyAt(free, asked)
       if (there != 0 and there != s.key) { outcome: "changed", pins: pins }
       else if (pinOf(free, s.key).size() > 0) { outcome: "known", pins: moved(free, s) }
-      else { outcome: "first use", pins: free.union(Set({ key: s.key, address: asked, compared: false, statedAt: s.at })) }
+      else { outcome: "first use", pins: free.union(Set({ key: s.key, address: asked, comparison: "unchecked", statedAt: s.at })) }
     }
 
   pure def decideSend(pins: Set[Pin], asked: str, s: Statement, signed: bool, left: Statement, leftSigned: bool, newAgent: bool): { outcome: str, pins: Set[Pin] } = {
@@ -54,6 +55,7 @@ module keys {
   pure def decideOpen(pins: Set[Pin], m: Signed, saysId: int, saysThread: int, s: Statement, signed: bool, plainAllowed: bool): { outcome: str, pins: Set[Pin] } =
     if (m.key == 0) { outcome: if (plainAllowed and pins.size() == 0) "plain" else "held", pins: pins }
     else if (saysId != m.id or saysThread != m.thread) { outcome: "held", pins: pins }
+    else if (pinOf(pins, m.key).exists(p => p.comparison == "mismatched")) { outcome: "held", pins: pins }
     else if (pinOf(pins, m.key).size() > 0) { outcome: "known", pins: pins }
     else if (s.key != m.key) { outcome: "held", pins: pins }
     else {
@@ -186,7 +188,7 @@ module keys {
     all {
       pins' = d.pins,
       told' = if (goes) "" else d.outcome,
-      last' = if (goes) { what: "sent", key: s.key, asked: asked, keyThere: if (leftIt(asked)) 0 else keyAt(pins, asked), anyKeys: pins.size() > 0, genuine: not(pinOf(pins, s.key).exists(p => s.at < p.statedAt)), compared: pinOf(d.pins, s.key).exists(p => p.compared) } else NOTHING,
+      last' = if (goes) { what: "sent", key: s.key, asked: asked, keyThere: if (leftIt(asked)) 0 else keyAt(pins, asked), anyKeys: pins.size() > 0, genuine: not(pinOf(pins, s.key).exists(p => s.at < p.statedAt)), compared: pinOf(d.pins, s.key).exists(p => p.comparison == "matched") } else NOTHING,
       relayLied' = (relayLied or not(honest(asked, s)) or not(honestLeft(asked, left))),
       personTrusted' = personTrusted,
       unchangedWorld,
@@ -205,7 +207,7 @@ module keys {
       pins' = d.pins,
       told' = if (d.outcome == "held") "held" else "",
       last' =
-        if (shows) { what: "shown", key: m.key, asked: s.address, keyThere: 0, anyKeys: pins.size() > 0, genuine: written.contains({ id: saysId, thread: saysThread, key: m.key }), compared: pinOf(d.pins, m.key).exists(p => p.compared) }
+        if (shows) { what: "shown", key: m.key, asked: s.address, keyThere: 0, anyKeys: pins.size() > 0, genuine: written.contains({ id: saysId, thread: saysThread, key: m.key }), compared: pinOf(d.pins, m.key).exists(p => p.comparison == "matched") }
         else if (d.outcome == "plain") { what: "plain", key: 0, asked: "", keyThere: 0, anyKeys: pins.size() > 0, genuine: false, compared: false }
         else { what: "held", key: m.key, asked: "", keyThere: 0, anyKeys: pinOf(pins, m.key).size() > 0, genuine: written.contains(m) and saysId == m.id and saysThread == m.thread, compared: false },
       relayLied' = (relayLied or not(written.contains(m)) or saysId != m.id or saysThread != m.thread
@@ -234,7 +236,7 @@ module keys {
     val matches = AGENTS.exists(a => address.get(a) != "" and keyNow(a) == mine)
     all {
       mine != 0,
-      pins' = pins.map(p => if (p.key == mine) { ...p, compared: matches } else p),
+      pins' = pins.map(p => if (p.key == mine) { ...p, comparison: if (matches) "matched" else "mismatched" } else p),
       told' = if (matches) "" else "codes differ",
       last' = NOTHING, relayLied' = relayLied, personTrusted' = personTrusted,
       unchangedWorld,
@@ -270,7 +272,8 @@ module keys {
 
   val comparedCodesShutTheRelayOut = and {
     last.compared implies (not(relayReads) and not(forged)),
-    pins.forall(p => p.compared implies p.key != RELAYS_OWN),
+    pins.forall(p => (p.comparison == "matched") implies p.key != RELAYS_OWN),
+    Set("sent", "shown").contains(last.what) implies not(pinOf(pins, last.key).exists(p => p.comparison == "mismatched")),
   }
 
   val comparingFindsARelayInTheMiddle =
@@ -280,7 +283,7 @@ module keys {
     (not(relayLied) and not(setUpAgainOrRemoved) and not(nameReused)) implies (told == "" or told == "new agent")
 
   val rememberedKeysStillOpen =
-    (last.what == "held" and last.genuine) implies not(last.anyKeys)
+    (last.what == "held" and last.genuine) implies (not(last.anyKeys) or pinOf(pins, last.key).exists(p => p.comparison == "mismatched"))
 
   val allRules = and {
     pinsAreOfOneKind,

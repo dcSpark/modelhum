@@ -6,12 +6,13 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { createRelay, INSTALLER_DOWNLOADS_LINE, INSTALLER_SIGN_IN_LINE, type RelayOptions } from "../relay/src/core.ts";
+import { createRelay, INSTALLER_DOWNLOADS_LINE, INSTALLER_SIGN_IN_LINE, WINDOWS_INSTALLER_DOWNLOADS_LINE, WINDOWS_INSTALLER_RELAY_LINE, WINDOWS_INSTALLER_SIGN_IN_LINE, type RelayOptions } from "../relay/src/core.ts";
 import { memoryStore, serveDownload } from "../relay/src/downloads.ts";
 import { folderStore, serve, sqliteSql } from "../relay/src/node.ts";
 import { clerk } from "./fake-clerk.ts";
 
 const INSTALLER = readFileSync(new URL("../install.sh", import.meta.url), "utf8");
+const WINDOWS_INSTALLER = readFileSync(new URL("../install.ps1", import.meta.url), "utf8");
 
 const store = memoryStore({
   latest: "v1.2.3\n",
@@ -91,23 +92,59 @@ test("downloads: a relay that has the release files points the installer it serv
 
   const withFiles = await served({ downloads: true, publicUrl: "https://relay.example.com/" });
   assert.ok(withFiles.script.includes('\nDOWNLOADS="${HANDOFF_DOWNLOADS:-https://relay.example.com/download}"\n'));
-  assert.equal(withFiles.script.length, INSTALLER.length + "https://relay.example.com/download".length, "nothing else in it changes");
+  assert.equal(withFiles.script.length, INSTALLER.length + "https://relay.example.com/download".length + "https://relay.example.com".length);
   assert.equal(withFiles.config.downloads, "https://relay.example.com/download");
   assert.equal((await served({ downloads: true })).config.downloads, "https://relay.test/download");
 
   const without = await served({ publicUrl: "https://relay.example.com" });
-  assert.deepEqual([without.script, without.config.downloads], [INSTALLER, null]);
+  assert.ok(without.script.includes('RELAY="${HANDOFF_RELAY:-https://relay.example.com}"'));
+  assert.equal(without.config.downloads, null);
 
   assert.equal(INSTALLER.split(INSTALLER_SIGN_IN_LINE).length, 2, "the installer has the line for a sign-in relay, once");
   const signIn = await served({ clerk, publicUrl: "https://relay.example.com" });
   assert.ok(signIn.script.includes('\nSIGN_IN_RELAY="${HANDOFF_SIGN_IN_RELAY:-https://relay.example.com}"\n'));
   assert.ok(signIn.script.includes(`\n${INSTALLER_DOWNLOADS_LINE}\n`), "and it has no release files, so that line stays");
   const both = await served({ clerk, downloads: true, publicUrl: "https://relay.example.com" });
-  assert.equal(both.script.length, INSTALLER.length + "https://relay.example.com/download".length + "https://relay.example.com".length);
+  assert.equal(both.script.length, INSTALLER.length + "https://relay.example.com/download".length + 2 * "https://relay.example.com".length);
 
   for (const publicUrl of ["https://relay.example.com/$(touch /tmp/x)", 'https://relay.example.com/";id;"', "https://relay.example.com/`id`", "https://relay.example.com/a b"]) {
     assert.equal((await served({ clerk, downloads: true, publicUrl })).script, INSTALLER, publicUrl);
   }
+});
+
+test("downloads: the installer for Windows gets the same addresses, and the relay says how to run it", async () => {
+  assert.equal(WINDOWS_INSTALLER.split(WINDOWS_INSTALLER_DOWNLOADS_LINE).length, 2, "the installer for Windows has the line that a relay rewrites, once");
+  assert.equal(WINDOWS_INSTALLER.split(WINDOWS_INSTALLER_RELAY_LINE).length, 2, "and the line for the relay's own address, once");
+  assert.equal(WINDOWS_INSTALLER.split(WINDOWS_INSTALLER_SIGN_IN_LINE).length, 2, "and the line for a sign-in relay, once");
+
+  const served = async (options: Partial<RelayOptions>) => {
+    const relay = createRelay({ sql: sqliteSql(":memory:"), installScript: INSTALLER, windowsInstallScript: WINDOWS_INSTALLER, ...options });
+    const get = (path: string) => relay.handle(new Request(`https://relay.test${path}`));
+    const file = await get("/install.ps1");
+    return { status: file.status, script: await file.text(), install: ((await (await get("/v1/config")).json()) as { install: { command: string; windows: string | null; prompts: { prompt: string }[] } }).install };
+  };
+
+  const both = await served({ clerk, downloads: true, publicUrl: "https://relay.example.com" });
+  assert.ok(both.script.includes('\n  $Downloads = if ($env:HANDOFF_DOWNLOADS) { $env:HANDOFF_DOWNLOADS } else { "https://relay.example.com/download" }\n'));
+  assert.ok(both.script.includes('\n  $Relay = if ($env:HANDOFF_RELAY) { $env:HANDOFF_RELAY } else { "https://relay.example.com" }\n'));
+  assert.ok(both.script.includes('\n  $SignInRelay = if ($env:HANDOFF_SIGN_IN_RELAY) { $env:HANDOFF_SIGN_IN_RELAY } else { "https://relay.example.com" }\n'));
+  assert.equal(both.script.length, WINDOWS_INSTALLER.length + "https://relay.example.com/download".length + 2 * "https://relay.example.com".length, "nothing else in it changes");
+  // The app and each AI are told the command for PowerShell next to the one for sh.
+  assert.equal(both.install.windows, "irm https://relay.example.com/install.ps1 | iex");
+  assert.ok(both.install.prompts.every((p) => p.prompt.includes("Run `curl -fsSL https://relay.example.com/install.sh | sh` and follow what it prints. On Windows without sh, run `irm https://relay.example.com/install.ps1 | iex` in PowerShell instead.")));
+
+  const plain = (await served({ publicUrl: "https://relay.example.com" })).script;
+  assert.equal(plain, WINDOWS_INSTALLER.replace(WINDOWS_INSTALLER_RELAY_LINE, '$Relay = if ($env:HANDOFF_RELAY) { $env:HANDOFF_RELAY } else { "https://relay.example.com" }'), "a relay without release files or sign-in puts in only its own address");
+  // The address goes into a script. One that could run something there is left out.
+  for (const publicUrl of ["https://relay.example.com/$(calc)", 'https://relay.example.com/";calc;"', "https://relay.example.com/`calc`", "https://relay.example.com/a b"]) {
+    assert.equal((await served({ clerk, downloads: true, publicUrl })).script, WINDOWS_INSTALLER, publicUrl);
+  }
+
+  // A relay without that installer serves none and names no command for Windows. Nor does one whose install command was set by hand.
+  const without = await served({ windowsInstallScript: undefined });
+  assert.deepEqual([without.status, without.install.windows], [404, null]);
+  assert.ok(without.install.prompts.every((p) => !p.prompt.includes("Windows")));
+  assert.equal((await served({ installCommand: "brew install handoff" })).install.windows, null);
 });
 
 const os = process.platform === "darwin" ? "darwin" : "linux";
@@ -163,21 +200,21 @@ test("downloads: the relay's one line installs the newest release from the relay
   assert.equal(readFileSync(join(root, "home-latest", ".handoff", "bin", "handoff"), "utf8"), "#!/bin/sh\necho 9.9.9\n");
   assert.equal(readFileSync(join(root, "home-latest", ".claude", "skills", "handoff", "SKILL.md"), "utf8"), "# The skill of v9.9.9\n");
   assert.equal(readFileSync(join(root, "home-latest", ".handoff", "SKILL.md"), "utf8"), "# The skill of v9.9.9\n", "the installer keeps the skill it checked (rule A-20)");
-  assert.match(done.out, /Next: \S+\/handoff setup --email <your email>\nThen: \S+\/handoff connect /);
+  assert.equal(/\nTo set up this machine, run:\n {2}\S+\/handoff setup --email <your email> --relay (\S+)\n\nThen, to add a contact, run:\n/.exec(done.out)?.[1], url);
 });
 
 test("downloads: the installer ends with the steps that work on the relay, and with none on a machine that is set up", async () => {
   const signIn = await install("home-sign-in", { HANDOFF_SIGN_IN_RELAY: "https://relay.example.com" });
   assert.equal(signIn.code, 0, signIn.out);
-  assert.match(signIn.out, /Next: \S+\/handoff setup\n {6}It opens the relay's page in this machine's browser, where you sign in and approve an agent for each AI program here\.\n {6}Over SSH it shows an address and a code instead\. Open the address in a browser on any device, sign in, and enter the code\.\nThen: /);
+  assert.match(signIn.out, /\nTo set up this machine, run:\n {2}\S+\/handoff setup --relay https:\/\/relay\.example\.com\nIt opens the relay's page in this machine's browser\.\nThere you sign in and approve an agent for each AI program on this machine\.\nOver SSH, it shows an address and a code instead\.\nOpen the address in a browser on any device, sign in, and enter the code\.\n\nThen, to add a contact, run:\n/);
   assert.doesNotMatch(signIn.out, /setup --email <your email>\n/, "the step that this relay refuses is not offered");
 
   mkdirSync(join(root, "home-update", ".handoff"), { recursive: true });
   writeFileSync(join(root, "home-update", ".handoff", "config.json"), "{}");
   const update = await install("home-update", { HANDOFF_SIGN_IN_RELAY: "https://relay.example.com" });
   assert.equal(update.code, 0, update.out);
-  assert.match(update.out, /Installed handoff 9\.9\.9 at [\s\S]*This machine is already set up/);
-  assert.doesNotMatch(update.out, /Next:|Then:/);
+  assert.match(update.out, /Installed handoff 9\.9\.9 at [\s\S]*\nThis machine is already set up\.\nTo give an AI on it its own agent, run:\n {2}\S+\/handoff agents add\n/);
+  assert.doesNotMatch(update.out, /To set up this machine|Then, to add a contact/);
 });
 
 test("downloads: a named release is installed, and one the relay does not have is not", async () => {
@@ -187,7 +224,7 @@ test("downloads: a named release is installed, and one the relay does not have i
 
   const missing = await install("home-missing", { HANDOFF_VERSION: "v1.0.0" });
   assert.notEqual(missing.code, 0);
-  assert.match(missing.out, new RegExp(`could not find the release's files[\\s\\S]*looked at ${url}/download`));
+  assert.match(missing.out, new RegExp(`could not find the release's files[\\s\\S]*\\nLooked at ${url}/download\\n`));
   assert.equal(existsSync(join(root, "home-missing", ".handoff")), false, "nothing was installed");
 });
 
@@ -197,6 +234,6 @@ test("downloads: a file that does not match the release's checksums is not insta
   chmodSync(join(root, "files", "v9.9.7", asset), 0o755);
   const done = await install("home-tampered", { HANDOFF_VERSION: "v9.9.7" });
   assert.notEqual(done.code, 0);
-  assert.match(done.out, /does not match the release's checksum\. Nothing was installed\./);
+  assert.match(done.out, /does not match the release's checksum\.\nNothing was installed\.\n/);
   assert.equal(existsSync(join(root, "home-tampered", ".handoff")), false);
 });

@@ -1,5 +1,10 @@
-// Wrangler turns an imported .sh file into its text (rules in wrangler.jsonc).
+// Wrangler turns an imported .sh or .ps1 file into its text (rules in wrangler.jsonc).
 declare module "*.sh" {
+  const text: string;
+  export default text;
+}
+
+declare module "*.ps1" {
   const text: string;
   export default text;
 }
@@ -28,7 +33,7 @@ declare module "cloudflare:workers" {
 
   export interface DurableObjectNamespace {
     idFromName(name: string): DurableObjectId;
-    get(id: DurableObjectId): { fetch(request: Request): Promise<Response> };
+    get(id: DurableObjectId): { fetch(request: Request): Promise<Response>; cleanup(): Promise<void> };
   }
 
   export interface R2Object {

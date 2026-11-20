@@ -75,7 +75,9 @@ function sight(ends: End[], m: Msg, s: string): string {
 const unreadFor = (state: State, s: string): number[] =>
   state.messages.filter((m) => m.to === SESSIONS[s] && !m.read && ["held", "open"].includes(sight(state.ends, m, s))).map((m) => m.id).sort((a, b) => a - b);
 
-const env = (s: string): Record<string, string> => (SESSIONS[s] === "claude" ? { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: s } : { CODEX_THREAD_ID: s });
+// A step with no session, a reply, runs as the person at a terminal does.
+const env = (s: string | undefined): Record<string, string> =>
+  s === undefined ? {} : SESSIONS[s] === "claude" ? { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: s } : { CODEX_THREAD_ID: s };
 
 function answerOf(command: string, code: number, out: string): string {
   const said: [RegExp, string][] = [
@@ -115,7 +117,7 @@ async function replay(history: State[], n: number): Promise<void> {
     const before = history[k - 1]!;
     const action = state["mbt::actionTaken"];
     const picks = state["mbt::nondetPicks"];
-    const s = picks.s!;
+    const s = action === "reply" ? undefined : picks.s!;
     const where = `history ${n} (seed ${SEED}), step ${k}: ${action} ${JSON.stringify(picks)}`;
     let args: string[];
     let stdin: string | undefined;
@@ -123,15 +125,16 @@ async function replay(history: State[], n: number): Promise<void> {
     else if (action === "connect") args = ["connect-to-channel", address(picks.x!), channels.get(`T${picks.i! + 1}`)!, ...(picks.pick ? ["--end", picks.pick] : [])];
     else if (action === "send") [args, stdin] = [["send"], `step ${k}`];
     else if (action === "read") args = ["read", ids.get(picks.m!.id)!];
+    else if (action === "reply") [args, stdin] = [["--as", picks.m!.to, "send", "--re", ids.get(picks.m!.id)!], `step ${k}`];
     else throw new Error(`no command for ${where}`);
     const result = await m.run(args, stdin, env(s));
     const out = result.stdout + result.stderr;
-    log.push(`${k}. ${s} ${args.join(" ")} -> ${state.answer}: ${out.split("\n")[0]}`);
+    log.push(`${k}. ${s ?? "terminal"} ${args.join(" ")} -> ${state.answer}: ${out.split("\n")[0]}`);
     assert.equal(answerOf(action, result.code, out), state.answer, `${where}\n${out}`);
 
     if (state.answer === "opened") channels.set(`T${state.made}`, /thr_[0-9A-Z]{26}/.exec(out)![0]);
     if (state.nextId > before.nextId && state.answer !== "opened") {
-      const fresh = (await m.ok(["sent"], undefined, env(s))).match(/msg_[0-9A-Z]{26}/g)?.filter((id) => !real.has(id)) ?? [];
+      const fresh = (await m.ok(s === undefined ? ["--as", "claude", "inbox", "--sent"] : ["inbox", "--sent"], undefined, env(s))).match(/msg_[0-9A-Z]{26}/g)?.filter((id) => !real.has(id)) ?? [];
       const id = state.answer === "sent" ? messageId(out) : fresh.length === 1 ? fresh[0]! : assert.fail(`${where}: sent lists ${fresh.length} new messages`);
       ids.set(before.nextId, id);
       real.set(id, before.nextId);

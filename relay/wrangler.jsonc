@@ -2,12 +2,13 @@
   "name": "handoff-relay",
   "main": "src/worker.ts",
   "compatibility_date": "2025-06-01",
+  "triggers": { "crons": ["0 * * * *"] },
   "durable_objects": {
     "bindings": [{ "name": "RELAY", "class_name": "RelayObject" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RelayObject"] }],
   "observability": { "enabled": true },
   "r2_buckets": [{ "binding": "DOWNLOADS", "bucket_name": "handoff-downloads" }],
-  "rules": [{ "type": "Text", "globs": ["**/*.sh"], "fallthrough": true }],
+  "rules": [{ "type": "Text", "globs": ["**/*.sh", "**/*.ps1"], "fallthrough": true }],
   "vars": {}
 }

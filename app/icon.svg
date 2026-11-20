@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- The Handoff app's icon: a rounded tile in the brand colour with two arrows that pass each
+       other, the same idea as the app's item in the tray. The arrows are drawn here, line by
+       line, and are not taken from a symbol font. `npm run icons` in app makes every size from it. -->
+  <defs>
+    <linearGradient id="brand" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f5615e" />
+      <stop offset="1" stop-color="#d93d40" />
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity="0.28" />
+    </filter>
+  </defs>
+  <!-- The tile: the size and corner that macOS icons use, with room around it for its shadow. -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#brand)" filter="url(#shadow)" />
+  <!-- Two arrows: the upper one points right, the lower one left. -->
+  <g fill="none" stroke="#fff" stroke-width="58" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M318 414H706M614 322L706 414L614 506" />
+    <path d="M706 610H318M410 518L318 610L410 702" />
+  </g>
+</svg>

@@ -4,7 +4,7 @@ export interface Pin {
   keys: PublicKeys;
   email: string;
   address: string | null;
-  compared: boolean;
+  comparison: "unchecked" | "matched" | "mismatched";
   statedAt: string;
 }
 
@@ -25,13 +25,14 @@ export function reaches(asked: string, address: string): boolean {
   return got.length === 3 && want.length <= 3 && want.every((part, i) => part === got[i]);
 }
 
-type Placed = { state: "known" | "first"; pins: Pins } | { state: "changed" | "older" } | { state: "look up"; keys: PublicKeys };
+type Placed = { state: "known" | "first"; pins: Pins } | { state: "changed" | "older" | "mismatched" } | { state: "look up"; keys: PublicKeys };
 
 function place(pins: Pins, answer: KeyAnswer, incumbent: KeyAnswer | null | undefined): Placed {
   const { address, keys, statement } = answer;
   const email = emailOf(address);
   const self = pins.find((pin) => pin.email === email && sameKeys(pin.keys, keys));
   if (self && statement.at < self.statedAt) return { state: "older" };
+  if (self?.comparison === "mismatched") return { state: "mismatched" };
   const holder = pins.find((pin) => pin.address === address && pin !== self);
   let moved = pins;
   if (holder) {
@@ -48,10 +49,10 @@ function place(pins: Pins, answer: KeyAnswer, incumbent: KeyAnswer | null | unde
     moved = pins.map((pin) => (pin === holder ? { ...pin, address: incumbent.address, statedAt: incumbent.statement.at } : pin));
   }
   if (self) return { state: "known", pins: moved.map((pin) => (pin === self ? { ...pin, address, statedAt: statement.at } : pin)) };
-  return { state: "first", pins: [...moved, { keys, email, address, compared: false, statedAt: statement.at }] };
+  return { state: "first", pins: [...moved, { keys, email, address, comparison: "unchecked", statedAt: statement.at }] };
 }
 
-export type SendRefusal = "wrong address" | "bad statement" | "not the writer" | "first use" | "changed";
+export type SendRefusal = "wrong address" | "bad statement" | "not the writer" | "first use" | "changed" | "mismatched";
 
 export type SendDecision =
   | { do: "send"; to: string; keys: PublicKeys; pins: Pins; first: boolean }
@@ -76,7 +77,8 @@ export function decideSend(pins: Pins, asked: string, answer: KeyAnswer, opts: S
     case "older":
       return refuse("bad statement");
     case "changed":
-      return refuse("changed");
+    case "mismatched":
+      return refuse(placed.state);
     case "first":
       return opts.newAgent ? { do: "send", to: answer.address, keys: answer.keys, pins: placed.pins, first: true } : refuse("first use");
     case "known":
@@ -104,7 +106,7 @@ export interface Reader {
 
 export type Signer = "this agent" | "pinned" | "remembered" | "first use";
 
-export type HoldReason = "unknown form" | "relabelled" | "not for this" | "no keys" | "wrong address" | "bad statement" | "forged" | "changed" | "does not open" | "unsigned" | "unsigned, known";
+export type HoldReason = "unknown form" | "relabelled" | "not for this" | "no keys" | "wrong address" | "bad statement" | "forged" | "changed" | "does not open" | "unsigned" | "unsigned, known" | "mismatched";
 
 export type OpenDecision =
   | {
@@ -163,6 +165,7 @@ export function decideOpen(pins: Pins, me: Reader, m: Received, opts: OpenOption
   const pin = remembered.find((candidate) => signedBy(sealed, e, candidate.keys.sign));
   if (pin) {
     const at = pin.address ?? e.from;
+    if (pin.comparison === "mismatched") return hold("mismatched", at);
     return open("to", pin.keys, pin.address === null ? "remembered" : "pinned", pin.address !== null && pin.address !== e.from ? pin.address : null, { address: at, keys: pin.keys }, pins);
   }
 
@@ -178,14 +181,15 @@ export function decideOpen(pins: Pins, me: Reader, m: Received, opts: OpenOption
     case "older":
       return hold("bad statement", answer.address);
     case "changed":
-      return hold("changed", answer.address);
+    case "mismatched":
+      return hold(placed.state, answer.address);
     case "first":
     case "known":
       return open("to", answer.keys, placed.state === "first" ? "first use" : "pinned", answer.address !== e.from ? answer.address : null, { address: answer.address, keys: answer.keys }, placed.pins);
   }
 }
 
-export type TrustDecision = { do: "trust"; address: string; keys: PublicKeys; already: boolean; pins: Pins } | { do: "refuse"; why: "wrong address" | "bad statement"; address: string };
+export type TrustDecision = { do: "trust"; address: string; keys: PublicKeys; already: boolean; pins: Pins } | { do: "refuse"; why: "wrong address" | "bad statement" | "mismatched"; address: string };
 
 export function decideTrust(pins: Pins, asked: string, answer: KeyAnswer): TrustDecision {
   const { address, keys, statement } = answer;
@@ -194,14 +198,25 @@ export function decideTrust(pins: Pins, asked: string, answer: KeyAnswer): Trust
   const email = emailOf(address);
   const self = pins.find((pin) => pin.email === email && sameKeys(pin.keys, keys));
   if (self && statement.at < self.statedAt) return { do: "refuse", why: "bad statement", address };
+  if (self?.comparison === "mismatched") return { do: "refuse", why: "mismatched", address };
   const others = pins.filter((pin) => pin !== self).map((pin) => (pin.address === address ? { ...pin, address: null } : pin));
-  const trusted = self ? { ...self, address, statedAt: statement.at } : { keys, email, address, compared: false, statedAt: statement.at };
+  const trusted: Pin = self ? { ...self, address, statedAt: statement.at } : { keys, email, address, comparison: "unchecked", statedAt: statement.at };
   return { do: "trust", address, keys, already: self?.address === address, pins: [...others, trusted] };
 }
 
 export const pinAt = (pins: Pins, address: string): Pin | undefined => pins.find((pin) => pin.address === address);
 
-export function decideCompared(pins: Pins, address: string, matches: boolean): Pins | null {
-  if (!pinAt(pins, address)) return null;
-  return pins.map((pin) => (pin.address === address ? { ...pin, compared: matches } : pin));
+/** A rejected key can still prove a rename when the person asks to compare its code again. */
+export function comparisonPin(pins: Pins, address: string, renamed?: KeyAnswer): Pin | undefined {
+  const current = pinAt(pins, address);
+  if (current || !renamed || renamed.address !== address) return current;
+  const prior = pins.find((pin) => pin.comparison === "mismatched" && pin.email === emailOf(address) && sameKeys(pin.keys, renamed.keys));
+  return prior && renamed.statement.at >= prior.statedAt && statementHolds(renamed.statement, address, prior.keys) ? prior : undefined;
+}
+
+export function decideCompared(pins: Pins, address: string, matches: boolean, expected?: PublicKeys, renamed?: KeyAnswer): Pins | null {
+  const current = comparisonPin(pins, address, renamed);
+  if (!current || (expected && !sameKeys(current.keys, expected))) return null;
+  const statedAt = current.address !== address && renamed ? renamed.statement.at : current.statedAt;
+  return pins.map((pin) => (pin === current ? { ...pin, address, statedAt, comparison: matches ? "matched" : "mismatched" } : pin));
 }

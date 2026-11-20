@@ -18,13 +18,20 @@ const read = (file: string): string | null => {
 
 const run = (command: string, args: string[]): string => spawnSync(command, args, { encoding: "utf8" }).stdout ?? "";
 
+/**
+ * The app on this machine, and its version where a file says it. Nothing here starts the app: a
+ * bundle on macOS carries its version in a file, and elsewhere app-state.json below has the
+ * version of the app that last ran.
+ */
 function appVersion(): string {
   const program = appProgram();
   if (!program) return "not installed";
+  if (platform() !== "darwin") return `at ${program} (app-state.json has the version of the app that last ran)`;
   const app = dirname(dirname(dirname(program)));
   const plist = read(join(app, "Contents", "Info.plist")) ?? "";
-  const version = /<key>HandoffVersion<\/key>\s*<string>([^<]*)<\/string>/.exec(plist)?.[1] ?? "unknown";
-  return `${version} at ${app}`;
+  const key = (name: string) => new RegExp(`<key>${name}</key>\\s*<string>([^<]*)</string>`).exec(plist)?.[1];
+  // HandoffVersion is what the app from before 0.8 wrote. The bundle's own version has only numbers.
+  return `${key("HandoffVersion") ?? key("CFBundleShortVersionString") ?? "unknown"} at ${app}`;
 }
 
 function system(): string {
@@ -32,21 +39,40 @@ function system(): string {
   return `${platform()} ${release()} ${arch()}${mac ? ` (macOS ${mac})` : ""}`;
 }
 
+/** The names of the variables in a process's environment that matter here: an AI program's, and Handoff's own. */
+function variablesOf(names: string[]): string[] {
+  const agent = names.filter((name) => AGENT_VARIABLE.test(name));
+  const ours = names.filter((name) => name.startsWith("HANDOFF_"));
+  return [
+    `  agent variables: ${agent.join(", ") || "none"}${agent.length > 0 ? ". An app that carries them is taken for an AI, and its client commands refuse what is only for a person." : ""}`,
+    `  HANDOFF_ variables: ${ours.join(", ") || "none"}`,
+  ];
+}
+
+/** Windows does not show the environment of another process, so there only the processes are listed. */
 function appProcesses(): string[] {
-  if (platform() !== "darwin") return ["none: the app is for macOS"];
   const found: string[] = [];
+  if (platform() === "win32") {
+    for (const line of run("tasklist", ["/FI", "IMAGENAME eq Handoff.exe", "/FO", "CSV", "/NH"]).split("\n")) {
+      const m = /^"Handoff\.exe","(\d+)"/.exec(line.trim());
+      if (m) found.push(`pid ${m[1]}, Handoff.exe`);
+    }
+    return found.length > 0 ? found : ["none running"];
+  }
+  // macOS names a process by its program's whole path. Linux names it by the program's file
+  // alone, which is Handoff inside an AppImage too.
+  const isApp = (program: string) => (platform() === "darwin" ? program.endsWith("/Handoff.app/Contents/MacOS/Handoff") : program === "Handoff");
   for (const line of run("ps", ["-axww", "-o", "pid=,lstart=,comm="]).split("\n")) {
-    const m = /^\s*(\d+)\s+(\S+ \S+ +\d+ [\d:]+ \d+)\s+(.*\/Handoff\.app\/Contents\/MacOS\/Handoff)$/.exec(line);
-    if (!m) continue;
+    const m = /^\s*(\d+)\s+(\S+ \S+ +\d+ [\d:]+ \d+)\s+(.*)$/.exec(line);
+    if (!m || !isApp(m[3]!)) continue;
     const [, pid, started, program] = m;
-    const names = [...new Set([...run("ps", ["-wwE", "-p", pid!, "-o", "command="]).matchAll(/(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=/g)].map((n) => n[1]!))].sort();
-    const agent = names.filter((name) => AGENT_VARIABLE.test(name));
-    const ours = names.filter((name) => name.startsWith("HANDOFF_"));
-    found.push(
-      `pid ${pid}, started ${started}, ${program}`,
-      `  agent variables: ${agent.join(", ") || "none"}${agent.length > 0 ? ". An app that carries them is taken for an AI, and its client commands refuse what is only for a person." : ""}`,
-      `  HANDOFF_ variables: ${ours.join(", ") || "none"}`,
-    );
+    let names: string[];
+    if (platform() === "darwin") {
+      names = [...run("ps", ["-wwE", "-p", pid!, "-o", "command="]).matchAll(/(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=/g)].map((n) => n[1]!);
+    } else {
+      names = (read(`/proc/${pid}/environ`) ?? "").split("\0").map((pair) => pair.split("=")[0]!).filter(Boolean);
+    }
+    found.push(`pid ${pid}, started ${started}, ${program}`, ...variablesOf([...new Set(names)].sort()));
   }
   return found.length > 0 ? found : ["none running"];
 }

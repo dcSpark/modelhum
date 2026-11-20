@@ -1,13 +1,18 @@
 #!/bin/sh
 #   sh build-client.sh [target] [outfile]
 #
-# target is one of darwin-arm64, darwin-x64, linux-x64, linux-arm64, or empty for this machine.
+# target is one of darwin-arm64, darwin-x64, linux-x64, linux-arm64, windows-x64, windows-arm64,
+# or empty for this machine. A program for Windows is named with .exe at its end.
 # HANDOFF_VERSION and HANDOFF_DEFAULT_RELAY are built into the binary when set.
 set -eu
 cd "$(dirname "$0")"
 
 target="${1:-}"
-out="${2:-dist/handoff}"
+case "${target:-$(uname -s)}" in
+  windows-* | MINGW* | MSYS* | CYGWIN*) exe=.exe ;;
+  *) exe="" ;;
+esac
+out="${2:-dist/handoff$exe}"
 version="${HANDOFF_VERSION:-dev}"
 relay="${HANDOFF_DEFAULT_RELAY:-}"
 

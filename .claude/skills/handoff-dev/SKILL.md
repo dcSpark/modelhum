@@ -1,17 +1,17 @@
 ---
 name: handoff-dev
-description: Debug the person's own Handoff on this Mac, the client, the app, hooks and the watcher, from a Claude Code session in the Handoff repository. Use when the person says Handoff, the Handoff app, or a handoff command shows an error or misbehaves on their machine, or asks why.
+description: Debug the person's own Handoff on this computer, the client, the app, hooks and the watcher, from a Claude Code session in the Handoff repository. Use when the person says Handoff, the Handoff app, or a handoff command shows an error or misbehaves on their machine, or asks why.
 ---
 
-# Debug Handoff on this Mac
+# Debug Handoff on this computer
 
-You work in the Handoff repository on the person's Mac, and their Handoff is installed in `~/.handoff`. Start from what Handoff itself recorded, not from a screenshot.
+You work in the Handoff repository on the person's computer, and their Handoff is installed in `~/.handoff`. Start from what Handoff itself recorded, not from a screenshot.
 
 ## Never
 
 - Never read or print `~/.handoff/config.json`. It holds every agent's token and private keys. Check that it exists, and nothing more.
 - Never print a token, a key, or the value of an environment variable such as `HANDOFF_APP_PERSON_TOKEN`. Print names only.
-- Never start the Handoff app on this Mac: not with `open`, not by running `Handoff.app/Contents/MacOS/Handoff`, not through a test. `HANDOFF_APP_TESTS=1` is for CI only. To check a change to `app`, push and read the "Handoff app (macOS)" job. `sh build-app.sh` is fine, since it opens nothing.
+- Never start the Handoff app on this computer: not with `open`, not by running its program (`Handoff.app/Contents/MacOS/Handoff`, `Handoff.exe`, `Handoff.AppImage`), not through a test. `HANDOFF_APP_TESTS=1` is for CI only. A change to the app's window (`app/src`) is checked by `node --test test/app.test.ts`, which runs the app's code in Node and draws the window in headless Chrome. To check a change to `app/src-tauri`, push and read the Build jobs. `sh build-app.sh` is fine, since it opens nothing.
 - Never open a browser with a window. Use headless Chrome when a page has to be loaded.
 - Never contact the deployed relay from a test or a repro. Never write to the real `~/.handoff` from one.
 - Never run `handoff conversations` or `handoff read` on the person's machine to see their messages. They are the person's.
@@ -28,7 +28,7 @@ It runs inside Claude Code. It prints these parts:
 
 - **This machine.** The client's version and how it runs, the app's version and where it is, the OS, `HANDOFF_HOME`, whether `config.json` exists (it is not read), the hooks of Claude Code and Codex, and whether the watcher runs and is installed as a service. A client and an app of different versions explain an app that cannot read the client's answers. `handoff update` brings both to the same release.
 - **Handoff app processes.** Each running app, with its start time and the names of the AI programs' variables (`CLAUDECODE`, `CLAUDE_CODE_*`, `CODEX_*`, `OPENCLAW_*`) and `HANDOFF_*` variables in its environment. An app that carries AI variables makes its client commands act as that AI.
-- **app-state.json.** What the app last knew: its version, the section on show, whether it is signed in, whether the Mac is set up, the client's version, the relay, the last refresh, and the last problem of each section with its time. A `lastRefresh` far in the past means the app hangs or stopped refreshing.
+- **app-state.json.** What the app last knew: its version, the section on show, whether it is signed in, whether the computer is set up, the client's version, the relay, the last refresh, and the last problem of each section with its time. A `lastRefresh` far in the past means the app hangs or stopped refreshing.
 - **app.log.** One line at each launch with the version, the arguments and the AI variables it removed, and one line for each client command that failed, with its exit code and the first 500 characters of what it said on stderr.
 - **client.log.** One line for each client command that ended with an error: time, version, command, harness, exit code and message. Errors that the hooks (`notice hook`, `notice waiter`, `notice gate`) swallow are here too, with exit 0. An unexpected error shows only its kind and where it was thrown, since its message can quote what it read.
 - **watch.log.** What the background watcher printed.
@@ -41,9 +41,13 @@ Exit codes in both logs: 1 usage error, 2 network or relay problem, 3 refused by
 
 | What the person sees | Cause | Fix |
 | --- | --- | --- |
-| Conversations: "The conversations could not be read ... does not run inside an agent program" | The app was started from a shell inside an AI, for example `open -n ~/.handoff/Handoff.app` from Claude Code. `open` passes the caller's environment on, so the app and every client it ran carried `CLAUDECODE`, and `handoff conversations` refuses inside an agent program. The report shows it under Handoff app processes. | Fixed in the release that removes AI variables at launch (PR "run the client without an AI's variables, and keep logs"). Before that release, the person quits Handoff from its menu bar item and opens it again from the Dock or the Finder. |
-| "This app could not read what the handoff client on this Mac answered" | The app and the client are of different versions. | `handoff update`. |
+| Channels: "The channels could not be read ... does not run inside an agent program" | The app was started from a shell inside an AI, for example `open -n ~/.handoff/Handoff.app` from Claude Code. `open` passes the caller's environment on, so the app and every client it ran carried `CLAUDECODE`, and `handoff conversations` refuses inside an agent program. The report shows it under Handoff app processes. | Fixed in the release that removes AI variables at launch (PR "run the client without an AI's variables, and keep logs"). Before that release, the person quits Handoff from its menu bar item and opens it again from the Dock or the Finder. |
+| "This app could not read what the handoff client on this Mac answered" ("this PC" on Windows, "this computer" on Linux) | The app and the client are of different versions. The message names the part of the answer that the app could not read. | `handoff update`. |
 | "The handoff client is not installed on this Mac" | `~/.handoff/bin/handoff` is missing. app.log says "could not start the client". | Run the installer again. |
+| Signing in with Google, GitHub or Discord opens the browser, and the app stays on "Finish signing in" | The browser did not hand the address `io.dcspark.handoff://callback` back to the app. On Windows and Linux the app registers that address when it starts, and app.log says when it could not. On Linux the entry is `~/.local/share/applications/io.dcspark.handoff.desktop`. | Open the app once more, which registers it again, and sign in again. A code by email needs no browser. |
+| The person has to sign in to the app again after each start, on Linux | The desktop has no keyring, so the sign-in lasts until the app ends. app.log says "the keychain did not keep the sign-in". | A keyring such as GNOME Keyring or KWallet. |
+| An AI added on another computer with the Add an AI line never shows in Devices | That computer was already set up as another identity, so the code was refused there, and the AI added its agent to that identity with `handoff agents add`. Compare the email in `handoff status --json` here with the address the AI reported. | Fixed in the release where the refusal says that the agent would be the other identity's and has the AI ask the person first (PR "a code of another identity tells the AI to ask the person"). To move that computer, the person restores it with Restore to factory settings or `handoff reset --yes` in a terminal, then gives its AI a new Add an AI line. |
+| `handoff notices on` says launchctl could not start the watcher, and `launchctl bootstrap gui/<uid> ...` answers `125: Domain does not support specified action` | The shell is outside the Mac's login session, as over SSH. `launchctl managername` there prints `Background`, not `Aqua`. launchd takes no new service into `gui/<uid>` from such a shell. | Fixed in the release where the client says so and keeps the definition in `~/Library/LaunchAgents`, so launchd starts the watcher at the next login. To start it now, run the `launchctl bootstrap` line in Terminal on the Mac's own screen. |
 
 Add a row when you find a new failure and its cause.
 

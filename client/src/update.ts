@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { api, appProgram, BUILT_IN_RELAY, checkRelayUrl, Exit, EXIT, flag, home, loadStored, only, out, VERSION, type Args } from "./lib.ts";
 import { watcherState } from "./notices.ts";
@@ -31,6 +31,21 @@ async function text(url: string, what: string): Promise<string> {
   return response.text();
 }
 
+/** Written by the installer before publishing any component, cleared after the client is in place. */
+function interrupted(): { tag: string; app: boolean } | null {
+  const file = join(home(), "update-pending");
+  let note: string;
+  try {
+    note = readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  const [tag, mode] = note.trim().split(" ");
+  if (!tag || !TAG.test(tag) || (mode !== "app" && mode !== "cli")) throw new Exit(EXIT.refused, `cannot read the interrupted update in ${file}`);
+  return { tag, app: mode === "app" };
+}
+
 interface Found {
   relay: string;
   current: string;
@@ -38,49 +53,70 @@ interface Found {
   available: boolean;
 }
 
-async function look(): Promise<Found> {
+async function look(pending: ReturnType<typeof interrupted>, current: string): Promise<Found> {
   const relay = loadStored()?.relay ?? checkRelayUrl(process.env.HANDOFF_RELAY ?? BUILT_IN_RELAY);
   const config = await api<{ downloads?: string | null }>(relay, "GET", "/v1/config");
   if (typeof config.downloads !== "string" || config.downloads === "") {
-    throw new Exit(EXIT.refused, `the relay at ${relay} does not hold Handoff's releases, so it cannot say which one is the latest. To update, run the install command again.`);
+    throw new Exit(EXIT.refused, `the relay at ${relay} does not hold Handoff's releases.\n\nTo update, run the install command again.`);
   }
-  const tag = (await text(`${relay}/download/latest`, "the latest release")).trim();
+  let tag = (await text(`${relay}/download/latest`, "the latest release")).trim();
   if (!TAG.test(tag)) throw new Exit(EXIT.network, `the relay at ${relay} named a latest release that does not look like one`);
-  return { relay, current: VERSION, latest: tag.slice(1), available: isNewer(tag, VERSION) };
+  if (pending && isNewer(pending.tag, tag)) tag = pending.tag;
+  const latest = tag.slice(1);
+  return { relay, current, latest, available: isNewer(tag, current) || (pending?.tag === tag && latest === current) };
+}
+
+function installedVersion(): string | null {
+  const bin = join(home(), "bin", platform() === "win32" ? "handoff.exe" : "handoff");
+  const ran = spawnSync(bin, ["version"], { encoding: "utf8", timeout: 5000 });
+  if ((ran.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+  if (ran.status !== 0 || !ran.stdout.trim()) throw new Exit(EXIT.refused, `could not read the installed client version at ${bin}`);
+  return ran.stdout.trim();
 }
 
 export async function update(args: Args): Promise<void> {
   only(args, ["check", "json"]);
   if (args.positional.length > 0) throw new Exit(EXIT.usage, "usage: handoff update [--check] [--json]");
-  const found = await look();
+  const pending = interrupted();
+  const start = installedVersion();
+  const active = start && isNewer(start.startsWith("v") ? start : `v${start}`, VERSION) ? start : VERSION;
+  const found = await look(pending, active);
   const { relay, current, latest, available } = found;
 
   if (flag(args, "check") === "true" || !available) {
     if (flag(args, "json") === "true") return out(JSON.stringify({ current, latest, available }));
-    if (available) return out(`Handoff ${latest} is out, and this machine has ${current}. Update with: handoff update`);
-    return out(current === latest ? `This machine has Handoff ${current}, which is the latest release.` : `This machine has Handoff ${current}. The latest release is ${latest}, so there is nothing to update.`);
+    if (available && latest === current) return out(`The Handoff ${latest} update did not finish.\n\nTo finish it, run:\n  handoff update`);
+    if (available) return out(`Handoff ${latest} is available, and this machine has ${current}.\n\nTo update, run:\n  handoff update`);
+    return out(current === latest ? `This machine has Handoff ${current}, which is the latest release.` : `This machine has Handoff ${current}.\nThe latest release is ${latest}, so there is nothing to update.`);
   }
 
-  const script = await text(`${relay}/install.sh`, "the installer");
+  // Windows has no sh. Its installer is the same steps in PowerShell.
+  const windows = platform() === "win32";
+  const name = windows ? "install.ps1" : "install.sh";
+  const script = await text(`${relay}/${name}`, "the installer");
   const folder = mkdtempSync(join(tmpdir(), "handoff-update-"));
   try {
-    const file = join(folder, "install.sh");
+    const file = join(folder, name);
     writeFileSync(file, script, { mode: 0o700 });
-    const env = { ...process.env, HANDOFF_VERSION: `v${latest}`, HANDOFF_HOME: home(), ...(appProgram() === null ? { HANDOFF_NO_APP: "1" } : {}) };
-    const ran = spawnSync("sh", [file], { env, encoding: "utf8", timeout: INSTALL_MINUTES * 60_000 });
+    const hasApp = (!process.env.HANDOFF_NO_APP || process.env.HANDOFF_NO_APP === "0") && (pending?.app ?? appProgram() !== null);
+    // HANDOFF_UPDATING says that this is an update, for install.ps1: Windows keeps no variable
+    // whose value is empty, as HANDOFF_UPDATE_FROM is when no client was installed.
+    const env = { ...process.env, HANDOFF_VERSION: `v${latest}`, HANDOFF_UPDATE_FROM: start ?? "", HANDOFF_UPDATING: "1", HANDOFF_HOME: home(), HANDOFF_NO_APP: hasApp ? "0" : "1" };
+    const [command, args] = windows ? ["powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file]] : ["sh", [file]];
+    const ran = spawnSync(command!, args as string[], { env, encoding: "utf8", timeout: INSTALL_MINUTES * 60_000, windowsHide: true });
     if (ran.status !== 0) {
       const said = `${ran.stderr ?? ""}${ran.stdout ?? ""}`.trim();
-      throw new Exit(EXIT.network, `the installer did not finish, so this machine still has Handoff ${current}.${said ? `\n${said}` : ""}`);
+      throw new Exit(EXIT.network, `the installer did not finish.${said ? `\n${said}` : ""}\n\nTo finish installing ${latest}, run:\n  handoff update`);
     }
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
 
   let watcher = "";
-  const installed = join(home(), "bin", "handoff");
+  const installed = join(home(), "bin", windows ? "handoff.exe" : "handoff");
   if (watcherState().service && existsSync(installed)) {
     const restarted = spawnSync(installed, ["watch", "install"], { encoding: "utf8", timeout: 60_000 });
-    watcher = restarted.status === 0 ? " The background watcher was restarted." : " The background watcher still runs the old version. Restart it with: handoff watch install";
+    watcher = restarted.status === 0 ? "\nRestarted the background watcher." : "\nThe background watcher still runs the old version.\n\nTo restart it, run:\n  handoff notices on";
   }
   out(`Updated Handoff from ${current} to ${latest}.${watcher}`);
 }

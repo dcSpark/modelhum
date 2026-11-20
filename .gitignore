@@ -1,15 +1,12 @@
 node_modules
 .DS_Store
-deprecated/harness/.env
-deprecated/harness/out
 dist
 *.db
 *.db-shm
 *.db-wal
 .wrangler
 
-app/.build
-app/.xcbuild
-app/.swiftpm
+app/src-tauri/target
+app/src-tauri/gen
 
 _apalache-out

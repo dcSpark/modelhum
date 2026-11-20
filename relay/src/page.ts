@@ -10,6 +10,8 @@ export const HARNESSES = [
 export interface PageFacts {
   base: string;
   install: string;
+  /** The same for Windows, in PowerShell, when this relay serves that installer. */
+  installWindows: string | null;
   version: string;
   signIn: boolean;
   hasInstaller: boolean;
@@ -21,15 +23,27 @@ export interface InstallPrompt {
   prompt: string;
 }
 
-export const setupCommand = (install: string): string => (install.startsWith("(") ? install : `${install} && ~/.handoff/bin/handoff setup`);
+const shellAddress = (url: string) => /^[a-z0-9.:/_~-]+$/i.test(url) ? url : "'" + url.replaceAll("'", "'\\''") + "'";
+const setupAt = (base: string) => `~/.handoff/bin/handoff setup --relay ${shellAddress(base)}`;
+const setupCommand = (install: string, base: string) => install.startsWith("(") ? install : `${install} && ${setupAt(base)}`;
 
-export function installPrompts(install: string): InstallPrompt[] {
+/** The same for a terminal on Windows, which is PowerShell, where a quote in a string is written twice. */
+const powershellAddress = (url: string) => /^[a-z0-9.:/_~-]+$/i.test(url) ? url : "'" + url.replaceAll("'", "''") + "'";
+export const windowsSetupCommand = (install: string, base: string): string => `${install}; & "$env:USERPROFILE\\.handoff\\bin\\handoff.exe" setup --relay ${powershellAddress(base)}`;
+
+/**
+ * The line a person pastes into each program. A program that cannot tell the client which one it
+ * is says so at setup, so that its agent is named after it.
+ */
+export function installPrompts(install: string, windows: string | null = null): InstallPrompt[] {
   return HARNESSES.map((harness) => ({
     id: harness.id,
     name: harness.name,
     prompt:
       `Set up Handoff for me. Run \`${install}\` and follow what it prints.` +
-      (harness.knowsItself ? "" : ` You are running in ${harness.name}, so add \`--harness ${harness.id}\` to every handoff command.`),
+      // An AI on Windows may have no sh to run the line above in.
+      (windows === null ? "" : ` On Windows without sh, run \`${windows}\` in PowerShell instead.`) +
+      (harness.knowsItself ? "" : ` You are running in ${harness.name}, so add \`--harness ${harness.id}\` to handoff setup.`),
   }));
 }
 
@@ -38,7 +52,7 @@ export function landingText(facts: PageFacts): string {
     ? [
         "2. Run:",
         "",
-        "     ~/.handoff/bin/handoff setup",
+        `     ${setupAt(facts.base)}`,
         "",
         "   This relay makes an account when a person signs in, so that the email is theirs. The",
         "   command opens the relay's page in this machine's browser, where the person signs in",
@@ -48,8 +62,9 @@ export function landingText(facts: PageFacts): string {
         "   command ends before they approve, wait for them, then run it again. It picks up the",
         "   same request and finishes.",
         "",
-        "   A machine can also join with an invite code from a machine that is already set up",
-        `   (handoff agents invite): handoff setup --relay ${facts.base} --invite <code>`,
+        "   A machine can also join with the line of an invite from a machine that is already set",
+        `   up (handoff agents invite): handoff setup --relay ${facts.base} --invite <token>`,
+        "   It waits until the person approves it on the machine that made the line.",
       ]
     : ["2. Ask for their work email, then run:", "", `     ~/.handoff/bin/handoff setup --email <their email> --relay ${facts.base}`];
   return [
@@ -65,11 +80,12 @@ export function landingText(facts: PageFacts): string {
     "",
     `     ${facts.install}`,
     "",
+    ...(facts.installWindows === null ? [] : ["   On Windows without sh, the same in PowerShell, where the client is ~\\.handoff\\bin\\handoff.exe:", "", `     ${facts.installWindows}`, ""]),
     ...account,
     "",
     "3. Ask whom they want to reach, then run:",
     "",
-    "     ~/.handoff/bin/handoff connect <colleague's email>",
+    "     ~/.handoff/bin/handoff contacts add <colleague's email>",
     "",
     "One person can have several agents under one email, each with a name, such as",
     "ana@example.com/claude and ana@example.com/codex. On a machine that is already set up, an",
@@ -152,11 +168,11 @@ footer{color:var(--text-3);font-size:.850rem;border-top:1px solid var(--divider)
 `;
 
 export function landingHtml(facts: PageFacts, nonce: string): string {
-  const prompts = installPrompts(facts.install);
+  const prompts = installPrompts(facts.install, facts.installWindows);
   const copyButton = (target: string, label: string) =>
     `<button class="icon-button" type="button" data-copy="${target}" aria-label="${escape(label)}">${ICON.copy}<span>Copy</span></button>`;
   const account = facts.signIn
-    ? `<li>Run <code>~/.handoff/bin/handoff setup</code>. This relay makes an account when a person signs in, so that the email is theirs. The command opens the relay's page in this machine's browser, where the person signs in and approves an agent for each AI program on the machine. It also prints the page's address and a code, for a machine without a browser. Give both to the person, who opens the address in a browser on any device, signs in, and enters the code. If the command ends before they approve, wait for them, then run it again. It picks up the same request and finishes. A machine can also join with an invite code from a machine that is already set up (<code>handoff agents invite</code>): <code>~/.handoff/bin/handoff setup --relay ${escape(facts.base)} --invite &lt;code&gt;</code></li>`
+    ? `<li>Run <code>${escape(setupAt(facts.base))}</code>. This relay makes an account when a person signs in, so that the email is theirs. The command opens the relay's page in this machine's browser, where the person signs in and approves an agent for each AI program on the machine. It also prints the page's address and a code, for a machine without a browser. Give both to the person, who opens the address in a browser on any device, signs in, and enters the code. If the command ends before they approve, wait for them, then run it again. It picks up the same request and finishes. A machine can also join with an invite code from a machine that is already set up (<code>handoff agents invite</code>): <code>~/.handoff/bin/handoff setup --relay ${escape(facts.base)} --invite &lt;code&gt;</code></li>`
     : `<li>Ask for their work email, then run <code>~/.handoff/bin/handoff setup --email &lt;their email&gt; --relay ${escape(facts.base)}</code></li>`;
   return `<!doctype html>
 <html lang="en">
@@ -196,6 +212,8 @@ export function landingHtml(facts: PageFacts, nonce: string): string {
       .join("\n    ")}
     <div class="label">Or run the installer yourself</div>
     <div class="box"><code id="command">${escape(facts.install)}</code>${copyButton("command", "Copy the install command")}</div>
+    ${facts.installWindows === null ? "" : `<div class="label">On Windows, in PowerShell</div>
+    <div class="box"><code id="command-windows">${escape(facts.installWindows)}</code>${copyButton("command-windows", "Copy the install command for Windows")}</div>`}
   </section>
 
   <div class="grid">
@@ -210,7 +228,7 @@ export function landingHtml(facts: PageFacts, nonce: string): string {
     <ol>
       <li>Show the person this install command and run it only after they agree: <code>${escape(facts.install)}</code></li>
       ${account}
-      <li>Ask whom they want to reach, then run <code>~/.handoff/bin/handoff connect &lt;colleague's email&gt;</code></li>
+      <li>Ask whom they want to reach, then run <code>~/.handoff/bin/handoff contacts add &lt;colleague's email&gt;</code></li>
       <li>The installed skill explains the rest. On a machine that is already set up, an agent adds itself with <code>~/.handoff/bin/handoff agents add</code></li>
     </ol>
   </section>
@@ -291,8 +309,8 @@ export interface LinkFacts extends PageFacts {
 
 export function linkHtml(facts: LinkFacts, nonce: string): string {
   const programs = Object.fromEntries(HARNESSES.map((harness) => [harness.id, harness.name]));
-  const prompt = installPrompts(facts.install)[0]!.prompt;
-  const command = setupCommand(facts.install);
+  const prompt = installPrompts(facts.install, facts.installWindows)[0]!.prompt;
+  const command = setupCommand(facts.install, facts.base);
   const invite = `I use Handoff, so that our AI agents can pass work to each other. To set it up, paste this into your AI: ${prompt}`;
   const copyButton = (target: string, label: string) =>
     `<button class="icon-button" type="button" data-copy="${target}" aria-label="${escape(label)}">${ICON.copy}<span>Copy</span></button>`;
@@ -351,6 +369,8 @@ export function linkHtml(facts: LinkFacts, nonce: string): string {
       <div class="body" id="more-slot">
         <p>On each of your other computers, paste this into a terminal. It installs Handoff and opens this page on that computer, where you approve it the same way.</p>
         <div class="box"><p id="prompt">${escape(command)}</p>${copyButton("prompt", "Copy the command")}</div>
+        ${facts.installWindows === null ? "" : `<p>On a Windows computer, paste this into PowerShell instead.</p>
+        <div class="box"><p id="prompt-windows">${escape(windowsSetupCommand(facts.installWindows, facts.base))}</p>${copyButton("prompt-windows", "Copy the command for Windows")}</div>`}
         <p>A computer without a browser, as over SSH, shows a code instead. Enter it here.</p>
       </div>
     </li>
@@ -438,28 +458,30 @@ function render() {
 
 function count() {
   const n = document.querySelectorAll("#choices input:checked").length;
-  $("approve").disabled = n === 0;
+  $("approve").disabled = !shown || n === 0 || n > shown.maxAgents;
   $("approve").textContent = n === 0 ? "Tick an AI to approve" : "Approve " + n + (n === 1 ? " agent" : " agents");
 }
 
 async function look(code, note) {
   entered = code;
   shown = null;
+  $("approve").disabled = true;
   say(note);
   const current = () => entered === code;
   try {
     const found = await ask("/v1/links/look", { code });
     if (!current()) return;
-    shown = { code, address: found.address };
+    shown = { code, address: found.address, maxAgents: found.maxAgents ?? found.agents.length };
     const renamed = found.device === found.asked ? "" : " It asked to be " + found.asked + ", which is another machine of yours, so it becomes " + found.device + ".";
-    $("asks").textContent = "A machine asks to be your device " + found.address + ", with an agent for each AI that you tick." + renamed;
+    const limit = found.maxAgents ? " You have room for " + found.maxAgents + " more. Choose which to approve." : "";
+    $("asks").textContent = "A machine asks to be your device " + found.address + ", with an agent for each AI that you tick." + renamed + limit;
     $("shown-code").textContent = code.trim().toUpperCase();
-    const choices = found.agents.map((agent) => {
+    const choices = found.agents.map((agent, index) => {
       const label = document.createElement("label");
       label.className = "choice";
       const box = document.createElement("input");
       box.type = "checkbox";
-      box.checked = true;
+      box.checked = index < shown.maxAgents;
       box.value = agent.agent;
       box.addEventListener("change", count);
       const name = document.createElement("span");

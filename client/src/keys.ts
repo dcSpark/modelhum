@@ -12,7 +12,7 @@ const isPin = (value: unknown): value is Pin => {
     isPublicKeys(pin?.keys) &&
     typeof pin.email === "string" &&
     (pin.address === null || (typeof pin.address === "string" && FULL_ADDRESS.test(pin.address))) &&
-    typeof pin.compared === "boolean" &&
+    (pin.comparison === "unchecked" || pin.comparison === "matched" || pin.comparison === "mismatched") &&
     typeof pin.statedAt === "string" &&
     (pin.statedAt === "" || AT.test(pin.statedAt))
   );
@@ -32,21 +32,22 @@ function readPins(): Pin[] {
   } catch {
     throw unreadable();
   }
-  if (parsed?.v !== 2 || !Array.isArray(parsed.pins) || !parsed.pins.every(isPin)) throw unreadable();
-  return parsed.pins.map((pin) => ({ keys: { sign: pin.keys.sign, box: pin.keys.box }, email: pin.email, address: pin.address, compared: pin.compared, statedAt: pin.statedAt }));
+  if (parsed?.v !== 3 || !Array.isArray(parsed.pins) || !parsed.pins.every(isPin)) throw unreadable();
+  return parsed.pins.map((pin) => ({ keys: { sign: pin.keys.sign, box: pin.keys.box }, email: pin.email, address: pin.address, comparison: pin.comparison, statedAt: pin.statedAt }));
 }
 
 const unreadable = () =>
   new Exit(
     EXIT.refused,
-    `${pinsFile()} cannot be read. It holds the keys that this machine remembers for other agents, so nothing is sent or shown without it. Tell the person. They can put back a copy of it, or delete it, after which this machine takes the relay's keys for each agent as new and asks again before the first message to each.`,
+    `${pinsFile()} cannot be read.\nIt has the keys of other agents.\nUntil it can be read, nothing is sent or shown.\n\n` +
+      "Tell the person.\nThey can do one of these:\n- Put back a copy of the file.\n- Delete the file. This machine then treats the keys of each agent as new, and asks again before the first message to each.",
   );
 
 function ownPins(stored: Stored | null): Pin[] {
   if (!stored?.device) return [];
   const device = stored.device;
   return Object.entries(stored.agents).flatMap(([agent, entry]) =>
-    entry.keys ? [{ keys: publicKeysOf(entry.keys), email: stored.email, address: fullAddress({ email: stored.email, device, agent }), compared: true, statedAt: "" }] : [],
+    entry.keys ? [{ keys: publicKeysOf(entry.keys), email: stored.email, address: fullAddress({ email: stored.email, device, agent }), comparison: "matched", statedAt: "" }] : [],
   );
 }
 
@@ -54,13 +55,26 @@ const isOwn = (own: Pins, pin: Pin) => own.some((mine) => mine.email === pin.ema
 
 function pinsWith(own: Pins, kept: Pins): Pins {
   const taken = new Set(own.map((pin) => pin.address));
-  return [...own, ...kept.filter((pin) => !isOwn(own, pin)).map((pin) => (pin.address !== null && taken.has(pin.address) ? { ...pin, address: null } : pin))];
+  const local = own.map((pin): Pin => kept.some((p) => p.comparison === "mismatched" && p.email === pin.email && sameKeys(p.keys, pin.keys)) ? { ...pin, comparison: "mismatched" } : pin);
+  return [...local, ...kept.filter((pin) => !isOwn(own, pin)).map((pin) => (pin.address !== null && taken.has(pin.address) ? { ...pin, address: null } : pin))];
 }
 
 export const currentPins = (): Pins => pinsWith(ownPins(loadStored()), readPins());
 
 function writePins(own: Pins, pins: Pins): void {
-  writeAtomic(pinsFile(), `${JSON.stringify({ v: 2, pins: pins.filter((pin) => !isOwn(own, pin)) }, null, 2)}\n`);
+  writeAtomic(pinsFile(), `${JSON.stringify({ v: 3, pins: pins.filter((pin) => pin.comparison === "mismatched" || !isOwn(own, pin)) }, null, 2)}\n`);
+}
+
+/**
+ * Changes the pins in one step under the lock of config.json, as when a computer that joined
+ * remembers the keys that its approval vouched for (rule A-13). For a caller that does not hold
+ * the lock.
+ */
+export async function updatePins(change: (pins: Pins) => Pins): Promise<void> {
+  await locked(async () => {
+    const own = ownPins(loadStored());
+    writePins(own, change(pinsWith(own, readPins())));
+  });
 }
 
 type LookUp = { do: "look up"; keys: PublicKeys };
@@ -78,7 +92,7 @@ export async function decided<D extends { do: string; pins?: Pins }>(config: Con
     if (decision.do !== "look up") return decision as Exclude<D, LookUp>;
     incumbent = await keysOfKey(config, (decision as unknown as LookUp).keys.sign);
   }
-  throw new Exit(EXIT.network, "the relay's answers about where an agent's keys are kept changing. Try again in a moment.");
+  throw new Exit(EXIT.network, "the relay's answers about an agent's keys kept changing.\nTry again in a moment.");
 }
 
 export function keyAnswerOf(raw: unknown): KeyAnswer | null {
@@ -91,12 +105,12 @@ export async function keysAt(config: Config, address: string): Promise<KeyAnswer
   const raw = await api<unknown>(config.relay, "GET", `/v1/keys?address=${encodeURIComponent(address)}`, { token: config.token });
   const answer = keyAnswerOf(raw);
   if (!answer) {
-    throw new Exit(EXIT.refused, `the relay answered for ${address} with no keys that this copy of handoff can use, so nothing was encrypted for that agent. Tell the person: the relay is broken, or is not doing what a relay does.`);
+    throw new Exit(EXIT.refused, `the relay gave no usable keys for ${address}.\nNothing was encrypted for that agent.\n\nTell the person that the relay is broken, or does not act as a relay must.`);
   }
   return answer;
 }
 
-async function keysOfKey(config: Config, sign: string): Promise<KeyAnswer | null> {
+export async function keysOfKey(config: Config, sign: string): Promise<KeyAnswer | null> {
   try {
     return keyAnswerOf(await api<unknown>(config.relay, "GET", `/v1/keys?key=${encodeURIComponent(sign)}`, { token: config.token }));
   } catch (e) {
@@ -147,32 +161,36 @@ export function openAndUpdatePins(config: Config, m: FullMessage, id = m.id): Pr
 }
 
 export const howToTrust = (address: string) =>
-  `That happens when the agent's machine was set up again, and when its name was given to another agent. It is also what a relay that wants to read the messages would do. Only if the person says the change is expected, accept the new keys with: handoff contacts trust ${address}`;
+  "This happens when the agent's machine was set up again, or when another agent got its name.\n" +
+  "A relay that wants to read the messages can also do this.\n\n" +
+  `Only if the person says that the change is expected, run:\n  handoff contacts trust ${address}`;
 
 export function whyHeld(held: Extract<Opened, { do: "hold" }>): string {
   const { about } = held;
   switch (held.why) {
     case "unknown form":
-      return "the relay gave it in a form that this copy of handoff does not know";
+      return "The relay gave it in a form that this version of handoff does not know.";
     case "relabelled":
-      return "what the relay says of it (its id, its conversation, the message it replies to, or who it is from or for) differs from what its sender signed";
+      return "What the relay says about it is not what its sender signed.";
     case "not for this":
-      return `it is for ${about}, and neither for this agent nor from it`;
+      return `It is for ${about}, not for this agent or from it.`;
     case "no keys":
-      return `this machine remembers no keys for ${about} that signed it, and the relay gives none, so its signature cannot be checked`;
+      return `This machine and the relay have no keys for ${about} that signed it.`;
     case "wrong address":
-      return `the relay gives the keys of another person for ${about}`;
+      return `The relay gives the keys of another person for ${about}.`;
     case "bad statement":
-      return `the keys that the relay gives for ${about} did not sign that they are at that address, or signed it before an address that this machine has seen from them since`;
+      return `The keys that the relay gives for ${about} have no current signature for that address.`;
     case "forged":
-      return `it does not open as a message from ${about} to this agent: the signature is not the sender's`;
+      return `It does not open as a message from ${about} to this agent, because the signature is not the sender's.`;
     case "changed":
-      return `the relay now gives other keys for ${about} than this machine remembers. ${howToTrust(about)}`;
+      return `The relay now gives other keys for ${about} than this machine remembers.\n${howToTrust(about)}`;
+    case "mismatched":
+      return `The person reported a different key code for ${about}.\nCompare the codes again before you accept these keys.`;
     case "does not open":
-      return "it does not open with this agent's keys. Only the agent that sent a message and the agent it is for can open it";
+      return "It does not open with this agent's keys.\nOnly its sender and the agent it is for can open it.";
     case "unsigned":
-      return `it is not signed, as from before Handoff encrypted messages, and this machine shows such a message only within 30 days of being brought up to date from a release before that. The relay could have written it`;
+      return "It is not signed, so the relay could have written it.\nThis machine shows an unsigned message only within 30 days of an update from a release before encryption.";
     case "unsigned, known":
-      return `it is not signed, as from before Handoff encrypted messages, and this machine knows keys of ${about}, whose messages are signed. The relay could have written it`;
+      return `It is not signed, so the relay could have written it.\nThis machine knows the keys of ${about}, so its messages must be signed.`;
   }
 }

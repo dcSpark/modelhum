@@ -25,6 +25,7 @@ export const isReleaseTag = (text: string) => TAG.test(text);
 function contentType(file: string): string {
   if (file.endsWith(".zip")) return "application/zip";
   if (file.endsWith(".sh")) return "text/x-shellscript; charset=utf-8";
+  if (file.endsWith(".ps1")) return "text/plain; charset=utf-8";
   if (file.endsWith(".md")) return "text/markdown; charset=utf-8";
   if (file.endsWith(".txt")) return "text/plain; charset=utf-8";
   return "application/octet-stream";

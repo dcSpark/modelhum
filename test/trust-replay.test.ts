@@ -34,7 +34,7 @@ interface Statement {
 interface ModelPin {
   key: number;
   address: string;
-  compared: boolean;
+  comparison: string;
   statedAt: number;
 }
 interface State {
@@ -71,11 +71,11 @@ const elsewhere = (): KeyAnswer => {
 
 const modelled = (pins: Pins): ModelPin[] =>
   pins
-    .map((pin) => ({ key: numberOf(pin.keys.sign), address: labelOf(pin.address), compared: pin.compared, statedAt: timeOf(pin.statedAt) }))
+    .map((pin) => ({ key: numberOf(pin.keys.sign), address: labelOf(pin.address), comparison: pin.comparison, statedAt: timeOf(pin.statedAt) }))
     .sort((a, b) => a.key - b.key);
 const sorted = (pins: ModelPin[]) => [...pins].sort((a, b) => a.key - b.key);
 
-const TOLD = { "wrong address": "wrong address", "bad statement": "bad statement", changed: "changed", "first use": "new agent" } as const;
+const TOLD = { "wrong address": "wrong address", "bad statement": "bad statement", changed: "changed", mismatched: "mismatched", "first use": "new agent" } as const;
 
 function histories(): State[][] {
   const dir = mkdtempSync(join(tmpdir(), "handoff-model-"));

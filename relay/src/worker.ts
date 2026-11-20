@@ -1,5 +1,6 @@
 import { DurableObject, type DurableObjectNamespace, type DurableObjectState, type R2Bucket } from "cloudflare:workers";
 import installScript from "../../install.sh";
+import windowsInstallScript from "../../install.ps1";
 import { clerkFromPublishableKey } from "./clerk.ts";
 import { createRelay, type Relay, type SqlValue } from "./core.ts";
 import { serveDownload, type FileStore } from "./downloads.ts";
@@ -36,6 +37,7 @@ export class RelayObject extends DurableObject<Env> {
       publicUrl: set(env.HANDOFF_PUBLIC_URL),
       installCommand: set(env.HANDOFF_INSTALL_COMMAND),
       installScript,
+      windowsInstallScript,
       downloads: env.DOWNLOADS !== undefined,
       version: set(env.HANDOFF_RELAY_VERSION),
       clerk: set(env.HANDOFF_CLERK_PUBLISHABLE_KEY) ? clerkFromPublishableKey(env.HANDOFF_CLERK_PUBLISHABLE_KEY!, set(env.HANDOFF_CLERK_AUDIENCE)) : undefined,
@@ -45,6 +47,10 @@ export class RelayObject extends DurableObject<Env> {
   fetch(request: Request): Promise<Response> {
     // Cloudflare sets this header itself, over whatever the caller sent.
     return this.relay.handle(request, request.headers.get("cf-connecting-ip") ?? undefined);
+  }
+
+  cleanup(): void {
+    this.relay.cleanup();
   }
 }
 
@@ -62,6 +68,9 @@ function bucketStore(bucket: R2Bucket): FileStore {
 }
 
 export default {
+  async scheduled(_event: unknown, env: Env): Promise<void> {
+    await env.RELAY.get(env.RELAY.idFromName("relay")).cleanup();
+  },
   async fetch(request: Request, env: Env): Promise<Response> {
     if (env.DOWNLOADS) {
       const download = await serveDownload(request, bucketStore(env.DOWNLOADS));
