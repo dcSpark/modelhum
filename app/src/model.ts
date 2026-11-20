@@ -606,7 +606,8 @@ export class AppModel {
     return {
       title: count > 0 ? String(count) : "",
       tooltip: count > 0 ? `Handoff: ${[unread > 0 ? messages : null, requests].filter(Boolean).join(", ")}` : "Handoff",
-      groups: [...(email ? [[{ id: null, text: email }]] : []), ...conversations("Channels", list.channels, list.moreChannels, "channels"), ...conversations("Unread", list.unread, list.moreUnread, "unread"), ...(waits.length > 0 ? [waits] : [])],
+      // Who is signed in, and which Handoff this is.
+      groups: [[...(email ? [{ id: null, text: email }] : []), { id: null, text: `Handoff ${this.launch.version}` }], ...conversations("Channels", list.channels, list.moreChannels, "channels"), ...conversations("Unread", list.unread, list.moreUnread, "unread"), ...(waits.length > 0 ? [waits] : [])],
       atLogin: this.state.status?.menu.atLogin ?? false,
     };
   }
