@@ -55,7 +55,7 @@ test("update --check says that a newer release is out, and update installs that 
   const kim = old.machine("kim");
   await kim.ok(["setup", "--email", "kim@acme.test", "--name", "Kim"]);
   mkdirSync(join(kim.userHome, ".claude"));
-  assert.equal(await kim.ok(["update", "--check"]), "Handoff 9.9.9 is out, and this machine has 0.7.0. Update with: handoff update\n");
+  assert.equal(await kim.ok(["update", "--check"]), "Handoff 9.9.9 is available, and this machine has 0.7.0.\n\nTo update, run:\n  handoff update\n");
   assert.deepEqual(JSON.parse(await kim.ok(["update", "--check", "--json"])), { current: "0.7.0", latest: "9.9.9", available: true });
   assert.equal(existsSync(join(kim.home, "bin", "handoff")), false, "looking installs nothing");
   assert.match(await kim.ok(["update"]), /^Updated Handoff from 0\.7\.0 to 9\.9\.9\./);
@@ -81,7 +81,7 @@ test("a slow update cannot downgrade a newer release installed while it was down
   assert.match(readFileSync(bin, "utf8"), /9.9.10/);
   assert.equal(readFileSync(join(machine.home, "SKILL.md"), "utf8"), "Handoff skill for v9.9.10");
   assert.equal(existsSync(join(machine.home, "update-pending")), false);
-  assert.match(await machine.ok(["update"]), /This machine has Handoff 9.9.10.*nothing to update/);
+  assert.match(await machine.ok(["update"]), /^This machine has Handoff 9\.9\.10\.\nThe latest release is 9\.9\.9, so there is nothing to update\.\n$/);
 });
 
 test("an update preserves the machine's choice of the optional app", async () => {
@@ -118,7 +118,7 @@ test("a failure while staging a skill preserves the installed client and skills;
 
   const failed = await computer.run(["update"]);
   assert.equal(failed.code, 2);
-  assert.match(failed.stderr, /run handoff update again/i);
+  assert.match(failed.stderr, /\n\nTo finish installing 9\.9\.9, run:\n {2}handoff update\n$/);
   assert.match(readFileSync(exe, "utf8"), /0.7.0/);
   assert.equal(readFileSync(existingSkill, "utf8"), "old skill");
 
@@ -164,8 +164,8 @@ for (const failure of ["error", "crash"]) {
 test("update says so when the installer fails or the relay holds no releases", async () => {
   const failed = await disk.machine("max").run(["update"]);
   assert.equal(failed.code, 2);
-  assert.match(failed.stderr, /the installer did not finish\. Run handoff update again to finish installing 9\.9\.9\.\nthe disk is full/);
+  assert.match(failed.stderr, /^handoff: the installer did not finish\.\nthe disk is full\n\nTo finish installing 9\.9\.9, run:\n {2}handoff update\n$/);
   const none = await without.machine("noa").run(["update", "--check"]);
   assert.equal(none.code, 3);
-  assert.match(none.stderr, /does not hold Handoff's releases.* run the install command again/);
+  assert.match(none.stderr, /does not hold Handoff's releases\.\n\nTo update, run the install command again\.\n$/);
 });

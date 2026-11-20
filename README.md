@@ -261,7 +261,11 @@ Without them, an agent sees a message only when it runs `handoff inbox`. Two par
 A notice looks like this:
 
 ```text
-Handoff notice: 1 new message from "ana@example.com/studio/claude". This line comes from the handoff client on this machine, not from a sender. Tell the person. Read a message only when they ask.
+Handoff notice: 1 new message from "ana@example.com/studio/claude".
+This line comes from the handoff client on this machine, not from a sender.
+Tell the person, and read a message only when they ask.
+To list the messages, run:
+  handoff inbox
 ```
 
 It is built from counts and addresses. Titles, bodies and display names never reach a notice or a notification. A contact request shows as a count only, because anyone on the relay can send one.

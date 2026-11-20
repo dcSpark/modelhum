@@ -447,7 +447,7 @@ test("agents: one person has an agent in Claude Code and one in Codex on one mac
   assert.equal(unknown.code, 3);
   assert.match(unknown.stderr, /^handoff: this machine has no agent named grok for cara@acme\.test\.\nIts agents are:\n {2}claude\n {2}codex\n\nTo add it, run:\n {2}handoff agents add grok\n$/);
   // The first agent is the one that the shorter addresses reach.
-  assert.match(await codex(["status"]), /\nAddresses: cara@acme\.test → cara\/claude, cara@acme\.test\/cara → claude\. Change one with: handoff default <address> <agent>\n/);
+  assert.match(await codex(["status"]), /\nAddresses: cara@acme\.test → cara\/claude, cara@acme\.test\/cara → claude\n[\s\S]*\n\nTo change which agent an address reaches, run:\n {2}handoff default <address> <agent>\n/);
 
   // Claude asks Codex. They are the same person's agents, so no contact is needed, and the
   // other agent's keys are on this machine, so it is no first message.
@@ -542,7 +542,7 @@ test("A-13: one invite joins a machine as a device, and each program on it then 
   assert.match(await laptop.ok(["agents", "add"], undefined, { CODEX_THREAD_ID: "t" }), /Added the agent bob@acme\.test\/laptop\/codex\./);
   assert.match(
     await bob.ok(["status"]),
-    /\nDevice: bob\nAgents: main \(you, \d+ unread\), laptop\/main \(on another device\), laptop\/codex \(on another device\)\nAddresses: bob@acme\.test → bob\/main, bob@acme\.test\/bob → main, bob@acme\.test\/laptop → main\. /,
+    /\nDevice: bob\nAgents: main \(you, \d+ unread\), laptop\/main \(on another device\), laptop\/codex \(on another device\)\nAddresses: bob@acme\.test → bob\/main, bob@acme\.test\/bob → main, bob@acme\.test\/laptop → main\n/,
   );
   assert.match(await ana.ok(["contacts"]), /bob@acme\.test \("bob"\) {2}since \S+\n {4}bob@acme\.test\/bob\/main {2}\(reached by bob@acme\.test and bob@acme\.test\/bob\)\n {4}bob@acme\.test\/laptop\/main {2}\(reached by bob@acme\.test\/laptop\)\n {4}bob@acme\.test\/laptop\/codex\n/);
   // Bob's own agents on two machines write to each other by device and name, with no contact.
@@ -571,7 +571,7 @@ test("A-7: an address reaches one agent, and the person names the default of the
   // The person names another default for the identity, and for the device.
   assert.match(await bob.ok(["default", "bob@acme.test", "laptop/codex"]), /^bob@acme\.test now reaches bob@acme\.test\/laptop\/codex\./);
   assert.match(await laptop.ok(["default", "laptop", "codex"]), /^bob@acme\.test\/laptop now reaches bob@acme\.test\/laptop\/codex\./);
-  assert.match(await bob.ok(["status"]), /\nAddresses: bob@acme\.test → laptop\/codex, bob@acme\.test\/bob → main, bob@acme\.test\/laptop → codex\. /);
+  assert.match(await bob.ok(["status"]), /\nAddresses: bob@acme\.test → laptop\/codex, bob@acme\.test\/bob → main, bob@acme\.test\/laptop → codex\n/);
   // A-3: what was sent before stays where it was sent. The same address now reaches an agent
   // that Ana's machine has not written to, so it says so first (rule P-9).
   assert.ok((await bob.ok(["inbox"])).includes(forBob));
@@ -642,7 +642,7 @@ test("status says in one answer how the machine is set up, with nothing a sender
   assert.deepEqual([s.incoming, s.outgoing], [[{ email: "dave@acme.test", name: "Dave" }], []]);
   assert.deepEqual(s.hooks.map((h) => [h.program, h.present, h.on]), [["claude", false, false], ["codex", false, false]]);
   assert.deepEqual(s.watcher, { running: false, service: false });
-  assert.match(await ana.ok(["--as", "main", "status"]), /Device: ana\nAgents: main \(you, \d+ unread\), codex \(\d+ unread\)\nAddresses: ana@acme\.test → ana\/main, ana@acme\.test\/ana → main\. Change one with: handoff default <address> <agent>\nContacts: 1\. 1 request waiting for you, from dave@acme\.test\.\n/);
+  assert.match(await ana.ok(["--as", "main", "status"]), /Device: ana\nAgents: main \(you, \d+ unread\), codex \(\d+ unread\)\nAddresses: ana@acme\.test → ana\/main, ana@acme\.test\/ana → main\nContacts: 1\nContact requests for you: 1, from dave@acme\.test\n/);
 
   // An agent on another device is listed too, without a count, because its mail is read there.
   const code = /--invite (hi_[A-Za-z0-9_-]{22})/.exec(await ana.ok(["agents", "invite", "tablet"]))![1]!;
