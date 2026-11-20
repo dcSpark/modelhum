@@ -306,6 +306,53 @@ test("A-21: the waiter wakes the session that holds a channel, though the person
   await watcher.stop();
 });
 
+/** The waiter's result, or null when it did not end in time. A waiter that did not end is stopped. */
+async function wokeWithin(waiter: ReturnType<Machine["start"]>, ms: number) {
+  const woke = await Promise.race([waiter.done, sleep(ms).then(() => null)]);
+  if (!woke) await waiter.stop();
+  return woke;
+}
+
+test("A-21: each reply on a channel wakes the session that holds it again, seconds after the last wake", async () => {
+  const rio = await claudeAndCodex("rio");
+  await channel(rio, claude("claude-a"), codex("codex-a"));
+  const watcher = rio.start(["watch"]);
+  await until(() => {
+    try {
+      return Date.now() - (JSON.parse(readFileSync(join(rio.home, "watch.json"), "utf8")) as { heartbeat: number }).heartbeat < 5000;
+    } catch {
+      return false;
+    }
+  }, "the watcher");
+  await rio.ok(["notice", "hook", "--harness", "claude"], hookInput("claude-a", "SessionStart"));
+  const waiter = () => rio.start(["notice", "waiter", "--harness", "claude"], hookInput("claude-a", "Stop"), { HANDOFF_WAITER_POLL_MS: "100" });
+
+  const first = waiter();
+  await rio.ok(["send"], "First", codex("codex-a"));
+  assert.equal((await wokeWithin(first, 10_000))?.code, 2, "the first message wakes the session");
+  const firstWake = Date.now();
+
+  // The session answers and stops, and the other end replies at once.
+  const second = waiter();
+  await rio.ok(["send"], "Second", codex("codex-a"));
+  const woke = await wokeWithin(second, 15_000);
+  assert.equal(woke?.code, 2, "the reply wakes the session again");
+  assert.ok(Date.now() - firstWake < 10_000, `the reply woke the session ${Date.now() - firstWake} ms after the first wake`);
+  await watcher.stop();
+});
+
+test("A-21: without a watcher, the waiter asks the relay itself, and a message on the session's channel wakes it", async () => {
+  const sol = await claudeAndCodex("sol");
+  await channel(sol, claude("claude-a"), codex("codex-a"));
+  await sol.ok(["notice", "hook", "--harness", "claude"], hookInput("claude-a", "SessionStart"));
+  const waiter = sol.start(["notice", "waiter", "--harness", "claude"], hookInput("claude-a", "Stop"), { HANDOFF_WAITER_POLL_MS: "100", HANDOFF_WAITER_RELAY_MS: "500" });
+  await sleep(300);
+  await sol.ok(["send"], "No watcher runs here", codex("codex-a"));
+  const woke = await wokeWithin(waiter, 15_000);
+  assert.equal(woke?.code, 2, "the waiter woke the session with no watcher");
+  assert.match(woke!.stderr, /^Handoff notice: 1 new message from "sol@acme\.test\/sol\/codex", on this session's channel /);
+});
+
 test("A-21: a channel between two people's agents on two machines, with the full address", async () => {
   const ana = machine("ana");
   const ben = machine("ben");
