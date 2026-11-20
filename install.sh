@@ -49,21 +49,22 @@
 # create-channel-here and connect-to-channel when the release has them) to where each program
 # that is present reads skills:
 #
-#   ~/.claude/skills/<skill>   Claude Code
-#   ~/.agents/skills/<skill>   Codex, Grok, Muse, and OpenClaw, which all read this shared folder
-#   ~/.hermes/skills/<skill>   Hermes
+#   ~/.claude/skills/<skill>     Claude Code
+#   ~/.grok/skills/<skill>       Grok, and the Grok apps on this computer
+#   ~/.openclaw/skills/<skill>   OpenClaw
+#   ~/.hermes/skills/<skill>     Hermes
+#   ~/.agents/skills/<skill>     Muse, a remote sandbox: only where Muse is, or with --harness muse
 #
-# The release also has the Handoff plugin for Claude Code and Codex: the same skills and the hooks
+# The release also has the Handoff plugins for Claude Code and Codex: the same skills and the hooks
 # that tell a session about new messages, as one piece that each program lists among its plugins.
-# It goes in ~/.handoff/plugin, a marketplace that both programs can add. Then the client adds the
+# They go in ~/.handoff/plugin, a marketplace that both programs can add. Then the client adds the
 # plugin to each program with the program's own command (handoff plugin update), where that
-# command is on PATH. The program then has the skills from the plugin:
+# command is on PATH. A plugin that the person removed or turned off in a program stays so.
 #   - Claude Code: where its claude command is on PATH, the skills do not go in ~/.claude/skills,
 #     and the client takes out the ones that an earlier install put there. When the plugin cannot
 #     be added, the client puts the skills there after all.
-#   - Codex: the client takes the skills out of ~/.agents/skills again, unless Grok, Muse, or
-#     OpenClaw is here too.
-# A plugin that the person removed or turned off in a program stays so.
+#   - Codex: it gets the skills only from the plugin. Without Muse, nothing reads ~/.agents/skills,
+#     so the Handoff skills that an earlier install left there are removed.
 #
 # It also installs the Handoff app, when the release has one for this machine: on macOS in
 # Applications, and at ~/.handoff/Handoff.AppImage on a Linux machine with a desktop. The app
@@ -320,8 +321,8 @@ if listed "$app_file"; then
   fi
 fi
 
-# Work out the destinations before changing them. One home can have several programs that
-# share .agents/skills. Files other than the SKILL.md supplied by the release stay there.
+# Work out the destinations before changing them. Files other than the SKILL.md supplied by the
+# release stay there.
 skills=""
 present() {
   for folder in "$@"; do
@@ -329,6 +330,10 @@ present() {
   done
   return 1
 }
+muse=""
+if present "${XDG_CONFIG_HOME:-$HOME/.config}/muse" || [ "$HARNESS" = muse ]; then muse=yes; fi
+codex=""
+if present "${CODEX_HOME:-$HOME/.codex}" || [ "$HARNESS" = codex ]; then codex=yes; fi
 # Claude Code gets the skills from the Handoff plugin when the client can add it, which needs
 # Claude Code's claude command. The client puts them in .claude/skills when it cannot after all.
 claude_plugin=""
@@ -339,8 +344,10 @@ if present "$HOME/.claude" || [ "$HARNESS" = claude ]; then
     skills="$skills .claude/skills"
   fi
 fi
-if present "$HOME/.codex" "$HOME/.agents" "$HOME/.grok" "${XDG_CONFIG_HOME:-$HOME/.config}/muse" "$HOME/.openclaw" || { [ -n "$HARNESS" ] && [ "$HARNESS" != claude ] && [ "$HARNESS" != hermes ]; }; then skills="$skills .agents/skills"; fi
+if present "$HOME/.grok" || [ "$HARNESS" = grok ]; then skills="$skills .grok/skills"; fi
+if present "$HOME/.openclaw" || [ "$HARNESS" = openclaw ]; then skills="$skills .openclaw/skills"; fi
 if present "$HOME/.hermes" || [ "$HARNESS" = hermes ]; then skills="$skills .hermes/skills"; fi
+if [ -n "$muse" ]; then skills="$skills .agents/skills"; fi
 
 mkdir -p "$DIR/bin"
 chmod 700 "$DIR"
@@ -479,6 +486,18 @@ mv -f "$candidate" "$DIR/bin/handoff"
 rm -f "$DIR/update-pending"
 recover_stage
 trap 'rm -rf "$tmp"' EXIT
+# Only a SKILL.md whose name is that skill's is Handoff's.
+dropped=""
+if [ -z "$muse" ]; then
+  for name in handoff create-channel-here connect-to-channel; do
+    old="$HOME/.agents/skills/$name"
+    if [ -f "$old/SKILL.md" ] && sed -n '1,6p' "$old/SKILL.md" | grep -qx "name: $name"; then
+      rm -f "$old/SKILL.md"
+      rmdir "$old" 2>/dev/null || :
+      dropped=yes
+    fi
+  done
+fi
 exec 9>&-
 
 echo "Installed handoff $installed_version at $DIR/bin/handoff."
@@ -486,10 +505,14 @@ if [ -n "$skills" ]; then
   printf 'Installed the skills handoff%s in:' "$channel_skills"
   for dest in $skills; do printf ' ~/%s' "$dest"; done
   printf '\n'
-elif [ -z "$claude_plugin" ]; then
+elif [ -z "$codex" ] && [ -z "$claude_plugin" ]; then
   echo "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, or Hermes, so no skill was installed."
 fi
 if [ -n "$claude_plugin" ]; then echo "Claude Code gets the skills from the Handoff plugin."; fi
+if [ -n "$dropped" ]; then
+  echo "Removed the Handoff skills that an earlier install put in ~/.agents/skills."
+  echo "Codex gets them from the Handoff plugin now."
+fi
 if [ -n "$app" ]; then
   echo "Installed the Handoff app at $place/$installed_app."
   echo "Open it from there, or run:"

@@ -387,32 +387,23 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
   const folder = join(ida.home, "plugin");
   assert.equal(
     await ida.ok(["plugin", "update"], undefined, { PATH: NO_CODEX }),
-    `Did not add the Handoff plugin to Codex, because the codex command is not on PATH.\n\nTo add it, run:\n  codex plugin marketplace add ${folder}\n  codex plugin add handoff@handoff\n`,
+    `Codex gets the Handoff skills and hooks only from the Handoff plugin.\nThe plugin was not added, because the codex command is not on PATH.\n\nTo add it, run:\n  codex plugin marketplace add ${folder}\n  codex plugin add handoff@handoff\n`,
   );
 
-  for (const name of Object.keys(SKILLS)) write(sharedSkill(ida, name), handoffSkill(name));
-  write(join(ida.userHome, ".agents", "skills", "create-channel-here", "notes.txt"), "the person's own file\n");
-  write(join(ida.userHome, ".agents", "skills", "other", "SKILL.md"), handoffSkill("other"));
   const ours = `${join(ida.home, "bin", "handoff")} notice hook --harness codex`;
   write(join(ida.userHome, ".codex", "hooks.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: ours, timeout: 5 }] }, { hooks: [{ type: "command", command: "echo mine" }] }], UserPromptSubmit: [{ hooks: [{ type: "command", command: ours, timeout: 5 }] }] } }));
 
   const added = await ida.ok(["plugin", "update"], undefined, { PATH: codex.path });
   const hooksFile = join(ida.userHome, ".codex", "hooks.json");
-  const skillsFolder = join(ida.userHome, ".agents", "skills");
   assert.equal(
     added,
     `Added the Handoff plugin ${VERSION} to Codex.\n` +
       "It gives Codex the Handoff skills, and two hooks that tell a session about new messages when it starts and at each prompt.\n" +
       `Removed the Handoff hooks from ${hooksFile}, because the plugin has the same hooks.\n` +
-      `Removed the Handoff skills from ${skillsFolder}, because the plugin has them.\n` +
       "\nNew Codex sessions get the plugin.\nCodex runs the plugin's hooks only after you review them.\n\nTo trust the two Handoff hooks, run in Codex:\n  /hooks\n",
   );
   assert.deepEqual(codex.calls(ida), [`plugin marketplace add ${folder}`, "plugin add handoff@handoff"]);
   assert.deepEqual(json(hooksFile), { hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo mine" }] }] } }, "the person's own hooks stay");
-  for (const name of Object.keys(SKILLS)) assert.equal(existsSync(sharedSkill(ida, name)), false, name);
-  assert.equal(readFileSync(join(skillsFolder, "create-channel-here", "notes.txt"), "utf8"), "the person's own file\n");
-  assert.equal(existsSync(join(skillsFolder, "handoff")), false, "an empty skill folder goes too");
-  assert.equal(existsSync(join(skillsFolder, "other", "SKILL.md")), true, "a skill of another name stays");
 
   assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }), `The Handoff plugin in Codex is up to date, at version ${VERSION}.\n`);
   placePlugin(ida, "9.8.8");
@@ -464,18 +455,6 @@ test("handoff plugin: a marketplace from another source, such as the repository,
   assert.deepEqual(codex.calls(jon), ["plugin add handoff@handoff"]);
 });
 
-test("handoff plugin: the skills stay in ~/.agents/skills while Grok, Muse or OpenClaw reads them there", { skip: onWindows }, async () => {
-  const kai = machine("kai");
-  const codex = fakeCodex();
-  placePlugin(kai);
-  mkdirSync(join(kai.userHome, ".codex"), { recursive: true });
-  mkdirSync(join(kai.userHome, ".openclaw"), { recursive: true });
-  write(sharedSkill(kai, "handoff"), handoffSkill("handoff"));
-  const added = await kai.ok(["plugin", "update"], undefined, { PATH: codex.path });
-  assert.doesNotMatch(added, /Removed the Handoff skills/);
-  assert.equal(existsSync(sharedSkill(kai, "handoff")), true);
-});
-
 test("notices with the plugin on: Codex gets its hooks from the plugin, not from hooks.json, and off cannot take them away", { skip: onWindows }, async () => {
   const lia = machine("lia");
   const dry = { HANDOFF_SERVICE_DRY_RUN: "1" };
@@ -500,16 +479,14 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
     `Codex: on, through the plugin handoff@handoff and through ${hooksFile}, so each hook runs twice.\n\nTo take the hooks out of ${hooksFile}, run:\n  handoff notices on --only codex\n\nWatcher: not running, starts at login.\n`,
   );
 
-  for (const name of Object.keys(SKILLS)) write(sharedSkill(lia, name), handoffSkill(name));
   const on = await lia.ok(["notices", "on", "--only", "codex"], undefined, dry);
   assert.match(
     on,
     new RegExp(
-      `^Codex: notices come from the plugin handoff@handoff\\.\\nRemoved the Handoff hooks from ${hooksFile.replaceAll(".", "\\.")}, because the plugin has the same hooks\\.\\nRemoved the Handoff skills from \\S+skills, because the plugin has them\\.\\nSessions hear about new messages when they start and at each prompt\\.\\nCodex runs new or changed hooks only after you review them\\.\\n\\nTo trust the two Handoff hooks, run in Codex:\\n {2}/hooks\\n\\n`,
+      `^Codex: notices come from the plugin handoff@handoff\\.\\nRemoved the Handoff hooks from ${hooksFile.replaceAll(".", "\\.")}, because the plugin has the same hooks\\.\\nSessions hear about new messages when they start and at each prompt\\.\\nCodex runs new or changed hooks only after you review them\\.\\n\\nTo trust the two Handoff hooks, run in Codex:\\n {2}/hooks\\n\\n`,
     ),
   );
   assert.equal(handoffHooks(), 0);
-  for (const name of Object.keys(SKILLS)) assert.equal(existsSync(sharedSkill(lia, name)), false);
   assert.equal(await lia.ok(["notices", "status", "--only", "codex"], undefined, dry), "Codex: on, through the plugin handoff@handoff.\nWatcher: not running, starts at login.\n");
   assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: false, plugin: "handoff@handoff" });
   assert.match(await lia.ok(["status"]), /\nNotices in sessions: (?:Claude Code \w+, )?Codex on \(plugin handoff@handoff\)\.\n/);
@@ -571,9 +548,9 @@ function release(withPlugin: boolean): string {
   return folder;
 }
 
-function install(home: string, from: string): Promise<{ code: number; out: string }> {
+function install(home: string, from: string, args: string[] = []): Promise<{ code: number; out: string }> {
   return new Promise((resolve) => {
-    execFile("sh", [join(REPO, "install.sh")], { env: { PATH: process.env.PATH ?? "", HOME: home, HANDOFF_DOWNLOAD_BASE: `file://${from}`, HANDOFF_NO_APP: "1" }, timeout: 60_000 }, (error, stdout, stderr) =>
+    execFile("sh", [join(REPO, "install.sh"), ...args], { env: { PATH: process.env.PATH ?? "", HOME: home, HANDOFF_DOWNLOAD_BASE: `file://${from}`, HANDOFF_NO_APP: "1" }, timeout: 60_000 }, (error, stdout, stderr) =>
       resolve({ code: error ? ((error as { code?: number }).code ?? 1) : 0, out: stdout + stderr }),
     );
   });
@@ -622,6 +599,52 @@ test("handoff update runs the plugin step after the installer, and shows what it
   const said = await ora.ok(["update"]);
   assert.match(said, /^Updated Handoff from 0\.7\.0 to 9\.9\.9\.\n\nThe Handoff plugin in Codex is now version 9\.9\.9\.\nOpen Codex, run \/hooks, and trust the two Handoff hooks again\.\n$/);
   assert.equal(readFileSync(join(ora.home, "client-calls.log"), "utf8"), "plugin update\n", "the installer left the step to handoff update, which ran it once");
+});
+
+test("the installer puts each program's skills in its own folder, none in ~/.agents/skills but for Muse, and removes Handoff's old copies there", { skip: onWindows }, async () => {
+  const local = mkdtempSync(join(root, "local-"));
+  for (const folder of [".claude", ".codex", ".grok", ".openclaw", ".hermes"]) mkdirSync(join(local, folder));
+  // An earlier install left Handoff's skills in ~/.agents/skills. Another skill there stays, and so does a file of the person's.
+  const shared = join(local, ".agents", "skills");
+  for (const [name, source] of Object.entries(SKILLS)) {
+    mkdirSync(join(shared, name), { recursive: true });
+    writeFileSync(join(shared, name, "SKILL.md"), readFileSync(join(REPO, source)));
+  }
+  writeFileSync(join(shared, "create-channel-here", "notes.txt"), "the person's own file\n");
+  mkdirSync(join(shared, "find-skills"));
+  writeFileSync(join(shared, "find-skills", "SKILL.md"), "---\nname: find-skills\n---\n");
+  const run = await install(local, release(false));
+  assert.equal(run.code, 0, run.out);
+  for (const folder of [".claude", ".grok", ".openclaw", ".hermes"]) {
+    for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(local, folder, "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"), `${folder} ${name}`);
+  }
+  assert.match(run.out, /\nInstalled the skills handoff create-channel-here connect-to-channel in: ~\/\.claude\/skills ~\/\.grok\/skills ~\/\.openclaw\/skills ~\/\.hermes\/skills\nRemoved the Handoff skills that an earlier install put in ~\/\.agents\/skills\.\nCodex gets them from the Handoff plugin now\.\n/);
+  assert.deepEqual(readdirSync(shared).sort(), ["create-channel-here", "find-skills"]);
+  assert.deepEqual(readdirSync(join(shared, "create-channel-here")), ["notes.txt"]);
+  assert.equal(existsSync(join(local, ".codex", "skills")), false);
+
+  // Codex alone gets no skill folder, and the installer does not say that it found no program.
+  const codexOnly = mkdtempSync(join(root, "codex-only-"));
+  mkdirSync(join(codexOnly, ".codex"));
+  const alone = await install(codexOnly, release(false));
+  assert.equal(alone.code, 0, alone.out);
+  assert.doesNotMatch(alone.out, /no skill was installed|Installed the skills/);
+  assert.equal(existsSync(join(codexOnly, ".agents")), false);
+
+  // Muse, a remote sandbox, reads ~/.agents/skills: where its config folder is, or with --harness muse.
+  const muse = mkdtempSync(join(root, "muse-"));
+  mkdirSync(join(muse, ".config", "muse"), { recursive: true });
+  assert.match((await install(muse, release(false))).out, /\nInstalled the skills handoff create-channel-here connect-to-channel in: ~\/\.agents\/skills\n/);
+  const sandbox = mkdtempSync(join(root, "muse-harness-"));
+  await install(sandbox, release(false), ["--harness", "muse"]);
+  assert.equal(readFileSync(join(sandbox, ".agents", "skills", "handoff", "SKILL.md"), "utf8"), readFileSync(join(REPO, "skill", "SKILL.md"), "utf8"));
+  // --harness grok and --harness openclaw use their own folders.
+  const grok = mkdtempSync(join(root, "grok-harness-"));
+  await install(grok, release(false), ["--harness", "grok"]);
+  assert.deepEqual(readdirSync(grok).filter((name) => name !== ".handoff"), [".grok"]);
+  const openclaw = mkdtempSync(join(root, "openclaw-harness-"));
+  await install(openclaw, release(false), ["--harness", "openclaw"]);
+  assert.deepEqual(readdirSync(openclaw).filter((name) => name !== ".handoff"), [".openclaw"]);
 });
 
 test("the installer refuses a plugin archive that does not match the release's checksums", { skip: onWindows }, async () => {

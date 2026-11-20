@@ -4,7 +4,6 @@ import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFil
 import { homedir, hostname, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type KeyPair, type PublicKeys, type Statement } from "./seal.ts";
-import { codexPluginOn, dropSharedSkills, SHARED_SKILL_PROGRAMS, sharedSkills } from "./codex.ts";
 import { claudePluginOn, claudeSkills } from "./claude.ts";
 
 declare const HANDOFF_DEFAULT_RELAY: string | undefined;
@@ -246,12 +245,12 @@ export function pickAgent(stored: Stored): string {
 
 export const machineAgent = (stored: Stored): string => actingAgent(stored) ?? Object.keys(stored.agents)[0]!;
 
+// Codex has none: it gets the skills from the Handoff plugin.
 const SKILL_FOLDERS: Record<string, string> = {
   claude: ".claude/skills",
-  codex: ".agents/skills",
-  grok: ".agents/skills",
+  grok: ".grok/skills",
   muse: ".agents/skills",
-  openclaw: ".agents/skills",
+  openclaw: ".openclaw/skills",
   hermes: ".hermes/skills",
 };
 
@@ -267,7 +266,7 @@ export function giveSkill(programs: string[]): { given: string[]; missing: strin
   const running = harness();
   for (const program of new Set(programs)) {
     const folder = SKILL_FOLDERS[program];
-    if (!folder || program === running || (program === "codex" && codexPluginOn()) || (program === "claude" && claudePluginOn())) continue;
+    if (!folder || program === running || (program === "claude" && claudePluginOn())) continue;
     let gave = false;
     for (const { name, kept } of SKILLS) {
       const file = join(homedir(), folder, name, "SKILL.md");
@@ -284,14 +283,6 @@ export function giveSkill(programs: string[]): { given: string[]; missing: strin
     if (gave) given.push(program);
   }
   return { given, missing };
-}
-
-// Codex lists a plugin's skills, and the copies in ~/.agents/skills again under their own names.
-export function tidyCodexSkills(): string | null {
-  if (!codexPluginOn()) return null;
-  const running = harness();
-  if (programsHere().some((program) => SHARED_SKILL_PROGRAMS.includes(program)) || (running !== null && SHARED_SKILL_PROGRAMS.includes(running))) return null;
-  return dropSharedSkills() ? sharedSkills() : null;
 }
 
 /** Writes the installer's kept copies of the skills where this program reads skills. Returns the folder when a file changed. */

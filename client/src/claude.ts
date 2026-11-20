@@ -7,10 +7,10 @@
 // its short name /<skill>.
 // This file imports nothing of the client but codex.ts, so that lib.ts and notices.ts can both use it.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
-import { dropSharedSkills, MARKETPLACE, onPath, PLUGIN } from "./codex.ts";
+import { MARKETPLACE, onPath, PLUGIN } from "./codex.ts";
 
 export const claudeDir = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 // The profile that CLAUDE_CONFIG_DIR selects has its own skills, so another profile's stay as they are.
@@ -76,14 +76,35 @@ export const claudePluginOn = (): string | null => {
   return plugin?.enabled ? plugin.key : null;
 };
 
+const SKILL_NAMES = ["handoff", "create-channel-here", "connect-to-channel"];
+
 /**
  * With Handoff's plugin on in Claude Code, removes the Handoff skills that the installers put in
- * ~/.claude/skills before the plugin. Only Claude Code reads that folder. Returns the folder when
- * it removed any, otherwise null.
+ * the profile's skills folder before the plugin: only a SKILL.md whose name is that skill's, and
+ * its folder when nothing else is left in it. Returns the folder when it removed any.
  */
 export function tidyClaudeSkills(): string | null {
   if (!claudePluginOn()) return null;
-  return dropSharedSkills(claudeSkills()) ? claudeSkills() : null;
+  let dropped = false;
+  for (const name of SKILL_NAMES) {
+    const folder = join(claudeSkills(), name);
+    const file = join(folder, "SKILL.md");
+    let text: string;
+    try {
+      text = readFileSync(file, "utf8");
+    } catch {
+      continue;
+    }
+    if (!new RegExp(`^---\\r?\\n(?:.*\\r?\\n)*?name:\\s*["']?${name}["']?\\s*\\r?\\n`).test(text)) continue;
+    rmSync(file, { force: true });
+    dropped = true;
+    try {
+      if (readdirSync(folder).length === 0) rmdirSync(folder);
+    } catch {
+      // Another file stays in the folder, or the folder is gone.
+    }
+  }
+  return dropped ? claudeSkills() : null;
 }
 
 /**

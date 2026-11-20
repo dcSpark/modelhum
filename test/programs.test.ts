@@ -134,11 +134,13 @@ test("A-20: each program that gets an agent gets the Handoff skills, from the co
     write(join(tia.home, `${name}.SKILL.md`), `the ${name} skill the installer checked\n`);
   }
 
-  withPrograms(tia, ".codex");
+  // Codex and Grok came later. Grok gets the skills in its own folder. Codex gets them from the Handoff plugin, so it gets none.
+  withPrograms(tia, ".codex", ".grok");
   const said = await setUp(tia, "tia@acme.test");
-  assert.match(said, /\n\nThis machine also has these agents:\n {2}tia@acme\.test\/tia\/codex for Codex\nGave the Handoff skills to Codex\.\n/);
-  assert.equal(readFileSync(skillOf(tia, ".agents"), "utf8"), "the skill the installer checked\n");
-  for (const name of CHANNEL_SKILLS) assert.equal(readFileSync(skillOf(tia, ".agents", name), "utf8"), `the ${name} skill the installer checked\n`);
+  assert.match(said, /\n\nThis machine also has these agents:\n(?: {2}tia@acme\.test\/tia\/(?:codex for Codex|grok for Grok)\n){2}Gave the Handoff skills to Grok\.\n/);
+  assert.equal(readFileSync(skillOf(tia, ".grok"), "utf8"), "the skill the installer checked\n");
+  for (const name of CHANNEL_SKILLS) assert.equal(readFileSync(skillOf(tia, ".grok", name), "utf8"), `the ${name} skill the installer checked\n`);
+  assert.equal(existsSync(join(tia.userHome, ".agents")), false);
   assert.equal(readFileSync(skillOf(tia, ".claude"), "utf8"), "the skill Claude Code has\n", "a skill that is there stays as it is");
 
   withPrograms(tia, ".hermes");
@@ -157,6 +159,6 @@ test("A-20: each program that gets an agent gets the Handoff skills, from the co
 
   const uma = machine("uma");
   withPrograms(uma, ".claude", ".codex");
-  assert.match(await setUp(uma, "uma@acme.test"), /\nClaude Code and Codex have no Handoff skill, and this machine has no copy of it\.\nTo install it, run the Handoff install command again\.\n/);
-  assert.equal(existsSync(skillOf(uma, ".agents")), false);
+  assert.match(await setUp(uma, "uma@acme.test"), /\nClaude Code has no Handoff skill, and this machine has no copy of it\.\nTo install it, run the Handoff install command again\.\n/);
+  assert.equal(existsSync(join(uma.userHome, ".agents")), false);
 });

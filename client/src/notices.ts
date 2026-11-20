@@ -2,7 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { join } from "node:path";
-import { appProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, logFailure, only, out, plural, PROGRAMS, readStdin, readyAsMachine, RelayError, tidyCodexSkills, VERSION, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
+import { appProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, logFailure, only, out, plural, PROGRAMS, readStdin, readyAsMachine, RelayError, VERSION, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 import { codexPluginOn } from "./codex.ts";
 import { claudePluginOn, tidyClaudeSkills } from "./claude.ts";
 import { listInbox } from "./inbox.ts";
@@ -648,7 +648,7 @@ function targets(): Target[] {
   const codex = process.env.CODEX_HOME || join(homedir(), ".codex");
   return [
     { name: "Claude Code", harness: "claude", dir: claude, file: join(claude, "settings.json"), canWake: true, plugin: claudePluginOn, marketplaceInCopy: [".claude-plugin", "marketplace.json"], tidySkills: tidyClaudeSkills },
-    { name: "Codex", harness: "codex", dir: codex, file: join(codex, "hooks.json"), canWake: false, plugin: codexPluginOn, marketplaceInCopy: [".agents", "plugins", "marketplace.json"], tidySkills: tidyCodexSkills },
+    { name: "Codex", harness: "codex", dir: codex, file: join(codex, "hooks.json"), canWake: false, plugin: codexPluginOn, marketplaceInCopy: [".agents", "plugins", "marketplace.json"], tidySkills: () => null },
   ];
 }
 

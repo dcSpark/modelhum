@@ -104,23 +104,21 @@ if [ "$os" = linux ]; then
   echo "ok: a Linux machine without a desktop gets the client and no app"
 fi
 
-for folder in .claude/skills .agents/skills; do
-  cmp -s skill/SKILL.md "$work/home/$folder/handoff/SKILL.md"
-  for name in create-channel-here connect-to-channel; do cmp -s "skill/$name.SKILL.md" "$work/home/$folder/$name/SKILL.md"; done
-done
+cmp -s skill/SKILL.md "$work/home/.claude/skills/handoff/SKILL.md"
+for name in create-channel-here connect-to-channel; do cmp -s "skill/$name.SKILL.md" "$work/home/.claude/skills/$name/SKILL.md"; done
 for file in SKILL.md create-channel-here.SKILL.md connect-to-channel.SKILL.md; do cmp -s "skill/$file" "$work/home/.handoff/$file"; done
-if [ -e "$work/home/.hermes" ]; then
-  echo "FAILED: a skill folder was made for a program that is not on the machine" >&2
+if [ -e "$work/home/.hermes" ] || [ -e "$work/home/.agents" ]; then
+  echo "FAILED: a skill folder was made for a program that is not on the machine, or in ~/.agents for Codex" >&2
   exit 1
 fi
-echo "ok: the client and the three skills were installed for both programs, and the installer kept the skills"
+echo "ok: the client and the three skills were installed for Claude Code, none in ~/.agents for Codex, and the installer kept the skills"
 
 HOME="$work/home3" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh >/dev/null
-cmp -s skill/SKILL.md "$work/home3/.agents/skills/handoff/SKILL.md"
+cmp -s skill/SKILL.md "$work/home3/.grok/skills/handoff/SKILL.md"
 cmp -s skill/SKILL.md "$work/home3/.hermes/skills/handoff/SKILL.md"
 HOME="$work/home4" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh >/dev/null
 cmp -s skill/SKILL.md "$work/home4/.agents/skills/handoff/SKILL.md"
-if [ -e "$work/home3/.claude" ] || [ -e "$work/home4/.claude" ] || [ -e "$work/home4/.hermes" ]; then
+if [ -e "$work/home3/.claude" ] || [ -e "$work/home3/.agents" ] || [ -e "$work/home4/.claude" ] || [ -e "$work/home4/.hermes" ]; then
   echo "FAILED: a skill folder was made for a program that is not on the machine" >&2
   exit 1
 fi
@@ -128,7 +126,7 @@ HOME="$work/home5" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh | 
 echo "ok: Grok, Muse and Hermes get the skill where they read it, and a machine with none gets only the client"
 mkdir -p "$work/home9"
 said=$(HOME="$work/home9" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh --harness grok)
-if [ ! -e "$work/home9/.agents/skills/handoff/SKILL.md" ] || [ -e "$work/home9/.claude/skills" ]; then
+if [ ! -e "$work/home9/.grok/skills/handoff/SKILL.md" ] || [ -e "$work/home9/.claude/skills" ] || [ -e "$work/home9/.agents" ]; then
   echo "FAILED: --harness grok did not install the skill where Grok reads it, alone" >&2
   exit 1
 fi
@@ -190,7 +188,10 @@ if [ -z "$finished" ]; then
 fi
 "$work/home11/.handoff/bin/handoff" version >/dev/null
 cmp -s skill/SKILL.md "$work/home11/.claude/skills/handoff/SKILL.md"
-cmp -s skill/SKILL.md "$work/home11/.agents/skills/handoff/SKILL.md"
+if [ -e "$work/home11/.agents" ]; then
+  echo "FAILED: --harness codex put a skill in ~/.agents" >&2
+  exit 1
+fi
 echo "ok: two installs at once into one home both finish"
 echo tampered >> "$work/release/$asset"
 if HOME="$work/home2" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh 2>/dev/null; then
