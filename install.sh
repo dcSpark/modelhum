@@ -465,7 +465,7 @@ else
   echo "  $DIR/bin/handoff notices on"
 fi
 # A watcher that was running before this install still runs the old client.
-if [ -e "$HOME/Library/LaunchAgents/io.dcspark.handoff.watch.plist" ] || [ -e "$HOME/.config/systemd/user/handoff-watch.service" ]; then
+if [ -e "$HOME/Library/LaunchAgents/io.dcspark.handoff.watch.plist" ] || [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/handoff-watch.service" ]; then
   echo
   echo "The background watcher still runs the old version."
   echo "To restart it, run:"

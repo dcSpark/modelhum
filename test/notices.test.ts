@@ -291,6 +291,17 @@ test("watch install writes a service definition for this system, and notices off
   assert.match(await nora.ok(["notices", "status"], undefined, dry), /\nWatcher: not running\.\n$/);
 });
 
+test("on Linux, the watcher's unit goes where systemd looks for it: under XDG_CONFIG_HOME when it is set", { skip: process.platform !== "linux" && "systemd is on Linux only" }, async () => {
+  const config = join(nora.userHome, "elsewhere");
+  const moved = { HANDOFF_SERVICE_DRY_RUN: "1", XDG_CONFIG_HOME: config };
+  await nora.ok(["watch", "install"], undefined, moved);
+  assert.ok(existsSync(join(config, "systemd", "user", "handoff-watch.service")), "the unit is under XDG_CONFIG_HOME");
+  assert.equal(existsSync(join(nora.userHome, ".config", "systemd", "user", "handoff-watch.service")), false, "and not under ~/.config");
+  assert.match(await nora.ok(["notices", "status"], undefined, moved), /\nWatcher: not running, starts at login\.\n$/);
+  await nora.ok(["notices", "off"], undefined, moved);
+  assert.equal(existsSync(join(config, "systemd", "user", "handoff-watch.service")), false);
+});
+
 test("on a Mac, a watcher that launchd does not start says why, and outside the login session it starts at the next login", { skip: process.platform !== "darwin" && "launchd is on macOS only" }, async () => {
   // A stand-in launchctl, so that nothing starts. It answers as launchd does in a shell outside
   // the Mac's login session, as over SSH: the gui domain takes no new service.

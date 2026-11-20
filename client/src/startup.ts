@@ -3,7 +3,9 @@
 //
 //   macOS    a launchd agent, in ~/Library/LaunchAgents
 //   Linux    the watcher is a systemd user service, in ~/.config/systemd/user. The app is an
-//            entry in ~/.config/autostart, which the desktop starts when the person logs in
+//            entry in ~/.config/autostart, which the desktop starts when the person logs in.
+//            Both are under $XDG_CONFIG_HOME instead when it is set, where systemd and the
+//            desktop look then
 //   Windows  a value under the person's Run key in the registry
 //
 // With HANDOFF_SERVICE_DRY_RUN set, a definition is written or removed and nothing is started
@@ -147,6 +149,9 @@ function launchd(label: string, definition: () => string): AtLogin {
 
 // ---- Linux ---------------------------------------------------------------------------------
 
+/** The person's settings folder: $XDG_CONFIG_HOME, else ~/.config. systemd and the desktop look for user units and autostart entries in it. */
+const configHome = () => process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
+
 function systemdUnit(command: string[]): string {
   const quote = (part: string) => `"${part.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
   const env = process.env.HANDOFF_HOME ? `Environment=${quote(`HANDOFF_HOME=${process.env.HANDOFF_HOME}`)}\n` : "";
@@ -165,7 +170,7 @@ WantedBy=default.target
 }
 
 function systemd(unit: string, definition: () => string): AtLogin {
-  const file = join(homedir(), ".config", "systemd", "user", unit);
+  const file = join(configHome(), "systemd", "user", unit);
   return {
     where: file,
     installed: () => existsSync(file),
@@ -197,7 +202,7 @@ const desktopQuote = (part: string) => `"${part.replace(/[\\"`$]/g, (c) => (c ==
 
 /** An entry that the desktop starts when the person logs in. It is not stopped by removing it. */
 function autostart(entry: string, name: string, command: string[]): AtLogin {
-  const file = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "autostart", entry);
+  const file = join(configHome(), "autostart", entry);
   const home = process.env.HANDOFF_HOME ? `env ${desktopQuote(`HANDOFF_HOME=${process.env.HANDOFF_HOME}`)} ` : "";
   return {
     where: file,
