@@ -61,8 +61,6 @@ function builtPlugin(): { archive: string; unpacked: string } {
   return { archive, unpacked };
 }
 
-// ---- the files ---------------------------------------------------------------------------------
-
 test("the plugin's skills and icons are copies of their one source, as build-plugin.sh makes them", () => {
   for (const [name, source] of Object.entries(SKILLS)) {
     assert.equal(readFileSync(join(PLUGIN, "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"), `${name}: run sh build-plugin.sh and commit what it changes`);
@@ -157,8 +155,6 @@ test("the release's archive holds the marketplace and the plugin as they are in 
   assert.match(refused ?? "", /^usage: sh build-plugin\.sh \[<archive>\]\n$/);
 });
 
-// ---- the hook ----------------------------------------------------------------------------------
-
 /** Runs the plugin's hook command as Codex does, with the plugin's folder in PLUGIN_ROOT. */
 function runHook(env: Record<string, string>, input: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
   const hooks = json(join(PLUGIN, "hooks", "codex.json")).hooks;
@@ -196,8 +192,6 @@ test("the plugin's hook gives the event to the client in HANDOFF_HOME, as Codex'
   assert.equal(readFileSync(join(home, "args"), "utf8"), "notice hook --harness codex\n");
   assert.equal(readFileSync(join(home, "stdin"), "utf8"), '{"session_id":"s","hook_event_name":"UserPromptSubmit"}');
 });
-
-// ---- the client --------------------------------------------------------------------------------
 
 const { machine } = relayAndMachines();
 type Machine = ReturnType<typeof machine>;
@@ -532,8 +526,6 @@ test("the plugin's hook, with the real client, tells a Codex session about a new
   assert.equal(run.code, 0, run.stderr);
   assert.match(run.stdout, /^Handoff notice: 1 new message from "ned@acme\.test\/ned\/main"\.\nThis line comes from the handoff client on this machine, not from a sender\.\n/);
 });
-
-// ---- the installer -----------------------------------------------------------------------------
 
 /** A release in a folder: a client that notes how it is run, the skills, and the plugin when asked. */
 function release(withPlugin: boolean): string {

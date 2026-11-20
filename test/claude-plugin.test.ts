@@ -43,8 +43,6 @@ const PATH_WITHOUT_CLAUDE = (process.env.PATH ?? "")
   .filter((folder) => folder !== "" && !existsSync(join(folder, "claude")))
   .join(delimiter);
 
-// ---- the files ---------------------------------------------------------------------------------
-
 test("the marketplace lists the plugin as Claude Code reads one, and the manifest names Claude Code's own hooks file", () => {
   const marketplace = json(join(REPO, ".claude-plugin", "marketplace.json"));
   assert.equal(marketplace.name, "handoff", "the same name as Codex's marketplace, so both call the plugin handoff@handoff");
@@ -148,8 +146,6 @@ function builtPlugin(): { archive: string; unpacked: string } {
   return { archive, unpacked };
 }
 
-// ---- the hook script ---------------------------------------------------------------------------
-
 /** Runs one of the plugin's hook commands as Claude Code does: through sh, with the plugin's folder in CLAUDE_PLUGIN_ROOT. */
 function runHook(event: string, at: number, env: Record<string, string>, input: string, pluginRoot = PLUGIN): Promise<{ code: number | null; stdout: string; stderr: string }> {
   const groups = json(join(PLUGIN, "hooks", "claude.json")).hooks[event] as { hooks: { command: string }[] }[];
@@ -240,8 +236,6 @@ test("with the real client, the plugin's hooks tell a Claude Code session about 
   assert.equal(JSON.parse(gate.stdout).hookSpecificOutput.permissionDecision, "deny");
   assert.match(JSON.parse(gate.stdout).hookSpecificOutput.permissionDecisionReason, /^A Handoff message started this turn while the person was away\./);
 });
-
-// ---- the client: handoff plugin ----------------------------------------------------------------
 
 /**
  * A stand-in for Claude Code's claude command, first on PATH. It notes each call, and writes what
@@ -357,7 +351,7 @@ test("handoff plugin: install and update add the plugin to Claude Code with its 
       "It gives Claude Code the Handoff skills, and hooks that tell a session about new messages when it starts and at each prompt, and wake an idle session when one arrives.\n" +
       `Removed the Handoff hooks from ${settings}, because the plugin has the same hooks.\n` +
       `Removed the Handoff skills from ${skills}, because the plugin has them.\n` +
-      "\nNew Claude Code sessions get the plugin.\nIn a session that is open now, run /reload-plugins.\nIts skills are /handoff:handoff, /handoff:create-channel-here and /handoff:connect-to-channel.\n",
+      "\nNew Claude Code sessions get the plugin.\n\nTo get it in a session that is open now, run there:\n  /reload-plugins\n",
   );
   assert.deepEqual(claude.calls(eve), [`plugin marketplace add ${folder}`, "plugin install handoff@handoff"]);
   const after = json(settings);
@@ -438,8 +432,6 @@ test("handoff plugin: a marketplace from another source is kept, and install fro
   assert.equal((await fay.run(["plugin", "install", "--only", "grok"])).code, 1);
 });
 
-// ---- the client: notices -----------------------------------------------------------------------
-
 test("notices with the plugin on: Claude Code gets its hooks from the plugin, an idle session still wakes, and off cannot take them away", { skip: onWindows }, async () => {
   const gus = machine("gus");
   await gus.ok(["setup", "--email", "gus@acme.test", "--name", "Gus"]);
@@ -492,8 +484,6 @@ test("notices with the plugin on: Claude Code gets its hooks from the plugin, an
   assert.match(await gus.ok(["notices", "on", "--only", "claude"]), /^Claude Code: notices are on in /);
   assert.equal(ourHooks(), 7);
 });
-
-// ---- the installer -----------------------------------------------------------------------------
 
 /** A release in a folder: a client that notes how it is run, the skills, and the plugin. */
 function release(): string {

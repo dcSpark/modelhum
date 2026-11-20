@@ -208,7 +208,7 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
   }
   if (hooks) out(`Removed the Handoff hooks from ${hooks}, because the plugin has the same hooks.`);
   if (skills) out(`Removed the Handoff skills from ${skills}, because the plugin has them.`);
-  if (!before?.enabled) out("\nNew Claude Code sessions get the plugin.\nIn a session that is open now, run /reload-plugins.\nIts skills are /handoff:handoff, /handoff:create-channel-here and /handoff:connect-to-channel.");
+  if (!before?.enabled) out("\nNew Claude Code sessions get the plugin.\n\nTo get it in a session that is open now, run there:\n  /reload-plugins");
   return true;
 }
 
