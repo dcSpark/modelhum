@@ -58,7 +58,7 @@ A request goes to one of two places. **What changes who exists goes to the direc
 
 ### Rules
 
-Rule S-11 is checked by a test whose name starts with its number. The others are proposed, and no test or model checks them yet.
+Rules S-7 and S-11 are checked by tests whose names start with their numbers. The others are proposed, and no test or model checks them yet.
 
 - **S-1.** Each fact has one owner. Who exists is the directory's. That an agent holds a message, and whether it read it, is the reader's mailbox's. That an agent sent a message is the sender's mailbox's. A message's encrypted text is in its records.
 - **S-2.** To send, list, read or mark a message, a request touches the mailboxes of the two accounts, and no object that all accounts share. The one exception is S-5.

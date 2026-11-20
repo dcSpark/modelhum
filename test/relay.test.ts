@@ -2512,3 +2512,21 @@ test("front page: settings are shown as text, a relay without the installer offe
   assert.match(steps, /this relay cannot read them/);
   assert.match(steps, /--invite <token>\n.*It waits until the person approves it on the machine that made the line\./);
 });
+
+test("S-7: a send through the edge is refused in the order it always was: the protocol, then the token, then the body", async () => {
+  const { relay, join } = start();
+  const ana = await join("ana@acme.test");
+  const unknown = `hk_${"A".repeat(43)}`;
+  const send = async (token: string, body: string, headers: Record<string, string> = PROTOCOL_HEADER) => {
+    const response = await relay.handle(new Request("https://relay.test/v1/messages", { method: "POST", headers: { ...headers, authorization: `Bearer ${token}` }, body }));
+    return [response.status, ((await response.json()) as Fields).error];
+  };
+  const tooLarge = JSON.stringify({ sealed: { text: "x".repeat(LIMITS.requestBytes) } });
+
+  assert.deepEqual(await send(unknown, "not JSON", {}), [426, "update_required"]);
+  for (const body of ["not JSON", "[]", tooLarge, "{}"]) assert.deepEqual(await send(unknown, body), [401, "unauthorized"], body.slice(0, 20));
+  assert.deepEqual(await send(ana, "not JSON"), [400, "bad_json"]);
+  assert.deepEqual(await send(ana, "[]"), [400, "bad_json"]);
+  assert.deepEqual(await send(ana, tooLarge), [413, "too_large"]);
+  assert.deepEqual(await send(ana, "{}"), [400, "bad_sealed"]);
+});
