@@ -134,6 +134,18 @@ type Machine = ReturnType<typeof machine>;
 const environment = (who: Machine, token: string, extra: Record<string, string> = {}) =>
   who.env({ HANDOFF_APP_PERSON_TOKEN: token, HANDOFF_BIN: [BIN, ...BIN_ARGS].join("\n"), HANDOFF_APP: appFor(relay.root), HANDOFF_SERVICE_DRY_RUN: "1", ...extra });
 
+/**
+ * What the built app needs of this run's own environment besides a test machine's: on Linux the
+ * display, its key, the session bus, and how WebKit draws there, which app/build/app-tests.sh
+ * sets up. Other systems have none of them, and get nothing more.
+ */
+const display = () =>
+  Object.fromEntries(
+    ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "WEBKIT_DISABLE_DMABUF_RENDERER", "WEBKIT_DISABLE_COMPOSITING_MODE", "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"]
+      .filter((name) => process.env[name])
+      .map((name) => [name, process.env[name]]),
+  );
+
 /** Runs the app once, the way a test stands in for a person at the window: `--do <action> [<value>...]`. */
 async function run(who: Machine, token: string, args: string[], extra: Record<string, string> = {}): Promise<{ code: number; out: string; err: string }> {
   const env = environment(who, token, extra);
@@ -146,7 +158,7 @@ async function run(who: Machine, token: string, args: string[], extra: Record<st
     // ended. So a run is over when the app exits, and one that takes more than a minute is ended
     // with all of them, as the group it leads.
     const group = process.platform !== "win32";
-    const child = spawn(programOf(BUILT), args, { env: env as NodeJS.ProcessEnv, detached: group, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(programOf(BUILT), args, { env: { ...display(), ...env } as NodeJS.ProcessEnv, detached: group, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     let err = "";
     child.stdout.setEncoding("utf8").on("data", (part: string) => (out += part));
