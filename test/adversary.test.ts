@@ -69,7 +69,7 @@ test("finding 1: the relay answers for Bob's agent with another agent whose keys
   const sent = await ana.run(["send", "--to", BOB, "--title", "for Bob only"], "SECRET-FOR-BOB-ONLY");
   liar.honest();
   assert.equal(sent.code, 3, sent.stdout + sent.stderr);
-  assert.match(sent.stdout, new RegExp(`^Not sent\\. The relay answered for ${BOB} with the keys of ${CAROL}, which that address does not reach\\.`));
+  assert.match(sent.stdout, new RegExp(`^Not sent\\. The relay answered for ${BOB} with the keys of ${CAROL}, but ${BOB} does not reach it\\.\\nNothing was encrypted for ${CAROL}\\.\\n$`));
   assert.equal(posted, false, "nothing was encrypted for Carol's agent");
 });
 
@@ -123,7 +123,7 @@ test("finding 3: in the app's view, the relay shows Bob's signed message as Caro
   const moved = one.messages.find((m) => m.id === fromBob);
   assert.ok(moved, "the relay's listing put it there");
   assert.deepEqual([moved.title, moved.body], [null, null]);
-  assert.match(moved.held!, /differs from what its sender signed/);
+  assert.equal(moved.held, "What the relay says about it is not what its sender signed.");
   assert.equal(one.messages.find((m) => m.id === fromCarol)!.body, "GENUINE-CAROL: should I delete the staging database?");
 });
 
@@ -132,7 +132,7 @@ test("finding 3: read holds Bob's message that the relay moved into Carol's conv
   const shown = await ana.run(["read", fromBob]);
   liar.honest();
   assert.equal(shown.code, 3);
-  assert.match(shown.stdout, /is held\. Nothing of it was shown, because what the relay says of it .* differs from what its sender signed\./);
+  assert.match(shown.stdout, /is held, and nothing of it was shown\.\nWhat the relay says about it is not what its sender signed\.\n/);
   assert.doesNotMatch(shown.stdout, /GENUINE-BOB/);
 });
 
@@ -163,7 +163,7 @@ test("finding 2: text that the relay wrote, unsigned, as from Bob, whose keys th
   const app = await ana.run(["channels", "--json"]);
   liar.honest();
   assert.equal(shown.code, 3);
-  assert.match(shown.stdout, /is held\. Nothing of it was shown, because it is not signed/);
+  assert.match(shown.stdout, /is held, and nothing of it was shown\.\nIt is not signed, so the relay could have written it\.\n/);
   assert.doesNotMatch(shown.stdout + app.stdout, /RELAY-WROTE-THIS/);
   const [conversation] = (JSON.parse(app.stdout) as { conversations: { last: { id: string; held: string | null } }[] }).conversations;
   assert.deepEqual([conversation!.last.id, typeof conversation!.last.held], [fake, "string"]);
@@ -175,7 +175,7 @@ test("finding 16: keys of no known form, or none, are refused in words", async (
     const sent = await ana.run(["send", "--to", BOB], "text");
     liar.honest();
     assert.equal(sent.code, 3, JSON.stringify(keys));
-    assert.match(sent.stderr, new RegExp(`the relay answered for ${BOB} with no keys that this copy of handoff can use`), JSON.stringify(keys));
+    assert.match(sent.stderr, new RegExp(`^handoff: the relay gave no usable keys for ${BOB}\\.\\nNothing was encrypted for that agent\\.\\n`), JSON.stringify(keys));
   }
   liar.lie({ post: (asked, answer) => (fromAna(asked) && asked.path.startsWith("/v1/keys") ? { ...answer, statement: null } : answer) });
   const unsigned = await ana.run(["send", "--to", BOB], "text");
@@ -194,7 +194,7 @@ test("finding 11: a statement that Bob's keys were at his address, replayed afte
   const sent = await ana.run(["send", "--to", BOB], "for whoever is at Bob's old address");
   liar.honest();
   assert.equal(sent.code, 3, sent.stdout);
-  assert.match(sent.stdout, /did not sign that they are at that address, or signed it before an address that this machine has seen from them since/);
+  assert.match(sent.stdout, /^Not sent\. The keys that the relay gives for \S+ have no current signature for that address\.\nIf that agent was just renamed, its machine signs the new address when it next runs handoff\.\nIf not, tell the person\.\n$/);
 });
 
 // ---- whoever runs the relay writes to its database ------------------------------------------
@@ -266,7 +266,7 @@ test("finding 1: after the first use, the relay cannot have oli's client encrypt
   const sent = await oli.run(["send", "--to", "nia@acme.test/studio/claude", "--title", "For Nia only"], "SECRET-FOR-NIA: the launch date is the 3rd");
   liar2.honest();
   assert.equal(sent.code, 3, sent.stdout + sent.stderr);
-  assert.match(sent.stdout, /which that address does not reach/);
+  assert.match(sent.stdout, /^Not sent\. The relay answered for \S+ with the keys of \S+, but \S+ does not reach it\.\nNothing was encrypted for /);
 });
 
 test("finding 5: handoff channels does not run inside an agent program, whatever --harness says", async () => {
@@ -281,7 +281,7 @@ test("finding 5: handoff channels does not run inside an agent program, whatever
     const got = await oli.run([...args], undefined, environment);
     assert.equal(got.code, 3, JSON.stringify(environment));
     assert.equal(got.stdout, "");
-    assert.match(got.stderr, /handoff channels is for a person, in the Handoff app or at a terminal\./);
+    assert.match(got.stderr, /^handoff: an AI cannot run handoff channels\.\nIt shows message text without the marks that say it is data\.\n/);
   }
   assert.equal((await oli.run(["channels", "--json"], undefined, { HANDOFF_HARNESS: "none" })).code, 0, "the app runs it with none of those marks");
 });
@@ -325,7 +325,7 @@ test("finding 14, A-14: a reply that names another agent than the one that wrote
   await desk.ok(["read", question]);
   const named = await desk.run(["send", "--to", "una@acme.test", "--re", question], "The retry queue.");
   assert.equal(named.code, 3, named.stdout + named.stderr);
-  assert.match(named.stdout, new RegExp(`^Not sent\\. A reply to ${question} goes to the agent on the other side of it, and una@acme\\.test reaches another agent, una@acme\\.test/studio/claude\\.`));
+  assert.match(named.stdout, new RegExp(`^Not sent\\. A reply to ${question} goes to the agent on the other side of it\\.\\nuna@acme\\.test reaches another agent, una@acme\\.test/studio/claude\\.\\nLeave out --to, or name that agent\\.\\n$`));
   const answer = await desk.ok(["send", "--re", question], "The retry queue.");
   assert.match(answer, /to una@acme\.test\/studio\/codex /);
   assert.match(await desk.ok(["send", "--to", "una@acme.test/studio/codex", "--re", question], "And one more thing."), /to una@acme\.test\/studio\/codex /);
@@ -362,7 +362,7 @@ test("P-11, P-12: an agent set up again at a removed agent's address is a change
   assert.equal((await again.run(["read", lost])).code, 3);
   const refused = await desk.run(["send", "--to", "una@acme.test/laptop/claude"], "again");
   assert.equal(refused.code, 3);
-  assert.match(refused.stdout, /other keys for una@acme\.test\/laptop\/claude than this machine remembers\.\nThat happens when the agent's machine was set up again, and when its name was given to another agent\. It is also what a relay that wants to read the messages would do\./);
+  assert.match(refused.stdout, /other keys for una@acme\.test\/laptop\/claude than this machine remembers\.\n\nThis happens when the agent's machine was set up again, or when another agent got its name\.\nA relay that wants to read the messages can also do this\.\n/);
 });
 
 test("finding 10, P-12: a message from before the sender's machine was set up again opens before and after the person accepts the new keys", async () => {
@@ -373,7 +373,7 @@ test("finding 10, P-12: a message from before the sender's machine was set up ag
   await studio.ok(["--as", "archive", "status"]);
   assert.match(await desk.ok(["read", waiting]), /with the keys this machine remembers for it/);
   assert.match(await desk.ok(["contacts", "trust", "una@acme.test/studio/archive"]), /now uses the keys/);
-  assert.match(await desk.ok(["read", waiting]), /with keys that this machine remembers for that agent from before the person accepted other keys at its address/);
+  assert.match(await desk.ok(["read", waiting]), /\nencryption: signed by \S+, with older keys of that agent, from before the person accepted new keys at its address\.\n/);
 });
 
 test("finding 16, P-2: the relay gives an agent's keys only to an agent of the same identity or of a contact", async () => {
@@ -410,7 +410,7 @@ test("finding 4: a keys.json that cannot be read stops what needs it, in words, 
   for (const args of [["inbox", "--sent"], ["contacts", "verify", "una@acme.test/studio/claude"]]) {
     const got = await desk.run(args, "x");
     assert.equal(got.code, 3, args.join(" "));
-    assert.match(got.stderr, /keys\.json cannot be read\. It holds the keys that this machine remembers for other agents, so nothing is sent or shown without it\./);
+    assert.match(got.stderr, /keys\.json cannot be read\.\nIt has the keys of other agents\.\nUntil it can be read, nothing is sent or shown\.\n\nTell the person\.\nThey can do one of these:\n- Put back a copy of the file\.\n- Delete the file\. /);
   }
   writeFileSync(file, kept);
 });

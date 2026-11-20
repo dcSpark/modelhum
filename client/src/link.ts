@@ -17,7 +17,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { platform } from "node:os";
 import { join } from "node:path";
-import { api, enrollLocked, Exit, EXIT, giveSkill, home, loadStored, locked, newMachineId, out, PROGRAMS, RelayError, tellSkill, unmarked, who, writeAtomic, type NewAgents, type Stored } from "./lib.ts";
+import { api, enrollLocked, Exit, EXIT, giveSkill, home, loadStored, locked, newMachineId, NEXT, out, PROGRAMS, RelayError, tellSkill, unmarked, who, writeAtomic, type NewAgents, type Stored } from "./lib.ts";
 
 /** An agent that the machine asks for, and the program on it that the agent is for. */
 export interface AskedAgent {
@@ -94,7 +94,7 @@ const isKept = (link: Link) => kept()?.links.some((other) => other.poll === link
 const covers = (link: Link, relay: string, asked: Asked) =>
   link.relay === relay && link.device === asked.device && link.chosen === asked.chosen && link.agents.some((a) => a.agent === asked.agents[0]!.agent);
 
-const DECLINED = "the person declined this machine's request in the browser, so nothing was set up. To ask again, run: handoff setup";
+const DECLINED = "the person declined this machine's request in the browser.\nNothing was set up.\n\nTo ask again, run:\n  handoff setup";
 
 async function poll(link: Link): Promise<Answer | null> {
   try {
@@ -145,7 +145,10 @@ async function settleLink(link: Link, machine: string): Promise<Outcome | null> 
     const all = removed === answer.agents.length;
     throw new Exit(
       EXIT.refused,
-      `this machine was set up as ${here.email}/${here.device ?? ""} while this request waited, and ${answer.email} approved this one as ${addresses}. ${all ? "Those agents were removed again." : `Nothing of them is kept on this machine. ${answer.email} can remove them with handoff agents remove, on a machine of theirs.`} For an agent of this machine, run: handoff agents add`,
+      `this machine was set up as ${here.email}/${here.device ?? ""} while this request waited.\n` +
+        `${answer.email} approved this request as ${addresses}.\n` +
+        `${all ? "The relay removed those agents again." : `This machine did not keep them.\n${answer.email} can remove them on another machine with handoff agents remove.`}\n\n` +
+        "To add an agent to this machine, run:\n  handoff agents add",
     );
   }
   // Each program that got an agent gets the skill too, as one that came after the install has none (rule A-20).
@@ -243,34 +246,37 @@ export async function setupInBrowser(relay: string, asked: Asked, wait: number |
   if (ended.state === "elsewhere") {
     // Another setup on this machine collected the request, or saw it end.
     const stored = loadStored();
-    if (!stored) throw new Exit(EXIT.refused, "the request ended in another handoff setup on this machine before it set anything up. To ask again, run: handoff setup");
+    if (!stored) throw new Exit(EXIT.refused, "another handoff setup on this machine ended the request.\nNothing was set up.\n\nTo ask again, run:\n  handoff setup");
     if (!stored.agents[mine.agent]) {
-      throw new Exit(EXIT.refused, `this machine is set up as ${stored.email}/${stored.device ?? ""}, and the person approved no agent for ${programName(mine)}. To add one, run: handoff agents add`);
+      throw new Exit(EXIT.refused, `this machine is set up as ${stored.email}/${stored.device ?? ""}, but the person approved no agent for ${programName(mine)}.\n\nTo add one, run:\n  handoff agents add`);
     }
-    out(`Ready. You are ${who({ email: stored.email, name: stored.name, address: `${stored.email}/${stored.device}/${mine.agent}` })} on ${relay}.`);
-    out("Next: handoff contacts add <colleague's email>");
+    out(`Ready. You are ${who({ email: stored.email, name: stored.name, address: `${stored.email}/${stored.device}/${mine.agent}` })} on ${relay}.\n`);
+    out(NEXT);
     return;
   }
   const { made } = ended;
   const own = made.agents.find((a) => a.agent === mine.agent);
   const others = made.agents.filter((a) => a !== own).map((a) => `${a.address} for ${programName(link.agents.find((b) => b.agent === a.agent)!)}`);
   if (own) out(`Ready. You are ${who({ email: made.email, name: made.name, address: own.address })} on ${relay}.`);
-  else out(`Ready. The person approved no agent for ${programName(mine)}, so this program has none yet. To add one, run: handoff agents add`);
-  if (others.length > 0) out(`This machine also has ${listed(others)}.`);
+  else out(`This machine is set up, but the person approved no agent for ${programName(mine)}.\nTo add one, run:\n  handoff agents add`);
+  if (others.length > 0) out(`\nThis machine also has these agents:\n${others.map((other) => `  ${other}`).join("\n")}`);
   tellSkill(ended.skills);
   if (made.device !== asked.device) {
-    out(`This machine is the device ${made.device}, because ${asked.device} is another machine of yours. If ${asked.device} was this machine before it was set up again, remove it with handoff devices remove ${asked.device}, then take its name with handoff devices rename ${asked.device}`);
+    out(`\nThis machine is the device ${made.device}, because another machine of yours is ${asked.device}.`);
+    out(`If ${asked.device} was this machine before a new setup, take the name back with:\n  handoff devices remove ${asked.device}\n  handoff devices rename ${asked.device}`);
   }
-  out("Next: handoff contacts add <colleague's email>");
+  out(`\n${NEXT}`);
 }
 
 async function approval(link: Link, machine: string, expires: number, fresh: boolean, wait: number | undefined): Promise<Exclude<Outcome, { state: "waiting" }>> {
   // The code goes after # in the address, so it stays in the browser and reaches no server's log.
   const opened = fresh && openInBrowser(`${link.page}#${link.code}`);
-  out(`To set up ${listed(link.agents.map(programName))} on this machine, the person signs in at ${link.relay} and approves it.`);
-  if (opened) out(`The page is open in this machine's browser. If it is not, open ${link.page} in a browser, on this or any other device, sign in, and enter the code ${link.code}`);
-  else out(`Open ${link.page} in a browser, on this or any other device, sign in, and enter the code ${link.code}`);
-  out(`The code works once, until ${clock(expires)} UTC. Enter it only on that page.`);
+  out(`To set up ${listed(link.agents.map(programName))} on this machine, the person approves it in a browser.\n`);
+  if (opened) out("The page is open in this machine's browser.\nIf it is not, open this page on any device:");
+  else out("Open this page on any device:");
+  out(`  ${link.page}`);
+  out(`Sign in, and enter this code:\n  ${link.code}`);
+  out(`The code works once, until ${clock(expires)} UTC.\nEnter it only on that page.\n`);
   out("Waiting for the person to approve...");
   const seconds = wait ?? (process.stdin.isTTY ? Infinity : 60);
   const until = Date.now() + seconds * 1000;
@@ -278,12 +284,12 @@ async function approval(link: Link, machine: string, expires: number, fresh: boo
     if (Date.now() >= until) {
       throw new Exit(
         EXIT.refused,
-        `nobody approved within ${seconds} seconds. The code ${link.code} works until ${clock(expires)} UTC. When the person has approved it at ${link.page}, run handoff setup again, which then finishes.`,
+        `nobody approved this machine within ${seconds} seconds.\nThe code ${link.code} works until ${clock(expires)} UTC.\n\nWhen the person has approved it at ${link.page}, run:\n  handoff setup`,
       );
     }
     await sleep(Math.min(POLL_MS, until - Date.now()));
     const outcome = await locked(async () => (isKept(link) ? ((await settleLink(link, machine)) ?? "expired") : ({ state: "elsewhere" } as const)));
-    if (outcome === "expired") throw new Exit(EXIT.refused, `the code ${link.code} expired before anyone approved it. Run handoff setup again for a new one.`);
+    if (outcome === "expired") throw new Exit(EXIT.refused, `the code ${link.code} expired before anyone approved it.\n\nTo get a new code, run:\n  handoff setup`);
     if (outcome.state !== "waiting") return outcome;
   }
 }

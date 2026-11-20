@@ -86,21 +86,25 @@ while [ $# -gt 0 ]; do
     --harness) HARNESS="${2:-}"; shift 2 || shift ;;
     --ai-name) AI_NAME="${2:-}"; shift 2 || shift ;;
     --computer-name) COMPUTER_NAME="${2:-}"; shift 2 || shift ;;
-    *) echo "handoff: the installer takes --join <token>, --harness <program>, --ai-name <name> and --computer-name <name>, not $1" >&2; exit 1 ;;
+    *) printf 'handoff: the installer does not take %s.\nIt takes --join <token>, --harness <program>, --ai-name <name> and --computer-name <name>.\n' "$1" >&2; exit 1 ;;
   esac
 done
 if [ -n "$JOIN" ] && ! printf '%s' "$JOIN" | grep -Eq '^hi_[A-Za-z0-9_-]{22}\.[0-9A-HJKMNP-TV-Z]{16}$'; then
-  echo "handoff: $JOIN is not an invite. It is hi_, 22 letters and digits, a dot, and 16 more, as the line from the Handoff app has it." >&2
+  echo "handoff: $JOIN is not an invite." >&2
+  echo "An invite is hi_, 22 letters and digits, a dot, and 16 more, as in the line from the Handoff app." >&2
   exit 1
 fi
 for name in "$AI_NAME" "$COMPUTER_NAME"; do
   if [ -n "$name" ] && ! printf '%s' "$name" | grep -Eq '^[a-z0-9]([a-z0-9-]{0,22}[a-z0-9])?$'; then
-    echo "handoff: $name is not a name. A name is 1 to 24 lower-case letters, digits, or hyphens, and does not start or end with a hyphen." >&2
+    echo "handoff: $name is not a name." >&2
+    echo "A name is 1 to 24 lower-case letters, digits, or hyphens." >&2
+    echo "It does not start or end with a hyphen." >&2
     exit 1
   fi
 done
 if [ -z "$JOIN" ] && { [ -n "$AI_NAME" ] || [ -n "$COMPUTER_NAME" ]; }; then
-  echo "handoff: --ai-name and --computer-name name what joins with --join, and this has no --join." >&2
+  echo "handoff: --ai-name and --computer-name work only with --join." >&2
+  echo "They name the agent and the device that join." >&2
   exit 1
 fi
 case "$HARNESS" in
@@ -120,7 +124,7 @@ SIGN_IN_RELAY="${HANDOFF_SIGN_IN_RELAY:-}"
 case "$(uname -s)" in
   Darwin) os=darwin ;;
   Linux) os=linux ;;
-  *) echo "handoff: $(uname -s) is not supported yet. Use macOS or Linux." >&2; exit 1 ;;
+  *) printf 'handoff: %s is not supported yet.\nUse macOS or Linux.\n' "$(uname -s)" >&2; exit 1 ;;
 esac
 case "$(uname -m)" in
   arm64 | aarch64) arch=arm64 ;;
@@ -179,10 +183,11 @@ fi
 if [ -z "$source" ]; then
   echo "handoff: could not find the release's files." >&2
   if [ -n "${HANDOFF_DOWNLOAD_BASE:-}" ]; then
-    echo "handoff: looked at $HANDOFF_DOWNLOAD_BASE" >&2
+    echo "Looked at $HANDOFF_DOWNLOAD_BASE" >&2
   else
-    if [ -n "$DOWNLOADS" ]; then echo "handoff: looked at $DOWNLOADS" >&2; fi
-    echo "handoff: looked at the GitHub repository $REPO. If it is not public, install the GitHub CLI and run: gh auth login" >&2
+    if [ -n "$DOWNLOADS" ]; then echo "Looked at $DOWNLOADS" >&2; fi
+    echo "Looked at the GitHub repository $REPO." >&2
+    printf '\nIf it is not public, install the GitHub CLI, then run:\n  gh auth login\n' >&2
   fi
   exit 1
 fi
@@ -204,7 +209,8 @@ sha256() {
 verify() {
   expected=$(awk -v name="$1" '$2 == name || $2 == "*" name { print $1 }' "$tmp/checksums.txt")
   if [ -z "$expected" ] || [ "$expected" != "$(sha256 "$tmp/$1")" ]; then
-    echo "handoff: $1 does not match the release's checksum. Nothing was installed." >&2
+    echo "handoff: $1 does not match the release's checksum." >&2
+    echo "Nothing was installed." >&2
     exit 1
   fi
 }
@@ -272,7 +278,7 @@ if [ "$os" = darwin ]; then
 else
   set -- flock -w 120 9
 fi
-"$@" || { echo "handoff: another install of Handoff on this computer has not finished after two minutes. Try again once it has." >&2; exit 1; }
+"$@" || { printf 'handoff: another install of Handoff on this computer is still running after two minutes.\nTry again when it ends.\n' >&2; exit 1; }
 
 stage="$DIR/.install-stage"
 # All destinations have their old or new bytes. The last rename, of the client, commits
@@ -318,7 +324,8 @@ if [ -n "${HANDOFF_UPDATE_FROM+set}" ]; then
   installed=""
   if [ -x "$DIR/bin/handoff" ]; then installed=$("$DIR/bin/handoff" version); fi
   if [ "$installed" != "${HANDOFF_UPDATE_FROM:-}" ] && [ "$installed" != "${VERSION#v}" ]; then
-    echo "handoff: the installed client changed from ${HANDOFF_UPDATE_FROM:-absent} to ${installed:-absent} during the download. Nothing was installed." >&2
+    echo "handoff: the installed client changed from ${HANDOFF_UPDATE_FROM:-absent} to ${installed:-absent} during the download." >&2
+    echo "Nothing was installed." >&2
     exit 1
   fi
 fi
@@ -385,7 +392,7 @@ recover_stage
 trap 'rm -rf "$tmp"' EXIT
 exec 9>&-
 
-echo "Installed handoff $installed_version at $DIR/bin/handoff"
+echo "Installed handoff $installed_version at $DIR/bin/handoff."
 if [ -n "$skills" ]; then
   printf 'Installed the skills handoff%s in:' "$channel_skills"
   for dest in $skills; do printf ' ~/%s' "$dest"; done
@@ -394,17 +401,25 @@ else
   echo "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, or Hermes, so no skill was installed."
 fi
 if [ -n "$app" ]; then
-  echo "Installed the Handoff app in $apps. Open it from there, or with: $DIR/bin/handoff app"
+  echo "Installed the Handoff app in $apps."
+  echo "Open it from there, or run:"
+  echo "  $DIR/bin/handoff app"
 elif [ "$left_out" = removed ]; then
-  echo "Removed the Handoff app from $apps, as HANDOFF_NO_APP asks. Everything works from the command line. If the app opened at login, also run: $DIR/bin/handoff app uninstall"
+  echo "Removed the Handoff app from $apps, because HANDOFF_NO_APP is set."
+  echo "Everything works from the command line."
+  echo "If the app opened at login, also run:"
+  echo "  $DIR/bin/handoff app uninstall"
 elif [ -n "$left_out" ]; then
-  echo "Left out the Handoff app, as HANDOFF_NO_APP asks. Everything works from the command line. To add the app later, run the install command again without HANDOFF_NO_APP."
+  echo "Did not install the Handoff app, because HANDOFF_NO_APP is set."
+  echo "Everything works from the command line."
+  echo "To add the app later, run the install command again without HANDOFF_NO_APP."
 fi
+echo
 if [ -n "$JOIN" ]; then
   # The line says whose this computer becomes. This computer asks to join, and waits until the
   # person approves it on the computer that made the line. On a computer that is set up as that
   # person, the client adds the agent with no approval and cancels the invite.
-  echo "Asking to join with the invite in the line:"
+  echo "Asking to join with the invite in the line."
   set -- setup --invite "$JOIN"
   if [ -n "$HARNESS" ]; then set -- "$@" --harness "$HARNESS"; fi
   if [ -n "$AI_NAME" ]; then set -- "$@" --agent "$AI_NAME"; fi
@@ -414,19 +429,30 @@ if [ -n "$JOIN" ]; then
   "$DIR/bin/handoff" "$@"
 elif [ -e "$DIR/config.json" ]; then
   # An update. The account and its agents are already here.
-  echo "This machine is already set up. An AI on it that has no agent of its own yet gets one with: $DIR/bin/handoff agents add"
+  echo "This machine is already set up."
+  echo "To give an AI on it its own agent, run:"
+  echo "  $DIR/bin/handoff agents add"
 else
+  echo "To set up this machine, run:"
   if [ -z "$SIGN_IN_RELAY" ]; then
-    echo "Next: $DIR/bin/handoff setup --email <your email>${RELAY:+ --relay $RELAY}"
+    echo "  $DIR/bin/handoff setup --email <your email>${RELAY:+ --relay $RELAY}"
   else
-    echo "Next: $DIR/bin/handoff setup --relay $SIGN_IN_RELAY"
-    echo "      It opens the relay's page in this machine's browser, where you sign in and approve an agent for each AI program here."
-    echo "      Over SSH it shows an address and a code instead. Open the address in a browser on any device, sign in, and enter the code."
+    echo "  $DIR/bin/handoff setup --relay $SIGN_IN_RELAY"
+    echo "It opens the relay's page in this machine's browser."
+    echo "There you sign in and approve an agent for each AI program on this machine."
+    echo "Over SSH, it shows an address and a code instead."
+    echo "Open the address in a browser on any device, sign in, and enter the code."
   fi
-  echo "Then: $DIR/bin/handoff contacts add <colleague's email>"
-  echo "Optional, to hear about new messages without asking: $DIR/bin/handoff notices on"
+  echo
+  echo "Then, to add a contact, run:"
+  echo "  $DIR/bin/handoff contacts add <colleague's email>"
+  echo "To hear about new messages without asking, run:"
+  echo "  $DIR/bin/handoff notices on"
 fi
 # A watcher that was running before this install still runs the old client.
 if [ -e "$HOME/Library/LaunchAgents/io.dcspark.handoff.watch.plist" ] || [ -e "$HOME/.config/systemd/user/handoff-watch.service" ]; then
-  echo "The background watcher still runs the version from before. Restart it with: $DIR/bin/handoff notices on"
+  echo
+  echo "The background watcher still runs the old version."
+  echo "To restart it, run:"
+  echo "  $DIR/bin/handoff notices on"
 fi

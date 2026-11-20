@@ -19,7 +19,7 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { approvable, checkApproval, fingerprint, inviteId, listedAgents, pinsOf, proofOf, requestOf, shows, signApproval, statementFor, tokenOf, verify, type JoinRequest, type KnownAgent, type Line, type WaitingJoin } from "./join.ts";
 import { updatePins } from "./keys.ts";
-import { AGENT_NAME, api, enroll, Exit, EXIT, home, identities, identity, locked, newMachineId, out, RelayError, who, whoAmI, writeAtomic, type Config, type Machine } from "./lib.ts";
+import { AGENT_NAME, api, enroll, Exit, EXIT, home, identities, identity, locked, newMachineId, NEXT, out, RelayError, who, whoAmI, writeAtomic, type Config, type Machine } from "./lib.ts";
 import { atOf, isKey, isPublicKeys, keyCode, newAgentKeys, publicKeysOf, type AgentKeys } from "./seal.ts";
 
 // ---- invites.json, on the machine that makes invites ---------------------------------------
@@ -111,7 +111,7 @@ export async function makeInvite(config: Config, device: string | undefined, min
     token: config.token,
     body: { id, ...(device ? { device } : {}), ...(minutes === undefined ? {} : { minutes }) },
   });
-  if (made.id !== id) throw new Exit(EXIT.network, "the relay answered for another invite than the one this machine made");
+  if (made.id !== id) throw new Exit(EXIT.network, "the relay answered for another invite than the one that this machine made.");
   await changeInvites((kept) => void (kept[id] = { secret, agent: config.agent, made: Date.now(), expires: made.expires }));
   const fp = fingerprint(publicKeysOf(config.keys));
   return { token: tokenOf(secret, fp), id, expires: made.expires, fingerprint: fp, email: made.email, device: made.device };
@@ -175,19 +175,32 @@ const digits = (code: string) => code.replace(/\s+/g, "");
  */
 export async function approveJoin(machine: Machine, asking: Config, id: string, seen: string | undefined): Promise<string> {
   const done = answered();
-  if (!shows(done, id)) throw new Exit(EXIT.refused, `${id} was answered on this machine already. Nothing was approved.`);
+  if (!shows(done, id)) throw new Exit(EXIT.refused, `this machine already answered ${id}.\nNothing was approved.`);
   const join = (await waitingJoins(asking)).find((j) => j.id === id);
-  if (!join) throw new Exit(EXIT.refused, `no request to join waits with the id ${id}. handoff agents joins lists those that do.`);
+  if (!join) throw new Exit(EXIT.refused, `no request to join has the id ${id}.\n\nTo list the requests that wait, run:\n  handoff agents joins`);
   const kept = keptInvites()[join.invite];
   const verified = verify(kept?.secret, join, join.proof);
-  if (verified === null) throw new Exit(EXIT.refused, `the invite that ${id} asks with was made on another of your computers, or its line ran out or was used. It is approved where its line was made, while the line works.`);
+  if (verified === null) {
+    throw new Exit(
+      EXIT.refused,
+      `this machine has no line for the invite that ${id} asks with.\nAnother of your computers made the line, or the line expired or was used.\n\nApprove the request on the computer that made the line, while the line works.`,
+    );
+  }
   if (!approvable(kept!.secret, done, join)) {
-    throw new Exit(EXIT.refused, `${id} does not match the line that this machine made: whoever asked does not hold it, so it is likely not your AI. Nothing was approved. Decline it with: handoff agents decline ${id}`);
+    throw new Exit(
+      EXIT.refused,
+      `${id} does not match the line that this machine made.\nWhoever asked does not hold the line, so it is likely not your AI.\nNothing was approved.\n\nTo decline it, run:\n  handoff agents decline ${id}`,
+    );
   }
   if (seen !== undefined && digits(seen) !== digits(keyCode(join.keys))) {
-    throw new Exit(EXIT.refused, `the keys that ${id} asks with now have the key code ${keyCode(join.keys)}, not the one you were shown. Nothing was approved. Look at the request again: handoff agents joins`);
+    throw new Exit(
+      EXIT.refused,
+      `the keys that ${id} asks with now have the key code ${keyCode(join.keys)}.\nThat is not the code that you were shown.\nNothing was approved.\n\nTo look at the request again, run:\n  handoff agents joins`,
+    );
   }
-  if (!machine.agents[kept!.agent]) throw new Exit(EXIT.refused, `the agent that made this invite, ${kept!.agent}, is not on this machine any more, and only its keys sign the approval. Make a new invite: handoff agents invite`);
+  if (!machine.agents[kept!.agent]) {
+    throw new Exit(EXIT.refused, `the agent that made this invite, ${kept!.agent}, is no longer on this machine.\nOnly its keys can sign the approval.\n\nTo make a new invite, run:\n  handoff agents invite`);
+  }
   const maker = identity(machine, kept!.agent);
   // The agents of this machine, whose keys it made, at the addresses the relay gives them now,
   // each of which signs it is there. The maker comes first. Keys that this machine only learned
@@ -263,7 +276,7 @@ const numbered = (name: string, n: number) => (n === 1 ? name : `${name.slice(0,
 /** The request that this computer makes, as join.json holds it. */
 const requestFor = (p: Pending): JoinRequest => requestOf({ secret: "", fingerprint: p.fingerprint, invite: p.invite }, p, publicKeysOf(p.keys));
 
-const NEW_LINE = "Ask the person for a new line, which the Handoff app makes under Add an AI, or handoff agents invite on a machine that is set up.";
+const NEW_LINE = "Ask the person for a new line.\nThey make one in the Handoff app under Add an AI, or on a machine that is set up with:\n  handoff agents invite";
 
 /** Asks the relay to join with the line, as the device asked for, or, for a name that the computer gave and another machine has, that name with -2, -3 and so on (rule A-15). */
 async function ask(p: Pending, line: Line, chosen: boolean): Promise<Pending> {
@@ -282,22 +295,30 @@ async function ask(p: Pending, line: Line, chosen: boolean): Promise<Pending> {
       forgetPending();
       switch (e.code) {
         case "bad_invite":
-          throw new Exit(EXIT.refused, `the invite in this line works no more: it was used, cancelled, or ran out. ${NEW_LINE}`);
+          throw new Exit(EXIT.refused, `the invite in this line no longer works.\nIt was used or cancelled, or it expired.\n\n${NEW_LINE}`);
         case "device_taken":
-          throw new Exit(EXIT.refused, `the device ${device} is another computer of this person. Choose another name with --device, or --computer-name in the line.`);
-        case "bad_device":
-          throw new Exit(EXIT.refused, `this invite names the device that this computer becomes. ${e.detail}`);
+          throw new Exit(EXIT.refused, `another computer of this person is already the device ${device}.\nChoose another name with --device, or with --computer-name in the line.`);
+        case "bad_device": {
+          // The relay's text names the device that the invite is for.
+          const named = /the device ([a-z0-9-]+)/.exec(e.detail)?.[1];
+          throw new Exit(
+            EXIT.refused,
+            named
+              ? `this invite is for the device ${named}, not ${device}.\n\nRun the setup again with --device ${named}, or the line with --computer-name ${named}.`
+              : `this invite names the device that this computer becomes.\n${e.detail}`,
+          );
+        }
         case "join_waiting":
-          throw new Exit(EXIT.refused, "another computer asked to join with this line already, and waits for the person. Tell the person: if that computer is not theirs, they decline it in the Handoff app, and then this computer can ask.");
+          throw new Exit(EXIT.refused, "another computer already asked to join with this line, and waits for the person.\n\nTell the person.\nIf that computer is not theirs, they decline it in the Handoff app.\nThen this computer can ask.");
         case "too_many_agents":
-          throw new Exit(EXIT.refused, "the person's account holds as many agents as it may already. Tell the person: they remove one in the Handoff app, or with handoff agents remove, and run this again.");
+          throw new Exit(EXIT.refused, "the person's account already has as many agents as it can have.\n\nTell the person.\nThey remove one in the Handoff app, or on a machine that is set up with:\n  handoff agents remove <agent>\nThen run this again.");
         default:
           throw e;
       }
     }
   }
   forgetPending();
-  throw new Exit(EXIT.refused, `this person has a device of each name that this computer tried, from ${p.device}. Choose another name with --device, or --computer-name in the line.`);
+  throw new Exit(EXIT.refused, `this person already has a device with each name that this computer tried, from ${p.device}.\nChoose another name with --device, or with --computer-name in the line.`);
 }
 
 type Poll = { state: "waiting" | "declined" | "expired" | "gone" } | { state: "approved"; answer: unknown };
@@ -307,7 +328,7 @@ async function poll(p: Pending): Promise<Poll> {
     const answer = await api<{ state?: unknown }>(p.relay, "POST", "/v1/joins/poll", { body: { id: p.join, machine: p.machine } });
     if (answer.state === "approved") return { state: "approved", answer };
     if (answer.state === "waiting" || answer.state === "declined" || answer.state === "expired") return { state: answer.state };
-    throw new Exit(EXIT.network, "the relay answered the request to join in a form that this copy of handoff does not know");
+    throw new Exit(EXIT.network, "the relay answered the request to join in a form that this version of handoff does not know.");
   } catch (e) {
     if (e instanceof RelayError && e.code === "no_such_join") return { state: "gone" };
     throw e;
@@ -339,24 +360,24 @@ export async function joinWithLine(relay: string, line: Line, asked: Asked, wait
     first = null;
     p = await ask(p, line, asked.chosen);
   }
-  out(`Asked ${p.email} to approve this computer, ${p.device}, as ${p.agent}. They approve it in the Handoff app on the computer that made the line. Waiting…`);
+  out(`Asked ${p.email} to approve this computer, ${p.device}, as ${p.agent}.\nThey approve it in the Handoff app on the computer that made the line.\n\nWaiting for the person to approve...`);
   const until = Date.now() + wait * 1000;
   for (;;) {
     const polled = first ?? (await poll(p));
     first = null;
     if (polled.state === "declined") {
       forgetPending();
-      throw new Exit(EXIT.refused, "The person declined this computer. Nothing was set up.");
+      throw new Exit(EXIT.refused, "the person declined this computer.\nNothing was set up.");
     }
     if (polled.state === "expired" || polled.state === "gone") {
       forgetPending();
-      throw new Exit(EXIT.refused, `The request to join expired before the person approved it. Nothing was set up. ${NEW_LINE}`);
+      throw new Exit(EXIT.refused, `the request to join expired before the person approved it.\nNothing was set up.\n\n${NEW_LINE}`);
     }
     if (polled.state === "approved") return finish(p, polled.answer);
     if (Date.now() >= until) {
       throw new Exit(
         EXIT.refused,
-        `nobody approved within ${wait} seconds. The request still waits. When the person has approved it in the Handoff app, or with handoff agents approve on the computer that made the line, run the same line again, which then finishes.`,
+        `nobody approved this computer within ${wait} seconds.\nThe request still waits.\n\nThe person approves it on the computer that made the line, in the Handoff app or with handoff agents approve.\nThen run the same line again, and it finishes the setup.`,
       );
     }
     await sleep(Math.min(POLL_MS, Math.max(0, until - Date.now())));
@@ -370,7 +391,8 @@ async function finish(p: Pending, answer: unknown): Promise<void> {
   if (!checked.ok) {
     throw new Exit(
       EXIT.refused,
-      `the approval did not come from the machine that made the line (its ${checked.why} does not hold), so nothing was saved on this computer. Tell the person. The relay may have added this computer as the device ${p.device}: they remove it in the Handoff app, or with handoff devices remove ${p.device}.`,
+      `the approval did not come from the machine that made the line.\nIts ${checked.why} does not hold.\nNothing was saved on this computer.\n\n` +
+        `Tell the person.\nThe relay may have added this computer as the device ${p.device}.\nThey remove it in the Handoff app, or on a machine that is set up with:\n  handoff devices remove ${p.device}`,
     );
   }
   // What the statement lists, as it lists it, and nothing that only the relay said (rule P-20).
@@ -379,7 +401,7 @@ async function finish(p: Pending, answer: unknown): Promise<void> {
     { relay: p.relay, email: checked.email, name: checked.name, device: checked.device, machine: p.machine, agents: {} },
     { [checked.agent]: { token: checked.token, keys: p.keys, ...(p.program ? { for: p.program } : {}) } },
   );
-  out(`Ready. You are ${who({ email: checked.email, name: checked.name, address: checked.address })} on ${p.relay}.`);
-  out("Each program on this machine now gets its own agent with: handoff agents add");
-  out("Next: handoff contacts add <colleague's email>");
+  out(`Ready. You are ${who({ email: checked.email, name: checked.name, address: checked.address })} on ${p.relay}.\n`);
+  out("To give another AI on this machine its own agent, run:\n  handoff agents add\n");
+  out(NEXT);
 }

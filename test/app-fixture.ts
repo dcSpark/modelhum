@@ -79,7 +79,7 @@ function machine(device: string) {
     const done = new Promise<number | null>((resolve) => child.on("close", resolve));
     let code: string | undefined;
     for (let tries = 0; !code && tries < 200; tries++) {
-      code = /enter the code ([A-Z]{4}-[A-Z]{4})\n/.exec(out)?.[1];
+      code = /enter this code:\n {2}([A-Z]{4}-[A-Z]{4})\n/.exec(out)?.[1];
       if (!code) await new Promise((resolve) => setTimeout(resolve, 50));
     }
     if (!code) throw new Error(`setup on ${device} showed no code: ${out}`);

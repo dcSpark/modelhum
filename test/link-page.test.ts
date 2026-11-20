@@ -24,7 +24,7 @@ after(() => clerkScript.close());
 const { relay, machine } = relayAndMachines({ clerk: clerkAt(clerkScript.url), installScript: "#!/bin/sh\n" });
 const limited = relayAndMachines({ clerk: clerkAt(clerkScript.url), agentsPerAccount: 1 });
 
-const CODE_SHOWN = /enter the code ([A-Z]{4}-[A-Z]{4})\n/;
+const CODE_SHOWN = /enter this code:\n  ([A-Z]{4}-[A-Z]{4})\n/;
 
 /** The address that setup opened in the browser of the test's machine, which the test opens in headless Chrome instead. */
 const openedFor = (who: ReturnType<typeof machine>) => until(() => {
@@ -116,7 +116,7 @@ test("A-18: in a browser, the page that setup opens has its code, and the person
 
     const done = await setup.done;
     assert.equal(done.code, 0, done.stderr);
-    assert.match(done.stdout, /\nReady\. You are kim@acme\.test\/kim\/claude \("Kim"\) on \S+\.\nThis machine also has kim@acme\.test\/kim\/codex for Codex\.\n/);
+    assert.match(done.stdout, /\nReady\. You are kim@acme\.test\/kim\/claude \("Kim"\) on \S+\.\n\nThis machine also has these agents:\n {2}kim@acme\.test\/kim\/codex for Codex\n/);
   } finally {
     await browser.close();
   }
@@ -147,7 +147,7 @@ test("A-18: in a browser, a wrong code says so, and a request that the person de
     assert.equal(await eventually(() => page.run<string>(text("#approved")), "the answer"), "Declined. That machine gets no agent.");
     const done = await setup.done;
     assert.equal(done.code, 3);
-    assert.match(done.stderr, /the person declined this machine's request in the browser, so nothing was set up\./);
+    assert.match(done.stderr, /the person declined this machine's request in the browser\.\nNothing was set up\.\n/);
     assert.equal(existsSync(join(lou.home, "config.json")), false);
   } finally {
     await browser.close();

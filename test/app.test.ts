@@ -157,7 +157,7 @@ const asPerson = (token: string, path: string, body: object) =>
  */
 async function setUp(who: ReturnType<typeof machine>, token: string, agent: string, extra: Record<string, string> = {}): Promise<void> {
   const asking = who.start(["setup", "--agent", agent, "--no-browser", "--wait", "120"], undefined, extra);
-  const code = await until(() => /enter the code ([A-Z]{4}-[A-Z]{4})\n/.exec(asking.output().stdout)?.[1] ?? (asking.ended() && assert.fail(`setup ended: ${asking.output().stderr}`)), "the code");
+  const code = await until(() => /enter this code:\n {2}([A-Z]{4}-[A-Z]{4})\n/.exec(asking.output().stdout)?.[1] ?? (asking.ended() && assert.fail(`setup ended: ${asking.output().stderr}`)), "the code");
   const seen = (await (await asPerson(token, "/v1/links/look", { code })).json()) as { address: string; agents: { agent: string }[] };
   const answered = await asPerson(token, "/v1/links/answer", { code, approve: true, address: seen.address, agents: seen.agents.map((a) => a.agent) });
   assert.equal(answered.status, 200, await answered.clone().text());
@@ -264,7 +264,7 @@ test("devices: the person sets this Mac up in the app, and approves another comp
   const box = machine("box");
   mkdirSync(join(box.userHome, ".claude"), { recursive: true });
   const ssh = { SSH_CONNECTION: "203.0.113.1 50000 198.51.100.1 22", CLAUDECODE: "1" };
-  const code = /enter the code ([A-Z]{4}-[A-Z]{4})\n/.exec((await box.run(["setup", "--wait", "0"], undefined, ssh)).stdout)![1]!;
+  const code = /enter this code:\n  ([A-Z]{4}-[A-Z]{4})\n/.exec((await box.run(["setup", "--wait", "0"], undefined, ssh)).stdout)![1]!;
   const shown = await step(hal, token(), "devices-3-approve-another-computer", "review-code", code);
   assert.deepEqual([shown.approval.address, shown.approval.agents, shown.approval.thisMac, shown.sheet], ["hal@acme.test/box", ["claude"], false, "approve"]);
   const there = await step(hal, token(), "devices-4-another-computer-approved", "approve-code", code);
@@ -314,7 +314,7 @@ test("devices: the person sets this Mac up in the app, and approves another comp
   assert.match(joinApproved.approvedElsewhere, /^Approved hal@acme\.test\/vm\/scout\. /);
   const joined = await joining.done;
   assert.equal(joined.code, 0, joined.stderr + joined.stdout);
-  assert.match(joined.stdout, /Ready\. You are hal@acme\.test\/vm\/scout\./);
+  assert.match(joined.stdout, /\nReady\. You are hal@acme\.test\/vm\/scout /);
 
   // Another computer asks with the other line, and the person declines it.
   const kit = machine("kit");
@@ -325,7 +325,7 @@ test("devices: the person sets this Mac up in the app, and approves another comp
   assert.deepEqual((await press(hal, token(), "decline-join", second[0]!.id)).joins, []);
   const declined = await declining.done;
   assert.equal(declined.code, 3, declined.stderr + declined.stdout);
-  assert.match(declined.stdout + declined.stderr, /The person declined this computer\./);
+  assert.match(declined.stderr, /^handoff: the person declined this computer\.\nNothing was set up\.\n$/);
   assert.deepEqual((await press(hal, token(), "cancel-codes")).waitingCodes, []);
 });
 
@@ -335,7 +335,7 @@ test("devices: a setup that an AI on this Mac started finishes in the app once t
   mkdirSync(join(gus.userHome, ".claude"), { recursive: true });
   // An AI ran setup and stopped waiting, as it does after a minute.
   const asked = await gus.run(["setup", "--wait", "0"], undefined, { CLAUDECODE: "1" });
-  const code = /enter the code ([A-Z]{4}-[A-Z]{4})\n/.exec(asked.stdout)![1]!;
+  const code = /enter this code:\n  ([A-Z]{4}-[A-Z]{4})\n/.exec(asked.stdout)![1]!;
   const waiting = await press(gus, token(), "show");
   assert.deepEqual([waiting.asking, waiting.agents], [code, []]);
   // Devices opens the page for it.

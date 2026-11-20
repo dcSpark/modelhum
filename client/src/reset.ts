@@ -7,7 +7,7 @@
 //       "watcher": boolean, "forgot": ["config.json", …] }
 //
 // relay says what became of this machine's devices on the relay: removed now, gone already
-// (removed from another machine), kept (and kept says why, in a sentence for the person), or
+// (removed from another machine), kept (and kept tells the person how to remove them), or
 // none on a machine that was not set up. devices are their names as the relay knows them now.
 // watcher says whether a background watcher was stopped. forgot names what the state folder
 // held of this setup and no longer does.
@@ -32,7 +32,7 @@ import { serviceInstalled, stopService } from "./notices.ts";
  */
 const SETUP_STATE = ["config.json", "keys.json", "channels.json", "channels.lock", "link.json", "invites.json", "answered.json", "join.json", "watch.json", "relay-check.json", "active-session", "sessions", "deleted.json", "deleted.lock"];
 
-const WHAT = "handoff reset removes this machine's device and its agents from your account on the relay, and forgets what this machine keeps of its setup: its agents and their keys, the keys it remembers of other agents, its channels, and what it deleted from its conversations. It stops the background watcher. The client, the Handoff app, the skill, the hooks and the logs stay.";
+const WHAT = "handoff reset removes this machine's device and its agents from the relay.\nThis machine then forgets its agents, keys and channels.\nThe client and the Handoff app stay.";
 
 type Removal = { relay: "removed" | "gone" | "kept"; devices: string[]; kept: string | null };
 
@@ -52,14 +52,14 @@ async function keptForThePerson(stored: Stored, devices: string[]): Promise<Remo
   if (config.signUp !== "sign-in") {
     throw new Exit(
       EXIT.refused,
-      `this machine's agents are all the agents of ${stored.email}, and the relay at ${stored.relay} has no sign-in, so once this machine forgets them nobody could use ${stored.email} again. Nothing was changed.`,
+      `nothing was changed.\nThis machine has all the agents of ${stored.email}, and the relay at ${stored.relay} has no sign-in.\nWithout these agents, nobody can use ${stored.email} again.`,
     );
   }
   const named = devices.join(" and ");
   return {
     relay: "kept",
     devices,
-    kept: `The relay keeps this machine's device ${named} and its agents, because they are all the agents of ${stored.email}, which only you, signed in, can remove. Remove ${devices.length === 1 ? "it" : "them"} in the Handoff app under Devices, signed in.`,
+    kept: `The relay still has the ${devices.length === 1 ? "device" : "devices"} ${named}.\nTo remove ${devices.length === 1 ? "it" : "them"}, sign in to the Handoff app as ${stored.email} and open Devices.`,
   };
 }
 
@@ -89,9 +89,9 @@ export async function reset(args: Args): Promise<void> {
   only(args, ["yes", "json"]);
   if (args.positional.length > 0) throw new Exit(EXIT.usage, "usage: handoff reset --yes [--json]");
   if (markedBy() !== null || harness() !== null) {
-    throw new Exit(EXIT.refused, "handoff reset is for a person, in the Handoff app or at a terminal. It removes this machine's agents, so it does not run inside an agent program.");
+    throw new Exit(EXIT.refused, "an AI cannot run handoff reset.\nThe person runs it in a terminal, or uses Restore to factory settings in the Handoff app.");
   }
-  if (flag(args, "yes") !== "true") throw new Exit(EXIT.usage, `${WHAT} To go ahead, run: handoff reset --yes`);
+  if (flag(args, "yes") !== "true") throw new Exit(EXIT.usage, `${WHAT}\n\nTo continue, run:\n  handoff reset --yes`);
   const json = flag(args, "json") === "true";
 
   const done = await locked(async () => {
@@ -104,11 +104,10 @@ export async function reset(args: Args): Promise<void> {
   });
 
   if (json) return out(JSON.stringify(done, null, 2));
-  if (done.relay === "removed") out(`Removed this machine's device ${done.devices.join(" and ")} and its agents from your account on the relay.`);
-  else if (done.relay === "gone") out("This machine's agents were already removed from your account on the relay.");
-  else if (done.kept) out(done.kept);
-  if (done.forgot.length > 0) out("This machine forgot its agents and their keys, the keys it remembered of other agents, and the rest of its setup.");
-  else out("This machine was not set up, and kept nothing of a setup.");
-  if (done.watcher) out("The background watcher is stopped and removed.");
-  out("The client, the Handoff app, the skill, the hooks and the logs stay. Set this machine up again with: handoff setup");
+  if (done.forgot.length === 0) return out("This machine was not set up.\n\nTo set it up, run:\n  handoff setup");
+  out("This machine is reset. It forgot its agents and keys.\n");
+  if (done.relay === "removed") out(`Removed the device ${done.devices.join(" and ")} and its agents from the relay.\n`);
+  else if (done.relay === "gone") out("The relay no longer had this machine's agents.\n");
+  else if (done.kept) out(`${done.kept}\n`);
+  out("To set up this machine again, run:\n  handoff setup");
 }

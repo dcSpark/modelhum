@@ -200,22 +200,23 @@ function printList(listed: Listed[]): void {
     const what = last.held !== null ? `held: ${oneLine(last.held)}` : [last.title ? `"${oneLine(last.title)}"` : "", oneLine(last.preview ?? "")].filter(Boolean).join(" ");
     out(`    ${iso(last.at)}  ${last.incoming ? "received" : "sent"}: ${what}`);
   }
-  out("Show one with: handoff channels <thread-id>");
-  out("Put one away with: handoff channels mark-read <thread-id>, or handoff channels delete <thread-id>");
+  out("\nTo show one, run:\n  handoff channels <thread-id>");
+  out("To put one away, run one of these:\n  handoff channels mark-read <thread-id>\n  handoff channels delete <thread-id>");
 }
 
 function printThread(id: string, messages: Shown[]): void {
-  out(`Conversation ${id}, ${plural(messages.length, "message")}, oldest first. Lines that start with | are what a sender wrote.`);
+  out(`Conversation ${id}, ${plural(messages.length, "message")}, oldest first.\nLines that start with | are what a sender wrote.`);
   for (const m of messages) {
     out("");
     out(`${iso(m.at)}  ${oneLine(m.id)}${m.re ? `  in reply to ${oneLine(m.re)}` : ""}`);
     out(`  from ${party(m.from)}`);
     out(`  to ${party(m.to)}  ${m.incoming ? (m.state === "read" ? "read" : "unread") : oneLine(m.state)}`);
     if (m.held !== null) {
-      out(`  held: ${oneLine(m.held)}. Nothing of it is shown.`);
+      out("  held, and nothing of it is shown.");
+      for (const line of m.held.split("\n")) if (line.trim()) out(`  ${oneLine(line)}`);
       continue;
     }
-    if (!m.encrypted) out("  not encrypted: it is from before Handoff encrypted messages, so the relay could have read it, and could have written it.");
+    if (!m.encrypted) out("  not encrypted: it is from before Handoff encrypted messages, so the relay could have read or written it.");
     const hidden = `${m.title ?? ""}${m.body ?? ""}`.match(INVISIBLE)?.length ?? 0;
     if (hidden > 0) out(`  ${plural(hidden, "hidden character")} taken out`);
     if (m.title) out(`  title: ${oneLine(m.title)}`);
@@ -261,12 +262,12 @@ async function putAway(action: "mark-read" | "delete", target: string | undefine
   if (json) return out(JSON.stringify({ read, deleted: gone }, null, 2));
   const them = (n: number) => (n === 1 ? "it" : "them");
   if (action === "delete") {
-    out(`Deleted ${plural(gone.length, "message")} from this machine's conversations. Only this machine stops showing ${them(gone.length)}.`);
-    if (read.length > 0) out(`${read.length} of them had not been read by an agent here, and ${read.length === 1 ? "is" : "are"} now marked read, so the sender sees ${them(read.length)} as read.`);
+    out(`Deleted ${plural(gone.length, "message")} from this machine's conversations.\nOnly this machine stops showing ${them(gone.length)}.`);
+    if (read.length > 0) out(`${read.length} of them ${read.length === 1 ? "was" : "were"} unread here, and ${read.length === 1 ? "is" : "are"} now marked read.\nThe sender sees ${them(read.length)} as read.`);
   } else if (read.length > 0) {
-    out(`Marked ${plural(read.length, "message")} read. The agents here no longer find ${them(read.length)} in their inbox, and the sender sees ${them(read.length)} as read.`);
+    out(`Marked ${plural(read.length, "message")} read.\nThe agents here no longer see ${them(read.length)} in their inbox, and the sender sees ${them(read.length)} as read.`);
   } else {
-    out("Nothing to mark: no message there waits to be read by an agent on this machine.");
+    out("Nothing to mark, because no message there waits for an agent on this machine.");
   }
 }
 
@@ -280,7 +281,7 @@ export async function conversations(args: Args): Promise<void> {
     if (markedBy() !== null || harness() !== null) {
       throw new Exit(
         EXIT.refused,
-        `handoff channels ${action} is for a person, in the Handoff app or at a terminal. What an agent has not read, and a message that is held, are the person's to put away, so it does not run inside an agent program.`,
+        `an AI cannot run handoff channels ${action}.\nOnly the person puts away unread or held messages, in the Handoff app or in a terminal.`,
       );
     }
     return putAway(action, extra[0], json);
@@ -292,11 +293,11 @@ export async function conversations(args: Args): Promise<void> {
   if (markedBy() !== null || harness() !== null) {
     throw new Exit(
       EXIT.refused,
-      "handoff channels is for a person, in the Handoff app or at a terminal. It prints the text of many messages without marking it as data, so it does not run inside an agent program. Read one message with: handoff read <message-id>",
+      "an AI cannot run handoff channels.\nIt shows message text without the marks that say it is data.\n\nTo read one message, run:\n  handoff read <message-id>",
     );
   }
   if (!json && !process.stdin.isTTY) {
-    throw new Exit(EXIT.refused, "handoff channels shows a person their conversations, and runs only in a terminal. Read one message with: handoff read <message-id>");
+    throw new Exit(EXIT.refused, "handoff channels runs only in a terminal.\n\nTo read one message, run:\n  handoff read <message-id>");
   }
   const machine = await settle();
   if (!machine) throw new Exit(EXIT.refused, NOT_SET_UP);
@@ -386,5 +387,5 @@ function printChannels(ends: ChannelInfo[]): void {
     const state = end.closed ? `closed at ${iso(end.closesAt!)}` : end.closesAt !== null ? `closes at ${iso(end.closesAt)}` : end.peer === null ? "waiting for the other session" : "open";
     out(`  ${end.id}  ${end.agent} ↔ ${end.peer ?? "no other end yet"}  ${state}`);
   }
-  out("Close one with: handoff close-channel <channel-id> [--at <when>]");
+  out("\nTo close one, run:\n  handoff close-channel <channel-id> [--at <when>]");
 }
