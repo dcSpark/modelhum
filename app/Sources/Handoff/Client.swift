@@ -2,9 +2,9 @@
 //
 // The client prints JSON for the app in two places. `handoff status --json` says how this Mac
 // is set up, in the shape that the comment above Status in client/src/menu.ts gives.
-// `handoff conversations --json` gives the conversations of this Mac's agents, which only this
-// Mac can decrypt, in the shape at the top of client/src/conversations.ts. The types here
-// are those two shapes, so a change to either is made in one place.
+// `handoff channels --json` gives this Mac's ends of channels, and the conversations of this
+// Mac's agents, which only this Mac can decrypt, in the shape at the top of the client's
+// channels command. The types here are those shapes, so a change to one is made in one place.
 
 import Foundation
 
@@ -159,6 +159,35 @@ struct Conversation: Decodable, Identifiable, Hashable {
   /// When its first message that this Mac knows was sent, in milliseconds.
   let started: Double
   let last: Message
+
+  var startedDate: Date { Date(timeIntervalSince1970: started / 1000) }
+}
+
+// ---- channels -----------------------------------------------------------------------------
+
+/// One of this Mac's ends of a channel (rule A-21). A channel with both ends on this Mac comes
+/// twice, once for each agent.
+struct ChannelEnd: Decodable, Identifiable, Hashable {
+  /// The channel's id, which is the thread id of its conversation once it has messages.
+  let id: String
+  /// This Mac's agent that holds this end, and its full address: email/device/agent.
+  let agent: String
+  let address: String
+  /// The other end's full address. Nil while it waits for the other side to connect.
+  let peer: String?
+  /// "opened" when this end opened the channel (create-channel-here), "joined" when it connected
+  /// to one (connect-to-channel).
+  let role: String
+  /// When this end was made, in milliseconds.
+  let opened: Double
+  /// When the relay closes the channel, in milliseconds. In the past once it is closed, and nil
+  /// while no close is set.
+  let closesAt: Double?
+  let closed: Bool
+  /// The line that connects another AI session, while the channel waits for it.
+  let line: String?
+
+  var openedHere: Bool { role == "opened" }
 }
 
 // ---- asking the client --------------------------------------------------------------------
@@ -202,7 +231,7 @@ enum ClientProblem: Error, Equatable {
 /// The variables that AI programs set for the commands they run. The app is no AI program,
 /// whatever started it, yet an app opened with `open` from a shell inside Claude Code carries
 /// that shell's variables, and a client it runs with them takes itself for one and refuses
-/// `handoff conversations`. So the app removes them from its own environment at launch and from
+/// `handoff channels`. So the app removes them from its own environment at launch and from
 /// every program it starts. The names cover MARKS in client/src/lib.ts, which is how the
 /// client tells an agent program.
 enum AgentVariables {
@@ -235,7 +264,7 @@ extension ClientTool {
         process.standardInput = input == nil ? FileHandle.nullDevice : stdin
         var environment = AgentVariables.without(ProcessInfo.processInfo.environment)
         // The app is neither Claude Code nor Codex, whatever it was started from. The client
-        // acts as no program's agent, and `handoff conversations`, which refuses inside an agent
+        // acts as no program's agent, and `handoff channels`, which refuses inside an agent
         // program, sees none of their variables.
         environment["HANDOFF_HARNESS"] = "none"
         environment["NODE_NO_WARNINGS"] = "1"

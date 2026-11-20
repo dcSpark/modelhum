@@ -2,7 +2,7 @@
 //
 //   Handoff                      opens with its window
 //   Handoff --background         starts in the menu bar only, as it does at login
-//   Handoff --picture <file.png> [--section conversations|devices|people|settings] [--sign-in]
+//   Handoff --picture <file.png> [--section channels|devices|people|settings] [--sign-in]
 //                                saves a picture of the window, drawn from the app's own
 //                                views, and exits. This is how the screens are checked. With
 //                                --sign-in the picture is of the sign-in sheet, and with
@@ -20,8 +20,8 @@
 //                                window or a menu bar item. The watcher runs it. See Notices.swift.
 //
 // A run with --do, or with --picture of the window, never uses the person's own sign-in. The
-// tests give a token of their own instead. Conversations need none: they come from the client
-// on this Mac.
+// tests give a token of their own instead. Channels and conversations need none: they come from
+// the client on this Mac.
 
 import AppKit
 import ClerkKit
@@ -189,9 +189,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   ///   hook <program> on|off, open-at-login on|off
   ///   check-updates, update
   ///   export-logs                                   has the client write `handoff logs` into a file
-  ///   thread <thread-id>                            selects a conversation
+  ///   thread <thread-id>                            shows a channel, or a conversation outside channels
   ///   mark-read <thread-id>|<message-id>            marks what this Mac's agents have not read of it as read
-  ///   delete <thread-id>|<message-id>               deletes it from this Mac's view, as the person confirmed it
+  ///   delete <thread-id>|<message-id>               removes it from this Mac, as the person confirmed it
+  ///   close-channel <channel-id> [<when>]           closes or leaves a channel, now or at <when>: 1h, 1d, or 2026-11-20T18:00
   ///   factory-reset                                 Restore to factory settings, as the person confirmed it
   ///   finish-onboarding                             leaves the setup screen for Devices
   ///   open-add-device                               opens Add device, in Devices
@@ -258,11 +259,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     case "update":
       await model.checkForUpdates()
       await model.installUpdate()
-    case "thread":
-      model.selectedThread = value(0)
-      await model.loadThread()
+    case "thread": await model.select(value(0))
     case "mark-read": await model.markRead(value(0))
     case "delete": await model.delete(value(0))
+    case "close-channel": await model.closeChannel(value(0), at: values.count > 1 ? value(1) : nil)
     case "factory-reset": await model.factoryReset()
     case "export-logs": await model.exportLogs()
     case "finish-onboarding": model.finishOnboarding()
@@ -285,6 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
     }
     let flag = { (known: Bool?) -> Any in known ?? NSNull() }
+    let channels = model.channelList
     let state: [String: Any] = [
       "signedIn": model.signedIn,
       "relayHasSignIn": model.relayHasSignIn,
@@ -293,7 +294,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "unread": model.unread,
       "conversations": model.conversations.map { shown($0.last).merging(["id": $0.id, "messages": $0.messages, "unread": $0.unread, "with": counterpart($0.last)]) { $1 } },
       "messages": model.messages.map { shown($0).merging(["id": $0.id, "from": $0.from.address, "to": $0.to.address, "incoming": $0.incoming, "encrypted": $0.encrypted]) { $1 } },
-      "conversationsProblem": model.conversationsProblem ?? "",
+      // This Mac's ends of channels, as the client lists them, each with the group that Channels
+      // lists its channel in: active, waiting, idle or closed.
+      "channels": model.channels.map { end in ["id": end.id, "agent": end.agent, "peer": end.peer ?? NSNull(), "role": end.role, "state": channels.channel(end.id)?.state.rawValue ?? ""] as [String: Any] },
+      "channelsProblem": model.channelsProblem ?? "",
       "contacts": model.people.contacts.map { ["email": $0.email, "verified": $0.verified ?? false, "agents": ($0.agents ?? []).map { ["address": $0.address, "default": $0.isDefault] }] },
       "incoming": model.people.incoming.map { ["email": $0.email, "verified": $0.verified ?? false] },
       "outgoing": model.people.outgoing.map(\.email),
