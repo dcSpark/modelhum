@@ -144,7 +144,9 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
   }
   let version = versionOf(folder, "claude-code/.claude-plugin");
   const before = claudePlugin();
-  const registered = claudeMarketplace();
+  // The key names the marketplace, so a plugin that is there already is changed by its own key, such as handoff@company.
+  const key = before?.key ?? PLUGIN_KEY;
+  const registered = claudeMarketplace(key.slice(key.indexOf("@") + 1));
   // A plugin that the person removed or turned off stays so, until they ask for it.
   if (!asked && ((before === null && registered !== null) || before?.enabled === false)) return false;
 
@@ -155,7 +157,7 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
   const claude = onPath("claude");
   if (!claude) {
     if (before?.enabled) {
-      out(`The Handoff plugin in Claude Code stays at its old version, because the claude command is not on PATH.\n\nTo update it, run:\n  claude plugin update ${PLUGIN_KEY}`);
+      out(`The Handoff plugin in Claude Code stays at its old version, because the claude command is not on PATH.\n\nTo update it, run:\n  claude plugin update ${key}`);
     } else {
       out(`Did not add the Handoff plugin to Claude Code, because the claude command is not on PATH.\n\nTo add it, run:\n  claude plugin marketplace add ${typed(folder)}\n  claude plugin install ${PLUGIN_KEY}`);
       asFiles();
@@ -164,7 +166,7 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
   }
   if (!runsShHooks()) {
     // Without Git Bash, Claude Code on Windows runs hooks with PowerShell, which cannot run the plugin's.
-    out("Did not add the Handoff plugin to Claude Code, because Claude Code runs the plugin's hooks with Git Bash, which this computer does not have.\nTo add it, install Git for Windows, then run:\n  handoff plugin install --only claude");
+    out("Did not add the Handoff plugin to Claude Code, because Claude Code runs the plugin's hooks with Git Bash, which this computer does not have.\n\nTo add it, install Git for Windows, then run:\n  handoff plugin install --only claude");
     if (!before?.enabled) asFiles();
     return true;
   }
@@ -186,8 +188,8 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
   const known = before?.enabled === true && version !== "" && installedVersion === version;
   // An installed plugin that is turned off is turned on with enable (https://code.claude.com/docs/en/plugins/cli-reference).
   const turnOn = before !== null && !before.enabled && installedVersion !== "";
-  const update = ["plugin", "update", PLUGIN_KEY];
-  const steps = before?.enabled ? [update] : turnOn ? [["plugin", "enable", PLUGIN_KEY], ...(version !== "" && installedVersion !== version ? [update] : [])] : [["plugin", "install", PLUGIN_KEY]];
+  const update = ["plugin", "update", key];
+  const steps = before?.enabled ? [update] : turnOn ? [["plugin", "enable", key], ...(version !== "" && installedVersion !== version ? [update] : [])] : [["plugin", "install", PLUGIN_KEY]];
   let done = { ok: true, output: "" };
   for (const step of steps) {
     done = runProgram(claude, step);

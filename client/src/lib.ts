@@ -5,7 +5,7 @@ import { homedir, hostname, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type KeyPair, type PublicKeys, type Statement } from "./seal.ts";
 import { codexPluginOn, dropSharedSkills, SHARED_SKILL_PROGRAMS, sharedSkills } from "./codex.ts";
-import { claudePluginOn } from "./claude.ts";
+import { claudePluginOn, claudeSkills } from "./claude.ts";
 
 declare const HANDOFF_DEFAULT_RELAY: string | undefined;
 declare const HANDOFF_VERSION: string | undefined;
@@ -296,18 +296,18 @@ export function tidyCodexSkills(): string | null {
 
 /** Writes the installer's kept copies of the skills where this program reads skills. Returns the folder when a file changed. */
 export function putSkills(program: string): string | null {
-  const folder = SKILL_FOLDERS[program];
+  const folder = program === "claude" ? claudeSkills() : SKILL_FOLDERS[program] ? join(homedir(), SKILL_FOLDERS[program]) : null;
   if (!folder) return null;
   let changed = false;
   for (const { name, kept } of SKILLS) {
     const copy = join(home(), kept);
-    const file = join(homedir(), folder, name, "SKILL.md");
+    const file = join(folder, name, "SKILL.md");
     if (!existsSync(copy) || (existsSync(file) && readFileSync(file).equals(readFileSync(copy)))) continue;
     mkdirSync(dirname(file), { recursive: true });
     copyFileSync(copy, file);
     changed = true;
   }
-  return changed ? join(homedir(), folder) : null;
+  return changed ? folder : null;
 }
 
 export const programList = (programs: string[]): string => {

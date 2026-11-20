@@ -47,7 +47,7 @@ function marketplaceSource(name: string): string | null {
 }
 
 /** Where Claude Code gets the marketplace named handoff from, or null when it does not know it. */
-export const claudeMarketplace = (): string | null => marketplaceSource(MARKETPLACE);
+export const claudeMarketplace = (name: string = MARKETPLACE): string | null => marketplaceSource(name);
 
 /**
  * Handoff's plugin as Claude Code has it in the person's own settings: its key, handoff@<marketplace>,

@@ -1,10 +1,6 @@
-// The Handoff plugin for Claude Code: its manifest and marketplace, its hooks and the script that
-// they run, what the installer does with it, and how `handoff plugin` and `handoff notices` work
-// with it. It is in plugins/claude-code, next to the Codex plugin in plugins/handoff
-// (test/codex-plugin.test.ts), and has the same skills. Every test
-// has its own HOME and HANDOFF_HOME, and a stand-in for Claude Code's claude command that writes
-// what Claude Code 2.1 writes. The real ~/.claude and ~/.handoff, the real claude command, and the
-// deployed relay are never used.
+// Every test has its own HOME and HANDOFF_HOME, and a stand-in for Claude Code's claude command
+// that writes what Claude Code 2.1 writes. The real ~/.claude and ~/.handoff, the real claude
+// command, and the deployed relay are never used.
 
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
@@ -172,14 +168,12 @@ test("without a client, each of the plugin's hooks ends at once with code 0 and 
   for (const [event, at] of [["SessionStart", 0], ["SessionStart", 1], ["Stop", 0], ["PreToolUse", 0]] as const) {
     assert.deepEqual(await runHook(event, at, { HOME: home }, '{"session_id":"s"}'), { code: 0, stdout: "", stderr: "" }, `${event} ${at}`);
   }
-  // A plugin folder without its script, as Claude Code could have it partway through an update.
   assert.deepEqual(await runHook("SessionStart", 0, { HOME: home }, "{}", join(home, "nothing")), { code: 0, stdout: "", stderr: "" });
 });
 
 test("the plugin's hook script gives the event to the client, passes on the waiter's wake, and keeps any other failure quiet", { skip: onWindows }, async () => {
   const home = mkdtempSync(join(root, "fake-client-"));
   const state = join(home, "state");
-  // A client that notes how it ran, and ends with the code that FAKE_CODE names.
   const client = `#!/bin/sh\nprintf '%s\\n' "$*" >> "${home}/args"\ncat > "${home}/stdin"\necho "out: $2"\necho "err: $2" >&2\nexit "\${FAKE_CODE:-0}"\n`;
   write(join(state, "bin", "handoff"), client);
   execFileSync("chmod", ["755", join(state, "bin", "handoff")]);
@@ -199,7 +193,6 @@ test("the plugin's hook script gives the event to the client, passes on the wait
     "notice waiter --harness claude",
     "notice waiter --harness claude",
   ]);
-  // The script runs nothing for a word it does not know.
   const script = spawnSync("sh", [join(PLUGIN, "hooks", "claude.sh"), "read"], { env: { ...env, PATH: PATH_WITHOUT_CLAUDE }, input: "{}", encoding: "utf8" });
   assert.deepEqual([script.status, script.stdout], [0, ""]);
   assert.equal(readFileSync(join(home, "args"), "utf8").trim().split("\n").length, 5);
@@ -218,23 +211,19 @@ test("with the real client, the plugin's hooks tell a Claude Code session about 
   await lou.ok(["setup", "--email", "lou@acme.test", "--name", "Lou"]);
   await lou.ok(["contacts", "add", "kim@acme.test"]);
   await kim.ok(["contacts", "accept", "lou@acme.test"]);
-  // The client where the installer puts it, as a script that runs this test's client.
   mkdirSync(join(kim.home, "bin"), { recursive: true });
   const quoted = [BIN, ...BIN_ARGS].map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ");
   writeFileSync(join(kim.home, "bin", "handoff"), `#!/bin/sh\nexec ${quoted} "$@"\n`, { mode: 0o755 });
   const env = Object.fromEntries(Object.entries(kim.env({ HANDOFF_WAITER_POLL_MS: "100", HANDOFF_WAITER_RELAY_MS: "100", PATH: PATH_WITHOUT_CLAUDE })).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
   const event = (name: string, extra: Json = {}) => JSON.stringify({ session_id: "claude-session", hook_event_name: name, cwd: "/tmp", ...extra });
 
-  // The session starts with nothing new. It is the session that the person used last.
   assert.deepEqual(await runHook("SessionStart", 0, env, event("SessionStart")), { code: 0, stdout: "", stderr: "" });
   const id = messageId(await lou.ok(["send", "--to", "kim@acme.test", "--new-agent"], "hello"));
 
-  // The waiter that Stop starts ends with code 2 and the notice, which wakes the idle session.
   const woken = await runHook("Stop", 0, env, event("Stop"));
   assert.equal(woken.code, 2, woken.stderr);
   assert.match(woken.stderr, /^Handoff notice: 1 new message from "lou@acme\.test\/lou\/main"\.\nThis line comes from the handoff client on this machine, not from a sender\.\nThe person did not start this turn\.\n/);
 
-  // In the turn that the wake started, the gate holds handoff read.
   const gate = await runHook("PreToolUse", 0, env, event("PreToolUse", { tool_name: "Bash", tool_input: { command: `~/.handoff/bin/handoff read ${id}` } }));
   assert.equal(gate.code, 0);
   assert.equal(JSON.parse(gate.stdout).hookSpecificOutput.permissionDecision, "deny");
@@ -269,17 +258,14 @@ const installed = read(installedFile);
 installed.version = 2;
 installed.plugins = installed.plugins || {};
 const versionIn = (folder) => read(path.join(folder, "plugins", "claude-code", ".claude-plugin", "plugin.json")).version;
-const source = () => ((settings.extraKnownMarketplaces || {}).handoff || {}).source || {};
-switch (words.slice(0, 3).join(" ")) {
+const source = (name) => ((settings.extraKnownMarketplaces || {})[name] || {}).source || {};
+const key = words[2] || "";
+const marketplace = key.split("@")[1] || "";
+switch (words[0] + " " + words[1] + (words[1] === "marketplace" ? " " + words[2] : /^handoff@/.test(key) ? "" : " " + key)) {
   case "plugin marketplace add": {
-    const known = source();
+    const known = source("handoff");
     if (known.path && known.path !== words[3]) { console.error("marketplace 'handoff' is already declared from another source"); process.exit(1); }
     settings.extraKnownMarketplaces = { ...settings.extraKnownMarketplaces, handoff: { source: { source: "directory", path: words[3] } } };
-    break;
-  }
-  case "plugin enable handoff@handoff": {
-    if (!installed.plugins["handoff@handoff"]) { console.error("plugin not installed"); process.exit(1); }
-    settings.enabledPlugins = { ...settings.enabledPlugins, "handoff@handoff": true };
     break;
   }
   case "plugin marketplace remove": {
@@ -287,12 +273,17 @@ switch (words.slice(0, 3).join(" ")) {
     delete settings.extraKnownMarketplaces[words[3]];
     break;
   }
-  case "plugin install handoff@handoff":
-  case "plugin update handoff@handoff": {
-    const where = source();
-    if (!where.path && !where.repo) { console.error("marketplace 'handoff' not found"); process.exit(1); }
-    settings.enabledPlugins = { ...settings.enabledPlugins, "handoff@handoff": true };
-    installed.plugins["handoff@handoff"] = [{ scope: "user", version: where.path ? versionIn(where.path) : "1.0.0" }];
+  case "plugin enable": {
+    if (!installed.plugins[key]) { console.error("plugin not installed"); process.exit(1); }
+    settings.enabledPlugins = { ...settings.enabledPlugins, [key]: true };
+    break;
+  }
+  case "plugin install":
+  case "plugin update": {
+    const where = source(marketplace);
+    if (!where.path && !where.repo) { console.error("marketplace '" + marketplace + "' not found"); process.exit(1); }
+    settings.enabledPlugins = { ...settings.enabledPlugins, [key]: true };
+    installed.plugins[key] = [{ scope: "user", version: where.path ? versionIn(where.path) : "1.0.0" }];
     break;
   }
   default:
@@ -327,14 +318,12 @@ test("handoff plugin: install and update add the plugin to Claude Code with its 
   const settings = settingsOf(eve);
   const skills = join(eve.userHome, ".claude", "skills");
 
-  // No copy of the plugin, as after an installer from before the plugin.
   mkdirSync(join(eve.userHome, ".claude"), { recursive: true });
   assert.equal(await eve.ok(["plugin", "update"], undefined, { PATH: claude.path }), "");
   const none = await eve.run(["plugin", "install"], undefined, { PATH: claude.path });
   assert.equal(none.code, 3);
   assert.match(none.stderr, /^handoff: this machine has no copy of the Handoff plugin for Claude Code\.\nThe installer of a newer Handoff puts one in \S+plugin\.\n\nTo get it, run:\n {2}handoff update\n$/);
 
-  // No claude command: the person gets the two commands, and Claude Code gets the skills as files.
   placePlugin(eve);
   const folder = join(eve.home, "plugin");
   assert.equal(
@@ -345,7 +334,6 @@ test("handoff plugin: install and update add the plugin to Claude Code with its 
   for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(claudeSkill(eve, name), "utf8"), readFileSync(join(REPO, source), "utf8"));
   assert.equal(await eve.ok(["plugin", "update"], undefined, { PATH: PATH_WITHOUT_CLAUDE }), `Did not add the Handoff plugin to Claude Code, because the claude command is not on PATH.\n\nTo add it, run:\n  claude plugin marketplace add ${folder}\n  claude plugin install handoff@handoff\n`, "skills that are there already are not written again");
 
-  // The hooks as an earlier `handoff notices on` wrote them, next to the person's own settings and files.
   await eve.ok(["setup", "--email", "eve@acme.test", "--name", "Eve"]);
   write(settings, JSON.stringify({ model: "some-model", hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo mine" }] }] } }));
   await eve.ok(["notices", "on", "--only", "claude"]);
@@ -370,17 +358,14 @@ test("handoff plugin: install and update add the plugin to Claude Code with its 
   assert.equal(existsSync(join(skills, "handoff")), false, "an empty skill folder goes too");
   assert.equal(existsSync(claudeSkill(eve, "other")), true, "a skill of another name stays");
 
-  // An update brings it up to the new version, and adds the marketplace only once.
   placePlugin(eve, "9.8.8");
   assert.equal(await eve.ok(["plugin", "update"], undefined, { PATH: claude.path }), "The Handoff plugin in Claude Code is now version 9.8.8.\n");
   assert.deepEqual(claude.calls(eve).slice(2), ["plugin update handoff@handoff"]);
   assert.equal(json(join(eve.userHome, ".claude", "plugins", "installed_plugins.json")).plugins["handoff@handoff"][0].version, "9.8.8");
   assert.equal(await eve.ok(["plugin", "update"], undefined, { PATH: claude.path }), "The Handoff plugin in Claude Code is up to date, at version 9.8.8.\n");
 
-  // The person turned it off, and then removed it: an update leaves it so, and adds no skills.
   write(settings, readFileSync(settings, "utf8").replace('"handoff@handoff": true', '"handoff@handoff": false'));
   assert.equal(await eve.ok(["plugin", "update"], undefined, { PATH: claude.path }), "");
-  // Asked, install turns it on again with Claude Code's enable, as for a plugin that is installed.
   assert.equal(await eve.ok(["plugin", "install"], undefined, { PATH: claude.path }), "Turned on the Handoff plugin 9.8.8 in Claude Code again.\n\nNew Claude Code sessions get the plugin.\n\nTo get it in a session that is open now, run there:\n  /reload-plugins\n");
   assert.equal(claude.calls(eve).at(-1), "plugin enable handoff@handoff");
   write(settings, readFileSync(settings, "utf8").replace('"handoff@handoff": true', '"handoff@handoff": false'));
@@ -392,13 +377,11 @@ test("handoff plugin: install and update add the plugin to Claude Code with its 
   assert.equal(claude.calls(eve).length, 5);
   assert.equal(existsSync(claudeSkill(eve, "handoff")), false);
 
-  // Claude Code's command fails: install says so and ends with code 3, and Claude Code gets the skills as files.
   const failed = await eve.run(["plugin", "install"], undefined, { PATH: claude.path, FAKE_CLAUDE_FAIL: "no space" });
   assert.equal(failed.code, 3);
   assert.equal(failed.stderr, "handoff: Claude Code did not install the Handoff plugin.\nIt said: error: no space\n");
   assert.equal(failed.stdout, `Put the Handoff skills in ${skills}, because Claude Code does not have them from the plugin.\n`);
 
-  // install adds it again, and takes those skills away again.
   assert.match(await eve.ok(["plugin", "install"], undefined, { PATH: claude.path }), new RegExp(`^Added the Handoff plugin 9\\.8\\.8 to Claude Code\\.\\n.*\\nRemoved the Handoff skills from ${skills.replaceAll(".", "\\.")}, because the plugin has them\\.\\n`));
   assert.equal(claude.calls(eve).at(-1), "plugin install handoff@handoff");
   assert.equal(existsSync(claudeSkill(eve, "handoff")), false);
@@ -414,10 +397,8 @@ test("handoff plugin: when the first install fails after the marketplace was add
   assert.equal(failed, `Put the Handoff skills in ${skills}, because Claude Code does not have them from the plugin.\nClaude Code did not install the Handoff plugin.\nIt said: error: no space\n`);
   assert.deepEqual(claude.calls(hal), [`plugin marketplace add ${join(hal.home, "plugin")}`, "plugin install handoff@handoff", "plugin marketplace remove handoff"]);
   assert.equal(json(settingsOf(hal)).extraKnownMarketplaces.handoff, undefined, "no marketplace is left that looks like a removed plugin");
-  // The next update, as the next install of Handoff runs it, tries again, and then takes the skill files away.
   assert.match(await hal.ok(["plugin", "update"], undefined, { PATH: claude.path }), new RegExp(`^Added the Handoff plugin 9\\.8\\.7 to Claude Code\\.\\n.*\\nRemoved the Handoff skills from ${skills.replaceAll(".", "\\.")}, because the plugin has them\\.\\n`));
   assert.deepEqual(claude.calls(hal).slice(3), [`plugin marketplace add ${join(hal.home, "plugin")}`, "plugin install handoff@handoff"]);
-  // A marketplace that was there before the failed install stays: only one that this run added goes.
   write(settingsOf(hal), JSON.stringify({ ...json(settingsOf(hal)), enabledPlugins: {} }));
   rmSync(join(hal.userHome, ".claude", "plugins", "installed_plugins.json"));
   const again = await hal.run(["plugin", "install"], undefined, { PATH: claude.path, FAKE_CLAUDE_FAIL_INSTALL: "no space" });
@@ -436,11 +417,9 @@ test("handoff plugin: a marketplace from another source is kept, and install fro
   assert.equal(await fay.ok(["plugin", "update", "--only", "claude"], undefined, { PATH: claude.path }), `Claude Code gets the Handoff plugin from dcSpark/handoff, so ${join(fay.home, "plugin")} was not added.\n`);
   assert.deepEqual(claude.calls(fay), []);
 
-  // From Claude Code, install changes Claude Code alone, and leaves Codex, which is here too, as it is.
   const fromClaude = await fay.ok(["plugin", "install"], undefined, { PATH: claude.path, CLAUDECODE: "1" });
   assert.equal(fromClaude, `Claude Code gets the Handoff plugin from dcSpark/handoff, so ${join(fay.home, "plugin")} was not added.\nClaude Code updated the Handoff plugin from where it gets it.\n`);
   assert.deepEqual(claude.calls(fay), ["plugin update handoff@handoff"]);
-  // From a program that takes no plugin, nothing changes.
   assert.equal(await fay.ok(["plugin", "install", "--harness", "grok"], undefined, { PATH: claude.path }), "Grok takes no plugin, so nothing changed.\nIt has the Handoff skills as files.\n");
   assert.equal((await fay.run(["plugin", "install", "--only", "grok"])).code, 1);
 });
@@ -453,24 +432,20 @@ test("notices with the plugin on: Claude Code gets its hooks from the plugin, an
   const ourHooks = () => (existsSync(settings) ? readFileSync(settings, "utf8").match(/ notice (?:hook|waiter|gate) --harness claude/g)?.length ?? 0 : 0);
   const claudeState = async () => (JSON.parse(await gus.ok(["status", "--json"])) as { hooks: Json[] }).hooks.find((h) => h.program === "claude");
 
-  // Without the plugin, as before: the hooks go into settings.json. With the installer's copy here, a line offers the plugin.
   placePlugin(gus);
   const before = await gus.ok(["notices", "on", "--only", "claude"]);
   assert.match(before, /^Claude Code: notices are on in \S+settings\.json\.\nSessions hear about new messages when they start and at each prompt\.\nAn idle session wakes when a message arrives\.\n\nTo get these hooks and the Handoff skills as one Claude Code plugin instead, run:\n {2}handoff plugin install\n\n/);
   assert.equal(ourHooks(), 7);
 
-  // The settings turn on a plugin that Claude Code has neither installed nor a marketplace for: it does not count.
   write(settings, JSON.stringify({ ...json(settings), enabledPlugins: { "handoff@handoff": true } }));
   assert.equal(await gus.ok(["notices", "status", "--only", "claude"]), "Claude Code: on, and an idle session is woken.\nWatcher: not running, starts at login.\n");
 
-  // The plugin is on, and settings.json still has the hooks: status says that each runs twice.
   write(join(gus.userHome, ".claude", "plugins", "installed_plugins.json"), JSON.stringify({ version: 2, plugins: { "handoff@handoff": [{ scope: "user", version: "9.8.7" }] } }));
   assert.equal(
     await gus.ok(["notices", "status", "--only", "claude"]),
-    `Claude Code: on, through the plugin handoff@handoff and through ${settings}, so each hook runs twice.\nTo take the hooks out of ${settings}, run:\n  handoff notices on --only claude\nWatcher: not running, starts at login.\n`,
+    `Claude Code: on, through the plugin handoff@handoff and through ${settings}, so each hook runs twice.\n\nTo take the hooks out of ${settings}, run:\n  handoff notices on --only claude\n\nWatcher: not running, starts at login.\n`,
   );
 
-  // notices on takes them out of settings.json, and the skills out of ~/.claude/skills.
   for (const name of Object.keys(SKILLS)) write(claudeSkill(gus, name), skillText(name));
   const on = await gus.ok(["notices", "on", "--only", "claude"]);
   assert.equal(
@@ -485,16 +460,13 @@ test("notices with the plugin on: Claude Code gets its hooks from the plugin, an
   assert.deepEqual(await claudeState(), { program: "claude", name: "Claude Code", present: true, on: true, wake: true, plugin: "handoff@handoff" });
   assert.match(await gus.ok(["status"]), /\nNotices in sessions: Claude Code on \(plugin handoff@handoff\)\.\n/);
 
-  // off cannot turn the plugin's hooks off, so it says how, and the watcher keeps running for them.
   const off = await gus.run(["notices", "off", "--only", "claude"]);
   assert.deepEqual([off.code, off.stdout], [3, ""]);
-  assert.equal(off.stderr, "handoff: Claude Code's notices come from the Handoff plugin handoff@handoff, so they stay on.\nTo turn them off, turn off the Handoff plugin in Claude Code.\nThat also takes away its Handoff skills.\n");
+  assert.equal(off.stderr, "handoff: Claude Code's notices come from the Handoff plugin handoff@handoff, so they stay on.\n\nTo turn them off, turn off the Handoff plugin in Claude Code.\nThat also takes away its Handoff skills.\n");
 
-  // A program that gets its agent gets no skill in ~/.claude/skills while Claude Code has the plugin (rule A-20).
   await gus.ok(["agents", "add", "claude"]);
   assert.equal(existsSync(claudeSkill(gus, "handoff")), false);
 
-  // Turned off in Claude Code, the plugin no longer counts, and notices on writes the hooks again.
   write(settings, JSON.stringify({ ...json(settings), enabledPlugins: { "handoff@handoff": false } }));
   assert.match(await gus.ok(["notices", "on", "--only", "claude"]), /^Claude Code: notices are on in /);
   assert.equal(ourHooks(), 7);
@@ -533,6 +505,31 @@ test("with another profile in CLAUDE_CONFIG_DIR, the plugin there takes out that
   assert.equal(existsSync(claudeSkill(ivo, "handoff")), true, "the default profile has no plugin, so it keeps its skill");
 });
 
+test("handoff plugin: a Handoff plugin from another marketplace, such as handoff@company, is kept and changed by its own key", { skip: onWindows }, async () => {
+  const gil = machine("gil");
+  const claude = fakeClaude();
+  placePlugin(gil);
+  write(settingsOf(gil), JSON.stringify({ extraKnownMarketplaces: { company: { source: { source: "github", repo: "company/tools" } } }, enabledPlugins: { "handoff@company": true } }));
+  write(join(gil.userHome, ".claude", "plugins", "installed_plugins.json"), JSON.stringify({ version: 2, plugins: { "handoff@company": [{ scope: "user", version: "0.11.0" }] } }));
+  const kept = `Claude Code gets the Handoff plugin from company/tools, so ${join(gil.home, "plugin")} was not added.\n`;
+  assert.equal(await gil.ok(["plugin", "update", "--only", "claude"], undefined, { PATH: claude.path }), kept);
+  assert.deepEqual(claude.calls(gil), []);
+  assert.equal(await gil.ok(["plugin", "install", "--only", "claude"], undefined, { PATH: claude.path }), `${kept}Claude Code updated the Handoff plugin from where it gets it.\n`);
+  assert.deepEqual(claude.calls(gil), ["plugin update handoff@company"]);
+  assert.equal(json(settingsOf(gil)).extraKnownMarketplaces.handoff, undefined);
+});
+
+test("without the claude command, the skills go into the skills folder of the profile that CLAUDE_CONFIG_DIR selects", { skip: onWindows }, async () => {
+  const jo = machine("jo");
+  placePlugin(jo);
+  const work = join(jo.userHome, ".claude-work");
+  mkdirSync(work, { recursive: true });
+  const said = await jo.ok(["plugin", "update", "--only", "claude"], undefined, { PATH: PATH_WITHOUT_CLAUDE, CLAUDE_CONFIG_DIR: work });
+  assert.ok(said.endsWith(`\nPut the Handoff skills in ${join(work, "skills")}, because Claude Code does not have them from the plugin.\n`), said);
+  assert.ok(existsSync(join(work, "skills", "handoff", "SKILL.md")));
+  assert.equal(existsSync(join(jo.userHome, ".claude", "skills")), false);
+});
+
 test("the installer leaves the skills out of ~/.claude/skills where Claude Code's claude command is here, and has the client add the plugin", { skip: onWindows }, async () => {
   const from = release();
   const claude = fakeClaude();
@@ -548,14 +545,12 @@ test("the installer leaves the skills out of ~/.claude/skills where Claude Code'
   assert.ok(existsSync(join(withClaude, ".handoff", "plugin", ".claude-plugin", "marketplace.json")));
   assert.ok(existsSync(join(withClaude, ".handoff", "SKILL.md")), "the installer still keeps the skills, for the client");
 
-  // The program that runs the installer goes along to the client, for Claude Code before its folder is there.
   const fresh = mkdtempSync(join(root, "installed-fresh-"));
   const named = await install(fresh, from, claude.path, ["--harness", "claude"]);
   assert.equal(named.code, 0, named.out);
   assert.equal(readFileSync(join(fresh, ".handoff", "client-calls.log"), "utf8"), "plugin update --harness claude\n");
   assert.equal(existsSync(join(fresh, ".claude", "skills")), false);
 
-  // Without the claude command, Claude Code gets the skills as files, as before the plugin.
   const without = mkdtempSync(join(root, "installed-without-"));
   mkdirSync(join(without, ".claude"));
   const plain = await install(without, from, PATH_WITHOUT_CLAUDE);

@@ -633,7 +633,7 @@ test("settings: the switches change this computer through the client", { skip },
   assert.equal(refused.code, 3);
   const pluginOff = seenIn(refused.out);
   assert.deepEqual(pluginOff.hooks.map((h) => h.on), [true, false]);
-  assert.equal(pluginOff.problem, "Claude Code's notices come from the Handoff plugin handoff@handoff, so they stay on.\nTo turn them off, turn off the Handoff plugin in Claude Code.\nThat also takes away its Handoff skills.");
+  assert.equal(pluginOff.problem, "Claude Code's notices come from the Handoff plugin handoff@handoff, so they stay on.\n\nTo turn them off, turn off the Handoff plugin in Claude Code.\nThat also takes away its Handoff skills.");
   for (const file of pluginFiles) rmSync(file);
   const atLogin = await press(ana, anaToken(), "open-at-login", "on");
   assert.equal(atLogin.openAtLogin, true);

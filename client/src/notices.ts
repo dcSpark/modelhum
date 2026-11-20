@@ -738,7 +738,7 @@ export async function notices(args: Args): Promise<void> {
       const on = ours(target);
       const plugin = target.plugin();
       if (plugin && on.length > 0) {
-        out(`${target.name}: on, through the plugin ${plugin} and through ${target.file}, so each hook runs twice.\nTo take the hooks out of ${target.file}, run:\n  handoff notices on --only ${target.harness}`);
+        out(`${target.name}: on, through the plugin ${plugin} and through ${target.file}, so each hook runs twice.\n\nTo take the hooks out of ${target.file}, run:\n  handoff notices on --only ${target.harness}\n`);
       } else if (plugin) {
         out(`${target.name}: on, through the plugin ${plugin}${target.canWake ? ", and an idle session is woken" : ""}.`);
       } else {
@@ -759,7 +759,7 @@ export async function notices(args: Args): Promise<void> {
       const [first] = byPlugin;
       throw new Exit(
         EXIT.refused,
-        `${first!.name}'s notices come from the Handoff plugin ${first!.plugin()}, so they stay on.\nTo turn them off, turn off the Handoff plugin in ${first!.name}.\nThat also takes away its Handoff skills.`,
+        `${first!.name}'s notices come from the Handoff plugin ${first!.plugin()}, so they stay on.\n\nTo turn them off, turn off the Handoff plugin in ${first!.name}.\nThat also takes away its Handoff skills.`,
       );
     }
     for (const target of present) {
@@ -768,7 +768,7 @@ export async function notices(args: Args): Promise<void> {
         const dropped = dropHooks(target);
         out(`${target.name}: notices stay on, because the plugin ${plugin} has the Handoff hooks.`);
         if (dropped) out(`Removed the Handoff hooks from ${target.file}.`);
-        out(`To turn them off, turn off the Handoff plugin in ${target.name}.\nThat also takes away its Handoff skills.`);
+        out(`\nTo turn them off, turn off the Handoff plugin in ${target.name}.\nThat also takes away its Handoff skills.\n`);
         continue;
       }
       const { doc, existed } = readHookFile(target.file);
