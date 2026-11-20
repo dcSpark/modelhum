@@ -24,8 +24,8 @@ type Reset = { relay: string; devices: string[]; kept: string | null; watcher: b
 
 const ana = machine("ana");
 const bob = machine("bob");
-const list = async () => JSON.parse(await ana.ok(["conversations", "--json"])) as Listed;
-const inThread = (thread: string, who = ana) => who.ok(["conversations", thread, "--json"]).then((text) => JSON.parse(text) as Thread);
+const list = async () => JSON.parse(await ana.ok(["channels", "--json"])) as Listed;
+const inThread = (thread: string, who = ana) => who.ok(["channels", thread, "--json"]).then((text) => JSON.parse(text) as Thread);
 /** The devices of a person, as handoff status lists them with their agents. */
 const devicesOf = async (who: ReturnType<typeof machine>) => [...new Set((JSON.parse(await who.ok(["status", "--json"])) as { agents: { device: string }[] }).agents.map((a) => a.device))];
 
@@ -43,33 +43,33 @@ test("P-16: a person marks a held message read, and deletes messages and convers
 
   // An agent program cannot put it away. It stays for the person.
   for (const action of ["mark-read", "delete"]) {
-    const refused = await ana.run(["conversations", action, thread, "--json"], undefined, { CLAUDECODE: "1" });
+    const refused = await ana.run(["channels", action, thread, "--json"], undefined, { CLAUDECODE: "1" });
     assert.equal(refused.code, 3, refused.stdout);
-    assert.match(refused.stderr, new RegExp(`handoff conversations ${action} is for a person`));
+    assert.match(refused.stderr, new RegExp(`handoff channels ${action} is for a person`));
   }
   assert.match(await ana.ok(["inbox"]), new RegExp(forged), "it is still unread");
 
   // The person marks the conversation read, without a terminal, as the app does.
-  assert.deepEqual(JSON.parse(await ana.ok(["conversations", "mark-read", thread, "--json"])) as PutAway, { read: [forged], deleted: [] });
+  assert.deepEqual(JSON.parse(await ana.ok(["channels", "mark-read", thread, "--json"])) as PutAway, { read: [forged], deleted: [] });
   assert.doesNotMatch(await ana.ok(["inbox"]), new RegExp(forged), "it left the agent's inbox");
   assert.equal((await list()).conversations[0]!.unread, 0);
   assert.equal((await inThread(thread, bob)).messages[0]!.state, "read", "the sender sees it read");
-  assert.match(await ana.ok(["conversations", "mark-read", forged]), /^Nothing to mark: no message there waits to be read by an agent on this machine\.\n$/);
+  assert.match(await ana.ok(["channels", "mark-read", forged]), /^Nothing to mark: no message there waits to be read by an agent on this machine\.\n$/);
 
   // A real message, in a conversation of its own, is deleted by its id while it is unread.
   const real = messageId(await bob.ok(["send", "--to", ANA, "--new-agent"], "hello Ana"));
   const second = (await list()).conversations.find((c) => c.last.id === real)!.id;
-  const deleted = await ana.ok(["conversations", "delete", real]);
+  const deleted = await ana.ok(["channels", "delete", real]);
   assert.match(deleted, /^Deleted 1 message from this machine's conversations\. Only this machine stops showing it\.\n1 of them had not been read by an agent here, and is now marked read, so the sender sees it as read\.\n$/);
   assert.deepEqual((await list()).conversations.map((c) => c.id), [thread], "the conversation had no other message");
-  assert.equal((await ana.run(["conversations", second, "--json"])).code, 3);
+  assert.equal((await ana.run(["channels", second, "--json"])).code, 3);
   assert.equal((await inThread(second, bob)).messages[0]!.state, "read");
 
   // The held one goes with its conversation.
-  assert.deepEqual(JSON.parse(await ana.ok(["conversations", "delete", thread, "--json"])) as PutAway, { read: [], deleted: [forged] });
+  assert.deepEqual(JSON.parse(await ana.ok(["channels", "delete", thread, "--json"])) as PutAway, { read: [], deleted: [forged] });
   assert.deepEqual((await list()).conversations, []);
   assert.deepEqual((JSON.parse(readFileSync(join(ana.home, "deleted.json"), "utf8")) as { ids: string[] }).ids.sort(), [forged, real].sort());
-  assert.equal((await ana.run(["conversations", "delete", thread])).code, 3, "nothing is left of it to delete");
+  assert.equal((await ana.run(["channels", "delete", thread])).code, 3, "nothing is left of it to delete");
 
   // A new message in a deleted conversation shows it again, with that message alone.
   const again = messageId(await bob.ok(["send", "--to", ANA, "--re", real], "are you there?"));
@@ -78,7 +78,7 @@ test("P-16: a person marks a held message read, and deletes messages and convers
   // Bob's machine still has all of it.
   assert.equal((await inThread(second, bob)).messages.length, 2);
 
-  for (const wrong of [["conversations", "delete"], ["conversations", "delete", "thr_nonsense"], ["conversations", "mark-read", thread, "extra"]]) {
+  for (const wrong of [["channels", "delete"], ["channels", "delete", "thr_nonsense"], ["channels", "mark-read", thread, "extra"]]) {
     assert.equal((await ana.run(wrong)).code, 1, wrong.join(" "));
   }
 });
@@ -135,7 +135,7 @@ test("A-22: handoff reset removes this machine's device on the relay, forgets it
   // On the relay the device and its agents are gone, and what they had not read is not delivered (rule P-11).
   assert.equal(await answers(token, "/v1/me"), 401);
   assert.deepEqual(await devicesOf(away), ["cleo-away"]);
-  const sent = JSON.parse(await away.ok(["conversations", "--json"])) as Listed;
+  const sent = JSON.parse(await away.ok(["channels", "--json"])) as Listed;
   assert.equal(sent.conversations.find((c) => c.last.id === waiting)!.last.state, "undelivered");
 
   // The name is free, so the machine joins again as cleo.

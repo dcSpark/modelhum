@@ -299,7 +299,7 @@ test("P-6: a message whose signature does not hold is held and never shown", asy
   assert.match(await gus.ok(["inbox"]), new RegExp(forged), "it stays unread");
   // The app's view holds nothing of it either, and says why.
   const thread = threadId(await gus.ok(["inbox"]));
-  const shown = await gus.ok(["conversations", thread, "--json"]);
+  const shown = await gus.ok(["channels", thread, "--json"]);
   assert.doesNotMatch(shown, /FORGED/);
   const [message] = (JSON.parse(shown) as { messages: { id: string; title: string | null; body: string | null; held: string | null }[] }).messages;
   assert.deepEqual([message!.id, message!.title, message!.body], [forged, null, null]);
@@ -658,7 +658,7 @@ test("P-13: the client gives the Handoff app the conversations of this machine's
   const question = await bob.ok(["send", "--to", "ana@acme.test", "--title", "The app's view"], `Does the app show this?\n${"and more ".repeat(40)}`);
   const [id, thread] = [messageId(question), threadId(question)];
 
-  const listed = JSON.parse(await ana.ok(["conversations", "--json"])) as Listed;
+  const listed = JSON.parse(await ana.ok(["channels", "--json"])) as Listed;
   const newest = listed.conversations[0]!;
   assert.deepEqual([newest.id, newest.messages, newest.unread, newest.last.id, newest.last.title, newest.last.incoming, newest.last.encrypted, newest.last.held], [thread, 1, 1, id, "The app's view", true, true, null]);
   assert.equal(newest.last.from.address, "bob@acme.test/bob/desk");
@@ -671,7 +671,7 @@ test("P-13: the client gives the Handoff app the conversations of this machine's
 
   // One conversation, with what was received and what was sent, decrypted. Nothing is marked read.
   await ana.ok(["--as", "main", "send", "--re", id], "It does.");
-  const one = JSON.parse(await ana.ok(["conversations", thread, "--json"])) as One;
+  const one = JSON.parse(await ana.ok(["channels", thread, "--json"])) as One;
   assert.equal(one.id, thread);
   assert.deepEqual(one.messages.map((m) => [m.incoming, m.title, m.body.slice(0, 23), m.re]), [
     [true, "The app's view", "Does the app show this?", null],
@@ -679,18 +679,18 @@ test("P-13: the client gives the Handoff app the conversations of this machine's
   ]);
   assert.deepEqual(one.messages.map((m) => [m.from.address, m.to.address]), [["bob@acme.test/bob/desk", "ana@acme.test/ana/main"], ["ana@acme.test/ana/main", "bob@acme.test/bob/desk"]]);
   assert.match(await ana.ok(["--as", "main", "inbox"]), new RegExp(id), "looking at a conversation marks nothing read");
-  assert.equal((JSON.parse(await ana.ok(["conversations", "--json"])) as Listed).conversations[0]!.unread, 1);
+  assert.equal((JSON.parse(await ana.ok(["channels", "--json"])) as Listed).conversations[0]!.unread, 1);
 
   // They print text without marking it as data, so they do not run inside an agent program.
   for (const program of [{ CLAUDECODE: "1" }, { CODEX_THREAD_ID: "t" }, { HANDOFF_HARNESS: "grok" }] as Record<string, string>[]) {
-    for (const args of [["conversations", "--json"], ["conversations", thread, "--json"]]) {
+    for (const args of [["channels", "--json"], ["channels", thread, "--json"]]) {
       const refused = await ana.run(args, undefined, program);
       assert.equal(refused.code, 3);
       assert.equal(refused.stdout, "");
-      assert.match(refused.stderr, /handoff conversations is for a person, in the Handoff app or at a terminal\./);
+      assert.match(refused.stderr, /handoff channels is for a person, in the Handoff app or at a terminal\./);
     }
   }
-  const none = await ana.run(["conversations", `thr_${"0".repeat(26)}`, "--json"]);
+  const none = await ana.run(["channels", `thr_${"0".repeat(26)}`, "--json"]);
   assert.equal(none.code, 3);
   await ana.ok(["--as", "main", "read", id]);
 });
@@ -698,15 +698,15 @@ test("P-13: the client gives the Handoff app the conversations of this machine's
 test("P-13: a person at a terminal reads this machine's conversations as plain text, which no agent program and no pipe gets", async () => {
   // A sender whose client skips its checks writes what would change the terminal: a new window title, a cleared screen, colour, a bell.
   const id = await bob.sendRaw("desk", "ana@acme.test", { title: "Escape \u001b]0;pwned\u0007 test", body: "First line\n\u001b[2J\u001b[31mred\u001b[0m and a bell\u0007\nlast line\n" });
-  const thread = (JSON.parse(await ana.ok(["conversations", "--json"])) as { conversations: { id: string; last: { id: string } }[] }).conversations.find((c) => c.last.id === id)!.id;
+  const thread = (JSON.parse(await ana.ok(["channels", "--json"])) as { conversations: { id: string; last: { id: string } }[] }).conversations.find((c) => c.last.id === id)!.id;
 
-  const list = await ana.tty(["conversations"]);
+  const list = await ana.tty(["channels"]);
   assert.equal(list.code, 0, list.stdout);
   assert.match(list.stdout, /^\d+ conversations of this machine's agents, newest first:\n/);
   assert.match(list.stdout, new RegExp(`\\n  ${thread}  with bob@acme\\.test/bob/desk \\("bob"\\)  1 message, 1 unread\\n    \\S+  received: "Escape \\]0;pwned test" First line \\[2J\\[31mred\\[0m and a bell last line\\n`));
-  assert.match(list.stdout, /\nShow one with: handoff conversations <thread-id>\nPut one away with: handoff conversations mark-read <thread-id>, or handoff conversations delete <thread-id>\n$/);
+  assert.match(list.stdout, /\nShow one with: handoff channels <thread-id>\nPut one away with: handoff channels mark-read <thread-id>, or handoff channels delete <thread-id>\n$/);
 
-  const one = await ana.tty(["conversations", thread]);
+  const one = await ana.tty(["channels", thread]);
   assert.equal(one.code, 0, one.stdout);
   assert.equal(
     one.stdout.replace(/^\d{4}-\S+Z {2}/m, "<time>  "),
@@ -718,13 +718,13 @@ test("P-13: a person at a terminal reads this machine's conversations as plain t
   assert.match(await ana.ok(["--as", "main", "inbox"]), new RegExp(id), "looking marks nothing read");
 
   for (const program of [{ CLAUDECODE: "1" }, { HANDOFF_HARNESS: "hermes" }] as Record<string, string>[]) {
-    const refused = await ana.tty(["conversations"], program);
+    const refused = await ana.tty(["channels"], program);
     assert.equal(refused.code, 3);
-    assert.match(refused.stdout, /^handoff: handoff conversations is for a person, in the Handoff app or at a terminal\./);
+    assert.match(refused.stdout, /^handoff: handoff channels is for a person, in the Handoff app or at a terminal\./);
   }
-  const piped = await ana.run(["conversations", thread]);
+  const piped = await ana.run(["channels", thread]);
   assert.deepEqual([piped.code, piped.stdout], [3, ""]);
-  assert.match(piped.stderr, /handoff conversations shows a person their conversations, and runs only in a terminal\./);
+  assert.match(piped.stderr, /handoff channels shows a person their conversations, and runs only in a terminal\./);
   await ana.ok(["--as", "main", "read", id, "--release"]);
 });
 

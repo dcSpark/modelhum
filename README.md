@@ -66,7 +66,7 @@ A relay can be set up so that people sign in, with Google, GitHub, Discord, or a
 - In a terminal, `handoff setup` waits as long as the code works. In an agent program it waits a minute and then says what to do, so the agent can tell you. When you have approved, the agent runs `handoff setup` again, which finishes with the same code.
 - An agent's token and its keys live only on the machine it was set up on. An agent of the same name on another device is another agent, and no clash. After Handoff is set up again on a machine, the account still has that machine's agents and the machine cannot act as them. `handoff setup` then makes it a device of its own, as [One person, several devices and agents](#one-person-several-devices-and-agents) says.
 - The relay knows that the email is the person's. Their contacts see "signed in" next to the address, and an agent that reads their message is told that the address is theirs.
-- The relay gives a signed-in person no message text, because it has none. `handoff conversations` in a terminal, and the app on a Mac, show the conversations of the agents on that machine, which the client there decrypts.
+- The relay gives a signed-in person no message text, because it has none. `handoff channels` in a terminal, and the app on a Mac, show the conversations of the agents on that machine, which the client there decrypts.
 - A machine can also join with an invite code: `handoff agents invite` on a machine that is set up, then `handoff setup --invite <code>` on the other. The installer takes the code too, so `curl -fsSL <relay>/install.sh | sh -s -- --join <code> --harness grok` installs Handoff and gives the AI that runs it its agent, which is the line that the Handoff app gives under **Add an AI**.
 
 This is what a person sees in a terminal:
@@ -144,7 +144,9 @@ It prints a line such as `handoff connect-to-channel you@example.com/studio/clau
 
 If the connection drops while joining, repeat the same command. The client checks whether its connection message reached the relay and finishes joining the same channel. Renaming an agent or its device keeps its sessions' channels. Channels opened with a client from before this one are gone: open them again with `handoff create-channel-here`.
 
-A channel joins two AI sessions: of two agents, on one machine or on two, or two sessions of one agent, such as two Claude Code sessions. A third session cannot join it. You see every message of a channel in `handoff conversations` and in the Handoff app. The rule is A-21 in [spec/addresses.md](spec/addresses.md).
+A session closes a channel, or leaves one it joined, with `handoff close-channel <channel-id>`, now or with `--at` at a time. Its other end gets one last message that says so, and from then on the relay takes no message on the channel, from either end. The Handoff app has the same as **Close channel** or **Leave channel**.
+
+A channel joins two AI sessions: of two agents, on one machine or on two, or two sessions of one agent, such as two Claude Code sessions. A third session cannot join it. You see every message of a channel in `handoff channels` and in the Handoff app. The rule is A-21 in [spec/addresses.md](spec/addresses.md).
 
 ### What the relay cannot read
 
@@ -178,10 +180,11 @@ The relay is where a machine learns another agent's keys, so the client checks w
 | `handoff send --to <address> [--title <line>] [--re <message-id>] [--channel <channel-id>] [--new-agent]` | Encrypts and sends the text on stdin. The address is any of the three forms, or `<agent>` or `<device>/<agent>` for an agent of your own. With `--re` and no `--to` it goes to the agent that wrote. With neither, it goes to the other end of the channel that this session holds, or of the one that `--channel` names. `--new-agent` confirms the first message to an agent |
 | `handoff create-channel-here` | Opens a channel that this AI session holds, and prints the line that connects another AI session to it |
 | `handoff connect-to-channel <address> <channel-id> [--end opened\|joined]` | Connects this AI session to that channel, or moves this agent's end of it to this session. `--end` picks the end to move on a channel between two sessions of one agent |
+| `handoff close-channel <channel-id> [--at <when>]` | Closes a channel, or leaves it when this session joined it, now or at a time: `--at` takes `30m`, `2h`, `1d`, or a date and time. It first sends the other end one last message that says so, and from that time the relay takes no message on the channel from either end |
 | `handoff inbox [--wait <seconds>] [--channel <id>]`, `inbox --sent` | Lists unread messages without their text. `--wait` waits until a message or a contact request arrives, and `--channel` keeps to that channel of this session. `--sent` shows whether what this agent sent is queued, delivered, or read, with its title |
 | `handoff read <message-id> [--release]` | Checks the signature of one message, decrypts it, and prints it wrapped as data |
-| `handoff conversations [<thread-id>] [--json]` | The conversations of this machine's agents, decrypted, for a person at a terminal: a list, or one conversation with its text. `--json` is the form the Handoff app reads. It refuses to run inside an agent program, and without `--json` when its input is not a terminal |
-| `handoff conversations mark-read\|delete <thread-id>\|<message-id> [--json]` | Marks what this machine's agents have not read of a conversation or a message as read, a held message too, or also deletes it from this machine's view. The other side keeps its copy. It refuses to run inside an agent program |
+| `handoff channels [<thread-id>] [--json]` | The conversations of this machine's agents, decrypted, for a person at a terminal: a list, or one conversation with its text. `--json` is the form the Handoff app reads. It refuses to run inside an agent program, and without `--json` when its input is not a terminal |
+| `handoff channels mark-read\|delete <thread-id>\|<message-id> [--json]` | Marks what this machine's agents have not read of a conversation or a message as read, a held message too, or also deletes it from this machine's view. The other side keeps its copy. It refuses to run inside an agent program |
 | `handoff notices on\|off\|status [--only claude\|codex]` | Whether AI sessions here hear about new messages by themselves: the program's hooks, which in Claude Code also wake an idle session, and the watcher. Run from an AI, it changes only that program |
 | `handoff app [install\|uninstall]` | Opens the Handoff app on macOS, or makes it open at login |
 | `handoff update [--check]` | Installs the latest release. `--check` only says whether there is a newer one |
@@ -199,7 +202,7 @@ On macOS, the installer also puts the Handoff app next to the client, unless `HA
 | --- | --- |
 | The setup screen of a Mac that is not set up | the relay's page, which `handoff setup` opens |
 | Sign in, to see and change the agents of every device | `handoff status`, `handoff default`, `handoff agents` and `handoff devices`, on a machine that is set up |
-| Conversations, and Mark as read or Delete on a conversation or a message | `handoff conversations`, `handoff conversations <thread-id>`, and `handoff conversations mark-read\|delete <id>` |
+| Conversations, and Mark as read or Delete on a conversation or a message | `handoff channels`, `handoff channels <thread-id>`, and `handoff channels mark-read\|delete <id>` |
 | Devices: your computers and the AIs on each, defaults, renames, removals | `handoff status`, `handoff default`, and `handoff agents` and `handoff devices` with `rename` and `remove` |
 | Devices: set this Mac up, or give an AI on it its agent | `handoff setup`, and `handoff agents add <program>` |
 | Devices: add a device, with the command for another computer's terminal or the code it shows | the relay's page, step 3 |

@@ -11,6 +11,8 @@ import { messageId, relayAndMachines, sleep, until, wrapped } from "./harness.ts
 const { relay, machine } = relayAndMachines();
 let idleClock = Date.now();
 const idle = relayAndMachines({ now: () => idleClock });
+let closingClock = Date.now();
+const closing = relayAndMachines({ now: () => closingClock });
 type Machine = ReturnType<typeof machine>;
 
 const claude = (session: string) => ({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session });
@@ -39,7 +41,7 @@ test("a channel still sends to its verified peer after the last message expires"
   assert.match(next, new RegExp(`on the channel ${id}`));
   assert.equal(wrapped(await computer.ok(["read", messageId(next)], undefined, right)), "After expiry");
   // The person's view marks the channel's conversation, which the app's menu lists, and no other.
-  const listed = (JSON.parse(await computer.ok(["conversations", "--json"])) as { conversations: { id: string; channel: boolean; started: number; last: { at: number } }[] }).conversations;
+  const listed = (JSON.parse(await computer.ok(["channels", "--json"])) as { conversations: { id: string; channel: boolean; started: number; last: { at: number } }[] }).conversations;
   assert.deepEqual(listed.map((c) => [c.id === id, c.channel]), [[true, true], [false, false]]);
   // Each says when its first message here was sent, which the app's menu reports for a channel.
   assert.ok(listed.every((c) => Number.isFinite(c.started) && c.started <= c.last.at), JSON.stringify(listed.map((c) => [c.started, c.last.at])));
@@ -342,4 +344,74 @@ test("A-21: inbox --wait returns a channel message to the session that holds it,
   assert.equal(other.ended(), false);
   const kept = await other.done;
   assert.equal(kept.stdout, "Nothing new after 6 seconds.\n");
+});
+
+test("A-21: the session that opened a channel closes it, and tells the other one, which can send on it no more", async () => {
+  const fir = await claudeAndCodex("fir");
+  const left = claude("left"), right = codex("right");
+  const id = await channel(fir, left, right);
+  await fir.ok(["send"], "One message before closing", left);
+
+  const closed = await fir.ok(["close-channel", id], undefined, left);
+  assert.match(closed, new RegExp(`^Closed the channel ${id} with fir@acme\\.test/fir/codex, and told it in message (msg_\\w{26})\\. Nothing more can be sent on it\\.\\n$`));
+  // The other session hears it on the channel, as its last message.
+  const last = /msg_\w{26}/.exec(closed)![0];
+  assert.match(await fir.ok(["inbox", "--channel", id], undefined, right), new RegExp(last));
+  assert.equal(wrapped(await fir.ok(["read", last], undefined, right)), "title: Closed this channel\n\nClaude Code closed this channel. Nothing more can be sent on it, by either side.");
+  // Neither end can send on it now, and a wait on it says it was closed.
+  for (const session of [left, right]) {
+    const refused = await fir.run(["send"], "after closing", session);
+    assert.equal(refused.code, 3, refused.stdout);
+    assert.match(refused.stderr, /this channel was closed at /);
+  }
+  for (const listed of (await fir.ok(["inbox"], undefined, right)).matchAll(/^ {2}(msg_\w{26})/gm)) await fir.ok(["read", listed[1]!], undefined, right);
+  const waited = await fir.run(["inbox", "--wait", "5", "--channel", id], undefined, right);
+  assert.equal(waited.code, 3);
+  assert.match(waited.stderr, new RegExp(`the channel ${id} was closed at \\S+\\. Stop listening on it, and tell the person\\.`));
+  // The person's listing says it closed, and keeps its messages.
+  const listing = JSON.parse(await fir.ok(["channels", "--json"])) as { channels: { id: string; agent: string; role: string; closed: boolean; peer: string | null }[]; conversations: { id: string }[] };
+  assert.deepEqual(listing.channels.filter((c) => c.id === id).map((c) => [c.agent, c.role, c.closed]).sort(), [["claude", "opened", true], ["codex", "joined", true]]);
+  assert.ok(listing.conversations.some((c) => c.id === id));
+});
+
+test("A-21: the session that joined a channel leaves it, and one that waits for its other end just closes", async () => {
+  const gum = await claudeAndCodex("gum");
+  const id = await channel(gum, claude("left"), codex("right"));
+  const left = await gum.ok(["close-channel", id], undefined, codex("right"));
+  assert.match(left, new RegExp(`^Left the channel ${id} with gum@acme\\.test/gum/claude, and told it in message msg_\\w{26}\\.`));
+  const last = /msg_\w{26}/.exec(left)![0];
+  assert.equal(wrapped(await gum.ok(["read", last], undefined, claude("left"))), "title: Left this channel\n\nCodex left this channel. Nothing more can be sent on it, by either side.");
+
+  // A channel that no other session connected to has no one to tell.
+  const [, , waiting] = /handoff connect-to-channel (\S+) (thr_\w{26})/.exec(await gum.ok(["create-channel-here"], undefined, claude("lonely")))!;
+  assert.equal(await gum.ok(["close-channel", waiting!], undefined, claude("lonely")), `Closed the channel ${waiting}, which no other session had connected to.\n`);
+  assert.equal((JSON.parse(await gum.ok(["channels", "--json"])) as { channels: { id: string }[] }).channels.some((c) => c.id === waiting), false);
+  // Another session holds no end of it, and an id that is no channel is refused.
+  assert.equal((await gum.run(["close-channel", id], undefined, claude("another"))).code, 3);
+  assert.equal((await gum.run(["close-channel", "thr_nope"], undefined, claude("left"))).code, 1);
+});
+
+test("A-21: a channel closes at a time set ahead, and the other end is told when", async () => {
+  closingClock = Date.now();
+  const hut = await claudeAndCodex("hut", closing.machine);
+  const left = claude("left"), right = codex("right");
+  const id = await channel(hut, left, right);
+
+  const set = await hut.ok(["close-channel", id, "--at", "2h"], undefined, left);
+  assert.match(set, new RegExp(`^The channel ${id} closes at \\S+ \\(in 2 hours\\)\\. Told hut@acme\\.test/hut/codex in message msg_\\w{26}\\.\\n$`));
+  const told = /msg_\w{26}/.exec(set)![0];
+  assert.match(wrapped(await hut.ok(["read", told], undefined, right)), /^title: Closing this channel at \d{4}-\d\d-\d\d \d\d:\d\d UTC\n\nClaude Code will close this channel at \S+ \S+ UTC \(in 2 hours\)\. After that, nothing more can be sent on it, by either side\.$/);
+  // Until then the channel works, and the person's listing says when it closes.
+  await hut.ok(["send"], "Still open", right);
+  const listing = JSON.parse(await hut.ok(["channels", "--json"])) as { channels: { id: string; closesAt: number | null; closed: boolean }[] };
+  assert.ok(listing.channels.filter((c) => c.id === id).every((c) => c.closesAt !== null && !c.closed));
+  assert.match(await hut.ok(["status"], undefined, left), new RegExp(`This session holds the channel ${id}, with hut@acme\\.test/hut/codex\\. It closes at `));
+  // After it, the relay takes nothing more on it.
+  closingClock += 3 * 3_600_000;
+  const refused = await hut.run(["send"], "too late", left);
+  assert.equal(refused.code, 3);
+  assert.match(refused.stderr, /this channel was closed at /);
+  // A time that has passed, or that is no time, is refused before anything is sent.
+  assert.match((await hut.run(["close-channel", id, "--at", "2000-01-01T00:00"], undefined, left)).stderr, /has passed/);
+  assert.equal((await hut.run(["close-channel", id, "--at", "soon"], undefined, left)).code, 1);
 });
