@@ -350,7 +350,7 @@ test("handoff plugin: install and update add the plugin to Claude Code with its 
       `Removed the Handoff skills from ${skills}, because the plugin has them.\n` +
       "\nNew Claude Code sessions get the plugin.\n\nTo get it in a session that is open now, run there:\n  /reload-plugins\n",
   );
-  assert.deepEqual(claude.calls(eve), [`plugin marketplace add ${folder}`, "plugin install handoff@handoff"]);
+  assert.deepEqual(claude.calls(eve), [`plugin marketplace add ${folder}`, "plugin install handoff@handoff --scope user"]);
   const after = json(settings);
   assert.deepEqual([after.model, after.hooks, after.enabledPlugins], ["some-model", { SessionStart: [{ hooks: [{ type: "command", command: "echo mine" }] }] }, { "handoff@handoff": true }], "the person's own settings and hooks stay");
   for (const name of Object.keys(SKILLS)) assert.equal(existsSync(claudeSkill(eve, name)), false, name);
@@ -360,14 +360,14 @@ test("handoff plugin: install and update add the plugin to Claude Code with its 
 
   placePlugin(eve, "9.8.8");
   assert.equal(await eve.ok(["plugin", "update"], undefined, { PATH: claude.path }), "The Handoff plugin in Claude Code is now version 9.8.8.\n");
-  assert.deepEqual(claude.calls(eve).slice(2), ["plugin update handoff@handoff"]);
+  assert.deepEqual(claude.calls(eve).slice(2), ["plugin update handoff@handoff --scope user"]);
   assert.equal(json(join(eve.userHome, ".claude", "plugins", "installed_plugins.json")).plugins["handoff@handoff"][0].version, "9.8.8");
   assert.equal(await eve.ok(["plugin", "update"], undefined, { PATH: claude.path }), "The Handoff plugin in Claude Code is up to date, at version 9.8.8.\n");
 
   write(settings, readFileSync(settings, "utf8").replace('"handoff@handoff": true', '"handoff@handoff": false'));
   assert.equal(await eve.ok(["plugin", "update"], undefined, { PATH: claude.path }), "");
   assert.equal(await eve.ok(["plugin", "install"], undefined, { PATH: claude.path }), "Turned on the Handoff plugin 9.8.8 in Claude Code again.\n\nNew Claude Code sessions get the plugin.\n\nTo get it in a session that is open now, run there:\n  /reload-plugins\n");
-  assert.equal(claude.calls(eve).at(-1), "plugin enable handoff@handoff");
+  assert.equal(claude.calls(eve).at(-1), "plugin enable handoff@handoff --scope user");
   write(settings, readFileSync(settings, "utf8").replace('"handoff@handoff": true', '"handoff@handoff": false'));
   const removed = json(settings);
   delete removed.enabledPlugins["handoff@handoff"];
@@ -383,7 +383,7 @@ test("handoff plugin: install and update add the plugin to Claude Code with its 
   assert.equal(failed.stdout, "");
 
   assert.match(await eve.ok(["plugin", "install"], undefined, { PATH: claude.path }), new RegExp(`^Added the Handoff plugin 9\\.8\\.8 to Claude Code\\.\\n\\n.*\\nRemoved the Handoff skills from ${skills.replaceAll(".", "\\.")}, because the plugin has them\\.\\n`));
-  assert.equal(claude.calls(eve).at(-1), "plugin install handoff@handoff");
+  assert.equal(claude.calls(eve).at(-1), "plugin install handoff@handoff --scope user");
   assert.equal(existsSync(claudeSkill(eve, "handoff")), false);
 });
 
@@ -395,15 +395,15 @@ test("handoff plugin: when the first install fails after the marketplace was add
   const skills = join(hal.userHome, ".claude", "skills");
   const failed = await hal.ok(["plugin", "update"], undefined, { PATH: claude.path, FAKE_CLAUDE_FAIL_INSTALL: "no space" });
   assert.equal(failed, `Claude Code did not install the Handoff plugin.\n\nIt said: error: no space\n\nPut the Handoff skills in ${skills}, because Claude Code does not have them from the plugin.\n\nTo try again, run:\n  handoff plugin install --only claude\n`);
-  assert.deepEqual(claude.calls(hal), [`plugin marketplace add ${join(hal.home, "plugin")}`, "plugin install handoff@handoff", "plugin marketplace remove handoff"]);
+  assert.deepEqual(claude.calls(hal), [`plugin marketplace add ${join(hal.home, "plugin")}`, "plugin install handoff@handoff --scope user", "plugin marketplace remove handoff"]);
   assert.equal(json(settingsOf(hal)).extraKnownMarketplaces.handoff, undefined, "no marketplace is left that looks like a removed plugin");
   assert.match(await hal.ok(["plugin", "update"], undefined, { PATH: claude.path }), new RegExp(`^Added the Handoff plugin 9\\.8\\.7 to Claude Code\\.\\n\\n.*\\nRemoved the Handoff skills from ${skills.replaceAll(".", "\\.")}, because the plugin has them\\.\\n`));
-  assert.deepEqual(claude.calls(hal).slice(3), [`plugin marketplace add ${join(hal.home, "plugin")}`, "plugin install handoff@handoff"]);
+  assert.deepEqual(claude.calls(hal).slice(3), [`plugin marketplace add ${join(hal.home, "plugin")}`, "plugin install handoff@handoff --scope user"]);
   write(settingsOf(hal), JSON.stringify({ ...json(settingsOf(hal)), enabledPlugins: {} }));
   rmSync(join(hal.userHome, ".claude", "plugins", "installed_plugins.json"));
   const again = await hal.run(["plugin", "install"], undefined, { PATH: claude.path, FAKE_CLAUDE_FAIL_INSTALL: "no space" });
   assert.equal(again.code, 3);
-  assert.equal(claude.calls(hal).at(-1), "plugin install handoff@handoff");
+  assert.equal(claude.calls(hal).at(-1), "plugin install handoff@handoff --scope user");
   assert.ok(json(settingsOf(hal)).extraKnownMarketplaces.handoff);
 });
 
@@ -419,7 +419,7 @@ test("handoff plugin: a marketplace from another source is kept, and install fro
 
   const fromClaude = await fay.ok(["plugin", "install"], undefined, { PATH: claude.path, CLAUDECODE: "1" });
   assert.equal(fromClaude, `Claude Code gets the Handoff plugin from dcSpark/handoff, so ${join(fay.home, "plugin")} was not added.\nClaude Code updated the Handoff plugin from where it gets it.\n`);
-  assert.deepEqual(claude.calls(fay), ["plugin update handoff@handoff"]);
+  assert.deepEqual(claude.calls(fay), ["plugin update handoff@handoff --scope user"]);
   assert.equal(await fay.ok(["plugin", "install", "--harness", "grok"], undefined, { PATH: claude.path }), "Grok takes no plugin, so nothing changed.\n\nIt has the Handoff skills as files.\n");
   assert.equal((await fay.run(["plugin", "install", "--only", "grok"])).code, 1);
 });
@@ -515,7 +515,7 @@ test("handoff plugin: a Handoff plugin from another marketplace, such as handoff
   assert.equal(await gil.ok(["plugin", "update", "--only", "claude"], undefined, { PATH: claude.path }), kept);
   assert.deepEqual(claude.calls(gil), []);
   assert.equal(await gil.ok(["plugin", "install", "--only", "claude"], undefined, { PATH: claude.path }), `${kept}Claude Code updated the Handoff plugin from where it gets it.\n`);
-  assert.deepEqual(claude.calls(gil), ["plugin update handoff@company"]);
+  assert.deepEqual(claude.calls(gil), ["plugin update handoff@company --scope user"]);
   assert.equal(json(settingsOf(gil)).extraKnownMarketplaces.handoff, undefined);
 });
 

@@ -212,8 +212,10 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
   const known = before?.enabled === true && version !== "" && installedVersion === version;
   // An installed plugin that is turned off is turned on with enable (https://code.claude.com/docs/en/plugins/cli-reference).
   const turnOn = before !== null && !before.enabled && installedVersion !== "";
-  const update = ["plugin", "update", key];
-  const steps = before?.enabled ? [update] : turnOn ? [["plugin", "enable", key], ...(version !== "" && installedVersion !== version ? [update] : [])] : [["plugin", "install", PLUGIN_KEY]];
+  // Without --scope, enable and update pick the scope themselves, which can be a project's. The client reads the user's.
+  const user = ["--scope", "user"];
+  const update = ["plugin", "update", key, ...user];
+  const steps = before?.enabled ? [update] : turnOn ? [["plugin", "enable", key, ...user], ...(version !== "" && installedVersion !== version ? [update] : [])] : [["plugin", "install", PLUGIN_KEY, ...user]];
   let done = { ok: true, output: "" };
   for (const step of steps) {
     done = runProgram(claude, step);
@@ -242,7 +244,6 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
   return true;
 }
 
-/** The lines under a result, after a blank line. */
 function details(lines: string[]): void {
   const said = lines.filter((line) => line !== "");
   if (said.length > 0) out(`\n${said.join("\n")}`);
