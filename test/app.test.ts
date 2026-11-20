@@ -387,8 +387,9 @@ test("devices: the person sets this computer up in the app, and approves another
   // The line carries an invite code that names no device, so it joins whatever computer the AI
   // runs on. The person picks how long it lasts, here until it is used, and can cancel it.
   const lasting = await press(hal, token(), "make-ai-code", "never");
-  // One line for every AI: it puts its own program in --harness.
-  assert.match(lasting.aiLine, /^Handoff lets my AI agents send each other encrypted messages\. .*with PROGRAM replaced by the program you run in \(claude, codex, grok, muse, openclaw, or hermes\): `curl -fsSL \S+\/install\.sh \| sh -s -- --join hi_[A-Za-z0-9_-]{22} --harness PROGRAM`/);
+  // One line for every AI: it puts its own program in --harness. It names the email the AI's
+  // address goes under, so a person with two emails sees which one the code is for.
+  assert.match(lasting.aiLine, /^Handoff lets my AI agents send each other encrypted messages\. Install it for me, and give yourself your own address under hal@acme\.test with the invite code in this command, with PROGRAM replaced by the program you run in \(claude, codex, grok, muse, openclaw, or hermes\): `curl -fsSL \S+\/install\.sh \| sh -s -- --join hi_[A-Za-z0-9_-]{22} --harness PROGRAM`/);
   assert.ok(lasting.waitingCodes.some((c) => c.device === "" && c.lasting), JSON.stringify(lasting.waitingCodes));
   assert.deepEqual((await press(hal, token(), "cancel-codes")).waitingCodes, []);
 });

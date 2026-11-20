@@ -589,16 +589,17 @@ export function windowsJoinCommand(windows: string | null, code: string): string
  * that is not becomes another of the person's devices. It is one line for every program: the AI
  * puts its own program in --harness, which the installer needs for those that cannot tell
  * Handoff which program they are, and which then tells the AI to keep passing it. An AI on
- * Windows has the installer for PowerShell.
+ * Windows has the installer for PowerShell. The line names the email that the AI's address goes
+ * under, so a person with two can see which one the code is for.
  */
-export function addAILine(install: { command: string; windows: string | null }, code: string, relay: string): string {
+export function addAILine(install: { command: string; windows: string | null }, code: string, relay: string, email: string | null): string {
   const command = install.command.endsWith("| sh")
     ? `${install.command} -s -- --join ${code} --harness PROGRAM`
     : `${install.command} && ${CLIENT} setup --relay ${shellAddress(relay)} --invite ${code} --harness PROGRAM`;
   const ids = PROGRAMS.map((program) => program.id);
   const windows = windowsJoinCommand(install.windows, code);
   const onWindows = windows === null ? "" : ` On Windows, run this in PowerShell instead: \`${windows}\`.`;
-  return `Handoff lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address with the invite code in this command, with PROGRAM replaced by the program you run in (${ids.slice(0, -1).join(", ")}, or ${ids.at(-1)}): \`${command}\`.${onWindows} Tell me what it prints.`;
+  return `Handoff lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address${email ? ` under ${email}` : ""} with the invite code in this command, with PROGRAM replaced by the program you run in (${ids.slice(0, -1).join(", ")}, or ${ids.at(-1)}): \`${command}\`.${onWindows} Tell me what it prints.`;
 }
 
 /** How long the code in a new line lasts, as the person picks it. null is until it is used. */
@@ -1544,7 +1545,7 @@ export class AppModel {
   /** The line on show in Add an AI, once its code is made. */
   get aiLine(): string | null {
     const { aiCode, config } = this.state;
-    return aiCode && config?.install ? addAILine(config.install, aiCode.code, this.state.relay) : null;
+    return aiCode && config?.install ? addAILine(config.install, aiCode.code, this.state.relay, this.state.email) : null;
   }
 
   // ---- devices ----

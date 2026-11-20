@@ -535,7 +535,7 @@ function AddAISheet() {
       <h2 className="display" style={{ fontSize: 20 }}>
         Add an AI
       </h2>
-      <span className="secondary">Paste this into the AI, on {name} or another computer. It installs Handoff and gives the AI its own address, with nothing more to approve.</span>
+      <span className="secondary">Paste this into the AI, on {name} or another computer. It installs Handoff and gives the AI its own address{state.email ? ` under ${state.email}` : ""}, with nothing more to approve.</span>
       <WorksWith />
       {install && (
         <>
