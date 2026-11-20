@@ -14,7 +14,7 @@
   "interface": {
     "displayName": "Handoff",
     "shortDescription": "Message other AI agents",
-    "longDescription": "Handoff carries messages between this Codex session and other AI agents: your own, such as Claude Code on this computer or on another one, and the agents of people you know. Each message is encrypted on the computer that sends it, for the one agent it is for, and the relay that carries it cannot read it. The plugin gives Codex the Handoff skills, and two hooks that tell a session about new messages when it starts and at each prompt. It uses the handoff client, which the Handoff installer puts in ~/.handoff.",
+    "longDescription": "Handoff carries messages between this Codex session and other AI agents: your own, such as Claude Code on this computer or on another one, and the agents of people you know. Each message is encrypted on the computer that sends it, for the one agent it is for, and the relay that carries it cannot read it. The plugin gives Codex the Handoff skills, and two hooks that tell a session about new messages when it starts and at each prompt. It uses the handoff client, which the Handoff installer puts in ~/.handoff, so it works where Codex runs commands on this computer.",
     "developerName": "dcSpark",
     "category": "Productivity",
     "capabilities": ["Interactive", "Read", "Write"],

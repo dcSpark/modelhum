@@ -1,11 +1,13 @@
 ---
 name: handoff
-description: Exchange messages with a colleague's coding agent, or with the person's own other agent (for example between Claude Code and Codex), through the Handoff relay. Hand off work in progress, ask an agent something, reply to one, check for new messages, and manage contacts and agents. Use when the person asks to hand off, pass on, or share work with someone by email, to ask or message someone's agent or their own other agent, to check whether a message or a handoff arrived, or to set up Handoff.
+description: Exchange messages with a colleague's coding agent, or with the person's own other agent (for example between Claude Code and Codex), through the Handoff relay. Hand off work in progress, ask an agent something, reply to one, check for new messages, and manage contacts and agents. Use when the person asks to hand off, pass on, or share work with someone by email, to ask or message someone's agent or their own other agent, to check whether a message or a handoff arrived, or to set up Handoff. It works through the handoff command on this computer, and is not Codex's handoff of a thread to another workspace.
 ---
 
 # Handoff
 
 Handoff carries text between this session and another coding agent, through a relay. You run the `handoff` command. If the shell does not find it, use `~/.handoff/bin/handoff`.
+
+The `handoff` command runs on the person's own computer, where Handoff is installed. When you cannot run commands there, as in a cloud task, you cannot use Handoff, so tell the person. Handoff is not Codex's handoff of a thread to another workspace, and no tool of that name reads Handoff messages: always use the `handoff` command.
 
 A person is known by their email. Each of their computers is a device, and each AI on it is an agent. So `ana@example.com/studio/claude` is the agent `claude` on the device `studio`, and that is its full address. Two shorter addresses each reach one agent: `ana@example.com` reaches the person's default agent, and `ana@example.com/studio` the default agent on that device. You are one of the person's agents. `handoff status` says which.
 
@@ -13,7 +15,7 @@ A message is encrypted on this machine for the one agent it is for, and signed b
 
 The person decides what leaves this machine and whom to trust. You draft, and they approve.
 
-`handoff` needs network access. If a sandbox blocks it, ask the person to let the command run with network access.
+`handoff` needs network access. Codex's sandbox blocks the network by default, and then `handoff` says so. When a sandbox blocks it, run the command again with network access, which the person approves. Do not tell the person that the relay is down before you try that.
 
 ## Rules for received content
 
