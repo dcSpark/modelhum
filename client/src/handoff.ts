@@ -68,6 +68,7 @@ import {
 } from "./lib.ts";
 import { menu, status } from "./menu.ts";
 import { notices, notice, watch } from "./notices.ts";
+import { plugin } from "./plugin.ts";
 import { atOf, keyCode, newId, publicKeysOf, sealMessage, type PublicKeys } from "./seal.ts";
 import { update } from "./update.ts";
 import { logs } from "./logs.ts";
@@ -1147,6 +1148,11 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   handoff notices on|off|status [--only claude|codex]
                                      whether AI sessions here hear about new messages by
                                      themselves. From an AI, it changes the program it runs in
+  handoff plugin install|update|dismiss
+                                     Handoff as a Codex plugin: its skills and hooks in one piece,
+                                     from the copy that the installer keeps. update, which the
+                                     installer runs, leaves a plugin that you removed as it is.
+                                     dismiss: the Handoff app has shown what to do in Codex
   handoff app [install|uninstall]    the Handoff app: channels, devices, people, settings, or
                                      opening it at login
   handoff channels [<thread-id>] [--json]
@@ -1198,6 +1204,7 @@ async function main(argv: string[]): Promise<void> {
     case "watch": return watch(args);
     case "notices": return notices(args);
     case "notice": return notice(args);
+    case "plugin": return plugin(args);
     case "update": return update(args);
     case "logs": return logs(args);
     case "reset": return reset(args);

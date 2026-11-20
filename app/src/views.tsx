@@ -58,7 +58,7 @@ export function Root() {
       )}
       {state.signingIn && <SignInSheet />}
       {state.problem !== null && state.loaded && <Question title="Handoff could not do that" text={state.problem} close={() => model.set({ problem: null })} />}
-      {state.notice !== null && <Question title="One more step" text={state.notice} close={() => model.set({ notice: null })} />}
+      {state.notice !== null && <Question title="One more step" text={state.notice} close={() => void model.closeNotice()} />}
     </>
   );
 }

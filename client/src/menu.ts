@@ -4,6 +4,7 @@ import { heldBy, loadEnds, sessionHere } from "./channels.ts";
 import { keyCode, publicKeysOf } from "./seal.ts";
 import { listInbox } from "./inbox.ts";
 import { hooksState, watcherState } from "./notices.ts";
+import { pluginReview } from "./plugin.ts";
 import { finishApproved, type Waiting } from "./link.ts";
 import { appAtLogin, openApp } from "./startup.ts";
 
@@ -46,6 +47,7 @@ interface Status {
   incoming: { email: string; name: string }[];
   outgoing: { email: string }[];
   hooks: ReturnType<typeof hooksState>;
+  pluginReview: string | null;
   /** The AI programs on this machine, by the folders they keep, whether or not they have an agent. */
   programs: string[];
   /** This machine's request that waits for the person to approve it, with the page and the code. */
@@ -74,6 +76,7 @@ async function gather(): Promise<Status> {
     incoming: [],
     outgoing: [],
     hooks: hooksState(),
+    pluginReview: pluginReview(),
     programs: programsHere(),
     asking,
     watcher: { running: watcher.running, service: watcher.service },
@@ -186,7 +189,7 @@ export async function status(args: Args): Promise<void> {
       }
     }
   }
-  out(`\nNotices in sessions: ${s.hooks.filter((h) => h.present).map((h) => `${h.name} ${h.on ? "on" : "off"}`).join(", ") || "neither Claude Code nor Codex is on this machine"}.`);
+  out(`\nNotices in sessions: ${s.hooks.filter((h) => h.present).map((h) => `${h.name} ${h.on ? `on${h.plugin ? ` (plugin ${h.plugin})` : ""}` : "off"}`).join(", ") || "neither Claude Code nor Codex is on this machine"}.`);
   out(`Watcher: ${s.watcher.running ? "running" : "not running"}${s.watcher.service ? ", starts at login" : ""}.`);
   if (s.setUp && reached) out("\nTo change which agent an address reaches, run:\n  handoff default <address> <agent>");
   if (stored) hintOwnAgent(stored, s.you && s.agents.some((a) => a.here && a.name === s.you) ? s.you : null);

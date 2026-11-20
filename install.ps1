@@ -8,11 +8,13 @@
 #   - puts it at ~\.handoff\bin\handoff.exe, and the skills that teach an AI to use it where each
 #     AI program here reads skills, as listed below
 #   - puts the Handoff app at ~\.handoff\Handoff.exe, without opening it
+#   - puts the Handoff plugin for Codex in ~\.handoff\plugin, and, where Codex and its codex
+#     command are here, adds it to Codex with that command, as handoff plugin update does
 #   - with -Join, asks the person who made the line to approve this computer, and once they
 #     approve it in the Handoff app on the computer that made it, sets up an agent here for the AI
 #     that runs this
 # It needs no administrator rights, writes nothing outside ~\.handoff and those skills folders,
-# and starts nothing that keeps running.
+# changes Codex's settings only through Codex's own command, and starts nothing that keeps running.
 #
 #   irm <relay address>/install.ps1 | iex
 #
@@ -41,9 +43,18 @@
 # create-channel-here and connect-to-channel when the release has them) to where each program
 # that is present reads skills:
 #
-#   ~\.claude\skills\<skill>   Claude Code
-#   ~\.agents\skills\<skill>   Codex, Grok, Muse, and OpenClaw, which all read this shared folder
-#   ~\.hermes\skills\<skill>   Hermes
+#   ~\.claude\skills\<skill>     Claude Code
+#   ~\.grok\skills\<skill>       Grok, and the Grok apps on this computer
+#   ~\.openclaw\skills\<skill>   OpenClaw
+#   ~\.hermes\skills\<skill>     Hermes
+#   ~\.agents\skills\<skill>     Muse, a remote sandbox: only where Muse is, or with -Harness muse
+#
+# Codex gets the skills from the Handoff plugin, with the two hooks that tell a Codex session about
+# new messages, as one piece that Codex lists among its plugins. The release's plugin goes in
+# ~\.handoff\plugin, a marketplace that Codex can add. Then the client adds the plugin to Codex
+# with Codex's command (handoff plugin update), where Codex has it on PATH. A plugin that the
+# person removed from Codex stays removed. Without Muse, nothing reads ~\.agents\skills but Codex,
+# so the Handoff skills that an earlier install left there are removed.
 #
 # It also installs the Handoff app, at ~\.handoff\Handoff.exe, when the release has one. The
 # app lives in the tray and shows conversations, devices, people, and settings. It is optional:
@@ -70,6 +81,8 @@
 #                          When set, nothing else is tried.
 #   HANDOFF_UPDATING       1, set by handoff update. The install then keeps update-pending until
 #                          every file is in place, so that handoff update finishes it if it stops
+#   HANDOFF_PLUGIN_LATER   1, set by handoff update, which then runs handoff plugin update itself and
+#                          shows what it says. The install then leaves that step out
 
 param(
   [string]$Join = "",
@@ -216,6 +229,21 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
       }
     }
 
+    $codexPlugin = ""
+    if (Test-Listed "handoff-plugin.tar.gz") {
+      Get-ReleaseFile "handoff-plugin.tar.gz"
+      Confirm-ReleaseFile "handoff-plugin.tar.gz"
+      $codexPlugin = Join-Path $tmp "plugin"
+      New-Item -ItemType Directory -Path $codexPlugin | Out-Null
+      # Windows' own tar, also where another tar, such as Git's, comes first on PATH.
+      $tarProgram = Join-Path $env:SystemRoot "System32\tar.exe"
+      if (-not (Test-Path -LiteralPath $tarProgram)) { $tarProgram = "tar.exe" }
+      & $tarProgram -xzf (Join-Path $tmp "handoff-plugin.tar.gz") -C $codexPlugin
+      if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $codexPlugin ".agents\plugins\marketplace.json")) -or -not (Test-Path -LiteralPath (Join-Path $codexPlugin "plugins\handoff\.codex-plugin\plugin.json"))) {
+        throw "handoff: the release's plugin is incomplete.`nNothing was installed."
+      }
+    }
+
     # The Handoff app is in the release's checksums when the release has one for this machine.
     $noApp = $env:HANDOFF_NO_APP -and $env:HANDOFF_NO_APP -ne "0"
     $app = ""
@@ -270,6 +298,16 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
       [IO.File]::WriteAllText("$pending.new", "$Version $mode`n")
       Move-Item -LiteralPath "$pending.new" -Destination $pending -Force
     }
+    if ($codexPlugin) {
+      $placed = Join-Path $Dir "plugin"
+      $fresh = Join-Path $Dir ".plugin-new"
+      $old = Join-Path $Dir ".plugin-old"
+      foreach ($folder in @($fresh, $old)) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }
+      Copy-Item -LiteralPath $codexPlugin -Destination $fresh -Recurse
+      if (Test-Path -LiteralPath $placed) { Move-Item -LiteralPath $placed -Destination $old }
+      Move-Item -LiteralPath $fresh -Destination $placed
+      Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
+    }
     Set-Program (Join-Path $tmp $asset) (Join-Path $Dir "bin\handoff.exe")
     # The skills as checked against the release. The client gives them to a program that gets an
     # agent later, such as one installed after this ran, so that it knows Handoff (rule A-20).
@@ -303,9 +341,26 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     }
     $config = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $UserHome ".config" }
     # The program that runs this gets its skill whether or not its folder is there yet.
+    $muse = (Test-Present @((Join-Path $config "muse"))) -or $Harness -eq "muse"
+    $codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $UserHome ".codex" }
+    $codex = (Test-Present @($codexHome)) -or $Harness -eq "codex"
     if ((Test-Present @((Join-Path $UserHome ".claude"))) -or $Harness -eq "claude") { $skills += Install-Skill ".claude\skills" }
-    if ((Test-Present @((Join-Path $UserHome ".codex"), (Join-Path $UserHome ".agents"), (Join-Path $UserHome ".grok"), (Join-Path $config "muse"), (Join-Path $UserHome ".openclaw"))) -or ($Harness -and $Harness -ne "claude" -and $Harness -ne "hermes")) { $skills += Install-Skill ".agents\skills" }
+    if ((Test-Present @((Join-Path $UserHome ".grok"))) -or $Harness -eq "grok") { $skills += Install-Skill ".grok\skills" }
+    if ((Test-Present @((Join-Path $UserHome ".openclaw"))) -or $Harness -eq "openclaw") { $skills += Install-Skill ".openclaw\skills" }
     if ((Test-Present @((Join-Path $UserHome ".hermes"))) -or $Harness -eq "hermes") { $skills += Install-Skill ".hermes\skills" }
+    if ($muse) { $skills += Install-Skill ".agents\skills" }
+    $dropped = $false
+    if (-not $muse) {
+      foreach ($name in @("handoff", "create-channel-here", "connect-to-channel")) {
+        $old = Join-Path $UserHome ".agents\skills\$name"
+        $file = Join-Path $old "SKILL.md"
+        if ((Test-Path -LiteralPath $file -PathType Leaf) -and ((Get-Content -LiteralPath $file -TotalCount 6) -ccontains "name: $name")) {
+          Remove-Item -LiteralPath $file -Force
+          if (-not (Get-ChildItem -LiteralPath $old -Force)) { Remove-Item -LiteralPath $old -Force }
+          $dropped = $true
+        }
+      }
+    }
     # Every file is in place. Joining, below, is the client's, which has a lock of its own.
     if ($updating) { Remove-Item -LiteralPath $pending -Force -ErrorAction SilentlyContinue }
     } finally {
@@ -317,8 +372,12 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     Write-Output "Installed handoff $(& $client version) at $client."
     if ($skills.Count -gt 0) {
       Write-Output "Installed the skills $((@("handoff") + $channelSkills) -join " ") in: $($skills -join " ")"
-    } else {
+    } elseif (-not $codex) {
       Write-Output "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, or Hermes, so no skill was installed."
+    }
+    if ($dropped) {
+      Write-Output "Removed the Handoff skills that an earlier install put in ~\.agents\skills."
+      Write-Output "Codex gets them from the Handoff plugin now."
     }
     if ($app) {
       Write-Output "Installed the Handoff app at $appFile."
@@ -334,6 +393,7 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
       Write-Output "Everything works from the command line."
       Write-Output "To add the app later, run the install command again without HANDOFF_NO_APP."
     }
+    if ($codexPlugin -and $env:HANDOFF_PLUGIN_LATER -ne "1") { & $client plugin update }
     Write-Output ""
     if ($Join) {
       # The line says whose this computer becomes. This computer asks to join, and waits until the

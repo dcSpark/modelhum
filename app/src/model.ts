@@ -828,6 +828,7 @@ export class AppModel {
   clerk: ClerkSignIn | null = null;
   /** Whether the person pressed Set up before signing in, so that it goes on once they have. */
   private setUpAfterSignIn = false;
+  private pluginReviewShown = false;
   /** Whether the problem on show came from loading, which the next good load clears. One that came from something the person did stays until they have seen it. */
   private loadingFailed = false;
   /** The last problem each section showed and when, and when the app last refreshed, for app-state.json. */
@@ -1177,6 +1178,19 @@ export class AppModel {
     const read = await this.json(clientStatus, ["status", "--json"]);
     if (read.ok) this.set({ status: read.value, clientProblem: null });
     else this.set({ status: null, clientProblem: read.why });
+    // After an update the app reopens, and only then can it show what the update asks of the person in Codex.
+    const review = read.ok ? read.value.pluginReview : null;
+    if (review && this.state.notice === null && !this.pluginReviewShown) {
+      this.pluginReviewShown = true;
+      this.set({ notice: review });
+    }
+  }
+
+  /** Closes the notice. One about the plugin is then not shown again. */
+  async closeNotice(): Promise<void> {
+    const fromPlugin = this.state.notice !== null && this.state.notice === this.state.status?.pluginReview;
+    this.set({ notice: null });
+    if (fromPlugin) await this.backend.client(["plugin", "dismiss"]);
   }
 
   async refresh(): Promise<void> {

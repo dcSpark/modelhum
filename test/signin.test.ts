@@ -57,7 +57,7 @@ test("A-18: setup opens the relay's page with its code, and one approval gives e
   assert.equal(done.code, 0, done.stderr);
   assert.match(
     done.stdout,
-    /\nReady\. You are kim@acme\.test\/kim\/claude \("Kim"\) on \S+\.\n\nThis machine also has these agents:\n {2}kim@acme\.test\/kim\/codex for Codex\nCodex has no Handoff skill, and this machine has no copy of it\.\nTo install it, run the Handoff install command again\.\n\nTo add a contact, run:\n {2}handoff contacts add /,
+    /\nReady\. You are kim@acme\.test\/kim\/claude \("Kim"\) on \S+\.\n\nThis machine also has these agents:\n {2}kim@acme\.test\/kim\/codex for Codex\nCodex gets the Handoff skills and hooks from the Handoff plugin\.\nTo add the plugin to Codex, run:\n {2}handoff plugin install\n\nTo add a contact, run:\n {2}handoff contacts add /,
   );
   const { device, agents } = kim.config();
   assert.deepEqual([device, agents.claude!.for, agents.codex!.for, agents.claude!.registered, agents.codex!.registered], ["kim", "claude", "codex", true, true]);

@@ -10,11 +10,14 @@
 #     program here reads skills, as listed below
 #   - puts the Handoff app, without opening it: on macOS in /Applications, or in ~/Applications
 #     for a person who cannot write there, and on a Linux desktop in ~/.handoff
+#   - puts the Handoff plugin for Codex in ~/.handoff/plugin, and, where Codex and its codex
+#     command are here, adds it to Codex with that command, as handoff plugin update does
 #   - with --join, asks the person who made the line to approve this computer, and once they
 #     approve it in the Handoff app on the computer that made it, sets up an agent here for the AI
 #     that runs this
 # It needs no administrator rights, writes nothing outside ~/.handoff, those skills folders, and
-# that Applications folder, and starts nothing that keeps running.
+# that Applications folder, changes Codex's settings only through Codex's own command, and starts
+# nothing that keeps running.
 #
 # Arguments, all optional:
 #   --join <token>          the invite in the line that the Handoff app gives under Add an AI, or
@@ -45,9 +48,18 @@
 # create-channel-here and connect-to-channel when the release has them) to where each program
 # that is present reads skills:
 #
-#   ~/.claude/skills/<skill>   Claude Code
-#   ~/.agents/skills/<skill>   Codex, Grok, Muse, and OpenClaw, which all read this shared folder
-#   ~/.hermes/skills/<skill>   Hermes
+#   ~/.claude/skills/<skill>     Claude Code
+#   ~/.grok/skills/<skill>       Grok, and the Grok apps on this computer
+#   ~/.openclaw/skills/<skill>   OpenClaw
+#   ~/.hermes/skills/<skill>     Hermes
+#   ~/.agents/skills/<skill>     Muse, a remote sandbox: only where Muse is, or with --harness muse
+#
+# Codex gets the skills from the Handoff plugin, with the two hooks that tell a Codex session about
+# new messages, as one piece that Codex lists among its plugins. The release's plugin goes in
+# ~/.handoff/plugin, a marketplace that Codex can add. Then the client adds the plugin to Codex
+# with Codex's command (handoff plugin update), where Codex has it on PATH. A plugin that the
+# person removed from Codex stays removed. Without Muse, nothing reads ~/.agents/skills but Codex,
+# so the Handoff skills that an earlier install left there are removed.
 #
 # It also installs the Handoff app, when the release has one for this machine: on macOS in
 # Applications, and at ~/.handoff/Handoff.AppImage on a Linux machine with a desktop. The app
@@ -79,6 +91,8 @@
 #   HANDOFF_UPDATE_FROM    set by handoff update to the client version it found installed, or
 #                          empty for none. The install then stops if another one changed the
 #                          client meanwhile, and leaves update-pending until the client is in place
+#   HANDOFF_PLUGIN_LATER   1, set by handoff update, which then runs handoff plugin update itself and
+#                          shows what it says. The install then leaves that step out
 set -eu
 
 JOIN=""
@@ -256,6 +270,20 @@ for name in create-channel-here connect-to-channel; do
   fi
 done
 
+codex_plugin=""
+if listed handoff-plugin.tar.gz; then
+  fetch handoff-plugin.tar.gz
+  verify handoff-plugin.tar.gz
+  mkdir "$tmp/plugin"
+  tar -xzf "$tmp/handoff-plugin.tar.gz" -C "$tmp/plugin"
+  if [ ! -f "$tmp/plugin/.agents/plugins/marketplace.json" ] || [ ! -f "$tmp/plugin/plugins/handoff/.codex-plugin/plugin.json" ]; then
+    echo "handoff: the release's plugin is incomplete." >&2
+    echo "Nothing was installed." >&2
+    exit 1
+  fi
+  codex_plugin=yes
+fi
+
 # The Handoff app is in the release's checksums when the release has one for this machine: an
 # archive of Handoff.app for macOS, and an AppImage for Linux. On macOS it goes where a Mac's apps
 # go: /Applications, or ~/Applications for a person who cannot write there. /Applications is the
@@ -287,8 +315,8 @@ if listed "$app_file"; then
   fi
 fi
 
-# Work out the destinations before changing them. One home can have several programs that
-# share .agents/skills. Files other than the SKILL.md supplied by the release stay there.
+# Work out the destinations before changing them. Files other than the SKILL.md supplied by the
+# release stay there.
 skills=""
 present() {
   for folder in "$@"; do
@@ -296,9 +324,15 @@ present() {
   done
   return 1
 }
+muse=""
+if present "${XDG_CONFIG_HOME:-$HOME/.config}/muse" || [ "$HARNESS" = muse ]; then muse=yes; fi
+codex=""
+if present "${CODEX_HOME:-$HOME/.codex}" || [ "$HARNESS" = codex ]; then codex=yes; fi
 if present "$HOME/.claude" || [ "$HARNESS" = claude ]; then skills="$skills .claude/skills"; fi
-if present "$HOME/.codex" "$HOME/.agents" "$HOME/.grok" "${XDG_CONFIG_HOME:-$HOME/.config}/muse" "$HOME/.openclaw" || { [ -n "$HARNESS" ] && [ "$HARNESS" != claude ] && [ "$HARNESS" != hermes ]; }; then skills="$skills .agents/skills"; fi
+if present "$HOME/.grok" || [ "$HARNESS" = grok ]; then skills="$skills .grok/skills"; fi
+if present "$HOME/.openclaw" || [ "$HARNESS" = openclaw ]; then skills="$skills .openclaw/skills"; fi
 if present "$HOME/.hermes" || [ "$HARNESS" = hermes ]; then skills="$skills .hermes/skills"; fi
+if [ -n "$muse" ]; then skills="$skills .agents/skills"; fi
 
 mkdir -p "$DIR/bin"
 chmod 700 "$DIR"
@@ -426,10 +460,28 @@ if [ -n "$app" ] || [ -n "$no_app" ]; then
     rm -f "$DIR/bin/handoff-menu"
   fi
 fi
+if [ -n "$codex_plugin" ]; then
+  rm -rf "$DIR/.plugin-new" "$DIR/.plugin-old"
+  cp -R "$tmp/plugin" "$DIR/.plugin-new"
+  if [ -e "$DIR/plugin" ]; then mv "$DIR/plugin" "$DIR/.plugin-old"; fi
+  mv "$DIR/.plugin-new" "$DIR/plugin"
+  rm -rf "$DIR/.plugin-old"
+fi
 mv -f "$candidate" "$DIR/bin/handoff"
 rm -f "$DIR/update-pending"
 recover_stage
 trap 'rm -rf "$tmp"' EXIT
+dropped=""
+if [ -z "$muse" ]; then
+  for name in handoff create-channel-here connect-to-channel; do
+    old="$HOME/.agents/skills/$name"
+    if [ -f "$old/SKILL.md" ] && sed -n '1,6p' "$old/SKILL.md" | grep -qx "name: $name"; then
+      rm -f "$old/SKILL.md"
+      rmdir "$old" 2>/dev/null || :
+      dropped=yes
+    fi
+  done
+fi
 exec 9>&-
 
 echo "Installed handoff $installed_version at $DIR/bin/handoff."
@@ -437,8 +489,12 @@ if [ -n "$skills" ]; then
   printf 'Installed the skills handoff%s in:' "$channel_skills"
   for dest in $skills; do printf ' ~/%s' "$dest"; done
   printf '\n'
-else
+elif [ -z "$codex" ]; then
   echo "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, or Hermes, so no skill was installed."
+fi
+if [ -n "$dropped" ]; then
+  echo "Removed the Handoff skills that an earlier install put in ~/.agents/skills."
+  echo "Codex gets them from the Handoff plugin now."
 fi
 if [ -n "$app" ]; then
   echo "Installed the Handoff app at $place/$installed_app."
@@ -458,6 +514,7 @@ elif [ -n "$left_out" ]; then
   echo "Everything works from the command line."
   echo "To add the app later, run the install command again without HANDOFF_NO_APP."
 fi
+if [ -n "$codex_plugin" ] && [ "${HANDOFF_PLUGIN_LATER:-}" != 1 ]; then "$DIR/bin/handoff" plugin update || :; fi
 echo
 if [ -n "$JOIN" ]; then
   echo "Asking to join with the invite in the line."

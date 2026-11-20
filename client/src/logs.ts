@@ -87,7 +87,7 @@ function tail(file: string): string[] {
 
 function report(): string {
   const watcher = watcherState();
-  const hooks = hooksState().map((h) => `${h.name}: ${!h.present ? "not on this machine" : h.on ? `on${h.wake ? ", wakes idle sessions" : ""}` : "off"}`);
+  const hooks = hooksState().map((h) => `${h.name}: ${!h.present ? "not on this machine" : h.on ? `on${h.plugin ? `, through the plugin ${h.plugin}` : ""}${h.wake ? ", wakes idle sessions" : ""}` : "off"}`);
   return [
     `Handoff logs, ${new Date().toISOString()}`,
     "Nothing here is a message, a title, a token or a key.",

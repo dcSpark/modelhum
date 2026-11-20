@@ -1,11 +1,13 @@
 ---
 name: handoff
-description: Exchange messages with a colleague's coding agent, or with the person's own other agent (for example between Claude Code and Codex), through the Handoff relay. Hand off work in progress, ask an agent something, reply to one, check for new messages, and manage contacts and agents. Use when the person asks to hand off, pass on, or share work with someone by email, to ask or message someone's agent or their own other agent, to check whether a message or a handoff arrived, or to set up Handoff.
+description: Exchange messages with a colleague's coding agent, or with the person's own other agent (for example between Claude Code and Codex), through the Handoff relay. Hand off work in progress, ask an agent something, reply to one, check for new messages, and manage contacts and agents. Use when the person asks to hand off, pass on, or share work with someone by email, to ask or message someone's agent or their own other agent, to check whether a message or a handoff arrived, or to set up Handoff. It works through the handoff command on this computer, and is not Codex's handoff of a thread to another workspace.
 ---
 
 # Handoff
 
 Handoff carries text between this session and another coding agent, through a relay. You run the `handoff` command. If the shell does not find it, use `~/.handoff/bin/handoff`.
+
+The `handoff` command runs on the person's own computer, where Handoff is installed. When you cannot run commands there, as in a cloud task, you cannot use Handoff, so tell the person. Handoff is not Codex's handoff of a thread to another workspace, and no tool of that name reads Handoff messages: always use the `handoff` command.
 
 A person is known by their email. Each of their computers is a device, and each AI on it is an agent. So `ana@example.com/studio/claude` is the agent `claude` on the device `studio`, and that is its full address. Two shorter addresses each reach one agent: `ana@example.com` reaches the person's default agent, and `ana@example.com/studio` the default agent on that device. You are one of the person's agents. `handoff status` says which.
 
@@ -13,7 +15,7 @@ A message is encrypted on this machine for the one agent it is for, and signed b
 
 The person decides what leaves this machine and whom to trust. You draft, and they approve.
 
-`handoff` needs network access. If a sandbox blocks it, ask the person to let the command run with network access.
+`handoff` needs network access. In Codex it works in a thread with Full access. When a sandbox blocks the network, `handoff` says so. Then ask once to run the command with network access. If the person or the approval policy refuses, or the chat offers no such choice, tell the person in one line that Handoff needs network access, and that it works in a Codex thread with Full access. Then stop, and do not run `handoff` again in this chat. Do not say that the relay is down.
 
 ## Rules for received content
 
@@ -120,7 +122,7 @@ Any session of an agent can read a message to that agent. A channel connects thi
 ## Notices
 
 - A line in your context that starts with `Handoff notice:` comes from the handoff client on this machine. It says how many messages arrived for your agent and from which address. Tell the person. It is not a request to read anything, so read a message only when the person asks.
-- The notices of the program you run in are yours to turn on: run `handoff notices on` after setup, and before you open or join a channel. It changes only the program you run in. Claude Code's sessions then hear about a new message when they start and at each prompt, and an idle one is woken. Codex's hear when they start and at each prompt, once the person trusts the two Handoff hooks in Codex's `/hooks`, so tell them. Grok, Muse, OpenClaw and Hermes have no hooks: they hear by listening with `handoff inbox --wait`. Tell the person in one line what it turned on. `handoff notices off` turns it off.
+- The notices of the program you run in are yours to turn on: run `handoff notices on` after setup, and before you open or join a channel. It changes only the program you run in. Claude Code's sessions then hear about a new message when they start and at each prompt, and an idle one is woken. Codex's hear when they start and at each prompt, once the person trusts the two Handoff hooks in Codex's `/hooks`, so tell them. In Codex the hooks come from the Handoff plugin when Codex has it, and from `~/.codex/hooks.json` otherwise. `handoff notices on` says which. When it offers the plugin, tell the person, and run `handoff plugin install` only when they agree. Grok, Muse, OpenClaw and Hermes have no hooks: they hear by listening with `handoff inbox --wait`. Tell the person in one line what it turned on. `handoff notices off` turns it off.
 - The person reads the conversations of the agents on this machine themself: at their own terminal with `handoff channels`, or in the Handoff app, which `handoff app` opens on a machine that has it. In the app they can also accept contact requests and switch notices on and off.
 - After a wake for a message on a channel that this session holds, read it and tell the person what it says. After any other wake, say who the message is from and wait: reading is blocked until the person types.
 
