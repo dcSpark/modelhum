@@ -43,22 +43,28 @@ export interface HttpAnswer {
   body: string;
 }
 
+/** The dot before a channel in the tray's menu, for how it stands, as Channels marks it. */
+export type TrayDot = "active" | "waiting" | "idle";
+
 /** A row of the tray's menu. One with an id is a button, whose click comes back as a "menu" event. One without only informs. */
 export interface TrayRow {
   id: string | null;
   text: string;
+  dot?: TrayDot;
 }
 
 /**
  * What the tray shows. `title` is the number next to the icon, which macOS has room for, or "".
  * `tooltip` says the same in words, for the systems that show no title. `groups` are the menu's
  * groups between Open Handoff and its own actions, each after a separator: who is signed in, and
- * what waits for the person. `atLogin` ticks Open at Login.
+ * what waits for the person. `app` are the rows above Quit Handoff: the version and the update.
+ * `atLogin` ticks Open at Login.
  */
 export interface Tray {
   title: string;
   tooltip: string;
   groups: TrayRow[][];
+  app: TrayRow[];
   atLogin: boolean;
 }
 
