@@ -30,7 +30,7 @@ import { serviceInstalled, stopService } from "./notices.ts";
  * client in bin, the app, the skill, and the logs. config.lock goes with the lock that this
  * command holds.
  */
-const SETUP_STATE = ["config.json", "keys.json", "channels.json", "channels.lock", "link.json", "watch.json", "relay-check.json", "active-session", "sessions", "deleted.json", "deleted.lock"];
+const SETUP_STATE = ["config.json", "keys.json", "channels.json", "channels.lock", "link.json", "invites.json", "answered.json", "join.json", "watch.json", "relay-check.json", "active-session", "sessions", "deleted.json", "deleted.lock"];
 
 const WHAT = "handoff reset removes this machine's device and its agents from your account on the relay, and forgets what this machine keeps of its setup: its agents and their keys, the keys it remembers of other agents, its channels, and what it deleted from its conversations. It stops the background watcher. The client, the Handoff app, the skill, the hooks and the logs stay.";
 

@@ -1,0 +1,385 @@
+// Joining a computer to the person's account with the person's approval (rule A-13 in
+// spec/addresses.md, rules P-17 to P-22 in spec/privacy.md): the files, the relay's requests,
+// and what the commands print. Every decision is in join.ts.
+//
+// On the machine that makes an invite, invites.json keeps the secret of each invite it made, by
+// the invite's id, with the agent that made it, whose keys sign the approval. The relay never
+// sees a secret. The file is 0600, and no command prints it or puts it in a log. A secret is
+// forgotten when its line runs out, when it is cancelled, and when its approval is signed, so a
+// line is approved once. answered.json keeps the ids of the requests that the person approved
+// or declined here, which this machine does not show again, whatever the relay lists.
+//
+// On a computer that asks to join, join.json keeps the request until it is answered: the id
+// that the machine asks with and the keys it made for its agent, so that a setup that stopped
+// waiting picks the same request up when it runs again. Nothing is saved in config.json or
+// keys.json before the approval has been checked.
+
+import { randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { approvable, checkApproval, fingerprint, inviteId, listedAgents, pinsOf, proofOf, requestOf, shows, signApproval, statementFor, tokenOf, verify, type JoinRequest, type KnownAgent, type Line, type WaitingJoin } from "./join.ts";
+import { updatePins } from "./keys.ts";
+import { AGENT_NAME, api, enroll, Exit, EXIT, home, identities, identity, locked, newMachineId, out, RelayError, who, whoAmI, writeAtomic, type Config, type Machine } from "./lib.ts";
+import { atOf, isKey, isPublicKeys, keyCode, newAgentKeys, publicKeysOf, type AgentKeys } from "./seal.ts";
+
+// ---- invites.json, on the machine that makes invites ---------------------------------------
+
+interface KeptInvite {
+  secret: string;
+  /** The agent on this machine that made it. */
+  agent: string;
+  made: number;
+  expires: number | null;
+}
+
+const invitesPath = () => join(home(), "invites.json");
+
+function keptInvites(): Record<string, KeptInvite> {
+  try {
+    const raw = JSON.parse(readFileSync(invitesPath(), "utf8")) as Record<string, Partial<KeptInvite>>;
+    const kept: Record<string, KeptInvite> = {};
+    const now = Date.now();
+    for (const [id, i] of Object.entries(raw ?? {})) {
+      if (/^[0-9a-f]{64}$/.test(id) && typeof i?.secret === "string" && typeof i.agent === "string" && typeof i.made === "number" && (i.expires === null || (typeof i.expires === "number" && i.expires >= now))) {
+        kept[id] = { secret: i.secret, agent: i.agent, made: i.made, expires: i.expires };
+      }
+    }
+    return kept;
+  } catch {
+    return {};
+  }
+}
+
+/** Changes invites.json under the lock of config.json. The invites that ran out are dropped, with their secrets. */
+function changeInvites(change: (kept: Record<string, KeptInvite>) => void): Promise<void> {
+  return locked(async () => {
+    const kept = keptInvites();
+    change(kept);
+    mkdirSync(home(), { recursive: true, mode: 0o700 });
+    if (Object.keys(kept).length === 0) rmSync(invitesPath(), { force: true });
+    else writeAtomic(invitesPath(), `${JSON.stringify(kept, null, 2)}\n`, 0o600);
+  });
+}
+
+/** Forgets the secret of an invite, which is used or cancelled. */
+export const forgetInvite = (id: string): Promise<void> => changeInvites((kept) => void delete kept[id]);
+
+// ---- answered.json: the requests the person answered here ----------------------------------
+
+const answeredPath = () => join(home(), "answered.json");
+/** How long an id is kept: longer than any request waits, which is a day. */
+const ANSWERED_MS = 2 * 24 * 60 * 60 * 1000;
+
+function answeredAt(): Record<string, number> {
+  try {
+    const raw = JSON.parse(readFileSync(answeredPath(), "utf8")) as Record<string, unknown>;
+    return Object.fromEntries(Object.entries(raw ?? {}).filter((e): e is [string, number] => typeof e[1] === "number"));
+  } catch {
+    return {};
+  }
+}
+
+const answered = (): Set<string> => new Set(Object.keys(answeredAt()));
+
+/** Notes that the person answered a request here, before the relay hears of it. */
+const noteAnswered = (id: string): Promise<void> =>
+  locked(async () => {
+    const now = Date.now();
+    const kept = Object.fromEntries(Object.entries({ ...answeredAt(), [id]: now }).filter(([, at]) => at > now - ANSWERED_MS));
+    mkdirSync(home(), { recursive: true, mode: 0o700 });
+    writeAtomic(answeredPath(), `${JSON.stringify(kept, null, 2)}\n`, 0o600);
+  });
+
+/** What `handoff agents invite --json` prints, and the app puts in the line under Add an AI. */
+export interface MadeInvite {
+  token: string;
+  id: string;
+  expires: number | null;
+  fingerprint: string;
+  email: string;
+}
+
+/**
+ * Makes an invite for the agent this command acts as: a new secret, kept here, and its hash on
+ * the relay. The line's token carries the secret and the fingerprint of this agent's keys, which
+ * sign the approval. `minutes` is undefined for the relay's 15, and null for until it is used.
+ */
+export async function makeInvite(config: Config, device: string | undefined, minutes: number | null | undefined): Promise<MadeInvite & { device: string | null }> {
+  const secret = randomBytes(16).toString("base64url");
+  const id = inviteId(secret);
+  const made = await api<{ email: string; device: string | null; id: string; expires: number | null }>(config.relay, "POST", "/v1/agents/invites", {
+    token: config.token,
+    body: { id, ...(device ? { device } : {}), ...(minutes === undefined ? {} : { minutes }) },
+  });
+  if (made.id !== id) throw new Exit(EXIT.network, "the relay answered for another invite than the one this machine made");
+  await changeInvites((kept) => void (kept[id] = { secret, agent: config.agent, made: Date.now(), expires: made.expires }));
+  const fp = fingerprint(publicKeysOf(config.keys));
+  return { token: tokenOf(secret, fp), id, expires: made.expires, fingerprint: fp, email: made.email, device: made.device };
+}
+
+// ---- the requests that wait, on the account's machines -------------------------------------
+
+/** What `handoff agents joins --json` lists for each request, and the app shows. */
+export interface JoinView {
+  id: string;
+  device: string;
+  agent: string;
+  program: string | null;
+  keyCode: string;
+  invite: string;
+  asked: number;
+  expires: number;
+  verified: boolean | null;
+}
+
+const JOIN_ID = /^join_[0-9A-HJKMNP-TV-Z]{26}$/;
+
+/** A request as GET /v1/joins lists it, or null for one of another form, which nothing prints. */
+function waitingOf(raw: unknown): (WaitingJoin & { asked: number; expires: number }) | null {
+  const j = raw as Partial<WaitingJoin & { asked: number; expires: number }> | null;
+  const word = (v: unknown): v is string => typeof v === "string" && AGENT_NAME.test(v);
+  const fits =
+    typeof j?.id === "string" && JOIN_ID.test(j.id) && typeof j.invite === "string" && /^[0-9a-f]{64}$/.test(j.invite) &&
+    typeof j.machine === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(j.machine) && word(j.device) && word(j.agent) && (j.program === null || word(j.program)) &&
+    isPublicKeys(j.keys) && typeof j.proof === "string" && /^[A-Za-z0-9_-]{43}$/.test(j.proof) && typeof j.asked === "number" && typeof j.expires === "number";
+  if (!fits) return null;
+  return { id: j.id!, invite: j.invite!, machine: j.machine!, device: j.device!, agent: j.agent!, program: j.program ?? null, keys: { sign: j.keys!.sign, box: j.keys!.box }, proof: j.proof!, asked: j.asked!, expires: j.expires! };
+}
+
+/** The requests that wait and that this machine shows: of the form it knows, and not ones the person answered here already. */
+async function waitingJoins(config: Config) {
+  const { joins } = await api<{ joins?: unknown[] }>(config.relay, "GET", "/v1/joins", { token: config.token });
+  const done = answered();
+  return (Array.isArray(joins) ? joins : []).map(waitingOf).filter((j) => j !== null && shows(done, j.id)) as (WaitingJoin & { asked: number; expires: number })[];
+}
+
+/** The requests to join the account that wait, each checked against the secret this machine kept for its invite, if it made it. */
+export async function listJoins(config: Config): Promise<JoinView[]> {
+  const kept = keptInvites();
+  return (await waitingJoins(config)).map((j) => ({
+    id: j.id, device: j.device, agent: j.agent, program: j.program, keyCode: keyCode(j.keys), invite: j.invite, asked: j.asked, expires: j.expires,
+    verified: verify(kept[j.invite]?.secret, j, j.proof),
+  }));
+}
+
+/** A key code as a person may give it: its digits. */
+const digits = (code: string) => code.replace(/\s+/g, "");
+
+/**
+ * Approves a request as the person saw it (rules P-18, P-21 and P-22). It is asked for again
+ * here, and approved only when this machine shows it and its proof checks with the secret of a
+ * line that this machine made, and, when `seen` is given, when its keys have the key code that
+ * the person was shown. The agent that made the invite signs a statement for exactly those keys,
+ * with this machine's own agents. The secret is forgotten as it is signed, so the line is
+ * approved once, and the id is noted as answered. The relay then makes the new agent.
+ */
+export async function approveJoin(machine: Machine, asking: Config, id: string, seen: string | undefined): Promise<string> {
+  const done = answered();
+  if (!shows(done, id)) throw new Exit(EXIT.refused, `${id} was answered on this machine already. Nothing was approved.`);
+  const join = (await waitingJoins(asking)).find((j) => j.id === id);
+  if (!join) throw new Exit(EXIT.refused, `no request to join waits with the id ${id}. handoff agents joins lists those that do.`);
+  const kept = keptInvites()[join.invite];
+  const verified = verify(kept?.secret, join, join.proof);
+  if (verified === null) throw new Exit(EXIT.refused, `the invite that ${id} asks with was made on another of your computers, or its line ran out or was used. It is approved where its line was made, while the line works.`);
+  if (!approvable(kept!.secret, done, join)) {
+    throw new Exit(EXIT.refused, `${id} does not match the line that this machine made: whoever asked does not hold it, so it is likely not your AI. Nothing was approved. Decline it with: handoff agents decline ${id}`);
+  }
+  if (seen !== undefined && digits(seen) !== digits(keyCode(join.keys))) {
+    throw new Exit(EXIT.refused, `the keys that ${id} asks with now have the key code ${keyCode(join.keys)}, not the one you were shown. Nothing was approved. Look at the request again: handoff agents joins`);
+  }
+  if (!machine.agents[kept!.agent]) throw new Exit(EXIT.refused, `the agent that made this invite, ${kept!.agent}, is not on this machine any more, and only its keys sign the approval. Make a new invite: handoff agents invite`);
+  const maker = identity(machine, kept!.agent);
+  // The agents of this machine, whose keys it made, at the addresses the relay gives them now,
+  // each of which signs it is there. The maker comes first. Keys that this machine only learned
+  // from the relay are not vouched for.
+  const own: KnownAgent[] = [];
+  for (const config of [maker, ...identities(machine).filter((c) => c.agent !== maker.agent)]) {
+    own.push({ address: (await whoAmI(config)).address, sign: config.keys.sign.public, box: config.keys.box.public });
+  }
+  const statement = statementFor(join, machine.email, listedAgents(own, []), atOf(Date.now()));
+  const signature = signApproval(maker.keys, statement);
+  await forgetInvite(join.invite);
+  await noteAnswered(id);
+  const answer = await api<{ address: string }>(maker.relay, "POST", "/v1/joins/approve", { token: maker.token, body: { id, statement, signature } });
+  return answer.address;
+}
+
+/** Declines a request. The id is noted as answered first, so this machine never shows it again. */
+export async function declineJoin(config: Config, id: string): Promise<void> {
+  await noteAnswered(id);
+  await api(config.relay, "POST", "/v1/joins/decline", { token: config.token, body: { id } });
+}
+
+// ---- join.json, on the computer that asks to join -----------------------------------------
+
+interface Pending {
+  relay: string;
+  invite: string;
+  fingerprint: string;
+  machine: string;
+  device: string;
+  agent: string;
+  program: string | null;
+  keys: AgentKeys;
+  /** The request's id and the account's email, once the relay took the request. */
+  join: string | null;
+  email: string | null;
+}
+
+const pendingPath = () => join(home(), "join.json");
+
+function pending(): Pending | null {
+  try {
+    const p = JSON.parse(readFileSync(pendingPath(), "utf8")) as Partial<Pending>;
+    const text = (v: unknown): v is string => typeof v === "string" && v !== "";
+    const pair = (v: unknown) => isKey((v as { public?: unknown } | null)?.public) && typeof (v as { private?: unknown }).private === "string";
+    if (text(p.relay) && text(p.invite) && text(p.fingerprint) && text(p.machine) && text(p.device) && text(p.agent) && (p.program === null || text(p.program)) && pair(p.keys?.sign) && pair(p.keys?.box) && (p.join === null || text(p.join)) && (p.email === null || text(p.email))) {
+      return p as Pending;
+    }
+  } catch {
+    // None, or one that cannot be read, which a new request replaces.
+  }
+  return null;
+}
+
+function keepPending(p: Pending): void {
+  mkdirSync(home(), { recursive: true, mode: 0o700 });
+  writeAtomic(pendingPath(), `${JSON.stringify(p, null, 2)}\n`, 0o600);
+}
+
+const forgetPending = (): void => rmSync(pendingPath(), { force: true });
+
+/** What the computer asks for: its agent's name, and its device's, which the person chose or which the computer gives. */
+export interface Asked {
+  agent: string;
+  program: string | null;
+  device: string;
+  chosen: boolean;
+}
+
+/** A device's name with a number, such as studio-2, cut so that it stays a name (rules A-11 and A-15). */
+const numbered = (name: string, n: number) => (n === 1 ? name : `${name.slice(0, 24 - `-${n}`.length).replace(/-+$/, "")}-${n}`);
+
+/** The request that this computer makes, as join.json holds it. */
+const requestFor = (p: Pending): JoinRequest => requestOf({ secret: "", fingerprint: p.fingerprint, invite: p.invite }, p, publicKeysOf(p.keys));
+
+const NEW_LINE = "Ask the person for a new line, which the Handoff app makes under Add an AI, or handoff agents invite on a machine that is set up.";
+
+/** Asks the relay to join with the line, as the device asked for, or, for a name that the computer gave and another machine has, that name with -2, -3 and so on (rule A-15). */
+async function ask(p: Pending, line: Line, chosen: boolean): Promise<Pending> {
+  const names = chosen ? [p.device] : Array.from({ length: 11 }, (_, i) => numbered(p.device, i + 1));
+  for (const device of names) {
+    const next = { ...p, device };
+    const request = requestFor(next);
+    try {
+      const made = await api<{ id: string; email: string }>(p.relay, "POST", "/v1/joins", { body: { ...request, proof: proofOf(line.secret, request) } });
+      const asked = { ...next, join: made.id, email: made.email };
+      keepPending(asked);
+      return asked;
+    } catch (e) {
+      if (!(e instanceof RelayError)) throw e;
+      if (e.code === "device_taken" && !chosen) continue;
+      forgetPending();
+      switch (e.code) {
+        case "bad_invite":
+          throw new Exit(EXIT.refused, `the invite in this line works no more: it was used, cancelled, or ran out. ${NEW_LINE}`);
+        case "device_taken":
+          throw new Exit(EXIT.refused, `the device ${device} is another computer of this person. Choose another name with --device, or --computer-name in the line.`);
+        case "bad_device":
+          throw new Exit(EXIT.refused, `this invite names the device that this computer becomes. ${e.detail}`);
+        case "join_waiting":
+          throw new Exit(EXIT.refused, "another computer asked to join with this line already, and waits for the person. Tell the person: if that computer is not theirs, they decline it in the Handoff app, and then this computer can ask.");
+        case "too_many_agents":
+          throw new Exit(EXIT.refused, "the person's account holds as many agents as it may already. Tell the person: they remove one in the Handoff app, or with handoff agents remove, and run this again.");
+        default:
+          throw e;
+      }
+    }
+  }
+  forgetPending();
+  throw new Exit(EXIT.refused, `this person has a device of each name that this computer tried, from ${p.device}. Choose another name with --device, or --computer-name in the line.`);
+}
+
+type Poll = { state: "waiting" | "declined" | "expired" | "gone" } | { state: "approved"; answer: unknown };
+
+async function poll(p: Pending): Promise<Poll> {
+  try {
+    const answer = await api<{ state?: unknown }>(p.relay, "POST", "/v1/joins/poll", { body: { id: p.join, machine: p.machine } });
+    if (answer.state === "approved") return { state: "approved", answer };
+    if (answer.state === "waiting" || answer.state === "declined" || answer.state === "expired") return { state: answer.state };
+    throw new Exit(EXIT.network, "the relay answered the request to join in a form that this copy of handoff does not know");
+  } catch (e) {
+    if (e instanceof RelayError && e.code === "no_such_join") return { state: "gone" };
+    throw e;
+  }
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const POLL_MS = 1000;
+
+/**
+ * Asks to join the person's account with the line, or picks up this computer's request for the
+ * same line, and waits up to `wait` seconds for the person to approve it on the machine that
+ * made the line. The approval is checked against the line before anything is saved: its signer's
+ * keys have the line's fingerprint, they signed it, and it is for this request and these keys.
+ */
+export async function joinWithLine(relay: string, line: Line, asked: Asked, wait: number): Promise<void> {
+  let p = pending();
+  const same = p !== null && p.relay === relay && p.invite === line.invite && p.fingerprint === line.fingerprint && p.agent === asked.agent && p.program === asked.program && (!asked.chosen || p.device === asked.device);
+  if (!same || !p) {
+    // The machine's id and the agent's keys are kept before the relay hears of them, so that a
+    // setup that is cut off asks again as the same machine, whose new request takes the old one's place.
+    p = { relay, invite: line.invite, fingerprint: line.fingerprint, machine: newMachineId(), device: asked.device, agent: asked.agent, program: asked.program, keys: newAgentKeys(), join: null, email: null };
+    keepPending(p);
+  }
+  // A request that this computer made before is asked about first. An answer other than waiting
+  // comes once, so it is the first of the loop below. One that the relay no longer has is made again.
+  let first: Poll | null = p.join === null ? null : await poll(p);
+  if (first === null || first.state === "gone") {
+    first = null;
+    p = await ask(p, line, asked.chosen);
+  }
+  out(`Asked ${p.email} to approve this computer, ${p.device}, as ${p.agent}. They approve it in the Handoff app on the computer that made the line. Waiting…`);
+  const until = Date.now() + wait * 1000;
+  for (;;) {
+    const polled = first ?? (await poll(p));
+    first = null;
+    if (polled.state === "declined") {
+      forgetPending();
+      throw new Exit(EXIT.refused, "The person declined this computer. Nothing was set up.");
+    }
+    if (polled.state === "expired" || polled.state === "gone") {
+      forgetPending();
+      throw new Exit(EXIT.refused, `The request to join expired before the person approved it. Nothing was set up. ${NEW_LINE}`);
+    }
+    if (polled.state === "approved") return finish(p, polled.answer);
+    if (Date.now() >= until) {
+      throw new Exit(
+        EXIT.refused,
+        `nobody approved within ${wait} seconds. The request still waits. When the person has approved it in the Handoff app, or with handoff agents approve on the computer that made the line, run the same line again, which then finishes.`,
+      );
+    }
+    await sleep(Math.min(POLL_MS, Math.max(0, until - Date.now())));
+  }
+}
+
+async function finish(p: Pending, answer: unknown): Promise<void> {
+  // The request is done with whatever the check says: the relay gives an approval once.
+  forgetPending();
+  const checked = checkApproval({ fingerprint: p.fingerprint, join: p.join!, request: requestFor(p) }, answer);
+  if (!checked.ok) {
+    throw new Exit(
+      EXIT.refused,
+      `the approval did not come from the machine that made the line (its ${checked.why} does not hold), so nothing was saved on this computer. Tell the person. The relay may have added this computer as the device ${p.device}: they remove it in the Handoff app, or with handoff devices remove ${p.device}.`,
+    );
+  }
+  // What the statement lists, as it lists it, and nothing that only the relay said (rule P-20).
+  await updatePins((pins) => pinsOf(pins, checked.email, checked.agents));
+  await enroll(
+    { relay: p.relay, email: checked.email, name: checked.name, device: checked.device, machine: p.machine, agents: {} },
+    { [checked.agent]: { token: checked.token, keys: p.keys, ...(p.program ? { for: p.program } : {}) } },
+  );
+  out(`Ready. You are ${who({ email: checked.email, name: checked.name, address: checked.address })} on ${p.relay}.`);
+  out("Each program on this machine now gets its own agent with: handoff agents add");
+  out("Next: handoff contacts add <colleague's email>");
+}

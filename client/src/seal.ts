@@ -152,7 +152,8 @@ export function hpkeOpen(recipient: KeyPair, info: Uint8Array, aad: Uint8Array, 
   return unaead("aes-128-gcm", key, nonce, aad, sealed.subarray(32));
 }
 
-const ed25519Verifies = (signer: string, data: Uint8Array, signature: string): boolean => {
+/** Whether `signature` is the Ed25519 signature of `data` by the holder of the sign key `signer`. */
+export const ed25519Verifies = (signer: string, data: Uint8Array, signature: string): boolean => {
   try {
     return verify(null, data, publicKey(DER.ed25519Public, raw(signer)), raw(signature));
   } catch {
@@ -160,7 +161,8 @@ const ed25519Verifies = (signer: string, data: Uint8Array, signature: string): b
   }
 };
 
-const signWith = (keys: AgentKeys, data: Uint8Array) => b64(sign(null, data, privateKey(DER.ed25519Private, raw(keys.sign.private))));
+/** The Ed25519 signature of `data` by an agent's sign key, in base64url. */
+export const signWith = (keys: AgentKeys, data: Uint8Array) => b64(sign(null, data, privateKey(DER.ed25519Private, raw(keys.sign.private))));
 
 /** A time as a signer writes it into what it signs: ISO 8601 to the second, in UTC. */
 export const AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;

@@ -167,6 +167,38 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
   return { relay, machine, server };
 }
 
+/** What a test needs of a simulated machine to join one to another. */
+interface Joinable {
+  ok: (args: string[], stdin?: string, extra?: Record<string, string>) => Promise<string>;
+  start: (args: string[], stdin?: string, extra?: Record<string, string>) => Running;
+}
+
+/** The id of the one request to join that the inviting machine lists, once it is there. */
+export async function waitingJoin(inviter: Joinable, extra: Record<string, string> = {}): Promise<{ id: string; verified: boolean | null; device: string; agent: string; keyCode: string }> {
+  for (let tries = 0; ; tries++) {
+    const { joins } = JSON.parse(await inviter.ok(["agents", "joins", "--json"], undefined, extra)) as { joins: { id: string; verified: boolean | null; device: string; agent: string; keyCode: string }[] };
+    if (joins.length > 0) return joins.at(-1)!;
+    if (tries > 100) assert.fail("no computer asked to join");
+    await sleep(100);
+  }
+}
+
+/**
+ * Joins `joiner` to the account of `inviter` as a person does (rule A-13): the inviter makes an
+ * invite, the joiner runs setup with its token and waits, and the inviter approves the request
+ * that its line made. `device` is the device that the invite names, which the joiner then names
+ * too. Returns what the joiner's setup printed.
+ */
+export async function joinWith(inviter: Joinable, joiner: Joinable, opts: { device?: string; setup?: string[]; extra?: Record<string, string>; inviterExtra?: Record<string, string> } = {}): Promise<string> {
+  const { token } = JSON.parse(await inviter.ok(["agents", "invite", ...(opts.device ? [opts.device] : []), "--json"], undefined, opts.inviterExtra)) as { token: string };
+  const asking = joiner.start(["setup", "--invite", token, ...(opts.device ? ["--device", opts.device] : []), ...(opts.setup ?? [])], undefined, opts.extra);
+  const { id } = await waitingJoin(inviter, opts.inviterExtra);
+  await inviter.ok(["agents", "approve", id], undefined, opts.inviterExtra);
+  const done = await asking.done;
+  assert.equal(done.code, 0, `the joining setup failed: ${done.stderr}${done.stdout}`);
+  return done.stdout;
+}
+
 /** config.json as the client writes it. */
 export interface StoredConfig {
   relay: string;

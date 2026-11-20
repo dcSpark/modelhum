@@ -12,9 +12,11 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fitDeviceName } from "../client/src/lib.ts";
-import { keyCode, newAgentKeys, publicKeysOf, type PublicKeys } from "../client/src/seal.ts";
+import { canonical, fingerprint, parseToken, proofOf, signApproval } from "../client/src/join.ts";
+import { keyCode, newAgentKeys, publicKeysOf, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
 import { sqliteSql } from "../relay/src/node.ts";
-import { messageId, PROTOCOL_HEADER, relayAndMachines, threadId, wrapped } from "./harness.ts";
+import { joinWith, messageId, PROTOCOL_HEADER, relayAndMachines, threadId, waitingJoin, wrapped } from "./harness.ts";
+import { lyingRelay } from "./lying-relay.ts";
 
 const { relay, machine } = relayAndMachines();
 
@@ -473,61 +475,303 @@ test("agents: one person has an agent in Claude Code and one in Codex on one mac
   assert.match(await claude(["inbox", "--sent"]), /"Q-TITLE"/);
 });
 
-test("A-13: a code for no device and with the lifetime its maker chose joins any computer, and one that is set up as its maker uses no code", async () => {
-  const hal = machine("hal");
-  await hal.ok(["setup", "--email", "hal@acme.test", "--name", "Hal"]);
-  const codeIn = (printed: string) => /--invite (hi_[A-Za-z0-9_-]{22})/.exec(printed)![1]!;
+/** The token in a line that handoff agents invite printed. */
+const tokenIn = (printed: string) => /--invite (hi_[A-Za-z0-9_-]{22}\.[0-9A-HJKMNP-TV-Z]{16})/.exec(printed)![1]!;
 
-  // A code that names no device, which lasts until it is used.
-  const forever = await hal.ok(["agents", "invite", "--expires", "never"]);
-  assert.match(forever, /That machine becomes a device named after the computer\./);
-  assert.match(forever, /This code works once, and until it is used: cancel it with handoff agents invites cancel [0-9a-f]{8}\./);
-  const waiting = await hal.ok(["agents", "invites"]);
-  assert.match(waiting, /Invite codes that wait to be used \(1\):\n {2}[0-9a-f]{8} {2}for a device named after its computer, made .*, lasts until used\n/);
-  // A computer that is not set up joins with the code alone, as the device of its own name, and
-  // the AI that runs it gets its own agent.
-  const cloud = machine("hal-cloud");
-  assert.match(await cloud.ok(["setup", "--invite", codeIn(forever), "--harness", "grok"]), /Ready\. You are hal@acme\.test\/hal-cloud\/grok \("Hal"\)/);
-  assert.match(await hal.ok(["agents", "invites"]), /No invite code waits to be used\./);
+/** Everything that the relay keeps on disk, to look for what it should never have seen. */
+const relayFiles = () => ["relay.db", "relay.db-wal", "relay.db-shm"].map((f) => join(relay.root, f)).filter(existsSync).map((f) => readFileSync(f).toString("latin1")).join("");
 
-  // On a computer that is set up as the code's maker, the code is not needed: the AI gets its
-  // agent, and the code is cancelled.
-  const here = await hal.ok(["agents", "invite", "--expires", "2h"]);
-  assert.match(here, /This code works once, until \d{4}-\d\d-\d\d \d\d:\d\d UTC\./);
-  assert.match(await hal.ok(["setup", "--invite", codeIn(here)], undefined, { CODEX_THREAD_ID: "t" }), /Added the agent hal@acme\.test\/hal\/codex\.[\s\S]*The invite code was not needed on this machine, and is cancelled\./);
-  assert.match(await hal.ok(["agents", "invites"]), /No invite code waits to be used\./);
-  // A code of someone else is not used on a computer that is set up as another person.
-  const ana = machine("ana");
-  const anas = codeIn(await ana.ok(["agents", "invite"]));
-  const refused = await hal.run(["setup", "--invite", anas]);
+test("A-13: a computer joins only when the person approves it on the machine that made the line, each checks the other through the line, and the secret never reaches the relay", async () => {
+  // Every request of both machines goes through here, so the test sees all that the relay was sent.
+  const sent: string[] = [];
+  const front = lyingRelay();
+  await front.start(relay.url);
+  front.lie({ pre: (asked) => void sent.push(`${asked.method} ${asked.path} ${asked.token} ${JSON.stringify(asked.body ?? null)}`) });
+  try {
+    const hal = machine("hal");
+    await hal.ok(["setup", "--email", "hal@acme.test", "--name", "Hal", "--relay", front.url]);
+    const made = JSON.parse(await hal.ok(["agents", "invite", "--expires", "never", "--json"])) as { token: string; id: string; expires: number | null; fingerprint: string; email: string };
+    assert.deepEqual(Object.keys(made), ["token", "id", "expires", "fingerprint", "email"]);
+    const line = parseToken(made.token);
+    assert.ok(line, made.token);
+    const halKeys = publicKeysOf(hal.config().agents.main!.keys);
+    assert.deepEqual([made.id, made.expires, made.email, made.fingerprint], [line.invite, null, "hal@acme.test", fingerprint(halKeys)]);
+    // The secret is kept on this machine only, in a file of its own that no command prints.
+    const kept = join(hal.home, "invites.json");
+    assert.equal(statSync(kept).mode & 0o777, 0o600);
+    assert.deepEqual(Object.keys(JSON.parse(readFileSync(kept, "utf8"))[made.id]), ["secret", "agent", "made", "expires"]);
+    assert.equal(JSON.parse(readFileSync(kept, "utf8"))[made.id].secret, line.secret);
+    assert.ok(!(await hal.ok(["logs"])).includes(line.secret), "handoff logs prints the secret");
+    assert.match(await hal.ok(["agents", "invites"]), /Invites that wait to be used \(1\):\n {2}[0-9a-f]{8} {2}for a device named after its computer, made .*, lasts until used\n/);
+
+    // A computer that is not set up asks to join with the line, and waits. Nothing is set up there yet.
+    const cloud = machine("hal-cloud");
+    const asking = cloud.start(["setup", "--invite", made.token, "--harness", "grok", "--relay", front.url]);
+    const waiting = await waitingJoin(hal);
+    const pending = JSON.parse(readFileSync(join(cloud.home, "join.json"), "utf8")) as { keys: AgentKeys };
+    assert.equal(statSync(join(cloud.home, "join.json")).mode & 0o777, 0o600);
+    assert.equal(existsSync(join(cloud.home, "config.json")), false, "nothing is saved before the approval");
+    const { joins } = JSON.parse(await hal.ok(["agents", "joins", "--json"])) as { joins: Record<string, unknown>[] };
+    assert.equal(joins.length, 1);
+    assert.deepEqual(Object.keys(joins[0]!), ["id", "device", "agent", "program", "keyCode", "invite", "asked", "expires", "verified"]);
+    const j = joins[0]!;
+    assert.deepEqual([j.id, j.device, j.agent, j.program, j.keyCode, j.invite, j.verified], [waiting.id, "hal-cloud", "grok", "grok", keyCode(publicKeysOf(pending.keys)), made.id, true]);
+    assert.match(await hal.ok(["agents", "joins"]), /^Computers that ask to join \(1\):\n {2}join_[0-9A-Z]{26} {2}hal-cloud as grok for Grok, key code \d{4}(?: \d{4}){4}, asked .* UTC, waits until .* UTC\n {4}It holds a line that this machine made\. Approve it only when the person says so: handoff agents approve join_/);
+
+    assert.equal(await hal.ok(["agents", "approve", waiting.id]), "Approved hal@acme.test/hal-cloud/grok.\n");
+    const done = await asking.done;
+    assert.equal(done.code, 0, done.stderr);
+    assert.match(done.stdout, /^Asked hal@acme\.test to approve this computer, hal-cloud, as grok\. They approve it in the Handoff app on the computer that made the line\. Waiting…\nReady\. You are hal@acme\.test\/hal-cloud\/grok \("Hal"\) on http/);
+    // The agent has the keys that the computer made and asked with, and the computer remembers the
+    // approving agent's keys, which the line's fingerprint vouched for.
+    assert.deepEqual(cloud.config().agents.grok!.keys, pending.keys);
+    assert.equal(cloud.config().agents.grok!.for, "grok");
+    assert.equal(existsSync(join(cloud.home, "join.json")), false);
+    assert.deepEqual(JSON.parse(readFileSync(join(cloud.home, "keys.json"), "utf8")).pins, [{ keys: halKeys, email: "hal@acme.test", address: "hal@acme.test/hal/main", comparison: "matched", statedAt: "" }]);
+    assert.match(await cloud.ok(["send", "--to", "hal@acme.test/hal/main"], "no first-use question", { HANDOFF_HARNESS: "grok" }), /^Sent message msg_/);
+    assert.equal(existsSync(kept), false, "the used invite's secret is forgotten");
+    assert.match(await hal.ok(["agents", "invites"]), /No invite waits to be used\./);
+
+    // The relay saw the invite's hash and never its secret.
+    assert.ok(sent.some((s) => s.includes(made.id)));
+    assert.ok(!sent.some((s) => s.includes(line.secret)), "a request carried the secret");
+    assert.ok(!relayFiles().includes(line.secret), "the relay stored the secret");
+
+    // On a computer that is set up as the invite's maker, the invite is not needed: the AI gets its
+    // agent, and the invite is cancelled.
+    const here = await hal.ok(["agents", "invite", "--expires", "2h"]);
+    assert.match(here, /The line works once, until \d{4}-\d\d-\d\d \d\d:\d\d UTC\./);
+    assert.match(await hal.ok(["setup", "--invite", tokenIn(here)], undefined, { CODEX_THREAD_ID: "t" }), /Added the agent hal@acme\.test\/hal\/codex\.[\s\S]*The invite was not needed on this machine, and is cancelled\./);
+    assert.match(await hal.ok(["agents", "invites"]), /No invite waits to be used\./);
+    // An invite of someone else is not used on a computer that is set up as another person.
+    const anas = tokenIn(await ana.ok(["agents", "invite"]));
+    const refused = await hal.run(["setup", "--invite", anas]);
+    assert.equal(refused.code, 3);
+    assert.match(refused.stderr, /already set up as hal@acme\.test, and the invite is not one of hal@acme\.test's/);
+    const id = /([0-9a-f]{8}) {2}for a device named/.exec(await ana.ok(["agents", "invites"]))![1]!;
+    assert.match(await ana.ok(["agents", "invites", "cancel", id]), /Cancelled the invite [0-9a-f]{8}\. Its line works no more\./);
+    assert.equal(existsSync(join(ana.home, "invites.json")), false, "a cancelled invite's secret is forgotten");
+
+    assert.equal((await hal.run(["agents", "invite", "--expires", "soon"])).code, 1);
+    assert.equal((await machine("hal-x").run(["setup", "--invite", `hi_${"A".repeat(22)}`])).code, 1, "a code without a fingerprint is no line");
+    assert.equal((await machine("hal-y").run(["setup", "--invite", made.token, "--email", "hal@acme.test"])).code, 1, "a line needs no email");
+  } finally {
+    front.stop();
+  }
+});
+
+test("A-13: an approval that the line does not vouch for is refused by the new computer, which saves nothing, and so is a request that ran out", async () => {
+  const front = lyingRelay();
+  await front.start(relay.url);
+  try {
+    const iris = machine("iris");
+    await iris.ok(["setup", "--email", "iris@acme.test", "--relay", front.url]);
+    const relaysOwn = newAgentKeys();
+    type Approved = { state: string; approval: { statement: string; signature: string; signer: { address: string; sign: string; box: string } } };
+    const lies: [string, (answer: Approved) => Approved][] = [
+      // The relay names keys of its own as the signer, and signs the statement with them.
+      ["fingerprint", (a) => ({ ...a, approval: { ...a.approval, signer: { address: a.approval.signer.address, sign: relaysOwn.sign.public, box: relaysOwn.box.public }, signature: signApproval(relaysOwn, a.approval.statement) } })],
+      // The relay changes what was approved: the keys it says the account's agent has are its own.
+      ["signature", (a) => {
+        const s = JSON.parse(a.approval.statement) as { agents: { address: string }[] };
+        return { ...a, approval: { ...a.approval, statement: canonical({ ...s, agents: s.agents.map((k) => ({ address: k.address, sign: relaysOwn.sign.public, box: relaysOwn.box.public })) }) } };
+      }],
+    ];
+    for (const [why, lie] of lies) {
+      const { token } = JSON.parse(await iris.ok(["agents", "invite", "--json"])) as { token: string };
+      const joiner = machine(`iris-${why}`);
+      front.lie({ post: (asked, answer: Approved) => (asked.path === "/v1/joins/poll" && answer.state === "approved" ? lie(answer) : answer) });
+      const asking = joiner.start(["setup", "--invite", token, "--relay", front.url]);
+      await iris.ok(["agents", "approve", (await waitingJoin(iris)).id]);
+      const done = await asking.done;
+      front.honest();
+      assert.equal(done.code, 3, done.stdout);
+      assert.match(done.stderr, new RegExp(`the approval did not come from the machine that made the line \\(its ${why} does not hold\\), so nothing was saved on this computer\\. Tell the person\\. The relay may have added this computer as the device iris-${why}`));
+      for (const file of ["config.json", "keys.json", "join.json"]) assert.equal(existsSync(join(joiner.home, file)), false, `${why}: ${file}`);
+    }
+    // A request that runs out before the person approves it says so, and leaves nothing.
+    const { token } = JSON.parse(await iris.ok(["agents", "invite", "--json"])) as { token: string };
+    const late = machine("iris-late");
+    front.lie({ pre: (asked) => (asked.path === "/v1/joins/poll" ? { state: "expired" } : undefined) });
+    const expired = await late.run(["setup", "--invite", token, "--relay", front.url]);
+    front.honest();
+    assert.equal(expired.code, 3);
+    assert.match(expired.stderr, /The request to join expired before the person approved it\. Nothing was set up\./);
+    for (const file of ["config.json", "join.json"]) assert.equal(existsSync(join(late.home, file)), false, file);
+  } finally {
+    front.stop();
+  }
+});
+
+test("A-13: the person declines a computer, a request without the line's secret cannot be approved, and a setup that stopped waiting picks its request up again", async () => {
+  const jo = machine("jo");
+  await jo.ok(["setup", "--email", "jo@acme.test", "--agent", "claude"]);
+
+  // A setup that stops waiting leaves its request, and the same line run again waits for it.
+  const { token } = JSON.parse(await jo.ok(["agents", "invite", "--json"])) as { token: string };
+  const box = machine("jo-box");
+  const stopped = await box.run(["setup", "--invite", token, "--wait", "1"]);
+  assert.equal(stopped.code, 3);
+  assert.match(stopped.stderr, /nobody approved within 1 seconds\. The request still waits\. When the person has approved it in the Handoff app, or with handoff agents approve on the computer that made the line, run the same line again, which then finishes\./);
+  const first = await waitingJoin(jo);
+  assert.equal(first.device, "jo-box");
+  assert.equal(existsSync(join(box.home, "config.json")), false);
+  await jo.ok(["agents", "approve", first.id]);
+  assert.match(await box.ok(["setup", "--invite", token]), /^Asked jo@acme\.test to approve this computer, jo-box, as main\.[^\n]*\nReady\. You are jo@acme\.test\/jo-box\/main /);
+
+  // The person declines a computer, which then sets nothing up. The invite still waits.
+  const again = JSON.parse(await jo.ok(["agents", "invite", "--json"])) as { token: string; id: string };
+  const other = machine("jo-other");
+  const asking = other.start(["setup", "--invite", again.token]);
+  const second = await waitingJoin(jo);
+  assert.equal(await jo.ok(["agents", "decline", second.id]), `Declined ${second.id}. That computer was not set up.\n`);
+  const declined = await asking.done;
+  assert.equal(declined.code, 3);
+  assert.match(declined.stderr, /The person declined this computer\. Nothing was set up\./);
+  for (const file of ["config.json", "join.json"]) assert.equal(existsSync(join(other.home, file)), false, file);
+
+  // Whoever does not hold the line cannot make a request that this machine approves: its proof
+  // does not hold with the secret, so the request is listed as not the person's AI.
+  const line = parseToken(again.token)!;
+  const request = { invite: line.invite, machine: "machine-of-mallory", device: "mallory", agent: "claude", program: null, keys: publicKeysOf(newAgentKeys()) };
+  const forged = await fetch(`${relay.url}/v1/joins`, { method: "POST", headers: { "content-type": "application/json", ...PROTOCOL_HEADER }, body: JSON.stringify({ ...request, proof: proofOf("B".repeat(22), request) }) });
+  assert.equal(forged.status, 201);
+  const mallory = await waitingJoin(jo);
+  assert.deepEqual([mallory.device, mallory.verified], ["mallory", false]);
+  assert.match(await jo.ok(["agents", "joins"]), /It does not hold the line that this machine made, so it is likely not the person's AI\. Decline it: handoff agents decline join_/);
+  const refused = await jo.run(["agents", "approve", mallory.id]);
   assert.equal(refused.code, 3);
-  assert.match(refused.stderr, /already set up as hal@acme\.test, and the invite code is not one of hal@acme\.test's/);
-  const id = /([0-9a-f]{8}) {2}for a device named/.exec(await ana.ok(["agents", "invites"]))![1]!;
-  assert.match(await ana.ok(["agents", "invites", "cancel", id]), /Cancelled the code [0-9a-f]{8}\. It works no more\./);
+  assert.match(refused.stderr, /does not match the line that this machine made: whoever asked does not hold it, so it is likely not your AI\. Nothing was approved\./);
+  assert.equal((await waitingJoin(jo)).id, mallory.id, "it still waits");
+  await jo.ok(["agents", "decline", mallory.id]);
 
-  assert.equal((await hal.run(["agents", "invite", "--expires", "soon"])).code, 1);
+  // An invite that another of the person's computers made is approved there.
+  const elsewhere = JSON.parse(await box.ok(["agents", "invite", "--json"])) as { token: string };
+  const third = machine("jo-third");
+  const third_asking = third.start(["setup", "--invite", elsewhere.token]);
+  const onJo = await waitingJoin(jo);
+  assert.equal(onJo.verified, null);
+  assert.match(await jo.ok(["agents", "joins"]), /Its line was made on another of the person's computers, which approves it\./);
+  assert.match((await jo.run(["agents", "approve", onJo.id])).stderr, /was made on another of your computers, or its line ran out or was used\. It is approved where its line was made, while the line works\./);
+  assert.equal((await waitingJoin(box)).verified, true);
+  await box.ok(["agents", "approve", onJo.id]);
+  assert.equal((await third_asking.done).code, 0);
+});
+
+test("A-13: --agent and --device name what joins, a computer's own name takes a number when another computer has it, and a full account takes no computer", async () => {
+  const kim = machine("kim");
+  await kim.ok(["setup", "--email", "kim@acme.test"]);
+  // The installer passes --ai-name and --computer-name from the line as these two.
+  assert.match(await joinWith(kim, machine("kim-named"), { setup: ["--agent", "grok-vm", "--device", "box"] }), /Ready\. You are kim@acme\.test\/box\/grok-vm /);
+  // A computer whose own name is another computer's device takes a number (A-15). A name that the
+  // person chose is refused instead.
+  assert.match(await joinWith(kim, machine("kim-twin"), { extra: { HANDOFF_DEVICE: "box" } }), /Asked kim@acme\.test to approve this computer, box-2, as main\.[\s\S]*Ready\. You are kim@acme\.test\/box-2\/main /);
+  const { token } = JSON.parse(await kim.ok(["agents", "invite", "--json"])) as { token: string };
+  const chose = machine("kim-chose");
+  const taken = await chose.run(["setup", "--invite", token, "--device", "box"]);
+  assert.equal(taken.code, 3);
+  assert.match(taken.stderr, /the device box is another computer of this person\. Choose another name with --device, or --computer-name in the line\./);
+  assert.equal(existsSync(join(chose.home, "join.json")), false);
+
+  // The invite was made while there was room. A computer that asks once the account is full is refused.
+  for (let i = 4; i <= 10; i++) await kim.ok(["agents", "add", `extra-${i}`]);
+  const full = await chose.run(["setup", "--invite", token]);
+  assert.equal(full.code, 3);
+  assert.match(full.stderr, /the person's account holds as many agents as it may already/);
+});
+
+test("P-20, P-22: the approval vouches only for the inviting machine's own agents, for the keys the person saw, once, and a declined request is not shown again", async () => {
+  const front = lyingRelay();
+  await front.start(relay.url);
+  try {
+    const lea = machine("lea");
+    await lea.ok(["setup", "--email", "lea@acme.test", "--agent", "claude", "--relay", front.url]);
+    await lea.ok(["agents", "add", "codex"]);
+    const own = lea.config().agents;
+    // Lea's machine also knows the keys of an agent on another machine of hers, from the relay.
+    await joinWith(lea, machine("lea-laptop"), { setup: ["--relay", front.url] });
+    await lea.ok(["--as", "claude", "send", "--to", "lea@acme.test/lea-laptop/main", "--new-agent"], "hello laptop");
+    assert.ok(JSON.parse(readFileSync(join(lea.home, "keys.json"), "utf8")).pins.some((p: { address: string }) => p.address === "lea@acme.test/lea-laptop/main"));
+
+    // The relay says that the approval's signer is at another agent's address. Nothing signs that.
+    const { token } = JSON.parse(await lea.ok(["agents", "invite", "--json"])) as { token: string };
+    front.lie({ post: (asked, answer) => (asked.path === "/v1/joins/poll" && answer.state === "approved" ? { ...answer, approval: { ...answer.approval, signer: { ...answer.approval.signer, address: "lea@acme.test/lea/codex" } } } : answer) });
+    const fresh = machine("lea-new");
+    const asking = fresh.start(["setup", "--invite", token, "--relay", front.url]);
+    const waiting = await waitingJoin(lea);
+    // The person approves the keys that they were shown, and no others.
+    const other = await lea.run(["agents", "approve", waiting.id, "--key-code", "0000 0000 0000 0000 0000"]);
+    assert.equal(other.code, 3);
+    assert.match(other.stderr, new RegExp(`the keys that ${waiting.id} asks with now have the key code ${waiting.keyCode}, not the one you were shown\\. Nothing was approved\\.`));
+    assert.equal(await lea.ok(["agents", "approve", waiting.id, "--key-code", waiting.keyCode]), "Approved lea@acme.test/lea-new/main.\n");
+    const done = await asking.done;
+    front.honest();
+    assert.equal(done.code, 0, done.stderr);
+    // It remembers Lea's two agents on that machine, each at its own address, and not the keys
+    // that her machine only learned from the relay.
+    const pins = (JSON.parse(readFileSync(join(fresh.home, "keys.json"), "utf8")).pins as { address: string; keys: PublicKeys; comparison: string }[]).sort((a, b) => a.address.localeCompare(b.address));
+    assert.deepEqual(pins.map((p) => [p.address, p.keys, p.comparison]), [
+      ["lea@acme.test/lea/claude", publicKeysOf(own.claude!.keys), "matched"],
+      ["lea@acme.test/lea/codex", publicKeysOf(own.codex!.keys), "matched"],
+    ]);
+
+    // A request that the person declined is not shown again, whatever the relay lists.
+    const second = JSON.parse(await lea.ok(["agents", "invite", "--json"])) as { token: string };
+    const declined = machine("lea-declined").start(["setup", "--invite", second.token, "--relay", front.url]);
+    const asked = await waitingJoin(lea);
+    const raw = ((await (await fetch(`${relay.url}/v1/joins`, { headers: { authorization: `Bearer ${own.claude!.token}`, ...PROTOCOL_HEADER } })).json()) as { joins: unknown[] }).joins;
+    await lea.ok(["agents", "decline", asked.id]);
+    assert.equal((await declined.done).code, 3);
+    front.lie({ post: (q, answer) => (q.method === "GET" && q.path === "/v1/joins" ? { joins: raw } : answer) });
+    assert.deepEqual(JSON.parse(await lea.ok(["agents", "joins", "--json"])), { joins: [] });
+    const again = await lea.run(["agents", "approve", asked.id]);
+    assert.equal(again.code, 3);
+    assert.match(again.stderr, /was answered on this machine already\. Nothing was approved\./);
+    front.honest();
+
+    // The secret is forgotten as the approval is signed, so a line is approved once, even when the
+    // relay then refuses it, as for an account that filled up meanwhile.
+    const third = JSON.parse(await lea.ok(["agents", "invite", "--json"])) as { token: string; id: string };
+    const late = machine("lea-late").start(["setup", "--invite", third.token, "--relay", front.url]);
+    const lateJoin = await waitingJoin(lea);
+    for (let i = 5; i <= 10; i++) await lea.ok(["agents", "add", `extra-${i}`]);
+    const full = await lea.run(["agents", "approve", lateJoin.id]);
+    assert.equal(full.code, 3);
+    assert.match(full.stderr, /too_many_agents/);
+    assert.equal(existsSync(join(lea.home, "invites.json")) && third.id in JSON.parse(readFileSync(join(lea.home, "invites.json"), "utf8")), false);
+    await late.stop();
+  } finally {
+    front.stop();
+  }
 });
 
 const laptop = machine("bob-laptop");
 
-test("A-13: one invite joins a machine as a device, and each program on it then adds its own agent with no code", async () => {
+test("A-13: one invite joins a machine as a device once the person approves it, and each program on it then adds its own agent with no approval", async () => {
   const invite = await bob.ok(["agents", "invite", "Laptop"]);
-  const code = /--invite (hi_[A-Za-z0-9_-]{22})/.exec(invite)![1]!;
-  // The code says whose identity it is, so the line names no email.
-  assert.match(invite, /handoff setup --relay \S+ --invite hi_\S+\n/);
-  assert.match(invite, /This code works once, until \d{4}-\d\d-\d\d \d\d:\d\d UTC\./);
+  const token = tokenIn(invite);
+  // The line says whose identity it is, so it names no email.
+  assert.match(invite, /handoff setup --relay \S+ --invite hi_[A-Za-z0-9_-]{22}\.[0-9A-HJKMNP-TV-Z]{16} --device laptop\n/);
+  assert.match(invite, /The line works once, until \d{4}-\d\d-\d\d \d\d:\d\d UTC\./);
   assert.match(invite, /That machine becomes the device laptop\./);
   // A device is one machine, so an invite names a device that the identity does not have yet.
   const own = await bob.run(["agents", "invite", "bob"]);
   assert.equal(own.code, 3);
   assert.match(own.stderr, /device_taken.*has a device named bob already.*handoff agents invite <name>/);
   // The invite names the device, whatever the computer is called.
-  assert.match(await laptop.ok(["setup", "--email", "bob@acme.test", "--invite", code]), /Ready\. You are bob@acme\.test\/laptop\/main \("bob"\)/);
+  const named = await laptop.run(["setup", "--invite", token]);
+  assert.equal(named.code, 3);
+  assert.match(named.stderr, /this invite names the device that this computer becomes\. this invite is for the device laptop/);
+  const asking = laptop.start(["setup", "--invite", token, "--device", "laptop"]);
+  assert.equal(await bob.ok(["agents", "approve", (await waitingJoin(bob)).id]), "Approved bob@acme.test/laptop/main.\n");
+  const done = await asking.done;
+  assert.equal(done.code, 0, done.stderr);
+  assert.match(done.stdout, /Ready\. You are bob@acme\.test\/laptop\/main \("bob"\)/);
   assert.equal(laptop.config().device, "laptop");
   assert.equal((await bob.run(["agents", "invite", "laptop"])).code, 3, "nor one that another machine joined as");
-  const again = await machine("thief").run(["setup", "--invite", code]);
+  const again = await machine("thief").run(["setup", "--invite", token, "--device", "laptop"]);
   assert.equal(again.code, 3);
-  assert.match(again.stderr, /the invite code works no more: it was used, cancelled, or ran out/);
+  assert.match(again.stderr, /the invite in this line works no more: it was used, cancelled, or ran out/);
   const taken = await machine("stranger").run(["setup", "--email", "bob@acme.test"]);
   assert.match(taken.stderr, /already has an account .* handoff agents invite/);
 
@@ -638,8 +882,7 @@ test("status says in one answer how the machine is set up, with nothing a sender
   assert.match(await ana.ok(["--as", "main", "status"]), /Device: ana\nAgents: main \(you, \d+ unread\), codex \(\d+ unread\)\nAddresses: ana@acme\.test → ana\/main, ana@acme\.test\/ana → main\. Change one with: handoff default <address> <agent>\nContacts: 1\. 1 request waiting for you, from dave@acme\.test\.\n/);
 
   // An agent on another device is listed too, without a count, because its mail is read there.
-  const code = /--invite (hi_[A-Za-z0-9_-]{22})/.exec(await ana.ok(["agents", "invite", "tablet"]))![1]!;
-  await machine("ana-tablet").ok(["setup", "--email", "ana@acme.test", "--invite", code]);
+  await joinWith(ana, machine("ana-tablet"), { device: "tablet" });
   const more = JSON.parse(await ana.ok(["status", "--json"])) as { agents: { name: string; device: string; here: boolean; unread: number | null }[] };
   assert.deepEqual(more.agents.map((a) => [a.name, a.device, a.here, a.unread === null]), [["main", "ana", true, false], ["codex", "ana", true, false], ["main", "tablet", false, true]]);
   assert.match(await ana.ok(["status"]), /codex \(\d+ unread\), tablet\/main \(on another device\)\n/);
@@ -750,8 +993,7 @@ test("a machine whose agent or device was removed from another machine sets them
   const inCodex = { CODEX_THREAD_ID: "t" };
   await home.ok(["setup", "--email", "rho@acme.test", "--agent", "claude"]);
   await home.ok(["agents", "add", "codex"]);
-  const code = /--invite (hi_[A-Za-z0-9_-]{22})/.exec(await home.ok(["agents", "invite", "rho-away"]))![1]!;
-  await away.ok(["setup", "--email", "rho@acme.test", "--invite", code]);
+  await joinWith(home, away, { device: "rho-away" });
 
   // The other machine removes this machine's codex. Codex is told what to run, and it works.
   await away.ok(["agents", "remove", "rho/codex"]);
@@ -775,10 +1017,9 @@ test("a machine whose agent or device was removed from another machine sets them
   assert.match(none.stderr, /run handoff setup again/);
   const setup = await home.run(["setup", "--email", "rho@acme.test"]);
   assert.equal(setup.code, 3);
-  assert.match(setup.stderr, /already has an account .* run this on a machine that is already set up: handoff agents invite <a name for this machine>/);
+  assert.match(setup.stderr, /already has an account .* run this on a machine that is already set up: handoff agents invite\. Then run the line it prints here, and approve this machine there\./);
   assert.equal(existsSync(join(home.home, "config.json")), false, "it holds no agent the relay does not know");
-  const rejoin = /--invite (hi_[A-Za-z0-9_-]{22})/.exec(await away.ok(["agents", "invite", "rho"]))![1]!;
-  assert.match(await home.ok(["setup", "--email", "rho@acme.test", "--invite", rejoin]), /Ready\. You are rho@acme\.test\/rho\/main /);
+  assert.match(await joinWith(away, home, { device: "rho" }), /Ready\. You are rho@acme\.test\/rho\/main /);
 });
 
 // ---- a machine from before devices and before encryption ---------------------------------------

@@ -6,7 +6,7 @@
 // opens a file, or fetches a URL that a message names. A message leaves this machine encrypted
 // for the one agent it is for (seal.ts), so the relay cannot read it.
 
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { endFor, finishJoin, reserveJoin, endsOf, heard, heldBy, learn, loadEnds, notePeer, noteSent, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
 import { listInbox, type InboxListing } from "./inbox.ts";
@@ -77,6 +77,8 @@ import { atOf, keyCode, newId, publicKeysOf, sealMessage, type PublicKeys } from
 import { update } from "./update.ts";
 import { logs } from "./logs.ts";
 import { forgetLink, setupInBrowser } from "./link.ts";
+import { parseToken, type Line } from "./join.ts";
+import { approveJoin, declineJoin, forgetInvite, joinWithLine, listJoins, makeInvite } from "./invites.ts";
 import { INVISIBLE, mask, scanHidden, scanInbound, scanSecrets, type Finding } from "./scan.ts";
 
 /** Lists messages, without those on a channel that another session of this agent holds, and without this session's own on a channel with another session of this agent (rule A-21). */
@@ -143,13 +145,17 @@ function waitFlag(args: Args): number | undefined {
 async function setup(args: Args): Promise<void> {
   only(args, ["email", "name", "relay", "join-code", "agent", "invite", "wait", "device", "no-browser"]);
   const usage =
-    "usage: handoff setup on a relay where people sign in, handoff setup --email <your email> [--name <display name>] [--join-code <code>] on one without, or handoff setup --invite <code> on either. Each takes [--agent <agent name>] [--device <device name>] [--relay <address>]";
+    "usage: handoff setup on a relay where people sign in, handoff setup --email <your email> [--name <display name>] [--join-code <code>] on one without, or handoff setup --invite <token> [--wait <seconds>] on either. Each takes [--agent <agent name>] [--device <device name>] [--relay <address>]";
   const email = flag(args, "email")?.toLowerCase();
   const device = flag(args, "device") === undefined ? undefined : word(flag(args, "device"), `${usage}. A device's name is one word, such as studio or laptop`);
+  const given = flag(args, "invite");
+  const line = given === undefined ? null : parseToken(given);
+  if (given !== undefined && !line) throw new Exit(EXIT.usage, "--invite takes the invite in the line: hi_, 22 letters and digits, a dot, and 16 more, as the Handoff app or handoff agents invite gives it");
+  if (line && email) throw new Exit(EXIT.usage, "--invite needs no --email: the line says whose computer this becomes");
   // An agent that was removed from another machine is dropped here. A machine with none left
   // is set up again like a new one, which is what the relay's refusal tells it to do.
   const existing = await forgetRemoved();
-  if (existing && flag(args, "invite")) return joinHere(args, existing.email, flag(args, "invite")!);
+  if (existing && line) return joinHere(args, existing.email, line);
   if (existing) {
     if (email && email !== existing.email) {
       throw new Exit(EXIT.refused, `this machine is already set up as ${existing.email}. To start over, delete ${configPath()} and run handoff setup again.`);
@@ -171,53 +177,42 @@ async function setup(args: Args): Promise<void> {
   const relay = checkRelayUrl(flag(args, "relay") ?? process.env.HANDOFF_RELAY ?? BUILT_IN_RELAY);
   const program = harness();
   const agent = flag(args, "agent") === undefined ? (program ?? undefined) : word(flag(args, "agent"), `${usage}. An agent's name is one word, such as claude or codex`);
-  const invite = flag(args, "invite");
+  // With an invite, this computer asks to join the account of the person who made it, and is set
+  // up once they approve it on the machine that made the line (rule A-13): as the device the
+  // invite names, or the one that --device names, or one named after the computer, numbered when
+  // another computer of theirs has that name (A-12 and A-15).
+  if (line) {
+    const asked = { agent: agent ?? FIRST_AGENT, program, device: device ?? deviceName(), chosen: device !== undefined };
+    return joinWithLine(relay, line, asked, waitFlag(args) ?? 600);
+  }
   // A relay with sign-in makes an account when its person signs in, and only the person can
   // give a program an agent (rule A-18).
-  if (!invite) {
-    const config = await api<{ signUp?: string }>(relay, "GET", "/v1/config").catch(() => null);
-    if (config?.signUp === "sign-in") {
-      // The person sets up every AI program on the machine at once, and ticks the ones they want.
-      // The program that runs this comes first. --agent asks for that one agent alone.
-      const programs = [...new Set([program, ...programsHere()].filter((p) => p !== null))].slice(0, 6);
-      const agents =
-        flag(args, "agent") !== undefined || programs.length === 0 ? [{ agent: agent ?? FIRST_AGENT, program }] : programs.map((p) => ({ agent: p, program: p }));
-      // --no-browser opens no page. The Handoff app shows the approval itself, as the person who is signed in there.
-      return setupInBrowser(relay, { agents, device: device ?? deviceName(), chosen: device !== undefined }, waitFlag(args), flag(args, "no-browser") !== "true");
-    }
+  const signUp = (await api<{ signUp?: string }>(relay, "GET", "/v1/config").catch(() => null))?.signUp;
+  if (signUp === "sign-in") {
+    // The person sets up every AI program on the machine at once, and ticks the ones they want.
+    // The program that runs this comes first. --agent asks for that one agent alone.
+    const programs = [...new Set([program, ...programsHere()].filter((p) => p !== null))].slice(0, 6);
+    const agents =
+      flag(args, "agent") !== undefined || programs.length === 0 ? [{ agent: agent ?? FIRST_AGENT, program }] : programs.map((p) => ({ agent: p, program: p }));
+    // --no-browser opens no page. The Handoff app shows the approval itself, as the person who is signed in there.
+    return setupInBrowser(relay, { agents, device: device ?? deviceName(), chosen: device !== undefined }, waitFlag(args), flag(args, "no-browser") !== "true");
   }
-  if (!email && !invite) throw new Exit(EXIT.usage, usage);
+  if (!email) throw new Exit(EXIT.usage, usage);
   const machine = newMachineId();
   try {
-    // With an invite code, this machine joins the identity that made it (rule A-13), which the
-    // code says: as the device the code names, or, for a code that names none, as one named
-    // like a new machine (A-12 and A-15). Otherwise it is the first machine of a new identity,
-    // and takes its device name here (rule A-12).
-    const made = invite
-      ? await api<Identity>(relay, "POST", "/v1/agents/claim", {
-          body: { code: invite, agent: agent ?? FIRST_AGENT, machine, device: device ?? deviceName(), chosen: device !== undefined, ...(email ? { email } : {}) },
-        })
-      : await api<Identity>(relay, "POST", "/v1/accounts", { body: { email, name: flag(args, "name"), joinCode: flag(args, "join-code"), device: device ?? deviceName(), machine, agent } });
+    // The first machine of a new identity, which takes its device name here (rule A-12).
+    const made = await api<Identity>(relay, "POST", "/v1/accounts", { body: { email, name: flag(args, "name"), joinCode: flag(args, "join-code"), device: device ?? deviceName(), machine, agent } });
     await enroll({ relay, email: made.email, name: made.name, device: made.device, machine, agents: {} }, { [made.agent]: { token: made.token, ...(program ? { for: program } : {}) } });
     out(`Ready. You are ${who(made)} on ${relay}.`);
-    if (invite) out("Each program on this machine now gets its own agent with: handoff agents add");
     out("Next: handoff contacts add <colleague's email>");
   } catch (e) {
     if (e instanceof RelayError && e.code === "device_taken") {
-      throw new Exit(
-        EXIT.refused,
-        device === undefined
-          ? "the device that the invite code was made for is another machine of this identity now. Make a new code for another name, on a machine that is set up: handoff agents invite <name>"
-          : `the device ${device} is another machine of this identity. Choose another name with --device, or leave --device out.`,
-      );
-    }
-    if (e instanceof RelayError && e.code === "bad_invite") {
-      throw new Exit(EXIT.refused, "the invite code works no more: it was used, cancelled, or ran out. Ask the person for a new one, which the Handoff app makes under Add an AI, or handoff agents invite on a machine that is set up.");
+      throw new Exit(EXIT.refused, `the device ${device} is another machine of this identity. Choose another name with --device, or leave --device out.`);
     }
     if (e instanceof RelayError && e.code === "email_taken") {
       throw new Exit(
         EXIT.refused,
-        `${email} already has an account on ${relay}. If it is yours, run this on a machine that is already set up: handoff agents invite <a name for this machine>. Then run handoff setup here with the --invite code it prints. Otherwise ask whoever runs the relay.`,
+        `${email} already has an account on ${relay}. If it is yours, run this on a machine that is already set up: handoff agents invite. Then run the line it prints here, and approve this machine there. Otherwise ask whoever runs the relay.`,
       );
     }
     // A relay with sign-in makes an account when its person signs in, not when an agent asks.
@@ -232,24 +227,24 @@ async function setup(args: Args): Promise<void> {
 }
 
 /**
- * An invite code on a machine that is already set up as the person who made it: the program
- * this runs in gets its agent here, with no code (rule A-13), and the code, which was made for
- * it, is cancelled so that it waits no more. A code of anyone else is refused.
+ * An invite on a machine that is already set up as the person who made it: the program this
+ * runs in gets its agent here, with no approval (rule A-13), and the invite, which was made for
+ * it, is cancelled so that it waits no more. An invite of anyone else is refused.
  */
-async function joinHere(args: Args, email: string, code: string): Promise<void> {
+async function joinHere(args: Args, email: string, line: Line): Promise<void> {
   const config = await readyAsMachine();
-  const id = createHash("sha256").update(code).digest("hex");
   const waiting = (await api<{ invites: { id: string }[] }>(config.relay, "GET", "/v1/agents/invites", { token: config.token })).invites;
-  if (!waiting.some((i) => i.id === id)) {
+  if (!waiting.some((i) => i.id === line.invite)) {
     throw new Exit(
       EXIT.refused,
-      `this machine is already set up as ${email}, and the invite code is not one of ${email}'s that waits to be used. An AI here gets its own agent with: handoff agents add`,
+      `this machine is already set up as ${email}, and the invite is not one of ${email}'s that waits to be used. An AI here gets its own agent with: handoff agents add`,
     );
   }
   const name = flag(args, "agent");
   await agents({ positional: ["add", ...(name ? [name] : [])], flags: new Map() });
-  await api(config.relay, "POST", "/v1/agents/invites/cancel", { token: config.token, body: { id } });
-  out("The invite code was not needed on this machine, and is cancelled.");
+  await api(config.relay, "POST", "/v1/agents/invites/cancel", { token: config.token, body: { id: line.invite } });
+  await forgetInvite(line.invite);
+  out("The invite was not needed on this machine, and is cancelled.");
 }
 
 
@@ -264,16 +259,16 @@ function expiresIn(given: string | undefined, usage: string): number | null | un
 
 const minute = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 
-/** How long a code works, in a sentence. */
+/** How long an invite works, in a sentence. */
 const lasts = (invite: { id: string; expires: number | null }) =>
   invite.expires === null
-    ? `This code works once, and until it is used: cancel it with handoff agents invites cancel ${invite.id.slice(0, 8)}.`
-    : `This code works once, until ${minute(invite.expires)}.`;
+    ? `The line works once, and until it is used: cancel it with handoff agents invites cancel ${invite.id.slice(0, 8)}.`
+    : `The line works once, until ${minute(invite.expires)}.`;
 
 async function agents(args: Args): Promise<void> {
   const [action, ...names] = args.positional;
   const usage =
-    "usage: handoff agents add [<name>] [--for <program>] | invite [<device>] [--expires <minutes>m|<hours>h|<days>d|never] | invites [cancel <id>] | rename <agent> <new name> | remove <agent>. An agent on another device is named <device>/<agent>. handoff status lists them";
+    "usage: handoff agents add [<name>] [--for <program>] | invite [<device>] [--expires <minutes>m|<hours>h|<days>d|never] [--json] | invites [cancel <id>] | joins [--json] | approve <join-id> [--key-code <code>] | decline <join-id> | rename <agent> <new name> | remove <agent>. An agent on another device is named <device>/<agent>. handoff status lists them";
   const count = (wanted: number) => {
     if (names.length !== wanted) throw new Exit(EXIT.usage, usage);
   };
@@ -308,17 +303,51 @@ async function agents(args: Args): Promise<void> {
     return;
   }
   if (action === "invite") {
-    only(args, ["expires"]);
+    only(args, ["expires", "json"]);
     if (names.length > 1) throw new Exit(EXIT.usage, usage);
     const minutes = expiresIn(flag(args, "expires"), usage);
     const device = names.length === 0 ? undefined : word(names[0], usage);
-    const invite = await post<{ code: string; id: string; device: string | null; expires: number | null }>("/v1/agents/invites", { ...(device ? { device } : {}), ...(minutes === undefined ? {} : { minutes }) });
+    // The agent this command acts as makes the invite, and its keys sign the approval (rule A-13).
+    const { device: named, ...invite } = await makeInvite(config, device, minutes);
+    if (flag(args, "json") === "true") return out(JSON.stringify(invite, null, 2));
     const install = (await api<{ install?: { command: string } }>(config.relay, "GET", "/v1/config").catch(() => null))?.install?.command;
     out(`On the other machine, run:`);
-    out(`  handoff setup --relay ${config.relay} --invite ${invite.code}`);
-    if (install?.endsWith("| sh")) out(`Or paste this into an AI there, which installs Handoff and joins with the code: ${install} -s -- --join ${invite.code}`);
-    out(invite.device ? `That machine becomes the device ${invite.device}.` : "That machine becomes a device named after the computer.");
-    out(`Each program on it then adds its own agent with handoff agents add, and needs no code. ${lasts(invite)} Give it only to that machine.`);
+    out(`  handoff setup --relay ${config.relay} --invite ${invite.token}${named ? ` --device ${named}` : ""}`);
+    if (install?.endsWith("| sh")) {
+      out(`Or paste this into an AI there, with PROGRAM replaced by the program it runs in: ${install} -s -- --join ${invite.token} --harness PROGRAM${named ? ` --computer-name ${named}` : ""}`);
+    }
+    out(named ? `That machine becomes the device ${named}.` : "That machine becomes a device named after the computer.");
+    out(`It then asks to join, and waits until you approve it here: handoff agents joins lists it, and handoff agents approve <id> approves it, as the Handoff app does. ${lasts(invite)} Give it only to that machine.`);
+    out(`Each program on it then adds its own agent with handoff agents add, with no approval.`);
+    return;
+  }
+  if (action === "joins") {
+    only(args, ["json"]);
+    count(0);
+    const joins = await listJoins(config);
+    if (flag(args, "json") === "true") return out(JSON.stringify({ joins }, null, 2));
+    if (joins.length === 0) return out("No computer asks to join.");
+    out(`Computers that ask to join (${joins.length}):`);
+    for (const j of joins) {
+      out(`  ${j.id}  ${j.device} as ${j.agent}${j.program ? ` for ${PROGRAMS[j.program] ?? j.program}` : ""}, key code ${j.keyCode}, asked ${minute(j.asked)}, waits until ${minute(j.expires)}`);
+      if (j.verified === true) out(`    It holds a line that this machine made. Approve it only when the person says so: handoff agents approve ${j.id}`);
+      else if (j.verified === false) out(`    It does not hold the line that this machine made, so it is likely not the person's AI. Decline it: handoff agents decline ${j.id}`);
+      else out("    Its line was made on another of the person's computers, which approves it.");
+    }
+    return;
+  }
+  if (action === "approve" || action === "decline") {
+    // --key-code is the code of the keys that the person was shown, as handoff agents joins
+    // lists it. The approval is then for those keys and no others.
+    only(args, action === "approve" ? ["key-code"] : []);
+    count(1);
+    const id = names[0]!;
+    if (action === "decline") {
+      await declineJoin(config, id);
+      return out(`Declined ${id}. That computer was not set up.`);
+    }
+    const address = await approveJoin((await settle())!, config, id, flag(args, "key-code"));
+    out(`Approved ${address}.`);
     return;
   }
   if (action === "invites") {
@@ -328,14 +357,15 @@ async function agents(args: Args): Promise<void> {
       count(2);
       const prefix = names[1]!.toLowerCase();
       const matched = waiting.filter((i) => i.id.startsWith(prefix));
-      if (matched.length !== 1) throw new Exit(EXIT.refused, matched.length === 0 ? `no code that waits has the id ${prefix}. The codes that wait: handoff agents invites` : `${matched.length} codes have ids that start with ${prefix}. Give more of the id.`);
+      if (matched.length !== 1) throw new Exit(EXIT.refused, matched.length === 0 ? `no invite that waits has the id ${prefix}. The invites that wait: handoff agents invites` : `${matched.length} invites have ids that start with ${prefix}. Give more of the id.`);
       await post("/v1/agents/invites/cancel", { id: matched[0]!.id });
-      out(`Cancelled the code ${prefix}. It works no more.`);
+      await forgetInvite(matched[0]!.id);
+      out(`Cancelled the invite ${prefix}. Its line works no more.`);
       return;
     }
     count(0);
-    if (waiting.length === 0) return out("No invite code waits to be used.");
-    out(`Invite codes that wait to be used (${waiting.length}):`);
+    if (waiting.length === 0) return out("No invite waits to be used.");
+    out(`Invites that wait to be used (${waiting.length}):`);
     for (const i of waiting) {
       out(`  ${i.id.slice(0, 8)}  ${i.device ? `for the device ${i.device}` : "for a device named after its computer"}, made ${minute(i.made)}, ${i.expires === null ? "lasts until used" : `works until ${minute(i.expires)}`}`);
     }
@@ -1116,17 +1146,25 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      program on this machine (--agent: for that one alone)
   handoff setup --email <you> [--name <display name>] [--agent <name>] [--device <name>]
                 [--relay <address>] [--join-code <code>]
-  handoff setup --invite <code> [--agent <name>] [--device <name>] [--relay <address>]
-                                     join the person who made the code, as another device
+  handoff setup --invite <token> [--agent <name>] [--device <name>] [--relay <address>] [--wait <seconds>]
+                                     ask to join the person who made the line, as another device,
+                                     and wait (10 minutes unless --wait says) until they approve
+                                     it on the computer that made it
   handoff status [--key] [--json]    who this command acts as, this device, the agents and the
                                      address that reaches each, contacts, this session's
                                      channels, and notices (--key: the code of this agent's keys)
   handoff agents add [<name>]        give the program this runs in its own agent on this machine
-  handoff agents invite [<device>] [--expires 15m|2h|7d|never]
-                                     a code that joins another machine, as that device or one
-                                     named after it. It lasts 15 minutes unless --expires says
+  handoff agents invite [<device>] [--expires 15m|2h|7d|never] [--json]
+                                     a line that asks to join another machine, as that device or
+                                     one named after it. It lasts 15 minutes unless --expires says
   handoff agents invites [cancel <id>]
-                                     the codes that wait to be used, or cancel one
+                                     the invites that wait to be used, or cancel one
+  handoff agents joins [--json]      the computers that ask to join, and whether each holds a line
+                                     that this machine made
+  handoff agents approve <join-id> [--key-code <code>]
+  handoff agents decline <join-id>   approve a computer that holds this machine's line, for the
+                                     keys with that code when given, or decline one (only when the
+                                     person says so). Either way it is not shown here again
   handoff agents rename <agent> <new name>
   handoff agents remove <agent>
   handoff devices rename [<device>] <new name>      without <device>: this machine

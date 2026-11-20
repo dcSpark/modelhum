@@ -4,7 +4,7 @@
 // while the relay answers the same. So this test has Quint make random histories of the model,
 // and gives each step to the real relay as the request that the person, a machine, or the page
 // in the browser would make. The relay has to give the model's answer, refusals included, and
-// keep the same agents, defaults, invite codes, and requests afterwards.
+// keep the same agents, defaults, invite codes, requests, and requests to join afterwards.
 //
 // It needs quint, which CI has. Without it the test is skipped. To run it here:
 //   QUINT="npx --yes @informalsystems/quint@0.33.1" node --test test/addresses-replay.test.ts
@@ -16,6 +16,8 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { statementFor, inviteId, proofOf, signApproval, type JoinRequest, type WaitingJoin } from "../client/src/join.ts";
+import { newAgentKeys, publicKeysOf, registration, type AgentKeys } from "../client/src/seal.ts";
 import { createRelay } from "../relay/src/core.ts";
 import { sqliteSql } from "../relay/src/node.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
@@ -33,8 +35,6 @@ const skip = process.env.QUINT || quint(["--version"]).status === 0 ? false : "n
 // The model's limit of agents, which the relay is started with.
 const LIMIT = 3;
 const EMAIL = "ana@acme.test";
-// The name that the model's computer gives itself (COMPUTER in spec/addresses.qnt).
-const COMPUTER = "studio";
 const ACCOUNT = "acc_ana";
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -55,17 +55,26 @@ interface Request {
   shown: string;
   made: number[];
 }
-/** An invite code that waits. device is "" for a code that names none. */
+/** An invite code that waits. device is "" for a code that names none. maker is the agent that made it. */
 interface Invite {
   n: number;
   device: string;
   lasting: boolean;
+  maker: number;
+}
+/** A machine's request to join with a code, by the code's n. */
+interface Join {
+  machine: string;
+  device: string;
+  name: string;
+  state: "waiting" | "declined";
 }
 interface State {
   identity: { agents: Agent[]; nextId: number; accountDefault: number; deviceDefault: Record<string, number> };
   requests: Record<string, Request>;
   nextRequest: number;
   invites: Invite[];
+  joins: Record<string, Join>;
   seen: Record<string, string>;
   answer: string;
   "mbt::actionTaken": string;
@@ -85,10 +94,12 @@ interface Picks {
   machine: string;
   chosen: boolean;
   k: number;
-  /** For an invite code: whether one for no device lasts until used, the code a step uses, and the device a machine chose for a code that names none. */
+  /** For an invite code: the agent that makes it, whether one for no device lasts until used, the code a step uses, the device a machine chose for a code that names none, and the code whose request to join is answered. */
+  maker: number;
   picked: boolean;
   code: Invite;
   named: string;
+  which: number;
   /** The agents that a request asks for, and the ones of them that the person ticks. */
   names: string[];
   pick: string[];
@@ -127,7 +138,7 @@ function histories(): State[][] {
 
 // The refusals that the relay has to give as the model does. A random history gives a rare one,
 // such as too_many_invites, only now and then, so one history ends in each.
-const REFUSALS = ["device_taken", "agent_taken", "too_many_agents", "too_many_invites", "last_agent", "answered", "waiting", "declined", "address_changed"];
+const REFUSALS = ["device_taken", "agent_taken", "too_many_agents", "too_many_invites", "last_agent", "answered", "waiting", "declined", "address_changed", "join_waiting"];
 
 /** A history of the model that ends in the answer: Quint's counterexample to "no step gives it". */
 function endingIn(answer: string): State[] {
@@ -180,14 +191,46 @@ function relayFor(first: State) {
     const response = await relay.handle(new Request(`https://relay.test${path}`, { method: "POST", headers, body: JSON.stringify(body) }));
     return { status: response.status, body: (await response.json()) as Answer["body"] };
   };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const get = async (path: string, token: string): Promise<any> => (await relay.handle(new Request(`https://relay.test${path}`, { headers: { ...PROTOCOL_HEADER, authorization: `Bearer ${token}` } }))).json();
   const person = () => signedIn(() => clock, EMAIL);
-  return { sql, call, person, relayId, tokens, later: (ms: number) => void (clock += ms), now: () => clock };
+  // The keys that each of the model's agents gave the relay, by its id, which the agent that makes
+  // an invite signs its approval with.
+  const keys = new Map<number, AgentKeys>();
+  return { sql, call, get, person, relayId, tokens, keys, later: (ms: number) => void (clock += ms), now: () => clock };
 }
 
 type World = ReturnType<typeof relayFor>;
 
+/** An agent's keys at the relay, which it gives the relay first where the relay has other keys for it or none, as its machine does when it updates. */
+async function keyed(world: World, id: number): Promise<AgentKeys> {
+  const token = world.tokens.get(id)!;
+  const held = world.sql.all<{ sign_key: string | null }>("SELECT sign_key FROM agents WHERE id = ?", world.relayId.get(id)!)[0]?.sign_key ?? null;
+  const known = world.keys.get(id);
+  if (known && held === known.sign.public) return known;
+  const made = newAgentKeys();
+  const { address } = (await world.get("/v1/me", token)) as { address: string };
+  const answer = await world.call("/v1/agents/keys", token, registration(made, address));
+  assert.equal(answer.status, 200, JSON.stringify(answer.body));
+  world.keys.set(id, made);
+  return made;
+}
+
+/** An invite code that the replay made: the secret that its client keeps, and its id on the relay. */
+interface Code {
+  secret: string;
+  id: string;
+}
+
+/** A request to join that the replay made, by its code's n. */
+interface Asked {
+  id: string;
+  machine: string;
+  keys: AgentKeys;
+}
+
 /** What the relay holds of the identity, in the model's terms. */
-function heldBy(world: World, links: Map<number, { poll: string }>, codes: Map<number, string>) {
+function heldBy(world: World, links: Map<number, { poll: string }>, codes: Map<number, Code>) {
   const byRelayId = new Map([...world.relayId].map(([model, relay]) => [relay, model]));
   const rows = world.sql.all<{ id: string; device: string; name: string; old: number; machine: string | null; identity_default: number; device_default: number }>(
     "SELECT id, device, name, old, machine, identity_default, device_default FROM agents WHERE account = ?",
@@ -200,19 +243,29 @@ function heldBy(world: World, links: Map<number, { poll: string }>, codes: Map<n
     const names = row ? (JSON.parse(row.agents) as { agent: string }[]).map((a) => a.agent) : [];
     if (row) requests[k] = { state: row.answer ?? "waiting", names, placed: row.answer === "approved" ? row.placed : null };
   }
+  const nOf = (id: string) => [...codes].find(([, code]) => code.id === id)?.[0] ?? -1;
+  const joins: Record<string, Join> = {};
+  for (const row of world.sql.all<{ invite: string; machine: string; device: string; agent: string; state: Join["state"] }>(
+    "SELECT invite, machine, device, agent, state FROM join_requests WHERE account = ? AND state != 'approved' AND expires_at >= ?",
+    ACCOUNT,
+    world.now(),
+  )) {
+    joins[nOf(row.invite)] = { machine: row.machine, device: row.device, name: row.agent, state: row.state };
+  }
   return {
     agents: rows.map((r) => ({ id: idOf(r), device: r.device, name: r.name, old: r.old === 1, machine: r.machine ?? "" })).sort((a, b) => a.id - b.id),
     accountDefault: rows.filter((r) => r.identity_default === 1).map(idOf)[0] ?? 0,
     deviceDefault: Object.fromEntries(rows.filter((r) => r.device_default === 1).map((r) => [r.device, idOf(r)])),
     requests,
     invites: world.sql
-      .all<{ code_hash: string; device: string | null; expires_at: number | null }>(
-        "SELECT code_hash, device, expires_at FROM agent_invites WHERE account = ? AND (expires_at IS NULL OR expires_at >= ?)",
+      .all<{ code_hash: string; device: string | null; expires_at: number | null; maker: string }>(
+        "SELECT code_hash, device, expires_at, maker FROM agent_invites WHERE account = ? AND (expires_at IS NULL OR expires_at >= ?)",
         ACCOUNT,
         world.now(),
       )
-      .map((r) => ({ n: [...codes].find(([, code]) => hash(code) === r.code_hash)?.[0] ?? -1, device: r.device ?? "", lasting: r.expires_at === null }))
+      .map((r) => ({ n: nOf(r.code_hash), device: r.device ?? "", lasting: r.expires_at === null, maker: byRelayId.get(r.maker) ?? -1 }))
       .sort((a, b) => a.n - b.n),
+    joins,
   };
 }
 
@@ -225,6 +278,7 @@ function modelled(state: State) {
     deviceDefault: state.identity.deviceDefault,
     requests,
     invites: [...state.invites].sort((a, b) => a.n - b.n),
+    joins: state.joins,
   };
 }
 
@@ -236,7 +290,7 @@ const said = (answer: Answer): string =>
   answer.status < 300 ? (answer.body.state === "waiting" ? "waiting" : "ok") : (answer.body.error ?? `status ${answer.status}`);
 
 /** Makes the step's request to the relay, and returns what it answered. */
-async function step(world: World, codes: Map<number, string>, links: Map<number, { code: string; poll: string; shown?: string }>, before: State, after: State): Promise<string> {
+async function step(world: World, codes: Map<number, Code>, links: Map<number, { code: string; poll: string; shown?: string }>, joins: Map<number, Asked>, before: State, after: State): Promise<string> {
   const p = after["mbt::nondetPicks"];
   const { call, person, tokens } = world;
   const anAgent = () => tokens.get(Math.min(...before.identity.agents.map((a) => a.id)))!;
@@ -264,24 +318,51 @@ async function step(world: World, codes: Map<number, string>, links: Map<number,
       return said(await call("/v1/devices/rename", person(), { device: p.from, to: p.target }));
     case "move":
       return said(await call("/v1/agents/move", tokens.get(p.agent.id)!, { device: p.device, machine: p.machine }));
+    // The agent that makes a code has keys, which sign the approval of the machine that joins with it.
     case "invite": {
-      const answer = await call("/v1/agents/invites", person(), { ...(p.device === "" ? {} : { device: p.device }), ...(p.picked && p.device === "" ? { minutes: null } : {}) });
+      await keyed(world, p.maker);
+      const secret = randomBytes(16).toString("base64url");
+      const answer = await call("/v1/agents/invites", tokens.get(p.maker)!, { id: inviteId(secret), ...(p.device === "" ? {} : { device: p.device }), ...(p.picked && p.device === "" ? { minutes: null } : {}) });
       // The model gives the new code the first n that no other code that waits has. A code for a
       // device takes the place of the one before for it, which can leave the same n.
       const made = p.device === "" ? after.invites.find((x) => !before.invites.some((y) => y.n === x.n)) : after.invites.find((x) => x.device === p.device);
-      if (answer.status === 201) codes.set(made!.n, answer.body.code!);
+      if (answer.status === 201) codes.set(made!.n, { secret, id: inviteId(secret) });
       return said(answer);
     }
-    case "claim": {
-      // A code that names a device is claimed as a client from before such codes did, with the
-      // email. For one that names none, the machine names itself: the computer's name, or one it chose.
-      const which = p.code.device === "" ? { device: p.chosen ? p.named : COMPUTER, chosen: p.chosen } : { email: EMAIL };
-      const answer = await call("/v1/agents/claim", null, { code: codes.get(p.code.n), agent: p.name, machine: p.machine, ...which });
-      if (answer.status === 201) tokens.set(fresh, answer.body.token!);
+    // As the client of a machine that holds the code's line asks: with keys it made, and a proof
+    // made with the line's secret.
+    case "askToJoin": {
+      const code = codes.get(p.code.n)!;
+      const keys = newAgentKeys();
+      const request: JoinRequest = { invite: code.id, machine: p.machine, device: p.code.device === "" ? p.named : p.code.device, agent: p.name, program: null, keys: publicKeysOf(keys) };
+      const answer = await call("/v1/joins", null, { ...request, proof: proofOf(code.secret, request) });
+      if (answer.status === 201) joins.set(p.code.n, { id: answer.body.id!, machine: p.machine, keys });
       return said(answer);
     }
+    // As the maker's client approves: a statement for the request that the relay lists, signed
+    // with the maker's keys. One that does not wait is answered before anything is looked at. The
+    // machine then collects its agent once.
+    case "approveJoin": {
+      const asked = joins.get(p.which)!;
+      const maker = before.invites.find((x) => x.n === p.which)!.maker;
+      const token = tokens.get(maker)!;
+      const keys = await keyed(world, maker);
+      const listed = ((await world.get("/v1/joins", token)) as { joins: WaitingJoin[] }).joins.find((j) => j.id === asked.id);
+      const { address } = (await world.get("/v1/me", token)) as { address: string };
+      const statement = listed ? statementFor(listed, EMAIL, [{ address, sign: keys.sign.public, box: keys.box.public }], "2026-11-11T12:00:00Z") : "{}";
+      const answer = await call("/v1/joins/approve", token, { id: asked.id, statement, signature: signApproval(keys, statement) });
+      if (answer.status === 200) {
+        const collected = await call("/v1/joins/poll", null, { id: asked.id, machine: asked.machine });
+        assert.equal(collected.body.state, "approved", JSON.stringify(collected.body));
+        tokens.set(fresh, collected.body.token!);
+        world.keys.set(fresh, asked.keys);
+      }
+      return said(answer);
+    }
+    case "declineJoin":
+      return said(await call("/v1/joins/decline", anAgent(), { id: joins.get(p.which)!.id }));
     case "cancel":
-      return said(await call("/v1/agents/invites/cancel", person(), { id: hash(codes.get(p.code.n)!) }));
+      return said(await call("/v1/agents/invites/cancel", person(), { id: codes.get(p.code.n)!.id }));
     case "ask": {
       const answer = await call("/v1/links", null, { agents: p.names.map((agent) => ({ agent })), device: p.device, chosen: p.chosen, machine: p.machine });
       if (answer.status === 201) links.set(before.nextRequest, { code: answer.body.code!, poll: answer.body.poll! });
@@ -307,8 +388,9 @@ async function step(world: World, codes: Map<number, string>, links: Map<number,
       }
       return said(answer);
     }
+    // Longer than a request to join waits for a code that lasts until it is used.
     case "timePasses":
-      world.later(21 * 60_000);
+      world.later(25 * 60 * 60_000);
       return "ok";
     default:
       throw new Error(`the model took a step that this test does not know: ${after["mbt::actionTaken"]}`);
@@ -324,8 +406,9 @@ test("the relay answers every request of the model's histories as the model does
   const approved = { one: 0, several: 0, some: 0 };
   for (const [h, states] of all.entries()) {
     const world = relayFor(states[0]!);
-    const codes = new Map<number, string>();
+    const codes = new Map<number, Code>();
     const links = new Map<number, { code: string; poll: string; shown?: string }>();
+    const joins = new Map<number, Asked>();
     for (let i = 1; i < states.length; i++) {
       const [before, after] = [states[i - 1]!, states[i]!];
       const action = after["mbt::actionTaken"];
@@ -337,10 +420,10 @@ test("the relay answers every request of the model's histories as the model does
         if (pick.length < before.requests[k]!.names.length) approved.some++;
       }
       const where = `history ${h}, step ${i} (${action}), seed ${SEED}`;
-      const context = () => `\npicks: ${JSON.stringify(after["mbt::nondetPicks"])}\nmodel before: ${JSON.stringify({ identity: before.identity, requests: before.requests })}`;
+      const context = () => `\npicks: ${JSON.stringify(after["mbt::nondetPicks"])}\nmodel before: ${JSON.stringify({ identity: before.identity, requests: before.requests, invites: before.invites, joins: before.joins })}`;
       let answer: string;
       try {
-        answer = await step(world, codes, links, before, after);
+        answer = await step(world, codes, links, joins, before, after);
       } catch (e) {
         throw new Error(`${where}: ${(e as Error).message}${context()}`);
       }
@@ -356,7 +439,7 @@ test("the relay answers every request of the model's histories as the model does
     }
   }
   // A run that never met a refusal of each kind would prove little about the checks.
-  for (const action of ["addAgent", "removeAgent", "removeDevice", "renameAgent", "renameDevice", "move", "invite", "claim", "cancel", "ask", "look", "approve", "decline", "collect", "timePasses"]) {
+  for (const action of ["addAgent", "removeAgent", "removeDevice", "renameAgent", "renameDevice", "move", "invite", "askToJoin", "approveJoin", "declineJoin", "cancel", "ask", "look", "approve", "decline", "collect", "timePasses"]) {
     assert.ok((taken.get(action) ?? 0) > 0, `no history had the step ${action}`);
   }
   for (const answer of REFUSALS) {

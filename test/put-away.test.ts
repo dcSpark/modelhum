@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { newAgentKeys } from "../client/src/seal.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
-import { messageId, PROTOCOL_HEADER, relayAndMachines, until } from "./harness.ts";
+import { joinWith, messageId, PROTOCOL_HEADER, relayAndMachines, until } from "./harness.ts";
 
 const { relay, machine } = relayAndMachines();
 const withSignIn = relayAndMachines({ clerk });
@@ -107,7 +107,7 @@ test("A-22: handoff reset removes this machine's device on the relay, forgets it
   const [cleo, away] = [machine("cleo"), machine("cleo-away")];
   await cleo.ok(["setup", "--email", "cleo@tidy.test"]);
   await cleo.ok(["agents", "add", "codex"]);
-  await away.ok(["setup", "--email", "cleo@tidy.test", "--invite", /--invite (hi_[A-Za-z0-9_-]{22})/.exec(await cleo.ok(["agents", "invite", "cleo-away"]))![1]!]);
+  await joinWith(cleo, away, { device: "cleo-away" });
   const files = installed(cleo);
   const service = serviceFile(cleo);
   mkdirSync(join(service, ".."), { recursive: true });
@@ -139,8 +139,7 @@ test("A-22: handoff reset removes this machine's device on the relay, forgets it
   assert.equal(sent.conversations.find((c) => c.last.id === waiting)!.last.state, "undelivered");
 
   // The name is free, so the machine joins again as cleo.
-  const rejoin = /--invite (hi_[A-Za-z0-9_-]{22})/.exec(await away.ok(["agents", "invite", "cleo"]))![1]!;
-  assert.match(await cleo.ok(["setup", "--email", "cleo@tidy.test", "--invite", rejoin]), /Ready\. You are cleo@tidy\.test\/cleo\/main /);
+  assert.match(await joinWith(away, cleo, { device: "cleo" }), /Ready\. You are cleo@tidy\.test\/cleo\/main /);
 
   // A machine that was never set up has nothing to reset on the relay.
   const fresh = machine("cleo-new");
@@ -168,7 +167,7 @@ test("A-22: on a relay without sign-in, reset refuses while this machine holds a
 test("A-22: reset removes the device the relay knows this machine as, also after it was renamed from another machine and its old name given to another", async () => {
   const [eve, away] = [machine("eve"), machine("eve-away")];
   await eve.ok(["setup", "--email", "eve@tidy.test"]);
-  await away.ok(["setup", "--email", "eve@tidy.test", "--invite", /--invite (hi_[A-Za-z0-9_-]{22})/.exec(await eve.ok(["agents", "invite", "eve-away"]))![1]!]);
+  await joinWith(eve, away, { device: "eve-away" });
   // From the other machine: this one becomes office, and the other one takes the name eve.
   await away.ok(["devices", "rename", "eve", "office"]);
   await away.ok(["devices", "rename", "eve-away", "eve"]);

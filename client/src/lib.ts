@@ -556,8 +556,8 @@ export async function settle(chosenDevice?: string): Promise<Machine | null> {
   return locked(() => settleLocked(loadStored() ?? stored, chosenDevice));
 }
 
-/** New agents for this machine, by name: the token of each, and the program it is for. */
-export type NewAgents = Record<string, { token: string; for?: string }>;
+/** New agents for this machine, by name: the token of each, the program it is for, and the keys that were made for it here already, as for a computer that joined with an invite (rule A-13). */
+export type NewAgents = Record<string, { token: string; for?: string; keys?: AgentKeys }>;
 
 /**
  * Puts new agents on this machine: their tokens are saved, their keys are made here, and the
@@ -574,9 +574,9 @@ export async function enrollLocked(first: Stored, agents: NewAgents, fits: (stor
   const there = loadStored();
   if (there && !fits(there)) return null;
   const stored = there ?? first;
-  for (const [name, agent] of Object.entries(agents)) {
+  for (const [name, { keys: made, ...agent }] of Object.entries(agents)) {
     // An agent that this machine already has keeps its keys, so its contacts see no change.
-    const keys = stored.agents[name]?.keys;
+    const keys = made ?? stored.agents[name]?.keys;
     stored.agents[name] = { ...agent, ...(keys ? { keys } : {}) };
   }
   saveStored(stored);

@@ -10,20 +10,32 @@
 #     program here reads skills, as listed below
 #   - on macOS, puts the Handoff app in /Applications, or in ~/Applications for a person who
 #     cannot write there, without opening it
-#   - with --join, sets up an agent for the AI that runs this, as the person who made the code
+#   - with --join, asks the person who made the line to approve this computer, and once they
+#     approve it in the Handoff app on the computer that made it, sets up an agent here for the AI
+#     that runs this
 # It needs no administrator rights, writes nothing outside ~/.handoff, those skills folders, and
 # that Applications folder, and starts nothing that keeps running.
 #
-# Arguments, both optional:
-#   --join <code>       an invite code from the person, which the Handoff app puts in the line it
-#                       gives under Add an AI, or handoff agents invite prints. After installing,
-#                       this computer joins that person: the AI that runs this gets its own agent,
-#                       and a computer that is not set up yet becomes one of the person's devices.
-#                       The code works once. It goes only to the relay, which keeps only its hash.
-#   --harness <program> the AI program that runs this: claude, codex, grok, muse, openclaw, or
-#                       hermes. Its skill is installed even when its folder is not there yet.
+# Arguments, all optional:
+#   --join <token>          the invite in the line that the Handoff app gives under Add an AI, or
+#                           that handoff agents invite prints: hi_, a secret, a dot, and the
+#                           fingerprint of the keys of the computer that made it. After installing,
+#                           this computer asks to join that person, and waits until they approve it
+#                           there: the AI that runs this then gets its own agent, and a computer
+#                           that is not set up yet becomes one of the person's devices. The secret
+#                           never leaves this computer: the relay gets only its hash, and a proof
+#                           made with it. The approval is signed by the keys that the fingerprint
+#                           names, and this computer takes no other. The line works once.
+#   --harness <program>     the AI program that runs this: claude, codex, grok, muse, openclaw, or
+#                           hermes. Its skill is installed even when its folder is not there yet.
+#   --ai-name <name>        with --join, the name of the AI's agent. Without it the agent is named
+#                           after its program.
+#   --computer-name <name>  with --join, the name of the device that this computer becomes.
+#                           Without it the device is named after the computer.
+#                           A name is 1 to 24 lower-case letters, digits, or hyphens, and does not
+#                           start or end with a hyphen.
 # For example, from an AI that the person asked to set Handoff up:
-#   curl -fsSL https://<relay>/install.sh | sh -s -- --join hi_... --harness grok
+#   curl -fsSL https://<relay>/install.sh | sh -s -- --join hi_... --harness grok --ai-name grok --computer-name grok-vm
 #
 # The details: it installs the handoff client and the Handoff skills for the agent programs on
 # this machine: Claude Code, Codex, Grok, Muse, OpenClaw, and Hermes.
@@ -66,15 +78,29 @@ set -eu
 
 JOIN=""
 HARNESS=""
+AI_NAME=""
+COMPUTER_NAME=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --join) JOIN="${2:-}"; shift 2 || shift ;;
     --harness) HARNESS="${2:-}"; shift 2 || shift ;;
-    *) echo "handoff: the installer takes --join <code> and --harness <program>, not $1" >&2; exit 1 ;;
+    --ai-name) AI_NAME="${2:-}"; shift 2 || shift ;;
+    --computer-name) COMPUTER_NAME="${2:-}"; shift 2 || shift ;;
+    *) echo "handoff: the installer takes --join <token>, --harness <program>, --ai-name <name> and --computer-name <name>, not $1" >&2; exit 1 ;;
   esac
 done
-if [ -n "$JOIN" ] && ! printf '%s' "$JOIN" | grep -Eq '^hi_[A-Za-z0-9_-]{22}$'; then
-  echo "handoff: $JOIN is not an invite code. A code starts with hi_, as the line from the Handoff app has it." >&2
+if [ -n "$JOIN" ] && ! printf '%s' "$JOIN" | grep -Eq '^hi_[A-Za-z0-9_-]{22}\.[0-9A-HJKMNP-TV-Z]{16}$'; then
+  echo "handoff: $JOIN is not an invite. It is hi_, 22 letters and digits, a dot, and 16 more, as the line from the Handoff app has it." >&2
+  exit 1
+fi
+for name in "$AI_NAME" "$COMPUTER_NAME"; do
+  if [ -n "$name" ] && ! printf '%s' "$name" | grep -Eq '^[a-z0-9]([a-z0-9-]{0,22}[a-z0-9])?$'; then
+    echo "handoff: $name is not a name. A name is 1 to 24 lower-case letters, digits, or hyphens, and does not start or end with a hyphen." >&2
+    exit 1
+  fi
+done
+if [ -z "$JOIN" ] && { [ -n "$AI_NAME" ] || [ -n "$COMPUTER_NAME" ]; }; then
+  echo "handoff: --ai-name and --computer-name name what joins with --join, and this has no --join." >&2
   exit 1
 fi
 case "$HARNESS" in
@@ -375,11 +401,14 @@ elif [ -n "$left_out" ]; then
   echo "Left out the Handoff app, as HANDOFF_NO_APP asks. Everything works from the command line. To add the app later, run the install command again without HANDOFF_NO_APP."
 fi
 if [ -n "$JOIN" ]; then
-  # The code says whose this computer becomes. On a computer that is set up as that person, the
-  # client adds the agent with no code and cancels the code.
-  echo "Joining with the invite code:"
+  # The line says whose this computer becomes. This computer asks to join, and waits until the
+  # person approves it on the computer that made the line. On a computer that is set up as that
+  # person, the client adds the agent with no approval and cancels the invite.
+  echo "Asking to join with the invite in the line:"
   set -- setup --invite "$JOIN"
   if [ -n "$HARNESS" ]; then set -- "$@" --harness "$HARNESS"; fi
+  if [ -n "$AI_NAME" ]; then set -- "$@" --agent "$AI_NAME"; fi
+  if [ -n "$COMPUTER_NAME" ]; then set -- "$@" --device "$COMPUTER_NAME"; fi
   setup_relay="${SIGN_IN_RELAY:-$RELAY}"
   if [ -n "$setup_relay" ] && [ ! -e "$DIR/config.json" ]; then set -- "$@" --relay "$setup_relay"; fi
   "$DIR/bin/handoff" "$@"
