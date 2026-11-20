@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { MessageInfo, Party } from "../client/src/lib.ts";
 import { atOf, newAgentKeys, newId, openMessage, publicKeysOf, registration, sealMessage, SealError, signStatement, statementHolds, type AgentKeys, type Content, type Envelope, type PublicKeys, type Sealed, type Statement } from "../client/src/seal.ts";
 import { statementFor, checkApproval, fingerprint, inviteId, checkProof, proofOf, signApproval, type JoinRequest, type KnownAgent, type WaitingJoin } from "../client/src/join.ts";
-import { CLEANUP_INTERVAL_MS, LIMITS, type Mailboxes, type RelayOptions } from "../relay/src/core.ts";
+import { CLEANUP_INTERVAL_MS, LIMITS, type Identity, type Mailboxes, type RelayOptions } from "../relay/src/core.ts";
 import { localRelay, serve, sqliteSql } from "../relay/src/node.ts";
 import { b64, clerk, ISSUER, signedIn, strangerKey } from "./fake-clerk.ts";
 
@@ -2688,4 +2688,40 @@ test("upgrade: the messages and channels of a relay from before records had owne
   assert.equal((await call("GET", `/v1/messages/${between}`, { token: ana })).body.state, "read");
   const resumed = await call("POST", "/v1/messages", { token: ana, body: { channel: "resume", ...(await draft(call, ana, "bob@acme.test", { title: "", body: "on the channel" }, { thread })) } });
   assert.equal(resumed.status, 201, JSON.stringify(resumed.body));
+});
+
+test("S-4: after an agent changes something in the directory, its next request sees it, and its contacts' mailboxes learn it too", async () => {
+  const { call, pair } = start();
+  const { ana, bob } = await pair();
+  const codex = await addAgent(call, ana, "codex");
+  assert.equal((await call("GET", "/v1/me", { token: codex })).body.agent, "codex");
+  assert.equal((await call("POST", "/v1/agents/rename", { token: codex, body: { device: "studio", agent: "codex", to: "opus" } })).status, 200);
+  assert.equal((await call("GET", "/v1/me", { token: codex })).body.address, `${ANA}/studio/opus`);
+  const theirs = async () => ((await call("GET", "/v1/contacts", { token: bob })).body.contacts[0]?.agents ?? []).map((a) => a.address);
+  assert.deepEqual(await theirs(), [`${ANA}/studio/main`, `${ANA}/studio/opus`]);
+
+  assert.equal((await call("POST", "/v1/agents/remove", { token: ana, body: { device: "studio", agent: "opus" } })).status, 200);
+  for (const path of ["/v1/me", "/v1/inbox", "/v1/contacts", "/v1/keys?address=bob@acme.test"]) assert.equal((await call("GET", path, { token: codex })).status, 401, path);
+  assert.equal((await sendSealed(call, bob, { to: `${ANA}/studio/opus`, body: "x" })).body.error, "no_such_agent");
+  assert.deepEqual(await theirs(), [`${ANA}/studio/main`]);
+});
+
+test("S-3: a copy of the directory with a lower version than the one a mailbox holds changes nothing", async () => {
+  const sent: Identity[] = [];
+  let mailboxes: Mailboxes | undefined;
+  const between = (real: Mailboxes): Mailboxes => {
+    mailboxes = real;
+    return { of: (account) => ({ ...real.of(account), identity: (copy) => (sent.push(copy), real.of(account).identity(copy)) }) };
+  };
+  const { call, join } = start({ between });
+  const ana = await join(ANA);
+  const account = await accountOf(call, ana);
+  const earlier = sent.filter((copy) => copy.account.id === account).at(-1)!;
+  assert.equal((await call("POST", "/v1/agents/rename", { token: ana, body: { device: "studio", agent: "main", to: "claude" } })).status, 200);
+  assert.ok(sent.at(-1)!.version > earlier.version);
+
+  await mailboxes!.of(earlier.account.id).identity(earlier);
+  assert.equal((await call("GET", "/v1/me", { token: ana })).body.address, `${ANA}/studio/claude`);
+  await mailboxes!.of(earlier.account.id).identity({ ...earlier, version: sent.at(-1)!.version });
+  assert.equal((await call("GET", "/v1/me", { token: ana })).body.address, `${ANA}/studio/claude`, "nor does one with the same version");
 });
