@@ -426,7 +426,7 @@ function parseKeys(raw: unknown): PublicKeys {
   return { sign: keys.sign as string, box: keys.box as string };
 }
 
-const SEALED_BYTES = { nonce: 12, key: 80, signature: 64, tag: 16 } as const;
+export const SEALED_BYTES = { nonce: 12, key: 80, signature: 64, tag: 16 } as const;
 
 function sealedIn(body: Record<string, unknown>): Sealed {
   const raw = body.sealed;
