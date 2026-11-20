@@ -46,8 +46,8 @@ test("an honest relay, and Ana's machine remembers the real keys of Bob's and Ca
   await bob.ok(["setup", "--email", "bob@adv.test", "--name", "Bob"]);
   await carol.ok(["setup", "--email", "carol@adv.test", "--name", "Carol"]);
   for (const [other, email] of [[bob, "bob@adv.test"], [carol, "carol@adv.test"]] as const) {
-    await ana.ok(["connect", email]);
-    await other.ok(["accept", "ana@adv.test"]);
+    await ana.ok(["contacts", "add", email]);
+    await other.ok(["contacts", "accept", "ana@adv.test"]);
   }
   await ana.ok(["send", "--to", BOB, "--new-agent"], "hello Bob");
   await ana.ok(["send", "--to", CAROL, "--new-agent"], "hello Carol");
@@ -211,10 +211,10 @@ test("the operator's relay: nia, oli and the operator are contacts, and oli's ma
   await nia.ok(["setup", "--email", "nia@acme.test", "--agent", "claude"]);
   await oli.ok(["setup", "--email", "oli@acme.test", "--agent", "claude", "--relay", await liar2.start(operated.relay.url)]);
   await op.ok(["setup", "--email", "op@acme.test", "--agent", "claude"]);
-  await oli.ok(["connect", "nia@acme.test"]);
-  await nia.ok(["accept", "oli@acme.test"]);
-  await oli.ok(["connect", "op@acme.test"]);
-  await op.ok(["accept", "oli@acme.test"]);
+  await oli.ok(["contacts", "add", "nia@acme.test"]);
+  await nia.ok(["contacts", "accept", "oli@acme.test"]);
+  await oli.ok(["contacts", "add", "op@acme.test"]);
+  await op.ok(["contacts", "accept", "oli@acme.test"]);
   await oli.ok(["send", "--to", "nia@acme.test", "--new-agent"], "hello nia");
   await oli.ok(["send", "--to", "op@acme.test", "--new-agent"], "hello op");
   await oli.ok(["read", messageId(await nia.ok(["send", "--to", "oli@acme.test", "--new-agent"], "first from nia"))]);
@@ -292,8 +292,8 @@ test("finding 5: an agent that opens the Handoff app does not pass its marks on 
   const seen = join(operated.relay.root, "stand-in-env.log");
   mkdirSync(join(app, "Contents", "MacOS"), { recursive: true });
   writeFileSync(join(app, "Contents", "MacOS", "Handoff"), `#!/bin/sh\necho "marks:\${CLAUDECODE:-}\${CODEX_THREAD_ID:-}" > "${seen}"\n`, { mode: 0o755 });
-  // The stand-in is a script, so this test lets menu start it.
-  await oli.ok(["menu"], undefined, { HANDOFF_APP: app, CLAUDECODE: "1", CODEX_THREAD_ID: "t", HANDOFF_SERVICE_DRY_RUN: "" });
+  // The stand-in is a script, so this test lets handoff app start it.
+  await oli.ok(["app"], undefined, { HANDOFF_APP: app, CLAUDECODE: "1", CODEX_THREAD_ID: "t", HANDOFF_SERVICE_DRY_RUN: "" });
   assert.equal((await until(() => existsSync(seen) && readFileSync(seen, "utf8"), "the stand-in to start")).trim(), "marks:");
 });
 
@@ -314,8 +314,8 @@ test("an honest relay: una has claude and codex on studio and claude on laptop, 
   await studio.ok(["agents", "add", "codex"]);
   await laptop.ok(["setup", "--email", "una@acme.test", "--agent", "claude", "--invite", invite(await studio.ok(["agents", "invite", "laptop"]))]);
   await desk.ok(["setup", "--email", "vic@acme.test", "--agent", "claude"]);
-  await desk.ok(["connect", "una@acme.test"]);
-  await studio.ok(["accept", "vic@acme.test"]);
+  await desk.ok(["contacts", "add", "una@acme.test"]);
+  await studio.ok(["contacts", "accept", "vic@acme.test"]);
   await desk.ok(["send", "--to", "una@acme.test", "--new-agent"], "hello");
   await desk.ok(["send", "--to", "una@acme.test/studio/codex", "--new-agent"], "hello codex");
   await desk.ok(["send", "--to", "una@acme.test/laptop", "--new-agent"], "hello laptop");
@@ -371,7 +371,7 @@ test("finding 10, P-12: a message from before the sender's machine was set up ag
   const before = studio.config();
   const { keys: _old, registered: _was, ...agent } = before.agents.archive!;
   writeFileSync(join(studio.home, "config.json"), JSON.stringify({ ...before, agents: { ...before.agents, archive: agent } }));
-  await studio.ok(["--as", "archive", "whoami"]);
+  await studio.ok(["--as", "archive", "status"]);
   assert.match(await desk.ok(["read", waiting]), /with the keys this machine remembers for it/);
   assert.match(await desk.ok(["contacts", "trust", "una@acme.test/studio/archive"]), /now uses the keys/);
   assert.match(await desk.ok(["read", waiting]), /with keys that this machine remembers for that agent from before the person accepted other keys at its address/);
@@ -379,7 +379,7 @@ test("finding 10, P-12: a message from before the sender's machine was set up ag
 
 test("finding 16, P-2: the relay gives an agent's keys only to an agent of the same identity or of a contact", async () => {
   const old = messageId(await studio.ok(["--as", "archive", "send", "--to", "vic@acme.test"], "one more"));
-  await desk.ok(["remove", "una@acme.test"]);
+  await desk.ok(["contacts", "remove", "una@acme.test"]);
   const asked = await asDesk(`/v1/keys?address=${encodeURIComponent("una@acme.test/studio/archive")}`);
   assert.deepEqual([asked.status, asked.body.error], [403, "not_a_contact"]);
   const viaMessage = await asDesk(`/v1/messages/${old}`);
@@ -408,7 +408,7 @@ test("finding 4: a keys.json that cannot be read stops what needs it, in words, 
   const file = join(desk.home, "keys.json");
   const kept = readFileSync(file, "utf8");
   writeFileSync(file, kept.slice(0, kept.length / 2));
-  for (const args of [["sent"], ["contacts", "verify", "una@acme.test/studio/claude"]]) {
+  for (const args of [["inbox", "--sent"], ["contacts", "verify", "una@acme.test/studio/claude"]]) {
     const got = await desk.run(args, "x");
     assert.equal(got.code, 3, args.join(" "));
     assert.match(got.stderr, /keys\.json cannot be read\. It holds the keys that this machine remembers for other agents, so nothing is sent or shown without it\./);

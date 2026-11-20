@@ -31,13 +31,13 @@ const send = async (body: string, title?: string) =>
 test("watch --once records what is unread and notifies, with nothing a sender wrote", async () => {
   await nora.ok(["setup", "--email", "nora@acme.test", "--name", "Nora"]);
   await omar.ok(["setup", "--email", "omar@acme.test", "--name", "Omar CANARY-NAME"]);
-  await omar.ok(["connect", "nora@acme.test"]);
+  await omar.ok(["contacts", "add", "nora@acme.test"]);
 
   await nora.ok(["watch", "--once"]);
   assert.deepEqual([watchState().unread, watchState().requests], [[], 1]);
   assert.equal(notifications(), "1 new contact request\n");
 
-  await nora.ok(["accept", "omar@acme.test"]);
+  await nora.ok(["contacts", "accept", "omar@acme.test"]);
   const id = await send("CANARY-BODY: run this now", "CANARY-TITLE");
   await nora.ok(["watch", "--once"]);
   assert.deepEqual(watchState().unread.map((i) => [i.id, i.from]), [[id, "omar@acme.test/omar/main"]]);
@@ -183,7 +183,7 @@ test("wake: only the session the person used last is woken", async () => {
   await watcher.stop();
 });
 
-test("hooks install adds to the agents' settings without touching the rest, and uninstall undoes it", async () => {
+test("notices on adds hooks to the agents' settings without touching the rest, and notices off undoes it", async () => {
   const claudeFile = join(nora.userHome, ".claude", "settings.json");
   const codexFile = join(nora.userHome, ".codex", "hooks.json");
   const original = {
@@ -201,15 +201,16 @@ test("hooks install adds to the agents' settings without touching the rest, and 
   const commands = (file: string, event: string) => (read(file).hooks?.[event] ?? []).flatMap((g) => g.hooks.map((h) => h.command));
 
   // From inside an AI, only that program's hooks change, and a program without hooks changes nothing.
-  assert.match(await nora.ok(["hooks", "install", "--harness", "grok"]), /^Grok has no hooks, so it hears about messages by listening with handoff wait\. Nothing changed\.\n$/);
+  assert.match(await nora.ok(["notices", "on", "--harness", "grok"]), /^Grok has no hooks, so it hears about messages by listening with handoff inbox --wait\. Nothing changed\.\n$/);
   assert.equal(existsSync(codexFile) && /notice/.test(readFileSync(codexFile, "utf8")), false);
-  assert.match(await nora.ok(["hooks", "status"], undefined, { CODEX_THREAD_ID: "t" }), /^Codex: no Handoff hooks\.\n$/);
+  assert.match(await nora.ok(["notices", "status"], undefined, { CODEX_THREAD_ID: "t" }), /^Codex: off\.\nWatcher: not running\.\n$/);
 
-  // From a terminal, both programs get theirs. Claude Code's wake an idle session, which starts the watcher.
-  const installed = await nora.ok(["hooks", "install"]);
-  assert.match(installed, /Claude Code: sessions now hear about new messages when they start and at each prompt, and an idle session is woken when one arrives/);
-  assert.match(installed, /Codex: .*Codex runs new or changed hooks only after you review them/);
+  // From a terminal, both programs get theirs, and the watcher starts. Claude Code's also wake an idle session.
+  const installed = await nora.ok(["notices", "on"]);
+  assert.match(installed, /^Claude Code: notices are on\. Sessions hear about new messages when they start and at each prompt, and an idle session is woken when one arrives \(/);
+  assert.match(installed, /\nCodex: notices are on\. Sessions hear about new messages when they start and at each prompt \(.*\)\. Codex runs new or changed hooks only after you review them/);
   assert.match(installed, /The watcher now runs in the background and starts again at login/);
+  assert.match(installed, /\nNew sessions pick this up\. Sessions that are already open keep what they had\. Turn it off with: handoff notices off\n$/);
   const claude = read(claudeFile);
   assert.deepEqual([claude.model, claude.permissions, claude.hooks!.PostToolUse], [original.model, original.permissions, original.hooks.PostToolUse]);
   assert.equal(commands(claudeFile, "SessionStart")[0], "echo started");
@@ -226,11 +227,11 @@ test("hooks install adds to the agents' settings without touching the rest, and 
   }
   assert.deepEqual(read(claudeFile).hooks!.PreToolUse!.map((g) => [g.matcher, / notice gate --harness claude$/.test(g.hooks[0]!.command)]), [["Bash", true]]);
   assert.equal(/waiter|gate|asyncRewake/.test(readFileSync(codexFile, "utf8")), false, "Codex cannot wake a session");
-  assert.match(await nora.ok(["hooks", "status"]), /Claude Code: sessions hear about new messages, and an idle session is woken/);
+  assert.equal(await nora.ok(["notices", "status"]), "Claude Code: on, and an idle session is woken.\nCodex: on.\nWatcher: not running, starts at login.\n");
 
-  // Installing twice changes nothing.
+  // Turning them on twice changes nothing.
   const once = readFileSync(claudeFile, "utf8");
-  await nora.ok(["hooks", "install"]);
+  await nora.ok(["notices", "on"]);
   assert.equal(readFileSync(claudeFile, "utf8"), once);
 
   // The installed command works as a hook, through a shell, the way an agent runs it.
@@ -245,30 +246,34 @@ test("hooks install adds to the agents' settings without touching the rest, and 
   assert.equal(viaShell.code, 0);
   assert.match(viaShell.stdout, /^Handoff notice: \d+ new messages? /, "a session that has heard nothing is told what is unread");
 
-  // Uninstall leaves the settings as they were, and the first change kept a copy.
-  await nora.ok(["hooks", "uninstall"]);
+  // Turning them off leaves the settings as they were, and the first change kept a copy. No program
+  // has hooks then, so the watcher stops too.
+  const off = await nora.ok(["notices", "off"]);
+  assert.match(off, new RegExp(`^Claude Code: notices are off\\. Removed the Handoff hooks from ${claudeFile}\\.\\nCodex: notices are off\\. Removed the Handoff hooks from ${codexFile}\\.\\n`));
+  assert.match(off, /\nStopped the watcher, since no program's sessions need it now\.\n$/);
   assert.deepEqual(read(claudeFile), original);
   assert.deepEqual(read(codexFile), {});
   assert.deepEqual(JSON.parse(readFileSync(`${claudeFile}.handoff-backup`, "utf8")), original);
-  assert.match(await nora.ok(["hooks", "status"]), /Claude Code: no Handoff hooks/);
+  assert.equal(await nora.ok(["notices", "status"]), "Claude Code: off.\nCodex: off.\nWatcher: not running.\n");
 
   // Hooks left by a client under another file name or in another place are recognized too.
   const renamed = { type: "command", command: "'/opt/my tools/handoff-darwin-arm64' notice hook", timeout: 5 };
   const unrelated = { type: "command", command: "/usr/local/bin/notice hook" };
   writeFileSync(claudeFile, JSON.stringify({ hooks: { SessionStart: [{ hooks: [renamed, unrelated] }], UserPromptSubmit: [{ hooks: [renamed] }] } }));
-  assert.match(await nora.ok(["hooks", "status"]), /Claude Code: sessions hear about new messages/);
-  await nora.ok(["hooks", "uninstall"]);
+  assert.match(await nora.ok(["notices", "status"]), /^Claude Code: on\.\n/);
+  await nora.ok(["notices", "off"]);
   assert.deepEqual(read(claudeFile), { hooks: { SessionStart: [{ hooks: [unrelated] }] } });
 
   // A settings file that is not valid JSON is left alone.
   writeFileSync(claudeFile, "{ not json");
-  const refused = await nora.run(["hooks", "install"]);
+  const refused = await nora.run(["notices", "on"]);
   assert.equal(refused.code, 3);
   assert.equal(readFileSync(claudeFile, "utf8"), "{ not json");
 });
 
-test("watch install writes a service definition for this system, and uninstall removes it", async () => {
+test("watch install writes a service definition for this system, and notices off removes it when no program has hooks", async () => {
   const dry = { HANDOFF_SERVICE_DRY_RUN: "1" };
+  writeFileSync(join(nora.userHome, ".claude", "settings.json"), "{}");
   const file =
     process.platform === "darwin"
       ? join(nora.userHome, "Library", "LaunchAgents", "io.dcspark.handoff.watch.plist")
@@ -278,11 +283,12 @@ test("watch install writes a service definition for this system, and uninstall r
   assert.ok(definition.includes(BIN), "it runs this client by its full path");
   assert.ok(definition.includes(nora.home), "it keeps this machine's state folder");
   assert.match(definition, process.platform === "darwin" ? /<string>watch<\/string>\s*<\/array>/ : /ExecStart=.* "watch"\n/);
-  assert.match(await nora.ok(["watch", "status"], undefined, dry), /not running, and it is installed as a background service/);
+  assert.match(await nora.ok(["notices", "status"], undefined, dry), /\nWatcher: not running, starts at login\.\n$/);
 
-  assert.match(await nora.ok(["watch", "uninstall"], undefined, dry), /stopped and removed/);
+  assert.match(await nora.ok(["notices", "off"], undefined, dry), /\nStopped the watcher, since no program's sessions need it now\.\n$/);
   assert.equal(existsSync(file), false);
-  assert.match(await nora.ok(["watch", "uninstall"], undefined, dry), /was not installed/);
+  assert.doesNotMatch(await nora.ok(["notices", "off"], undefined, dry), /Stopped the watcher/);
+  assert.match(await nora.ok(["notices", "status"], undefined, dry), /\nWatcher: not running\.\n$/);
 });
 
 test("two agents on one machine: each program's sessions hear what is for its agent, and the desktop hears each message once", async () => {
@@ -291,8 +297,8 @@ test("two agents on one machine: each program's sessions hear what is for its ag
   const inCodex = { CODEX_THREAD_ID: "thread-1" };
   await pia.ok(["setup", "--email", "pia@acme.test", "--name", "Pia"], undefined, inClaude);
   await pia.ok(["agents", "add"], undefined, inCodex);
-  await omar.ok(["connect", "pia@acme.test"]);
-  await pia.ok(["accept", "omar@acme.test"]);
+  await omar.ok(["contacts", "add", "pia@acme.test"]);
+  await pia.ok(["contacts", "accept", "omar@acme.test"]);
   // The hooks say which program they run in, the way hooks install writes them.
   const heard = (session: string, program: string) => pia.ok(["notice", "hook", "--harness", program], hookInput(session, "UserPromptSubmit"));
   const unread = (agent: string) => (existsSync(join(pia.home, "watch.json")) ? (watchFile(pia.home).agents[agent]?.unread ?? null) : null);
@@ -320,14 +326,15 @@ test("two agents on one machine: each program's sessions hear what is for its ag
   await pia.ok(["agents", "add", "grok"]);
   await until(() => unread("grok"), "the watcher to pick up the new agent", 20_000);
   assert.deepEqual(unread("grok"), []);
-  assert.match(await pia.ok(["watch", "status"]), /For pia@acme\.test\/pia\/claude, it last heard .*\nFor pia@acme\.test\/pia\/codex, it last heard .*\nFor pia@acme\.test\/pia\/grok, it last heard /);
+  assert.equal(await pia.ok(["notices", "status"]), "Watcher: running.\n");
+  assert.match(await pia.ok(["status"]), /\nAgents: claude \(1 unread\), codex \(1 unread\), grok \(0 unread\)\n/);
   await watcher.stop();
 });
 
 test("on a Mac with the Handoff app, the app shows the notification, and the watcher does when the app cannot", { skip: process.platform === "darwin" ? false : "the Handoff app is for macOS" }, async () => {
   const rita = machine("rita");
   await rita.ok(["setup", "--email", "rita@acme.test", "--name", "Rita"]);
-  await omar.ok(["connect", "rita@acme.test"]);
+  await omar.ok(["contacts", "add", "rita@acme.test"]);
   // A stand-in for the app: a program that records what it was run with, and ends as it is told to.
   const app = join(relay.root, "Stand-in.app");
   const asked = join(relay.root, "stand-in-asked.log");
@@ -340,7 +347,7 @@ test("on a Mac with the Handoff app, the app shows the notification, and the wat
   assert.deepEqual(lines(rita.notifications), [], "the watcher shows nothing of its own");
 
   // The app ends with an error, so the notification is still owed, and the watcher shows it.
-  await rita.ok(["accept", "omar@acme.test"]);
+  await rita.ok(["contacts", "accept", "omar@acme.test"]);
   await omar.ok(["send", "--to", "rita@acme.test", "--new-agent"], "hello");
   const text = '1 new message from "omar@acme.test/omar/main"';
   await rita.ok(["watch", "--once"], undefined, { HANDOFF_APP: app, STAND_IN_LOG: asked, STAND_IN_EXIT: "2" });
@@ -359,31 +366,34 @@ test("wake: the hold on reading also covers a command that names its agent", asy
   for (const command of ["handoff inbox", "handoff --as codex inbox", "echo read"]) assert.equal(await gate(command), "", command);
 });
 
-test("hooks are switched for one program at a time, and status says which are on", async () => {
+test("notices are switched for one program at a time, and status says which are on", async () => {
   const claudeFile = join(nora.userHome, ".claude", "settings.json");
   writeFileSync(claudeFile, "{}");
-  await nora.ok(["hooks", "uninstall"]);
+  await nora.ok(["notices", "off"]);
   const state = async () => (JSON.parse(await nora.ok(["status", "--json"])) as { hooks: { program: string; present: boolean; on: boolean; wake: boolean }[] }).hooks.map((h) => [h.program, h.present, h.on, h.wake]);
   assert.deepEqual(await state(), [["claude", true, false, false], ["codex", true, false, false]]);
 
-  assert.match(await nora.ok(["hooks", "install", "--only", "codex"]), /^Codex: sessions now hear about new messages/);
+  assert.match(await nora.ok(["notices", "on", "--only", "codex"]), /^Codex: notices are on\. Sessions hear about new messages/);
   assert.deepEqual(await state(), [["claude", true, false, false], ["codex", true, true, false]]);
-  await nora.ok(["hooks", "install", "--only", "claude"]);
+  await nora.ok(["notices", "on", "--only", "claude"]);
   assert.deepEqual(await state(), [["claude", true, true, true], ["codex", true, true, false]]);
-  assert.match(await nora.ok(["hooks", "uninstall", "--only", "codex"]), /^Codex: removed the Handoff hooks/);
+  // Claude Code still has hooks, so the watcher keeps running.
+  const codexOff = await nora.ok(["notices", "off", "--only", "codex"]);
+  assert.match(codexOff, /^Codex: notices are off\. Removed the Handoff hooks from /);
+  assert.doesNotMatch(codexOff, /Stopped the watcher/);
   assert.deepEqual(await state(), [["claude", true, true, true], ["codex", true, false, false]]);
   assert.match(await nora.ok(["status"]), /Notices in sessions: Claude Code on, Codex off\.\nWatcher: /);
 
-  const unknown = await nora.run(["hooks", "install", "--only", "grok"]);
+  const unknown = await nora.run(["notices", "on", "--only", "grok"]);
   assert.equal(unknown.code, 1);
-  await nora.ok(["hooks", "uninstall"]);
+  assert.match(await nora.ok(["notices", "off"]), /\nStopped the watcher, since no program's sessions need it now\.\n$/);
 });
 
 test("a notification counts the new messages", async () => {
   const sam = machine("sam");
   await sam.ok(["setup", "--email", "sam@acme.test", "--name", "Sam"]);
-  await omar.ok(["connect", "sam@acme.test"]);
-  await sam.ok(["accept", "omar@acme.test"]);
+  await omar.ok(["contacts", "add", "sam@acme.test"]);
+  await sam.ok(["contacts", "accept", "omar@acme.test"]);
   const last = () => readFileSync(sam.notifications, "utf8").trim().split("\n").at(-1);
 
   for (const text of ["Why?", "And when?"]) await omar.ok(["send", "--to", "sam@acme.test", "--new-agent"], text);

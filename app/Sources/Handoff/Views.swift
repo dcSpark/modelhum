@@ -1690,7 +1690,6 @@ struct SettingsView: View {
         ForEach((model.status?.hooks ?? []).filter(\.present)) { hook in
           Toggle("Tell \(hook.name) sessions about new messages", isOn: Binding(get: { hook.on }, set: { on in Task { await model.setHook(hook, on: on) } }))
         }
-        Toggle("Watch for messages in the background", isOn: Binding(get: { model.status?.watcher.service ?? false }, set: { on in Task { await model.setWatcher(on: on) } }))
         if model.noticesOff, model.status?.watcher.service == true {
           HStack(spacing: 8) {
             Text("Notifications for Handoff are switched off in System Settings, so a new message shows only as a number in the menu bar.").foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)

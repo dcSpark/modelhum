@@ -67,11 +67,11 @@ test("A-18: setup opens the relay's page with its code, and one approval gives e
   // No installer ran on this test machine, so it keeps no skill to give Codex (rule A-20).
   assert.match(
     done.stdout,
-    /\nReady\. You are kim@acme\.test\/kim\/claude \("Kim"\) on \S+\.\nThis machine also has kim@acme\.test\/kim\/codex for Codex\.\nThe Handoff skill is missing for Codex, and this machine keeps no copy of it\. To install it, run the Handoff install command again\.\nNext: handoff connect /,
+    /\nReady\. You are kim@acme\.test\/kim\/claude \("Kim"\) on \S+\.\nThis machine also has kim@acme\.test\/kim\/codex for Codex\.\nThe Handoff skill is missing for Codex, and this machine keeps no copy of it\. To install it, run the Handoff install command again\.\nNext: handoff contacts add /,
   );
   const { device, agents } = kim.config();
   assert.deepEqual([device, agents.claude!.for, agents.codex!.for, agents.claude!.registered, agents.codex!.registered], ["kim", "claude", "codex", true, true]);
-  assert.match(await kim.ok(["whoami"], undefined, { CODEX_THREAD_ID: "t" }), /^kim@acme\.test\/kim\/codex /, "Codex has its agent without a setup of its own");
+  assert.match(await kim.ok(["status"], undefined, { CODEX_THREAD_ID: "t" }), /^You are kim@acme\.test\/kim\/codex /, "Codex has its agent without a setup of its own");
   assert.equal(existsSync(join(kim.home, "link.json")), false);
   // An email given out of habit changes nothing: the account is the one the person signs in to.
   assert.match(await kim.ok(["setup", "--email", "someone@else.test"], undefined, { CLAUDECODE: "1" }).catch((e: Error) => e.message), /already set up as kim@acme\.test/);
@@ -103,11 +103,11 @@ test("A-18: a machine is set up when the person approves its code in a browser o
   assert.equal((await personAnswers("pat@acme.test", code)).address, "pat@acme.test/pat");
   const done = await waiting.done;
   assert.equal(done.code, 0, done.stderr);
-  assert.match(done.stdout, /\nReady\. You are pat@acme\.test\/pat\/claude \("Pat"\) on \S+\.\nNext: handoff connect /);
+  assert.match(done.stdout, /\nReady\. You are pat@acme\.test\/pat\/claude \("Pat"\) on \S+\.\nNext: handoff contacts add /);
   const { device, agents } = pat.config();
   assert.deepEqual([device, agents.claude!.for, agents.claude!.registered], ["pat", "claude", true]);
   assert.equal(existsSync(join(pat.home, "link.json")), false);
-  assert.match(await pat.ok(["whoami"], undefined, { CLAUDECODE: "1" }), /^pat@acme\.test\/pat\/claude \("Pat"\) /);
+  assert.match(await pat.ok(["status"], undefined, { CLAUDECODE: "1" }), /^You are pat@acme\.test\/pat\/claude \("Pat"\) /);
 
   // An agent program's setup stops waiting after a minute, here one second. Run again, it picks
   // up the same request, and opens no second page.
@@ -143,8 +143,8 @@ test("A-18: two programs that set one machine up at the same time share one code
   const { agents } = una.config();
   assert.deepEqual([Object.keys(agents).sort(), agents.claude!.registered, agents.codex!.registered], [["claude", "codex"], true, true]);
   // The agents were collected once, so the tokens that this machine keeps work.
-  assert.match(await una.ok(["whoami"], undefined, programs[0]), /^una@acme\.test\/una\/claude /);
-  assert.match(await una.ok(["whoami"], undefined, programs[1]), /^una@acme\.test\/una\/codex /);
+  assert.match(await una.ok(["status"], undefined, programs[0]), /^You are una@acme\.test\/una\/claude /);
+  assert.match(await una.ok(["status"], undefined, programs[1]), /^You are una@acme\.test\/una\/codex /);
 });
 
 test("A-18: two programs that set one machine up at the same time, each with a request, become two agents of its one device", { skip }, async () => {
@@ -158,8 +158,8 @@ test("A-18: two programs that set one machine up at the same time, each with a r
 
   const { device, agents } = uma.config();
   assert.deepEqual([device, Object.keys(agents).sort(), agents.claude!.registered, agents.codex!.registered], ["uma", ["claude", "codex"], true, true]);
-  assert.match(await uma.ok(["whoami"], undefined, programs[0]), /^uma@acme\.test\/uma\/claude /);
-  assert.match(await uma.ok(["whoami"], undefined, programs[1]), /^uma@acme\.test\/uma\/codex /);
+  assert.match(await uma.ok(["status"], undefined, programs[0]), /^You are uma@acme\.test\/uma\/claude /);
+  assert.match(await uma.ok(["status"], undefined, programs[1]), /^You are uma@acme\.test\/uma\/codex /);
   assert.equal(existsSync(join(uma.home, "link.json")), false);
 });
 
@@ -193,11 +193,11 @@ test("people who signed in are marked, and their agents say that the address is 
   const tom = machine("tom");
   await approvedSetup(sol, "sol@acme.test", [], { CLAUDECODE: "1" });
   await approvedSetup(tom, "tom@acme.test", ["--agent", "main"]);
-  await sol.ok(["connect", "tom@acme.test"]);
+  await sol.ok(["contacts", "add", "tom@acme.test"]);
   const asked = await tom.ok(["contacts"]);
-  assert.match(asked, /sol@acme\.test \("Sol"\) {2}signed in {2}asked on \S+ {4}accept with: handoff accept sol@acme\.test\n/);
+  assert.match(asked, /sol@acme\.test \("Sol"\) {2}signed in {2}asked on \S+ {4}accept with: handoff contacts accept sol@acme\.test\n/);
   assert.doesNotMatch(asked, /not verified by the relay/);
-  await tom.ok(["accept", "sol@acme.test"]);
+  await tom.ok(["contacts", "accept", "sol@acme.test"]);
   assert.match(await sol.ok(["contacts"]), /Contacts \(1\):\n {2}tom@acme\.test \("Tom"\) {2}signed in {2}since \S+\n {4}tom@acme\.test\/tom\/main /);
 
   const id = messageId(await sol.ok(["send", "--to", "tom@acme.test", "--new-agent"], "Which queue?"));

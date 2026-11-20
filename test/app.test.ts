@@ -419,7 +419,7 @@ test("settings: the person chooses the default agents, and renames and removes a
   assert.deepEqual(renamed.devices.map((d) => [d.name, d.thisMac]), [["studio", true], ["laptop", false]]);
   assert.deepEqual(renamed.agents.map((a) => a.address), ["eva@acme.test/studio/claude", "eva@acme.test/studio/codex", "eva@acme.test/laptop/claude"]);
   assert.equal(eva.config().device, "studio");
-  assert.match(await eva.ok(["whoami"], undefined, { CLAUDECODE: "1" }), /^eva@acme\.test\/studio\/claude /);
+  assert.match(await eva.ok(["status"], undefined, { CLAUDECODE: "1" }), /^You are eva@acme\.test\/studio\/claude /);
 
   // Another device is renamed and removed from here. Its agent was the identity's default, so
   // the oldest agent that is left takes that place.
@@ -469,8 +469,11 @@ test("settings: the switches change this Mac through the client", { skip }, asyn
   assert.deepEqual(on.hooks, [{ program: "claude", on: false }, { program: "codex", on: true }]);
   assert.match(on.notice, /Open Codex, run \/hooks/);
   assert.deepEqual((await press(ana, anaToken(), "hook", "codex", "off")).hooks.map((h) => h.on), [false, false]);
-  assert.equal((await press(ana, anaToken(), "watcher", "on")).watcher, true);
-  assert.equal((await press(ana, anaToken(), "watcher", "off")).watcher, false);
+  // Notices that are on need the watcher, so turning them on starts it, and turning the last ones off stops it.
+  const claudeOn = await press(ana, anaToken(), "hook", "claude", "on");
+  assert.deepEqual([claudeOn.hooks.map((h) => h.on), claudeOn.watcher], [[true, false], true]);
+  const claudeOff = await press(ana, anaToken(), "hook", "claude", "off");
+  assert.deepEqual([claudeOff.hooks.map((h) => h.on), claudeOff.watcher], [[false, false], false]);
   const atLogin = await press(ana, anaToken(), "open-at-login", "on");
   assert.equal(atLogin.openAtLogin, true);
   // macOS has not been asked about this test's definition, so nothing switched it off.
@@ -541,7 +544,7 @@ test("the watcher's notification is shown by the app", { skip }, async () => {
   const gus = plain.machine("gus");
   await fay.ok(["setup", "--email", "fay@acme.test", "--name", "Fay"]);
   await gus.ok(["setup", "--email", "gus@acme.test", "--name", "Gus"]);
-  await gus.ok(["connect", "fay@acme.test"]);
+  await gus.ok(["contacts", "add", "fay@acme.test"]);
   // Under test the app writes the notification to a file, as the client does, and its trace
   // says that it was the app.
   const trace = join(fay.home, "trace.log");

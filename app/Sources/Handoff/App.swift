@@ -186,7 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   ///   device-default <device>/<agent>               its device's address now reaches it
   ///   rename-device <device> <new name>
   ///   remove-device <device>
-  ///   hook <program> on|off, watcher on|off, open-at-login on|off
+  ///   hook <program> on|off, open-at-login on|off
   ///   check-updates, update
   ///   export-logs                                   has the client write `handoff logs` into a file
   ///   thread <thread-id>                            selects a conversation
@@ -252,7 +252,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     case "hook":
       guard let hook = model.status?.hooks.first(where: { $0.program == value(0) }) else { return unknown("no hook for \(value(0))") }
       await model.setHook(hook, on: value(1) == "on")
-    case "watcher": await model.setWatcher(on: value(0) == "on")
     case "open-at-login": await model.setOpenAtLogin(on: value(0) == "on")
     case "check-updates": await model.checkForUpdates()
     // The person looks for a newer release and has it installed.

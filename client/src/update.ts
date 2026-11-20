@@ -131,7 +131,7 @@ export async function update(args: Args): Promise<void> {
   const installed = join(home(), "bin", "handoff");
   if (watcherState().service && existsSync(installed)) {
     const restarted = spawnSync(installed, ["watch", "install"], { encoding: "utf8", timeout: 60_000 });
-    watcher = restarted.status === 0 ? " The background watcher was restarted." : " The background watcher still runs the old version. Restart it with: handoff watch install";
+    watcher = restarted.status === 0 ? " The background watcher was restarted." : " The background watcher still runs the old version. Restart it with: handoff notices on";
   }
   out(`Updated Handoff from ${current} to ${latest}.${watcher}`);
 }

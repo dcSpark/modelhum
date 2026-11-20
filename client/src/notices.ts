@@ -334,22 +334,6 @@ async function runWatcher(once: boolean): Promise<void> {
   }
 }
 
-async function watchStatus(): Promise<void> {
-  const config = await readyAsMachine();
-  const state = readWatch();
-  const service = existsSync(serviceFile().file) ? "installed as a background service" : "not installed as a background service";
-  if (!state || state.email !== config.email || !alive(state.pid) || Date.now() - state.heartbeat >= STALE_MS) {
-    return out(`The watcher is not running, and it is ${service}. Start it with: handoff watch install`);
-  }
-  out(`The watcher is running (process ${state.pid}), and it is ${service}.`);
-  // The watcher hears for its agents at the same time, so they are listed in this machine's order, not in the order they first answered.
-  const order = Object.keys(loadStored()?.agents ?? {});
-  const rank = (agent: string) => (order.includes(agent) ? order.indexOf(agent) : order.length);
-  for (const [agent, last] of Object.entries(state.agents).sort(([a], [b]) => rank(a) - rank(b))) {
-    const snap = cleanSnapshot(last);
-    out(`For ${fullAddress({ ...config, agent })}, it last heard from the relay ${Math.round((Date.now() - last.heartbeat) / 1000)} seconds ago: ${plural(snap.unread.length, "unread message")}, ${plural(snap.requests, "contact request")} waiting.`);
-  }
-}
 
 // ---- the watcher as a background service ---------------------------------------------------
 
@@ -457,7 +441,7 @@ async function serviceInstall(): Promise<void> {
     }
   }
   out(`The watcher now runs in the background and starts again at login (${file}).`);
-  out(`Its log is ${log}. Remove it with: handoff watch uninstall`);
+  out(`Its log is ${log}. Turn it off with: handoff notices off`);
 }
 
 /** Stops the background watcher and removes its definition. Returns whether it was installed. */
@@ -480,9 +464,6 @@ export function serviceInstalled(): boolean {
   }
 }
 
-function serviceUninstall(): void {
-  out(stopService() ? "The background watcher is stopped and removed." : "The background watcher was not installed.");
-}
 
 /** For handoff status: whether a watcher runs, whether it starts at login, and the ids each agent has unread. */
 export function watcherState(): { running: boolean; service: boolean; unread: Record<string, string[]> } {
@@ -498,15 +479,16 @@ export function watcherState(): { running: boolean; service: boolean; unread: Re
   return { running, service, unread };
 }
 
+/**
+ * handoff watch [--once]: the watcher itself, which the service that `handoff notices on` installs
+ * runs. `handoff watch install` writes that service again and restarts it, which `handoff update`
+ * does with the new client.
+ */
 export async function watch(args: Args): Promise<void> {
   only(args, ["once"]);
   const [action, ...extra] = args.positional;
-  if (extra.length > 0 || (action !== undefined && !["install", "uninstall", "status"].includes(action))) {
-    throw new Exit(EXIT.usage, "usage: handoff watch [--once], or handoff watch install|uninstall|status");
-  }
+  if (extra.length > 0 || (action !== undefined && action !== "install")) throw new Exit(EXIT.usage, "usage: handoff watch [--once]");
   if (action === "install") return serviceInstall();
-  if (action === "uninstall") return serviceUninstall();
-  if (action === "status") return watchStatus();
   await runWatcher(flag(args, "once") === "true");
 }
 
@@ -678,7 +660,7 @@ export async function notice(args: Args): Promise<void> {
   only(args, []);
   const mode = args.positional[0];
   if (args.positional.length !== 1 || !["hook", "waiter", "gate"].includes(mode ?? "") || process.stdin.isTTY) {
-    throw new Exit(EXIT.usage, "handoff notice is run by agent hooks, with the hook's JSON on stdin. Install them with: handoff hooks install");
+    throw new Exit(EXIT.usage, "handoff notice is run by agent hooks, with the hook's JSON on stdin. Turn them on with: handoff notices on");
   }
   // A hook must never break the session it runs in, so every problem ends quietly.
   try {
@@ -823,43 +805,48 @@ export function hooksState(): { program: string; name: string; present: boolean;
 }
 
 /**
- * handoff hooks install|uninstall|status [--only claude|codex]. Run from an AI, it changes the
- * hooks of the program it runs in, and of no other. Claude Code's hooks also wake an idle session,
- * which the watcher makes possible, so installing them starts the watcher when it is not running.
+ * handoff notices on|off|status [--only claude|codex]: whether AI sessions here hear about new
+ * messages by themselves. Run from an AI, it changes the program it runs in and no other. on adds
+ * that program's hooks to its settings, which tell a session about new messages when it starts and
+ * at each prompt, and in Claude Code also wake an idle session. It also starts the watcher, which
+ * learns of a message within seconds, shows a desktop notification, and is what wakes a session.
+ * off takes the hooks out, and stops the watcher once no program has them.
  */
-export async function hooks(args: Args): Promise<void> {
+export async function notices(args: Args): Promise<void> {
   only(args, ["only"]);
   const [action, ...extra] = args.positional;
   const asked = flag(args, "only")?.toLowerCase();
-  if (extra.length > 0 || !["install", "uninstall", "status"].includes(action ?? "") || (asked !== undefined && !targets().some((t) => t.harness === asked))) {
-    throw new Exit(EXIT.usage, "usage: handoff hooks install|uninstall|status [--only claude|codex]");
+  if (extra.length > 0 || !["on", "off", "status"].includes(action ?? "") || (asked !== undefined && !targets().some((t) => t.harness === asked))) {
+    throw new Exit(EXIT.usage, "usage: handoff notices on|off|status [--only claude|codex]");
   }
   const program = harness();
   if (asked === undefined && program !== null && !targets().some((t) => t.harness === program)) {
-    return out(`${PROGRAMS[program] ?? program} has no hooks, so it hears about messages by listening with handoff wait. Nothing changed.`);
+    return out(`${PROGRAMS[program] ?? program} has no hooks, so it hears about messages by listening with handoff inbox --wait. Nothing changed.`);
   }
   const one = asked ?? program ?? undefined;
   const present = targets().filter((t) => existsSync(t.dir) && (one === undefined || t.harness === one));
+  const ours = (target: (typeof present)[number]) => handlersOf(hookMapOf(readHookFile(target.file).doc)).filter(isOurs);
+
+  if (action === "status") {
+    for (const target of present) {
+      const on = ours(target);
+      out(`${target.name}: ${on.length === 0 ? "off" : `on${on.some((h) => h.asyncRewake === true) ? ", and an idle session is woken" : ""}`}.`);
+    }
+    const watcher = watcherState();
+    return out(`Watcher: ${watcher.running ? "running" : "not running"}${watcher.service ? ", starts at login" : ""}.`);
+  }
   if (present.length === 0) {
     return out(one ? `${targets().find((t) => t.harness === one)!.name} is not on this machine, so there is nothing to change.` : "Found neither Claude Code nor Codex on this machine, so there is nothing to change.");
   }
 
-  if (action === "status") {
-    for (const target of present) {
-      const ours = handlersOf(hookMapOf(readHookFile(target.file).doc)).filter(isOurs);
-      if (ours.length === 0) out(`${target.name}: no Handoff hooks.`);
-      else out(`${target.name}: sessions hear about new messages${ours.some((h) => h.asyncRewake === true) ? ", and an idle session is woken" : ""} (${target.file}).`);
-    }
-    return;
-  }
-
-  if (action === "uninstall") {
+  if (action === "off") {
     for (const target of present) {
       const { doc, existed } = readHookFile(target.file);
       if (!existed) continue;
       writeHookFile(target.file, doc, withoutOurs(hookMapOf(doc)), existed);
-      out(`${target.name}: removed the Handoff hooks from ${target.file}.`);
+      out(`${target.name}: notices are off. Removed the Handoff hooks from ${target.file}.`);
     }
+    if (!targets().some((t) => existsSync(t.dir) && ours(t).length > 0) && stopService()) out("Stopped the watcher, since no program's sessions need it now.");
     return;
   }
 
@@ -869,10 +856,10 @@ export async function hooks(args: Args): Promise<void> {
     writeHookFile(target.file, doc, withOurs(hookMapOf(doc), target.canWake, target.harness), existed);
     out(
       target.canWake
-        ? `${target.name}: sessions now hear about new messages when they start and at each prompt, and an idle session is woken when one arrives (${target.file}).`
-        : `${target.name}: sessions now hear about new messages when they start and at each prompt (${target.file}). Codex runs new or changed hooks only after you review them: open Codex, run /hooks, and trust the two Handoff hooks.`,
+        ? `${target.name}: notices are on. Sessions hear about new messages when they start and at each prompt, and an idle session is woken when one arrives (${target.file}).`
+        : `${target.name}: notices are on. Sessions hear about new messages when they start and at each prompt (${target.file}). Codex runs new or changed hooks only after you review them: open Codex, run /hooks, and trust the two Handoff hooks.`,
     );
   }
-  if (present.some((t) => t.canWake) && !watcherState().service) await serviceInstall();
-  out("New sessions pick the hooks up. Sessions that are already open keep their old hooks. Turn them off with: handoff hooks uninstall");
+  if (!watcherState().service) await serviceInstall();
+  out("New sessions pick this up. Sessions that are already open keep what they had. Turn it off with: handoff notices off");
 }
