@@ -8,7 +8,8 @@
 //
 //   handoff conversations --json
 //     { "conversations": CONVERSATION[] }                      newest first
-//     CONVERSATION = { "id": "thr_…", "messages": 3, "unread": 1, "last": MESSAGE & { "preview": string | null } }
+//     CONVERSATION = { "id": "thr_…", "messages": 3, "unread": 1, "channel": false, "last": MESSAGE & { "preview": string | null } }
+//     channel is true for a channel that an agent here holds an end of (rule A-21).
 //
 //   handoff conversations <thread-id> --json
 //     { "id": "thr_…", "messages": (MESSAGE & { "body": string | null })[] }      oldest first
@@ -61,6 +62,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { loadEnds } from "./channels.ts";
 import { listInbox } from "./inbox.ts";
 import { MESSAGE_ID, openAs, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
 import { api, Exit, EXIT, flag, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, settle, withLock, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
@@ -174,7 +176,7 @@ function preview(text: string): string {
 }
 
 type Described = ReturnType<typeof described>;
-type Listed = { id: string; messages: number; unread: number; last: Described & { preview: string | null } };
+type Listed = { id: string; messages: number; unread: number; channel: boolean; last: Described & { preview: string | null } };
 type Shown = Described & { body: string | null };
 
 /** What a sender or the relay wrote, which is everything here but times and counts, without what changes what a terminal shows. */
@@ -315,6 +317,7 @@ export async function conversations(args: Args): Promise<void> {
 
   const threads = new Map<string, Seen[]>();
   for (const s of all) threads.set(s.thread, [...(threads.get(s.thread) ?? []), s]);
+  const channels = new Set(loadEnds().map((end) => end.channel));
   const listed: Listed[] = [...threads]
     // A signed time has whole seconds. Within one second the ids decide, which start with the sender's time in milliseconds.
     .sort(([, a], [, b]) => b.at(-1)!.at - a.at(-1)!.at || b.at(-1)!.id.localeCompare(a.at(-1)!.id))
@@ -325,6 +328,7 @@ export async function conversations(args: Args): Promise<void> {
         id,
         messages: messages.length,
         unread: messages.filter((s) => s.one.reader !== undefined && s.one.info.state !== "read").length,
+        channel: channels.has(id),
         last: { ...described(last), preview: body === null ? null : preview(body) },
       };
     });

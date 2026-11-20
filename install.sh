@@ -424,9 +424,6 @@ if [ -n "$JOIN" ]; then
   setup_relay="${SIGN_IN_RELAY:-$RELAY}"
   if [ -n "$setup_relay" ] && [ ! -e "$DIR/config.json" ]; then set -- "$@" --relay "$setup_relay"; fi
   "$DIR/bin/handoff" "$@"
-  if [ -n "$HARNESS" ] && [ "$HARNESS" != claude ] && [ "$HARNESS" != codex ] && [ "$HARNESS" != openclaw ]; then
-    echo "The client cannot tell by itself that it runs in $HARNESS, so add --harness $HARNESS to every handoff command from it."
-  fi
 elif [ -e "$DIR/config.json" ]; then
   # An update. The account and its agents are already here.
   echo "This machine is already set up. An AI on it that has no agent of its own yet gets one with: $DIR/bin/handoff agents add"

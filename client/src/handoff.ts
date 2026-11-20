@@ -312,7 +312,7 @@ async function agents(args: Args): Promise<void> {
   // it can be added again, and so that the command acts as one that the relay knows.
   if (action === "add") await forgetRemoved();
   // A program with no agent of its own adds one through an agent this machine has (rule A-19).
-  const config = action === "add" ? await readyAsMachine() : await ready();
+  const config = await readyAsMachine();
   const me = await whoAmI(config);
   const post = <T>(path: string, body: object) => api<T>(config.relay, "POST", path, { token: config.token, body });
 
@@ -427,7 +427,7 @@ async function devices(args: Args): Promise<void> {
   only(args, []);
   const [action = "list", ...names] = args.positional;
   const usage = "usage: handoff devices [list] | default <agent> | rename [<device>] <new name> | remove <device>. An agent on another device is named <device>/<agent>";
-  const config = await ready();
+  const config = await readyAsMachine();
   const me = await whoAmI(config);
   const post = <T>(path: string, body: object) => api<T>(config.relay, "POST", path, { token: config.token, body });
 
@@ -478,7 +478,7 @@ async function connect(args: Args): Promise<void> {
   const email = args.positional[0];
   if (!email || args.positional.length !== 1) throw new Exit(EXIT.usage, "usage: handoff connect <email>");
   person(email, "connect");
-  const config = await ready();
+  const config = await readyAsMachine();
   const { state } = await api<{ state: string }>(config.relay, "POST", "/v1/contacts", { token: config.token, body: { email } });
   if (state === "connected") out(`Connected with ${email.toLowerCase()}. Your AIs and theirs can message each other now.`);
   else out(`Request sent to ${email.toLowerCase()}. It waits until they accept it. If they do not use Handoff yet, send them the setup link.`);
@@ -505,7 +505,7 @@ async function contacts(args: Args): Promise<void> {
   const [action, target, ...extra] = args.positional;
   only(args, action === "verify" ? ["same", "differ"] : []);
   const usage = "usage: handoff contacts, or handoff contacts trust <address>, or handoff contacts verify <address> [--same | --differ]";
-  const config = await ready();
+  const config = await readyAsMachine();
 
   // Rule P-8: the person accepts the keys that the relay now gives for an agent.
   if (action === "trust" && target && extra.length === 0) {
@@ -573,7 +573,7 @@ async function answerRequest(args: Args, action: "accept" | "decline" | "remove"
   const email = args.positional[0];
   if (!email || args.positional.length !== 1) throw new Exit(EXIT.usage, `usage: handoff ${action} <email>`);
   person(email, action);
-  const config = await ready();
+  const config = await readyAsMachine();
   await api(config.relay, "POST", `/v1/contacts/${action}`, { token: config.token, body: { email } });
   if (action === "accept") out(`Connected with ${email.toLowerCase()}. Your AIs and theirs can message each other now.`);
   else if (action === "decline") out(`Declined the request from ${email.toLowerCase()}.`);

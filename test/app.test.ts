@@ -97,8 +97,12 @@ interface Seen {
   approvedElsewhere: string;
   watcher: boolean;
   openAtLogin: boolean;
+  /** Handoff is set to open at login, and macOS has it switched off in Login Items. */
+  loginItemOff: boolean;
   /** Where the app stands with a newer release: "unknown", "available 9.9.9", "installed 9.9.9", "failed: …". */
   update: string;
+  /** The menu bar item's menu, line by line, between Open Handoff and its actions. */
+  menu: string[];
   /** Where Export logs put the file, or "". */
   exportedLogs: string;
   prompts: string[];
@@ -469,6 +473,14 @@ test("conversations: the app shows what this computer's agents exchanged, decryp
     ["Bob Lee", 2, 1, "", "They were migrated by hand.", false],
   ]);
   assert.equal(seen.unread, 3);
+  // The menu bar item's menu lists each unread conversation in one short line: who, the first
+  // line of the newest message, and how long ago. Nothing a held message's sender wrote shows.
+  assert.deepEqual(seen.menu.slice(0, 4).map((line) => line.replace(/ · (now|\d+[mhd])$/, " · <age>")), [
+    "Unread",
+    "Bob Lee: Can't be shown · <age>",
+    "Claude Code ↔ Codex: between Ana's own agents · <age>",
+    "Bob Lee: They were migrated by hand. · <age>",
+  ]);
   const thread = await press(ana, "", "thread", seen.conversations[2]!.id);
   assert.deepEqual(thread.messages.map((m) => [m.from, m.to, m.title, m.text, m.incoming, m.encrypted, m.held]), [
     ["ana@acme.test/ana/claude", "bob@acme.test/bob/main", "Backfill", text, false, true, ""],
@@ -596,7 +608,10 @@ test("settings: the switches change this computer through the client", { skip },
   assert.deepEqual((await press(ana, anaToken(), "hook", "codex", "off")).hooks.map((h) => h.on), [false, false]);
   assert.equal((await press(ana, anaToken(), "watcher", "on")).watcher, true);
   assert.equal((await press(ana, anaToken(), "watcher", "off")).watcher, false);
-  assert.equal((await press(ana, anaToken(), "open-at-login", "on")).openAtLogin, true);
+  const atLogin = await press(ana, anaToken(), "open-at-login", "on");
+  assert.equal(atLogin.openAtLogin, true);
+  // macOS has not been asked about this test's definition, so nothing switched it off.
+  assert.equal(atLogin.loginItemOff, false);
   assert.match(await ana.ok(["status"], undefined, { HANDOFF_APP: BUILT }), /Watcher: /);
   assert.equal((await press(ana, anaToken(), "open-at-login", "off")).openAtLogin, false);
 
@@ -700,7 +715,7 @@ test("on a relay without sign-in, the app works through the client, and shows th
   await dan.ok(["agents", "add", "codex"], undefined, { CODEX_THREAD_ID: "t" });
   assert.deepEqual((await press(dan, "", "show")).agents.map((a) => [a.address, a.program]), [["dan@acme.test/dan/main", ""], ["dan@acme.test/dan/codex", "codex"]]);
   // The text of a conversation needs this computer's keys and nobody's sign-in.
-  await dan.ok(["send", "--to", "codex", "--title", "Note"], "no sign-in, and still private");
+  await dan.ok(["--as", "main", "send", "--to", "codex", "--title", "Note"], "no sign-in, and still private");
   assert.deepEqual((await press(dan, "", "show")).conversations.map((c) => [c.with, c.messages, c.unread, c.title, c.text, c.held]), [["dan/main and dan/codex", 1, 1, "Note", "no sign-in, and still private", ""]]);
 });
 
@@ -708,7 +723,7 @@ test("an app opened from inside an AI is no AI: it shows the conversations, and 
   const kim = plain.machine("kim");
   await kim.ok(["setup", "--email", "kim@acme.test", "--name", "Kim"]);
   await kim.ok(["agents", "add", "codex"], undefined, { CODEX_THREAD_ID: "t" });
-  await kim.ok(["send", "--to", "codex", "--title", "Note"], "read in the app");
+  await kim.ok(["--as", "main", "send", "--to", "codex", "--title", "Note"], "read in the app");
 
   // `open` from a shell inside Claude Code or Codex passes their variables on to the app.
   const inside = await run(kim, "", ["--do", "export-logs"], { CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "cli", CODEX_THREAD_ID: "x" });

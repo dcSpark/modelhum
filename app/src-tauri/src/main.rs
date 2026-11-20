@@ -23,6 +23,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod client;
+mod login_item;
 mod logs;
 mod net;
 mod notices;
@@ -96,8 +97,8 @@ pub fn one_action() -> bool {
 pub enum Told {
     /// A notification was clicked, or the app was asked for a section.
     Show { section: String },
-    /// The tray's Check for Updates.
-    CheckUpdates,
+    /// A row of the tray's menu was clicked, by its id.
+    Menu { id: String },
     /// A sign-in service came back to the app, with the address it came back on.
     Callback { url: String },
 }
@@ -250,6 +251,17 @@ fn tray(app: AppHandle, shows: tray::Shows) -> Result<(), String> {
     tray::set(&app, shows).map_err(|problem| problem.to_string())
 }
 
+/// Handoff is set to open at login, and macOS keeps it from doing so (login_item.rs).
+#[tauri::command]
+fn login_item_off() -> bool {
+    login_item::switched_off()
+}
+
+#[tauri::command]
+fn open_login_items() {
+    login_item::open_settings();
+}
+
 #[tauri::command]
 async fn ask_for_notices() {
     if notices::live() {
@@ -348,6 +360,8 @@ fn main() {
             ask_for_notices,
             notices_off,
             open_notice_settings,
+            login_item_off,
+            open_login_items,
             reopen,
             finish
         ])

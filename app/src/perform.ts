@@ -37,7 +37,7 @@
 // The exit code is 3 when the action left a problem for the person, and 1 when the action or
 // what it names is unknown.
 
-import { counterpart, linkCode, onDevice, problemText, updateSummary, type AppModel } from "./model.ts";
+import { counterpart, linkCode, menuLines, onDevice, problemText, updateSummary, type AppModel } from "./model.ts";
 import type { Message } from "./types.ts";
 
 /** What a run with --do ends with. */
@@ -216,6 +216,7 @@ export function seen(model: AppModel): Record<string, unknown> {
     unconnected: model.unconnectedHere,
     watcher: status?.watcher.service ?? false,
     openAtLogin: status?.menu.atLogin ?? false,
+    loginItemOff: state.loginItemOff,
     update: updateSummary(state.update),
     exportedLogs: state.exportedLogs ?? "",
     prompts: (state.config?.install?.prompts ?? []).map((p) => p.id),
@@ -229,6 +230,8 @@ export function seen(model: AppModel): Record<string, unknown> {
     // The device that Devices shows, and the sheet on show over it: addDevice, approve, addAI, or "".
     selectedDevice: model.shownDevice?.name ?? "",
     sheet: model.devicesSheet ?? "",
+    // The tray's menu, line by line, between Open Handoff and its actions.
+    menu: menuLines(model.menuList),
     // The line in Add an AI, with its code, and the codes that wait.
     aiLine: model.aiLine ?? "",
     waitingCodes: state.waitingCodes.map((code) => ({ device: code.device ?? "", lasting: code.expires === null })),

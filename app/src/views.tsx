@@ -1351,6 +1351,15 @@ function Settings() {
           </div>
         )}
         <Switch label="Open Handoff at login" on={status?.menu.atLogin ?? false} change={(on) => void model.setOpenAtLogin(on)} />
+        {state.loginItemOff && status?.menu.atLogin === true && (
+          <div className="row">
+            <span className="warn">Handoff is switched off in Login Items in System Settings, so it does not open at login. Switch it on there, under Allow in the Background.</span>
+            <span className="spacer" />
+            <button type="button" className="button quiet" onClick={() => void model.backend.openLoginItems()}>
+              Open Login Items
+            </button>
+          </div>
+        )}
       </Card>
 
       <Card>

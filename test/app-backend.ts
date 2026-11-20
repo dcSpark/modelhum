@@ -183,6 +183,11 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
       return false;
     },
     async openNoticeSettings() {},
+    // macOS has not been asked about a test's definition, so nothing switched it off.
+    async loginItemOff() {
+      return false;
+    },
+    async openLoginItems() {},
     async reopen() {},
     async finish() {},
     listen() {},

@@ -262,8 +262,9 @@ export const unmarked = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entri
  * HANDOFF_AGENT, else the one that belongs to the program the command runs in. A program with
  * none of its own may act as an agent that belongs to no program, such as the one from before
  * agents, and never as another program's, so that what it writes goes out under its own address.
- * A command whose program the client cannot tell acts as the first agent. Null when the program
- * has no agent here that it may act as.
+ * A command whose program the client cannot tell acts as the machine's one agent. On a machine
+ * with several it could be any of them, so it acts as none. Null when the command has no agent
+ * here that it may act as.
  */
 export function actingAgent(stored: Stored): string | null {
   const names = Object.keys(stored.agents);
@@ -275,7 +276,7 @@ export function actingAgent(stored: Stored): string | null {
     return asked;
   }
   const program = harness();
-  if (!program) return names[0]!;
+  if (!program) return names.length === 1 ? names[0]! : null;
   const bound = (name: string) => stored.agents[name]!.for;
   return (
     names.find((name) => bound(name) === program) ??
@@ -285,11 +286,21 @@ export function actingAgent(stored: Stored): string | null {
   );
 }
 
-/** The agent a command acts as. A program with none of its own here is refused (rule A-19). */
+/**
+ * The agent a command that sends or reads acts as. A program with none of its own here is
+ * refused (rule A-19), and so is a command that does not say which of several agents it is.
+ */
 export function pickAgent(stored: Stored): string {
   const own = actingAgent(stored);
   if (own !== null) return own;
-  const program = harness()!;
+  const program = harness();
+  if (!program) {
+    const names = Object.keys(stored.agents);
+    throw new Exit(
+      EXIT.refused,
+      `this machine has the agents ${names.join(", ")}, and this command does not say which one it is. From an AI, add --harness with its program, such as --harness hermes. From a terminal, add --as with the agent, such as --as ${names[0]}.`,
+    );
+  }
   throw new Exit(
     EXIT.refused,
     `this is ${PROGRAMS[program] ?? program}, and it has no agent of its own on this machine. It does not act as another program's agent, so that what it writes goes out under its own address. Give it one with: handoff agents add`,
@@ -297,9 +308,9 @@ export function pickAgent(stored: Stored): string {
 }
 
 /**
- * The agent that a command for the whole machine acts as: the program's own, else the first one.
- * Such a command, like adding a program's agent or installing the hooks, changes nothing that
- * another program writes, so a program with no agent of its own may run it too.
+ * The agent that a command for the person or the whole machine acts as: the program's own, else
+ * the first one. Such a command, like changing agents, devices or contacts, or installing the
+ * hooks, writes no message, so a program with no agent of its own may run it too.
  */
 export const machineAgent = (stored: Stored): string => actingAgent(stored) ?? Object.keys(stored.agents)[0]!;
 

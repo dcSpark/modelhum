@@ -43,23 +43,31 @@ export interface HttpAnswer {
   body: string;
 }
 
+/** A row of the tray's menu. One with an id is a button, whose click comes back as a "menu" event. One without only informs. */
+export interface TrayRow {
+  id: string | null;
+  text: string;
+}
+
 /**
  * What the tray shows. `title` is the number next to the icon, which macOS has room for, or "".
- * `tooltip` says the same in words, for the systems that show no title. `lines` are the lines of
- * the tray's menu that only inform: who is signed in, and what waits.
+ * `tooltip` says the same in words, for the systems that show no title. `groups` are the menu's
+ * groups between Open Handoff and its own actions, each after a separator: who is signed in, and
+ * what waits for the person. `atLogin` ticks Open at Login.
  */
 export interface Tray {
   title: string;
   tooltip: string;
-  lines: string[];
+  groups: TrayRow[][];
+  atLogin: boolean;
 }
 
 /** Something that reaches the window from outside it. */
 export type AppEvent =
-  /** A notification was clicked, or the tray asked for a section. */
+  /** A notification was clicked, or the app was asked for a section. */
   | { kind: "show"; section: string }
-  /** The tray's Check for Updates. */
-  | { kind: "check-updates" }
+  /** A row of the tray's menu was clicked, by its id. */
+  | { kind: "menu"; id: string }
   /** A sign-in service came back to the app, with the address it came back on. */
   | { kind: "callback"; url: string };
 
@@ -93,6 +101,10 @@ export interface Backend {
   noticesOff(): Promise<boolean>;
   /** Opens the system's settings where Handoff's notifications are switched on and off. */
   openNoticeSettings(): Promise<void>;
+  /** Handoff is set to open at login, and macOS keeps it from doing so until the person allows it in Login Items. Elsewhere false. */
+  loginItemOff(): Promise<boolean>;
+  /** Opens Login Items in System Settings, on macOS. */
+  openLoginItems(): Promise<void>;
   /** After an update: starts the app that was installed, and ends this one. */
   reopen(): Promise<void>;
   /** Ends a run that did one action: prints `out` and `err`, and exits with `code`. */

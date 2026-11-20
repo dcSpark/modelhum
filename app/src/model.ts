@@ -10,7 +10,7 @@
 // Nothing here draws, and nothing here knows the program around the window: that is Backend. So
 // the tests run this file as it is, in Node, with a stand-in for that program.
 
-import type { AppEvent, Backend, Launch, Output, Platform, Tray } from "./backend.ts";
+import type { AppEvent, Backend, Launch, Output, Platform, Tray, TrayRow } from "./backend.ts";
 import { ClerkSignIn } from "./signin.ts";
 import {
   clientStatus,
@@ -34,6 +34,7 @@ import {
   type InviteCode,
   type LinkRequest,
   type Message,
+  type Person,
   type Reader,
   type RelayConfig,
   type Side,
@@ -234,6 +235,68 @@ export function conversationTitle(message: Message): string {
 
 const startOfDay = (at: Date): number => new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
 
+/** A conversation in the tray's menu, and the one it opens. */
+export interface MenuRow {
+  text: string;
+  thread: string;
+}
+
+/**
+ * What the tray's menu lists, a few rows of each group at most, so the menu stays small: the
+ * channels that this computer's agents hold, the other conversations with unread messages, the
+ * contact requests that wait, and a newer release once one is out.
+ */
+export interface MenuList {
+  channels: MenuRow[];
+  moreChannels: number;
+  unread: MenuRow[];
+  moreUnread: number;
+  requests: string[];
+  moreRequests: number;
+  update: string | null;
+}
+
+const MENU_ROWS = 3;
+
+export function menuList(conversations: Conversation[], waiting: Person[], update: UpdateState, now: number): MenuList {
+  const channels = conversations.filter((conversation) => conversation.channel);
+  const unread = conversations.filter((conversation) => !conversation.channel && conversation.unread > 0);
+  return {
+    // In Channels a dot marks the ones with unread messages. Everything in Unread has some.
+    channels: channels.slice(0, MENU_ROWS).map((conversation) => ({ text: (conversation.unread > 0 ? "● " : "") + menuLine(conversation, now), thread: conversation.id })),
+    moreChannels: Math.max(0, channels.length - MENU_ROWS),
+    unread: unread.slice(0, MENU_ROWS).map((conversation) => ({ text: menuLine(conversation, now), thread: conversation.id })),
+    moreUnread: Math.max(0, unread.length - MENU_ROWS),
+    requests: waiting.slice(0, MENU_ROWS).map((person) => `${person.name || person.email} wants to connect`),
+    moreRequests: Math.max(0, waiting.length - MENU_ROWS),
+    update: update.kind === "available" ? `Update to ${update.latest}` : null,
+  };
+}
+
+/** "N more in Handoff…" under a group that has more than it shows. */
+export const moreLine = (count: number): string => `${count} more in Handoff…`;
+
+/** The menu's lines between Open Handoff and its actions, in order, as the tests read them. */
+export function menuLines(list: MenuList): string[] {
+  const group = (title: string, rows: MenuRow[], more: number) => (rows.length === 0 ? [] : [title, ...rows.map((row) => row.text), ...(more > 0 ? [moreLine(more)] : [])]);
+  return [...group("Channels", list.channels, list.moreChannels), ...group("Unread", list.unread, list.moreUnread), ...list.requests, ...(list.moreRequests > 0 ? [moreLine(list.moreRequests)] : []), ...(list.update !== null ? [list.update] : [])];
+}
+
+/** "Claude Code ↔ Grok: We moved the retries to… · 2m": who, the first line of the newest message, and how long ago it came. Nothing a held message's sender wrote. */
+function menuLine(conversation: Conversation, now: number): string {
+  const message = conversation.last;
+  let first: string;
+  if ("held" in message.content) first = "Can't be shown";
+  else first = message.content.text.split(/\r?\n/).map((line) => line.trim()).find((line) => line !== "") ?? message.content.title;
+  // The two AIs of a conversation between the person's own agents, without their devices, else the other person.
+  const ai = (side: Side) => (side.agent === null ? "a removed agent" : aiName(null, side.agent));
+  const who = message.from.email === message.to.email ? [ai(message.from), ai(message.to)].sort().join(" ↔ ") : counterpart(message);
+  const clipped = first.length <= 40 ? first : `${first.slice(0, 39).trimEnd()}…`;
+  const seconds = Math.max(0, Math.floor((now - message.at) / 1000));
+  const age = seconds < 60 ? "now" : seconds < 3600 ? `${Math.floor(seconds / 60)}m` : seconds < 86_400 ? `${Math.floor(seconds / 3600)}h` : `${Math.floor(seconds / 86_400)}d`;
+  return `${who}: ${clipped} · ${age}`;
+}
+
 /** When, as short as a list row allows: the time today, then Yesterday, the weekday within a week, and the date before that. */
 export function shortTime(at: number, now: number = Date.now()): string {
   const [when, today] = [new Date(at), new Date(now)];
@@ -387,6 +450,8 @@ export interface State {
   accountAgents: AgentAddress[];
   /** The person switched Handoff's notifications off in the system's settings, so the watcher's news about a message shows only as the number in the tray. */
   noticesOff: boolean;
+  /** Handoff is set to open at login, and is switched off in Login Items in macOS's settings. */
+  loginItemOff: boolean;
   update: UpdateState;
   /** Whether the client is setting this computer up, and waits for the person to approve it in the browser. */
   settingUp: boolean;
@@ -444,6 +509,7 @@ export class AppModel {
     signingIn: false,
     accountAgents: [],
     noticesOff: false,
+    loginItemOff: false,
     update: { kind: "unknown" },
     settingUp: false,
     approval: null,
@@ -470,6 +536,7 @@ export class AppModel {
   private lastRefresh: string | null = null;
   private readonly watchers = new Set<() => void>();
   private timer: ReturnType<typeof setInterval> | null = null;
+  private updateTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(backend: Backend) {
     this.backend = backend;
@@ -527,11 +594,43 @@ export class AppModel {
     const messages = unread === 0 ? "No unread messages" : `${unread} unread message${unread === 1 ? "" : "s"}`;
     const requests = waiting > 0 ? `${waiting} contact request${waiting === 1 ? "" : "s"} waiting` : null;
     const count = unread + waiting;
+    const list = this.menuList;
+    // A row's id says what its click does. "show:" ones open the window, on what they name.
+    const conversations = (title: string, rows: MenuRow[], more: number, which: string): TrayRow[][] =>
+      rows.length === 0 ? [] : [[{ id: null, text: title }, ...rows.map((row) => ({ id: `show:thread:${row.thread}`, text: row.text })), ...(more > 0 ? [{ id: `show:conversations:${which}`, text: moreLine(more) }] : [])]];
+    const waits = [
+      ...list.requests.map((text, index) => ({ id: `show:people:${index}`, text })),
+      ...(list.moreRequests > 0 ? [{ id: "show:people:more", text: moreLine(list.moreRequests) }] : []),
+      ...(list.update !== null ? [{ id: "update", text: list.update }] : []),
+    ];
     return {
       title: count > 0 ? String(count) : "",
       tooltip: count > 0 ? `Handoff: ${[unread > 0 ? messages : null, requests].filter(Boolean).join(", ")}` : "Handoff",
-      lines: [...(email ? [email] : []), messages, ...(requests ? [requests] : [])],
+      groups: [...(email ? [[{ id: null, text: email }]] : []), ...conversations("Channels", list.channels, list.moreChannels, "channels"), ...conversations("Unread", list.unread, list.moreUnread, "unread"), ...(waits.length > 0 ? [waits] : [])],
+      atLogin: this.state.status?.menu.atLogin ?? false,
     };
+  }
+
+  /** What the tray's menu lists of what waits for the person, made from what the app already knows. */
+  get menuList(): MenuList {
+    return menuList(this.state.conversations, this.state.people.incoming, this.state.update, Date.now());
+  }
+
+  /** A row of the tray's menu was clicked. */
+  private async menuClicked(id: string): Promise<void> {
+    const [kind, what, ...rest] = id.split(":");
+    if (kind === "show") {
+      this.set({ onboarding: false });
+      if (what === "thread") {
+        this.set({ section: "conversations" });
+        return this.select(rest.join(":"));
+      }
+      if (what === "people") return this.set({ section: "people" });
+      if (what === "add-ai") return this.set({ section: "devices", addingAI: true });
+      return this.set({ section: "conversations" });
+    }
+    if (id === "update") return this.installUpdate();
+    if (id === "open-at-login") return this.setOpenAtLogin(!(this.state.status?.menu.atLogin ?? false));
   }
 
   /** Leaves the setup screen for the window's sections, on the person's computers. */
@@ -684,6 +783,9 @@ export class AppModel {
     await this.refresh();
     if (launch.mode === "window" || launch.mode === "background") {
       this.timer = setInterval(() => void this.refresh(), 20_000);
+      // The tray's menu offers a newer release once one is out, so the app looks once a day.
+      void this.checkForUpdates();
+      this.updateTimer = setInterval(() => void this.checkForUpdates(), 24 * 60 * 60 * 1000);
       // With the watcher on, its notifications are shown as this app. The system asks the person about that once.
       if (this.state.status?.watcher.service === true) await this.backend.askForNotices();
     }
@@ -692,7 +794,9 @@ export class AppModel {
   /** Stops looking again every 20 seconds. */
   stop(): void {
     if (this.timer !== null) clearInterval(this.timer);
+    if (this.updateTimer !== null) clearInterval(this.updateTimer);
     this.timer = null;
+    this.updateTimer = null;
   }
 
   private get relayHost(): string {
@@ -709,9 +813,8 @@ export class AppModel {
       case "show":
         if (isSection(event.section)) this.set({ section: event.section });
         return this.refresh();
-      case "check-updates":
-        this.set({ section: "settings" });
-        return this.checkForUpdates();
+      case "menu":
+        return this.menuClicked(event.id);
       case "callback":
         try {
           await this.clerk?.callback(event.url);
@@ -755,7 +858,7 @@ export class AppModel {
 
   async refresh(): Promise<void> {
     await this.readStatus();
-    this.set({ noticesOff: await this.backend.noticesOff() });
+    this.set({ noticesOff: await this.backend.noticesOff(), loginItemOff: await this.backend.loginItemOff() });
     const status = this.state.status;
     if (this.state.signedIn) {
       try {
@@ -967,8 +1070,8 @@ export class AppModel {
       }
       return this.refresh();
     }
-    // An agent is removed by another one. For the agent the app acts as, that is another agent on this computer.
-    if (!status || !agent.here || agent.name !== status.you) return this.runClient(["agents", "remove", onDevice(agent)]);
+    // An agent is removed by another one. For one on this computer, that is another agent on this computer.
+    if (!status || !agent.here) return this.runClient(["agents", "remove", onDevice(agent)]);
     const other = status.agents.find((a) => a.here && a.name !== agent.name)?.name;
     if (!other) return this.set({ problem: `This is the only agent on ${here(this.platform)}. Add another one first, then remove this one.` });
     return this.runClient(["--as", other, "agents", "remove", onDevice(agent)]);
@@ -1204,7 +1307,15 @@ export class AppModel {
   async setOpenAtLogin(on: boolean): Promise<void> {
     // Changing "open at login" from inside the app only writes or removes the definition.
     const result = await this.backend.client(["menu", on ? "install" : "uninstall"], { onlyFiles: true });
-    if (result.code !== 0) this.set({ problem: complaint(result) });
+    const off = await this.backend.loginItemOff();
+    this.set({ loginItemOff: off });
+    // macOS asks the person on its own page, which Settings shows under the switch. A run for a
+    // test opens no settings.
+    if (on && off) {
+      if (this.launch.mode === "window" || this.launch.mode === "background") await this.backend.openLoginItems();
+    } else if (result.code !== 0) {
+      this.set({ problem: complaint(result) });
+    }
     await this.refresh();
   }
 

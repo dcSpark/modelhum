@@ -47,8 +47,8 @@ const powershellAddress = (url: string) => /^[a-z0-9.:/_~-]+$/i.test(url) ? url 
 export const windowsSetupCommand = (install: string, base: string): string => `${install}; & "$env:USERPROFILE\\.handoff\\bin\\handoff.exe" setup --relay ${powershellAddress(base)}`;
 
 /**
- * The line a person pastes into each program. A program that cannot tell the client which one
- * it is gets told to say so, so that its messages come from its own agent.
+ * The line a person pastes into each program. A program that cannot tell the client which one it
+ * is says so at setup, so that its agent is named after it.
  */
 export function installPrompts(install: string, windows: string | null = null): InstallPrompt[] {
   return HARNESSES.map((harness) => ({
@@ -58,7 +58,7 @@ export function installPrompts(install: string, windows: string | null = null): 
       `Set up Handoff for me. Run \`${install}\` and follow what it prints.` +
       // An AI on Windows may have no sh to run the line above in.
       (windows === null ? "" : ` On Windows without sh, run \`${windows}\` in PowerShell instead.`) +
-      (harness.knowsItself ? "" : ` You are running in ${harness.name}, so add \`--harness ${harness.id}\` to every handoff command.`),
+      (harness.knowsItself ? "" : ` You are running in ${harness.name}, so add \`--harness ${harness.id}\` to handoff setup.`),
   }));
 }
 

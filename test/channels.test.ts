@@ -38,6 +38,9 @@ test("a channel still sends to its verified peer after the last message expires"
   const next = await computer.ok(["send"], "After expiry", left);
   assert.match(next, new RegExp(`on the channel ${id}`));
   assert.equal(wrapped(await computer.ok(["read", messageId(next)], undefined, right)), "After expiry");
+  // The person's view marks the channel's conversation, which the app's menu lists, and no other.
+  const listed = (JSON.parse(await computer.ok(["conversations", "--json"])) as { conversations: { id: string; channel: boolean }[] }).conversations;
+  assert.deepEqual(listed.map((c) => [c.id === id, c.channel]), [[true, true], [false, false]]);
   const back = await computer.ok(["send"], "Still connected", right);
   assert.equal(wrapped(await computer.ok(["read", messageId(back)], undefined, left)), "Still connected");
 });

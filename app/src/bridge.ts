@@ -28,6 +28,8 @@ export function bridgeBackend(run: string): Backend {
     askForNotices: ask("askForNotices"),
     noticesOff: ask("noticesOff"),
     openNoticeSettings: ask("openNoticeSettings"),
+    loginItemOff: ask("loginItemOff"),
+    openLoginItems: ask("openLoginItems"),
     reopen: ask("reopen"),
     finish: ask("finish"),
     // Nothing reaches a page from outside it.

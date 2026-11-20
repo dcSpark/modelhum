@@ -4,7 +4,7 @@
 
 use serde::Deserialize;
 use tauri::image::Image;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{AppHandle, Wry};
 
@@ -12,40 +12,57 @@ use crate::{show_window, tell, Told};
 
 const ID: &str = "handoff";
 
-/// What the window says the tray shows (Tray in app/src/backend.ts).
+/// A row of the menu (TrayRow in app/src/backend.ts). One with an id is a button, whose click the
+/// window hears. One without only informs.
 #[derive(Deserialize)]
+pub struct Row {
+    id: Option<String>,
+    text: String,
+}
+
+/// What the window says the tray shows (Tray in app/src/backend.ts).
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct Shows {
     /// The number next to the icon, where the system has room for one, or "".
     title: String,
     tooltip: String,
-    /// The lines of the menu that only inform: who is signed in, and what waits.
-    lines: Vec<String>,
+    /// The groups between Open Handoff and the menu's own actions: who is signed in, and what waits.
+    groups: Vec<Vec<Row>>,
+    /// Whether Open at Login is ticked.
+    at_login: bool,
 }
 
-fn menu(app: &AppHandle, lines: &[String]) -> tauri::Result<Menu<Wry>> {
+fn menu(app: &AppHandle, shows: &Shows) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::new(app)?;
     menu.append(&MenuItem::with_id(app, "open", "Open Handoff", true, None::<&str>)?)?;
-    menu.append(&PredefinedMenuItem::separator(app)?)?;
-    for line in lines {
-        menu.append(&MenuItem::new(app, line, false, None::<&str>)?)?;
-    }
-    if !lines.is_empty() {
+    for group in &shows.groups {
         menu.append(&PredefinedMenuItem::separator(app)?)?;
+        for row in group {
+            match &row.id {
+                Some(id) => menu.append(&MenuItem::with_id(app, id.as_str(), &row.text, true, None::<&str>)?)?,
+                None => menu.append(&MenuItem::new(app, &row.text, false, None::<&str>)?)?,
+            }
+        }
     }
-    menu.append(&MenuItem::with_id(app, "updates", "Check for Updates…", true, None::<&str>)?)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&MenuItem::with_id(app, "show:add-ai", "Add an AI…", true, None::<&str>)?)?;
+    menu.append(&CheckMenuItem::with_id(app, "open-at-login", "Open at Login", true, shows.at_login, None::<&str>)?)?;
     menu.append(&MenuItem::with_id(app, "quit", "Quit Handoff", true, None::<&str>)?)?;
     Ok(menu)
 }
 
 pub fn make(app: &AppHandle) -> tauri::Result<TrayIcon> {
-    let mut tray = TrayIconBuilder::with_id(ID).tooltip("Handoff").menu(&menu(app, &["No unread messages".to_string()])?).on_menu_event(|app, event| match event.id().as_ref() {
+    let mut tray = TrayIconBuilder::with_id(ID).tooltip("Handoff").menu(&menu(app, &Shows::default())?).on_menu_event(|app, event| match event.id().as_ref() {
         "open" => show_window(app),
-        "updates" => {
-            show_window(app);
-            tell(app, Told::CheckUpdates);
-        }
         "quit" => app.exit(0),
-        _ => {}
+        // The window says what each row does. One that opens the window on something says so by its id.
+        id => {
+            if id.starts_with("show:") {
+                show_window(app);
+            }
+            tell(app, Told::Menu { id: id.to_string() });
+        }
     });
     if cfg!(target_os = "macos") {
         // One ink that the menu bar tints, as its other items are.
@@ -66,10 +83,10 @@ pub fn make(app: &AppHandle) -> tauri::Result<TrayIcon> {
     tray.build(app)
 }
 
-/// Sets the number, the tooltip and the menu's lines. A run without a tray, as for one action, has nothing to set.
+/// Sets the number, the tooltip and the menu. A run without a tray, as for one action, has nothing to set.
 pub fn set(app: &AppHandle, shows: Shows) -> tauri::Result<()> {
     let Some(tray) = app.tray_by_id(ID) else { return Ok(()) };
-    tray.set_menu(Some(menu(app, &shows.lines)?))?;
+    tray.set_menu(Some(menu(app, &shows)?))?;
     // Windows has no place for a title next to the icon, and says so with an error.
     let _ = tray.set_title(if shows.title.is_empty() { None } else { Some(&shows.title) });
     let _ = tray.set_tooltip(Some(&shows.tooltip));

@@ -145,8 +145,6 @@ export interface ClientStatus {
   name: string | null;
   /** This computer's device name. On one that is not set up, the name it would take. */
   device: string;
-  /** The agent that the client acts as when the app runs it. */
-  you: string | null;
   /** Unread messages across this computer's agents. */
   unread: number;
   agents: StatusAgent[];
@@ -172,7 +170,6 @@ export const clientStatus = shape<ClientStatus>({
   email: maybe(text),
   name: maybe(text),
   device: text,
-  you: maybe(text),
   unread: count,
   agents: list(shape<StatusAgent>({ name: text, device: text, address: text, here: flag, program: maybe(text), unread: maybe(count), default: maybe(flag), deviceDefault: maybe(flag) })),
   contacts: list(person),
@@ -253,10 +250,12 @@ export interface Conversation {
   messages: number;
   /** The messages for this computer's agents that they have not read. */
   unread: number;
+  /** A channel that an agent on this computer holds an end of (rule A-21). */
+  channel: boolean;
   last: Message;
 }
 
-export const conversationList = shape<{ conversations: Conversation[] }>({ conversations: list(shape<Conversation>({ id: text, messages: count, unread: count, last: message })) });
+export const conversationList = shape<{ conversations: Conversation[] }>({ conversations: list(shape<Conversation>({ id: text, messages: count, unread: count, channel: flag, last: message })) });
 export const conversationDetail = shape<{ messages: Message[] }>({ messages: list(message) });
 
 /** What `handoff update --check --json` prints. */
