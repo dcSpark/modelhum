@@ -2,12 +2,13 @@
 
 ## Nothing may appear on the person's screen
 
-The person works on this Mac while you do. Do not open a window, a menu bar item, or a browser on it.
+The person works on this computer while you do. Do not open a window, an item in the tray or the menu bar, or a browser on it.
 
-- **Never start the Handoff macOS app here.** Not by running it, and not through a test. `test/app.test.ts` starts the real app, so it is skipped unless `HANDOFF_APP_TESTS=1` is set. Do not set it on a person's machine. The "Handoff app (macOS)" job in CI sets it, and that is where those tests run. To check a change to `app/`, push and read that job. On dcSpark's own Mac, which may be a person's too, that job runs them only when the repository variable `HANDOFF_APP_TESTS_ON_OWN_MAC` is `yes`. Without it the job builds the app and warns that its tests did not run.
+- **Never start the Handoff app here.** Not by running it, in any of its modes, and not through a test. With `HANDOFF_APP_TESTS=1`, `test/app.test.ts` starts the built app. Do not set it on a person's machine. CI sets it where nobody looks at the screen: see the jobs that build the app in `.github/workflows/build.yml`. On dcSpark's own Mac, which may be a person's too, the app's tests run only when the repository variable `HANDOFF_APP_TESTS_ON_OWN_MAC` is `yes`. To check a change to `app/src-tauri`, push and read those jobs.
+- **The app's window is checked without the app.** `test/app.test.ts` runs the app's own code in Node, and draws the window in headless Chrome, with a stand-in for the program around it (`test/app-backend.ts`). `node test/app-fixture.ts --pictures <folder>` saves pictures of the window to look at. Neither opens anything.
 - **A browser is headless Chrome, always.** For example `chrome --headless=new --remote-debugging-port=<port>`, driven over the DevTools protocol. Do not use a browser with a window, a browser pane, or a preview.
-- Building the app (`sh build-app.sh`) opens nothing and is fine. Starting what it built is not.
-- When you run the tests, a plain `node --test 'test/**/*.test.ts'` is safe: the app tests skip themselves.
+- Building the app (`sh build-app.sh`) opens nothing and is fine. Starting what it built is not. On a Mac, a built `Handoff.app` has the installed app's identifier, and macOS can open it in the installed one's place. So build into a folder outside the repository when you only check that it builds, and delete the bundle afterwards, also the copy under `app/src-tauri/target`.
+- When you run the tests, a plain `node --test 'test/**/*.test.ts'` is safe: it starts no app.
 
 ## Tests never touch the real setup
 

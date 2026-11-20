@@ -1,23 +1,32 @@
 // Starts a relay that trusts the tests' stand-in for Clerk, fills it with a small example, and
-// prints what the Handoff app needs to show it: the relay's address, a token for the person,
-// and the state folder of the Mac that the example is seen from.
+// shows the Handoff app with it, without the app on anyone's screen.
+//
+//   node test/app-fixture.ts --pictures <folder>
+//
+// draws the app's window in headless Chrome, a picture for each section, Add an AI, the setup
+// screen and the sign-in screen, into the folder, and ends. It needs Chrome, and the window built: npm run
+// build, in app. The pictures in app/screens are made this way.
 //
 //   PORT=8797 node test/app-fixture.ts > fixture.json
 //
-// The app shows the example when it is started with these from fixture.json in its environment:
+// keeps the relay running until it is stopped, and prints what a built app needs to show the
+// example: the relay's address, a token for the person, and the state folder of the computer
+// that the example is seen from. The app shows it when it is started with these in its
+// environment, which CI does and an agent on a person's machine does not (AGENTS.md):
 //
 //   HANDOFF_RELAY=<relay>  HANDOFF_APP_PERSON_TOKEN=<person>  HANDOFF_HOME=<home>  HANDOFF_BIN=<bin>
 //
 // The relay cannot read a message, so the example's messages are sent and read by the real
-// client, one state folder for each machine in it. It keeps running until it is stopped. It is
-// for looking at the app.
+// client, one state folder for each machine in it.
 
 import { execFile, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve, sqliteSql } from "../relay/src/node.ts";
+import { fakeClerk, windowBuilt, windowServer } from "./app-backend.ts";
+import { eventually, findChrome, launch } from "./browser.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { BIN, BIN_ARGS, messageId, PROTOCOL_HEADER } from "./harness.ts";
 
@@ -31,7 +40,7 @@ await before.relay.handle(new Request("http://relay/v1/accounts", { method: "POS
   await before.relay.handle(new Request("http://relay/v1/contacts", { method: "POST", headers: { authorization: `Bearer ${dana}`, ...PROTOCOL_HEADER }, body: JSON.stringify({ email: "ana@example.com" }) }));
 });
 
-const { server, relay } = serve({ sql, clerk, installScript: "#!/bin/sh\necho this is the example relay\n", publicUrl: "https://relay.example.com" });
+const { server, relay } = serve({ sql, clerk, installScript: "#!/bin/sh\necho this is the example relay\n", windowsInstallScript: "Write-Output 'this is the example relay'\n", publicUrl: "https://relay.example.com" });
 await new Promise<void>((resolve) => server.listen(Number(process.env.PORT ?? 0), "127.0.0.1", resolve));
 const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
@@ -87,7 +96,7 @@ function machine(device: string) {
     await call(who.token, "POST", "/v1/links/answer", { code, approve: true, address: seen.address, agents: seen.agents.map((a) => a.agent) });
     if ((await done) !== 0) throw new Error(`setup on ${device} failed: ${out}`);
   };
-  return { home, run, setUp };
+  return { home, userHome, env, run, setUp };
 }
 
 const pause = () => new Promise((resolve) => setTimeout(resolve, 15));
@@ -131,5 +140,68 @@ const own = await send(studio, "claude", ["--to", "codex", "--title", "Retry que
 await studio.run("codex", ["read", own]);
 await send(studio, "codex", ["--re", own], "billing-retries, with a 90 second visibility timeout.");
 
-console.log(JSON.stringify({ relay: address, person: ana.token, email: ana.email, name: ana.name, home: studio.home, bin: [BIN, ...BIN_ARGS].join("\n") }));
-for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => process.exit(0));
+// A channel between a Claude Code session and a Codex session on Ana's Mac, and one that waits for its other side.
+const claudeSession = (id: string) => ({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: id });
+const codexSession = (id: string) => ({ CODEX_THREAD_ID: id });
+const connectLine = /\n {2}handoff connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n$/;
+const [, channelAt, channelId] = connectLine.exec(await studio.run(null, ["create-channel-here"], "", claudeSession("review")))!;
+await studio.run(null, ["connect-to-channel", channelAt!, channelId!], "", codexSession("review"));
+await pause();
+await studio.run(null, ["send", "--title", "Review the retry worker"], "Please review the retry worker in billing/retry.ts before the flag goes on for the first tenant.", claudeSession("review"));
+await pause();
+await studio.run(null, ["send", "--title", "Updated draft"], "Looks right. I tightened the backoff and added a test for the 2024 backfill.", codexSession("review"));
+await studio.run(null, ["create-channel-here"], "", claudeSession("deploy"));
+
+const bin = [BIN, ...BIN_ARGS].join("\n");
+const folder = process.argv.indexOf("--pictures") > 0 ? process.argv[process.argv.indexOf("--pictures") + 1] : undefined;
+if (folder === undefined) {
+  console.log(JSON.stringify({ relay: address, person: ana.token, email: ana.email, name: ana.name, home: studio.home, bin }));
+  for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => process.exit(0));
+} else {
+  // The window as Ana has it on her computer, drawn in headless Chrome with a stand-in for the program around it.
+  const chrome = findChrome();
+  if (chrome === null || !windowBuilt()) {
+    console.error(chrome === null ? "the pictures need Chrome, and found none (HANDOFF_CHROME names it)" : "the pictures need the window built: npm run build, in app");
+    process.exit(1);
+  }
+  mkdirSync(folder, { recursive: true });
+  for (const program of [".claude", ".codex", ".hermes"]) mkdirSync(join(studio.userHome, program), { recursive: true });
+  const fresh = machine("new-laptop");
+  mkdirSync(join(fresh.userHome, ".claude"), { recursive: true });
+  const browser = await launch(chrome);
+  const served = await windowServer();
+  const size = { width: 1040, height: 680 };
+  const asAna = { ...studio.env, HANDOFF_APP_PERSON_TOKEN: ana.token, HANDOFF_BIN: bin };
+  const ready = (page: Awaited<ReturnType<typeof browser.open>>) => eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), "the window", 60_000);
+  const save = async (page: Awaited<ReturnType<typeof browser.open>>, name: string) => {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    writeFileSync(join(folder, `${name}.png`), await page.shot());
+    await page.close();
+    console.log(join(folder, `${name}.png`));
+  };
+  for (const section of ["channels", "devices", "people", "settings"]) {
+    const page = await browser.open(served.page(asAna, section, ["show"]), size);
+    await ready(page);
+    await save(page, section);
+  }
+  // Add an AI, with the line and its invite code, which the sheet makes when it opens.
+  const addAI = await browser.open(served.page(asAna, "devices", ["open-add-ai"]), size);
+  await ready(addAI);
+  await eventually(() => addAI.run<boolean>(`document.body.textContent.includes("--join hi_")`), "the line with its code");
+  await save(addAI, "add-an-ai");
+  // A computer that is not set up, signed in, with its request on show to approve.
+  const setup = await browser.open(served.page({ ...fresh.env, HANDOFF_APP_PERSON_TOKEN: person("ana@example.com", "Ana Pérez"), HANDOFF_BIN: bin }, null, ["set-up-here"]), size);
+  await ready(setup);
+  await save(setup, "setup");
+  // The app's own sign-in screen, with a stand-in for the sign-in service.
+  const signIn = await browser.open(served.page({ ...machine("guest").env, HANDOFF_BIN: bin }, null, null, { clerk: fakeClerk(), builtInRelay: address }, "window"), size);
+  await ready(signIn);
+  await signIn.run(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Sign in").click()`);
+  await save(signIn, "sign-in");
+  await browser.close();
+  await served.close();
+  server.closeAllConnections();
+  server.close();
+  sql.close();
+  rmSync(root, { recursive: true, force: true });
+}

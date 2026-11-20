@@ -1,0 +1,282 @@
+// A stand-in for the program around the Handoff app's window, so that the app's own code runs
+// without the app: in Node, and in a page in headless Chrome. Nothing here opens a window.
+//
+// The window asks everything of a Backend (app/src/backend.ts). In the app that is the Rust side.
+// Here it is `standIn`, which runs the real client and asks the real relay of a test, in the
+// environment of one of the test's machines. Two ways use it:
+//
+//   doInNode     runs the app's model as `Handoff --do <action>` does, and gives what it prints
+//   windowServer serves the built window (app/dist) to a browser, with the stand-in behind it,
+//                which is how a picture of the window is taken
+//
+// What only the Rust side does is not checked here: the tray, notifications, the keychain, and
+// the app's own log line at launch. The tests in app.test.ts that need those run against the
+// built app, in CI.
+
+import { spawn } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { extname, join, normalize, sep } from "node:path";
+import type { Backend, HttpAnswer, Launch, Output, Platform } from "../app/src/backend.ts";
+import { AppModel } from "../app/src/model.ts";
+import { runOnce, type Performed } from "../app/src/perform.ts";
+import { signedIn } from "./fake-clerk.ts";
+
+type Environment = Record<string, string | undefined>;
+
+const PLATFORM: Platform = process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : "linux";
+
+/** The variables that AI programs set for the commands they run, which the app removes. The same test as in the app's Rust side. */
+const isAgentVariable = (name: string) => name === "CLAUDECODE" || ["CLAUDE_CODE_", "CODEX_", "OPENCLAW_"].some((prefix) => name.startsWith(prefix));
+
+/**
+ * A stand-in for Clerk's Frontend API, as far as the app's sign-in uses it (app/src/signin.ts):
+ * what it offers, an emailed code, a service's page and the way back from it, the tokens of a
+ * session, and signing out. It is this project's reading of that API, so it checks the app's own
+ * steps and their order, and not Clerk. The tokens it gives are signed as fake-clerk.ts signs
+ * them, which the tests' relay takes for a signed-in person.
+ */
+export function fakeClerk(people: Record<string, string> = {}) {
+  /** The code that the stand-in "emails". */
+  const CODE = "424242";
+  let session: { id: string; email: string } | null = null;
+  let next = 1;
+  const attempts = new Map<string, { email: string; service: boolean }>();
+  const client = () => ({ object: "client", id: "client_1", sessions: session ? [{ id: session.id, status: "active" }] : [], last_active_session_id: session?.id ?? null });
+  const answer = (response: object): HttpAnswer => ({ status: 200, body: JSON.stringify({ response, client: client() }) });
+  const refuse = (status: number, code: string, message: string): HttpAnswer => ({ status, body: JSON.stringify({ errors: [{ code, message, long_message: message }] }) });
+  const begin = (email: string) => {
+    session = { id: `sess_${next++}`, email };
+    return session.id;
+  };
+  const fake = {
+    CODE,
+    /** Every request the app made, as "METHOD path". */
+    asked: [] as string[],
+    /** Whether the app was told to forget the client's token, as at sign-out. */
+    forgotten: false,
+    async ask({ method, path, query = {}, form = {} }: { method: string; path: string; query?: Record<string, string>; form?: Record<string, string> }): Promise<HttpAnswer> {
+      fake.asked.push(`${method} ${path}`);
+      const route = `${method} ${path.replace(/_\d+/g, "_ID")}`;
+      const attempt = /\/(sia|sua)_\d+/.exec(path)?.[0].slice(1);
+      const made = attempt === undefined ? undefined : attempts.get(attempt);
+      switch (route) {
+        case "GET /environment":
+          return { status: 200, body: JSON.stringify({ user_settings: { social: { oauth_google: { enabled: true }, oauth_github: { enabled: true }, oauth_discord: { enabled: false } } } }) };
+        case "GET /client":
+          return { status: 200, body: JSON.stringify({ response: client(), client: null }) };
+        case "POST /client/sign_ins": {
+          const id = `sia_${next++}`;
+          if (form.strategy?.startsWith("oauth_")) {
+            attempts.set(id, { email: Object.keys(people)[0] ?? "", service: true });
+            return answer({ id, status: "needs_first_factor", created_session_id: null, first_factor_verification: { status: "unverified", external_verification_redirect_url: `https://accounts.service.test/sign-in?attempt=${id}&back=${encodeURIComponent(form.redirect_url ?? "")}` } });
+          }
+          if (!(form.identifier! in people)) return refuse(422, "form_identifier_not_found", "Couldn't find your account.");
+          attempts.set(id, { email: form.identifier!, service: false });
+          return answer({ id, status: "needs_first_factor", created_session_id: null, supported_first_factors: [{ strategy: "password" }, { strategy: "email_code", email_address_id: "idn_1" }] });
+        }
+        case "POST /client/sign_ups": {
+          const id = `sua_${next++}`;
+          attempts.set(id, { email: form.email_address ?? "", service: false });
+          return answer({ id, status: "missing_requirements", created_session_id: null });
+        }
+        case "POST /client/sign_ins/sia_ID/prepare_first_factor":
+        case "POST /client/sign_ups/sua_ID/prepare_verification":
+          if (!made || form.strategy !== "email_code") return refuse(422, "form_param_unknown", "That is not a way to verify.");
+          return answer({ id: attempt, status: "needs_first_factor", created_session_id: null });
+        case "POST /client/sign_ins/sia_ID/attempt_first_factor":
+        case "POST /client/sign_ups/sua_ID/attempt_verification": {
+          if (!made) return refuse(404, "resource_not_found", "No such attempt.");
+          if (form.code !== CODE) return refuse(422, "form_code_incorrect", "That code is not the one that was sent.");
+          people[made.email] ??= made.email;
+          return answer({ id: attempt, status: "complete", created_session_id: begin(made.email) });
+        }
+        // The person came back from a service, which says with the nonce that it signed them in.
+        case "GET /client/sign_ins/sia_ID":
+          if (!made?.service || !query.rotating_token_nonce) return refuse(404, "resource_not_found", "No such attempt.");
+          return answer({ id: attempt, status: "complete", created_session_id: begin(made.email), first_factor_verification: { status: "verified" } });
+        case "POST /client/sessions/sess_ID/tokens": {
+          if (!session || !path.includes(`/${session.id}/`)) return refuse(401, "session_not_found", "This session has ended.");
+          const jwt = signedIn(Date.now, session.email, { name: people[session.email] ?? "" });
+          return { status: 200, body: JSON.stringify({ object: "token", jwt }) };
+        }
+        case "POST /client/sessions/sess_ID/touch":
+          return answer({ id: session?.id, status: "active" });
+        case "POST /client/sessions/sess_ID/remove":
+          session = null;
+          return answer({ status: "removed" });
+        default:
+          return refuse(404, "resource_not_found", `The stand-in has no ${route}.`);
+      }
+    },
+  };
+  return fake;
+}
+
+/** What a test can put in the place of the stand-in's own: a sign-in service, and the relay the app counts as the one it was built for. */
+export interface Instead {
+  clerk?: ReturnType<typeof fakeClerk>;
+  builtInRelay?: string;
+}
+
+/** The stand-in: the real client and the real relay, in the environment of one of a test's machines. */
+export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" | "action">, instead: Instead = {}): Backend {
+  const home = env.HANDOFF_HOME ?? join(env.HOME ?? "", ".handoff");
+  const logs = join(home, "logs");
+  const command = env.HANDOFF_BIN ? env.HANDOFF_BIN.split("\n") : [join(home, "bin", process.platform === "win32" ? "handoff.exe" : "handoff")];
+  return {
+    async launch() {
+      return {
+        version: "dev",
+        builtInRelay: instead.builtInRelay ?? "https://handoff-relay.shinkai-testnet.workers.dev",
+        platform: PLATFORM,
+        relay: env.HANDOFF_RELAY ?? null,
+        personToken: env.HANDOFF_APP_PERSON_TOKEN || null,
+        ...how,
+      };
+    },
+    client(args, options = {}) {
+      const environment: Environment = Object.fromEntries(Object.entries(env).filter(([name]) => !isAgentVariable(name)));
+      // The app is no AI program, whatever started it.
+      environment.HANDOFF_HARNESS = "none";
+      environment.NODE_NO_WARNINGS = "1";
+      if (options.onlyFiles) environment.HANDOFF_SERVICE_DRY_RUN = "1";
+      return new Promise<Output>((resolve) => {
+        const child = spawn(command[0]!, [...command.slice(1), ...args], { env: environment as NodeJS.ProcessEnv, stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+        let out = "";
+        let err = "";
+        child.stdout!.on("data", (data) => (out += data));
+        child.stderr!.on("data", (data) => (err += data));
+        child.on("error", () => resolve({ code: 127, out: "", err: "", launched: false }));
+        child.on("close", (code) => resolve({ code: code ?? 1, out, err, launched: true }));
+        if (options.input !== undefined) child.stdin!.end(options.input);
+      });
+    },
+    async http({ method, url, headers, body }) {
+      const answer = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(20_000) });
+      return { status: answer.status, body: await answer.text() };
+    },
+    async clerk(request) {
+      if (!instead.clerk) throw new Error("this test has no stand-in for the sign-in service");
+      return instead.clerk.ask(request);
+    },
+    async clerkForget() {
+      if (instead.clerk) instead.clerk.forgotten = true;
+    },
+    async open(url) {
+      // As the client does: the address goes to the file that stands in for the browser.
+      if (env.HANDOFF_OPEN_FILE) appendFileSync(env.HANDOFF_OPEN_FILE, `${url}\n`);
+    },
+    async reveal() {},
+    async log(line) {
+      mkdirSync(logs, { recursive: true });
+      appendFileSync(join(logs, "app.log"), `${new Date().toISOString()} ${line.replace(/\s*\n\s*/g, " ")}\n`);
+    },
+    async saveState(state) {
+      mkdirSync(logs, { recursive: true });
+      writeFileSync(join(logs, "app-state.json"), JSON.stringify({ ...state, pid: process.pid }, null, 2));
+    },
+    async tray() {},
+    async askForNotices() {},
+    async noticesOff() {
+      return false;
+    },
+    async openNoticeSettings() {},
+    // As the app's own --notify does under test: the text goes to the file that stands in for the desktop.
+    async notify(text) {
+      if (!env.HANDOFF_NOTIFY_LOG) return false;
+      appendFileSync(env.HANDOFF_NOTIFY_LOG, `${text}\n`);
+      return true;
+    },
+    async told() {
+      try {
+        const ids = JSON.parse(readFileSync(join(home, "app-told-joins.json"), "utf8")) as unknown;
+        return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
+      } catch {
+        return [];
+      }
+    },
+    async keepTold(ids) {
+      mkdirSync(home, { recursive: true });
+      writeFileSync(join(home, "app-told-joins.json"), JSON.stringify(ids));
+    },
+    // macOS has not been asked about a test's definition, so nothing switched it off.
+    async loginItemOff() {
+      return false;
+    },
+    async openLoginItems() {},
+    async reopen() {},
+    async finish() {},
+    listen() {},
+  };
+}
+
+/** Runs the app's model once, as `Handoff --do <action> [<value>...]` does. */
+export async function doInNode(env: Environment, action: string, values: string[]): Promise<Performed> {
+  const model = new AppModel(standIn(env, { mode: "do", section: null, action: [action, ...values] }));
+  // What the model saves on the way is written before this returns, as it is before the app exits.
+  const result = await runOnce(model, action, values);
+  await new Promise((resolve) => setImmediate(resolve));
+  return result;
+}
+
+// ---- the window in a browser ----------------------------------------------------------------
+
+const DIST = join(import.meta.dirname, "../app/dist");
+const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2" };
+
+/** Whether the window is built: (cd app && npm ci && npm run build). */
+export const windowBuilt = (): boolean => existsSync(join(DIST, "index.html"));
+
+export interface WindowServer {
+  /**
+   * The address of the window for one run: the environment of a test's machine, the section to
+   * open on, and the action to do before it is drawn. The page reaches its stand-in by the run's
+   * name in the address. With `instead` and the mode "window", the page is the window as a
+   * person has it, with a stand-in for the sign-in service.
+   */
+  page(env: Environment, section: string | null, action: string[] | null, instead?: Instead, mode?: Launch["mode"]): string;
+  close(): Promise<void>;
+}
+
+/** Serves the built window, and each run's stand-in at /backend/<run>/<what it asks>. */
+export async function windowServer(): Promise<WindowServer> {
+  const runs = new Map<string, Backend>();
+  const server: Server = createServer(async (request, response) => {
+    const url = new URL(request.url ?? "/", "http://window");
+    const asked = /^\/backend\/([a-z0-9]+)\/([a-zA-Z]+)$/.exec(url.pathname);
+    if (asked && request.method === "POST") {
+      const backend = runs.get(asked[1]!) as unknown as Record<string, (...args: unknown[]) => Promise<unknown>> | undefined;
+      const what = asked[2]!;
+      if (!backend || typeof backend[what] !== "function" || what === "listen") return response.writeHead(404).end();
+      let body = "";
+      for await (const piece of request) body += piece;
+      try {
+        const answer = await backend[what](...(JSON.parse(body) as unknown[]));
+        return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answer ?? null));
+      } catch (problem) {
+        return response.writeHead(500, { "content-type": "text/plain" }).end(problem instanceof Error ? problem.message : String(problem));
+      }
+    }
+    // A file of the built window, and nothing outside its folder.
+    const file = normalize(join(DIST, url.pathname === "/" ? "index.html" : url.pathname));
+    if (!file.startsWith(DIST + sep) || !existsSync(file) || !statSync(file).isFile()) return response.writeHead(404).end();
+    response.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" }).end(readFileSync(file));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  let next = 1;
+  return {
+    page(env, section, action, instead = {}, mode = "picture") {
+      const run = `run${next++}`;
+      runs.set(run, standIn(env, { mode, section, action }, instead));
+      return `${address}/?backend=${run}`;
+    },
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  };
+}

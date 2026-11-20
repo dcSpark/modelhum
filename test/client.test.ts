@@ -646,7 +646,7 @@ test("A-13: the person declines a computer, a request without the line's secret 
   const second = await waitingJoin(jo);
   assert.equal(await jo.ok(["agents", "decline", second.id]), `Declined ${second.id}.\nThat computer was not set up.\n`);
   const declined = await asking.done;
-  assert.equal(declined.code, 3);
+  assert.equal(declined.code, 3, declined.stderr);
   assert.match(declined.stderr, /^handoff: the person declined this computer\.\nNothing was set up\.\n$/);
   for (const file of ["config.json", "join.json"]) assert.equal(existsSync(join(other.home, file)), false, file);
 

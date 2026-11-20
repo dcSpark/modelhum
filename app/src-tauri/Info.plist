@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- What the build adds to the app's Info.plist on macOS. The app lives in the menu bar, so it
+       has no place in the Dock. Addresses that start with io.dcspark.handoff:// open it, which is
+       how a sign-in service comes back. A relay on this computer, as a developer runs one, is
+       reached without TLS. -->
+  <key>LSUIElement</key><true/>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>io.dcspark.handoff.callback</string>
+      <key>CFBundleURLSchemes</key><array><string>io.dcspark.handoff</string></array>
+    </dict>
+  </array>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key><true/>
+  </dict>
+</dict>
+</plist>

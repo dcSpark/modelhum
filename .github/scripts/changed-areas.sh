@@ -8,7 +8,7 @@
 #   code     the typecheck, the tests, and the client binary
 #   models   every history of each model, and its random histories
 #   replay   the models' histories against the code
-#   app      the Handoff app for macOS
+#   app      the Handoff app, built for each system
 #
 # A file that no rule below knows needs every job. So a new folder is checked in full until
 # someone says here what it belongs to. With "all" as its argument, it reads nothing and says
@@ -30,10 +30,12 @@ else
       .github/workflows/relay.yml | .github/workflows/release.yml | .github/workflows/downloads.yml) ;;
       # The models. Their histories also run against the code.
       spec/*.qnt) models=true ;;
-      # The app, and what builds and signs it.
-      app/* | build-app.sh | notarize-app.sh | .github/scripts/import-apple-certificate.sh) app=true ;;
+      # The app's window and its model, which the tests run in Node, and what they are built with.
+      app/src/* | app/index.html | app/package.json | app/package-lock.json | app/tsconfig.json) code=true app=true ;;
+      # The rest of the app, and what builds and signs it.
+      app/* | build-app.sh | notarize-app.sh | .github/scripts/import-apple-certificate.sh | .github/actions/rust/* | .github/workflows/build.yml) app=true ;;
       # The client, the relay, their tests, and what installs and builds the client.
-      client/* | relay/* | test/* | install.sh | build-client.sh) code=true ;;
+      client/* | relay/* | test/* | install.sh | install.ps1 | build-client.sh) code=true ;;
       # CI itself, this script, and what every job's Node reads: everything is needed. So is
       # anything that is not named above.
       *) all=true ;;
