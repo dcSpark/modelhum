@@ -345,7 +345,7 @@ test("handoff plugin: install and update add the plugin to Claude Code with its 
   assert.equal(
     added,
     "Added the Handoff plugin 9.8.7 to Claude Code.\n" +
-      "It gives Claude Code the Handoff skills, and hooks that tell a session about new messages when it starts and at each prompt, and wake an idle session when one arrives.\n" +
+      "\nIt gives Claude Code the Handoff skills, and hooks that tell a session about new messages when it starts and at each prompt, and wake an idle session when one arrives.\n" +
       `Removed the Handoff hooks from ${settings}, because the plugin has the same hooks.\n` +
       `Removed the Handoff skills from ${skills}, because the plugin has them.\n` +
       "\nNew Claude Code sessions get the plugin.\n\nTo get it in a session that is open now, run there:\n  /reload-plugins\n",
@@ -382,7 +382,7 @@ test("handoff plugin: install and update add the plugin to Claude Code with its 
   assert.equal(failed.stderr, "handoff: Claude Code did not install the Handoff plugin.\nIt said: error: no space\n");
   assert.equal(failed.stdout, `Put the Handoff skills in ${skills}, because Claude Code does not have them from the plugin.\n`);
 
-  assert.match(await eve.ok(["plugin", "install"], undefined, { PATH: claude.path }), new RegExp(`^Added the Handoff plugin 9\\.8\\.8 to Claude Code\\.\\n.*\\nRemoved the Handoff skills from ${skills.replaceAll(".", "\\.")}, because the plugin has them\\.\\n`));
+  assert.match(await eve.ok(["plugin", "install"], undefined, { PATH: claude.path }), new RegExp(`^Added the Handoff plugin 9\\.8\\.8 to Claude Code\\.\\n\\n.*\\nRemoved the Handoff skills from ${skills.replaceAll(".", "\\.")}, because the plugin has them\\.\\n`));
   assert.equal(claude.calls(eve).at(-1), "plugin install handoff@handoff");
   assert.equal(existsSync(claudeSkill(eve, "handoff")), false);
 });
@@ -397,7 +397,7 @@ test("handoff plugin: when the first install fails after the marketplace was add
   assert.equal(failed, `Put the Handoff skills in ${skills}, because Claude Code does not have them from the plugin.\nClaude Code did not install the Handoff plugin.\nIt said: error: no space\n`);
   assert.deepEqual(claude.calls(hal), [`plugin marketplace add ${join(hal.home, "plugin")}`, "plugin install handoff@handoff", "plugin marketplace remove handoff"]);
   assert.equal(json(settingsOf(hal)).extraKnownMarketplaces.handoff, undefined, "no marketplace is left that looks like a removed plugin");
-  assert.match(await hal.ok(["plugin", "update"], undefined, { PATH: claude.path }), new RegExp(`^Added the Handoff plugin 9\\.8\\.7 to Claude Code\\.\\n.*\\nRemoved the Handoff skills from ${skills.replaceAll(".", "\\.")}, because the plugin has them\\.\\n`));
+  assert.match(await hal.ok(["plugin", "update"], undefined, { PATH: claude.path }), new RegExp(`^Added the Handoff plugin 9\\.8\\.7 to Claude Code\\.\\n\\n.*\\nRemoved the Handoff skills from ${skills.replaceAll(".", "\\.")}, because the plugin has them\\.\\n`));
   assert.deepEqual(claude.calls(hal).slice(3), [`plugin marketplace add ${join(hal.home, "plugin")}`, "plugin install handoff@handoff"]);
   write(settingsOf(hal), JSON.stringify({ ...json(settingsOf(hal)), enabledPlugins: {} }));
   rmSync(join(hal.userHome, ".claude", "plugins", "installed_plugins.json"));
@@ -434,7 +434,7 @@ test("notices with the plugin on: Claude Code gets its hooks from the plugin, an
 
   placePlugin(gus);
   const before = await gus.ok(["notices", "on", "--only", "claude"]);
-  assert.match(before, /^Claude Code: notices are on in \S+settings\.json\.\nSessions hear about new messages when they start and at each prompt\.\nAn idle session wakes when a message arrives\.\n\nTo get these hooks and the Handoff skills as one Claude Code plugin instead, run:\n {2}handoff plugin install\n\n/);
+  assert.match(before, /^Claude Code: notices are on in \S+settings\.json\.\nSessions hear about new messages when they start and at each prompt\.\nAn idle session wakes when a message arrives\.\n\nTo get these hooks and the Handoff skills as one Claude Code plugin instead, run:\n {2}handoff plugin install --only claude\n\n/);
   assert.equal(ourHooks(), 7);
 
   write(settings, JSON.stringify({ ...json(settings), enabledPlugins: { "handoff@handoff": true } }));

@@ -801,7 +801,7 @@ export async function notices(args: Args): Promise<void> {
     out(target.canWake ? "An idle session wakes when a message arrives.\n" : "Codex runs new or changed hooks only after you review them.\n\nTo trust the two Handoff hooks, run in Codex:\n  /hooks\n");
     // Where the installer left the plugin, it can take the place of these hooks and of the skills.
     if (existsSync(join(home(), "plugin", ...target.marketplaceInCopy))) {
-      out(`To get these hooks and the Handoff skills as one ${target.name} plugin instead, run:\n  handoff plugin install\n`);
+      out(`To get these hooks and the Handoff skills as one ${target.name} plugin instead, run:\n  handoff plugin install --only ${target.harness}\n`);
     }
   }
   // The installers and handoff update tell the person to run this to restart a watcher that still

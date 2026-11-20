@@ -398,7 +398,7 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
   assert.equal(
     added,
     `Added the Handoff plugin ${VERSION} to Codex.\n` +
-      "It gives Codex the Handoff skills, and two hooks that tell a session about new messages when it starts and at each prompt.\n" +
+      "\nIt gives Codex the Handoff skills, and two hooks that tell a session about new messages when it starts and at each prompt.\n" +
       `Removed the Handoff hooks from ${hooksFile}, because the plugin has the same hooks.\n` +
       "\nNew Codex sessions get the plugin.\nCodex runs the plugin's hooks only after you review them.\n\nTo trust the two Handoff hooks, run in Codex:\n  /hooks\n",
   );
@@ -483,7 +483,7 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
 
   placePlugin(lia);
   const before = await lia.ok(["notices", "on", "--only", "codex"], undefined, dry);
-  assert.match(before, /^Codex: notices are on in \S+hooks\.json\.\n.*\n\nTo trust the two Handoff hooks, run in Codex:\n {2}\/hooks\n\nTo get these hooks and the Handoff skills as one Codex plugin instead, run:\n {2}handoff plugin install\n\n/s);
+  assert.match(before, /^Codex: notices are on in \S+hooks\.json\.\n.*\n\nTo trust the two Handoff hooks, run in Codex:\n {2}\/hooks\n\nTo get these hooks and the Handoff skills as one Codex plugin instead, run:\n {2}handoff plugin install --only codex\n\n/s);
   assert.equal(handoffHooks(), 2);
   assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: false, plugin: null });
 

@@ -19,7 +19,6 @@ const installedOnce = () => join(home(), "plugin-installed");
 const TAKERS = ["claude", "codex"] as const;
 type Taker = (typeof TAKERS)[number];
 
-/** The version in the copy's manifest for one program, such as handoff/.codex-plugin, or "" when it has none. */
 function versionOf(folder: string, manifest: string): string {
   try {
     const parsed = JSON.parse(readFileSync(join(folder, "plugins", manifest, "plugin.json"), "utf8")) as { version?: unknown };
@@ -61,7 +60,6 @@ export async function plugin(args: Args): Promise<void> {
   }
 }
 
-/** install, which a person runs, stops on a problem. update, which the installers run, says it and goes on. */
 const problemFor = (asked: boolean) => (text: string) => {
   if (asked) throw new Exit(EXIT.refused, text);
   out(text.charAt(0).toUpperCase() + text.slice(1));
@@ -69,7 +67,6 @@ const problemFor = (asked: boolean) => (text: string) => {
 
 const noCopy = (folder: string, name: string) => `this machine has no copy of the Handoff plugin for ${name}.\nThe installer of a newer Handoff puts one in ${folder}.\n\nTo get it, run:\n  handoff update`;
 
-/** Codex's part. Returns whether it printed anything. */
 async function forCodex(asked: boolean, folder: string): Promise<boolean> {
   const problem = problemFor(asked);
   if (!existsSync(join(folder, ".agents", "plugins", "marketplace.json"))) {
@@ -118,7 +115,7 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
   const changed = before?.enabled === true && version !== "" && !known;
   if (!before?.enabled) {
     out(`Added the Handoff plugin${numbered} to Codex.`);
-    out("It gives Codex the Handoff skills, and two hooks that tell a session about new messages when it starts and at each prompt.");
+    out("\nIt gives Codex the Handoff skills, and two hooks that tell a session about new messages when it starts and at each prompt.");
   } else if (known) {
     out(`The Handoff plugin in Codex is up to date, at version ${version}.`);
   } else if (version) {
@@ -135,10 +132,8 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
   return true;
 }
 
-/**
- * Claude Code's part. Returns whether it printed anything. Where the claude command is here, the
- * installers leave the skills out of ~/.claude/skills, so a plugin that cannot be on gets them as files.
- */
+// Where the claude command is here, the installers leave the skills out of ~/.claude/skills, so a
+// plugin that cannot be on gets them as files.
 async function forClaude(asked: boolean, folder: string): Promise<boolean> {
   const problem = problemFor(asked);
   if (!existsSync(join(folder, ".claude-plugin", "marketplace.json"))) {
@@ -212,7 +207,7 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
     out(`Turned on the Handoff plugin${numbered} in Claude Code again.`);
   } else if (!before?.enabled) {
     out(`Added the Handoff plugin${numbered} to Claude Code.`);
-    out("It gives Claude Code the Handoff skills, and hooks that tell a session about new messages when it starts and at each prompt, and wake an idle session when one arrives.");
+    out("\nIt gives Claude Code the Handoff skills, and hooks that tell a session about new messages when it starts and at each prompt, and wake an idle session when one arrives.");
   } else if (known) {
     out(`The Handoff plugin in Claude Code is up to date, at version ${version}.`);
   } else if (version) {

@@ -15,12 +15,10 @@ import { MARKETPLACE, onPath, PLUGIN } from "./codex.ts";
 export const claudeDir = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 // The profile that CLAUDE_CONFIG_DIR selects has its own skills, so another profile's stay as they are.
 export const claudeSkills = () => join(claudeDir(), "skills");
-/** Where Claude Code keeps its plugins and what it knows of them. */
 const pluginsDir = () => process.env.CLAUDE_CODE_PLUGIN_CACHE_DIR || join(claudeDir(), "plugins");
 
 type Json = Record<string, unknown>;
 
-/** A JSON object in this file, or {} when the file is missing, cannot be read, or holds something else. */
 function readObject(file: string): Json {
   try {
     return objectIn(JSON.parse(readFileSync(file, "utf8")));
@@ -31,10 +29,6 @@ function readObject(file: string): Json {
 
 const objectIn = (value: unknown): Json => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : {});
 
-/**
- * Where Claude Code gets the marketplace of this name from: a folder or a repository, or "" for a
- * source of another kind. Null when Claude Code does not know the marketplace.
- */
 function marketplaceSource(name: string): string | null {
   const declared = objectIn(objectIn(readObject(join(claudeDir(), "settings.json")).extraKnownMarketplaces)[name]);
   const known = objectIn(readObject(join(pluginsDir(), "known_marketplaces.json"))[name]);
@@ -46,15 +40,10 @@ function marketplaceSource(name: string): string | null {
   return "";
 }
 
-/** Where Claude Code gets the marketplace named handoff from, or null when it does not know it. */
 export const claudeMarketplace = (name: string = MARKETPLACE): string | null => marketplaceSource(name);
 
-/**
- * Handoff's plugin as Claude Code has it in the person's own settings: its key, handoff@<marketplace>,
- * and whether it is on. On means that the settings turn it on, and that Claude Code has it
- * installed or knows the marketplace to get it from. Null when Claude Code has not got it. One that
- * is on comes before one that is off.
- */
+// Claude Code loads a plugin that the settings turn on only when it has it installed or knows the
+// marketplace to get it from.
 export function claudePlugin(): { key: string; enabled: boolean } | null {
   const turnedOn = objectIn(readObject(join(claudeDir(), "settings.json")).enabledPlugins);
   const installed = objectIn(readObject(join(pluginsDir(), "installed_plugins.json")).plugins);
@@ -63,14 +52,12 @@ export function claudePlugin(): { key: string; enabled: boolean } | null {
   return found.find((plugin) => plugin.enabled) ?? found[0] ?? null;
 }
 
-/** The version of the plugin that Claude Code has installed for the person, or "" when it has none. */
 export function claudeInstalledVersion(key: string): string {
   const installs = objectIn(readObject(join(pluginsDir(), "installed_plugins.json")).plugins)[key];
   const user = Array.isArray(installs) ? installs.map(objectIn).find((install) => install.scope === "user") : undefined;
   return typeof user?.version === "string" ? user.version : "";
 }
 
-/** The key of Handoff's plugin when Claude Code has it installed and on, otherwise null. */
 export const claudePluginOn = (): string | null => {
   const plugin = claudePlugin();
   return plugin?.enabled ? plugin.key : null;
@@ -78,11 +65,6 @@ export const claudePluginOn = (): string | null => {
 
 const SKILL_NAMES = ["handoff", "create-channel-here", "connect-to-channel"];
 
-/**
- * With Handoff's plugin on in Claude Code, removes the Handoff skills that the installers put in
- * the profile's skills folder before the plugin: only a SKILL.md whose name is that skill's, and
- * its folder when nothing else is left in it. Returns the folder when it removed any.
- */
 export function tidyClaudeSkills(): string | null {
   if (!claudePluginOn()) return null;
   let dropped = false;
