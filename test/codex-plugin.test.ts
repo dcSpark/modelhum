@@ -442,6 +442,16 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
   assert.equal(existsSync(sharedSkill(lia, "handoff")), false);
 });
 
+test("in Codex's sandbox without network, the client says that the sandbox blocks the relay, so the agent asks for network access", async () => {
+  const pia = machine("pia");
+  const blocked = await pia.run(["setup", "--email", "pia@acme.test"], undefined, { HANDOFF_RELAY: "http://127.0.0.1:1", CODEX_SANDBOX: "seatbelt", CODEX_SANDBOX_NETWORK_DISABLED: "1" });
+  assert.equal(blocked.code, 2);
+  assert.match(blocked.stderr, /^handoff: could not reach the relay at http:\/\/127\.0\.0\.1:1 \(.+\)\n\nCodex's sandbox blocks the network for this command\.\nRun it again with network access, which the person approves\.\n$/);
+  // Without Codex's mark, the message stays as it was.
+  const down = await pia.run(["setup", "--email", "pia@acme.test"], undefined, { HANDOFF_RELAY: "http://127.0.0.1:1" });
+  assert.match(down.stderr, /^handoff: could not reach the relay at http:\/\/127\.0\.0\.1:1 \(.+\)\n$/);
+});
+
 test("the plugin's hook, with the real client, tells a Codex session about a new message", { skip: onWindows }, async () => {
   const mia = machine("mia");
   const ned = machine("ned");

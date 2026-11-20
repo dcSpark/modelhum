@@ -730,7 +730,10 @@ export async function api<T>(relay: string, method: string, path: string, opts: 
       signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
     });
   } catch (e) {
-    throw new Exit(EXIT.network, `could not reach the relay at ${relay} (${e instanceof Error ? e.message : "network error"})`);
+    // Codex marks a command that its sandbox keeps off the network. An agent that only reads
+    // "could not reach the relay" takes the relay to be down, and does not ask for network access.
+    const sandboxed = process.env.CODEX_SANDBOX_NETWORK_DISABLED === "1" ? "\n\nCodex's sandbox blocks the network for this command.\nRun it again with network access, which the person approves." : "";
+    throw new Exit(EXIT.network, `could not reach the relay at ${relay} (${e instanceof Error ? e.message : "network error"})${sandboxed}`);
   }
   let parsed: unknown;
   try {
