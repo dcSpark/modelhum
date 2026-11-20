@@ -1,5 +1,5 @@
-// The menu of the menu bar item: what waits for the person, and a few things to do. Each group
-// shows at most a few rows, of one short line each, so the menu stays small.
+// The menu of the menu bar item: what waits for the person, and a few things to do. Each channel
+// is a group of its own, and each group shows a few short lines, so the menu stays small.
 
 import SwiftUI
 
@@ -11,10 +11,17 @@ struct MenuList: Equatable {
     let thread: String
   }
 
+  /// A channel as a group of its own: its two ends, how it stands, and its newest message.
+  struct Channel: Equatable {
+    let title: String
+    let status: String
+    let latest: Row
+  }
+
   static let rows = 3
 
   /// The channels that this Mac's agents hold, newest first.
-  var channels: [Row] = []
+  var channels: [Channel] = []
   var moreChannels = 0
   /// The other conversations with unread messages, newest first.
   var unread: [Row] = []
@@ -28,8 +35,7 @@ struct MenuList: Equatable {
   init(conversations: [Conversation], requests waiting: [Person], update state: UpdateState, now: Date) {
     let channels = conversations.filter(\.channel)
     let unread = conversations.filter { !$0.channel && $0.unread > 0 }
-    // In Channels a dot marks the ones with unread messages. Everything in Unread has some.
-    self.channels = channels.prefix(Self.rows).map { Row(text: ($0.unread > 0 ? "● " : "") + line($0, now), thread: $0.id) }
+    self.channels = channels.prefix(Self.rows).map { channel($0, now) }
     moreChannels = max(0, channels.count - Self.rows)
     self.unread = unread.prefix(Self.rows).map { Row(text: line($0, now), thread: $0.id) }
     moreUnread = max(0, unread.count - Self.rows)
@@ -41,25 +47,40 @@ struct MenuList: Equatable {
   /// "N more in Handoff…" under a group that has more than it shows.
   static func more(_ count: Int) -> String { "\(count) more in Handoff…" }
 
-  /// The menu's lines of what waits, from Channels to the contact requests, for the test state.
+  /// The menu's lines of what waits, from the channels to the contact requests, for the test state.
   var lines: [String] {
     let group = { (title: String, rows: [Row], more: Int) in rows.isEmpty ? [] : [title] + rows.map(\.text) + (more > 0 ? [Self.more(more)] : []) }
-    return group("Channels", channels, moreChannels) + group("Unread", unread, moreUnread) + requests + (moreRequests > 0 ? [Self.more(moreRequests)] : [])
+    return channels.flatMap { [$0.title, $0.status, $0.latest.text] } + (moreChannels > 0 ? [Self.more(moreChannels)] : [])
+      + group("Unread", unread, moreUnread) + requests + (moreRequests > 0 ? [Self.more(moreRequests)] : [])
   }
+}
+
+/// A channel's group: "Claude Code ↔ Codex", then "Active · 3 messages", or "Idle 2 days · expires
+/// in 28 days" after a day without a message, then its newest message, with a dot while unread.
+private func channel(_ conversation: Conversation, _ now: Date) -> MenuList.Channel {
+  let days = Int(max(0, now.timeIntervalSince(conversation.last.date)) / 86_400)
+  let count = (conversation.messages == 1 ? "1 message" : "\(conversation.messages) messages")
+  let dayCount = { (n: Int) in n == 1 ? "1 day" : "\(n) days" }
+  // The relay keeps a message 30 days, so a channel ends 30 days after its newest one.
+  let status = days < 1 ? "Active · \(count)" : "Idle \(dayCount(days)) · expires in \(dayCount(max(0, 30 - days)))"
+  let newest = "\(conversation.unread > 0 ? "● " : "")\(clipped(firstLine(conversation.last), 40)) · \(age(conversation.last.date, now))"
+  return MenuList.Channel(title: who(conversation.last), status: status, latest: MenuList.Row(text: newest, thread: conversation.id))
 }
 
 /// "Claude Code ↔ Grok: We moved the retries to… · 2m": who, the first line of the newest
 /// message, and how long ago it came.
 private func line(_ conversation: Conversation, _ now: Date) -> String {
-  let message = conversation.last
-  let first: String
+  "\(who(conversation.last)): \(clipped(firstLine(conversation.last), 40)) · \(age(conversation.last.date, now))"
+}
+
+/// The first line of a message's text, or its title, or that it cannot be shown.
+private func firstLine(_ message: Message) -> String {
   switch message.content {
-  case .held: first = "Can't be shown"
+  case .held: return "Can't be shown"
   case .open(let title, let text):
     let lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
-    first = lines.first { !$0.isEmpty } ?? title
+    return lines.first { !$0.isEmpty } ?? title
   }
-  return "\(who(message)): \(clipped(first, 40)) · \(age(message.date, now))"
 }
 
 /// The two AIs of a conversation between the person's own agents, without their devices, else the other person.
@@ -100,8 +121,18 @@ struct MenuContent: View {
         }
       }
     }
-    if !list.channels.isEmpty {
-      SwiftUI.Section("Channels") { rows(list.channels, more: list.moreChannels) }
+    // Each channel is a group: its ends as the header, how it stands, and its newest message.
+    ForEach(list.channels, id: \.latest.thread) { channel in
+      SwiftUI.Section(channel.title) {
+        Text(verbatim: channel.status)
+        Button(channel.latest.text) {
+          model.selectedThread = channel.latest.thread
+          show(.conversations)
+        }
+      }
+    }
+    if list.moreChannels > 0 {
+      SwiftUI.Section { Button(MenuList.more(list.moreChannels)) { show(.conversations) } }
     }
     if !list.unread.isEmpty {
       SwiftUI.Section("Unread") { rows(list.unread, more: list.moreUnread) }
