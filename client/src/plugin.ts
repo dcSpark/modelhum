@@ -1,20 +1,45 @@
-// handoff plugin install|update [--only claude|codex] adds the copy of the plugins that the
+// handoff plugin install|update|dismiss [--only claude|codex] adds the copy of the plugins that the
 // installers keep in ~/.handoff/plugin to Claude Code and Codex, with each program's own command,
 // or brings the program's copy up to it. update, which the installers run, leaves alone a plugin
 // that the person removed or turned off. Each program has its plugin in a folder of its own,
 // plugins/claude-code and plugins/handoff, because Codex takes every file in its plugin's folder
 // into the trust of the plugin's hooks.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { platform } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { claudeDir, claudeInstalledVersion, claudeMarketplace, claudePlugin, runsShHooks, tidyClaudeSkills } from "./claude.ts";
 import { cachedVersions, codexHome, codexMarketplace, codexPlugin, MARKETPLACE, onPath, PLUGIN_KEY, runCodex as runProgram, sameFolder } from "./codex.ts";
 import { Exit, EXIT, flag, harness, home, only, out, PROGRAMS, putSkills, writeAtomic, type Args } from "./lib.ts";
 import { dropHooksOf } from "./notices.ts";
 
 export const pluginCopy = () => join(home(), "plugin");
-const installedOnce = () => join(home(), "plugin-installed");
+const installRecord = () => join(home(), "plugin-installed");
+const reviewNote = () => join(home(), "plugin-review");
+
+/** What the person still has to do in Codex after the plugin changed, for the Handoff app, until it is dismissed. */
+export function pluginReview(): string | null {
+  try {
+    return readFileSync(reviewNote(), "utf8").trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function installedHomes(): string[] {
+  try {
+    return readFileSync(installRecord(), "utf8").split("\n").filter((line) => line !== "");
+  } catch {
+    return [];
+  }
+}
+
+const installedHere = () => installedHomes().some((folder) => sameFolder(folder, codexHome()));
+
+function recordInstall(): void {
+  if (installedHere()) return;
+  writeAtomic(installRecord(), [...installedHomes(), resolve(codexHome())].map((folder) => `${folder}\n`).join(""));
+}
 
 const TAKERS = ["claude", "codex"] as const;
 type Taker = (typeof TAKERS)[number];
@@ -38,9 +63,10 @@ export async function plugin(args: Args): Promise<void> {
   only(args, ["only"]);
   const [action, ...extra] = args.positional;
   const named = flag(args, "only")?.toLowerCase();
-  if (extra.length > 0 || (action !== "install" && action !== "update") || (named !== undefined && !(TAKERS as readonly string[]).includes(named))) {
-    throw new Exit(EXIT.usage, "usage: handoff plugin install|update [--only claude|codex]");
+  if (extra.length > 0 || (action !== "install" && action !== "update" && action !== "dismiss") || (named !== undefined && !(TAKERS as readonly string[]).includes(named))) {
+    throw new Exit(EXIT.usage, "usage: handoff plugin install|update|dismiss [--only claude|codex]");
   }
+  if (action === "dismiss") return rmSync(reviewNote(), { force: true });
   const asked = action === "install";
   // From an AI, install changes the program it runs in and no other. update is the installers'
   // step, so it does each program here, as the installers give each program its skills.
@@ -81,7 +107,8 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
     return true;
   }
   // A plugin that the person removed or turned off stays so, until they ask for it.
-  if (!asked && ((before === null && registered !== null && existsSync(installedOnce())) || before?.enabled === false)) return false;
+  const removedOrOff = (before === null && installedHere()) || before?.enabled === false;
+  if (!asked && removedOrOff) return false;
 
   const codex = onPath("codex");
   if (!codex) {
@@ -108,7 +135,7 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
     problem(`Codex did not install the Handoff plugin.\nIt said: ${firstLine(installed.output)}`);
     return true;
   }
-  writeAtomic(installedOnce(), `${PLUGIN_KEY}\n`);
+  recordInstall();
 
   const hooks = dropSettingsHooks("codex");
   const numbered = version ? ` ${version}` : "";
@@ -124,10 +151,13 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
     out("Codex installed the Handoff plugin again, from where it gets it.");
   }
   if (hooks) out(`Removed the Handoff hooks from ${hooks}, because the plugin has the same hooks.`);
+  // The Handoff app shows the review as one line, also after it reopens from an update.
   if (!before?.enabled || hooks) {
     out("\nNew Codex sessions get the plugin.\nCodex runs the plugin's hooks only after you review them.\n\nTo trust the two Handoff hooks, run in Codex:\n  /hooks");
+    writeAtomic(reviewNote(), "Codex runs the plugin's hooks only after you review them. Open Codex, run /hooks, and trust the two Handoff hooks.\n");
   } else if (changed) {
     out("\nCodex asks for a new review of the plugin's hooks after each change to the plugin.\n\nTo trust the two Handoff hooks again, run in Codex:\n  /hooks");
+    writeAtomic(reviewNote(), "Codex asks for a new review of the plugin's hooks after each change to the plugin. Open Codex, run /hooks, and trust the two Handoff hooks again.\n");
   }
   return true;
 }

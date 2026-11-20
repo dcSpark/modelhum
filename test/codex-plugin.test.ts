@@ -1,6 +1,3 @@
-// Every test has its own HOME, HANDOFF_HOME and Codex folder, and a stand-in for Codex's command.
-// The real ~/.codex and ~/.handoff, and the deployed relay, are never used.
-
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -32,18 +29,11 @@ after(() => rmSync(root, { recursive: true, force: true }));
 const json = (file: string) => JSON.parse(readFileSync(file, "utf8")) as Record<string, any>;
 const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 
-/** The plugin's version, in its manifest. */
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
-/**
- * The plugin's files at its version. Codex asks the person to trust the plugin's hooks again after
- * any change to the plugin's files, also to its version. So the version changes only with the
- * files, and then both change here. A release that changes no file of the plugin asks for no new
- * review.
- */
+// Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
 const RELEASED = { version: "0.12.0", files: "8bcc204ca8050afce44006111b5062329f61f7a052d37860cb4ceb8f8257cd5d" };
 
-/** One hash of every file of the plugin, with its path, as Codex copies the plugin. */
 function pluginFiles(): string {
   const hash = createHash("sha256");
   const walk = (folder: string, under = ""): string[] =>
@@ -52,7 +42,6 @@ function pluginFiles(): string {
   return hash.digest("hex");
 }
 
-/** The release's archive of the plugin, made by build-plugin.sh, unpacked into a new folder. */
 function builtPlugin(): { archive: string; unpacked: string } {
   const folder = mkdtempSync(join(root, "built-"));
   const archive = join(folder, "handoff-plugin.tar.gz");
@@ -158,7 +147,6 @@ test("the release's archive holds the marketplace and the plugin as they are in 
 });
 
 
-/** Runs the plugin's hook command as Codex does, with the plugin's folder in PLUGIN_ROOT. */
 function runHook(env: Record<string, string>, input: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
   const hooks = json(join(PLUGIN, "hooks", "codex.json")).hooks;
   const command = hooks.UserPromptSubmit[0].hooks[0].command as string;
@@ -199,10 +187,6 @@ test("the plugin's hook gives the event to the client in HANDOFF_HOME, as Codex'
 const { machine } = relayAndMachines();
 type Machine = ReturnType<typeof machine>;
 
-/**
- * A stand-in for Codex's command, first on PATH. It notes each call, and changes config.toml as
- * Codex does: a marketplace from one source only, and a plugin that is installed and on.
- */
 function fakeCodex(): { path: string; calls: (who: Machine) => string[] } {
   const bin = mkdtempSync(join(root, "codex-bin-"));
   writeFileSync(
@@ -246,7 +230,6 @@ esac
   return { path: `${bin}:/usr/bin:/bin`, calls };
 }
 
-/** A PATH without Codex's command, also on a computer that has it. */
 const NO_CODEX = "/usr/bin:/bin";
 
 const config = (who: Machine) => join(who.userHome, ".codex", "config.toml");
@@ -254,7 +237,6 @@ const write = (file: string, text: string) => {
   mkdirSync(join(file, ".."), { recursive: true });
   writeFileSync(file, text);
 };
-/** Puts the release's copy of the plugin where the installer puts it, as of another version when given. */
 function placePlugin(who: Machine, version?: string) {
   const placed = join(who.home, "plugin");
   rmSync(placed, { recursive: true, force: true });
@@ -264,39 +246,6 @@ function placePlugin(who: Machine, version?: string) {
 }
 const sharedSkill = (who: Machine, name: string) => join(who.userHome, ".agents", "skills", name, "SKILL.md");
 const handoffSkill = (name: string) => `---\nname: ${name}\ndescription: The ${name} skill.\n---\n\n# ${name}\n`;
-
-test("Codex's config.toml: a bracket in a string or a comment opens no array, so the tables after it are read", () => {
-  const tables = tomlTables(
-    [
-      'args = ["-e", "console.log(\'[ready\')"] # [',
-      "list = [",
-      '  "a]", # ]',
-      "  'b[',",
-      "]",
-      '[plugins."handoff@handoff"]',
-      "enabled = false",
-      "[marketplaces.handoff]",
-      'source = "/x"',
-    ].join("\n"),
-  );
-  assert.deepEqual(
-    [...tables].map(([name, table]) => [JSON.parse(name), Object.fromEntries(table)]),
-    [
-      [["plugins", "handoff@handoff"], { enabled: false }],
-      [["marketplaces", "handoff"], { source: "/x" }],
-    ],
-  );
-});
-
-test("Codex's config.toml: a plugin's table as a header, as dotted keys, or as an inline table reads the same", () => {
-  const read = (text: string) => Object.fromEntries([...tomlTables(text)].map(([name, table]) => [JSON.parse(name).join(" / "), Object.fromEntries(table)]));
-  const expected = { "plugins / handoff@handoff": { enabled: false } };
-  assert.deepEqual(read('[plugins."handoff@handoff"]\nenabled = false\n'), expected);
-  assert.deepEqual(read('plugins."handoff@handoff".enabled = false\n'), expected);
-  assert.deepEqual(read('[plugins]\n"handoff@handoff" = { enabled = false }\n'), { plugins: {}, ...expected });
-  assert.deepEqual(read('plugins = { "handoff@handoff" = { enabled = false, note = "a, {b}" } }\n'), { plugins: {}, "plugins / handoff@handoff": { enabled: false, note: "a, {b}" } });
-  assert.deepEqual(read('model = "x"\n[marketplaces]\nhandoff.source = "/x"\n'), { marketplaces: {}, "marketplaces / handoff": { source: "/x" } });
-});
 
 test("onPath passes over a file that cannot run, as a shell does, and finds the one after it", { skip: onWindows }, () => {
   const first = mkdtempSync(join(root, "path-a-"));
@@ -316,6 +265,7 @@ test("Codex's config.toml is read as Codex writes it", () => {
   const tables = tomlTables(
     [
       'model = "gpt-5.5"',
+      'plugins."handoff@dotted".enabled = false',
       'notify = ["sh", "-c", "echo ["]',
       "hooks_list = [",
       '  "a ]", # a comment with ] and [',
@@ -342,17 +292,29 @@ test("Codex's config.toml is read as Codex writes it", () => {
       'note = "a # b" # c',
       "path = 'C:\\x # y' # d",
       'quoted = "say \\"#\\"" # e',
+      "[plugins.'handoff@quoted']",
+      "'enabled' = false",
+      '"a \\" key" = "x"',
+      "[plugins]",
+      '"handoff@inline" = { enabled = true, note = "a, b", inner = { x = "y" } }',
+      "other.enabled = false",
     ].join("\n"),
   );
   assert.deepEqual(
-    [...tables].map(([name, table]) => [JSON.parse(name), Object.fromEntries(table)]),
+    [...tables].filter(([name]) => name !== "[]" && name !== '["plugins"]').map(([name, table]) => [JSON.parse(name), Object.fromEntries(table)]),
     [
+      [["plugins", "handoff@dotted"], { enabled: false }],
       [["plugins", "handoff@handoff"], { enabled: false }],
       [["marketplaces", "handoff"], { source: "C:\\Users\\kim\\.handoff\\codex-plugin" }],
       [["plugins", "other@x"], { enabled: true }],
       [["plugins", "handoff@off"], { enabled: false, note: "a # b", path: "C:\\x # y", quoted: 'say "#"' }],
+      [["plugins", "handoff@quoted"], { enabled: false, 'a " key': "x" }],
+      [["plugins", "handoff@inline"], { enabled: true, note: "a, b" }],
+      [["plugins", "handoff@inline", "inner"], { x: "y" }],
+      [["plugins", "other"], { enabled: false }],
     ],
   );
+  assert.deepEqual(Object.fromEntries(tables.get("[]")!), { model: "gpt-5.5", notify: '["sh", "-c", "echo ["]' });
 });
 
 test("on Windows, Codex's command is the file with a PATHEXT ending, not the script for sh next to it", () => {
@@ -413,6 +375,10 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
       "\nNew Codex sessions get the plugin.\nCodex runs the plugin's hooks only after you review them.\n\nTo trust the two Handoff hooks, run in Codex:\n  /hooks\n",
   );
   assert.deepEqual(codex.calls(ida), [`plugin marketplace add ${folder}`, "plugin add handoff@handoff"]);
+  const review = async () => (JSON.parse(await ida.ok(["status", "--json"])) as { pluginReview: string | null }).pluginReview;
+  assert.equal(await review(), "Codex runs the plugin's hooks only after you review them. Open Codex, run /hooks, and trust the two Handoff hooks.");
+  assert.equal(await ida.ok(["plugin", "dismiss"]), "");
+  assert.equal(await review(), null);
   assert.deepEqual(json(hooksFile), { hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo mine" }] }] } }, "the person's own hooks stay");
 
   assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }), `The Handoff plugin in Codex is up to date, at version ${VERSION}.\n`);
@@ -421,6 +387,7 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
     await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }),
     "The Handoff plugin in Codex is now version 9.8.8.\n\nCodex asks for a new review of the plugin's hooks after each change to the plugin.\n\nTo trust the two Handoff hooks again, run in Codex:\n  /hooks\n",
   );
+  assert.equal(await review(), "Codex asks for a new review of the plugin's hooks after each change to the plugin. Open Codex, run /hooks, and trust the two Handoff hooks again.");
   assert.deepEqual(codex.calls(ida).slice(2), ["plugin add handoff@handoff", "plugin add handoff@handoff"]);
 
   writeFileSync(config(ida), readFileSync(config(ida), "utf8").replace("enabled = true", "enabled = false"));
@@ -449,7 +416,14 @@ test("handoff plugin: a first install that failed is tried again at the next upd
   assert.deepEqual(codex.calls(rae), [`plugin marketplace add ${join(rae.home, "plugin")}`, "plugin add handoff@handoff", "plugin add handoff@handoff"]);
   writeFileSync(config(rae), readFileSync(config(rae), "utf8").replace(/\n\[plugins\."handoff@handoff"\]\nenabled = true\n/, "\n"));
   assert.equal(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path }), "");
+  writeFileSync(config(rae), "");
+  assert.equal(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path }), "");
   assert.equal(codex.calls(rae).length, 3);
+  const other = join(rae.userHome, "other-codex");
+  mkdirSync(other);
+  assert.match(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path, CODEX_HOME: other }), /^Added the Handoff plugin /);
+  assert.equal(readFileSync(join(rae.home, "plugin-installed"), "utf8").trim().split("\n").length, 2);
+  assert.match(await rae.ok(["plugin", "install"], undefined, { PATH: codex.path }), /^Added the Handoff plugin /);
 });
 
 test("handoff plugin: a Handoff plugin from another marketplace stays as it is, and gets no second copy", { skip: onWindows }, async () => {
@@ -564,7 +538,6 @@ test("the plugin's hook, with the real client, tells a Codex session about a new
 });
 
 
-/** A release in a folder: a client that notes how it is run, the skills, and the plugin when asked. */
 function release(withPlugin: boolean): string {
   const folder = mkdtempSync(join(root, "release-"));
   const asset = `handoff-${process.platform}-${process.arch}`;
@@ -632,7 +605,6 @@ test("handoff update runs the plugin step after the installer, and shows what it
 test("the installer puts each program's skills in its own folder, none in ~/.agents/skills but for Muse, and removes Handoff's old copies there", { skip: onWindows }, async () => {
   const local = mkdtempSync(join(root, "local-"));
   for (const folder of [".claude", ".codex", ".grok", ".openclaw", ".hermes"]) mkdirSync(join(local, folder));
-  // An earlier install left Handoff's skills in ~/.agents/skills. Another skill there stays, and so does a file of the person's.
   const shared = join(local, ".agents", "skills");
   for (const [name, source] of Object.entries(SKILLS)) {
     mkdirSync(join(shared, name), { recursive: true });
@@ -651,7 +623,6 @@ test("the installer puts each program's skills in its own folder, none in ~/.age
   assert.deepEqual(readdirSync(join(shared, "create-channel-here")), ["notes.txt"]);
   assert.equal(existsSync(join(local, ".codex", "skills")), false);
 
-  // Codex alone gets no skill folder, and the installer does not say that it found no program.
   const codexOnly = mkdtempSync(join(root, "codex-only-"));
   mkdirSync(join(codexOnly, ".codex"));
   const alone = await install(codexOnly, release(false));
@@ -659,14 +630,12 @@ test("the installer puts each program's skills in its own folder, none in ~/.age
   assert.doesNotMatch(alone.out, /no skill was installed|Installed the skills/);
   assert.equal(existsSync(join(codexOnly, ".agents")), false);
 
-  // Muse, a remote sandbox, reads ~/.agents/skills: where its config folder is, or with --harness muse.
   const muse = mkdtempSync(join(root, "muse-"));
   mkdirSync(join(muse, ".config", "muse"), { recursive: true });
   assert.match((await install(muse, release(false))).out, /\nInstalled the skills handoff create-channel-here connect-to-channel in: ~\/\.agents\/skills\n/);
   const sandbox = mkdtempSync(join(root, "muse-harness-"));
   await install(sandbox, release(false), ["--harness", "muse"]);
   assert.equal(readFileSync(join(sandbox, ".agents", "skills", "handoff", "SKILL.md"), "utf8"), readFileSync(join(REPO, "skill", "SKILL.md"), "utf8"));
-  // --harness grok and --harness openclaw use their own folders.
   const grok = mkdtempSync(join(root, "grok-harness-"));
   await install(grok, release(false), ["--harness", "grok"]);
   assert.deepEqual(readdirSync(grok).filter((name) => name !== ".handoff"), [".grok"]);

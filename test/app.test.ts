@@ -646,6 +646,15 @@ test("settings: the switches change this computer through the client", { skip },
   assert.equal(last.code, 3);
 });
 
+test("after an update, the app shows what the Handoff plugin asks of the person in Codex, until they close it", { skip }, async () => {
+  const review = "Codex asks for a new review of the plugin's hooks after each change to the plugin. Open Codex, run /hooks, and trust the two Handoff hooks again.";
+  writeFileSync(join(ana.home, "plugin-review"), `${review}\n`);
+  assert.equal((await press(ana, anaToken(), "show")).notice, review);
+  assert.equal((await press(ana, anaToken(), "close-notice")).notice, "");
+  assert.equal(existsSync(join(ana.home, "plugin-review")), false);
+  assert.equal((await press(ana, anaToken(), "show")).notice, "");
+});
+
 test("the window draws each section, and the sign-in screen", { skip: onlyWithPictures }, async () => {
   for (const section of ["channels", "devices", "people", "settings"]) {
     const { code, err, picture, seen } = await drawn(ana, anaToken(), `section-${section}`, section, ["show"]);

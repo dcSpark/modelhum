@@ -60,9 +60,12 @@ function keyParts(text: string): string[] | null {
   return parts;
 }
 
-/** The items of an inline table's text between its braces, split at the commas that are not in a string, an array or a table. */
-function inlineItems(text: string): string[] {
-  const items: string[] = [];
+const KEY = String.raw`(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')`;
+const PAIR = new RegExp(String.raw`^(${KEY}(?:\s*\.\s*${KEY})*)\s*=\s*(.*)$`, "s");
+
+/** The parts of an inline table's text, split at the commas outside strings, arrays and inner tables. */
+function inlineEntries(text: string): string[] {
+  const entries: string[] = [];
   let quote = "";
   let depth = 0;
   let from = 0;
@@ -72,41 +75,37 @@ function inlineItems(text: string): string[] {
     else if (quote !== "" && char === quote) quote = "";
     else if (quote !== "") continue;
     else if (char === '"' || char === "'") quote = char;
-    else if (char === "[" || char === "{") depth++;
-    else if (char === "]" || char === "}") depth--;
+    else if (char === "{" || char === "[") depth++;
+    else if (char === "}" || char === "]") depth--;
     else if (char === "," && depth === 0) {
-      items.push(text.slice(from, at));
+      entries.push(text.slice(from, at));
       from = at + 1;
     }
   }
-  items.push(text.slice(from));
-  return items.map((item) => item.trim()).filter((item) => item !== "");
+  entries.push(text.slice(from));
+  return entries.map((entry) => entry.trim()).filter((entry) => entry !== "");
 }
 
-const KEY = /^((?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')(?:\s*\.\s*(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*'))*)\s*=\s*(.*)$/s;
-
-// TOML gives one table in three forms, and all three come out the same here: a [header] with its
-// keys, dotted keys such as plugins."handoff@handoff".enabled = true, and an inline table such as
-// "handoff@handoff" = { enabled = true } (https://toml.io/en/v1.0.0#table).
 export function tomlTables(text: string): Map<string, Map<string, Value>> {
   const tables = new Map<string, Map<string, Value>>();
-  const tableAt = (path: string[]) => {
+  const table = (path: string[]) => {
     const name = JSON.stringify(path);
     if (!tables.has(name)) tables.set(name, new Map());
     return tables.get(name)!;
   };
-  const put = (path: string[], line: string) => {
-    const pair = KEY.exec(line);
-    const parts = pair ? keyParts(pair[1]!) : null;
-    if (!pair || !parts || parts.length === 0) return;
-    const table = [...path, ...parts.slice(0, -1)];
-    const value = pair[2]!.trim();
+  const put = (path: string[], keys: string[], value: string): void => {
+    const owner = [...path, ...keys.slice(0, -1)];
+    const last = keys.at(-1)!;
     if (value.startsWith("{") && value.endsWith("}")) {
-      tableAt([...table, parts.at(-1)!]);
-      for (const item of inlineItems(value.slice(1, -1))) put([...table, parts.at(-1)!], item);
-    } else if (table.length > 0) {
-      tableAt(table).set(parts.at(-1)!, valueOf(value));
+      table([...owner, last]);
+      for (const entry of inlineEntries(value.slice(1, -1))) {
+        const inner = PAIR.exec(entry);
+        const innerKeys = inner ? keyParts(inner[1]!) : null;
+        if (inner && innerKeys) put([...owner, last], innerKeys, inner[2]!.trim());
+      }
+      return;
     }
+    table(owner).set(last, valueOf(value));
   };
   let current: string[] | null = [];
   let until: RegExp | null = null;
@@ -129,10 +128,10 @@ export function tomlTables(text: string): Map<string, Map<string, Value>> {
     const header = /^\[([^[\]]+)\]\s*(?:#.*)?$/.exec(line);
     if (header) {
       current = keyParts(header[1]!);
-      if (current) tableAt(current);
+      if (current) table(current);
       continue;
     }
-    const pair = KEY.exec(line);
+    const pair = PAIR.exec(line);
     if (!pair) continue;
     const value = pair[2]!.trim();
     for (const quotes of ['"""', "'''"]) {
@@ -144,7 +143,8 @@ export function tomlTables(text: string): Map<string, Map<string, Value>> {
       depth = scanned.depth;
       continue;
     }
-    if (current) put(current, `${pair[1]} = ${scanned.value}`);
+    const keys = keyParts(pair[1]!);
+    if (current && keys) put(current, keys, scanned.value);
   }
   return tables;
 }
@@ -214,9 +214,7 @@ export function onPath(name: string, system: string = platform()): string | null
         // As a shell does, a file that cannot run is passed over for one later on PATH.
         if (system !== "win32") accessSync(file, constants.X_OK);
         return file;
-      } catch {
-        // Not in this folder.
-      }
+      } catch {}
     }
   }
   return null;

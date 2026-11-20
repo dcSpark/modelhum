@@ -486,7 +486,6 @@ mv -f "$candidate" "$DIR/bin/handoff"
 rm -f "$DIR/update-pending"
 recover_stage
 trap 'rm -rf "$tmp"' EXIT
-# Only a SKILL.md whose name is that skill's is Handoff's.
 dropped=""
 if [ -z "$muse" ]; then
   for name in handoff create-channel-here connect-to-channel; do

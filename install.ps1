@@ -361,7 +361,6 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     if ((Test-Present @((Join-Path $UserHome ".openclaw"))) -or $Harness -eq "openclaw") { $skills += Install-Skill ".openclaw\skills" }
     if ((Test-Present @((Join-Path $UserHome ".hermes"))) -or $Harness -eq "hermes") { $skills += Install-Skill ".hermes\skills" }
     if ($muse) { $skills += Install-Skill ".agents\skills" }
-    # Only a SKILL.md whose name is that skill's is Handoff's.
     $dropped = $false
     if (-not $muse) {
       foreach ($name in @("handoff", "create-channel-here", "connect-to-channel")) {

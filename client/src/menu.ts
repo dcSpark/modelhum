@@ -4,6 +4,7 @@ import { heldBy, loadEnds, sessionHere } from "./channels.ts";
 import { keyCode, publicKeysOf } from "./seal.ts";
 import { listInbox } from "./inbox.ts";
 import { hooksState, watcherState } from "./notices.ts";
+import { pluginReview } from "./plugin.ts";
 import { finishApproved, type Waiting } from "./link.ts";
 import { appAtLogin, openApp } from "./startup.ts";
 
@@ -46,6 +47,7 @@ interface Status {
   incoming: { email: string; name: string }[];
   outgoing: { email: string }[];
   hooks: ReturnType<typeof hooksState>;
+  pluginReview: string | null;
   /** The AI programs on this machine, by the folders they keep, whether or not they have an agent. */
   programs: string[];
   /** This machine's request that waits for the person to approve it, with the page and the code. */
@@ -74,6 +76,7 @@ async function gather(): Promise<Status> {
     incoming: [],
     outgoing: [],
     hooks: hooksState(),
+    pluginReview: pluginReview(),
     programs: programsHere(),
     asking,
     watcher: { running: watcher.running, service: watcher.service },
