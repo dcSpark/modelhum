@@ -125,10 +125,19 @@ Each stage works without the next one. Each is measured on a twin relay before i
 | Stage | What changes | It is done when |
 | --- | --- | --- |
 | 0 | `messages` gets an index on `thread` | Sends stay clean at 200 a second while the stored messages grow. Measured up to 31,000 |
-| 1 | The edge reads, parses and hashes, and the object runs one transaction for a send. Still one object | Every test passes through the edge on both hosts, and one object answers no fewer sends a second than at stage 0 |
+| 1 | The edge reads, parses and hashes, and the object runs one transaction for a send. Still one object | Every test passes through the edge on both hosts, and one object answers no fewer sends a second than at stage 0. Measured: see below |
 | 2 | The code is a directory and mailboxes, in one object and one database | Every test passes on Cloudflare's runtime and in the container. The rates of stage 1 hold |
 | 3 | On Cloudflare each mailbox is an object of its own. Stored messages move to them. A watcher can wait on a WebSocket | 1,000 whole messages a second for 60 seconds, 99 of 100 answered in under a second. A mailbox whose watcher waits is not billed for that time |
 | 4 | The client waits on the WebSocket, and the relay stops holding a request open | No current client sends `wait` to `/v1/inbox` |
+
+Stage 1 against stage 0, on two twins, in three alternating runs with steps of 5 seconds:
+
+| Sends | Stage 0 | Stage 1 |
+| --- | --- | --- |
+| 1 KiB | Clean at 400 a second in 1 run of 3, and not clean at 350 in 1 run | Clean at 400 a second in 3 runs of 3. Not clean at 450. About 480 a second answered at 500 |
+| 64 KiB | Clean at 160 a second in 1 run of 3. Half answered in 0.40 s | Clean at 160 a second in 3 runs of 3, the highest rate tried. Half answered in 0.32 s |
+
+The machine that sent the requests also ran tests in those minutes, so the two sides took turns.
 
 Stage 3 costs money without stage 4's WebSocket. A request that waits keeps its object awake, and Cloudflare bills an awake object for 128 MB: about 4 US dollars a month for each account whose watcher always waits. Today one object is awake for everyone.
 
@@ -160,4 +169,4 @@ Read on 2026-11-20 in Cloudflare's documentation: [Durable Objects limits](https
 
 ## What exists
 
-Stage 0 is in the relay: the index, and the test of rule S-11. Nothing of stages 1 to 4 is built.
+Stage 0 and stage 1 are in the relay: the index with the test of rule S-11, and the edge in `relay/src/edge.ts`. Nothing of stages 2 to 4 is built.
