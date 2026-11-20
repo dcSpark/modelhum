@@ -10,7 +10,6 @@ import { useState, type ReactNode } from "react";
 import {
   ago,
   channelComputers,
-  channelExpires,
   channelListEmpty,
   channelMine,
   channelNames,
@@ -242,9 +241,8 @@ function ChannelRow({ channel, selected, close, remove }: { channel: ChannelItem
 
 const unreadOf = (channel: ChannelItem): number => channel.conversation?.unread ?? 0;
 
-/** The second line of a row's status: closed, unread, when it closes, or when it expires. */
+/** The second line of a row's status: closed, unread, or when it closes. */
 function StatusAfter({ channel, now }: { channel: ChannelItem; now: number }) {
-  const expires = channelExpires(channel);
   if (channel.state === "closed") return <span className="row status-line">{`${channel.openedHere ? "Closed" : "Left"} ${channel.closesAt !== null ? ago(channel.closesAt, now) : ""}`}</span>;
   if (unreadOf(channel) > 0) {
     return (
@@ -255,7 +253,6 @@ function StatusAfter({ channel, now }: { channel: ChannelItem; now: number }) {
     );
   }
   if (channel.closesAt !== null) return <span className="row status-line warn">Closes {fromNow(channel.closesAt, now)}</span>;
-  if (channel.state === "idle" && expires !== null) return <span className="row status-line">Expires {fromNow(expires, now)}</span>;
   return null;
 }
 
@@ -410,13 +407,12 @@ function Facts({ facts }: { facts: Fact[] }) {
   );
 }
 
-/** A channel: its two ends, when it opened, connected, was last used and ends, what the person can do with it, and what happened on it. */
+/** A channel: its two ends, when it opened, connected, was last used and closes, what the person can do with it, and what happened on it. */
 function ChannelDetail({ channel, messages, close, remove }: { channel: ChannelItem; messages: Message[]; close: () => void; remove: () => void }) {
   const { model } = useModel();
   const now = Date.now();
   const end = (side: ChannelSide) => <EndView mark={<ProgramMark program={side.program ?? side.agent} size={28} />} name={sideAI(side)} computer={side.device} owner={sideOwner(side)} email={side.email} address={side.address} />;
   const conversation = channel.conversation;
-  const expires = channelExpires(channel);
   const word = channel.openedHere ? "Closed" : "Left";
   const facts: Fact[] = [{ label: "Opened", value: ago(channel.opened, now), at: channel.opened }];
   if (conversation) {
@@ -427,7 +423,6 @@ function ChannelDetail({ channel, messages, close, remove }: { channel: ChannelI
   }
   if (channel.state === "closed" && channel.closesAt !== null) facts.push({ label: word, value: ago(channel.closesAt, now), at: channel.closesAt });
   else if (channel.closesAt !== null) facts.push({ label: "Closes at", value: `${when(channel.closesAt)} (${fromNow(channel.closesAt, now)})`, at: channel.closesAt, tone: "warn" });
-  else if (expires !== null) facts.push({ label: "Expires", value: fromNow(expires, now), at: expires });
 
   // What happened on it, oldest first: its opening, its connection, each message, and its end.
   const moments: Moment[] = [{ kind: "start", id: "opened", title: "Channel opened", at: channel.opened }];

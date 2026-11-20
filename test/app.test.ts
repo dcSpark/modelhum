@@ -3,8 +3,8 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { AppModel, isOlder, menuLines, menuList } from "../app/src/model.ts";
-import type { ClientStatus, Conversation, Side } from "../app/src/types.ts";
+import { AppModel, channelList, isOlder, menuLines, menuList } from "../app/src/model.ts";
+import type { ChannelEnd, ClientStatus, Conversation, JoinRequest, Side } from "../app/src/types.ts";
 import { doInNode, fakeClerk, standIn, windowBuilt, windowServer, type WindowServer } from "./app-backend.ts";
 import { eventually, findChrome, launch, type Browser } from "./browser.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
@@ -598,53 +598,71 @@ test("P-23: each computer shows the version of Handoff that its newest message c
   );
 });
 
-test("the tray's menu: each channel is a group that reads as a short report, at most three show, and each computer that asks to join has a row", () => {
+test("the tray's menu: each channel that is not closed has a row with its dot and a grey row, in the order of Channels, at most three, and each computer that asks to join has a row", () => {
   const now = Date.UTC(2026, 10, 20, 12);
   const [minute, hour, day] = [60_000, 3_600_000, 86_400_000];
-  const side = (email: string, name: string | null, agent: string | null): Side => ({ email, name, device: "studio", agent, address: `${email}/studio/${agent}`, verified: true });
-  const [claude, codex, bob] = [side("ana@acme.test", "Ana", "claude"), side("ana@acme.test", "Ana", "codex"), side("bob@acme.test", "Bob Lee", "main")];
-  const conversation = (id: string, channel: boolean, messages: number, unread: number, started: number, at: number, from: Side, to: Side, text: string): Conversation => ({
-    id, messages, unread, channel, started,
-    last: { id: `msg_${id}`, thread: id, at, state: "delivered", from, to, incoming: to.email === "ana@acme.test", encrypted: true, client: "dev", content: { title: "", text } },
+  const side = (email: string, name: string | null, device: string, agent: string): Side => ({ email, name, device, agent, address: `${email}/${device}/${agent}`, verified: true });
+  const [claude, codex, grok, bob] = [side("ana@acme.test", "Ana", "studio", "claude"), side("ana@acme.test", "Ana", "studio", "codex"), side("ana@acme.test", "Ana", "vm", "grok"), side("bob@acme.test", "Bob Lee", "laptop", "main")];
+  const programs = new Map([claude, codex, grok].map((s) => [s.address, s.agent!]));
+  const conversation = (id: string, channel: boolean, unread: number, at: number, from: Side, to: Side, title: string, text: string): Conversation => ({
+    id, messages: 3, unread, channel, started: at - hour,
+    last: { id: `msg_${id}`, thread: id, at, state: "delivered", from, to, incoming: to.email === "ana@acme.test", encrypted: true, client: "dev", content: { title, text } },
   });
-  const list = menuList(
-    [
-      conversation("thr_1", true, 6, 1, now - 2 * hour, now - 31 * minute, codex, claude, "Updated draft\nwith the second half"),
-      conversation("thr_2", true, 1, 0, now - 5 * day, now - 2 * day - hour, bob, claude, "Can we move the retries out of the loop before Friday?"),
-      conversation("thr_3", true, 2, 0, now - 20 * minute, now - 10 * 1000, claude, bob, "Done"),
-      conversation("thr_4", true, 3, 0, now - 9 * day, now - 9 * day, bob, claude, "Old"),
-      conversation("thr_5", false, 1, 1, now - 3 * minute, now - 3 * minute, bob, claude, "Not a channel"),
-    ],
-    [],
+  const end = (id: string, mine: Side, peer: Side | null, role: "opened" | "joined", opened: number, closed = false): ChannelEnd => ({
+    id, agent: mine.agent!, address: mine.address, peer: peer?.address ?? null, role, opened, closesAt: closed ? now - minute : null, closed, line: peer ? null : `handoff connect-to-channel ${mine.address} ${id}`,
+  });
+  const joins: JoinRequest[] = [
     // A computer that asks with a line made here, and one whose line another computer made.
-    [
-      { id: "join_1", device: "vm", agent: "scout", program: "grok", keyCode: null, invite: "a", asked: now, expires: now + hour, verified: true },
-      { id: "join_2", device: "kit", agent: "codex", program: "codex", keyCode: null, invite: "b", asked: now, expires: now + hour, verified: null },
-    ],
-    { kind: "available", latest: "9.9.9" },
-    now,
-  );
+    { id: "join_1", device: "vm", agent: "scout", program: "grok", keyCode: null, invite: "a", asked: now, expires: now + hour, verified: true },
+    { id: "join_2", device: "kit", agent: "codex", program: "codex", keyCode: null, invite: "b", asked: now, expires: now + hour, verified: null },
+  ];
+  const menu = (ends: ChannelEnd[], conversations: Conversation[]) => menuList(channelList(ends, conversations, programs, now), [], joins, { kind: "available", latest: "9.9.9" }, now);
+
+  // Both ends of the first channel are on this Mac. Its newest message has a title, which shows, and not its path.
+  const ends = [
+    end("thr_1", claude, codex, "opened", now - 2 * hour),
+    end("thr_1", codex, claude, "joined", now - 2 * hour),
+    end("thr_w", claude, null, "opened", now - 20 * minute),
+    end("thr_2", claude, grok, "joined", now - 5 * day),
+    end("thr_c", claude, codex, "opened", now - hour, true),
+  ];
+  const conversations = [
+    conversation("thr_1", true, 1, now - 31 * minute, codex, claude, "Review notes", "/Users/ana/src/app/model.ts\nwith the second half"),
+    conversation("thr_2", true, 0, now - 2 * day - hour, grok, claude, "", "Can we move the retries out of the loop before Friday?"),
+    // Closed a minute ago, with a message from just before: the menu leaves it out.
+    conversation("thr_c", true, 0, now - 2 * minute, codex, claude, "Last word", ""),
+    conversation("thr_5", false, 1, now - 3 * minute, bob, claude, "", "Not a channel"),
+  ];
+  const list = menu(ends, conversations);
   assert.deepEqual(menuLines(list), [
-    "Claude Code ↔ Codex",
-    "Active · opened 2h ago",
-    "6 messages · 1 unread · expires in 30 days",
-    "Last from Codex: Updated draft · 31m ago",
-    "Bob Lee",
-    "Idle 2 days · opened 5d ago",
-    "1 message · expires in 28 days",
-    "Last from Bob Lee: Can we move the retries out of… · 2d ago",
-    "Bob Lee",
-    "Active · opened 20m ago",
-    "2 messages · expires in 30 days",
-    "Last from Claude Code: Done · just now",
-    "1 more in Handoff…",
+    "[active] Claude Code ↔ Codex",
+    "Waits for Claude Code · Review notes · 31m ago",
+    "[waiting] Claude Code",
+    "Waits for the other AI to connect",
+    "[idle] Grok ↔ Claude Code · vm ↔ studio",
+    "Idle · Can we move the retries out of… · 2d ago",
     "Unread",
     "Bob Lee: Not a channel · 3m",
     "vm wants to join · Approve in Handoff…",
     "kit wants to join · Approve on the computer that made the line",
   ]);
-  // The newest message of a channel opens it, and a newer release is offered over the groups.
-  assert.deepEqual([list.channels.map((c) => c.latest.thread), list.update], [["thr_1", "thr_2", "thr_3"], "Update to 9.9.9"]);
+  // Each channel's row opens it, and a newer release is offered.
+  assert.deepEqual([list.channels.map((c) => c.thread), list.update], [["thr_1", "thr_w", "thr_2"], "Update to 9.9.9"]);
+
+  // Two more: one with another person's AI, which waits for it, and one idle for nine days. Three show, active first, newest first.
+  const more = menu(
+    [...ends, end("thr_3", claude, bob, "opened", now - 20 * minute), end("thr_4", codex, grok, "opened", now - 10 * day)],
+    [...conversations, conversation("thr_3", true, 0, now - 10 * 1000, claude, bob, "", "Done"), conversation("thr_4", true, 0, now - 9 * day, grok, codex, "Old", "")],
+  );
+  assert.deepEqual(menuLines(more).slice(0, 7), [
+    "[active] Claude Code ↔ main · studio ↔ laptop · Bob Lee",
+    "Waits for Bob Lee's main · Done · just now",
+    "[active] Claude Code ↔ Codex",
+    "Waits for Claude Code · Review notes · 31m ago",
+    "[waiting] Claude Code",
+    "Waits for the other AI to connect",
+    "2 more in Handoff…",
+  ]);
 });
 
 test("settings: the switches change this computer through the client", { skip }, async () => {
@@ -810,6 +828,13 @@ test("channels: the app groups this Mac's channels, closes one, and removes it f
     [open, "codex", claudeAt, "joined", "active"],
     [waiting, "claude", null, "opened", "waiting"],
   ].sort((a, b) => `${a[0]}${a[1]}`.localeCompare(`${b[0]}${b[1]}`)));
+  // The tray's menu has both, in the order of Channels: the active one, which waits for the AI that the connect message went to, then the waiting one.
+  assert.deepEqual(shown.menu.slice(0, 4).map((row) => row.replace(/ · .+ · just now$/, " · … · just now")), [
+    "[active] Claude Code ↔ Codex",
+    "Waits for Claude Code · … · just now",
+    "[waiting] Claude Code",
+    "Waits for the other AI to connect",
+  ]);
   // Its activity is its messages, with their text, from the client on this Mac.
   assert.ok((await press(lea, "", "thread", open!)).messages.length > 0, "the channel's messages are on show");
 
@@ -819,6 +844,7 @@ test("channels: the app groups this Mac's channels, closes one, and removes it f
   const closed = await press(lea, "", "show");
   assert.deepEqual(ends(closed).filter((e) => e[0] === open).map((e) => e[4]), ["closed", "closed"]);
   assert.ok(closed.conversations.some((c) => c.id === open), "a closed channel keeps its messages until they are removed");
+  assert.deepEqual(closed.menu.slice(0, 2), ["[waiting] Claude Code", "Waits for the other AI to connect"]);
   // Remove from this Mac takes its messages away here.
   assert.equal((await press(lea, "", "delete", open!)).conversations.some((c) => c.id === open), false);
 });

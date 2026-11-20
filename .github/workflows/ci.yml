@@ -292,7 +292,12 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
+      # A version as a release has, so that these tests see the binary as the release's tests do.
+      # Built as "dev", it passed a test that expected "dev", which then failed the v0.13.0
+      # release after the relay had gone to the new protocol.
       - name: Build the client for this runner
+        env:
+          HANDOFF_VERSION: 0.0.0-ci
         run: |
           case "$(uname -m)" in arm64 | aarch64) arch=arm64 ;; *) arch=x64 ;; esac
           echo "CLIENT_BINARY=$PWD/dist/handoff-linux-$arch" >> "$GITHUB_ENV"

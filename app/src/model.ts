@@ -10,7 +10,7 @@
 // Nothing here draws, and nothing here knows the program around the window: that is Backend. So
 // the tests run this file as it is, in Node, with a stand-in for that program.
 
-import type { AppEvent, Backend, Launch, Output, Platform, Tray, TrayRow } from "./backend.ts";
+import type { AppEvent, Backend, Launch, Output, Platform, Tray, TrayDot, TrayRow } from "./backend.ts";
 import { ClerkSignIn } from "./signin.ts";
 import {
   clientStatus,
@@ -303,19 +303,22 @@ export interface MenuRow {
 }
 
 /**
- * A channel in the tray's menu, as a group of its own that reads as a short report: its two ends,
- * how it stands since when, its messages, and its newest one, which opens the channel.
+ * A channel in the tray's menu, in two rows. The first opens it, with a dot for how it stands, as
+ * Channels shows it. The second, in grey, says who answers next and what the newest message is
+ * about, or that the channel waits for its other side.
  */
 export interface MenuChannel {
+  dot: TrayDot;
   title: string;
-  report: string[];
-  latest: MenuRow;
+  detail: string;
+  thread: string;
 }
 
 /**
  * What the tray's menu lists, a few of each at most, so the menu stays small: the channels that
- * this computer's agents hold, each a group of its own, the other conversations with unread
- * messages, the contact requests that wait, and a newer release once the app knows of one.
+ * this computer's agents hold and that are not closed, in the order of Channels, the other
+ * conversations with unread messages, the contact requests that wait, and a newer release once
+ * the app knows of one.
  */
 export interface MenuList {
   channels: MenuChannel[];
@@ -332,12 +335,12 @@ export interface MenuList {
 
 const MENU_ROWS = 3;
 
-export function menuList(conversations: Conversation[], waiting: Person[], asking: JoinRequest[], update: UpdateState, now: number): MenuList {
-  const channels = conversations.filter((conversation) => conversation.channel);
-  const unread = conversations.filter((conversation) => !conversation.channel && conversation.unread > 0);
+export function menuList(channels: ChannelList, waiting: Person[], asking: JoinRequest[], update: UpdateState, now: number): MenuList {
+  const open = channels.groups.flatMap((group) => group.items).filter((channel): channel is ChannelItem & { state: TrayDot } => channel.state !== "closed");
+  const unread = channels.outside.filter((conversation) => conversation.unread > 0);
   return {
-    channels: channels.slice(0, MENU_ROWS).map((conversation) => menuChannel(conversation, now)),
-    moreChannels: Math.max(0, channels.length - MENU_ROWS),
+    channels: open.slice(0, MENU_ROWS).map((channel) => menuChannel(channel, now)),
+    moreChannels: Math.max(0, open.length - MENU_ROWS),
     unread: unread.slice(0, MENU_ROWS).map((conversation) => ({ text: menuLine(conversation, now), thread: conversation.id })),
     moreUnread: Math.max(0, unread.length - MENU_ROWS),
     // What the person does about each in Devices: approve it, decline one that does not match the
@@ -353,11 +356,11 @@ export function menuList(conversations: Conversation[], waiting: Person[], askin
 /** "N more in Handoff…" under a group that has more than it shows. */
 export const moreLine = (count: number): string => `${count} more in Handoff…`;
 
-/** The menu's lines of what waits, from the channels to the computers that ask to join and the contact requests, as the tests read them. */
+/** The menu's lines of what waits, from the channels to the computers that ask to join and the contact requests, as the tests read them. A channel's dot is a word in brackets. */
 export function menuLines(list: MenuList): string[] {
   const group = (title: string, rows: MenuRow[], more: number) => (rows.length === 0 ? [] : [title, ...rows.map((row) => row.text), ...(more > 0 ? [moreLine(more)] : [])]);
   return [
-    ...list.channels.flatMap((channel) => [channel.title, ...channel.report, channel.latest.text]),
+    ...list.channels.flatMap((channel) => [`[${channel.dot}] ${channel.title}`, channel.detail]),
     ...(list.moreChannels > 0 ? [moreLine(list.moreChannels)] : []),
     ...group("Unread", list.unread, list.moreUnread),
     ...list.joins,
@@ -368,44 +371,46 @@ export function menuLines(list: MenuList): string[] {
 }
 
 /**
- * A channel's group, as a short report:
- *   Claude Code ↔ Codex
- *   Active · opened 2h ago                       Idle after a day without a message
- *   6 messages · 1 unread · expires in 30 days   the relay keeps a message 30 days
- *   Last from Codex: Updated draft · 31m ago     opens the channel
+ * A channel's two rows. Its computers show when its two AIs are not on one.
+ *   ● Claude Code ↔ Codex
+ *     Waits for Claude Code · Review notes · 12m ago
+ *   ● Claude Code ↔ Grok · studio ↔ vm
+ *     Idle · What Handoff is · 2d ago
+ *   ◌ Claude Code
+ *     Waits for the other AI to connect
  */
-function menuChannel(conversation: Conversation, now: number): MenuChannel {
-  const last = conversation.last;
-  const idle = Math.floor(Math.max(0, now - last.at) / 86_400_000);
-  const days = (n: number) => (n === 1 ? "1 day" : `${n} days`);
-  const state = `${idle < 1 ? "Active" : `Idle ${days(idle)}`} · opened ${ago(conversation.started, now)}`;
-  const counts = [conversation.messages === 1 ? "1 message" : `${conversation.messages} messages`, conversation.unread > 0 ? `${conversation.unread} unread` : null, `expires in ${days(Math.max(0, 30 - idle))}`];
-  // The sender: one of the person's AIs by its program, or the other person by name.
-  const ours = last.from.email === last.to.email || !last.incoming;
-  const sender = ours ? (last.from.agent === null ? "a removed agent" : aiName(null, last.from.agent)) : last.from.name || last.from.email;
-  return {
-    title: menuWho(last),
-    report: [state, counts.filter((part) => part !== null).join(" · ")],
-    latest: { text: `Last from ${sender}: ${clipped(firstLine(last), 32)} · ${ago(last.at, now)}`, thread: conversation.id },
-  };
+function menuChannel(channel: ChannelItem & { state: TrayDot }, now: number): MenuChannel {
+  const { opener, joiner } = channel;
+  const apart = joiner !== null && (joiner.device !== opener.device || !joiner.own || !opener.own);
+  const last = channel.conversation?.last ?? null;
+  const detail =
+    channel.state === "waiting"
+      ? "Waits for the other AI to connect"
+      : last === null
+        ? "No message yet"
+        : `${channel.state === "active" ? `Waits for ${answering(channel, last)}` : "Idle"} · ${clipped(headline(last), 32)} · ${ago(last.at, now)}`;
+  return { dot: channel.state, title: apart ? `${channelNames(channel)} · ${channelComputers(channel)}` : channelNames(channel), detail, thread: channel.id };
 }
 
-/** "Claude Code ↔ Grok: We moved the retries to… · 2m": who, the first line of the newest message, and how long ago it came. Nothing a held message's sender wrote. */
+/** The end that the newest message went to, which answers next, as Channels names it. */
+function answering(channel: ChannelItem, last: Message): string {
+  const to = last.to.address.toLowerCase();
+  const side = [channel.opener, channel.joiner].find((end) => end !== null && end.address.toLowerCase() === to);
+  if (!side) return last.to.agent === null ? "a removed agent" : aiName(null, last.to.agent);
+  const owner = sideOwner(side);
+  return owner === null ? sideAI(side) : `${owner}'s ${sideAI(side)}`;
+}
+
+/** "Claude Code ↔ Grok: We moved the retries to… · 2m": who, what the newest message is about, and how long ago it came. Nothing a held message's sender wrote. */
 function menuLine(conversation: Conversation, now: number): string {
   const message = conversation.last;
-  return `${menuWho(message)}: ${clipped(firstLine(message), 40)} · ${age(message.at, now)}`;
+  return `${menuWho(message)}: ${clipped(headline(message), 40)} · ${age(message.at, now)}`;
 }
 
 /** The two AIs of a conversation between the person's own agents, without their devices, else the other person. */
 function menuWho(message: Message): string {
   const ai = (side: Side) => (side.agent === null ? "a removed agent" : aiName(null, side.agent));
   return message.from.email === message.to.email ? [ai(message.from), ai(message.to)].sort().join(" ↔ ") : counterpart(message);
-}
-
-/** The first line of a message's text, or its title, or that it cannot be shown. */
-function firstLine(message: Message): string {
-  if ("held" in message.content) return "Can't be shown";
-  return message.content.text.split(/\r?\n/).map((line) => line.trim()).find((line) => line !== "") ?? message.content.title;
 }
 
 const clipped = (text: string, most: number): string => (text.length <= most ? text : `${text.slice(0, most - 1).trimEnd()}…`);
@@ -519,8 +524,6 @@ export const channelMine = (channel: ChannelItem): ChannelSide => (channel.opene
 export const closeVerb = (channel: ChannelItem): "Close" | "Leave" => (channel.openedHere ? "Close" : "Leave");
 /** The newest that happened on a channel: its newest message, else its opening. */
 const lastActivity = (channel: ChannelItem): number => channel.conversation?.last.at ?? channel.opened;
-/** The relay keeps a message 30 days, so a channel with no close set ends 30 days after its newest message. */
-export const channelExpires = (channel: ChannelItem): number | null => (channel.conversation ? channel.conversation.last.at + 30 * DAY : null);
 /** "Claude Code ↔ Codex", or one AI while it waits. */
 export const channelNames = (channel: ChannelItem): string => (channel.joiner ? `${sideAI(channel.opener)} ↔ ${sideAI(channel.joiner)}` : sideAI(channel.opener));
 /** "studio ↔ laptop", or one computer while it waits. */
@@ -944,8 +947,11 @@ export class AppModel {
     // A row's id says what its click does. "show:" ones open the window, on what they name.
     const conversations = (title: string, rows: MenuRow[], more: number, which: string): TrayRow[][] =>
       rows.length === 0 ? [] : [[{ id: null, text: title }, ...rows.map((row) => ({ id: `show:thread:${row.thread}`, text: row.text })), ...(more > 0 ? [{ id: `show:channels:${which}`, text: moreLine(more) }] : [])]];
-    // Each channel is a group: its ends as the header, then a short report, then its newest message.
-    const channels: TrayRow[][] = list.channels.map((channel) => [{ id: null, text: channel.title }, ...channel.report.map((text) => ({ id: null, text })), { id: `show:thread:${channel.latest.thread}`, text: channel.latest.text }]);
+    // The channels are one group. Each has a row that opens it, with its dot, and a grey row under it.
+    const channels: TrayRow[] = [
+      ...list.channels.flatMap((channel): TrayRow[] => [{ id: `show:thread:${channel.thread}`, text: channel.title, dot: channel.dot }, { id: null, text: channel.detail }]),
+      ...(list.moreChannels > 0 ? [{ id: "show:channels:more", text: moreLine(list.moreChannels) }] : []),
+    ];
     // A computer that asks to join is approved in Devices, which these open. Two can ask for the
     // same name, so a row is known by its place.
     const joinRows = [
@@ -962,22 +968,23 @@ export class AppModel {
     return {
       title: count > 0 ? String(count) : "",
       tooltip: count > 0 ? `Handoff: ${[unread > 0 ? messages : null, joins, requests].filter(Boolean).join(", ")}` : "Handoff",
-      // Who is signed in, which Handoff this is, and a newer one.
+      // Who is signed in, then what waits.
       groups: [
-        [...(email ? [{ id: null, text: email }] : []), { id: null, text: `Handoff ${this.launch.version}` }, update],
-        ...channels,
-        ...(list.moreChannels > 0 ? [[{ id: "show:channels:more", text: moreLine(list.moreChannels) }]] : []),
+        ...(email ? [[{ id: null, text: email }]] : []),
+        ...(channels.length > 0 ? [channels] : []),
         ...conversations("Unread", list.unread, list.moreUnread, "unread"),
         ...(joinRows.length > 0 ? [joinRows] : []),
         ...(asking.length > 0 ? [asking] : []),
       ],
+      // Which Handoff this is, and a newer one, above Quit Handoff.
+      app: [{ id: null, text: `Handoff ${this.launch.version}` }, update],
       atLogin: this.state.status?.menu.atLogin ?? false,
     };
   }
 
   /** What the tray's menu lists of what waits for the person, made from what the app already knows. */
   get menuList(): MenuList {
-    return menuList(this.state.conversations, this.state.people.incoming, this.state.joins, this.state.update, Date.now());
+    return menuList(this.channelList, this.state.people.incoming, this.state.joins, this.state.update, Date.now());
   }
 
   /** A row of the tray's menu was clicked. */
