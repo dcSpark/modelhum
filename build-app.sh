@@ -87,6 +87,8 @@ case "$os" in
     app="$out/Handoff.app"
     rm -rf "$app"
     cp -R "$built/bundle/macos/Handoff.app" "$app"
+    # The whole version, such as 0.13.1-rc.1 or dev, for handoff logs. The bundle's own has only numbers.
+    plutil -replace HandoffVersion -string "$version" "$app/Contents/Info.plist"
     # The signature. Without one the app does not run on Apple silicon. Both kinds use the hardened
     # runtime, so that the app that is tested behaves like the one that is released. The app's only
     # code is its one program, and the rest of the bundle is sealed as its resources.

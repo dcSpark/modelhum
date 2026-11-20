@@ -1,7 +1,7 @@
 // The pieces the window is built from: icons, cards, buttons, sheets, and the questions the app
 // asks before a change. Their look is in theme.css.
 
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent as ReactClipboardEvent, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { ICONS, type IconName } from "./icons.ts";
 import { PROGRAMS, type AppModel, type State } from "./model.ts";
 import { PROGRAM_ICONS } from "./program-icons.ts";
@@ -215,23 +215,53 @@ export function Page({ title, action, children }: { title: string; action?: { ti
   );
 }
 
+/**
+ * One line of text that loses its middle when it does not fit, so that its start and its end
+ * stay: an address keeps its agent, and "Claude Code ↔ Codex" its second AI.
+ */
+export function MiddleCut({ text, className = "", style, title }: { text: string; className?: string; style?: CSSProperties; title?: string }) {
+  const half = Math.ceil(text.length / 2);
+  // The two halves are boxes of their own, so the browser copies a line break between them. The text itself is one line.
+  const copy = (event: ReactClipboardEvent<HTMLSpanElement>) => {
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0 || !event.currentTarget.contains(selection.getRangeAt(0).commonAncestorContainer)) return;
+    event.clipboardData.setData("text/plain", selection.toString().replace(/\n/g, ""));
+    event.preventDefault();
+  };
+  return (
+    <span className={`middle-cut ${className}`} style={style} title={title} onCopy={copy}>
+      <span className="head">{text.slice(0, half)}</span>
+      <span className="tail">
+        <span dir="ltr">{text.slice(half)}</span>
+      </span>
+    </span>
+  );
+}
+
 // ---- what is shown over the window ----
 
-/** Something over the window, dimmed behind it. Escape and a click beside it close it, when it can be closed. */
+/** What is over the window, oldest first. Escape closes only the newest, as it does a system alert over a sheet. */
+const layers: symbol[] = [];
+
+/** Something over the window, dimmed behind it. Escape closes it, when it can be closed and nothing is over it. A click beside it does not, so that a stray click loses nothing typed. */
 function Over({ close, children }: { close?: () => void; children: ReactNode }) {
+  const closing = useRef(close);
   useEffect(() => {
-    if (!close) return;
+    closing.current = close;
+  });
+  useEffect(() => {
+    const layer = Symbol("layer");
+    layers.push(layer);
     const pressed = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close();
+      if (event.key === "Escape" && layers.at(-1) === layer) closing.current?.();
     };
     window.addEventListener("keydown", pressed);
-    return () => window.removeEventListener("keydown", pressed);
-  }, [close]);
-  return (
-    <div className="scrim" onMouseDown={(event) => event.target === event.currentTarget && close?.()}>
-      {children}
-    </div>
-  );
+    return () => {
+      window.removeEventListener("keydown", pressed);
+      layers.splice(layers.indexOf(layer), 1);
+    };
+  }, []);
+  return <div className="scrim">{children}</div>;
 }
 
 /** A sheet in the app's look: what it asks, and a bar at the bottom with its buttons. */
@@ -286,7 +316,7 @@ export function Question({
           {field && <input className="field" style={{ marginTop: 6 }} autoFocus placeholder={field.placeholder} value={typed} onChange={(event) => setTyped(event.target.value)} onKeyDown={(event) => event.key === "Enter" && go()} />}
         </div>
         <div className="buttons">
-          <button type="button" className="button quiet" onClick={close}>
+          <button type="button" className="button quiet" autoFocus={!confirm && !field} onClick={close}>
             {confirm ? cancel : "OK"}
           </button>
           {confirm && (
@@ -382,7 +412,7 @@ export function useContextMenu(items: MenuItem[]): { open: (event: ReactMouseEve
   const place = useCloses(at !== null, () => setAt(null));
   const open = (event: ReactMouseEvent) => {
     event.preventDefault();
-    setAt({ x: event.clientX, y: event.clientY });
+    if (items.length > 0) setAt({ x: event.clientX, y: event.clientY });
   };
   const menu =
     at === null ? null : (

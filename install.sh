@@ -471,8 +471,6 @@ if [ -n "$app" ] || [ -n "$no_app" ]; then
   if [ -n "$app" ]; then
     mkdir -p "$place"
     mv "$stage/$installed_app" "$place/$installed_app"
-    # The menu bar program that came before the app on macOS.
-    rm -f "$DIR/bin/handoff-menu"
   fi
 fi
 if [ -n "$plugin" ]; then

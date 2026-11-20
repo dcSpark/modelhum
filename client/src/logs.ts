@@ -30,7 +30,7 @@ function appVersion(): string {
   const app = dirname(dirname(dirname(program)));
   const plist = read(join(app, "Contents", "Info.plist")) ?? "";
   const key = (name: string) => new RegExp(`<key>${name}</key>\\s*<string>([^<]*)</string>`).exec(plist)?.[1];
-  // HandoffVersion is what the app from before 0.8 wrote. The bundle's own version has only numbers.
+  // build-app.sh writes the whole version as HandoffVersion. The bundle's own has only numbers.
   return `${key("HandoffVersion") ?? key("CFBundleShortVersionString") ?? "unknown"} at ${app}`;
 }
 

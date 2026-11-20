@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { BIN, messageId, relayAndMachines, sleep, until } from "./harness.ts";
 
@@ -378,14 +378,15 @@ test("two agents on one machine: each program's sessions hear what is for its ag
   await watcher.stop();
 });
 
-test("on a Mac with the Handoff app, the app shows the notification, and the watcher does when the app cannot", { skip: process.platform === "darwin" ? false : "the Handoff app is for macOS" }, async () => {
+test("with the Handoff app, the app shows the notification, and the watcher does when the app cannot", { skip: process.platform === "win32" ? "the stand-in for the app is a shell script" : false }, async () => {
   const rita = machine("rita");
   await rita.ok(["setup", "--email", "rita@acme.test", "--name", "Rita"]);
   await omar.ok(["contacts", "add", "rita@acme.test"]);
-  const app = join(relay.root, "Stand-in.app");
+  const app = join(relay.root, process.platform === "darwin" ? "Stand-in.app" : "stand-in-handoff");
+  const program = process.platform === "darwin" ? join(app, "Contents", "MacOS", "Handoff") : app;
   const asked = join(relay.root, "stand-in-asked.log");
-  mkdirSync(join(app, "Contents", "MacOS"), { recursive: true });
-  writeFileSync(join(app, "Contents", "MacOS", "Handoff"), '#!/bin/sh\nprintf \'%s\\n\' "$@" >> "$STAND_IN_LOG"\nexit "${STAND_IN_EXIT:-0}"\n', { mode: 0o755 });
+  mkdirSync(dirname(program), { recursive: true });
+  writeFileSync(program, '#!/bin/sh\nprintf \'%s\\n\' "$@" >> "$STAND_IN_LOG"\nexit "${STAND_IN_EXIT:-0}"\n', { mode: 0o755 });
   const lines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "").split("\n").filter(Boolean);
 
   await rita.ok(["watch", "--once"], undefined, { HANDOFF_APP: app, STAND_IN_LOG: asked });

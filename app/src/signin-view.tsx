@@ -60,7 +60,7 @@ export function SignInSheet() {
       close={busy ? undefined : close}
       buttons={
         <>
-          <button type="button" className="plain" onClick={close}>
+          <button type="button" className="plain" disabled={busy} onClick={close}>
             Cancel
           </button>
           <span className="spacer" />
@@ -117,7 +117,7 @@ export function SignInSheet() {
           )}
           {providers.length > 0 && <div className="or">or</div>}
           <div className="column" style={{ gap: 10 }}>
-            <input className="field" style={{ padding: 10 }} type="email" placeholder="Your work email" value={email} disabled={busy} onChange={(event) => setEmail(event.target.value)} onKeyDown={(event) => event.key === "Enter" && email.includes("@") && void sendCode()} />
+            <input className="field" style={{ padding: 10 }} type="email" placeholder="Your work email" autoFocus value={email} disabled={busy} onChange={(event) => setEmail(event.target.value)} onKeyDown={(event) => event.key === "Enter" && email.includes("@") && void sendCode()} />
             <button type="button" className="button wide" disabled={busy || !email.includes("@")} onClick={() => void sendCode()}>
               Email me a code
             </button>

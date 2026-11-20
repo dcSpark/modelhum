@@ -137,8 +137,9 @@ export function problemText(problem: ClientProblem, platform: Platform): string 
   }
 }
 
-/** What went wrong, as the client said it, without its own name in front. */
-export function complaint(result: Output): string {
+/** What went wrong, as the client said it, without its own name in front, or that there is no client to run. */
+export function complaint(result: Output, platform: Platform): string {
+  if (!result.launched) return problemText({ kind: "notInstalled" }, platform);
   let line = (result.err === "" ? result.out : result.err).trim();
   if (line.startsWith("handoff: ")) line = line.slice("handoff: ".length);
   return line.slice(0, 1).toUpperCase() + line.slice(1);
@@ -902,6 +903,19 @@ export class AppModel {
     if (now.problem !== before.problem) this.noted(now.problem, now.section);
     if (now.section !== before.section) this.saveState();
     for (const changed of this.watchers) changed();
+    if (now.loaded) this.showTray();
+  }
+
+  /** The tray as the system last got it. The tray follows the state, as the window does, and is set again only when it changes. */
+  private trayShown = "";
+
+  private showTray(): void {
+    const tray = this.tray;
+    const shown = JSON.stringify(tray);
+    if (shown === this.trayShown) return;
+    this.trayShown = shown;
+    // A system without a tray still has the window.
+    void this.backend.tray(tray).catch(() => {});
   }
 
   get platform(): Platform {
@@ -1151,13 +1165,7 @@ export class AppModel {
           const clerk = new ClerkSignIn(this.backend, key);
           clerk.changed = () => void this.sessionChanged();
           this.clerk = clerk;
-          try {
-            await clerk.load();
-          } catch (problem) {
-            // The person can still sign in once the service answers. Nothing of theirs is lost.
-            void this.backend.log(`the sign-in service gave no answer: ${said(problem)}`);
-          }
-          this.set({ signedIn: clerk.signedIn });
+          await this.loadSignIn();
         }
       }
     } catch {
@@ -1173,6 +1181,23 @@ export class AppModel {
       // With the watcher on, its notifications are shown as this app. The system asks the person about that once.
       if (this.state.status?.watcher.service === true) await this.backend.askForNotices();
     }
+  }
+
+  /** Whether the sign-in service answered at launch. Until it does, each refresh asks it again, so that a person who signed in before a launch without network is signed in again once it answers. */
+  private signInLoaded: "not yet" | "no answer" | "loaded" = "not yet";
+
+  private async loadSignIn(): Promise<void> {
+    const clerk = this.clerk;
+    if (!clerk || this.signInLoaded === "loaded") return;
+    try {
+      await clerk.load();
+      this.signInLoaded = "loaded";
+    } catch (problem) {
+      // The person can still sign in once the service answers. Nothing of theirs is lost.
+      if (this.signInLoaded === "not yet") void this.backend.log(`the sign-in service gave no answer: ${said(problem)}`);
+      this.signInLoaded = "no answer";
+    }
+    this.set({ signedIn: clerk.signedIn });
   }
 
   /** Stops looking again every 20 seconds. */
@@ -1254,6 +1279,7 @@ export class AppModel {
   }
 
   async refresh(): Promise<void> {
+    await this.loadSignIn();
     await this.readStatus();
     this.set({ noticesOff: await this.backend.noticesOff(), loginItemOff: await this.backend.loginItemOff() });
     const status = this.state.status;
@@ -1280,8 +1306,6 @@ export class AppModel {
     await this.loadJoins();
     this.lastRefresh = new Date().toISOString();
     this.saveState();
-    // A system without a tray still has the window.
-    void this.backend.tray(this.tray).catch(() => {});
   }
 
   // ---- what the app keeps for a look into a problem ----
@@ -1315,7 +1339,7 @@ export class AppModel {
     const result = await this.backend.client(["logs", "--export"]);
     const file = result.out.trim();
     if (result.code === 0 && file !== "") this.set({ exportedLogs: file });
-    else this.set({ problem: complaint(result) });
+    else this.set({ problem: complaint(result, this.platform) });
   }
 
   // ---- channels and conversations ----
@@ -1392,7 +1416,7 @@ export class AppModel {
 
   private async putAway(action: "mark-read" | "delete", target: string): Promise<void> {
     const result = await this.backend.client(["channels", action, target, "--json"]);
-    if (result.code !== 0) this.set({ problem: complaint(result) });
+    if (result.code !== 0) this.set({ problem: complaint(result, this.platform) });
     await this.refresh();
   }
 
@@ -1529,7 +1553,7 @@ export class AppModel {
       const made = await this.backend.client(["setup", "--relay", this.state.relay, "--no-browser", "--wait", "0"]);
       await this.readStatus();
       if (this.state.status?.asking == null) {
-        this.set({ problem: made.code === 0 ? `${here(this.platform, true)} is set up already.` : complaint(made) });
+        this.set({ problem: made.code === 0 ? `${here(this.platform, true)} is set up already.` : complaint(made, this.platform) });
         return this.refresh();
       }
     }
@@ -1611,7 +1635,7 @@ export class AppModel {
     this.set({ settingUp: true });
     const result = await this.backend.client(["setup", "--relay", this.state.relay, "--wait", "600"]);
     this.set({ settingUp: false });
-    if (result.code !== 0) this.set({ problem: complaint(result) });
+    if (result.code !== 0) this.set({ problem: complaint(result, this.platform) });
     await this.refresh();
   }
 
@@ -1744,7 +1768,7 @@ export class AppModel {
         ...(approve && this.state.aiCode?.id === join.invite ? { aiCode: null } : {}),
       });
     } else {
-      this.set({ problem: complaint(result) });
+      this.set({ problem: complaint(result, this.platform) });
     }
     await this.refresh();
   }
@@ -1786,7 +1810,7 @@ export class AppModel {
     if (on && off) {
       if (this.launch.mode === "window" || this.launch.mode === "background") await this.backend.openLoginItems();
     } else if (result.code !== 0) {
-      this.set({ problem: complaint(result) });
+      this.set({ problem: complaint(result, this.platform) });
     }
     await this.refresh();
   }
@@ -1802,7 +1826,7 @@ export class AppModel {
       const found = parse(updateFound, result.out);
       this.set({ update: { kind: found.available ? "available" : "current", latest: found.latest } });
     } catch {
-      this.set({ update: { kind: "failed", why: complaint(result) } });
+      this.set({ update: { kind: "failed", why: complaint(result, this.platform) } });
     }
   }
 
@@ -1816,7 +1840,7 @@ export class AppModel {
     const latest = update.latest;
     this.set({ update: { kind: "installing", latest } });
     const result = await this.backend.client(["update"]);
-    if (result.code !== 0) return this.set({ update: { kind: "failed", why: complaint(result) } });
+    if (result.code !== 0) return this.set({ update: { kind: "failed", why: complaint(result, this.platform) } });
     this.set({ update: { kind: "installed", latest } });
     // A run for a test stops here.
     if (this.launch.mode === "window" || this.launch.mode === "background") await this.backend.reopen();
@@ -1826,7 +1850,7 @@ export class AppModel {
 
   private async runClient(args: string[]): Promise<void> {
     const result = await this.backend.client(args);
-    if (result.code !== 0) this.set({ problem: complaint(result) });
+    if (result.code !== 0) this.set({ problem: complaint(result, this.platform) });
     await this.refresh();
   }
 
@@ -1834,7 +1858,7 @@ export class AppModel {
   private async json<T>(read: Reader<T>, args: string[]): Promise<{ ok: true; value: T } | { ok: false; why: ClientProblem }> {
     const result = await this.backend.client(args);
     if (!result.launched) return { ok: false, why: { kind: "notInstalled" } };
-    if (result.code !== 0) return { ok: false, why: { kind: "refused", said: complaint(result) } };
+    if (result.code !== 0) return { ok: false, why: { kind: "refused", said: complaint(result, this.platform) } };
     try {
       return { ok: true, value: parse(read, result.out) };
     } catch (problem) {
