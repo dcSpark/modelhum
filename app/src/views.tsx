@@ -98,6 +98,8 @@ function Sidebar() {
       <div className="account">
         {state.email !== null && (
           <>
+            {/* Signed out, these are who this computer is set up as, which its client knows without sign-in. */}
+            {!state.signedIn && <span className="small tertiary">{here(model.platform, true)} is set up as</span>}
             {state.name && <span className="who">{state.name}</span>}
             <span className="small tertiary cut" style={{ maxWidth: "100%" }} title={state.email}>
               {state.email}
@@ -1289,8 +1291,10 @@ function Settings() {
         <span className="label">Account</span>
         {state.email !== null ? (
           <div className="row">
+            {/* Signed out, the address is who this computer is set up as, which its client knows without sign-in. */}
+            {!state.signedIn && <span className="secondary">{here(platform, true)} is set up as</span>}
             <span className="select cut">{state.email}</span>
-            {state.signedIn && <Pill text="Signed in" tone="good" />}
+            {state.signedIn ? <Pill text="Signed in" tone="good" /> : model.relayHasSignIn && <Pill text="Not signed in" />}
             <span className="spacer" />
             {state.signedIn && (
               <button type="button" className="button quiet" onClick={() => void model.signOut()}>
