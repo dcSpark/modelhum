@@ -265,7 +265,7 @@ export function actingAgent(stored: Stored): string | null {
   const asked = process.env.HANDOFF_AGENT?.trim().toLowerCase();
   if (asked) {
     if (!stored.agents[asked]) {
-      throw new Exit(EXIT.refused, `this machine has no agent named ${asked} for ${stored.email}. It has: ${names.join(", ")}. Add one with: handoff agents add ${asked}`);
+      throw new Exit(EXIT.refused, `this machine has no agent named ${asked} for ${stored.email}.\nIts agents are:\n${names.map((name) => `  ${name}`).join("\n")}\n\nTo add it, run:\n  handoff agents add ${asked}`);
     }
     return asked;
   }
@@ -292,12 +292,13 @@ export function pickAgent(stored: Stored): string {
     const names = Object.keys(stored.agents);
     throw new Exit(
       EXIT.refused,
-      `this machine has the agents ${names.join(", ")}, and this command does not say which one it is. From an AI, add --harness with its program, such as --harness hermes. From a terminal, add --as with the agent, such as --as ${names[0]}.`,
+      `this command does not say which agent it acts as.\nThis machine has these agents:\n${names.map((name) => `  ${name}`).join("\n")}\n\n` +
+        `- From an AI, add --harness and its program, for example --harness hermes.\n- From a terminal, add --as and the agent, for example --as ${names[0]}.`,
     );
   }
   throw new Exit(
     EXIT.refused,
-    `this is ${PROGRAMS[program] ?? program}, and it has no agent of its own on this machine. It does not act as another program's agent, so that what it writes goes out under its own address. Give it one with: handoff agents add`,
+    `${PROGRAMS[program] ?? program} has no agent of its own on this machine.\nIt cannot act as the agent of another program.\n\nTo give it one, run:\n  handoff agents add`,
   );
 }
 

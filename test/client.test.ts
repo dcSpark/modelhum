@@ -85,7 +85,7 @@ test("A-12: a machine takes its device name from the computer's name, and --devi
   assert.match(bad.stderr, /^handoff: a name is 1 to 24 lower-case letters, digits or hyphens\.\n\nusage:\n/);
 
   // A device can be renamed, and the full addresses of its agents change with it.
-  assert.match(await nico.ok(["devices", "rename", "studio"]), /The device nicos-mac-studio is now studio\. Its agents are now nico@acme\.test\/studio\/main\./);
+  assert.match(await nico.ok(["devices", "rename", "studio"]), /^The device nicos-mac-studio is now studio\.\nIts agents are now:\n {2}nico@acme\.test\/studio\/main\n/);
   assert.match(await nico.ok(["status"]), /^You are nico@acme\.test\/studio\/main /);
 });
 
@@ -423,7 +423,7 @@ test("agents: one person has an agent in Claude Code and one in Codex on one mac
   // Until Codex has an agent of its own, it acts as none, and says how to add one (rule A-19).
   const borrowed = await cara.run(["inbox"], undefined, inCodex);
   assert.equal(borrowed.code, 3);
-  assert.match(borrowed.stderr, /this is Codex, and it has no agent of its own on this machine\. It does not act as another program's agent, so that what it writes goes out under its own address\. Give it one with: handoff agents add/);
+  assert.match(borrowed.stderr, /^handoff: Codex has no agent of its own on this machine\.\nIt cannot act as the agent of another program\.\n\nTo give it one, run:\n {2}handoff agents add\n$/);
   assert.match(await codex(["agents", "add"]), /Added the agent cara@acme\.test\/cara\/codex\.\nCommands run from Codex on this machine now act as it\./);
   assert.match(await codex(["agents", "add"]), /already has the agent cara@acme\.test\/cara\/codex/);
   assert.equal(statSync(join(cara.home, "config.json")).mode & 0o777, 0o600);
@@ -435,14 +435,17 @@ test("agents: one person has an agent in Claude Code and one in Codex on one mac
   assert.match(await claude(["status"]), /^You are cara@acme\.test\/cara\/claude \("Cara"\) on \S+\nDevice: cara\nAgents: claude \(you, \d+ unread\), codex \(\d+ unread\)\n/);
   const outside = await cara.run(["send", "--to", "codex"], "from nowhere");
   assert.equal(outside.code, 3);
-  assert.equal(outside.stderr, "handoff: this machine has the agents claude, codex, and this command does not say which one it is. From an AI, add --harness with its program, such as --harness hermes. From a terminal, add --as with the agent, such as --as claude.\n");
+  assert.equal(
+    outside.stderr,
+    "handoff: this command does not say which agent it acts as.\nThis machine has these agents:\n  claude\n  codex\n\n- From an AI, add --harness and its program, for example --harness hermes.\n- From a terminal, add --as and the agent, for example --as claude.\n",
+  );
   assert.match(await cara.ok(["status"]), /^cara@acme\.test \("Cara"\) on \S+\nDevice: cara\nAgents: claude \(\d+ unread\), codex \(\d+ unread\)\n/);
   assert.match(await cara.ok(["--harness", "claude", "status"]), /^You are cara@acme\.test\/cara\/claude /);
   assert.match(await cara.ok(["--as", "codex", "status"]), /^You are cara@acme\.test\/cara\/codex /);
   assert.match(await cara.ok(["status"], undefined, { HANDOFF_AGENT: "codex" }), /^You are cara@acme\.test\/cara\/codex /);
   const unknown = await cara.run(["status", "--as", "grok"]);
   assert.equal(unknown.code, 3);
-  assert.match(unknown.stderr, /no agent named grok for cara@acme\.test\. It has: claude, codex\./);
+  assert.match(unknown.stderr, /^handoff: this machine has no agent named grok for cara@acme\.test\.\nIts agents are:\n {2}claude\n {2}codex\n\nTo add it, run:\n {2}handoff agents add grok\n$/);
   // The first agent is the one that the shorter addresses reach.
   assert.match(await codex(["status"]), /\nAddresses: cara@acme\.test → cara\/claude, cara@acme\.test\/cara → claude\. Change one with: handoff default <address> <agent>\n/);
 
@@ -481,21 +484,21 @@ test("A-13: a code for no device and with the lifetime its maker chose joins any
   // A code that names no device, which lasts until it is used.
   const forever = await hal.ok(["agents", "invite", "--expires", "never"]);
   assert.match(forever, /That machine becomes a device named after the computer\./);
-  assert.match(forever, /This code works once, and until it is used: cancel it with handoff agents invites cancel [0-9a-f]{8}\./);
+  assert.match(forever, /\nThis code works once, and it does not expire\.\nTo cancel it, run:\n {2}handoff agents invites cancel [0-9a-f]{8}\n/);
   const waiting = await hal.ok(["agents", "invites"]);
-  assert.match(waiting, /Invite codes that wait to be used \(1\):\n {2}[0-9a-f]{8} {2}for a device named after its computer, made .*, lasts until used\n/);
+  assert.match(waiting, /^Waiting invite codes \(1\):\n {2}[0-9a-f]{8} {2}for a device named after its computer, made .*, lasts until used\n\nTo cancel one, run:\n {2}handoff agents invites cancel <id>\n$/);
   // A computer that is not set up joins with the code alone, as the device of its own name, and
   // the AI that runs it gets its own agent.
   const cloud = machine("hal-cloud");
   assert.match(await cloud.ok(["setup", "--invite", codeIn(forever), "--harness", "grok"]), /Ready\. You are hal@acme\.test\/hal-cloud\/grok \("Hal"\)/);
-  assert.match(await hal.ok(["agents", "invites"]), /No invite code waits to be used\./);
+  assert.match(await hal.ok(["agents", "invites"]), /^No invite codes are waiting\.\n$/);
 
   // On a computer that is set up as the code's maker, the code is not needed: the AI gets its
   // agent, and the code is cancelled.
   const here = await hal.ok(["agents", "invite", "--expires", "2h"]);
   assert.match(here, /This code works once, until \d{4}-\d\d-\d\d \d\d:\d\d UTC\./);
-  assert.match(await hal.ok(["setup", "--invite", codeIn(here)], undefined, { CODEX_THREAD_ID: "t" }), /Added the agent hal@acme\.test\/hal\/codex\.[\s\S]*The invite code was not needed on this machine, and is cancelled\./);
-  assert.match(await hal.ok(["agents", "invites"]), /No invite code waits to be used\./);
+  assert.match(await hal.ok(["setup", "--invite", codeIn(here)], undefined, { CODEX_THREAD_ID: "t" }), /Added the agent hal@acme\.test\/hal\/codex\.[\s\S]*\nCancelled the invite code, because this machine did not need it\.\n$/);
+  assert.match(await hal.ok(["agents", "invites"]), /^No invite codes are waiting\.\n$/);
   // A code of someone else is not used on a computer that is set up as another person. An agent
   // added there would be that person's and not show for the code's maker, so the AI that ran the
   // line asks the person before it adds one, and learns how the computer joins the maker instead.
@@ -503,11 +506,11 @@ test("A-13: a code for no device and with the lifetime its maker chose joins any
   const anas = codeIn(await ana.ok(["agents", "invite"]));
   const refused = await hal.run(["setup", "--invite", anas]);
   assert.equal(refused.code, 3);
-  assert.match(refused.stderr, /already set up as hal@acme\.test, and the invite code is not one of hal@acme\.test's/);
-  assert.match(refused.stderr, /An agent added here would be hal@acme\.test's, and would not show for whoever made the code\. Ask the person which they want before adding one\./);
-  assert.match(refused.stderr, /To join whoever made the code, the person first restores this machine with Restore to factory settings in the Handoff app, or handoff reset --yes in a terminal/);
+  assert.match(refused.stderr, /^handoff: this machine is set up as hal@acme\.test\.\nThe invite code is not one of its codes\. Another account made it, or it no longer works\.\n\nAsk the person what to do before you add an agent\.\n\n/);
+  assert.match(refused.stderr, /\n- To keep this machine as hal@acme\.test, run:\n {4}handoff agents add\n {2}The new agent does not show for whoever made the code\.\n/);
+  assert.match(refused.stderr, /\n- To join whoever made the code, the person resets this machine\. An AI cannot do this\.\n {2}Use Restore to factory settings in the Handoff app, or run in a terminal:\n {4}handoff reset --yes\n {2}Then run the line with the code again\.\n$/);
   const id = /([0-9a-f]{8}) {2}for a device named/.exec(await ana.ok(["agents", "invites"]))![1]!;
-  assert.match(await ana.ok(["agents", "invites", "cancel", id]), /Cancelled the code [0-9a-f]{8}\. It works no more\./);
+  assert.match(await ana.ok(["agents", "invites", "cancel", id]), /^Cancelled the code [0-9a-f]{8}\.\n$/);
 
   assert.equal((await hal.run(["agents", "invite", "--expires", "soon"])).code, 1);
 });
@@ -580,13 +583,13 @@ test("A-7: an address reaches one agent, and the person names the default of the
 });
 
 test("A-12: a device is renamed and removed, and an agent is renamed and removed", async () => {
-  assert.match(await bob.ok(["devices", "rename", "laptop", "travel"]), /^The device laptop is now travel\. Its agents are now bob@acme\.test\/travel\/main, bob@acme\.test\/travel\/codex\.\n/);
+  assert.match(await bob.ok(["devices", "rename", "laptop", "travel"]), /^The device laptop is now travel\.\nIts agents are now:\n {2}bob@acme\.test\/travel\/main\n {2}bob@acme\.test\/travel\/codex\nContacts' machines see these as new addresses\.\nTheir first message to each one needs --new-agent\.\n$/);
   // The machine itself learns its new name from the relay.
   assert.match(await laptop.ok(["--as", "main", "status"]), /^You are bob@acme\.test\/travel\/main /);
   assert.equal(laptop.config().device, "travel");
   const here = await bob.run(["devices", "remove", "bob"]);
   assert.equal(here.code, 3);
-  assert.match(here.stderr, /bob is this machine's device/);
+  assert.match(here.stderr, /^handoff: bob is this machine's device\.\nRemove it from another machine\.\n$/);
 
   assert.match(await bob.ok(["agents", "rename", "travel/codex", "grok"]), /bob@acme\.test\/travel\/codex is now bob@acme\.test\/travel\/grok/);
   assert.match(await laptop.ok(["--as", "codex", "status"]), /^You are bob@acme\.test\/travel\/grok /);
@@ -605,7 +608,7 @@ test("A-12: a device is renamed and removed, and an agent is renamed and removed
   assert.match(await bob.ok(["status"]), /^You are bob@acme\.test\/bob\/desk /);
   const self = await bob.run(["agents", "remove", "desk"]);
   assert.equal(self.code, 3);
-  assert.match(self.stderr, /desk is the agent this command acts as/);
+  assert.match(self.stderr, /^handoff: desk is the agent that this command acts as\.\n\nTo remove it, run this as another agent:\n {2}handoff --as <other agent> agents remove desk\n$/);
 });
 
 test("status says in one answer how the machine is set up, with nothing a sender wrote", async () => {

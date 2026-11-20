@@ -115,7 +115,7 @@ test("A-19: a program that the person unticked acts as no other program's agent,
   // Codex is told how to get an agent, and it writes nothing under Claude's address.
   const refused = await sam.run(["inbox"], undefined, inCodex);
   assert.equal(refused.code, 3);
-  assert.match(refused.stderr, /this is Codex, and it has no agent of its own on this machine\. It does not act as another program's agent, so that what it writes goes out under its own address\. Give it one with: handoff agents add\n/);
+  assert.match(refused.stderr, /^handoff: Codex has no agent of its own on this machine\.\nIt cannot act as the agent of another program\.\n\nTo give it one, run:\n {2}handoff agents add\n$/);
   const sent = await sam.run(["send", "--to", "claude"], "hello", inCodex);
   assert.equal(sent.code, 3, sent.stdout);
   // Its sessions' hooks stay quiet.

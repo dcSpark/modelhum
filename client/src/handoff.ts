@@ -249,16 +249,22 @@ async function joinHere(args: Args, email: string, code: string): Promise<void> 
   if (!waiting.some((i) => i.id === id)) {
     throw new Exit(
       EXIT.refused,
-      `this machine is already set up as ${email}, and the invite code is not one of ${email}'s that waits to be used. Another identity made it, or it works no more. ` +
-        `An agent added here would be ${email}'s, and would not show for whoever made the code. Ask the person which they want before adding one. ` +
-        `To keep this machine as ${email}, an AI here gets its own agent with: handoff agents add. ` +
-        `To join whoever made the code, the person first restores this machine with Restore to factory settings in the Handoff app, or handoff reset --yes in a terminal, which removes its agents of ${email}. Then the line with the code runs again.`,
+      `this machine is set up as ${email}.\n` +
+        "The invite code is not one of its codes. Another account made it, or it no longer works.\n\n" +
+        "Ask the person what to do before you add an agent.\n\n" +
+        `- To keep this machine as ${email}, run:\n` +
+        "    handoff agents add\n" +
+        "  The new agent does not show for whoever made the code.\n" +
+        "- To join whoever made the code, the person resets this machine. An AI cannot do this.\n" +
+        "  Use Restore to factory settings in the Handoff app, or run in a terminal:\n" +
+        "    handoff reset --yes\n" +
+        "  Then run the line with the code again.",
     );
   }
   const name = flag(args, "agent");
   await agents({ positional: ["add", ...(name ? [name] : [])], flags: new Map() });
   await api(config.relay, "POST", "/v1/agents/invites/cancel", { token: config.token, body: { id } });
-  out("The invite code was not needed on this machine, and is cancelled.");
+  out("Cancelled the invite code, because this machine did not need it.");
 }
 
 
@@ -267,7 +273,7 @@ function expiresIn(given: string | undefined, usage: string): number | null | un
   if (given === undefined) return undefined;
   if (given === "never") return null;
   const parsed = /^([1-9][0-9]*)(m|h|d)$/.exec(given);
-  if (!parsed) throw new Exit(EXIT.usage, `${usage}. --expires is a time such as 15m, 2h or 7d, or never`);
+  if (!parsed) throw new Exit(EXIT.usage, `--expires takes a time such as 15m, 2h or 7d, or never.\n\n${usage}`);
   return Number(parsed[1]) * { m: 1, h: 60, d: 24 * 60 }[parsed[2] as "m" | "h" | "d"];
 }
 
@@ -276,13 +282,13 @@ const minute = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replac
 /** How long a code works, in a sentence. */
 const lasts = (invite: { id: string; expires: number | null }) =>
   invite.expires === null
-    ? `This code works once, and until it is used: cancel it with handoff agents invites cancel ${invite.id.slice(0, 8)}.`
+    ? `This code works once, and it does not expire.\nTo cancel it, run:\n  handoff agents invites cancel ${invite.id.slice(0, 8)}`
     : `This code works once, until ${minute(invite.expires)}.`;
 
 async function agents(args: Args): Promise<void> {
   const [action, ...names] = args.positional;
   const usage =
-    "usage: handoff agents add [<name>] [--for <program>] | invite [<device>] [--expires <minutes>m|<hours>h|<days>d|never] | invites [cancel <id>] | rename <agent> <new name> | remove <agent>. An agent on another device is named <device>/<agent>. handoff status lists them";
+    "usage:\n  handoff agents add [<name>] [--for <program>]\n  handoff agents invite [<device>] [--expires <minutes>m|<hours>h|<days>d|never]\n  handoff agents invites [cancel <id>]\n  handoff agents rename <agent> <new name>\n  handoff agents remove <agent>\nName an agent on another device as <device>/<agent>.\nTo list the agents, run:\n  handoff status";
   const count = (wanted: number) => {
     if (names.length !== wanted) throw new Exit(EXIT.usage, usage);
   };
@@ -297,7 +303,7 @@ async function agents(args: Args): Promise<void> {
   if (action === "add") {
     only(args, ["for"]);
     const program = flag(args, "for")?.toLowerCase() ?? harness() ?? undefined;
-    if (names.length === 0 && !program) throw new Exit(EXIT.usage, `${usage}. Give the new agent a name, such as: handoff agents add codex`);
+    if (names.length === 0 && !program) throw new Exit(EXIT.usage, "the new agent needs a name.\n\nFor example, run:\n  handoff agents add codex");
     if (names.length > 1) throw new Exit(EXIT.usage, usage);
     const name = names.length === 0 ? program! : word(names[0], usage);
     const stored = loadStored()!;
@@ -312,7 +318,7 @@ async function agents(args: Args): Promise<void> {
     await enroll({ ...stored, device: config.device }, { [made.agent]: { token: made.token, ...(mine ? { for: mine } : {}) } });
     out(`Added the agent ${made.address}.`);
     if (mine) out(`Commands run from ${PROGRAMS[mine] ?? mine} on this machine now act as it.`);
-    else out(`Act as it with: handoff --as ${made.agent} <command>`);
+    else out(`To act as it, run:\n  handoff --as ${made.agent} <command>`);
     if (mine) tellSkill(giveSkill([mine]));
     return;
   }
@@ -323,11 +329,13 @@ async function agents(args: Args): Promise<void> {
     const device = names.length === 0 ? undefined : word(names[0], usage);
     const invite = await post<{ code: string; id: string; device: string | null; expires: number | null }>("/v1/agents/invites", { ...(device ? { device } : {}), ...(minutes === undefined ? {} : { minutes }) });
     const install = (await api<{ install?: { command: string } }>(config.relay, "GET", "/v1/config").catch(() => null))?.install?.command;
-    out(`On the other machine, run:`);
-    out(`  handoff setup --relay ${config.relay} --invite ${invite.code}`);
-    if (install?.endsWith("| sh")) out(`Or paste this into an AI there, which installs Handoff and joins with the code: ${install} -s -- --join ${invite.code}`);
+    out("On the other machine, run:");
+    out(`  handoff setup --relay ${config.relay} --invite ${invite.code}\n`);
+    if (install?.endsWith("| sh")) out(`Or paste this line into an AI there. It installs Handoff and joins with the code:\n  ${install} -s -- --join ${invite.code}\n`);
     out(invite.device ? `That machine becomes the device ${invite.device}.` : "That machine becomes a device named after the computer.");
-    out(`Each program on it then adds its own agent with handoff agents add, and needs no code. ${lasts(invite)} Give it only to that machine.`);
+    out("Each AI on it then runs handoff agents add, with no code.");
+    out(lasts(invite));
+    out("Give the code only to that machine.");
     return;
   }
   if (action === "invites") {
@@ -337,18 +345,20 @@ async function agents(args: Args): Promise<void> {
       count(2);
       const prefix = names[1]!.toLowerCase();
       const matched = waiting.filter((i) => i.id.startsWith(prefix));
-      if (matched.length !== 1) throw new Exit(EXIT.refused, matched.length === 0 ? `no code that waits has the id ${prefix}. The codes that wait: handoff agents invites` : `${matched.length} codes have ids that start with ${prefix}. Give more of the id.`);
+      if (matched.length !== 1) {
+        throw new Exit(EXIT.refused, matched.length === 0 ? `no waiting code has the id ${prefix}.\n\nTo list the waiting codes, run:\n  handoff agents invites` : `${matched.length} codes have ids that start with ${prefix}.\nGive more of the id.`);
+      }
       await post("/v1/agents/invites/cancel", { id: matched[0]!.id });
-      out(`Cancelled the code ${prefix}. It works no more.`);
+      out(`Cancelled the code ${prefix}.`);
       return;
     }
     count(0);
-    if (waiting.length === 0) return out("No invite code waits to be used.");
-    out(`Invite codes that wait to be used (${waiting.length}):`);
+    if (waiting.length === 0) return out("No invite codes are waiting.");
+    out(`Waiting invite codes (${waiting.length}):`);
     for (const i of waiting) {
       out(`  ${i.id.slice(0, 8)}  ${i.device ? `for the device ${i.device}` : "for a device named after its computer"}, made ${minute(i.made)}, ${i.expires === null ? "lasts until used" : `works until ${minute(i.expires)}`}`);
     }
-    out("Cancel one with: handoff agents invites cancel <id>");
+    out("\nTo cancel one, run:\n  handoff agents invites cancel <id>");
     return;
   }
   if (action === "rename") {
@@ -371,11 +381,11 @@ async function agents(args: Args): Promise<void> {
     count(1);
     const gone = ownAgent(names[0], config, usage);
     if (gone.device === config.device && gone.agent === config.agent) {
-      throw new Exit(EXIT.refused, `${gone.agent} is the agent this command acts as. Remove it from another agent, with: handoff --as <other agent> agents remove ${gone.agent}`);
+      throw new Exit(EXIT.refused, `${gone.agent} is the agent that this command acts as.\n\nTo remove it, run this as another agent:\n  handoff --as <other agent> agents remove ${gone.agent}`);
     }
     await post("/v1/agents/remove", gone);
     if (gone.device === config.device) await updateStored((stored) => void delete stored.agents[gone.agent]);
-    out(`Removed the agent ${fullAddress({ email: config.email, ...gone })}. What it had not read can no longer be read by anyone, and its senders see it as not delivered.`);
+    out(`Removed the agent ${fullAddress({ email: config.email, ...gone })}.\nIts unread messages are lost, and their senders see them as undelivered.`);
     return;
   }
   throw new Exit(EXIT.usage, usage);
@@ -385,7 +395,7 @@ async function agents(args: Args): Promise<void> {
 async function devices(args: Args): Promise<void> {
   only(args, []);
   const [action, ...names] = args.positional;
-  const usage = "usage: handoff devices rename [<device>] <new name> | remove <device>. handoff status lists them";
+  const usage = "usage:\n  handoff devices rename [<device>] <new name>\n  handoff devices remove <device>\nTo list the devices, run:\n  handoff status";
   const config = await readyAsMachine();
   const me = await whoAmI(config);
   const post = <T>(path: string, body: object) => api<T>(config.relay, "POST", path, { token: config.token, body });
@@ -397,15 +407,16 @@ async function devices(args: Args): Promise<void> {
       await updateStored((stored) => void (stored.device = renamed.device));
       await signAddresses();
     }
-    out(`The device ${from} is now ${renamed.device}. Its agents are now ${renamed.agents.map((agent) => agent.address).join(", ")}.`);
-    out("To a contact's machine these are new addresses, so its first message to each says so and waits for --new-agent.");
+    out(`The device ${from} is now ${renamed.device}.`);
+    out(`Its agents are now:\n${renamed.agents.map((agent) => `  ${agent.address}`).join("\n")}`);
+    out("Contacts' machines see these as new addresses.\nTheir first message to each one needs --new-agent.");
     return;
   }
   if (action === "remove" && names.length === 1) {
     const device = word(names[0], usage);
-    if (device === config.device) throw new Exit(EXIT.refused, `${device} is this machine's device. Remove it from another machine.`);
+    if (device === config.device) throw new Exit(EXIT.refused, `${device} is this machine's device.\nRemove it from another machine.`);
     await post("/v1/devices/remove", { device });
-    out(`Removed the device ${device} and its agents. What they had not read can no longer be read by anyone.`);
+    out(`Removed the device ${device} and its agents.\nTheir unread messages are lost.`);
     return;
   }
   throw new Exit(EXIT.usage, usage);
@@ -417,7 +428,7 @@ async function devices(args: Args): Promise<void> {
  */
 async function setDefault(args: Args): Promise<void> {
   only(args, []);
-  const usage = "usage: handoff default <your email> <agent>, or handoff default <device> <agent>. An agent on another device is named <device>/<agent>";
+  const usage = "usage:\n  handoff default <your email> <agent>\n  handoff default <device> <agent>\nName an agent on another device as <device>/<agent>.";
   const [address, agent, ...extra] = args.positional;
   if (!address || !agent || extra.length > 0) throw new Exit(EXIT.usage, usage);
   const config = await readyAsMachine();
@@ -425,13 +436,13 @@ async function setDefault(args: Args): Promise<void> {
   const given = address.toLowerCase();
   if (given === config.email) {
     const chosen = await post<AgentView>("/v1/agents/default", ownAgent(agent, config, usage));
-    return out(`${config.email} now reaches ${chosen.address}. Messages that were sent before stay with the agent they were sent to.`);
+    return out(`${config.email} now reaches ${chosen.address}.\nEarlier messages stay with the agent that they were sent to.`);
   }
-  if (given.includes("@") && !given.startsWith(`${config.email}/`)) throw new Exit(EXIT.refused, `${given} is not one of your addresses, which start with ${config.email}`);
+  if (given.includes("@") && !given.startsWith(`${config.email}/`)) throw new Exit(EXIT.refused, `${given} is not one of your addresses.\nYour addresses start with ${config.email}.`);
   const device = word(given.includes("/") ? given.slice(given.indexOf("/") + 1) : given, usage);
   const chosen = await post<AgentView>("/v1/devices/default", ownAgent(agent.includes("/") ? agent : `${device}/${agent}`, config, usage));
-  if (chosen.device !== device) throw new Exit(EXIT.refused, `${chosen.address} is on ${chosen.device}, and ${config.email}/${device} reaches an agent on ${device}`);
-  out(`${config.email}/${chosen.device} now reaches ${chosen.address}. Messages that were sent before stay with the agent they were sent to.`);
+  if (chosen.device !== device) throw new Exit(EXIT.refused, `${chosen.address} is on ${chosen.device}.\n${config.email}/${device} can reach only an agent on ${device}.`);
+  out(`${config.email}/${chosen.device} now reaches ${chosen.address}.\nEarlier messages stay with the agent that they were sent to.`);
 }
 
 /** Contacts are between people, so these commands take an email without an agent's name. */
