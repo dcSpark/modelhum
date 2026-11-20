@@ -390,7 +390,11 @@ test("handoff plugin: a first install that failed is tried again at the next upd
   assert.deepEqual(codex.calls(rae), [`plugin marketplace add ${join(rae.home, "plugin")}`, "plugin add handoff@handoff", "plugin add handoff@handoff"]);
   writeFileSync(config(rae), readFileSync(config(rae), "utf8").replace(/\n\[plugins\."handoff@handoff"\]\nenabled = true\n/, "\n"));
   assert.equal(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path }), "");
+  // Also with its marketplace gone.
+  writeFileSync(config(rae), "");
+  assert.equal(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path }), "");
   assert.equal(codex.calls(rae).length, 3);
+  assert.match(await rae.ok(["plugin", "install"], undefined, { PATH: codex.path }), /^Added the Handoff plugin /);
 });
 
 test("handoff plugin: a Handoff plugin from another marketplace stays as it is, and gets no second copy", { skip: onWindows }, async () => {

@@ -48,8 +48,8 @@ export async function plugin(args: Args): Promise<void> {
   const before = codexPlugin();
   const registered = codexMarketplace();
   if (before && before.key !== PLUGIN_KEY) return out(`Codex has the Handoff plugin from another marketplace, ${before.key}, so it was left as it is.`);
-  // A plugin that the person removed or turned off stays so, until they ask for it.
-  if (!asked && ((before === null && registered !== null && existsSync(installedOnce())) || before?.enabled === false)) return;
+  const removedOrOff = (before === null && existsSync(installedOnce())) || before?.enabled === false;
+  if (!asked && removedOrOff) return;
 
   const codex = onPath("codex");
   if (!codex) {

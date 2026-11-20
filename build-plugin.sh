@@ -23,7 +23,6 @@ elif [ $# -ne 0 ]; then
 fi
 cd "$(dirname "$0")"
 
-# Puts the copies into the plugin folder $1.
 copies() {
   for name in handoff create-channel-here connect-to-channel; do
     case "$name" in
