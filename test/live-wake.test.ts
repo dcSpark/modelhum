@@ -3,9 +3,10 @@
 // over SSH, where launchd does not start one) and with one.
 //
 // It runs Claude Code, which needs a login and spends a few short turns on Haiku, so it runs only
-// with HANDOFF_LIVE_CLAUDE=1. CI sets it in the "Live wake (Claude Code)" job, with an API key
-// from the repository's secrets. Handoff runs from this repository, with temp homes and a local
-// relay. Claude Code loads only the Handoff hooks, with no MCP servers, and keeps no transcript.
+// with HANDOFF_LIVE_CLAUDE=1, on a computer where Claude Code is logged in. CI has no login, so
+// there the hook commands are tested without Claude Code, in test/channels.test.ts. Handoff runs
+// from this repository, with temp homes and a local relay. Claude Code loads only the Handoff
+// hooks, with no MCP servers, and keeps no transcript.
 
 import assert from "node:assert/strict";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
