@@ -122,18 +122,28 @@ function plain(value: any): any {
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, plain(v)]));
 }
 
+// Quint keeps every history it writes in memory, and thousands at once run a CI runner out of it,
+// so it writes them in batches, each with a seed of its own: SEED, then the numbers after it.
+const BATCH = 1000;
+
 function histories(): State[][] {
-  const dir = mkdtempSync(join(tmpdir(), "handoff-model-"));
-  try {
-    const run = quint([
-      "run", join(import.meta.dirname, "../spec/addresses.qnt"), "--mbt", "--step=anyLength", `--max-steps=${STEPS}`,
-      `--max-samples=${HISTORIES}`, `--n-traces=${HISTORIES}`, `--seed=${SEED}`, `--out-itf=${join(dir, "h.itf.json")}`,
-    ]);
-    assert.equal(run.status, 0, run.stdout + run.stderr);
-    return readdirSync(dir).map((file) => plain(JSON.parse(readFileSync(join(dir, file), "utf8")).states) as State[]);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+  const all: State[][] = [];
+  for (let batch = 0; batch * BATCH < HISTORIES; batch++) {
+    const n = Math.min(BATCH, HISTORIES - batch * BATCH);
+    const seed = `0x${(BigInt(SEED) + BigInt(batch)).toString(16)}`;
+    const dir = mkdtempSync(join(tmpdir(), "handoff-model-"));
+    try {
+      const run = quint([
+        "run", join(import.meta.dirname, "../spec/addresses.qnt"), "--mbt", "--step=anyLength", `--max-steps=${STEPS}`,
+        `--max-samples=${n}`, `--n-traces=${n}`, `--seed=${seed}`, `--out-itf=${join(dir, "h.itf.json")}`,
+      ]);
+      assert.equal(run.status, 0, run.stdout + run.stderr);
+      for (const file of readdirSync(dir)) all.push(plain(JSON.parse(readFileSync(join(dir, file), "utf8")).states) as State[]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
+  return all;
 }
 
 // The refusals that the relay has to give as the model does. A random history gives a rare one,
