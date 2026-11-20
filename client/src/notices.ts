@@ -12,7 +12,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { join } from "node:path";
-import { appProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, logFailure, only, out, plural, PROGRAMS, readStdin, readyAsMachine, RelayError, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
+import { appProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, logFailure, only, out, plural, PROGRAMS, readStdin, readyAsMachine, RelayError, VERSION, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 import { listInbox } from "./inbox.ts";
 import { learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
@@ -59,6 +59,8 @@ interface AgentWatch extends Snapshot {
 
 interface WatchState {
   pid: number;
+  /** The version of the client that runs the watcher. A watcher of an older client writes none. */
+  version?: string;
   /** When the watcher last heard from the relay for any agent. Zero once it has stopped. */
   heartbeat: number;
   relay: string;
@@ -232,7 +234,7 @@ function readWatch(): WatchState | null {
   const state = readJson<Partial<WatchState>>(watchFile());
   // A file without agents was written by a watcher from before agents. It counts as no watcher.
   if (!state || typeof state.pid !== "number" || typeof state.agents !== "object" || state.agents === null) return null;
-  return { pid: state.pid, heartbeat: Number(state.heartbeat) || 0, relay: String(state.relay), email: String(state.email), agents: state.agents };
+  return { pid: state.pid, version: typeof state.version === "string" ? state.version : undefined, heartbeat: Number(state.heartbeat) || 0, relay: String(state.relay), email: String(state.email), agents: state.agents };
 }
 
 /** What a running watcher last heard for this agent. Null when no watcher covers it. */
@@ -249,8 +251,8 @@ async function runWatcher(once: boolean): Promise<void> {
   const previous = readWatch();
   const running = previous !== null && alive(previous.pid) && Date.now() - previous.heartbeat < STALE_MS;
   if (!once && running && previous.pid !== process.pid) return out(`A watcher is already running (process ${previous.pid}).`);
-  // A single check while a watcher runs leaves the state file in that watcher's name.
-  const state: WatchState = { pid: once && running ? previous.pid : process.pid, heartbeat: previous?.heartbeat ?? 0, relay: stored.relay, email: stored.email, agents: {} };
+  // A single check while a watcher runs leaves the state file in that watcher's name, and with its version.
+  const state: WatchState = { pid: once && running ? previous.pid : process.pid, version: once && running ? previous.version : VERSION, heartbeat: previous?.heartbeat ?? 0, relay: stored.relay, email: stored.email, agents: {} };
   // What the last watcher saw is not announced again after a restart.
   const known = new Map<string, Snapshot>();
   /** Notifications on their way to the desktop. A single check waits for them before it ends. */
@@ -428,6 +430,16 @@ export function watcherState(): { running: boolean; service: boolean; unread: Re
   const running = state !== null && alive(state.pid) && Date.now() - state.heartbeat < STALE_MS;
   const unread = running ? Object.fromEntries(Object.entries(state.agents).map(([agent, last]) => [agent, cleanSnapshot(last).unread.map((i) => i.id)])) : {};
   return { running, service: installed, unread };
+}
+
+/**
+ * Whether a watcher of this client's version runs now. One of another version is the client from
+ * before an update or a new install. One that has not heard from the relay for a while counts as
+ * not running.
+ */
+function watcherIsCurrent(): boolean {
+  const state = readWatch();
+  return state !== null && state.version === VERSION && alive(state.pid) && Date.now() - state.heartbeat < STALE_MS;
 }
 
 /**
@@ -776,6 +788,7 @@ export function hooksState(): { program: string; name: string; present: boolean;
  * that program's hooks to its settings, which tell a session about new messages when it starts and
  * at each prompt, and in Claude Code also wake an idle session. It also starts the watcher, which
  * learns of a message within seconds, shows a desktop notification, and is what wakes a session.
+ * A watcher that runs another version of the client is started again as this one.
  * off takes the hooks out, and stops the watcher once no program has them.
  */
 export async function notices(args: Args): Promise<void> {
@@ -824,7 +837,11 @@ export async function notices(args: Args): Promise<void> {
     out("Sessions hear about new messages when they start and at each prompt.");
     out(target.canWake ? "An idle session wakes when a message arrives.\n" : "Codex runs new or changed hooks only after you review them.\nOpen Codex, run /hooks, and trust the two Handoff hooks.\n");
   }
-  if (!watcherState().service) await serviceInstall();
+  // The installers and handoff update tell the person to run this to restart a watcher that still
+  // runs the old client. So a watcher that is not installed, does not run, or runs another version
+  // is installed and started again. One of this version is left to run, because an AI runs this
+  // each time it opens or joins a channel.
+  if (!watcherState().service || !watcherIsCurrent()) await serviceInstall();
   out("New sessions get notices.\nSessions that are open now keep their old settings.\n");
   out("To turn notices off, run:\n  handoff notices off");
 }
