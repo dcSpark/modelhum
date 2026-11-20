@@ -41,6 +41,19 @@ function valueOf(text: string): Value {
   return text;
 }
 
+/** A value without the comment after it. A # inside a string is part of the string. */
+function withoutComment(text: string): string {
+  let quote = "";
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at]!;
+    if (quote === '"' && char === "\\") at++;
+    else if (quote !== "" && char === quote) quote = "";
+    else if (quote === "" && (char === '"' || char === "'")) quote = char;
+    else if (quote === "" && char === "#") return text.slice(0, at).trim();
+  }
+  return text.trim();
+}
+
 /** The parts of a dotted TOML key, such as plugins."handoff@handoff". Null when it is not one. */
 function keyParts(text: string): string[] | null {
   const parts: string[] = [];
@@ -101,8 +114,7 @@ export function tomlTables(text: string): Map<string, Map<string, Value>> {
       depth = (value.match(/\[/g)?.length ?? 0) - (value.match(/\]/g)?.length ?? 0);
       if (depth > 0) continue;
     }
-    const plain = value.replace(/\s+#[^"']*$/, "");
-    if (current) current.set(keyParts(pair[1]!)?.[0] ?? pair[1]!, valueOf(plain));
+    if (current) current.set(keyParts(pair[1]!)?.[0] ?? pair[1]!, valueOf(withoutComment(value)));
   }
   return tables;
 }
@@ -123,7 +135,9 @@ export function codexPlugin(): { key: string; enabled: boolean } | null {
   const found: { key: string; enabled: boolean }[] = [];
   for (const [name, table] of codexConfig()) {
     const parts = JSON.parse(name) as string[];
-    if (parts.length === 2 && parts[0] === "plugins" && parts[1]!.startsWith(`${PLUGIN}@`)) found.push({ key: parts[1]!, enabled: table.get("enabled") !== false });
+    // Codex writes enabled = true or false. A value that is neither does not count as on.
+    const enabled = table.get("enabled");
+    if (parts.length === 2 && parts[0] === "plugins" && parts[1]!.startsWith(`${PLUGIN}@`)) found.push({ key: parts[1]!, enabled: enabled === undefined || enabled === true });
   }
   return found.find((plugin) => plugin.enabled) ?? found[0] ?? null;
 }
@@ -154,9 +168,12 @@ export function sameFolder(a: string, b: string): boolean {
   return real(a) === real(b);
 }
 
-/** A program's file on PATH, as the shell finds it, or null. On Windows with the endings in PATHEXT. */
-export function onPath(name: string): string | null {
-  const endings = platform() === "win32" ? ["", ...(process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean)] : [""];
+/**
+ * A program's file on PATH, as the shell finds it, or null. On Windows only a file with one of the
+ * endings in PATHEXT runs: npm puts codex.cmd next to codex, a script for sh that Windows cannot run.
+ */
+export function onPath(name: string, system: string = platform()): string | null {
+  const endings = system === "win32" ? (process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean) : [""];
   for (const folder of (process.env.PATH ?? "").split(delimiter)) {
     if (!folder) continue;
     for (const ending of endings) {

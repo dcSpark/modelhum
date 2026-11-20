@@ -11,7 +11,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { tomlTables } from "../client/src/codex.ts";
+import { onPath, tomlTables } from "../client/src/codex.ts";
 import { BIN, BIN_ARGS, messageId, relayAndMachines } from "./harness.ts";
 
 const REPO = join(import.meta.dirname, "..");
@@ -249,6 +249,11 @@ test("Codex's config.toml is read as Codex writes it", () => {
       "enabled = true",
       "[ plugins . 'other@x' ]",
       "enabled = true # on",
+      '[plugins."handoff@off"]',
+      'enabled = false # do not enable "handoff"',
+      'note = "a # b" # c',
+      "path = 'C:\\x # y' # d",
+      'quoted = "say \\"#\\"" # e',
     ].join("\n"),
   );
   assert.deepEqual(
@@ -257,8 +262,30 @@ test("Codex's config.toml is read as Codex writes it", () => {
       [["plugins", "handoff@handoff"], { enabled: false }],
       [["marketplaces", "handoff"], { source: "C:\\Users\\kim\\.handoff\\codex-plugin" }],
       [["plugins", "other@x"], { enabled: true }],
+      [["plugins", "handoff@off"], { enabled: false, note: "a # b", path: "C:\\x # y", quoted: 'say "#"' }],
     ],
   );
+});
+
+test("on Windows, Codex's command is the file with a PATHEXT ending, not the script for sh next to it", () => {
+  const folder = mkdtempSync(join(root, "npm-bin-"));
+  writeFileSync(join(folder, "codex"), "#!/bin/sh\n");
+  // Windows finds a file in any case. Its PATHEXT is in capitals, so the file is named so too.
+  writeFileSync(join(folder, "codex.CMD"), "@echo off\r\n");
+  const saved = { PATH: process.env.PATH, PATHEXT: process.env.PATHEXT };
+  try {
+    process.env.PATH = folder;
+    process.env.PATHEXT = ".COM;.EXE;.BAT;.CMD";
+    assert.equal(onPath("codex", "win32"), join(folder, "codex.CMD"));
+    assert.equal(onPath("codex", "darwin"), join(folder, "codex"));
+    rmSync(join(folder, "codex.CMD"));
+    assert.equal(onPath("codex", "win32"), null, "Windows cannot run the script for sh");
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
 });
 
 test("handoff plugin: install and update add the plugin to Codex with Codex's command, and update leaves a removed one removed", { skip: onWindows }, async () => {
