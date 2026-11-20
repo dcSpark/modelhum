@@ -12,3 +12,8 @@ The person works on this Mac while you do. Do not open a window, a menu bar item
 ## Tests never touch the real setup
 
 Use a temp directory for `HOME` and `HANDOFF_HOME`. Never read or write the real `~/.handoff`. Never contact the deployed relay from a test or a repro.
+
+## How to write
+
+- **Required communication standard.** Use ASD-STE100 Simplified Technical English for all user-facing answers and progress updates.
+- **Messages that Handoff prints.** Use the same standard for what the client, the installer and the app print. Say what happened and what to do next. Leave out what the person does not need to act.
