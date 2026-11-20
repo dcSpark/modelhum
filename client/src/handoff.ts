@@ -52,6 +52,7 @@ import {
   readyAsMachine,
   RelayError,
   identities,
+  NEXT,
   NOT_SET_UP,
   pickAgent,
   settle,
@@ -98,19 +99,19 @@ function reportFindings(findings: Finding[], masked: boolean): void {
   for (const f of findings) out(`  ${f.rule} on line ${f.line}${masked ? `: ${mask(f.match)}` : ""}`);
 }
 
-const NAME_RULE = "A name is 1 to 24 lower-case letters, digits, or hyphens.";
+const NAME_RULE = "a name is 1 to 24 lower-case letters, digits or hyphens.";
 
 /** A device's name or an agent's name that a command was given (rule A-11). */
 function word(raw: string | undefined, usage: string): string {
   const name = raw?.toLowerCase() ?? "";
-  if (!AGENT_NAME.test(name)) throw new Exit(EXIT.usage, `${usage}. ${NAME_RULE}`);
+  if (!AGENT_NAME.test(name)) throw new Exit(EXIT.usage, `${NAME_RULE}\n\n${usage}`);
   return name;
 }
 
 /** One of the person's own agents as a command names it: <agent> on this machine's device, or <device>/<agent>. */
 function ownAgent(raw: string | undefined, config: Config, usage: string): { device: string; agent: string } {
   const parts = (raw ?? "").split("/");
-  if (parts.length > 2) throw new Exit(EXIT.usage, `${usage}. ${NAME_RULE}`);
+  if (parts.length > 2) throw new Exit(EXIT.usage, `${NAME_RULE}\n\n${usage}`);
   return parts.length === 1 ? { device: config.device, agent: word(parts[0], usage) } : { device: word(parts[0], usage), agent: word(parts[1], usage) };
 }
 
@@ -143,19 +144,19 @@ function waitFlag(args: Args): number | undefined {
 async function setup(args: Args): Promise<void> {
   only(args, ["email", "name", "relay", "join-code", "agent", "invite", "wait", "device", "no-browser"]);
   const usage =
-    "usage: handoff setup on a relay where people sign in, handoff setup --email <your email> [--name <display name>] [--join-code <code>] on one without, or handoff setup --invite <code> on either. Each takes [--agent <agent name>] [--device <device name>] [--relay <address>]";
+    "usage:\n  handoff setup\n  handoff setup --email <your email> [--name <display name>] [--join-code <code>]\n  handoff setup --invite <code>\nEach one takes [--agent <agent name>] [--device <device name>] [--relay <address>].\nUse --email only on a relay without sign-in.";
   const email = flag(args, "email")?.toLowerCase();
-  const device = flag(args, "device") === undefined ? undefined : word(flag(args, "device"), `${usage}. A device's name is one word, such as studio or laptop`);
+  const device = flag(args, "device") === undefined ? undefined : word(flag(args, "device"), `${usage}\nA device's name is one word, such as studio or laptop.`);
   // An agent that was removed from another machine is dropped here. A machine with none left
   // is set up again like a new one, which is what the relay's refusal tells it to do.
   const existing = await forgetRemoved();
   if (existing && flag(args, "invite")) return joinHere(args, existing.email, flag(args, "invite")!);
   if (existing) {
     if (email && email !== existing.email) {
-      throw new Exit(EXIT.refused, `this machine is already set up as ${existing.email}. To start over, delete ${configPath()} and run handoff setup again.`);
+      throw new Exit(EXIT.refused, `this machine is already set up as ${existing.email}.\n\nTo start over, delete ${configPath()}, then run:\n  handoff setup`);
     }
     if (device && existing.device && device !== existing.device) {
-      throw new Exit(EXIT.refused, `this machine is already set up as the device ${existing.device}. Rename it with: handoff devices rename ${device}`);
+      throw new Exit(EXIT.refused, `this machine is already the device ${existing.device}.\n\nTo rename it, run:\n  handoff devices rename ${device}`);
     }
     forgetLink();
     // A machine from before devices takes its name here, and --device chooses it.
@@ -165,12 +166,12 @@ async function setup(args: Args): Promise<void> {
     const me = await whoAmI(config);
     out(own === null ? `Already set up for ${me.email} on ${config.relay}.` : `Already set up. You are ${who(me)} on ${config.relay}.`);
     hintOwnAgent(machine, own);
-    out("Next: handoff contacts add <colleague's email>");
+    out(`\n${NEXT}`);
     return;
   }
   const relay = checkRelayUrl(flag(args, "relay") ?? process.env.HANDOFF_RELAY ?? BUILT_IN_RELAY);
   const program = harness();
-  const agent = flag(args, "agent") === undefined ? (program ?? undefined) : word(flag(args, "agent"), `${usage}. An agent's name is one word, such as claude or codex`);
+  const agent = flag(args, "agent") === undefined ? (program ?? undefined) : word(flag(args, "agent"), `${usage}\nAn agent's name is one word, such as claude or codex.`);
   const invite = flag(args, "invite");
   // A relay with sign-in makes an account when its person signs in, and only the person can
   // give a program an agent (rule A-18).
@@ -199,32 +200,35 @@ async function setup(args: Args): Promise<void> {
         })
       : await api<Identity>(relay, "POST", "/v1/accounts", { body: { email, name: flag(args, "name"), joinCode: flag(args, "join-code"), device: device ?? deviceName(), machine, agent } });
     await enroll({ relay, email: made.email, name: made.name, device: made.device, machine, agents: {} }, { [made.agent]: { token: made.token, ...(program ? { for: program } : {}) } });
-    out(`Ready. You are ${who(made)} on ${relay}.`);
-    if (invite) out("Each program on this machine now gets its own agent with: handoff agents add");
-    out("Next: handoff contacts add <colleague's email>");
+    out(`Ready. You are ${who(made)} on ${relay}.\n`);
+    if (invite) out("To give another AI on this machine its own agent, run:\n  handoff agents add\n");
+    out(NEXT);
   } catch (e) {
     if (e instanceof RelayError && e.code === "device_taken") {
       throw new Exit(
         EXIT.refused,
         device === undefined
-          ? "the device that the invite code was made for is another machine of this identity now. Make a new code for another name, on a machine that is set up: handoff agents invite <name>"
-          : `the device ${device} is another machine of this identity. Choose another name with --device, or leave --device out.`,
+          ? "another machine is already the device that this invite code is for.\n\nOn a machine that is set up, make a code for a new name:\n  handoff agents invite <name>"
+          : `another machine is already the device ${device}.\nChoose another name with --device, or leave out --device.`,
       );
     }
     if (e instanceof RelayError && e.code === "bad_invite") {
-      throw new Exit(EXIT.refused, "the invite code works no more: it was used, cancelled, or ran out. Ask the person for a new one, which the Handoff app makes under Add an AI, or handoff agents invite on a machine that is set up.");
+      throw new Exit(
+        EXIT.refused,
+        "the invite code no longer works.\nIt was used or cancelled, or it expired.\n\nAsk the person for a new code.\nThey make one in the Handoff app under Add an AI, or on a machine that is set up with:\n  handoff agents invite",
+      );
     }
     if (e instanceof RelayError && e.code === "email_taken") {
       throw new Exit(
         EXIT.refused,
-        `${email} already has an account on ${relay}. If it is yours, run this on a machine that is already set up: handoff agents invite <a name for this machine>. Then run handoff setup here with the --invite code it prints. Otherwise ask whoever runs the relay.`,
+        `${email} already has an account on ${relay}.\n\nIf it is yours, run this on a machine that is set up:\n  handoff agents invite <a name for this machine>\nThen run handoff setup here with the --invite code that it prints.\nIf it is not yours, ask the people who run the relay.`,
       );
     }
     // A relay with sign-in makes an account when its person signs in, not when an agent asks.
     if (e instanceof RelayError && e.code === "sign_in_required") {
       throw new Exit(
         EXIT.refused,
-        `${relay} makes accounts when a person signs in, so that the email is theirs. Run handoff setup without an email: the person signs in and approves this machine in a browser, on this or any other device.`,
+        `${relay} makes an account only when a person signs in.\n\nRun handoff setup without --email:\n  handoff setup --relay ${relay}\nThe person then signs in and approves this machine in a browser.`,
       );
     }
     throw e;

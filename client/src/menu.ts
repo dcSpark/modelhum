@@ -157,7 +157,11 @@ export async function status(args: Args): Promise<void> {
   if (flag(args, "json") === "true") return out(JSON.stringify(s, null, 2));
 
   if (!s.setUp) {
-    if (s.asking) out(`This machine waits for the person to approve it: open ${s.asking.page} in a browser, sign in, and enter the code ${s.asking.code}. Once they approve, handoff status or handoff setup finishes setting it up.`);
+    if (s.asking) {
+      out(`This machine waits for the person to approve it.\n`);
+      out(`Open this page on any device:\n  ${s.asking.page}\nSign in, and enter this code:\n  ${s.asking.code}\n`);
+      out("When the person approves it, handoff status or handoff setup finishes the setup.");
+    }
     else out(NOT_SET_UP);
   } else {
     // The agent that a command from here acts as, when there is one (rule A-19).

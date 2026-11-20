@@ -118,10 +118,10 @@ test("A-22: handoff reset removes this machine's device on the relay, forgets it
 
   const asked = await cleo.run(["reset"]);
   assert.equal(asked.code, 1);
-  assert.match(asked.stderr, /handoff reset removes this machine's device and its agents from your account on the relay.* To go ahead, run: handoff reset --yes\n$/);
+  assert.match(asked.stderr, /^handoff: handoff reset removes this machine's device and its agents from the relay\.\nThis machine then forgets its agents, keys and channels\.\nThe client and the Handoff app stay\.\n\nTo continue, run:\n {2}handoff reset --yes\n$/);
   const inAgent = await cleo.run(["reset", "--yes"], undefined, { CODEX_THREAD_ID: "t" });
   assert.equal(inAgent.code, 3);
-  assert.match(inAgent.stderr, /handoff reset is for a person/);
+  assert.match(inAgent.stderr, /^handoff: an AI cannot run handoff reset\.\nThe person runs it in a terminal, or uses Restore to factory settings in the Handoff app\.\n$/);
   assert.ok(existsSync(join(cleo.home, "config.json")), "nothing changed");
 
   const done = JSON.parse(await cleo.ok(["reset", "--yes", "--json"], undefined, dry)) as Reset;
@@ -145,6 +145,7 @@ test("A-22: handoff reset removes this machine's device on the relay, forgets it
   // A machine that was never set up has nothing to reset on the relay.
   const fresh = machine("cleo-new");
   assert.deepEqual(JSON.parse(await fresh.ok(["reset", "--yes", "--json"], undefined, dry)) as Reset, { relay: "none", devices: [], kept: null, watcher: false, forgot: [] });
+  assert.equal(await fresh.ok(["reset", "--yes"], undefined, dry), "This machine was not set up.\n\nTo set it up, run:\n  handoff setup\n");
 });
 
 test("A-22: on a relay without sign-in, reset refuses while this machine holds all of the account's agents, and changes nothing, also with a config.json from before devices", async () => {
@@ -152,7 +153,7 @@ test("A-22: on a relay without sign-in, reset refuses while this machine holds a
   await dot.ok(["setup", "--email", "dot@tidy.test"]);
   const refused = await dot.run(["reset", "--yes"], undefined, dry);
   assert.equal(refused.code, 3);
-  assert.match(refused.stderr, /this machine's agents are all the agents of dot@tidy\.test, and the relay at \S+ has no sign-in, so once this machine forgets them nobody could use dot@tidy\.test again\. Nothing was changed\.\n$/);
+  assert.match(refused.stderr, /^handoff: nothing was changed\.\nThis machine has all the agents of dot@tidy\.test, and the relay at \S+ has no sign-in\.\nWithout these agents, nobody can use dot@tidy\.test again\.\n$/);
   assert.match(await dot.ok(["status"]), /^You are dot@tidy\.test\/dot\/main /);
 
   // A config.json from before devices holds one token, and no device name.
@@ -161,7 +162,7 @@ test("A-22: on a relay without sign-in, reset refuses while this machine holds a
   writeFileSync(join(dot.home, "config.json"), old, { mode: 0o600 });
   const legacy = await dot.run(["reset", "--yes"], undefined, dry);
   assert.equal(legacy.code, 3, legacy.stdout);
-  assert.match(legacy.stderr, /Nothing was changed\.\n$/);
+  assert.match(legacy.stderr, /^handoff: nothing was changed\.\n/);
   assert.equal(readFileSync(join(dot.home, "config.json"), "utf8"), old, "the only token stays");
 });
 
@@ -182,7 +183,7 @@ test("A-22: reset removes the device the relay knows this machine as, also after
 
 // ---- with sign-in, as in the app ----------------------------------------------------------------
 
-const CODE_SHOWN = /enter the code ([A-Z]{4}-[A-Z]{4})\n/;
+const CODE_SHOWN = /enter this code:\n  ([A-Z]{4}-[A-Z]{4})\n/;
 
 /** Sets a machine up as the person approves it on the relay's page. */
 async function approvedSetup(who: ReturnType<typeof withSignIn.machine>, email: string): Promise<void> {
@@ -210,7 +211,7 @@ test("A-22: with sign-in, reset goes on when the relay keeps this machine's only
   await approvedSetup(kai, "kai@tidy.test");
   const kept = JSON.parse(await kai.ok(["reset", "--yes", "--json"], undefined, dry)) as Reset;
   assert.deepEqual([kept.relay, kept.devices], ["kept", ["kai"]]);
-  assert.match(kept.kept!, /^The relay keeps this machine's device kai and its agents, because they are all the agents of kai@tidy\.test, which only you, signed in, can remove\./);
+  assert.equal(kept.kept, "The relay still has the device kai.\nTo remove it, sign in to the Handoff app as kai@tidy.test and open Devices.");
   assert.equal(existsSync(join(kai.home, "config.json")), false);
   assert.equal((await removeDevice("kai")).status, 200);
 

@@ -28,7 +28,7 @@ const asked = async (token: string, path: string) => (await fetch(`${relay.url}$
 test("setup creates an identity on this machine's device, keeps the token and keys private, and can run twice", async () => {
   const fresh = await bob.run(["inbox"]);
   assert.equal(fresh.code, 3);
-  assert.match(fresh.stderr, /not set up on this machine yet\. Run: handoff setup\n/);
+  assert.match(fresh.stderr, /^handoff: Handoff is not set up on this machine\.\n\nTo set it up, run:\n {2}handoff setup\n$/);
 
   assert.match(await ana.ok(["setup", "--email", "Ana@acme.test", "--name", "Ana"]), /Ready\. You are ana@acme\.test\/ana\/main \("Ana"\)/);
   assert.match(await bob.ok(["setup", "--email", "bob@acme.test"]), /Ready\. You are bob@acme\.test\/bob\/main/);
@@ -48,7 +48,7 @@ test("setup creates an identity on this machine's device, keeps the token and ke
   assert.match(other.stderr, /already set up as ana@acme\.test/);
   const renamed = await ana.run(["setup", "--device", "desk"]);
   assert.equal(renamed.code, 3);
-  assert.match(renamed.stderr, /already set up as the device ana\. Rename it with: handoff devices rename desk/);
+  assert.match(renamed.stderr, /already the device ana\.\n\nTo rename it, run:\n {2}handoff devices rename desk\n/);
 
   const taken = await machine("impostor").run(["setup", "--email", "ana@acme.test"]);
   assert.equal(taken.code, 3);
@@ -82,7 +82,7 @@ test("A-12: a machine takes its device name from the computer's name, and --devi
   assert.match(await machine("olga").ok(["setup", "--email", "olga@acme.test", "--device", "Studio"]), /You are olga@acme\.test\/studio\/main /);
   const bad = await machine("otto").run(["setup", "--email", "otto@acme.test", "--device", "my studio"]);
   assert.equal(bad.code, 1);
-  assert.match(bad.stderr, /A name is 1 to 24 lower-case letters, digits, or hyphens\./);
+  assert.match(bad.stderr, /^handoff: a name is 1 to 24 lower-case letters, digits or hyphens\.\n\nusage:\n/);
 
   // A device can be renamed, and the full addresses of its agents change with it.
   assert.match(await nico.ok(["devices", "rename", "studio"]), /The device nicos-mac-studio is now studio\. Its agents are now nico@acme\.test\/studio\/main\./);
@@ -531,9 +531,9 @@ test("A-13: one invite joins a machine as a device, and each program on it then 
   assert.equal((await bob.run(["agents", "invite", "laptop"])).code, 3, "nor one that another machine joined as");
   const again = await machine("thief").run(["setup", "--invite", code]);
   assert.equal(again.code, 3);
-  assert.match(again.stderr, /the invite code works no more: it was used, cancelled, or ran out/);
+  assert.match(again.stderr, /the invite code no longer works\.\nIt was used or cancelled, or it expired\.\n\nAsk the person for a new code\./);
   const taken = await machine("stranger").run(["setup", "--email", "bob@acme.test"]);
-  assert.match(taken.stderr, /already has an account .* handoff agents invite/);
+  assert.match(taken.stderr, /already has an account on \S+\.\n\nIf it is yours, run this on a machine that is set up:\n {2}handoff agents invite </);
 
   // No further code: the machine holds an agent, and that agent adds the next one.
   assert.match(await laptop.ok(["agents", "add"], undefined, { CODEX_THREAD_ID: "t" }), /Added the agent bob@acme\.test\/laptop\/codex\./);
@@ -738,7 +738,7 @@ test("an agent named main takes the name of the program it is used from", async 
   // Set up outside both programs: one agent, named main.
   await eli.ok(["setup", "--email", "eli@acme.test"]);
   // From Claude Code, the suggestion is to rename that agent, not to add a second one.
-  assert.match(await eli.ok(["status"], undefined, inClaude), /This is Claude Code, and here it acts as the agent main\. To make that agent its own, run: handoff agents rename main claude\n/);
+  assert.match(await eli.ok(["status"], undefined, inClaude), /\n\nClaude Code acts as the agent main on this machine\.\nTo make that agent its own, run:\n {2}handoff agents rename main claude\n/);
   await eli.ok(["agents", "rename", "main", "claude"], undefined, inClaude);
   const renamed = await eli.ok(["status"], undefined, inClaude);
   assert.equal(renamed.split("\n")[0], `You are eli@acme.test/eli/claude ("eli") on ${relay.url}`);
@@ -763,7 +763,7 @@ test("a machine whose agent or device was removed from another machine sets them
   assert.equal(gone.code, 3);
   assert.match(gone.stderr, /run handoff setup again/);
   const again = await home.ok(["setup"], undefined, inCodex);
-  assert.match(again, /^Already set up for rho@acme\.test on \S+\.\nThis is Codex, and it has no agent of its own on this machine yet\. To give it one, run: handoff agents add\n/);
+  assert.match(again, /^Already set up for rho@acme\.test on \S+\.\n\nCodex has no agent of its own on this machine\.\nTo give it one, run:\n {2}handoff agents add\n/);
   assert.deepEqual(Object.keys(home.config().agents), ["claude"], "the removed agent is gone from config.json");
   assert.match(await home.ok(["agents", "add"], undefined, inCodex), /Added the agent rho@acme\.test\/rho\/codex\./);
   assert.match(await home.ok(["status"], undefined, inCodex), /^You are rho@acme\.test\/rho\/codex /);
@@ -779,7 +779,7 @@ test("a machine whose agent or device was removed from another machine sets them
   assert.match(none.stderr, /run handoff setup again/);
   const setup = await home.run(["setup", "--email", "rho@acme.test"]);
   assert.equal(setup.code, 3);
-  assert.match(setup.stderr, /already has an account .* run this on a machine that is already set up: handoff agents invite <a name for this machine>/);
+  assert.match(setup.stderr, /already has an account on \S+\.\n\nIf it is yours, run this on a machine that is set up:\n {2}handoff agents invite <a name for this machine>\nThen run handoff setup here with the --invite code that it prints\.\n/);
   assert.equal(existsSync(join(home.home, "config.json")), false, "it holds no agent the relay does not know");
   const rejoin = /--invite (hi_[A-Za-z0-9_-]{22})/.exec(await away.ok(["agents", "invite", "rho"]))![1]!;
   assert.match(await home.ok(["setup", "--email", "rho@acme.test", "--invite", rejoin]), /Ready\. You are rho@acme\.test\/rho\/main /);
@@ -863,7 +863,7 @@ test("A-10: a machine from before devices takes a device name, and its agents mo
   write(third, { relay: relayUrl, email: "zed@acme.test", name: "Zed", agents: { tower: { token: token("t") } } });
   const chosen = await third.run(["setup", "--device", "zed"]);
   assert.equal(chosen.code, 3);
-  assert.match(chosen.stderr, /already has a device named zed, on another machine/);
+  assert.match(chosen.stderr, /another machine is already the device zed\.\n\nTo choose another name, run:\n {2}handoff setup --device <name>\n$/);
   assert.deepEqual(await atRelay(token("t")), { address: "zed@acme.test/tower/tower", old: true, keys: null }, "and nothing was changed");
 
   // A run that stopped halfway is finished by the next one. Here the relay had moved the agent
@@ -915,7 +915,7 @@ test("a relay older than this client is named as the one to update, also on a se
   const url = `http://127.0.0.1:${(older.address() as AddressInfo).port}`;
   try {
     const got = await machine("older-relay").run(["setup", "--email", "ola@acme.test"], undefined, { HANDOFF_RELAY: url });
-    assert.deepEqual([got.code, got.stderr], [2, `handoff: the relay at ${url} has not been updated for this version of handoff yet. Try again once whoever runs it has updated it.\n`]);
+    assert.deepEqual([got.code, got.stderr], [2, `handoff: the relay at ${url} is older than this version of handoff.\nTry again when the relay is updated.\n`]);
   } finally {
     older.close();
   }

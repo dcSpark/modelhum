@@ -73,13 +73,24 @@ This is what a person sees in a terminal:
 
 ```text
 $ handoff setup
-To set up Claude Code and Codex on this machine, the person signs in at https://relay.example.com and approves it.
-The page is open in this machine's browser. If it is not, open https://relay.example.com/link in a browser, on this or any other device, sign in, and enter the code RMRW-JZGN
-The code works once, until 21:16 UTC. Enter it only on that page.
+To set up Claude Code and Codex on this machine, the person approves it in a browser.
+
+The page is open in this machine's browser.
+If it is not, open this page on any device:
+  https://relay.example.com/link
+Sign in, and enter this code:
+  RMRW-JZGN
+The code works once, until 21:16 UTC.
+Enter it only on that page.
+
 Waiting for the person to approve...
 Ready. You are kim@acme.test/kim-box/claude ("Kim") on https://relay.example.com.
-This machine also has kim@acme.test/kim-box/codex for Codex.
-Next: handoff contacts add <colleague's email>
+
+This machine also has these agents:
+  kim@acme.test/kim-box/codex for Codex
+
+To add a contact, run:
+  handoff contacts add <colleague's email>
 ```
 
 The page at `/link` is the relay's own. Clerk's script on it does the signing in, with the services that the Clerk application has switched on, and the page sends the relay the token that Clerk gives it, as the app does. The code travels after `#` in the page's address, which a browser never sends to a server, and the page takes it out of the address bar once it has read it.
