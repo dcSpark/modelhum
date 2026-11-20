@@ -104,6 +104,8 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
       // A service, such as the watcher that hooks install starts, is written and never started,
       // so no test leaves a process running on the computer it runs on.
       HANDOFF_SERVICE_DRY_RUN: "1",
+      // No command of a test starts an update in the background, except in auto-update.test.ts.
+      HANDOFF_AUTO_UPDATE: "off",
       NODE_NO_WARNINGS: "1",
       ...extra,
     });
