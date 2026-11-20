@@ -79,30 +79,6 @@ struct WindowOpener: View {
   }
 }
 
-struct MenuContent: View {
-  @EnvironmentObject var model: AppModel
-  @Environment(\.openWindow) private var openWindow
-
-  var body: some View {
-    Button("Open Handoff") {
-      openWindow(id: "main")
-      NSApp.activate(ignoringOtherApps: true)
-    }
-    Divider()
-    if let email = model.email { Text(verbatim: email) }
-    Text(model.unread == 0 ? "No unread messages" : "\(model.unread) unread message\(model.unread == 1 ? "" : "s")")
-    if model.waiting > 0 { Text("\(model.waiting) contact request\(model.waiting == 1 ? "" : "s") waiting") }
-    Divider()
-    Button("Check for Updates…") {
-      model.section = .settings
-      openWindow(id: "main")
-      NSApp.activate(ignoringOtherApps: true)
-      Task { await model.checkForUpdates() }
-    }
-    Button("Quit Handoff") { NSApp.terminate(nil) }
-  }
-}
-
 final class AppDelegate: NSObject, NSApplicationDelegate {
   @MainActor static let model = AppModel()
   /// Opens the window from outside a view. Set once the menu bar item is drawn.
@@ -352,6 +328,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "sheet": model.devicesSheet?.rawValue ?? "",
       // The line in Add an AI for the first program, with its code, and the codes that wait.
       "aiLine": model.aiCode.flatMap { code in model.config?.install.map { addAILine(install: $0.command, code: code.code, relay: model.relay) } } ?? "",
+      // The menu bar item's menu, line by line, between Open Handoff and its actions.
+      "menu": model.menuList.lines,
       "waitingCodes": model.waitingCodes.map { ["device": $0.device ?? "", "lasting": $0.expires == nil] },
     ]
     if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) { print(String(decoding: data, as: UTF8.self)) }

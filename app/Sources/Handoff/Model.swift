@@ -356,6 +356,7 @@ final class AppModel: ObservableObject {
   let tool = ClientTool.find()
   private(set) var session: PersonSession = NoSession()
   private var timer: Timer?
+  private var updateTimer: Timer?
   /// Whether the problem on show came from loading, which the next good load clears. One that
   /// came from something the person did stays until they have seen it.
   private var loadingFailed = false
@@ -460,6 +461,7 @@ final class AppModel: ObservableObject {
   var hasAgentHere: Bool { (status?.agents ?? []).contains(where: \.here) }
   private func isHere(_ agent: String) -> Bool { (status?.agents ?? []).contains { $0.here && $0.name == agent } }
   var waiting: Int { people.incoming.count }
+  var menuList: MenuList { MenuList(conversations: conversations, requests: people.incoming, update: update, now: Date()) }
 
   /// The AI programs on this Mac. A client from before it named them says only which can have hooks.
   var programsHere: [String] { status?.programs ?? (status?.hooks ?? []).filter(\.present).map(\.program) }
@@ -510,6 +512,14 @@ final class AppModel: ObservableObject {
     await refresh()
     timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
       Task { @MainActor in await self?.refresh() }
+    }
+    // The menu offers a newer release once one is out, so the app looks once a day. A run for a
+    // test looks only when it asks to.
+    if !CommandLine.arguments.contains("--do") {
+      Task { await checkForUpdates() }
+      updateTimer = Timer.scheduledTimer(withTimeInterval: 24 * 60 * 60, repeats: true) { [weak self] _ in
+        Task { @MainActor in await self?.checkForUpdates() }
+      }
     }
   }
 

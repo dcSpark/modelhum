@@ -154,6 +154,8 @@ struct Conversation: Decodable, Identifiable, Hashable {
   let messages: Int
   /// The messages for this Mac's agents that they have not read.
   let unread: Int
+  /// A channel that an agent on this Mac holds an end of (rule A-21).
+  let channel: Bool
   let last: Message
 }
 
