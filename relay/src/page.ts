@@ -69,8 +69,9 @@ export function landingText(facts: PageFacts): string {
         "   command ends before they approve, wait for them, then run it again. It picks up the",
         "   same request and finishes.",
         "",
-        "   A machine can also join with an invite code from a machine that is already set up",
-        `   (handoff agents invite): handoff setup --relay ${facts.base} --invite <code>`,
+        "   A machine can also join with the line of an invite from a machine that is already set",
+        `   up (handoff agents invite): handoff setup --relay ${facts.base} --invite <token>`,
+        "   It waits until the person approves it on the machine that made the line.",
       ]
     : ["2. Ask for their work email, then run:", "", `     ~/.handoff/bin/handoff setup --email <their email> --relay ${facts.base}`];
   return [
