@@ -22,7 +22,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { platform } from "node:os";
 import { join } from "node:path";
 import { claudeDir, claudeMarketplace, claudePlugin, runsShHooks, tidyClaudeSkills } from "./claude.ts";
-import { codexHome, codexMarketplace, codexPlugin, onPath, PLUGIN_KEY, runCodex as runProgram, sameFolder } from "./codex.ts";
+import { codexHome, codexMarketplace, codexPlugin, MARKETPLACE, onPath, PLUGIN_KEY, runCodex as runProgram, sameFolder } from "./codex.ts";
 import { Exit, EXIT, flag, harness, home, only, out, PROGRAMS, putSkills, tidyCodexSkills, type Args } from "./lib.ts";
 import { dropHooksOf } from "./notices.ts";
 
@@ -123,6 +123,7 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
   }
   const installed = runProgram(codex, ["plugin", "add", PLUGIN_KEY]);
   if (!installed.ok || codexPlugin()?.enabled !== true) {
+    if (registered === null) forgetMarketplace(codex);
     problem(`Codex did not install the Handoff plugin.\nIt said: ${firstLine(installed.output)}`);
     return true;
   }
@@ -204,6 +205,7 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
   const step = before?.enabled ? ["plugin", "update", PLUGIN_KEY] : ["plugin", "install", PLUGIN_KEY];
   const done = runProgram(claude, step);
   if (!done.ok || claudePlugin()?.enabled !== true) {
+    if (registered === null) forgetMarketplace(claude);
     if (!before?.enabled) asFiles();
     problem(`Claude Code did not ${before?.enabled ? "update" : "install"} the Handoff plugin.\nIt said: ${firstLine(done.output)}`);
     return true;
@@ -222,6 +224,16 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
   if (skills) out(`Removed the Handoff skills from ${skills}, because the plugin has them.`);
   if (!before?.enabled) out("\nNew Claude Code sessions get the plugin.\nIn a session that is open now, run /reload-plugins.\nIts skills are /handoff:handoff, /handoff:create-channel-here and /handoff:connect-to-channel.");
   return true;
+}
+
+/**
+ * Takes out the marketplace that this run added, after the plugin did not install from it. A
+ * marketplace without the plugin is what a plugin that the person removed leaves, and update leaves
+ * that as it is. So without this, no later update would try again. Both programs' commands have
+ * plugin marketplace remove.
+ */
+function forgetMarketplace(program: string): void {
+  runProgram(program, ["plugin", "marketplace", "remove", MARKETPLACE]);
 }
 
 /** Takes the Handoff hooks out of the program's settings. A file that is not valid JSON stays as it is, as notices on says too. */

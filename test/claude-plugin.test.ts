@@ -225,6 +225,7 @@ const words = process.argv.slice(2);
 fs.mkdirSync(path.join(dir, "plugins"), { recursive: true });
 fs.appendFileSync(path.join(dir, "calls.log"), words.join(" ") + "\\n");
 if (process.env.FAKE_CLAUDE_FAIL) { console.error("error: " + process.env.FAKE_CLAUDE_FAIL); process.exit(1); }
+if (process.env.FAKE_CLAUDE_FAIL_INSTALL && words[1] === "install") { console.error("error: " + process.env.FAKE_CLAUDE_FAIL_INSTALL); process.exit(1); }
 const read = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return {}; } };
 const settingsFile = path.join(dir, "settings.json");
 const installedFile = path.join(dir, "plugins", "installed_plugins.json");
@@ -239,6 +240,11 @@ switch (words.slice(0, 3).join(" ")) {
     const known = source();
     if (known.path && known.path !== words[3]) { console.error("marketplace 'handoff' is already declared from another source"); process.exit(1); }
     settings.extraKnownMarketplaces = { ...settings.extraKnownMarketplaces, handoff: { source: { source: "directory", path: words[3] } } };
+    break;
+  }
+  case "plugin marketplace remove": {
+    if (!(settings.extraKnownMarketplaces || {})[words[3]]) { console.error("marketplace '" + words[3] + "' not found"); process.exit(1); }
+    delete settings.extraKnownMarketplaces[words[3]];
     break;
   }
   case "plugin install handoff@handoff":
@@ -349,6 +355,28 @@ test("handoff plugin: install and update add the plugin to Claude Code with its 
   assert.match(await eve.ok(["plugin", "install"], undefined, { PATH: claude.path }), new RegExp(`^Added the Handoff plugin 9\\.8\\.8 to Claude Code\\.\\n.*\\nRemoved the Handoff skills from ${skills.replaceAll(".", "\\.")}, because the plugin has them\\.\\n`));
   assert.equal(claude.calls(eve).at(-1), "plugin install handoff@handoff");
   assert.equal(existsSync(claudeSkill(eve, "handoff")), false);
+});
+
+test("handoff plugin: when the first install fails after the marketplace was added, the marketplace goes, so the next update tries again", { skip: onWindows }, async () => {
+  const hal = machine("hal");
+  const claude = fakeClaude();
+  placePlugin(hal);
+  mkdirSync(join(hal.userHome, ".claude"), { recursive: true });
+  const skills = join(hal.userHome, ".claude", "skills");
+  const failed = await hal.ok(["plugin", "update"], undefined, { PATH: claude.path, FAKE_CLAUDE_FAIL_INSTALL: "no space" });
+  assert.equal(failed, `Put the Handoff skills in ${skills}, because Claude Code does not have them from the plugin.\nClaude Code did not install the Handoff plugin.\nIt said: error: no space\n`);
+  assert.deepEqual(claude.calls(hal), [`plugin marketplace add ${join(hal.home, "plugin")}`, "plugin install handoff@handoff", "plugin marketplace remove handoff"]);
+  assert.equal(json(settingsOf(hal)).extraKnownMarketplaces.handoff, undefined, "no marketplace is left that looks like a removed plugin");
+  // The next update, as the next install of Handoff runs it, tries again, and then takes the skill files away.
+  assert.match(await hal.ok(["plugin", "update"], undefined, { PATH: claude.path }), new RegExp(`^Added the Handoff plugin 9\\.8\\.7 to Claude Code\\.\\n.*\\nRemoved the Handoff skills from ${skills.replaceAll(".", "\\.")}, because the plugin has them\\.\\n`));
+  assert.deepEqual(claude.calls(hal).slice(3), [`plugin marketplace add ${join(hal.home, "plugin")}`, "plugin install handoff@handoff"]);
+  // A marketplace that was there before the failed install stays: only one that this run added goes.
+  write(settingsOf(hal), JSON.stringify({ ...json(settingsOf(hal)), enabledPlugins: {} }));
+  rmSync(join(hal.userHome, ".claude", "plugins", "installed_plugins.json"));
+  const again = await hal.run(["plugin", "install"], undefined, { PATH: claude.path, FAKE_CLAUDE_FAIL_INSTALL: "no space" });
+  assert.equal(again.code, 3);
+  assert.equal(claude.calls(hal).at(-1), "plugin install handoff@handoff");
+  assert.ok(json(settingsOf(hal)).extraKnownMarketplaces.handoff);
 });
 
 test("handoff plugin: a marketplace from another source is kept, and install from an AI changes only the program it runs in", { skip: onWindows }, async () => {

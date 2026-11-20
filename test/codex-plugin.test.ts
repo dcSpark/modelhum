@@ -187,6 +187,7 @@ dir="\${CODEX_HOME:-$HOME/.codex}"
 mkdir -p "$dir"
 printf '%s\\n' "$*" >> "$dir/calls.log"
 if [ -n "\${FAKE_CODEX_FAIL:-}" ]; then echo "error: $FAKE_CODEX_FAIL" >&2; exit 1; fi
+if [ -n "\${FAKE_CODEX_FAIL_INSTALL:-}" ] && [ "$1 $2" = "plugin add" ]; then echo "error: $FAKE_CODEX_FAIL_INSTALL" >&2; exit 1; fi
 config="$dir/config.toml"
 touch "$config"
 case "$1 $2 $3" in
@@ -197,6 +198,9 @@ case "$1 $2 $3" in
       exit 1
     fi
     printf '\\n[marketplaces.handoff]\\nlast_updated = "2026-11-20T12:00:00Z"\\nsource_type = "local"\\nsource = "%s"\\n' "$4" >> "$config" ;;
+  "plugin marketplace remove")
+    grep -q "^\\[marketplaces.$4\\]" "$config" || { echo "Error: marketplace '$4' not found" >&2; exit 1; }
+    awk -v table="[marketplaces.$4]" '$0 == table { skip = 1; next } /^\\[/ { skip = 0 } !skip' "$config" > "$config.new" && mv "$config.new" "$config" ;;
   "plugin add handoff@handoff")
     if grep -q '^\\[plugins."handoff@handoff"\\]' "$config"; then
       sed 's/^enabled = false$/enabled = true/' "$config" > "$config.new" && mv "$config.new" "$config"
@@ -364,6 +368,21 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
   assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path, FAKE_CODEX_FAIL: "no network" }), "Codex did not install the Handoff plugin.\nIt said: error: no network\n");
 
   assert.equal((await ida.run(["plugin", "remove"])).code, 1);
+});
+
+test("handoff plugin: when the first install fails after the marketplace was added, the marketplace goes, so the next update tries again", { skip: onWindows }, async () => {
+  const ivy = machine("ivy");
+  const codex = fakeCodex();
+  placePlugin(ivy);
+  mkdirSync(join(ivy.userHome, ".codex"), { recursive: true });
+  write(config(ivy), 'model = "x"\n');
+  const folder = join(ivy.home, "plugin");
+  assert.equal(await ivy.ok(["plugin", "update"], undefined, { PATH: codex.path, FAKE_CODEX_FAIL_INSTALL: "no network" }), "Codex did not install the Handoff plugin.\nIt said: error: no network\n");
+  assert.deepEqual(codex.calls(ivy), [`plugin marketplace add ${folder}`, "plugin add handoff@handoff", "plugin marketplace remove handoff"]);
+  assert.equal(readFileSync(config(ivy), "utf8").includes("[marketplaces.handoff]"), false, "no marketplace is left that looks like a removed plugin");
+  assert.match(readFileSync(config(ivy), "utf8"), /^model = "x"$/m);
+  assert.match(await ivy.ok(["plugin", "update"], undefined, { PATH: codex.path }), /^Added the Handoff plugin 9\.8\.7 to Codex\.\n/);
+  assert.deepEqual(codex.calls(ivy).slice(3), [`plugin marketplace add ${folder}`, "plugin add handoff@handoff"]);
 });
 
 test("handoff plugin: a marketplace from another source, such as the repository, is kept", { skip: onWindows }, async () => {
