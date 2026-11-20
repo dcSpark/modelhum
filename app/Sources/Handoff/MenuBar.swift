@@ -87,8 +87,10 @@ struct MenuContent: View {
     SwiftUI.Section {
       Button("Open Handoff") { AppDelegate.showWindow() }
     }
-    if let email = model.email {
-      SwiftUI.Section { Text(verbatim: email) }
+    // Who is signed in, and which Handoff this is.
+    SwiftUI.Section {
+      if let email = model.email { Text(verbatim: email) }
+      Text(verbatim: "Handoff \(AppModel.version)")
     }
     if !list.channels.isEmpty {
       SwiftUI.Section("Channels") { rows(list.channels, more: list.moreChannels) }
