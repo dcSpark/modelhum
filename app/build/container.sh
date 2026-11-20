@@ -75,8 +75,10 @@ cleanup() {
 trap cleanup EXIT
 
 # The container runs as root, because docker cp gives root what it copies in. What comes back
-# out belongs to whoever runs this script.
-docker create --name "$run" --workdir /work \
+# out belongs to whoever runs this script. --init puts Docker's small init first, so that no
+# command here is the container's first process, whose signals work otherwise: xvfb-run waits
+# for one from Xvfb, and would wait forever. It also ends the helpers that a program leaves.
+docker create --init --name "$run" --workdir /work \
   --volume "$cache:/cache" \
   --env HOME="/cache/home/$target" \
   --env CARGO_HOME=/cache/cargo \
