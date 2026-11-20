@@ -336,6 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "unconnected": model.unconnectedHere,
       "watcher": model.status?.watcher.service ?? false,
       "openAtLogin": model.status?.menu.atLogin ?? false,
+      "loginItemOff": model.loginItemOff,
       "update": model.update.summary,
       "exportedLogs": model.exportedLogs ?? "",
       "prompts": (model.config?.install?.prompts ?? []).map(\.id),
