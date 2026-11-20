@@ -31,7 +31,7 @@ mkdir -p "$work/home/Library/LaunchAgents" "$work/home/.config/systemd/user"
 touch "$work/home/Library/LaunchAgents/io.dcspark.handoff.watch.plist" "$work/home/.config/systemd/user/handoff-watch.service"
 said=$(HOME="$work/home" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh)
 echo "$said"
-echo "$said" | grep -q "Restart it with: .*handoff watch install"
+echo "$said" | grep -q "Restart it with: .*handoff notices on"
 "$work/home/.handoff/bin/handoff" version >/dev/null
 if [ -n "$app" ]; then
   cmp -s "$app/Contents/MacOS/Handoff" "$work/home/Applications/Handoff.app/Contents/MacOS/Handoff"

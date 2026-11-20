@@ -248,7 +248,7 @@ export async function setupInBrowser(relay: string, asked: Asked, wait: number |
       throw new Exit(EXIT.refused, `this machine is set up as ${stored.email}/${stored.device ?? ""}, and the person approved no agent for ${programName(mine)}. To add one, run: handoff agents add`);
     }
     out(`Ready. You are ${who({ email: stored.email, name: stored.name, address: `${stored.email}/${stored.device}/${mine.agent}` })} on ${relay}.`);
-    out("Next: handoff connect <colleague's email>");
+    out("Next: handoff contacts add <colleague's email>");
     return;
   }
   const { made } = ended;
@@ -261,7 +261,7 @@ export async function setupInBrowser(relay: string, asked: Asked, wait: number |
   if (made.device !== asked.device) {
     out(`This machine is the device ${made.device}, because ${asked.device} is another machine of yours. If ${asked.device} was this machine before it was set up again, remove it with handoff devices remove ${asked.device}, then take its name with handoff devices rename ${asked.device}`);
   }
-  out("Next: handoff connect <colleague's email>");
+  out("Next: handoff contacts add <colleague's email>");
 }
 
 async function approval(link: Link, machine: string, expires: number, fresh: boolean, wait: number | undefined): Promise<Exclude<Outcome, { state: "waiting" }>> {

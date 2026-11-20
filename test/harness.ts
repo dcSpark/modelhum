@@ -92,6 +92,9 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
       HANDOFF_NOTIFY_LOG: join(root, `${name}-notifications.log`),
       // The page that setup opens in a browser goes to a file too, so no test opens a browser.
       HANDOFF_OPEN_FILE: join(root, `${name}-asked.log`),
+      // A service, such as the watcher that hooks install starts, is written and never started,
+      // so no test leaves a process running on the computer it runs on.
+      HANDOFF_SERVICE_DRY_RUN: "1",
       NODE_NO_WARNINGS: "1",
       ...extra,
     });

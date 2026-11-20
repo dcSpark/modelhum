@@ -748,15 +748,15 @@ final class AppModel: ObservableObject {
   // ---- contacts ----
 
   func answer(_ person: Person, accept: Bool) async {
-    await change(relayPath: "/v1/contacts/\(accept ? "accept" : "decline")", body: ["email": person.email], client: [accept ? "accept" : "decline", person.email])
+    await change(relayPath: "/v1/contacts/\(accept ? "accept" : "decline")", body: ["email": person.email], client: ["contacts", accept ? "accept" : "decline", person.email])
   }
 
   func connect(_ address: String) async {
-    await change(relayPath: "/v1/contacts", body: ["email": address], client: ["connect", address])
+    await change(relayPath: "/v1/contacts", body: ["email": address], client: ["contacts", "add", address])
   }
 
   func remove(_ person: Person) async {
-    await change(relayPath: "/v1/contacts/remove", body: ["email": person.email], client: ["remove", person.email])
+    await change(relayPath: "/v1/contacts/remove", body: ["email": person.email], client: ["contacts", "remove", person.email])
   }
 
   // ---- agents ----
@@ -921,7 +921,7 @@ final class AppModel: ObservableObject {
   /// Makes an agent the one that the person's email reaches, or the one that its device's
   /// address reaches. Messages that were sent before stay with the agent they were sent to.
   func makeDefault(_ agent: AgentRow, of short: DefaultOf) async {
-    await runClient([short == .identity ? "agents" : "devices", "default", agent.onDevice])
+    await runClient(["default", short == .identity ? (status?.email ?? email ?? "") : agent.device, agent.onDevice])
   }
 
   // ---- devices ----
@@ -938,18 +938,14 @@ final class AppModel: ObservableObject {
 
   // ---- notices ----
 
+  /// Turns a program's notices on or off. On also starts the watcher, whose notifications are
+  /// shown as this app, which macOS asks the person about once.
   func setHook(_ hook: ClientStatus.Hook, on: Bool) async {
-    await runClient(["hooks", on ? "install" : "uninstall", "--only", hook.program])
-    if on, hook.program == "codex" { notice = "Codex runs new or changed hooks only after you review them. Open Codex, run /hooks, and trust the two Handoff hooks." }
-  }
-
-  func setWatcher(on: Bool) async {
-    await runClient(["watch", on ? "install" : "uninstall"])
-    // The watcher's notifications are shown as this app, which macOS asks the person about once.
-    if on {
-      await Notices.ask()
-      noticesOff = await Notices.switchedOff()
-    }
+    await runClient(["notices", on ? "on" : "off", "--only", hook.program])
+    guard on else { return }
+    if hook.program == "codex" { notice = "Codex runs new or changed hooks only after you review them. Open Codex, run /hooks, and trust the two Handoff hooks." }
+    await Notices.ask()
+    noticesOff = await Notices.switchedOff()
   }
 
   // ---- updates ----
@@ -995,7 +991,7 @@ final class AppModel: ObservableObject {
   }
 
   func setOpenAtLogin(on: Bool) async {
-    let result = await tool.run(["menu", on ? "install" : "uninstall"], onlyFiles: true)
+    let result = await tool.run(["app", on ? "install" : "uninstall"], onlyFiles: true)
     loginItemOff = LoginItem.switchedOff
     // macOS asks the person on its own page, which Settings shows under the switch. A run for a
     // test opens no settings.

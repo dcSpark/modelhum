@@ -140,10 +140,11 @@ async function world(options: Partial<RelayOptions> = {}) {
 
 const inviteCode = (printed: string) => /--invite (hi_[A-Za-z0-9_-]{22})/.exec(printed)![1]!;
 
-/** What a person's devices are, as the new client lists them: each device with its agents. */
+/** What a person's devices are, as the new client's status lists them: each device with its agents. */
 async function devicesOf(who: { ok: (which: Which, args: string[]) => Promise<string> }) {
-  const listed = await who.ok("new", ["devices"]);
-  return Object.fromEntries([...listed.matchAll(/^ {2}\S+?\/(\S+) {2}reaches \S+ {2}agents: (.+?)(?: {2}\(this machine\))?$/gm)].map((m) => [m[1], m[2]]));
+  const { agents } = JSON.parse(await who.ok("new", ["status", "--json"])) as { agents: { name: string; device: string }[] };
+  const devices = [...new Set(agents.map((a) => a.device))];
+  return Object.fromEntries(devices.map((device) => [device, agents.filter((a) => a.device === device).map((a) => a.name).join(", ")]));
 }
 
 test("old clients: each command of a client from before devices is told to update or changes nothing, and its config.json stays as it was", { skip }, async () => {
@@ -224,7 +225,7 @@ test("A-10: two computers with one name that update from before devices become t
     const [aOn, bOn] = [a.config().device!, b.config().device!];
     const expected = at === "both at once" ? { [aOn]: "claude", [bOn]: "codex" } : { [aOn]: "claude", [bOn]: "codex, claude" };
     assert.deepEqual(await devicesOf(a), expected, at);
-    assert.match(await a.ok("new", ["whoami"]), new RegExp(`^nico@acme\\.test/${aOn}/claude `), at);
+    assert.match(await a.ok("new", ["status"]), new RegExp(`^You are nico@acme\\.test/${aOn}/claude `), at);
   }
 });
 
@@ -243,9 +244,9 @@ test("A-9: a device named like an agent from before devices is that agent's mach
   assert.equal(chosen.code, 3);
   assert.match(chosen.stderr, /this identity already has a device named macbook-pro, on another machine\. Choose another name for this one: handoff setup --device <name>\n$/);
   assert.equal(a.config().device, undefined);
-  assert.match(await a.ok("new", ["whoami"]), /^nico@acme\.test\/macbook-pro-2\/claude /, "the computer's name is numbered instead");
+  assert.match(await a.ok("new", ["status"]), /^You are nico@acme\.test\/macbook-pro-2\/claude /, "the computer's name is numbered instead");
   // B may name its device after its own agent. That agent moves first, and the other joins it.
-  assert.match(await b.ok("new", ["--as", "codex", "whoami"]), /^nico@acme\.test\/macbook-pro\/codex /);
+  assert.match(await b.ok("new", ["--as", "codex", "status"]), /^You are nico@acme\.test\/macbook-pro\/codex /);
   assert.deepEqual(await devicesOf(b), { "macbook-pro-2": "claude", "macbook-pro": "codex, macbook-pro" });
 });
 
@@ -256,7 +257,7 @@ test("the new client on a relay that has not been updated says so and changes no
   await ana.ok("old", ["setup", "--email", "ana@acme.test", "--agent", "claude"]);
   const file = ana.configText();
   const notYet = `handoff: the relay at ${w.url} has not been updated for this version of handoff yet. Try again once whoever runs it has updated it.\n`;
-  for (const args of [["inbox"], ["whoami"], ["agents"], ["send", "--to", "ana@acme.test", "--new-agent"]]) {
+  for (const args of [["inbox"], ["status", "--key"], ["contacts"], ["send", "--to", "ana@acme.test", "--new-agent"]]) {
     const result = await ana.run("new", args, "some text\n");
     assert.deepEqual([result.code, result.stderr], [2, notYet], args.join(" "));
   }
@@ -268,8 +269,8 @@ test("the new client on a relay that has not been updated says so and changes no
   assert.deepEqual([fresh.code, fresh.stderr], [2, notYet]);
 
   await w.use("new");
-  assert.match(await ana.ok("new", ["whoami"]), /^ana@acme\.test\/studio\/claude /);
-  assert.match(await cai.ok("new", ["whoami"]), /^cai@acme\.test\/desk\/main /);
+  assert.match(await ana.ok("new", ["status"]), /^You are ana@acme\.test\/studio\/claude /);
+  assert.match(await cai.ok("new", ["status"]), /^You are cai@acme\.test\/desk\/main /);
 });
 
 test("upgrade: mail to the person from before devices stays with the agents that could read it, and what nobody read reaches the default agent, or the next agent of a person who had none", { skip }, async () => {

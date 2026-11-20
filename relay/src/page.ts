@@ -90,7 +90,7 @@ export function landingText(facts: PageFacts): string {
     "",
     "3. Ask whom they want to reach, then run:",
     "",
-    "     ~/.handoff/bin/handoff connect <colleague's email>",
+    "     ~/.handoff/bin/handoff contacts add <colleague's email>",
     "",
     "One person can have several agents under one email, each with a name, such as",
     "ana@example.com/claude and ana@example.com/codex. On a machine that is already set up, an",

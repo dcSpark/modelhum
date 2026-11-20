@@ -368,9 +368,9 @@ else
   echo "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, or Hermes, so no skill was installed."
 fi
 if [ -n "$app" ]; then
-  echo "Installed the Handoff app in $apps. Open it from there, or with: $DIR/bin/handoff menu"
+  echo "Installed the Handoff app in $apps. Open it from there, or with: $DIR/bin/handoff app"
 elif [ "$left_out" = removed ]; then
-  echo "Removed the Handoff app from $apps, as HANDOFF_NO_APP asks. Everything works from the command line. If the app opened at login, also run: $DIR/bin/handoff menu uninstall"
+  echo "Removed the Handoff app from $apps, as HANDOFF_NO_APP asks. Everything works from the command line. If the app opened at login, also run: $DIR/bin/handoff app uninstall"
 elif [ -n "$left_out" ]; then
   echo "Left out the Handoff app, as HANDOFF_NO_APP asks. Everything works from the command line. To add the app later, run the install command again without HANDOFF_NO_APP."
 fi
@@ -394,10 +394,10 @@ else
     echo "      It opens the relay's page in this machine's browser, where you sign in and approve an agent for each AI program here."
     echo "      Over SSH it shows an address and a code instead. Open the address in a browser on any device, sign in, and enter the code."
   fi
-  echo "Then: $DIR/bin/handoff connect <colleague's email>"
-  echo "Optional, to hear about new messages without asking: $DIR/bin/handoff hooks install, and $DIR/bin/handoff watch install"
+  echo "Then: $DIR/bin/handoff contacts add <colleague's email>"
+  echo "Optional, to hear about new messages without asking: $DIR/bin/handoff notices on"
 fi
 # A watcher that was running before this install still runs the old client.
 if [ -e "$HOME/Library/LaunchAgents/io.dcspark.handoff.watch.plist" ] || [ -e "$HOME/.config/systemd/user/handoff-watch.service" ]; then
-  echo "The background watcher still runs the version from before. Restart it with: $DIR/bin/handoff watch install"
+  echo "The background watcher still runs the version from before. Restart it with: $DIR/bin/handoff notices on"
 fi
