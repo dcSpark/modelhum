@@ -69,6 +69,8 @@ interface Seen {
   openAtLogin: boolean;
   /** Where the app stands with a newer release: "unknown", "available 9.9.9", "installed 9.9.9", "failed: …". */
   update: string;
+  /** The menu bar item's menu, line by line, between Open Handoff and its actions. */
+  menu: string[];
   /** Where Export logs put the file, or "". */
   exportedLogs: string;
   prompts: string[];
@@ -357,6 +359,14 @@ test("conversations: the app shows what this Mac's agents exchanged, decrypted b
     ["Bob Lee", 2, 1, "", "They were migrated by hand.", false],
   ]);
   assert.equal(seen.unread, 3);
+  // The menu bar item's menu lists each unread conversation in one short line: who, the first
+  // line of the newest message, and how long ago. Nothing a held message's sender wrote shows.
+  assert.deepEqual(seen.menu.slice(0, 4).map((line) => line.replace(/ · (now|\d+[mhd])$/, " · <age>")), [
+    "Unread",
+    "Bob Lee: Can't be shown · <age>",
+    "Claude Code ↔ Codex: between Ana's own agents · <age>",
+    "Bob Lee: They were migrated by hand. · <age>",
+  ]);
   const thread = await press(ana, "", "thread", seen.conversations[2]!.id);
   assert.deepEqual(thread.messages.map((m) => [m.from, m.to, m.title, m.text, m.incoming, m.encrypted, m.held]), [
     ["ana@acme.test/ana/claude", "bob@acme.test/bob/main", "Backfill", text, false, true, ""],
