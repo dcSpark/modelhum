@@ -1,0 +1,48 @@
+---
+title: "Updating Handoff on a computer"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: behind
+    lg1: updating
+    lg2: current
+  }
+  class lg0 yellow
+  class lg1 blue
+  class lg2 teal
+  s0: Older than the latest release
+  s1: Older than the relay accepts
+  s2: Updating itself in the background
+  s3: Updating, because you asked
+  s4: The relay refused it, and the AI was told to run handoff update
+  s5: Up to date, the AI hears of it when a session starts
+  s6: Up to date, the app still runs the old version
+  s7: Up to date
+  [*] --> s0
+  [*] --> s1
+  s0 --> s3: you run handoff update, or press Update in the app
+  s0 --> s2: an AI session starts, 6 hours or more after the last look
+  s1 --> s4: the relay refuses a handoff command [automatic updates off]
+  s1 --> s3: you run handoff update, or press Update in the app
+  s1 --> s2: the relay refuses a handoff command [automatic updates on] or an AI session starts, 6 hours or more after the last look
+  s2 --> s0: the installer fails, and puts the old version back
+  s3 --> s0: the installer fails, and puts the old version back
+  s4 --> s3: you run handoff update, or press Update in the app
+  s2 --> s1: the installer fails, and puts the old version back
+  s3 --> s1: the installer fails, and puts the old version back
+  s2 --> s5: the installer puts the new client in place
+  s2 --> s6: the installer puts the new client in place
+  s3 --> s5: the installer puts the new client in place
+  s3 --> s6: the installer puts the new client in place
+  s3 --> s4: the installer fails, and puts the old version back
+  s5 --> s7: an AI session starts
+  s6 --> s5: the app sees the new client, and opens the new app
+  s6 --> s7: the app sees the new client, and opens the new app
+  class s0 yellow
+  class s1 yellow
+  class s2 blue
+  class s3 blue
+  class s4 yellow
+  class s5 teal
+  class s6 teal
+  class s7 teal
