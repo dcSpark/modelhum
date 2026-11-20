@@ -235,6 +235,39 @@ export function conversationTitle(message: Message): string {
 
 const startOfDay = (at: Date): number => new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
 
+/**
+ * One line of "Who your addresses reach": a shorter address of the person's, the AI it reaches,
+ * and the AIs that it could reach instead (rules A-4 and A-7). `reaches` is empty while the relay
+ * could not be asked, and `choices` while there is nothing to choose.
+ */
+export interface Route {
+  address: string;
+  reaches: string;
+  current: AgentRow | null;
+  choices: AgentRow[];
+  of: "identity" | "device";
+}
+
+/** The person's email reaches one AI of all of theirs, and each device's address one AI on it. A device with one AI has nothing to choose. */
+export function routes(email: string, devices: DeviceGroup[]): Route[] {
+  const ai = (agent: AgentRow) => aiName(agent.program, agent.name);
+  const all = devices.flatMap((device) => device.agents);
+  const reached = all.find((agent) => agent.default === true) ?? null;
+  const lines: Route[] = [{ address: email, reaches: reached ? `${ai(reached)} on ${reached.device}` : "", current: reached, choices: all.length > 1 ? all : [], of: "identity" }];
+  for (const device of devices) {
+    const only = device.agents.length === 1 ? device.agents[0]! : null;
+    const current = only ?? device.agents.find((agent) => agent.deviceDefault === true) ?? null;
+    lines.push({ address: `${email}/${device.name}`, reaches: current ? ai(current) + (only ? " (only AI)" : "") : "", current, choices: only ? [] : device.agents, of: "device" });
+  }
+  return lines;
+}
+
+/** "you@example.com → Claude Code on studio", as the tests read a line. */
+export const routeLine = (route: Route): string => `${route.address} → ${route.reaches}`;
+
+/** How a choice reads in Change: with its device for the email, which reaches any device. */
+export const routeLabel = (route: Route, agent: AgentRow): string => (route.of === "identity" ? `${aiName(agent.program, agent.name)} on ${agent.device}` : aiName(agent.program, agent.name));
+
 /** A conversation in the tray's menu, and the one it opens. */
 export interface MenuRow {
   text: string;
@@ -459,8 +492,6 @@ export interface State {
   approval: PendingApproval | null;
   /** What the person last approved for another computer, which that computer picks up by itself. */
   approvedElsewhere: string | null;
-  /** The device that the person selected in Devices, by its name. Null, or a name that no device has any more, is this computer. */
-  selectedDevice: string | null;
   /** Whether the person opened Add device. */
   addingDevice: boolean;
   /** Whether Add an AI is open, for the computer on show in Devices. */
@@ -514,7 +545,6 @@ export class AppModel {
     settingUp: false,
     approval: null,
     approvedElsewhere: null,
-    selectedDevice: null,
     addingDevice: false,
     addingAI: false,
     aiCode: null,
@@ -686,15 +716,6 @@ export class AppModel {
     for (const agent of this.agentRows) byDevice.set(agent.device, [...(byDevice.get(agent.device) ?? []), agent]);
     const names = [...byDevice.keys()].sort((a, b) => (a === mine ? -1 : b === mine ? 1 : a < b ? -1 : a > b ? 1 : 0));
     return names.map((name) => ({ name, thisComputer: name === mine, agents: byDevice.get(name) ?? [] }));
-  }
-
-  /**
-   * The device that Devices shows: the one selected, else this computer's. Null when that is
-   * this computer and it is not set up, which shows how to set it up.
-   */
-  get shownDevice(): DeviceGroup | null {
-    const all = this.devices;
-    return all.find((device) => device.name === this.state.selectedDevice) ?? all.find((device) => device.thisComputer) ?? null;
   }
 
   /** The sheet on show in Devices. Another computer's request comes first, also when its code was entered in Add device. */
@@ -1024,7 +1045,6 @@ export class AppModel {
         conversationsProblem: null,
         approval: null,
         approvedElsewhere: null,
-        selectedDevice: null,
         addingDevice: false,
         addingAI: false,
         aiCode: null,

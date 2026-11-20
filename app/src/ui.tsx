@@ -346,15 +346,21 @@ function useCloses(open: boolean, close: () => void) {
   return place;
 }
 
-/** The three dots at the end of a row, and what they open. */
-export function Menu({ items }: { items: MenuItem[] }) {
+/** The three dots at the end of a row, or a word such as Change, and what they open. */
+export function Menu({ items, label }: { items: MenuItem[]; label?: string }) {
   const [open, setOpen] = useState(false);
   const place = useCloses(open, () => setOpen(false));
   return (
     <div className={`menu ${open ? "open" : ""}`} ref={place}>
-      <button type="button" aria-label="More" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Icon name="more" size={14} />
-      </button>
+      {label === undefined ? (
+        <button type="button" aria-label="More" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <Icon name="more" size={14} />
+        </button>
+      ) : (
+        <button type="button" className="link labelled" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {label}
+        </button>
+      )}
       {open && <MenuItems items={items} done={() => setOpen(false)} />}
     </div>
   );

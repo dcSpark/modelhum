@@ -991,3 +991,38 @@ input:focus-visible,
   height: 1px;
   background: var(--divider);
 }
+
+/* ---- devices, on one page ---- */
+
+.devices .inner {
+  max-width: 860px;
+  padding: 12px 28px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+/* Who your addresses reach: address, arrow, the AI, and Change, in columns. */
+.routes {
+  display: grid;
+  grid-template-columns: minmax(0, auto) auto minmax(0, 1fr) auto;
+  gap: 12px 18px;
+  align-items: center;
+}
+
+.route {
+  display: contents;
+}
+
+.menu > button.labelled {
+  width: auto;
+  height: auto;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--accent);
+}
+
+.menu > button.labelled:hover {
+  background: none;
+}

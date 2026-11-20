@@ -30,14 +30,13 @@
 //   open-add-ai                                   opens Add an AI, for the computer on show
 //   make-ai-code <minutes>|never                  makes the code for Add an AI's line, lasting that long
 //   cancel-codes                                  cancels every invite code that waits to be used
-//   select-device <device>                        shows that device in Devices
 //   sign-in                                       opens the sign-in screen
 //   sign-out                                      signs the person out, also of a token given from outside
 //
 // The exit code is 3 when the action left a problem for the person, and 1 when the action or
 // what it names is unknown.
 
-import { counterpart, linkCode, menuLines, onDevice, problemText, updateSummary, type AppModel } from "./model.ts";
+import { counterpart, linkCode, menuLines, onDevice, problemText, routeLine, routes, updateSummary, type AppModel } from "./model.ts";
 import type { Message } from "./types.ts";
 
 /** What a run with --do ends with. */
@@ -171,10 +170,6 @@ export async function perform(model: AppModel, action: string, values: string[])
       await model.loadWaitingCodes();
       for (const code of model.state.waitingCodes) await model.cancelCode(code.id);
       break;
-    case "select-device":
-      if (!model.devices.some((device) => device.name === value(0))) return unknown(`no device ${value(0)}`);
-      model.set({ selectedDevice: value(0) });
-      break;
     case "sign-in":
       model.set({ signingIn: true });
       break;
@@ -227,8 +222,9 @@ export function seen(model: AppModel): Record<string, unknown> {
     onboarding: state.onboarding,
     steps: Object.fromEntries(model.onboardingSteps.map((step) => [step, model.stepState(step)])),
     section: state.section,
-    // The device that Devices shows, and the sheet on show over it: addDevice, approve, addAI, or "".
-    selectedDevice: model.shownDevice?.name ?? "",
+    // The sheet on show over Devices: addDevice, approve, addAI, or "".
+    // "Who your addresses reach" in Devices, line by line.
+    routes: state.email ? routes(state.email, model.devices).map(routeLine) : [],
     sheet: model.devicesSheet ?? "",
     // The tray's menu, line by line, between Open Handoff and its actions.
     menu: menuLines(model.menuList),

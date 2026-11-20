@@ -16,7 +16,7 @@ type Machine = ReturnType<typeof machine>;
 const claude = (session: string) => ({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session });
 const codex = (session: string) => ({ CODEX_THREAD_ID: session });
 const grok = { HANDOFF_HARNESS: "grok" };
-const hookInput = (session: string, event: string) => JSON.stringify({ session_id: session, hook_event_name: event, cwd: "/tmp" });
+const hookInput = (session: string, event: string, extra: object = {}) => JSON.stringify({ session_id: session, hook_event_name: event, cwd: "/tmp", ...extra });
 
 /** A machine whose person has an agent for Claude Code and one for Codex. */
 async function claudeAndCodex(name: string, make = machine): Promise<Machine> {
@@ -46,6 +46,28 @@ test("a channel still sends to its verified peer after the last message expires"
 });
 
 const LINE = /\n {2}handoff connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n$/;
+
+test("A-21: a wait for a channel ends only for a message on it, and only in the session that holds it", async () => {
+  const oak = await claudeAndCodex("oak");
+  const left = claude("left"), right = codex("right");
+  const id = await channel(oak, left, right);
+  // The connect message is the first one on the channel, so the opener's wait ends at once.
+  assert.match(await oak.ok(["wait", "--channel", id, "--timeout", "5"], undefined, left), new RegExp(`^1 unread message:\\n {2}(msg_\\w{26})  from oak@acme\\.test/oak/codex .*  channel ${id}\\n`));
+  for (const listed of (await oak.ok(["inbox"], undefined, left)).matchAll(/msg_\w{26}/g)) await oak.ok(["read", listed[0]], undefined, left);
+  // A message to the same agent outside the channel does not end it.
+  await oak.ok(["send", "--to", "claude"], "Not on the channel", right);
+  assert.equal(await oak.ok(["wait", "--channel", id, "--timeout", "2"], undefined, left), "Nothing new after 2 seconds.\n");
+  // One on the channel does, and the wait lists only that one.
+  const waiting = oak.start(["wait", "--channel", id, "--timeout", "30"], undefined, left);
+  const sent = messageId(await oak.ok(["send"], "On the channel", right));
+  const done = await waiting.done;
+  assert.equal(done.code, 0, done.stderr);
+  assert.equal([...done.stdout.matchAll(/^ {2}(msg_\w{26})/gm)].map((m) => m[1]).join(" "), sent);
+  // A session that does not hold the channel is told so.
+  const elsewhere = await oak.run(["wait", "--channel", id, "--timeout", "1"], undefined, claude("another"));
+  assert.equal(elsewhere.code, 3);
+  assert.match(elsewhere.stderr, new RegExp(`this session holds no channel ${id}\\.`));
+});
 
 /** Opens a channel in one session and connects another to it. Returns the channel's id. */
 async function channel(m: Machine, opener: Record<string, string>, joiner: Record<string, string>): Promise<string> {
@@ -243,7 +265,7 @@ test("A-21: the notice hook tells the session that holds a channel of its messag
   assert.equal(await hook("claude-b"), "", "a session hears once");
 });
 
-test("A-21: the waiter wakes the session that holds a channel, though the person used another session last", async () => {
+test("A-21: the waiter wakes the session that holds a channel, though the person used another session last, and that session reads it", async () => {
   const lea = await claudeAndCodex("lea");
   const id = await channel(lea, claude("claude-a"), codex("codex-a"));
   const fast = { HANDOFF_WAITER_POLL_MS: "100" };
@@ -267,7 +289,10 @@ test("A-21: the waiter wakes the session that holds a channel, though the person
   await lea.ok(["send"], "Wake up", codex("codex-a"));
   const woke = await holder.done;
   assert.equal(woke.code, 2);
-  assert.match(woke.stderr, new RegExp(`^Handoff notice: 1 new message from "lea@acme\\.test/lea/codex", on this session's channel ${id}\\. .* The person did not start this turn\\.`));
+  assert.match(woke.stderr, new RegExp(`^Handoff notice: 1 new message from "lea@acme\\.test/lea/codex", on this session's channel ${id}\\. .* It is on a channel that this session holds\\. Read it with handoff read, tell the person what it says`));
+  // The person connected this session to the other one, so reading what it wrote is not held.
+  const gate = await lea.ok(["notice", "gate", "--harness", "claude"], hookInput("claude-a", "PreToolUse", { tool_name: "Bash", tool_input: { command: "handoff read msg_01ARZ3NDEKTSV4RRFFQ69G5FAV" } }));
+  assert.equal(gate, "", "the gate lets the session read");
   await sleep(800);
   assert.equal(other.ended(), false, "a message on a channel that another session holds wakes no other session");
   await other.stop();
