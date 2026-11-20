@@ -1148,9 +1148,11 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   handoff notices on|off|status [--only claude|codex]
                                      whether AI sessions here hear about new messages by
                                      themselves. From an AI, it changes the program it runs in
-  handoff plugin install|update      Handoff as a Codex plugin: its skills and hooks in one piece,
+  handoff plugin install|update|dismiss
+                                     Handoff as a Codex plugin: its skills and hooks in one piece,
                                      from the copy that the installer keeps. update, which the
-                                     installer runs, leaves a plugin that you removed as it is
+                                     installer runs, leaves a plugin that you removed as it is.
+                                     dismiss: the Handoff app has shown what to do in Codex
   handoff app [install|uninstall]    the Handoff app: channels, devices, people, settings, or
                                      opening it at login
   handoff channels [<thread-id>] [--json]

@@ -359,6 +359,10 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
       "\nCodex runs the plugin's hooks only after you review them.\nOpen Codex, run /hooks, and trust the two Handoff hooks.\nNew Codex sessions get the plugin.\n",
   );
   assert.deepEqual(codex.calls(ida), [`plugin marketplace add ${folder}`, "plugin add handoff@handoff"]);
+  const review = async () => (JSON.parse(await ida.ok(["status", "--json"])) as { pluginReview: string | null }).pluginReview;
+  assert.equal(await review(), "Codex runs the plugin's hooks only after you review them. Open Codex, run /hooks, and trust the two Handoff hooks.");
+  assert.equal(await ida.ok(["plugin", "dismiss"]), "");
+  assert.equal(await review(), null);
   assert.deepEqual(json(hooksFile), { hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo mine" }] }] } }, "the person's own hooks stay");
 
   assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }), `The Handoff plugin in Codex is up to date, at version ${VERSION}.\n`);
@@ -367,6 +371,7 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
     await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }),
     "The Handoff plugin in Codex is now version 9.8.8.\n\nCodex asks for a new review of the plugin's hooks after each change to the plugin.\nOpen Codex, run /hooks, and trust the two Handoff hooks again.\n",
   );
+  assert.equal(await review(), "Codex asks for a new review of the plugin's hooks after each change to the plugin. Open Codex, run /hooks, and trust the two Handoff hooks again.");
   assert.deepEqual(codex.calls(ida).slice(2), ["plugin add handoff@handoff", "plugin add handoff@handoff"]);
 
   writeFileSync(config(ida), readFileSync(config(ida), "utf8").replace("enabled = true", "enabled = false"));

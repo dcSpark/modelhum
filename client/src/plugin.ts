@@ -2,7 +2,7 @@
 // ~/.handoff/plugin to Codex, with Codex's own `codex plugin` command, or brings Codex's copy up to
 // it. update, which the installers run, leaves alone a plugin that the person removed or turned off.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { platform } from "node:os";
 import { join, resolve } from "node:path";
 import { cachedVersions, codexHome, codexMarketplace, codexPlugin, onPath, PLUGIN_KEY, runCodex, sameFolder } from "./codex.ts";
@@ -11,6 +11,16 @@ import { dropCodexHooks } from "./notices.ts";
 
 export const pluginCopy = () => join(home(), "plugin");
 const installRecord = () => join(home(), "plugin-installed");
+const reviewNote = () => join(home(), "plugin-review");
+
+/** What the person still has to do in Codex after the plugin changed, for the Handoff app, until it is dismissed. */
+export function pluginReview(): string | null {
+  try {
+    return readFileSync(reviewNote(), "utf8").trim() || null;
+  } catch {
+    return null;
+  }
+}
 
 function installedHomes(): string[] {
   try {
@@ -43,7 +53,8 @@ const firstLine = (output: string) => output.split(/\r?\n/).find((line) => line.
 export async function plugin(args: Args): Promise<void> {
   only(args, []);
   const [action, ...extra] = args.positional;
-  if (extra.length > 0 || (action !== "install" && action !== "update")) throw new Exit(EXIT.usage, "usage: handoff plugin install|update");
+  if (extra.length > 0 || (action !== "install" && action !== "update" && action !== "dismiss")) throw new Exit(EXIT.usage, "usage: handoff plugin install|update|dismiss");
+  if (action === "dismiss") return rmSync(reviewNote(), { force: true });
   const asked = action === "install";
   const problem = (text: string) => {
     if (asked) throw new Exit(EXIT.refused, text);
@@ -105,10 +116,14 @@ export async function plugin(args: Args): Promise<void> {
     out("Codex installed the Handoff plugin again, from where it gets it.");
   }
   if (hooks) out(`Removed the Handoff hooks from ${hooks}, because the plugin has the same hooks.`);
-  if (!before?.enabled || hooks) {
-    out("\nCodex runs the plugin's hooks only after you review them.\nOpen Codex, run /hooks, and trust the two Handoff hooks.");
-    out("New Codex sessions get the plugin.");
-  } else if (changed) {
-    out("\nCodex asks for a new review of the plugin's hooks after each change to the plugin.\nOpen Codex, run /hooks, and trust the two Handoff hooks again.");
+  const review = !before?.enabled || hooks
+    ? "Codex runs the plugin's hooks only after you review them.\nOpen Codex, run /hooks, and trust the two Handoff hooks."
+    : changed
+      ? "Codex asks for a new review of the plugin's hooks after each change to the plugin.\nOpen Codex, run /hooks, and trust the two Handoff hooks again."
+      : null;
+  if (review) {
+    out(`\n${review}`);
+    if (!before?.enabled || hooks) out("New Codex sessions get the plugin.");
+    writeAtomic(reviewNote(), `${review.replaceAll("\n", " ")}\n`);
   }
 }
