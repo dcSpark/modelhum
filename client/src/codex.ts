@@ -28,7 +28,6 @@ function valueOf(text: string): Value {
   return text;
 }
 
-/** The text before a comment, and how many more arrays it opens than it closes. Strings count for neither. */
 function scan(text: string): { value: string; depth: number } {
   let quote = "";
   let depth = 0;
@@ -63,7 +62,6 @@ function keyParts(text: string): string[] | null {
 const KEY = String.raw`(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')`;
 const PAIR = new RegExp(String.raw`^(${KEY}(?:\s*\.\s*${KEY})*)\s*=\s*(.*)$`, "s");
 
-/** The parts of an inline table's text, split at the commas outside strings, arrays and inner tables. */
 function inlineEntries(text: string): string[] {
   const entries: string[] = [];
   let quote = "";
