@@ -3,9 +3,10 @@ import { stat } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import { CLEANUP_INTERVAL_MS, createRelay, LIMITS, type RelayOptions, type Sql, type SqlValue } from "./core.ts";
+import { CLEANUP_INTERVAL_MS, LIMITS, type RelayOptions, type Sql, type SqlValue } from "./core.ts";
 import { serveDownload, type FileStore } from "./downloads.ts";
 import { createEdge, type Edge } from "./edge.ts";
+import { createParts, type Parts } from "./parts.ts";
 
 export function sqliteSql(path: string): Sql & { close(): void } {
   const db = new DatabaseSync(path);
@@ -54,11 +55,11 @@ export function folderStore(folder: string): FileStore {
   };
 }
 
-export type LocalRelay = Edge & { waiting(): number };
+export type LocalRelay = Edge & Pick<Parts, "cleanup" | "waiting">;
 
 export function localRelay(options: RelayOptions): LocalRelay {
-  const core = createRelay(options);
-  return { ...createEdge(core), waiting: core.waiting };
+  const parts = createParts(options);
+  return { ...createEdge(parts.directory, parts.mailboxes), cleanup: parts.cleanup, waiting: parts.waiting };
 }
 
 export function serve(options: RelayOptions, files?: FileStore): { server: Server; relay: LocalRelay } {

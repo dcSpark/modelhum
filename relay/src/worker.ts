@@ -2,14 +2,22 @@ import { DurableObject, type DurableObjectNamespace, type DurableObjectState, ty
 import installScript from "../../install.sh";
 import windowsInstallScript from "../../install.ps1";
 import { clerkFromPublishableKey } from "./clerk.ts";
-import { createRelay, type Core, type Outgoing, type Relay, type SqlValue } from "./core.ts";
+import type { AccountId, Directory, Outgoing, Reply, SqlValue } from "./core.ts";
 import { serveDownload, type FileStore } from "./downloads.ts";
-import { createEdge, type Edge } from "./edge.ts";
+import { createEdge, type AgentMailboxes, type Edge } from "./edge.ts";
+import { createParts, type Parts } from "./parts.ts";
 
-type CoreCalls = Omit<Core, "handle">;
+/** What the Worker calls in the object: the directory, and an account's mailbox by its account, since every mailbox is in this one object for now. */
+interface Calls {
+  fetch(request: Request): Promise<Response>;
+  whose(tokenHash: string): Promise<AccountId | null>;
+  mailboxHandle(account: AccountId, request: Request, tokenHash: string): Promise<Response>;
+  mailboxSend(account: AccountId, tokenHash: string, outgoing: Outgoing): Promise<Reply>;
+  cleanup(): Promise<void>;
+}
 
 interface Env {
-  RELAY: DurableObjectNamespace<CoreCalls & { fetch(request: Request): Promise<Response> }>;
+  RELAY: DurableObjectNamespace<Calls>;
   DOWNLOADS?: R2Bucket;
   HANDOFF_JOIN_CODE?: string;
   HANDOFF_PUBLIC_URL?: string;
@@ -21,13 +29,13 @@ interface Env {
 
 const set = (value: string | undefined) => (value === undefined || value === "" ? undefined : value);
 
-export class RelayObject extends DurableObject<Env> implements CoreCalls {
-  private readonly relay: Relay;
+export class RelayObject extends DurableObject<Env> implements Calls {
+  private readonly parts: Parts;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     const { storage } = ctx;
-    this.relay = createRelay({
+    this.parts = createParts({
       sql: {
         all: <T>(sql: string, ...params: SqlValue[]) => storage.sql.exec(sql, ...params).toArray() as T[],
         run: (sql: string, ...params: SqlValue[]) => {
@@ -49,19 +57,23 @@ export class RelayObject extends DurableObject<Env> implements CoreCalls {
 
   fetch(request: Request): Promise<Response> {
     // Cloudflare sets this header itself, over whatever the caller sent.
-    return this.relay.handle(request, request.headers.get("cf-connecting-ip") ?? undefined);
+    return this.parts.directory.handle(request, request.headers.get("cf-connecting-ip") ?? undefined);
   }
 
-  confirm(agentHash: string | null) {
-    return this.relay.confirm(agentHash);
+  whose(tokenHash: string) {
+    return this.parts.directory.whose(tokenHash);
   }
 
-  send(agentHash: string | null, outgoing: Outgoing) {
-    return this.relay.send(agentHash, outgoing);
+  mailboxHandle(account: AccountId, request: Request, tokenHash: string) {
+    return this.parts.mailboxes.of(account).handle(request, tokenHash);
+  }
+
+  mailboxSend(account: AccountId, tokenHash: string, outgoing: Outgoing) {
+    return this.parts.mailboxes.of(account).send(tokenHash, outgoing);
   }
 
   cleanup() {
-    return this.relay.cleanup();
+    return this.parts.cleanup();
   }
 }
 
@@ -78,22 +90,32 @@ function bucketStore(bucket: R2Bucket): FileStore {
   };
 }
 
-function coreIn(env: Env): Core {
-  const object = () => env.RELAY.get(env.RELAY.idFromName("relay"));
+const objectOf = (env: Env) => env.RELAY.get(env.RELAY.idFromName("relay"));
+
+function partsIn(env: Env): { directory: Directory; mailboxes: AgentMailboxes } {
   return {
-    handle: (request) => object().fetch(request),
-    confirm: (agentHash) => object().confirm(agentHash),
-    send: (agentHash, outgoing) => object().send(agentHash, outgoing),
-    cleanup: () => object().cleanup(),
+    directory: { whose: (tokenHash) => objectOf(env).whose(tokenHash), handle: (request) => objectOf(env).fetch(request) },
+    mailboxes: {
+      of: (account) => ({
+        handle: (request, tokenHash) => objectOf(env).mailboxHandle(account, request, tokenHash),
+        send: (tokenHash, outgoing) => objectOf(env).mailboxSend(account, tokenHash, outgoing),
+      }),
+    },
   };
 }
 
 let edge: Edge | undefined;
-const edgeOf = (env: Env): Edge => (edge ??= createEdge(coreIn(env)));
+const edgeOf = (env: Env): Edge => {
+  if (!edge) {
+    const { directory, mailboxes } = partsIn(env);
+    edge = createEdge(directory, mailboxes);
+  }
+  return edge;
+};
 
 export default {
   async scheduled(_event: unknown, env: Env): Promise<void> {
-    await edgeOf(env).cleanup();
+    await objectOf(env).cleanup();
   },
   async fetch(request: Request, env: Env): Promise<Response> {
     if (env.DOWNLOADS) {

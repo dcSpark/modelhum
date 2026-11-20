@@ -5,7 +5,9 @@ import type { MessageInfo, Party } from "../client/src/lib.ts";
 import { atOf, newAgentKeys, newId, openMessage, publicKeysOf, registration, sealMessage, SealError, signStatement, statementHolds, type AgentKeys, type Content, type Envelope, type PublicKeys, type Sealed, type Statement } from "../client/src/seal.ts";
 import { statementFor, checkApproval, fingerprint, inviteId, checkProof, proofOf, signApproval, type JoinRequest, type KnownAgent, type WaitingJoin } from "../client/src/join.ts";
 import { CLEANUP_INTERVAL_MS, LIMITS, type Identity, type Mailboxes, type RelayOptions } from "../relay/src/core.ts";
+import { createEdge } from "../relay/src/edge.ts";
 import { localRelay, serve, sqliteSql } from "../relay/src/node.ts";
+import { createParts } from "../relay/src/parts.ts";
 import { b64, clerk, ISSUER, signedIn, strangerKey } from "./fake-clerk.ts";
 
 const PROTOCOL_HEADER = { "handoff-protocol": "4" };
@@ -2538,7 +2540,13 @@ function unreachable() {
     of: (account) => {
       const box = mailboxes.of(account);
       const lost = (method: string) => down.has(`${method} ${account}`) && Promise.reject(new Error("the mailbox cannot be reached"));
-      return { ...box, deliver: (d) => lost("deliver") || box.deliver(d), receipts: (b) => lost("receipts") || box.receipts(b), closes: (c) => lost("closes") || box.closes(c) };
+      return {
+        ...box,
+        identity: (copy) => lost("identity") || box.identity(copy),
+        deliver: (d) => lost("deliver") || box.deliver(d),
+        receipts: (b) => lost("receipts") || box.receipts(b),
+        closes: (c) => lost("closes") || box.closes(c),
+      };
     },
   });
   return { down, between };
@@ -2724,4 +2732,33 @@ test("S-3: a copy of the directory with a lower version than the one a mailbox h
   assert.equal((await call("GET", "/v1/me", { token: ana })).body.address, `${ANA}/studio/claude`);
   await mailboxes!.of(earlier.account.id).identity({ ...earlier, version: sent.at(-1)!.version });
   assert.equal((await call("GET", "/v1/me", { token: ana })).body.address, `${ANA}/studio/claude`, "nor does one with the same version");
+});
+
+test("S-5: the edge asks the directory once whose a token is, and asks again when the mailbox does not know the token", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const lost = unreachable();
+  const parts = createParts({ sql: sqliteSql(":memory:"), between: lost.between });
+  let asked = 0;
+  const edge = createEdge({ whose: (tokenHash) => (asked++, parts.directory.whose(tokenHash)), handle: (request, from) => parts.directory.handle(request, from) }, parts.mailboxes);
+  const call = async (method: string, path: string, token: string, body?: object) => {
+    const response = await edge.handle(new Request(`https://relay.test${path}`, { method, headers: { authorization: `Bearer ${token}`, ...PROTOCOL_HEADER }, body: body ? JSON.stringify(body) : undefined }));
+    return { status: response.status, body: (await response.json()) as Fields };
+  };
+  const made = await edge.handle(new Request("https://relay.test/v1/accounts", { method: "POST", headers: PROTOCOL_HEADER, body: JSON.stringify({ email: ANA, device: "studio", machine: machineOf("studio") }) }));
+  const ana = ((await made.json()) as { token: string }).token;
+  for (let i = 0; i < 3; i++) assert.equal((await call("GET", "/v1/me", ana)).status, 200);
+  assert.equal(asked, 1, "the edge remembers whose the token is");
+
+  lost.down.add(`identity ${textField((await call("GET", "/v1/me", ana)).body.id)}`);
+  const codex = (await call("POST", "/v1/agents", ana, { device: "studio", agent: "codex", machine: machineOf("studio") })).body.token as string;
+  assert.equal((await call("GET", "/v1/me", codex)).status, 401, "the mailbox does not know the new token while its copy waits");
+  lost.down.clear();
+  assert.equal((await call("GET", "/v1/me", codex)).body.address, `${ANA}/studio/codex`, "asked again, the directory sends the copy that waited first");
+  assert.equal(asked, 3);
+
+  assert.equal((await call("POST", "/v1/agents/remove", ana, { device: "studio", agent: "codex" })).status, 200);
+  assert.equal((await call("GET", "/v1/me", codex)).status, 401);
+  assert.equal(asked, 4, "a mailbox that does not know a remembered token makes the edge ask again");
+  assert.equal((await call("GET", "/v1/inbox", codex)).status, 401);
+  assert.equal(asked, 5, "and the edge does not remember a token that the directory does not know");
 });
