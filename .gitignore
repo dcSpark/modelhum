@@ -1,7 +1,5 @@
 node_modules
 .DS_Store
-deprecated/harness/.env
-deprecated/harness/out
 dist
 *.db
 *.db-shm
