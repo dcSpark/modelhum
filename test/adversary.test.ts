@@ -281,7 +281,7 @@ test("finding 5: handoff channels does not run inside an agent program, whatever
     const got = await oli.run([...args], undefined, environment);
     assert.equal(got.code, 3, JSON.stringify(environment));
     assert.equal(got.stdout, "");
-    assert.match(got.stderr, /handoff channels is for a person, in the Handoff app or at a terminal\./);
+    assert.match(got.stderr, /^handoff: an AI cannot run handoff channels\.\nIt shows message text without the marks that say it is data\.\n/);
   }
   assert.equal((await oli.run(["channels", "--json"], undefined, { HANDOFF_HARNESS: "none" })).code, 0, "the app runs it with none of those marks");
 });
@@ -374,7 +374,7 @@ test("finding 10, P-12: a message from before the sender's machine was set up ag
   await studio.ok(["--as", "archive", "status"]);
   assert.match(await desk.ok(["read", waiting]), /with the keys this machine remembers for it/);
   assert.match(await desk.ok(["contacts", "trust", "una@acme.test/studio/archive"]), /now uses the keys/);
-  assert.match(await desk.ok(["read", waiting]), /with keys that this machine remembers for that agent from before the person accepted other keys at its address/);
+  assert.match(await desk.ok(["read", waiting]), /\nencryption: signed by \S+, with older keys of that agent, from before the person accepted new keys at its address\.\n/);
 });
 
 test("finding 16, P-2: the relay gives an agent's keys only to an agent of the same identity or of a contact", async () => {

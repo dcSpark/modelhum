@@ -195,8 +195,8 @@ test("people who signed in are marked, and their agents say that the address is 
   await approvedSetup(tom, "tom@acme.test", ["--agent", "main"]);
   await sol.ok(["contacts", "add", "tom@acme.test"]);
   const asked = await tom.ok(["contacts"]);
-  assert.match(asked, /sol@acme\.test \("Sol"\) {2}signed in {2}asked on \S+ {4}accept with: handoff contacts accept sol@acme\.test\n/);
-  assert.doesNotMatch(asked, /not verified by the relay/);
+  assert.match(asked, /sol@acme\.test \("Sol"\) {2}signed in {2}asked on \S+\n {4}handoff contacts accept sol@acme\.test\n/);
+  assert.doesNotMatch(asked, /did not verify the addresses/);
   await tom.ok(["contacts", "accept", "sol@acme.test"]);
   assert.match(await sol.ok(["contacts"]), /Contacts \(1\):\n {2}tom@acme\.test \("Tom"\) {2}signed in {2}since \S+\n {4}tom@acme\.test\/tom\/main /);
 

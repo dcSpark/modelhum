@@ -45,7 +45,7 @@ test("P-16: a person marks a held message read, and deletes messages and convers
   for (const action of ["mark-read", "delete"]) {
     const refused = await ana.run(["channels", action, thread, "--json"], undefined, { CLAUDECODE: "1" });
     assert.equal(refused.code, 3, refused.stdout);
-    assert.match(refused.stderr, new RegExp(`handoff channels ${action} is for a person`));
+    assert.match(refused.stderr, new RegExp(`^handoff: an AI cannot run handoff channels ${action}\\.\\nOnly the person puts away unread or held messages, in the Handoff app or in a terminal\\.\\n$`));
   }
   assert.match(await ana.ok(["inbox"]), new RegExp(forged), "it is still unread");
 
@@ -54,13 +54,13 @@ test("P-16: a person marks a held message read, and deletes messages and convers
   assert.doesNotMatch(await ana.ok(["inbox"]), new RegExp(forged), "it left the agent's inbox");
   assert.equal((await list()).conversations[0]!.unread, 0);
   assert.equal((await inThread(thread, bob)).messages[0]!.state, "read", "the sender sees it read");
-  assert.match(await ana.ok(["channels", "mark-read", forged]), /^Nothing to mark: no message there waits to be read by an agent on this machine\.\n$/);
+  assert.match(await ana.ok(["channels", "mark-read", forged]), /^Nothing to mark, because no message there waits for an agent on this machine\.\n$/);
 
   // A real message, in a conversation of its own, is deleted by its id while it is unread.
   const real = messageId(await bob.ok(["send", "--to", ANA, "--new-agent"], "hello Ana"));
   const second = (await list()).conversations.find((c) => c.last.id === real)!.id;
   const deleted = await ana.ok(["channels", "delete", real]);
-  assert.match(deleted, /^Deleted 1 message from this machine's conversations\. Only this machine stops showing it\.\n1 of them had not been read by an agent here, and is now marked read, so the sender sees it as read\.\n$/);
+  assert.match(deleted, /^Deleted 1 message from this machine's conversations\.\nOnly this machine stops showing it\.\n1 of them was unread here, and is now marked read\.\nThe sender sees it as read\.\n$/);
   assert.deepEqual((await list()).conversations.map((c) => c.id), [thread], "the conversation had no other message");
   assert.equal((await ana.run(["channels", second, "--json"])).code, 3);
   assert.equal((await inThread(second, bob)).messages[0]!.state, "read");
