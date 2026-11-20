@@ -4,6 +4,7 @@ import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFil
 import { homedir, hostname, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type KeyPair, type PublicKeys, type Statement } from "./seal.ts";
+import { codexPluginOn } from "./codex.ts";
 
 declare const HANDOFF_DEFAULT_RELAY: string | undefined;
 declare const HANDOFF_VERSION: string | undefined;
@@ -259,11 +260,13 @@ const SKILLS = [
   { name: "connect-to-channel", kept: "connect-to-channel.SKILL.md" },
 ];
 
-export function giveSkill(programs: string[]): { given: string[]; missing: string[] } {
+export function giveSkill(programs: string[]): { given: string[]; missing: string[]; plugin: boolean } {
   const given: string[] = [];
   const missing: string[] = [];
+  let plugin = false;
   const running = harness();
   for (const program of new Set(programs)) {
+    if (program === "codex" && program !== running && !codexPluginOn()) plugin = true;
     const folder = SKILL_FOLDERS[program];
     if (!folder || program === running) continue;
     let gave = false;
@@ -281,7 +284,7 @@ export function giveSkill(programs: string[]): { given: string[]; missing: strin
     }
     if (gave) given.push(program);
   }
-  return { given, missing };
+  return { given, missing, plugin };
 }
 
 export const programList = (programs: string[]): string => {
@@ -289,9 +292,10 @@ export const programList = (programs: string[]): string => {
   return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 };
 
-export function tellSkill({ given, missing }: { given: string[]; missing: string[] }): void {
+export function tellSkill({ given, missing, plugin }: { given: string[]; missing: string[]; plugin: boolean }): void {
   if (given.length > 0) out(`Gave the Handoff skills to ${programList(given)}.`);
   if (missing.length > 0) out(`${programList(missing)} ${missing.length === 1 ? "has" : "have"} no Handoff skill, and this machine has no copy of it.\nTo install it, run the Handoff install command again.`);
+  if (plugin) out("Codex gets the Handoff skills and hooks from the Handoff plugin.\nTo add the plugin to Codex, run:\n  handoff plugin install");
 }
 
 export const NOT_SET_UP = "Handoff is not set up on this machine.\n\nTo set it up, run:\n  handoff setup";

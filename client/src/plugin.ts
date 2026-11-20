@@ -6,10 +6,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { platform } from "node:os";
 import { join } from "node:path";
 import { cachedVersions, codexHome, codexMarketplace, codexPlugin, onPath, PLUGIN_KEY, runCodex, sameFolder } from "./codex.ts";
-import { Exit, EXIT, harness, home, only, out, type Args } from "./lib.ts";
+import { Exit, EXIT, harness, home, only, out, writeAtomic, type Args } from "./lib.ts";
 import { dropCodexHooks } from "./notices.ts";
 
 export const pluginCopy = () => join(home(), "plugin");
+const installedOnce = () => join(home(), "plugin-installed");
 
 function versionOf(folder: string): string {
   try {
@@ -46,8 +47,9 @@ export async function plugin(args: Args): Promise<void> {
   let version = versionOf(folder);
   const before = codexPlugin();
   const registered = codexMarketplace();
+  if (before && before.key !== PLUGIN_KEY) return out(`Codex has the Handoff plugin from another marketplace, ${before.key}, so it was left as it is.`);
   // A plugin that the person removed or turned off stays so, until they ask for it.
-  if (!asked && ((before === null && registered !== null) || before?.enabled === false)) return;
+  if (!asked && ((before === null && registered !== null && existsSync(installedOnce())) || before?.enabled === false)) return;
 
   const codex = onPath("codex");
   if (!codex) {
@@ -67,6 +69,7 @@ export async function plugin(args: Args): Promise<void> {
   const known = before?.enabled === true && version !== "" && cachedVersions(before.key).includes(version);
   const installed = runCodex(codex, ["plugin", "add", PLUGIN_KEY]);
   if (!installed.ok || codexPlugin()?.enabled !== true) return problem(`Codex did not install the Handoff plugin.\nIt said: ${firstLine(installed.output)}`);
+  writeAtomic(installedOnce(), `${PLUGIN_KEY}\n`);
 
   let hooks: string | null = null;
   try {
