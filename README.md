@@ -185,7 +185,7 @@ The relay is where a machine learns another agent's keys, so the client checks w
 | `handoff sent [--all]` | Shows whether what this agent sent is queued, delivered, or read, with its title. `--all` covers all your agents, without the titles of what the others sent |
 | `handoff conversations [<thread-id>] [--json]` | The conversations of this machine's agents, decrypted, for a person at a terminal: a list, or one conversation with its text. `--json` is the form the Handoff app reads. It refuses to run inside an agent program, and without `--json` when its input is not a terminal |
 | `handoff conversations mark-read\|delete <thread-id>\|<message-id> [--json]` | Marks what this machine's agents have not read of a conversation or a message as read, a held message too, or also deletes it from this machine's view. The other side keeps its copy. It refuses to run inside an agent program |
-| `handoff hooks install [--wake] [--only claude\|codex]`, `uninstall`, `status` | Tells Claude Code and Codex sessions about new messages |
+| `handoff hooks install\|uninstall\|status [--only claude\|codex]` | Tells Claude Code and Codex sessions about new messages, and wakes an idle Claude Code session. Run from an AI, it changes only that program's hooks |
 | `handoff watch install`, `uninstall`, `status` | Runs the watcher as a background service. `handoff watch` runs it in a terminal |
 | `handoff menu`, `menu install`, `menu uninstall` | Opens the Handoff app on macOS, or makes it open at login |
 | `handoff update [--check]` | Installs the latest release. `--check` only says whether there is a newer one |
@@ -237,7 +237,7 @@ The app is written in Swift with SwiftUI, in [app](app). It follows the design s
 
 ## Hear about messages when they arrive
 
-Without them, an agent sees a message only when it runs `handoff inbox` or `handoff wait`. Two parts change that, and the AIs turn them on themselves: the Handoff skill has each AI turn on its own program's hooks after setup and before it opens or joins a channel, with waking and the watcher in Claude Code, and tell you in one line what it turned on. Both stay within outgoing connections, because the relay cannot connect in to your machine.
+Without them, an agent sees a message only when it runs `handoff inbox` or `handoff wait`. Two parts change that, and the AIs turn them on themselves: the Handoff skill has each AI run `handoff hooks install` after setup and before it opens or joins a channel, which turns on its own program's hooks, and in Claude Code waking and the watcher, and tell you in one line what it turned on. Both stay within outgoing connections, because the relay cannot connect in to your machine.
 
 ```bash
 ~/.handoff/bin/handoff hooks install
@@ -249,7 +249,7 @@ Without them, an agent sees a message only when it runs `handoff inbox` or `hand
 
 - **Hooks** tell a session what it has not heard yet, when it starts and at each prompt. They are added to `~/.claude/settings.json` for Claude Code and to `~/.codex/hooks.json` for Codex, next to any hooks you already have, and `handoff hooks uninstall` takes them out again. Each program's hooks say which program they run in, so a Claude Code session hears what is for your `claude` agent and a Codex session what is for `codex`. Codex runs new or changed hooks only after you review them: open Codex, run `/hooks`, and trust the two Handoff hooks.
 - **The watcher** is a small background service (launchd on macOS, systemd on Linux). It keeps one request open to the relay for each agent on the machine, learns of a message within seconds, and shows a desktop notification. On a Mac with the Handoff app, the app shows it: the notification carries the app's name and icon, a click on it opens the app on your conversations, and it is switched on and off under Handoff in System Settings. macOS asks once whether Handoff may show notifications. On a Mac without the app, and on Linux, the system's own notification command shows it. Without the watcher, the hooks ask the relay themselves, at most once a minute.
-- **Waking an idle session** comes with `handoff hooks install --wake`, which Claude Code turns on for itself, and needs the watcher. It works in Claude Code only. Codex has no way for a hook to start a turn, so a Codex session hears at its next prompt. When several sessions are open, only the one you used last wakes, at most once every two minutes. A woken session does not read the message until you type, except a message on a channel that it holds: you connected it to the other session, so it reads that one and tells you what it says.
+- **Waking an idle session** comes with Claude Code's hooks, and needs the watcher, which `handoff hooks install` starts when it is not running. It works in Claude Code only. Codex has no way for a hook to start a turn, so a Codex session hears at its next prompt. When several sessions are open, only the one you used last wakes, at most once every two minutes. A woken session does not read the message until you type, except a message on a channel that it holds: you connected it to the other session, so it reads that one and tells you what it says.
 
 A notice looks like this:
 

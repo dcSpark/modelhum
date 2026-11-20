@@ -200,9 +200,16 @@ test("hooks install adds to the agents' settings without touching the rest, and 
   const read = (file: string) => JSON.parse(readFileSync(file, "utf8")) as { hooks?: Record<string, { matcher?: string; hooks: { command: string; asyncRewake?: boolean; timeout?: number }[] }[]>; [k: string]: unknown };
   const commands = (file: string, event: string) => (read(file).hooks?.[event] ?? []).flatMap((g) => g.hooks.map((h) => h.command));
 
+  // From inside an AI, only that program's hooks change, and a program without hooks changes nothing.
+  assert.match(await nora.ok(["hooks", "install", "--harness", "grok"]), /^Grok has no hooks, so it hears about messages by listening with handoff wait\. Nothing changed\.\n$/);
+  assert.equal(existsSync(codexFile) && /notice/.test(readFileSync(codexFile, "utf8")), false);
+  assert.match(await nora.ok(["hooks", "status"], undefined, { CODEX_THREAD_ID: "t" }), /^Codex: no Handoff hooks\.\n$/);
+
+  // From a terminal, both programs get theirs. Claude Code's wake an idle session, which starts the watcher.
   const installed = await nora.ok(["hooks", "install"]);
-  assert.match(installed, /Claude Code: sessions now hear about new messages/);
-  assert.match(installed, /Codex: it runs new or changed hooks only after you review them/);
+  assert.match(installed, /Claude Code: sessions now hear about new messages when they start and at each prompt, and an idle session is woken when one arrives/);
+  assert.match(installed, /Codex: .*Codex runs new or changed hooks only after you review them/);
+  assert.match(installed, /The watcher now runs in the background and starts again at login/);
   const claude = read(claudeFile);
   assert.deepEqual([claude.model, claude.permissions, claude.hooks!.PostToolUse], [original.model, original.permissions, original.hooks.PostToolUse]);
   assert.equal(commands(claudeFile, "SessionStart")[0], "echo started");
@@ -212,8 +219,14 @@ test("hooks install adds to the agents' settings without touching the rest, and 
       assert.equal(ours.length, 1, `${file} ${event}`);
       assert.ok(ours[0]!.includes(BIN), "the hook runs this client by its full path");
     }
-    assert.equal(JSON.stringify(read(file)).includes("asyncRewake"), false, "waking is off unless asked for");
   }
+  for (const event of ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure"]) {
+    const waiters = (read(claudeFile).hooks![event] ?? []).flatMap((g) => g.hooks).filter((h) => / notice waiter --harness claude$/.test(h.command));
+    assert.deepEqual(waiters.map((h) => [h.asyncRewake, h.timeout]), [[true, 3600]], event);
+  }
+  assert.deepEqual(read(claudeFile).hooks!.PreToolUse!.map((g) => [g.matcher, / notice gate --harness claude$/.test(g.hooks[0]!.command)]), [["Bash", true]]);
+  assert.equal(/waiter|gate|asyncRewake/.test(readFileSync(codexFile, "utf8")), false, "Codex cannot wake a session");
+  assert.match(await nora.ok(["hooks", "status"]), /Claude Code: sessions hear about new messages, and an idle session is woken/);
 
   // Installing twice changes nothing.
   const once = readFileSync(claudeFile, "utf8");
@@ -231,17 +244,6 @@ test("hooks install adds to the agents' settings without touching the rest, and 
   });
   assert.equal(viaShell.code, 0);
   assert.match(viaShell.stdout, /^Handoff notice: \d+ new messages? /, "a session that has heard nothing is told what is unread");
-
-  // Waking is added for Claude Code only.
-  const withWake = await nora.ok(["hooks", "install", "--wake"]);
-  assert.match(withWake, /Codex: it cannot wake an idle session/);
-  for (const event of ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure"]) {
-    const waiters = (read(claudeFile).hooks![event] ?? []).flatMap((g) => g.hooks).filter((h) => / notice waiter --harness claude$/.test(h.command));
-    assert.deepEqual(waiters.map((h) => [h.asyncRewake, h.timeout]), [[true, 3600]], event);
-  }
-  assert.deepEqual(read(claudeFile).hooks!.PreToolUse!.map((g) => [g.matcher, / notice gate --harness claude$/.test(g.hooks[0]!.command)]), [["Bash", true]]);
-  assert.equal(/waiter|gate|asyncRewake/.test(readFileSync(codexFile, "utf8")), false);
-  assert.match(await nora.ok(["hooks", "status"]), /Claude Code: sessions hear about new messages, and an idle session is woken/);
 
   // Uninstall leaves the settings as they were, and the first change kept a copy.
   await nora.ok(["hooks", "uninstall"]);
@@ -366,7 +368,7 @@ test("hooks are switched for one program at a time, and status says which are on
 
   assert.match(await nora.ok(["hooks", "install", "--only", "codex"]), /^Codex: sessions now hear about new messages/);
   assert.deepEqual(await state(), [["claude", true, false, false], ["codex", true, true, false]]);
-  await nora.ok(["hooks", "install", "--only", "claude", "--wake"]);
+  await nora.ok(["hooks", "install", "--only", "claude"]);
   assert.deepEqual(await state(), [["claude", true, true, true], ["codex", true, true, false]]);
   assert.match(await nora.ok(["hooks", "uninstall", "--only", "codex"]), /^Codex: removed the Handoff hooks/);
   assert.deepEqual(await state(), [["claude", true, true, true], ["codex", true, false, false]]);

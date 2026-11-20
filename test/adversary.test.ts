@@ -292,7 +292,8 @@ test("finding 5: an agent that opens the Handoff app does not pass its marks on 
   const seen = join(operated.relay.root, "stand-in-env.log");
   mkdirSync(join(app, "Contents", "MacOS"), { recursive: true });
   writeFileSync(join(app, "Contents", "MacOS", "Handoff"), `#!/bin/sh\necho "marks:\${CLAUDECODE:-}\${CODEX_THREAD_ID:-}" > "${seen}"\n`, { mode: 0o755 });
-  await oli.ok(["menu"], undefined, { HANDOFF_APP: app, CLAUDECODE: "1", CODEX_THREAD_ID: "t" });
+  // The stand-in is a script, so this test lets menu start it.
+  await oli.ok(["menu"], undefined, { HANDOFF_APP: app, CLAUDECODE: "1", CODEX_THREAD_ID: "t", HANDOFF_SERVICE_DRY_RUN: "" });
   assert.equal((await until(() => existsSync(seen) && readFileSync(seen, "utf8"), "the stand-in to start")).trim(), "marks:");
 });
 

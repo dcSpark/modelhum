@@ -12,7 +12,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { api, appProgram, Exit, EXIT, flag, fullAddress, home, loadConfig, loadStored, logFailure, only, out, plural, readStdin, readyAsMachine, RelayError, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
+import { api, appProgram, Exit, EXIT, flag, fullAddress, harness, home, loadConfig, loadStored, logFailure, only, out, plural, PROGRAMS, readStdin, readyAsMachine, RelayError, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 import { listInbox } from "./inbox.ts";
 import { learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
@@ -822,14 +822,23 @@ export function hooksState(): { program: string; name: string; present: boolean;
   });
 }
 
+/**
+ * handoff hooks install|uninstall|status [--only claude|codex]. Run from an AI, it changes the
+ * hooks of the program it runs in, and of no other. Claude Code's hooks also wake an idle session,
+ * which the watcher makes possible, so installing them starts the watcher when it is not running.
+ */
 export async function hooks(args: Args): Promise<void> {
-  only(args, ["wake", "only"]);
+  only(args, ["only"]);
   const [action, ...extra] = args.positional;
-  const one = flag(args, "only")?.toLowerCase();
-  if (extra.length > 0 || !["install", "uninstall", "status"].includes(action ?? "") || (one !== undefined && !targets().some((t) => t.harness === one))) {
-    throw new Exit(EXIT.usage, "usage: handoff hooks install [--wake] [--only claude|codex], or handoff hooks uninstall|status [--only claude|codex]");
+  const asked = flag(args, "only")?.toLowerCase();
+  if (extra.length > 0 || !["install", "uninstall", "status"].includes(action ?? "") || (asked !== undefined && !targets().some((t) => t.harness === asked))) {
+    throw new Exit(EXIT.usage, "usage: handoff hooks install|uninstall|status [--only claude|codex]");
   }
-  const wake = flag(args, "wake") === "true";
+  const program = harness();
+  if (asked === undefined && program !== null && !targets().some((t) => t.harness === program)) {
+    return out(`${PROGRAMS[program] ?? program} has no hooks, so it hears about messages by listening with handoff wait. Nothing changed.`);
+  }
+  const one = asked ?? program ?? undefined;
   const present = targets().filter((t) => existsSync(t.dir) && (one === undefined || t.harness === one));
   if (present.length === 0) {
     return out(one ? `${targets().find((t) => t.harness === one)!.name} is not on this machine, so there is nothing to change.` : "Found neither Claude Code nor Codex on this machine, so there is nothing to change.");
@@ -857,12 +866,13 @@ export async function hooks(args: Args): Promise<void> {
   await readyAsMachine();
   for (const target of present) {
     const { doc, existed } = readHookFile(target.file);
-    writeHookFile(target.file, doc, withOurs(hookMapOf(doc), wake && target.canWake, target.harness), existed);
-    out(`${target.name}: sessions now hear about new messages when they start and at each prompt (${target.file}).`);
-    if (wake && target.canWake) out(`${target.name}: an idle session is woken when a message arrives. The agent says who sent it and cannot read it until you type.`);
-    if (wake && !target.canWake) out(`${target.name}: it cannot wake an idle session, so a session there hears at its next prompt.`);
-    if (target.name === "Codex") out("Codex: it runs new or changed hooks only after you review them. Open Codex, run /hooks, and trust the two Handoff hooks.");
+    writeHookFile(target.file, doc, withOurs(hookMapOf(doc), target.canWake, target.harness), existed);
+    out(
+      target.canWake
+        ? `${target.name}: sessions now hear about new messages when they start and at each prompt, and an idle session is woken when one arrives (${target.file}).`
+        : `${target.name}: sessions now hear about new messages when they start and at each prompt (${target.file}). Codex runs new or changed hooks only after you review them: open Codex, run /hooks, and trust the two Handoff hooks.`,
+    );
   }
-  out("New sessions pick the hooks up. Sessions that are already open keep their old hooks.");
-  out(`Notices are instant${wake ? ", and waking works," : ""} while the watcher runs: handoff watch install`);
+  if (present.some((t) => t.canWake) && !watcherState().service) await serviceInstall();
+  out("New sessions pick the hooks up. Sessions that are already open keep their old hooks. Turn them off with: handoff hooks uninstall");
 }

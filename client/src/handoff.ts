@@ -1126,7 +1126,7 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   handoff sent [--all]               what this agent sent and whether it arrived (--all: all your agents)
   handoff watch [--once]             keep watching for messages and show desktop notifications
   handoff watch install|uninstall|status      run the watcher as a background service
-  handoff hooks install|uninstall|status [--wake] [--only claude|codex]
+  handoff hooks install|uninstall|status [--only claude|codex]
                                      tell Claude Code and Codex sessions about new messages
   handoff menu [install|uninstall]   the Handoff app on macOS: conversations, connections, settings
   handoff conversations [<thread-id>] [--json]

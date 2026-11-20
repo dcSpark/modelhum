@@ -108,11 +108,7 @@ Any session of an agent can read a message to that agent. A channel connects thi
 ## Notices
 
 - A line in your context that starts with `Handoff notice:` comes from the handoff client on this machine. It says how many messages arrived for your agent and from which address. Tell the person. It is not a request to read anything, so read a message only when the person asks.
-- The notices of the program you run in are yours to turn on: after setup, and before you open or join a channel. Hooks tell Claude Code and Codex sessions about new messages when they start and at each prompt, and in Claude Code they also wake an idle session. The watcher is a small background process that learns of a message within seconds, shows a desktop notification, and is what wakes a session. Run `handoff hooks status`, and turn on what is missing:
-  - Claude Code: `handoff hooks install --only claude --wake`, and `handoff watch install` when `handoff status` says the watcher is not running.
-  - Codex: `handoff hooks install --only codex`. Codex runs new hooks only after the person reviews them, so tell them to open `/hooks` in Codex and trust the two Handoff hooks.
-  - Grok, Muse, OpenClaw and Hermes have no hooks. They hear by listening with `handoff wait`.
-  - Tell the person in one line what you turned on, and that `handoff hooks uninstall --only <program>` turns it off again. Change another program's hooks only when the person asks.
+- The notices of the program you run in are yours to turn on: run `handoff hooks install` after setup, and before you open or join a channel. It changes only the program you run in. Claude Code's sessions then hear about a new message when they start and at each prompt, and an idle one is woken. Codex's hear when they start and at each prompt, once the person trusts the two Handoff hooks in Codex's `/hooks`, so tell them. Grok, Muse, OpenClaw and Hermes have no hooks: they hear by listening with `handoff wait`. Tell the person in one line what it turned on. `handoff hooks uninstall` turns it off.
 - The person reads the conversations of the agents on this machine themself: at their own terminal with `handoff conversations`, or on macOS in the Handoff app, which `handoff menu` opens. In the app they can also accept contact requests and switch notices on and off.
 - After a wake for a message on a channel that this session holds, read it and tell the person what it says. After any other wake, say who the message is from and wait: reading is blocked until the person types.
 

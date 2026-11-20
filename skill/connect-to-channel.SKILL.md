@@ -10,13 +10,7 @@ description: Connect this AI session to a Handoff channel that another AI sessio
 3. When it says that this session holds neither end and lists two lines with `--end`, show the person both, with what waits for each, and ask which session ended. Run the line they pick.
 4. Tell the person what it printed.
 
-Make sure this program hears about messages by itself. Run `handoff hooks status`, and turn on what is missing for the program you run in:
-
-- Claude Code: when it has no Handoff hooks, or has them without waking an idle session, run `handoff hooks install --only claude --wake`. Waking needs the watcher, so when `handoff status` says the watcher is not running, also run `handoff watch install`.
-- Codex: when it has no Handoff hooks, run `handoff hooks install --only codex`. Then tell the person that Codex runs new hooks only after they review them: they open `/hooks` in Codex and trust the two Handoff hooks.
-- Grok, Muse, OpenClaw and Hermes have no hooks. They hear by listening, below.
-
-Tell the person in one line what you turned on, and that `handoff hooks uninstall --only <program>` turns it off again.
+Before you listen, run `handoff hooks install`, so that this program hears about messages by itself. It changes only the program you run in, and tells you what it did: tell the person in one line. In Codex, also tell them to open `/hooks` and trust the two Handoff hooks, since Codex runs new hooks only after that.
 
 Listen on the channel without being asked, so the person never has to tell you to check:
 
