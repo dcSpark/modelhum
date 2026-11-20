@@ -137,8 +137,9 @@ export function problemText(problem: ClientProblem, platform: Platform): string 
   }
 }
 
-/** What went wrong, as the client said it, without its own name in front. */
-export function complaint(result: Output): string {
+/** What went wrong, as the client said it, without its own name in front, or that there is no client to run. */
+export function complaint(result: Output, platform: Platform): string {
+  if (!result.launched) return problemText({ kind: "notInstalled" }, platform);
   let line = (result.err === "" ? result.out : result.err).trim();
   if (line.startsWith("handoff: ")) line = line.slice("handoff: ".length);
   return line.slice(0, 1).toUpperCase() + line.slice(1);
@@ -902,6 +903,27 @@ export class AppModel {
     if (now.problem !== before.problem) this.noted(now.problem, now.section);
     if (now.section !== before.section) this.saveState();
     for (const changed of this.watchers) changed();
+    if (now.loaded) void this.showTray();
+  }
+
+  private trayShown = "";
+  private writingTray = false;
+
+  private async showTray(): Promise<void> {
+    if (this.writingTray) return;
+    const tray = this.tray;
+    const shown = JSON.stringify(tray);
+    if (shown === this.trayShown) return;
+    this.writingTray = true;
+    try {
+      await this.backend.tray(tray);
+      this.trayShown = shown;
+    } catch {
+      this.trayShown = "";
+    } finally {
+      this.writingTray = false;
+    }
+    if (shown !== JSON.stringify(this.tray)) await this.showTray();
   }
 
   get platform(): Platform {
@@ -1140,31 +1162,9 @@ export class AppModel {
     // one that says it is not, or has no client, opens on the setup screen.
     this.set({ onboarding: status ? !status.setUp : clientProblem?.kind === "notInstalled" });
     if (launch.relay === null && status?.relay) this.set({ relay: status.relay.replace(/\/+$/, "") });
-    try {
-      const config = answered(relayConfig, await this.request("/v1/config", "GET", null, false));
-      this.set({ config });
-      const key = config.clerk?.publishableKey;
-      if (launch.personToken === null && key) {
-        const refused = refusesSignIn(this.state.relay, launch);
-        this.set({ signInRefused: refused });
-        if (refused === null) {
-          const clerk = new ClerkSignIn(this.backend, key);
-          clerk.changed = () => void this.sessionChanged();
-          this.clerk = clerk;
-          try {
-            await clerk.load();
-          } catch (problem) {
-            // The person can still sign in once the service answers. Nothing of theirs is lost.
-            void this.backend.log(`the sign-in service gave no answer: ${said(problem)}`);
-          }
-          this.set({ signedIn: clerk.signedIn });
-        }
-      }
-    } catch {
-      this.set({ problem: `The relay at ${this.relayHost} could not be reached.` });
-    }
+    await this.loadSignIn();
     this.set({ loaded: true });
-    await this.refresh();
+    await this.refreshState();
     if (launch.mode === "window" || launch.mode === "background") {
       this.timer = setInterval(() => void this.refresh(), 20_000);
       // The tray's menu offers a newer release once one is out, so the app looks once a day.
@@ -1172,6 +1172,38 @@ export class AppModel {
       this.updateTimer = setInterval(() => void this.checkForUpdates(), 24 * 60 * 60 * 1000);
       // With the watcher on, its notifications are shown as this app. The system asks the person about that once.
       if (this.state.status?.watcher.service === true) await this.backend.askForNotices();
+    }
+  }
+
+  private signInLoad: Promise<void> | null = null;
+
+  private loadSignIn(): Promise<void> {
+    return (this.signInLoad ??= this.restoreSignIn().catch((problem) => {
+      this.signInLoad = null;
+      if (this.state.loaded) return;
+      if (this.state.config === null) this.set({ problem: this.configUnavailable });
+      else void this.backend.log(`the sign-in service gave no answer: ${said(problem)}`);
+    }));
+  }
+
+  private get configUnavailable(): string {
+    return `The relay at ${this.relayHost} could not be reached.`;
+  }
+
+  private async restoreSignIn(): Promise<void> {
+    if (this.state.config === null) {
+      const config = answered(relayConfig, await this.request("/v1/config", "GET", null, false));
+      const key = config.clerk?.publishableKey;
+      const signInRefused = this.launch.personToken === null && key ? refusesSignIn(this.state.relay, this.launch) : null;
+      if (this.launch.personToken === null && key && signInRefused === null) {
+        this.clerk = new ClerkSignIn(this.backend, key);
+        this.clerk.changed = () => void this.sessionChanged();
+      }
+      this.set({ config, signInRefused, ...(this.state.problem === this.configUnavailable ? { problem: null } : {}) });
+    }
+    if (this.clerk) {
+      await this.clerk.load();
+      if (this.clerk.signedIn !== this.state.signedIn) this.syncSession();
     }
   }
 
@@ -1210,17 +1242,13 @@ export class AppModel {
 
   /** Called when a sign-in finishes, and when the person signs out. */
   async sessionChanged(): Promise<void> {
-    const signedIn = this.signedInNow;
-    this.set({ signedIn, ...(signedIn ? { signingIn: false } : { email: null, accountAgents: [], approval: null }) });
+    this.syncSession();
     await this.refresh();
-    if (signedIn && this.setUpAfterSignIn) {
-      this.setUpAfterSignIn = false;
-      await this.setUpHere();
-    }
   }
 
-  private get signedInNow(): boolean {
-    return this.launch.personToken !== null || this.clerk?.signedIn === true;
+  private syncSession(): void {
+    const signedIn = this.launch.personToken !== null || this.clerk?.signedIn === true;
+    this.set({ signedIn, ...(signedIn ? { signingIn: false } : { email: null, accountAgents: [], approval: null }) });
   }
 
   /** Signs the person out. A token given from outside is not their sign-in any more either, for the rest of this run. */
@@ -1254,6 +1282,11 @@ export class AppModel {
   }
 
   async refresh(): Promise<void> {
+    if (this.state.loaded) await this.loadSignIn();
+    await this.refreshState();
+  }
+
+  private async refreshState(): Promise<void> {
     await this.readStatus();
     this.set({ noticesOff: await this.backend.noticesOff(), loginItemOff: await this.backend.loginItemOff() });
     const status = this.state.status;
@@ -1280,8 +1313,10 @@ export class AppModel {
     await this.loadJoins();
     this.lastRefresh = new Date().toISOString();
     this.saveState();
-    // A system without a tray still has the window.
-    void this.backend.tray(this.tray).catch(() => {});
+    if (this.state.signedIn && this.setUpAfterSignIn) {
+      this.setUpAfterSignIn = false;
+      await this.setUpHere();
+    }
   }
 
   // ---- what the app keeps for a look into a problem ----
@@ -1315,7 +1350,7 @@ export class AppModel {
     const result = await this.backend.client(["logs", "--export"]);
     const file = result.out.trim();
     if (result.code === 0 && file !== "") this.set({ exportedLogs: file });
-    else this.set({ problem: complaint(result) });
+    else this.set({ problem: complaint(result, this.platform) });
   }
 
   // ---- channels and conversations ----
@@ -1392,7 +1427,7 @@ export class AppModel {
 
   private async putAway(action: "mark-read" | "delete", target: string): Promise<void> {
     const result = await this.backend.client(["channels", action, target, "--json"]);
-    if (result.code !== 0) this.set({ problem: complaint(result) });
+    if (result.code !== 0) this.set({ problem: complaint(result, this.platform) });
     await this.refresh();
   }
 
@@ -1529,7 +1564,7 @@ export class AppModel {
       const made = await this.backend.client(["setup", "--relay", this.state.relay, "--no-browser", "--wait", "0"]);
       await this.readStatus();
       if (this.state.status?.asking == null) {
-        this.set({ problem: made.code === 0 ? `${here(this.platform, true)} is set up already.` : complaint(made) });
+        this.set({ problem: made.code === 0 ? `${here(this.platform, true)} is set up already.` : complaint(made, this.platform) });
         return this.refresh();
       }
     }
@@ -1611,7 +1646,7 @@ export class AppModel {
     this.set({ settingUp: true });
     const result = await this.backend.client(["setup", "--relay", this.state.relay, "--wait", "600"]);
     this.set({ settingUp: false });
-    if (result.code !== 0) this.set({ problem: complaint(result) });
+    if (result.code !== 0) this.set({ problem: complaint(result, this.platform) });
     await this.refresh();
   }
 
@@ -1744,7 +1779,7 @@ export class AppModel {
         ...(approve && this.state.aiCode?.id === join.invite ? { aiCode: null } : {}),
       });
     } else {
-      this.set({ problem: complaint(result) });
+      this.set({ problem: complaint(result, this.platform) });
     }
     await this.refresh();
   }
@@ -1786,7 +1821,7 @@ export class AppModel {
     if (on && off) {
       if (this.launch.mode === "window" || this.launch.mode === "background") await this.backend.openLoginItems();
     } else if (result.code !== 0) {
-      this.set({ problem: complaint(result) });
+      this.set({ problem: complaint(result, this.platform) });
     }
     await this.refresh();
   }
@@ -1802,7 +1837,7 @@ export class AppModel {
       const found = parse(updateFound, result.out);
       this.set({ update: { kind: found.available ? "available" : "current", latest: found.latest } });
     } catch {
-      this.set({ update: { kind: "failed", why: complaint(result) } });
+      this.set({ update: { kind: "failed", why: complaint(result, this.platform) } });
     }
   }
 
@@ -1816,7 +1851,7 @@ export class AppModel {
     const latest = update.latest;
     this.set({ update: { kind: "installing", latest } });
     const result = await this.backend.client(["update"]);
-    if (result.code !== 0) return this.set({ update: { kind: "failed", why: complaint(result) } });
+    if (result.code !== 0) return this.set({ update: { kind: "failed", why: complaint(result, this.platform) } });
     this.set({ update: { kind: "installed", latest } });
     // A run for a test stops here.
     if (this.launch.mode === "window" || this.launch.mode === "background") await this.backend.reopen();
@@ -1826,7 +1861,7 @@ export class AppModel {
 
   private async runClient(args: string[]): Promise<void> {
     const result = await this.backend.client(args);
-    if (result.code !== 0) this.set({ problem: complaint(result) });
+    if (result.code !== 0) this.set({ problem: complaint(result, this.platform) });
     await this.refresh();
   }
 
@@ -1834,7 +1869,7 @@ export class AppModel {
   private async json<T>(read: Reader<T>, args: string[]): Promise<{ ok: true; value: T } | { ok: false; why: ClientProblem }> {
     const result = await this.backend.client(args);
     if (!result.launched) return { ok: false, why: { kind: "notInstalled" } };
-    if (result.code !== 0) return { ok: false, why: { kind: "refused", said: complaint(result) } };
+    if (result.code !== 0) return { ok: false, why: { kind: "refused", said: complaint(result, this.platform) } };
     try {
       return { ok: true, value: parse(read, result.out) };
     } catch (problem) {

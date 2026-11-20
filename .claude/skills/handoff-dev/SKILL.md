@@ -41,7 +41,7 @@ Exit codes in both logs: 1 usage error, 2 network or relay problem, 3 refused by
 
 | What the person sees | Cause | Fix |
 | --- | --- | --- |
-| Channels: "The channels could not be read ... does not run inside an agent program" | The app was started from a shell inside an AI, for example `open -n ~/.handoff/Handoff.app` from Claude Code. `open` passes the caller's environment on, so the app and every client it ran carried `CLAUDECODE`, and `handoff conversations` refuses inside an agent program. The report shows it under Handoff app processes. | Fixed in the release that removes AI variables at launch (PR "run the client without an AI's variables, and keep logs"). Before that release, the person quits Handoff from its menu bar item and opens it again from the Dock or the Finder. |
+| Channels: "The channels could not be read ... does not run inside an agent program" | The app was started from a shell inside an AI, for example `open -n ~/.handoff/Handoff.app` from Claude Code. `open` passes the caller's environment on, so the app and every client it ran carried `CLAUDECODE`, and `handoff conversations` refuses inside an agent program. The report shows it under Handoff app processes. | The app removes these variables at launch and from every program it starts (`remove_agent_variables` in `app/src-tauri/src/client.rs`). If it shows, the app is older than that: `handoff update`. |
 | "This app could not read what the handoff client on this Mac answered" ("this PC" on Windows, "this computer" on Linux) | The app and the client are of different versions. The message names the part of the answer that the app could not read. | `handoff update`. |
 | "The handoff client is not installed on this Mac" | `~/.handoff/bin/handoff` is missing. app.log says "could not start the client". | Run the installer again. |
 | Signing in with Google, GitHub or Discord opens the browser, and the app stays on "Finish signing in" | The browser did not hand the address `io.dcspark.handoff://callback` back to the app. On Windows and Linux the app registers that address when it starts, and app.log says when it could not. On Linux the entry is `~/.local/share/applications/io.dcspark.handoff.desktop`. | Open the app once more, which registers it again, and sign in again. A code by email needs no browser. |
@@ -69,7 +69,7 @@ run logs
 
 Stop the relay with `kill %1` when you are done. `HANDOFF_OPEN_FILE` and `HANDOFF_NOTIFY_LOG` send browser pages and notifications to files, so nothing shows on the screen. To act as an AI, add its variable, such as `CLAUDECODE=1`, or say `--harness codex`.
 
-Turn a repro into a test in `test/`. `relayAndMachines()` and `machine(name)` in `harness.ts` give each machine its own temp folders and the test file its own relay. A test of the app goes in `test/app.test.ts`, which drives the app with `--do <action>` and runs only in CI.
+Turn a repro into a test in `test/`. `relayAndMachines()` and `machine(name)` in `harness.ts` give each machine its own temp folders and the test file its own relay. A test of the app goes in `test/app.test.ts`. It drives the app's model in Node with `--do <action>`, and draws the window in headless Chrome, so it runs here too. Only `HANDOFF_APP_TESTS=1`, which CI sets, starts the built app.
 
 Run the tests with:
 

@@ -602,7 +602,7 @@ async function follow(line, code, approved) {
     }
     if (!told && Date.now() - started > 8000) {
       told = true;
-      line.textContent = approved + " That machine has not picked it up yet. If an AI there said that it stopped waiting, tell it that you approved, and it finishes. A Mac with the Handoff app open finishes by itself. The approval holds for 10 minutes.";
+      line.textContent = approved + " That machine has not picked it up yet. If an AI there said that it stopped waiting, tell it that you approved, and it finishes. A computer with the Handoff app open finishes by itself. The approval holds for 10 minutes.";
     }
   }
 }

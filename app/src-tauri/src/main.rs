@@ -304,6 +304,10 @@ async fn notices_off() -> bool {
 /// was handed over, or left out because the person switched Handoff's notifications off.
 #[tauri::command]
 async fn notify(text: String, section: String) -> bool {
+    // A run with --do shows nothing on the screen. A test collects the notifications in a file.
+    if one_action() && place::variable("HANDOFF_NOTIFY_LOG").is_none() {
+        return false;
+    }
     tauri::async_runtime::spawn_blocking(move || {
         std::process::Command::new(place::this_program())
             .args(["--notify", &text, "--section", &section])

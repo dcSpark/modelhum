@@ -30,10 +30,11 @@ import {
   type ChannelItem,
   type ChannelList,
   type ChannelSide,
+  type AppModel,
 } from "./model.ts";
 import { PROGRAM_ICONS } from "./program-icons.ts";
 import type { Conversation, Message, Side } from "./types.ts";
-import { Drawn, Empty, Icon, Pill, Question, Sheet, useContextMenu, useModel, VersionLabel, when } from "./ui.tsx";
+import { Drawn, Empty, Icon, MiddleCut, Pill, Question, Sheet, useContextMenu, useModel, VersionLabel, when } from "./ui.tsx";
 
 /** What the person asked to remove from this computer, while they confirm it. */
 interface Removal {
@@ -193,7 +194,7 @@ function ChannelRow({ channel, selected, close, remove }: { channel: ChannelItem
   const now = Date.now();
   const context = useContextMenu([
     ...(unreadOf(channel) > 0 ? [{ title: "Mark as read", run: () => void model.markRead(channel.id) }] : []),
-    ...(channel.state === "waiting" && channel.line !== null ? [{ title: "Copy connect line", run: () => void copy(channel.line!) }] : []),
+    ...(channel.state === "waiting" && channel.line !== null ? [{ title: "Copy connect line", run: () => void copyOrSay(channel.line!, model) }] : []),
     ...(channel.state === "closed"
       ? channel.conversation !== null
         ? [{ title: `Remove from ${here(model.platform)}…`, danger: true, run: remove }]
@@ -206,10 +207,8 @@ function ChannelRow({ channel, selected, close, remove }: { channel: ChannelItem
       <div className={`channel-row ${selected ? "on" : ""}`} role="button" tabIndex={0} onClick={() => void model.select(channel.id)} onKeyDown={(event) => event.key === "Enter" && void model.select(channel.id)} onContextMenu={context.open}>
         <EndMarks first={channel.opener} second={channel.joiner} />
         <span className="column fill" style={{ gap: 3 }}>
-          <span className="cut" style={{ fontSize: 13, fontWeight: 600 }}>
-            {channelNames(channel)}
-          </span>
-          <span className="cut small tertiary">{channelComputers(channel)}</span>
+          <MiddleCut style={{ fontSize: 13, fontWeight: 600 }} text={channelNames(channel)} />
+          <MiddleCut className="small tertiary" text={channelComputers(channel)} />
         </span>
         <span className="channel-status column">
           {channel.state === "waiting" ? (
@@ -218,7 +217,10 @@ function ChannelRow({ channel, selected, close, remove }: { channel: ChannelItem
                 <span className="waiting-mark" />
                 Waiting for peer
               </span>
-              <span className="row status-line">Opened {ago(channel.opened, now)}</span>
+              <span className="row status-line">
+                <Icon name="history" size={10} />
+                Opened {ago(channel.opened, now)}
+              </span>
             </>
           ) : (
             <>
@@ -243,7 +245,14 @@ const unreadOf = (channel: ChannelItem): number => channel.conversation?.unread 
 
 /** The second line of a row's status: closed, unread, or when it closes. */
 function StatusAfter({ channel, now }: { channel: ChannelItem; now: number }) {
-  if (channel.state === "closed") return <span className="row status-line">{`${channel.openedHere ? "Closed" : "Left"} ${channel.closesAt !== null ? ago(channel.closesAt, now) : ""}`}</span>;
+  if (channel.state === "closed") {
+    return (
+      <span className="row status-line">
+        <Icon name="close" size={9} />
+        {`${channel.openedHere ? "Closed" : "Left"} ${channel.closesAt !== null ? ago(channel.closesAt, now) : ""}`}
+      </span>
+    );
+  }
   if (unreadOf(channel) > 0) {
     return (
       <span className="row status-line" style={{ color: "var(--text)" }}>
@@ -252,7 +261,14 @@ function StatusAfter({ channel, now }: { channel: ChannelItem; now: number }) {
       </span>
     );
   }
-  if (channel.closesAt !== null) return <span className="row status-line warn">Closes {fromNow(channel.closesAt, now)}</span>;
+  if (channel.closesAt !== null) {
+    return (
+      <span className="row status-line warn">
+        <Icon name="history" size={10} />
+        Closes {fromNow(channel.closesAt, now)}
+      </span>
+    );
+  }
   return null;
 }
 
@@ -269,9 +285,7 @@ function OutsideRow({ conversation, selected, remove }: { conversation: Conversa
         <span className="tertiary">
           <Icon name={between ? "agent" : "person"} size={14} />
         </span>
-        <span className="cut" style={{ fontSize: 13, fontWeight: unread ? 600 : 500, flex: "none", maxWidth: "55%" }}>
-          {sideName(last.from, last)} → {sideName(last.to, last)}
-        </span>
+        <MiddleCut style={{ fontSize: 13, fontWeight: unread ? 600 : 500, flex: "none", maxWidth: "55%" }} text={`${sideName(last.from, last)} → ${sideName(last.to, last)}`} />
         <span className="cut small secondary fill" style={{ fontSize: 12 }}>
           · {headline(last)} · {ago(last.at)}
         </span>
@@ -282,26 +296,38 @@ function OutsideRow({ conversation, selected, remove }: { conversation: Conversa
   );
 }
 
-async function copy(text: string): Promise<void> {
+/** Puts text on the clipboard, and says whether it is there. */
+async function copy(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
+    return true;
   } catch {
     // A web view that keeps the clipboard to itself still copies what is selected.
     const holder = document.createElement("textarea");
     holder.value = text;
     document.body.append(holder);
     holder.select();
-    document.execCommand("copy");
+    const copied = document.execCommand("copy");
     holder.remove();
+    return copied;
   }
+}
+
+/** Copies a connect line, and when it cannot, shows the line so that the person copies it by hand. */
+async function copyOrSay(line: string, model: AppModel): Promise<boolean> {
+  const copied = await copy(line);
+  if (!copied) model.set({ problem: `Handoff could not copy the connect line. Select it here and copy it:\n\n${line}` });
+  return copied;
 }
 
 /** The button that copies a waiting channel's connect line, which the other AI session runs. */
 function CopyLine({ line, compact = false }: { line: string; compact?: boolean }) {
+  const { model } = useModel();
   const [copied, setCopied] = useState(false);
   const run = (event: { stopPropagation: () => void }) => {
     event.stopPropagation();
-    void copy(line).then(() => {
+    void copyOrSay(line, model).then((done) => {
+      if (!done) return;
       setCopied(true);
       setTimeout(() => setCopied(false), 1600);
     });
@@ -341,11 +367,11 @@ function Detail({ list, close, remove }: { list: ChannelList; close: (channel: C
 function DetailPanel({ children }: { children: ReactNode }) {
   const { model } = useModel();
   return (
-    <div className="detail-panel scroll">
+    <div className="detail-panel shown">
+      <div className="scroll">{children}</div>
       <button type="button" className="icon-button tertiary put-away" title="Close" aria-label="Close" onClick={() => void model.select(null)}>
         <Icon name="close" size={11} />
       </button>
-      {children}
     </div>
   );
 }
@@ -607,10 +633,7 @@ function MessageEntry({ message }: { message: Message }) {
           </span>
           <Pill text={mark.text} tone={mark.tone} />
         </span>
-        <span className="cut secondary" style={{ fontSize: 12 }}>
-          {sideName(message.from, message)} → {sideName(message.to, message)}
-          {message.client !== null && ` · Handoff ${message.client}`}
-        </span>
+        <MiddleCut className="secondary" style={{ fontSize: 12 }} text={`${sideName(message.from, message)} → ${sideName(message.to, message)}${message.client !== null ? ` · Handoff ${message.client}` : ""}`} />
       </button>
       {open && (
         <div className="message-whole column">

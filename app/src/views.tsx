@@ -41,7 +41,7 @@ import {
 } from "./model.ts";
 import { SignInSheet } from "./signin-view.tsx";
 import type { JoinRequest, Person } from "./types.ts";
-import { BrandMark, Card, ComputerMark, CopyBox, Drawn, Empty, Icon, Menu, Page, Pill, Question, Sheet, Spinner, StepNumber, Switch, useModel, VerifiedMark, VersionLabel, WorksWith } from "./ui.tsx";
+import { BrandMark, Card, ComputerMark, CopyBox, Drawn, Empty, Icon, Menu, MiddleCut, Page, Pill, Question, Sheet, Spinner, StepNumber, Switch, useModel, VerifiedMark, VersionLabel, WorksWith } from "./ui.tsx";
 
 export function Root() {
   const { model, state } = useModel();
@@ -107,9 +107,7 @@ function Sidebar() {
             {/* Signed out, these are who this computer is set up as, which its client knows without sign-in. */}
             {!state.signedIn && <span className="small tertiary">{here(model.platform, true)} is set up as</span>}
             {state.name && <span className="who">{state.name}</span>}
-            <span className="small tertiary cut" style={{ maxWidth: "100%" }} title={state.email}>
-              {state.email}
-            </span>
+            <MiddleCut className="small tertiary" style={{ maxWidth: "100%" }} title={state.email} text={state.email} />
           </>
         )}
         {state.signedIn ? (
@@ -421,9 +419,7 @@ function AgentLine({ agent, onThisComputer, change }: { agent: AgentRow; onThisC
           {onThisComputer && !agent.here && <Pill text={`no key on ${here(model.platform)}`} tone="warn" />}
           {agent.unread !== null && agent.unread > 0 && <Pill text={`${agent.unread} unread`} tone="brand" />}
         </div>
-        <span className="mono tertiary select cut" style={{ fontSize: 11 }}>
-          {agent.address}
-        </span>
+        <MiddleCut className="mono tertiary select" style={{ fontSize: 11 }} text={agent.address} />
       </div>
       <span className="spacer" />
       {/* The client makes these changes as an agent of this computer. Without one, a signed-in person can still remove an agent. */}
@@ -715,9 +711,7 @@ function Ticks({ pending }: { pending: PendingApproval }) {
             {programName(asked.program) ?? asked.agent}
           </span>
           <span className="spacer" />
-          <span className="mono tertiary cut" style={{ fontSize: 11 }} title={asked.address}>
-            {asked.address}
-          </span>
+          <MiddleCut className="mono tertiary" style={{ fontSize: 11 }} title={asked.address} text={asked.address} />
         </label>
       ))}
     </Card>
@@ -941,9 +935,7 @@ function ContactRow({ person, remove }: { person: Person; remove: () => void }) 
       {open &&
         agents.map((agent) => (
           <div className="row" style={{ gap: 6, paddingLeft: 42 }} key={agent.address}>
-            <span className="mono secondary select cut" style={{ fontSize: 11 }}>
-              {agent.address}
-            </span>
+            <MiddleCut className="mono secondary select" style={{ fontSize: 11 }} text={agent.address} />
             {agent.default && <Pill text="default" tone="brand" title={`A message to ${person.email} reaches this agent`} />}
           </div>
         ))}
@@ -1249,9 +1241,7 @@ function Settings() {
         <span className="secondary">When something goes wrong, export a report for whoever helps you. It says what Handoff on {here(platform)} did, and has none of your messages, tokens or keys.</span>
         <div className="row">
           {state.exportedLogs !== null && (
-            <span className="mono select cut" title={state.exportedLogs}>
-              {state.exportedLogs}
-            </span>
+            <MiddleCut className="mono select" title={state.exportedLogs} text={state.exportedLogs} />
           )}
           <span className="spacer" />
           {state.exportedLogs !== null && (

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { AppModel, channelList, isOlder, menuLines, menuList } from "../app/src/model.ts";
 import type { ChannelEnd, ClientStatus, Conversation, JoinRequest, Side } from "../app/src/types.ts";
+import type { Tray } from "../app/src/backend.ts";
 import { doInNode, fakeClerk, standIn, windowBuilt, windowServer, type WindowServer } from "./app-backend.ts";
 import { eventually, findChrome, launch, type Browser } from "./browser.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
@@ -56,7 +57,7 @@ interface Seen {
   device: string;
   unread: number;
   conversations: (Shown & { id: string; messages: number; unread: number; with: string })[];
-  /** This Mac's ends of channels, as the client lists them, each with the group that Channels lists its channel in. */
+  /** This computer's ends of channels, as the client lists them, each with the group that Channels lists its channel in. */
   channels: { id: string; agent: string; peer: string | null; role: "opened" | "joined"; state: "active" | "waiting" | "idle" | "closed" }[];
   messages: (Shown & { id: string; from: string; to: string; incoming: boolean; encrypted: boolean; client: string })[];
   channelsProblem: string;
@@ -454,7 +455,7 @@ test("conversations: the app shows what this computer's agents exchanged, decryp
     ["Bob Lee", 2, 1, "", "They were migrated by hand.", false],
   ]);
   assert.equal(seen.unread, 3);
-  // The menu bar item's menu lists each unread conversation in one short line: who, the first
+  // The tray's menu lists each unread conversation in one short line: who, the first
   // line of the newest message, and how long ago. Nothing a held message's sender wrote shows.
   assert.deepEqual(seen.menu.slice(0, 4).map((line) => line.replace(/ · (now|\d+[mhd])$/, " · <age>")), [
     "Unread",
@@ -566,6 +567,8 @@ test("a client whose answer the app cannot read is not taken for a missing clien
   assert.doesNotMatch(unreadable.clientProblem, /not installed/);
   const missing = seenIn((await run(odd, "", ["--do", "show"], { HANDOFF_BIN: join(odd.home, "no-client") })).out);
   assert.match(missing.clientProblem, /^The handoff client is not installed on this (Mac|PC|computer)/);
+  const action = await run(odd, "", ["--do", "connect", "bob@acme.test"], { HANDOFF_BIN: join(odd.home, "no-client") });
+  assert.match(seenIn(action.out).problem, /^The handoff client is not installed on this (Mac|PC|computer)/);
 });
 
 test("the tray carries the number of unread messages and of requests that wait", { skip }, async () => {
@@ -618,7 +621,7 @@ test("the tray's menu: each channel that is not closed has a row with its dot an
   ];
   const menu = (ends: ChannelEnd[], conversations: Conversation[]) => menuList(channelList(ends, conversations, programs, now), [], joins, { kind: "available", latest: "9.9.9" }, now);
 
-  // Both ends of the first channel are on this Mac. Its newest message has a title, which shows, and not its path.
+  // Both ends of the first channel are on this computer. Its newest message has a title, which shows, and not its path.
   const ends = [
     end("thr_1", claude, codex, "opened", now - 2 * hour),
     end("thr_1", codex, claude, "joined", now - 2 * hour),
@@ -733,6 +736,48 @@ test("the window draws each section, and the sign-in screen", { skip: onlyWithPi
   await page.close();
 });
 
+test("Escape closes the visible notice and Return accepts the error underneath after focus leaves OK", { skip: onlyWithPictures }, async () => {
+  const who = machine("offline");
+  mkdirSync(who.home, { recursive: true });
+  writeFileSync(join(who.home, "plugin-review"), "Review the plugin.");
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const url = (await served).page(environment(who, "", { HANDOFF_RELAY: "http://127.0.0.1:1" }), null, null);
+  const page = await (await browser).open(url);
+  try {
+    await eventually(() => page.run<boolean>('document.querySelectorAll("[role=alertdialog]").length === 2'), "the notice and error");
+    const visible = () => page.run<string>('document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest(".scrim")?.querySelector("h2")?.textContent');
+    assert.equal(await visible(), "One more step");
+    await page.run('window.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape"}))');
+    await eventually(() => visible().then((title) => title === "Handoff could not do that"), "the error to be revealed");
+    await page.run('document.activeElement.blur(); document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true}))');
+    await eventually(() => page.run<boolean>('!document.querySelector("[role=alertdialog]")'), "Return to dismiss the message");
+  } finally {
+    await page.close();
+  }
+});
+
+test("Settings keeps the emoji at the middle of an exported path in one piece", { skip: onlyWithPictures }, async () => {
+  const who = plain.machine("export");
+  await who.ok(["setup", "--email", "export@acme.test", "--name", "Export"]);
+  const backend = standIn(environment(who, ""), { mode: "picture", section: "settings", action: ["export-logs"] });
+  const client = backend.client;
+  const path = "/tmp/👩‍💻/logs";
+  backend.client = (args, options) => args[0] === "logs" ? Promise.resolve({ code: 0, launched: true, out: path, err: "" }) : client(args, options);
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const page = await (await browser).open((await served).pageFor(backend));
+  try {
+    const selector = JSON.stringify(`.middle-cut[title="${path}"]`);
+    await eventually(() => page.run<boolean>(`!!document.querySelector(${selector})`), "the exported path");
+    const halves = await page.run<string[]>(`Array.from(document.querySelector(${selector}).children, el => el.textContent)`);
+    assert.equal(halves.join(""), path);
+    assert.ok(halves.some((half) => half.includes("👩‍💻")));
+  } finally {
+    await page.close();
+  }
+});
+
 test("the person's own sign-in is not used at a relay the app was not built for", { skip }, async () => {
   const seen = await press(ana, "", "show");
   assert.deepEqual([seen.signedIn, seen.relayHasSignIn], [false, true]);
@@ -785,6 +830,33 @@ test("sign-in: a person signs in on the app's own screen, by emailed code or thr
     assert.equal(await model.clerk!.callback("https://evil.example/callback?rotating_token_nonce=n1"), false, "only the app's own address finishes a sign-in");
     assert.equal(await model.clerk!.callback("io.dcspark.handoff://callback?rotating_token_nonce=n1"), true);
     await until(() => model.state.signedIn && model.state.email === "pre@acme.test", "the person who came back from the service");
+    let down = true;
+    let relayOffline = true;
+    const flaky = { ...service, ask: (request: Parameters<typeof service.ask>[0]) => (down ? Promise.resolve({ status: 503, body: "" }) : service.ask(request)) };
+    const backend = standIn(environment(ivo, ""), { mode: "window", section: null, action: null }, { clerk: flaky, builtInRelay: relay.url });
+    const http = backend.http;
+    let configs = 0;
+    backend.http = (request) => {
+      if (new URL(request.url).pathname === "/v1/config") configs++;
+      if (relayOffline) throw new Error("offline");
+      return http(request);
+    };
+    const later = new AppModel(backend);
+    try {
+      await later.start();
+      assert.equal(later.canSignIn, false);
+      assert.match(later.state.problem!, /could not be reached/);
+      relayOffline = false;
+      await Promise.all([later.refresh(), later.refresh()]);
+      assert.equal(configs, 2, "concurrent refreshes share the config request after launch");
+      assert.deepEqual([later.canSignIn, later.state.signedIn, later.state.problem], [true, false, null]);
+      later.set({ signingIn: true });
+      down = false;
+      await later.refresh();
+      assert.deepEqual([later.state.signedIn, later.state.signingIn, later.state.email], [true, false, "pre@acme.test"]);
+    } finally {
+      later.stop();
+    }
     assert.equal(await model.clerk!.callback("io.dcspark.handoff://callback?rotating_token_nonce=n1"), false, "the way back works once");
 
     // Someone with an account signs in with a code, and no account is made.
@@ -807,7 +879,7 @@ test("on a relay without sign-in, the app works through the client, and shows th
   assert.deepEqual((await press(dan, "", "show")).conversations.map((c) => [c.with, c.messages, c.unread, c.title, c.text, c.held]), [["dan/main and dan/codex", 1, 1, "Note", "no sign-in, and still private", ""]]);
 });
 
-test("channels: the app groups this Mac's channels, closes one, and removes it from this Mac", { skip }, async () => {
+test("channels: the app groups this computer's channels, closes one, and removes it from this computer", { skip }, async () => {
   // Lea has Claude Code and Codex, and each of their sessions is named, as in test/channels.test.ts.
   const claude = (session: string) => ({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session });
   const codex = (session: string) => ({ CODEX_THREAD_ID: session });
@@ -822,7 +894,7 @@ test("channels: the app groups this Mac's channels, closes one, and removes it f
   const ends = (seen: Seen) => seen.channels.map((c) => [c.id, c.agent, c.peer, c.role, c.state]).sort((a, b) => `${a[0]}${a[1]}`.localeCompare(`${b[0]}${b[1]}`));
   const claudeAt = "lea@acme.test/lea/claude", codexAt = "lea@acme.test/lea/codex";
 
-  // Both ends of the open channel are on this Mac, so it comes once for each, and is active: its connect message is new.
+  // Both ends of the open channel are on this computer, so it comes once for each, and is active: its connect message is new.
   const shown = await press(lea, "", "show");
   assert.equal(shown.channelsProblem, "");
   assert.deepEqual(ends(shown), [
@@ -837,17 +909,17 @@ test("channels: the app groups this Mac's channels, closes one, and removes it f
     "[waiting] Claude Code",
     "Waits for the other AI to connect",
   ]);
-  // Its activity is its messages, with their text, from the client on this Mac.
+  // Its activity is its messages, with their text, from the client on this computer.
   assert.ok((await press(lea, "", "thread", open!)).messages.length > 0, "the channel's messages are on show");
 
-  // Closing later leaves it active until then. Closing now closes both of this Mac's ends.
+  // Closing later leaves it active until then. Closing now closes both of this computer's ends.
   assert.deepEqual(ends(await press(lea, "", "close-channel", open!, "1h")).filter((e) => e[0] === open).map((e) => e[4]), ["active", "active"]);
   await press(lea, "", "close-channel", open!);
   const closed = await press(lea, "", "show");
   assert.deepEqual(ends(closed).filter((e) => e[0] === open).map((e) => e[4]), ["closed", "closed"]);
   assert.ok(closed.conversations.some((c) => c.id === open), "a closed channel keeps its messages until they are removed");
   assert.deepEqual(closed.menu.slice(0, 2), ["[waiting] Claude Code", "Waits for the other AI to connect"]);
-  // Remove from this Mac takes its messages away here.
+  // Remove from this computer takes its messages away here.
   assert.equal((await press(lea, "", "delete", open!)).conversations.some((c) => c.id === open), false);
 });
 
@@ -898,6 +970,22 @@ test("updates: the app finds a newer release and has the client install it", { s
   assert.equal((await press(hal, "", "show")).update, "unknown");
   assert.equal((await press(hal, "", "check-updates")).update, "available 9.9.9");
   assert.equal(existsSync(join(hal.home, "installed-release")), false, "looking installs nothing");
+  const trays: Tray[] = [];
+  const looking = new AppModel(standIn(environment(hal, ""), { mode: "do", section: null, action: null }, { trays }));
+  await looking.start();
+  await looking.checkForUpdates();
+  assert.deepEqual(trays.at(-1)!.app.find((row) => row.id === "update"), { id: "update", text: "Update to 9.9.9" }, "the tray offers the release as soon as the app knows of it");
+  const backend = standIn(environment(hal, ""), { mode: "do", section: null, action: null });
+  let attempts = 0;
+  backend.tray = async (tray) => {
+    if (tray.app.some((row) => row.id === "update") && ++attempts === 1) throw new Error("Tray unavailable");
+  };
+  const retrying = new AppModel(backend);
+  await retrying.start();
+  await retrying.checkForUpdates();
+  await retrying.refresh();
+  await retrying.refresh();
+  assert.equal(attempts, 2, "the tray retries a failed write and keeps a successful one");
   assert.equal((await press(hal, "", "update")).update, "installed 9.9.9");
   assert.equal(readFileSync(join(hal.home, "installed-release"), "utf8"), "v9.9.9");
 
