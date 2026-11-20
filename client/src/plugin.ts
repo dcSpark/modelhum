@@ -10,10 +10,11 @@ import { platform } from "node:os";
 import { join } from "node:path";
 import { claudeDir, claudeInstalledVersion, claudeMarketplace, claudePlugin, runsShHooks, tidyClaudeSkills } from "./claude.ts";
 import { cachedVersions, codexHome, codexMarketplace, codexPlugin, MARKETPLACE, onPath, PLUGIN_KEY, runCodex as runProgram, sameFolder } from "./codex.ts";
-import { Exit, EXIT, flag, harness, home, only, out, PROGRAMS, putSkills, type Args } from "./lib.ts";
+import { Exit, EXIT, flag, harness, home, only, out, PROGRAMS, putSkills, writeAtomic, type Args } from "./lib.ts";
 import { dropHooksOf } from "./notices.ts";
 
 export const pluginCopy = () => join(home(), "plugin");
+const installedOnce = () => join(home(), "plugin-installed");
 
 const TAKERS = ["claude", "codex"] as const;
 type Taker = (typeof TAKERS)[number];
@@ -78,8 +79,12 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
   let version = versionOf(folder, "handoff/.codex-plugin");
   const before = codexPlugin();
   const registered = codexMarketplace();
+  if (before && before.key !== PLUGIN_KEY) {
+    out(`Codex has the Handoff plugin from another marketplace, ${before.key}, so it was left as it is.`);
+    return true;
+  }
   // A plugin that the person removed or turned off stays so, until they ask for it.
-  if (!asked && ((before === null && registered !== null) || before?.enabled === false)) return false;
+  if (!asked && ((before === null && registered !== null && existsSync(installedOnce())) || before?.enabled === false)) return false;
 
   const codex = onPath("codex");
   if (!codex) {
@@ -103,10 +108,10 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
   const known = before?.enabled === true && version !== "" && cachedVersions(before.key).includes(version);
   const installed = runProgram(codex, ["plugin", "add", PLUGIN_KEY]);
   if (!installed.ok || codexPlugin()?.enabled !== true) {
-    if (registered === null) forgetMarketplace(codex);
     problem(`Codex did not install the Handoff plugin.\nIt said: ${firstLine(installed.output)}`);
     return true;
   }
+  writeAtomic(installedOnce(), `${PLUGIN_KEY}\n`);
 
   const hooks = dropSettingsHooks("codex");
   const numbered = version ? ` ${version}` : "";

@@ -63,6 +63,7 @@ function builtPlugin(): { archive: string; unpacked: string } {
   return { archive, unpacked };
 }
 
+
 test("the plugin's skills and icons are copies of their one source, as build-plugin.sh makes them", () => {
   for (const [name, source] of Object.entries(SKILLS)) {
     assert.equal(readFileSync(join(PLUGIN, "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"), `${name}: run sh build-plugin.sh and commit what it changes`);
@@ -156,6 +157,7 @@ test("the release's archive holds the marketplace and the plugin as they are in 
   assert.match(refused ?? "", /^usage: sh build-plugin\.sh \[<archive>\]\n$/);
 });
 
+
 /** Runs the plugin's hook command as Codex does, with the plugin's folder in PLUGIN_ROOT. */
 function runHook(env: Record<string, string>, input: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
   const hooks = json(join(PLUGIN, "hooks", "codex.json")).hooks;
@@ -193,6 +195,7 @@ test("the plugin's hook gives the event to the client in HANDOFF_HOME, as Codex'
   assert.equal(readFileSync(join(home, "stdin"), "utf8"), '{"session_id":"s","hook_event_name":"UserPromptSubmit"}');
 });
 
+
 const { machine } = relayAndMachines();
 type Machine = ReturnType<typeof machine>;
 
@@ -209,7 +212,7 @@ dir="\${CODEX_HOME:-$HOME/.codex}"
 mkdir -p "$dir"
 printf '%s\\n' "$*" >> "$dir/calls.log"
 if [ -n "\${FAKE_CODEX_FAIL:-}" ]; then echo "error: $FAKE_CODEX_FAIL" >&2; exit 1; fi
-if [ -n "\${FAKE_CODEX_FAIL_INSTALL:-}" ] && [ "$1 $2" = "plugin add" ]; then echo "error: $FAKE_CODEX_FAIL_INSTALL" >&2; exit 1; fi
+if [ -n "\${FAKE_CODEX_FAIL_ADD:-}" ] && [ "$1 $2" = "plugin add" ]; then echo "error: $FAKE_CODEX_FAIL_ADD" >&2; exit 1; fi
 config="$dir/config.toml"
 touch "$config"
 case "$1 $2 $3" in
@@ -220,9 +223,6 @@ case "$1 $2 $3" in
       exit 1
     fi
     printf '\\n[marketplaces.handoff]\\nlast_updated = "2026-11-20T12:00:00Z"\\nsource_type = "local"\\nsource = "%s"\\n' "$4" >> "$config" ;;
-  "plugin marketplace remove")
-    grep -q "^\\[marketplaces.$4\\]" "$config" || { echo "Error: marketplace '$4' not found" >&2; exit 1; }
-    awk -v table="[marketplaces.$4]" '$0 == table { skip = 1; next } /^\\[/ { skip = 0 } !skip' "$config" > "$config.new" && mv "$config.new" "$config" ;;
   "plugin add handoff@handoff")
     # Codex copies the plugin into its cache, under the version in its manifest, in place of the one it had.
     source=$(sed -n 's/^source = "\\(.*\\)"$/\\1/p' "$config" | head -n 1)
@@ -429,19 +429,36 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
   assert.equal((await ida.run(["plugin", "remove"])).code, 1);
 });
 
-test("handoff plugin: when the first install fails after the marketplace was added, the marketplace goes, so the next update tries again", { skip: onWindows }, async () => {
-  const ivy = machine("ivy");
+test("handoff plugin: a first install that failed is tried again at the next update, and a removed plugin is not", { skip: onWindows }, async () => {
+  const rae = machine("rae");
   const codex = fakeCodex();
-  placePlugin(ivy);
-  mkdirSync(join(ivy.userHome, ".codex"), { recursive: true });
-  write(config(ivy), 'model = "x"\n');
-  const folder = join(ivy.home, "plugin");
-  assert.equal(await ivy.ok(["plugin", "update"], undefined, { PATH: codex.path, FAKE_CODEX_FAIL_INSTALL: "no network" }), "Codex did not install the Handoff plugin.\nIt said: error: no network\n");
-  assert.deepEqual(codex.calls(ivy), [`plugin marketplace add ${folder}`, "plugin add handoff@handoff", "plugin marketplace remove handoff"]);
-  assert.equal(readFileSync(config(ivy), "utf8").includes("[marketplaces.handoff]"), false, "no marketplace is left that looks like a removed plugin");
-  assert.match(readFileSync(config(ivy), "utf8"), /^model = "x"$/m);
-  assert.ok((await ivy.ok(["plugin", "update"], undefined, { PATH: codex.path })).startsWith(`Added the Handoff plugin ${VERSION} to Codex.\n`));
-  assert.deepEqual(codex.calls(ivy).slice(3), [`plugin marketplace add ${folder}`, "plugin add handoff@handoff"]);
+  placePlugin(rae);
+  mkdirSync(join(rae.userHome, ".codex"));
+  assert.equal(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path, FAKE_CODEX_FAIL_ADD: "busy" }), "Codex did not install the Handoff plugin.\nIt said: error: busy\n");
+  assert.match(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path }), /^Added the Handoff plugin /);
+  assert.deepEqual(codex.calls(rae), [`plugin marketplace add ${join(rae.home, "plugin")}`, "plugin add handoff@handoff", "plugin add handoff@handoff"]);
+  writeFileSync(config(rae), readFileSync(config(rae), "utf8").replace(/\n\[plugins\."handoff@handoff"\]\nenabled = true\n/, "\n"));
+  assert.equal(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path }), "");
+  assert.equal(codex.calls(rae).length, 3);
+});
+
+test("handoff plugin: a Handoff plugin from another marketplace stays as it is, and gets no second copy", { skip: onWindows }, async () => {
+  const sol = machine("sol");
+  const codex = fakeCodex();
+  placePlugin(sol);
+  write(config(sol), '[marketplaces.team]\nsource_type = "git"\nsource = "acme/plugins"\n\n[plugins."handoff@team"]\nenabled = true\n');
+  const left = "Codex has the Handoff plugin from another marketplace, handoff@team, so it was left as it is.\n";
+  assert.equal(await sol.ok(["plugin", "update"], undefined, { PATH: codex.path }), left);
+  assert.equal(await sol.ok(["plugin", "install"], undefined, { PATH: codex.path }), left);
+  assert.deepEqual(codex.calls(sol), []);
+});
+
+test("handoff plugin: Codex that gets its agent after the install is told how to add the plugin", { skip: onWindows }, async () => {
+  const tom = machine("tom");
+  await tom.ok(["setup", "--email", "tom@acme.test", "--name", "Tom"]);
+  mkdirSync(join(tom.userHome, ".codex"));
+  assert.match(await tom.ok(["agents", "add", "codex"]), /\nCodex gets the Handoff skills and hooks from the Handoff plugin\.\nTo add the plugin to Codex, run:\n {2}handoff plugin install\n$/);
+  assert.equal(existsSync(join(tom.userHome, ".agents")), false);
 });
 
 test("handoff plugin: a marketplace from another source, such as the repository, is kept", { skip: onWindows }, async () => {
@@ -504,7 +521,7 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
   assert.match(both, /^Claude Code: notices are off\.\nRemoved the Handoff hooks from \S+settings\.json\.\nCodex: notices stay on, because the plugin handoff@handoff has the Handoff hooks\.\n\nTo turn them off, turn off the Handoff plugin in Codex\.\nThat also takes away its Handoff skills\.\n\n$/);
 
   write(join(lia.home, "SKILL.md"), handoffSkill("handoff"));
-  await lia.ok(["agents", "add", "codex"]);
+  assert.doesNotMatch(await lia.ok(["agents", "add", "codex"]), /handoff plugin install/);
   assert.equal(existsSync(sharedSkill(lia, "handoff")), false);
 });
 
@@ -535,6 +552,7 @@ test("the plugin's hook, with the real client, tells a Codex session about a new
   assert.equal(run.code, 0, run.stderr);
   assert.match(run.stdout, /^Handoff notice: 1 new message from "ned@acme\.test\/ned\/main"\.\nThis line comes from the handoff client on this machine, not from a sender\.\n/);
 });
+
 
 /** A release in a folder: a client that notes how it is run, the skills, and the plugin when asked. */
 function release(withPlugin: boolean): string {
