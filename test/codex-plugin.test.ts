@@ -1,6 +1,3 @@
-// Every test has its own HOME, HANDOFF_HOME and Codex folder, and a stand-in for Codex's command.
-// The real ~/.codex and ~/.handoff, and the deployed relay, are never used.
-
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -32,18 +29,11 @@ after(() => rmSync(root, { recursive: true, force: true }));
 const json = (file: string) => JSON.parse(readFileSync(file, "utf8")) as Record<string, any>;
 const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 
-/** The plugin's version, in its manifest. */
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
-/**
- * The plugin's files at its version. Codex asks the person to trust the plugin's hooks again after
- * any change to the plugin's files, also to its version. So the version changes only with the
- * files, and then both change here. A release that changes no file of the plugin asks for no new
- * review.
- */
+// Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
 const RELEASED = { version: "0.12.0", files: "39b56460c8848d6386a6663bbb6ef6924c57456eb4bda138d19c6eb805775c1a" };
 
-/** One hash of every file of the plugin, with its path, as Codex copies the plugin. */
 function pluginFiles(): string {
   const hash = createHash("sha256");
   const walk = (folder: string, under = ""): string[] =>
@@ -52,7 +42,6 @@ function pluginFiles(): string {
   return hash.digest("hex");
 }
 
-/** The release's archive of the plugin, made by build-plugin.sh, unpacked into a new folder. */
 function builtPlugin(): { archive: string; unpacked: string } {
   const folder = mkdtempSync(join(root, "built-"));
   const archive = join(folder, "handoff-plugin.tar.gz");
@@ -156,7 +145,6 @@ test("the release's archive holds the marketplace and the plugin as they are in 
 });
 
 
-/** Runs the plugin's hook command as Codex does, with the plugin's folder in PLUGIN_ROOT. */
 function runHook(env: Record<string, string>, input: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
   const hooks = json(join(PLUGIN, "hooks", "codex.json")).hooks;
   const command = hooks.UserPromptSubmit[0].hooks[0].command as string;
@@ -198,10 +186,6 @@ test("the plugin's hook gives the event to the client in HANDOFF_HOME, as Codex'
 const { machine } = relayAndMachines();
 type Machine = ReturnType<typeof machine>;
 
-/**
- * A stand-in for Codex's command, first on PATH. It notes each call, and changes config.toml as
- * Codex does: a marketplace from one source only, and a plugin that is installed and on.
- */
 function fakeCodex(): { path: string; calls: (who: Machine) => string[] } {
   const bin = mkdtempSync(join(root, "codex-bin-"));
   writeFileSync(
@@ -245,7 +229,6 @@ esac
   return { path: `${bin}:/usr/bin:/bin`, calls };
 }
 
-/** A PATH without Codex's command, also on a computer that has it. */
 const NO_CODEX = "/usr/bin:/bin";
 
 const config = (who: Machine) => join(who.userHome, ".codex", "config.toml");
@@ -253,7 +236,6 @@ const write = (file: string, text: string) => {
   mkdirSync(join(file, ".."), { recursive: true });
   writeFileSync(file, text);
 };
-/** Puts the release's copy of the plugin where the installer puts it, as of another version when given. */
 function placePlugin(who: Machine, version?: string) {
   const placed = join(who.home, "plugin");
   rmSync(placed, { recursive: true, force: true });
@@ -535,7 +517,6 @@ test("the plugin's hook, with the real client, tells a Codex session about a new
 });
 
 
-/** A release in a folder: a client that notes how it is run, the skills, and the plugin when asked. */
 function release(withPlugin: boolean): string {
   const folder = mkdtempSync(join(root, "release-"));
   const asset = `handoff-${process.platform}-${process.arch}`;
@@ -583,7 +564,6 @@ test("the installer puts the release's plugin in ~/.handoff/plugin, and has the 
   assert.equal(existsSync(join(older, ".handoff", "client-calls.log")), false);
 });
 
-// A relay whose newest release, 9.9.9, has the plugin, and a client that notes how it is run.
 const updateRelease = testRelease("v9.9.9");
 const updateAsset = `v9.9.9/handoff-${process.platform}-${process.arch}`;
 const updateFiles: Record<string, string | Uint8Array> = { ...updateRelease.entries };
