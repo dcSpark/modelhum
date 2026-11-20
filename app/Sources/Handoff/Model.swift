@@ -1,7 +1,7 @@
 // What the app knows and how it finds out.
 //
 // Two sources. The handoff client on this Mac, for what lives here: its device, the agents that
-// are set up on it, the hooks, the watcher, and the conversations of those agents. Only this
+// are set up on it, the hooks, the watcher, their channels, and their conversations. Only this
 // Mac holds the keys that open their messages, so the relay has no text to give (rule P-13 in
 // spec/privacy.md). Client.swift has what the client says. And the relay, asked as the
 // person who is signed in: their contacts, and their agents on every device. Changes that touch
@@ -202,12 +202,12 @@ struct RelayProblem: LocalizedError {
 // ---- the model ----------------------------------------------------------------------------
 
 enum Section: String, CaseIterable, Identifiable {
-  case conversations, devices, people, settings
+  case channels, devices, people, settings
   var id: String { rawValue }
 
   var title: String {
     switch self {
-    case .conversations: "Conversations"
+    case .channels: "Channels"
     case .devices: "Devices"
     case .people: "People"
     case .settings: "Settings"
@@ -216,7 +216,7 @@ enum Section: String, CaseIterable, Identifiable {
 
   var icon: String {
     switch self {
-    case .conversations: IconSVG.conversations
+    case .channels: IconSVG.conversations
     case .devices: IconSVG.devices
     case .people: IconSVG.person
     case .settings: IconSVG.settings
@@ -295,7 +295,7 @@ final class AppModel: ObservableObject {
     return built.flatMap { $0.isEmpty ? nil : $0 } ?? "https://handoff-relay.shinkai-testnet.workers.dev"
   }()
 
-  @Published var section: Section = .conversations { didSet { saveState() } }
+  @Published var section: Section = .channels { didSet { saveState() } }
   @Published var relay: URL
   @Published var config: RelayConfig?
   @Published var loaded = false
@@ -304,10 +304,14 @@ final class AppModel: ObservableObject {
   @Published var name: String?
   /// The conversations of this Mac's agents, newest first, as the client decrypted them.
   @Published var conversations: [Conversation] = []
+  /// This Mac's ends of channels, newest first. A channel with both ends here has two.
+  @Published var channels: [ChannelEnd] = []
+  /// The channel or the conversation on show. A channel's id is the thread id of its conversation.
   @Published var selectedThread: String?
+  /// The messages of the one on show, oldest first, with all of their text.
   @Published var messages: [Message] = []
-  /// Why the client could not give the conversations, when it could not.
-  @Published var conversationsProblem: String? { didSet { noted(conversationsProblem, in: .conversations) } }
+  /// Why the client could not give the channels and conversations, when it could not.
+  @Published var channelsProblem: String? { didSet { noted(channelsProblem, in: .channels) } }
   @Published var people = ContactList(contacts: [], incoming: [], outgoing: [])
   @Published var status: ClientStatus?
   /// Why there is no status, when the client gave none. Settings shows it.
@@ -349,6 +353,8 @@ final class AppModel: ObservableObject {
   @Published var resetting = false
   /// Whether the person pressed Set up this Mac before signing in, so that it goes on once they have.
   private var setUpAfterSignIn = false
+  /// Whether the person closed the channel on show, so that the next refresh opens none.
+  private var closedDetail = false
 
   let tool = ClientTool.find()
   private(set) var session: PersonSession = NoSession()
@@ -580,7 +586,7 @@ final class AppModel: ObservableObject {
       name = status.name
       people = ContactList(contacts: status.contacts, incoming: status.incoming, outgoing: status.outgoing)
     }
-    await loadConversations()
+    await loadChannels()
     lastRefresh = Date()
     saveState()
   }
@@ -616,54 +622,82 @@ final class AppModel: ObservableObject {
     if result.code == 0, !file.isEmpty { exportedLogs = file } else { problem = result.complaint }
   }
 
-  // ---- conversations ----
+  // ---- channels and conversations ----
 
-  /// Reads the conversations of this Mac's agents from the client, which decrypts them. It needs
-  /// no sign-in, and a Mac without an agent has none. When the client cannot give them, what was
-  /// on show stays, with the reason.
-  func loadConversations() async {
+  /// This Mac's channels as the screen groups them: Active, Waiting, Idle and Closed, and the
+  /// conversations outside them.
+  var channelList: ChannelList {
+    let programs = Dictionary(agentRows.compactMap { row in row.program.map { (row.address, $0) } }, uniquingKeysWith: { first, _ in first })
+    return ChannelList(ends: channels, conversations: conversations, programs: programs, now: Date())
+  }
+
+  /// Reads this Mac's channels and the conversations of its agents from the client, which
+  /// decrypts them. It needs no sign-in, and a Mac without an agent has none. When the client
+  /// cannot give them, what was on show stays, with the reason.
+  func loadChannels() async {
     guard hasAgentHere else {
       conversations = []
+      channels = []
       messages = []
       selectedThread = nil
-      conversationsProblem = nil
+      channelsProblem = nil
       return
     }
-    struct Listed: Decodable { let conversations: [Conversation] }
-    switch await tool.json(Listed.self, ["conversations", "--json"]) {
+    struct Listed: Decodable {
+      let conversations: [Conversation]
+      let channels: [ChannelEnd]
+    }
+    switch await tool.json(Listed.self, ["channels", "--json"]) {
     case .success(let listed):
       conversations = listed.conversations
-      conversationsProblem = nil
+      channels = listed.channels
+      channelsProblem = nil
     case .failure(let why):
-      conversationsProblem = why.message
+      channelsProblem = why.message
       return
     }
-    if selectedThread == nil || !conversations.contains(where: { $0.id == selectedThread }) { selectedThread = conversations.first?.id }
+    // The first in the list is on show until the person picks another or closes it, and once the one on show is gone.
+    let shown = channelList
+    if let id = selectedThread, !shown.contains(id) {
+      selectedThread = shown.first
+    } else if selectedThread == nil, !closedDetail {
+      selectedThread = shown.first
+    }
     await loadThread()
   }
 
-  /// Reads the messages of the conversation that is selected.
+  /// Reads the messages of the channel or conversation on show, with all of their text. A channel
+  /// that has no message yet has nothing to read.
   func loadThread() async {
-    guard let id = selectedThread else {
+    guard let id = selectedThread, conversations.contains(where: { $0.id == id }) else {
       messages = []
       return
     }
     struct Detail: Decodable { let messages: [Message] }
-    let answer = await tool.json(Detail.self, ["conversations", id, "--json"])
-    // The person may have selected another conversation while the client was asked.
+    let answer = await tool.json(Detail.self, ["channels", id, "--json"])
+    // The person may have picked another one while the client was asked.
     guard selectedThread == id else { return }
     switch answer {
     case .success(let detail):
       messages = detail.messages
     case .failure(let why):
       messages = []
-      conversationsProblem = why.message
+      channelsProblem = why.message
     }
   }
 
-  func select(_ conversation: Conversation) async {
-    selectedThread = conversation.id
+  /// Shows a channel or a conversation, by its id. Nil closes the one on show, and none opens by itself then.
+  func select(_ id: String?) async {
+    selectedThread = id
+    closedDetail = id == nil
     await loadThread()
+  }
+
+  /// Closes this Mac's ends of a channel, or has the relay close it later. `when` is a duration
+  /// from now, such as 1h or 1d, or a local date-time such as 2026-11-20T18:00, and nil is now.
+  /// The client sends one last message on the channel to say so first.
+  func closeChannel(_ id: String, at when: String?) async {
+    await runClient(["close-channel", id] + (when.map { ["--at", $0] } ?? []))
   }
 
   /// Marks read what this Mac's agents have not read of a conversation or of one message, a held
@@ -679,7 +713,7 @@ final class AppModel: ObservableObject {
   }
 
   private func putAway(_ action: String, _ target: String) async {
-    let result = await tool.run(["conversations", action, target, "--json"])
+    let result = await tool.run(["channels", action, target, "--json"])
     if result.code != 0 { problem = result.complaint }
     await refresh()
   }
@@ -730,9 +764,10 @@ final class AppModel: ObservableObject {
     accountAgents = []
     people = ContactList(contacts: [], incoming: [], outgoing: [])
     conversations = []
+    channels = []
     messages = []
     selectedThread = nil
-    conversationsProblem = nil
+    channelsProblem = nil
     approval = nil
     approvedElsewhere = nil
     addingDevice = false
@@ -740,7 +775,7 @@ final class AppModel: ObservableObject {
     aiCode = nil
     waitingCodes = []
     exportedLogs = nil
-    section = .conversations
+    section = .channels
     onboarding = true
     await sessionChanged()
   }

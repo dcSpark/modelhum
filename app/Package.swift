@@ -1,6 +1,6 @@
 // swift-tools-version: 6.2
-// The Handoff app for macOS: a menu bar item and a window with conversations, devices, people,
-// and settings. People sign in with Clerk.
+// The Handoff app for macOS: a menu bar item and a window with channels, devices, people, and
+// settings. People sign in with Clerk.
 //
 // Build it with build-app.sh, which uses Xcode's build system so that the resources of
 // Clerk's kit are compiled, and puts the result together as Handoff.app.

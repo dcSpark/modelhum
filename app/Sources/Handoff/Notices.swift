@@ -129,11 +129,11 @@ enum Notices {
       done([.banner, .list])
     }
 
-    /// The person clicked a notification: the window opens on their conversations.
+    /// The person clicked a notification: the window opens on their channels.
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
       Task { @MainActor in
         AppDelegate.trace("a notification was clicked")
-        AppDelegate.model.section = .conversations
+        AppDelegate.model.section = .channels
         AppDelegate.showWindow()
         done()
         await AppDelegate.model.refresh()

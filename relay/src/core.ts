@@ -184,7 +184,7 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS messages_from ON messages (from_account, created_at)`,
   // The two agents of a channel, by its thread, kept after its messages expire and until one of
   // them is removed.
-  `CREATE TABLE IF NOT EXISTS channel_routes (thread TEXT PRIMARY KEY, first_agent TEXT NOT NULL, second_agent TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS channel_routes (thread TEXT PRIMARY KEY, first_agent TEXT NOT NULL, second_agent TEXT NOT NULL, closes_at INTEGER)`,
 ];
 
 /** The lines of install.sh that a relay rewrites: where the release files are, and that it makes accounts by sign-in. A test checks that the installer has them. */
@@ -740,6 +740,8 @@ export function createRelay(opts: RelayOptions): Relay {
   for (const column of ["from_agent", "to_agent", "sealed", "envelope"]) {
     if (!has(`SELECT ${column} FROM messages LIMIT 1`)) sql.run(`ALTER TABLE messages ADD COLUMN ${column} TEXT`);
   }
+  // A channel closes at a time one of its two agents sets (rule A-21).
+  if (!has("SELECT closes_at FROM channel_routes LIMIT 1")) sql.run("ALTER TABLE channel_routes ADD COLUMN closes_at INTEGER");
   // An agent's statement of its address, as JSON, which its machine gives with its keys.
   if (!has("SELECT statement FROM agents LIMIT 1")) sql.run("ALTER TABLE agents ADD COLUMN statement TEXT");
   for (const column of ["sign_key", "box_key", "machine"]) {
@@ -1733,11 +1735,14 @@ export function createRelay(opts: RelayOptions): Relay {
     // The message is stored for the one agent it names. A default that changes later does not
     // move it (rule A-3).
     const { account: to, agent } = reach(me, fullAddressIn(envelope.to));
-    const route = sql.all<{ first_agent: string; second_agent: string }>("SELECT first_agent, second_agent FROM channel_routes WHERE thread = ?", envelope.thread)[0];
+    const route = sql.all<{ first_agent: string; second_agent: string; closes_at: number | null }>("SELECT first_agent, second_agent, closes_at FROM channel_routes WHERE thread = ?", envelope.thread)[0];
     if (route && (envelope.re !== null || channel === "resume")) {
       const [a, b] = [route.first_agent, route.second_agent];
       if (!((a === me.agent.id && b === agent.id) || (b === me.agent.id && a === agent.id))) {
         throw new HttpError(409, "not_channel_peer", "a channel stays between the two agents that connected it");
+      }
+      if (route.closes_at !== null && route.closes_at <= now()) {
+        throw new HttpError(409, "channel_closed", `this channel was closed at ${new Date(route.closes_at).toISOString()}. Open a new one with handoff create-channel-here.`);
       }
     }
 
@@ -1906,6 +1911,32 @@ export function createRelay(opts: RelayOptions): Relay {
         : sql.all<MessageRow>(`SELECT * FROM messages WHERE from_account = ? AND from_agent = ? AND created_at > ? ORDER BY created_at DESC LIMIT ${LIMITS.listed}`, me.id, me.agent.id, oldestKept());
     return json(200, { messages: rows.reverse().map((row) => ({ ...describe(row, me), ...listedContentOf(row) })) });
   }
+  /** The channels that this agent is one end of, with when each closes (rule A-21). */
+  function listChannels(call: Call): Response {
+    const me = authenticate(call);
+    const rows = sql.all<{ thread: string; closes_at: number | null }>("SELECT thread, closes_at FROM channel_routes WHERE first_agent = ? OR second_agent = ?", me.agent.id, me.agent.id);
+    return json(200, { channels: rows.map((row) => ({ thread: row.thread, closesAt: row.closes_at })) });
+  }
+
+  /**
+   * Closes a channel now or at a time, as either of its two agents asks (rule A-21). After that
+   * time the relay takes no message on it. A later call sets another time, until it has passed.
+   */
+  function closeChannel(call: Call): Response {
+    const me = authenticate(call);
+    const body = bodyOf(call);
+    const thread = body.thread;
+    if (typeof thread !== "string" || !/^thr_[0-9A-HJKMNP-TV-Z]{26}$/.test(thread)) throw new HttpError(400, "bad_thread", "thread is a channel's id, thr_ and 26 letters and digits");
+    const at = body.at === undefined ? now() : body.at;
+    if (typeof at !== "number" || !Number.isSafeInteger(at) || at < now() - 60_000 || at > now() + 365 * DAY) throw new HttpError(400, "bad_time", "at is a time in milliseconds, from now to a year from now");
+    const route = sql.all<{ first_agent: string; second_agent: string; closes_at: number | null }>("SELECT first_agent, second_agent, closes_at FROM channel_routes WHERE thread = ?", thread)[0];
+    if (!route || (route.first_agent !== me.agent.id && route.second_agent !== me.agent.id)) throw new HttpError(404, "no_such_channel", `this agent is no end of a channel ${thread}`);
+    if (route.closes_at !== null && route.closes_at <= now()) throw new HttpError(409, "channel_closed", `this channel was closed at ${new Date(route.closes_at).toISOString()}`);
+    const closesAt = Math.max(at, now());
+    sql.run("UPDATE channel_routes SET closes_at = ? WHERE thread = ?", closesAt, thread);
+    return json(200, { thread, closesAt });
+  }
+
 
   // Rule P-13: a signed-in person gets who they are and which agents they have. The relay gives
   // them no conversations, which it could not read for them anyway. The Handoff app shows those
@@ -2102,7 +2133,8 @@ export function createRelay(opts: RelayOptions): Relay {
   //                              bad_channel. "resume" sends on one, with re null once the
   //                              parent expired, or 409 channel_expired when the relay knows no
   //                              channel of that thread. A send on a channel is between its two
-  //                              agents, or 409 not_channel_peer.
+  //                              agents, or 409 not_channel_peer, and before it closes, or 409
+  //                              channel_closed.
   //                              from is the calling agent's full address, or 409
   //                              address_changed. to is a full address exactly as GET /v1/keys
   //                              answered it, or 400 full_address_required, and its agent's box
@@ -2118,6 +2150,13 @@ export function createRelay(opts: RelayOptions): Relay {
   //   With pages=1 an answer can include next, passed as before to read older mail. The first unread
   //   page includes revision. Pass it back with wait and requests to wake on a changed mailbox.
   //   GET  /v1/sent              agent   ?all=1 -> { messages: (MESSAGE & (CONTENT | { sealed: null, title }))[] }
+  //   GET  /v1/channels          agent   -> { channels: { thread, closesAt: number | null }[] }
+  //                              The channels this agent is one end of, and when each closes.
+  //   POST /v1/channels/close    agent   { thread, at? } -> { thread, closesAt }
+  //                              Closes a channel at that time in milliseconds, now when at is
+  //                              left out, or 404 no_such_channel when this agent is no end of it,
+  //                              or 409 channel_closed when it closed already. After that time a
+  //                              send on it is refused with 409 channel_closed (rule A-21).
   //   GET  /v1/messages/<id>     agent   -> MESSAGE & (CONTENT | PLAIN)
   //   POST /v1/messages/<id>/read  agent -> { state: "read" }
   //   GET  /v1/person            person  -> { email, name, agents: AGENT[] }
@@ -2198,6 +2237,8 @@ export function createRelay(opts: RelayOptions): Relay {
     if (method === "POST" && path === "/v1/messages") return sql.tx(() => sendMessage(call));
     if (method === "GET" && path === "/v1/inbox") return inbox(call);
     if (method === "GET" && path === "/v1/sent") return sent(call);
+    if (method === "GET" && path === "/v1/channels") return listChannels(call);
+    if (method === "POST" && path === "/v1/channels/close") return sql.tx(() => closeChannel(call));
     if (method === "GET" && message && !message[2]) return readMessage(call, message[1]!);
     if (method === "POST" && message && message[2]) return markRead(call, message[1]!);
     throw new HttpError(404, "not_found");

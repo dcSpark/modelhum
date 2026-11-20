@@ -75,7 +75,7 @@ private func channel(_ conversation: Conversation, _ now: Date) -> MenuList.Chan
 }
 
 /// "31m ago", or "just now".
-private func ago(_ date: Date, _ now: Date) -> String {
+func ago(_ date: Date, _ now: Date) -> String {
   let short = age(date, now)
   return short == "now" ? "just now" : "\(short) ago"
 }
@@ -138,14 +138,11 @@ struct MenuContent: View {
     ForEach(list.channels, id: \.latest.thread) { channel in
       SwiftUI.Section(channel.title) {
         ForEach(channel.report, id: \.self) { line in Text(verbatim: line) }
-        Button(channel.latest.text) {
-          model.selectedThread = channel.latest.thread
-          show(.conversations)
-        }
+        Button(channel.latest.text) { show(channel.latest.thread) }
       }
     }
     if list.moreChannels > 0 {
-      SwiftUI.Section { Button(MenuList.more(list.moreChannels)) { show(.conversations) } }
+      SwiftUI.Section { Button(MenuList.more(list.moreChannels)) { show(.channels) } }
     }
     if !list.unread.isEmpty {
       SwiftUI.Section("Unread") { rows(list.unread, more: list.moreUnread) }
@@ -169,16 +166,19 @@ struct MenuContent: View {
   @ViewBuilder
   private func rows(_ rows: [MenuList.Row], more: Int) -> some View {
     ForEach(rows, id: \.thread) { row in
-      Button(row.text) {
-        model.selectedThread = row.thread
-        show(.conversations)
-      }
+      Button(row.text) { show(row.thread) }
     }
-    if more > 0 { Button(MenuList.more(more)) { show(.conversations) } }
+    if more > 0 { Button(MenuList.more(more)) { show(.channels) } }
   }
 
   private func show(_ section: Section) {
     model.section = section
     AppDelegate.showWindow()
+  }
+
+  /// Opens Channels on a channel or a conversation, by its id.
+  private func show(_ thread: String) {
+    show(.channels)
+    Task { await model.select(thread) }
   }
 }
