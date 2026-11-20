@@ -1,8 +1,4 @@
 #!/bin/sh
-# Checks install.sh against a release directory built from a local binary, with a
-# throwaway home directory.
-# Usage: sh test/install-check.sh <path to a built handoff binary> [<path to the built app>]
-# The app is Handoff.app on macOS and Handoff.AppImage on Linux. Windows has install-check.ps1.
 set -eu
 cd "$(dirname "$0")/.."
 binary="${1:?usage: install-check.sh <path to a built handoff binary> [<path to the built app>]}"
@@ -15,8 +11,6 @@ sha256() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi
 }
 
-# The throwaway homes below stand in for whole machines, so a settings folder that the real
-# environment points to must not be looked at instead.
 unset XDG_CONFIG_HOME
 
 work=$(mktemp -d)
@@ -36,7 +30,6 @@ if [ -n "$app" ] && [ "$os" = linux ]; then cp "$app" "$work/release/$packed"; f
 # On Linux the app is installed where the machine shows a desktop. This stands in for one.
 if [ "$os" = linux ]; then DISPLAY="${DISPLAY:-:99}" && export DISPLAY; fi
 
-# This home had a watcher from an earlier install, so the installer says how to restart it.
 mkdir -p "$work/home/Library/LaunchAgents" "$work/home/.config/systemd/user"
 touch "$work/home/Library/LaunchAgents/io.dcspark.handoff.watch.plist" "$work/home/.config/systemd/user/handoff-watch.service"
 said=$(HOME="$work/home" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh)
@@ -58,7 +51,6 @@ elif [ -e "$work/home/$where/$installed" ]; then
   echo "FAILED: an app was installed from a release that has none" >&2
   exit 1
 fi
-# On a relay that makes accounts by sign-in, the next step is the relay's page, with or without the app.
 mkdir -p "$work/home6/.claude"
 said=$(HOME="$work/home6" HANDOFF_SIGN_IN_RELAY="https://relay.example.com" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh)
 echo "$said" | grep -F -x "  $work/home6/.handoff/bin/handoff setup --relay https://relay.example.com" >/dev/null
@@ -71,7 +63,6 @@ if echo "$said" | grep 'setup --email <your email>$' >/dev/null; then
 fi
 echo "ok: on a sign-in relay the installer ends with the step that works there"
 
-# A stand-in app is enough to check HANDOFF_NO_APP, so this runs on any Mac and any Linux machine.
 mkdir -p "$work/stand-in/Handoff.app/Contents/MacOS" "$work/release-app" "$work/home7" "$work/home8" "$work/home9"
 printf '#!/bin/sh\n' > "$work/stand-in/Handoff.app/Contents/MacOS/Handoff"
 chmod 755 "$work/stand-in/Handoff.app/Contents/MacOS/Handoff"
@@ -117,7 +108,6 @@ for folder in .claude/skills .agents/skills; do
   cmp -s skill/SKILL.md "$work/home/$folder/handoff/SKILL.md"
   for name in create-channel-here connect-to-channel; do cmp -s "skill/$name.SKILL.md" "$work/home/$folder/$name/SKILL.md"; done
 done
-# The installer keeps the checked skills, which the client gives to a program that gets an agent later (rule A-20).
 for file in SKILL.md create-channel-here.SKILL.md connect-to-channel.SKILL.md; do cmp -s "skill/$file" "$work/home/.handoff/$file"; done
 if [ -e "$work/home/.hermes" ]; then
   echo "FAILED: a skill folder was made for a program that is not on the machine" >&2
@@ -125,7 +115,6 @@ if [ -e "$work/home/.hermes" ]; then
 fi
 echo "ok: the client and the three skills were installed for both programs, and the installer kept the skills"
 
-# The skill goes where each program that is present reads it, and nowhere else.
 HOME="$work/home3" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh >/dev/null
 cmp -s skill/SKILL.md "$work/home3/.agents/skills/handoff/SKILL.md"
 cmp -s skill/SKILL.md "$work/home3/.hermes/skills/handoff/SKILL.md"
@@ -137,8 +126,6 @@ if [ -e "$work/home3/.claude" ] || [ -e "$work/home4/.claude" ] || [ -e "$work/h
 fi
 HOME="$work/home5" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh | grep -q "so no skill was installed"
 echo "ok: Grok, Muse and Hermes get the skill where they read it, and a machine with none gets only the client"
-# --harness names the program that runs the installer, whose skill is installed even when its
-# folder is not there yet, as on a computer that an AI such as Grok runs on.
 mkdir -p "$work/home9"
 said=$(HOME="$work/home9" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh --harness grok)
 if [ ! -e "$work/home9/.agents/skills/handoff/SKILL.md" ] || [ -e "$work/home9/.claude/skills" ]; then
@@ -147,18 +134,24 @@ if [ ! -e "$work/home9/.agents/skills/handoff/SKILL.md" ] || [ -e "$work/home9/.
 fi
 echo "$said" | grep -q "^  $work/home9/.handoff/bin/handoff setup"
 echo "ok: --harness installs the skill of the program that runs the installer"
-# An invite that is not one, a name that is not one, or an argument that the installer does not
-# take, is refused before anything is downloaded.
 token="hi_AAAAAAAAAAAAAAAAAAAAAA.0123456789ABCDEF"
-for wrong in "--join letmein" "--join hi_AAAAAAAAAAAAAAAAAAAAAA" "--join hi_AAAAAAAAAAAAAAAAAAAAAA.0123456789abcdef" "--join hi_AAAAAAAAAAAAAAAAAAAAAA.0123456789ABCDEI" \
-  "--harness clippy" "--yes" "--join $token --ai-name Grok" "--join $token --computer-name -box" "--join $token --computer-name box_1" \
-  "--join $token --ai-name abcdefghijklmnopqrstuvwxy" "--ai-name grok"; do
-  # shellcheck disable=SC2086
-  if HOME="$work/home10" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh $wrong 2>/dev/null || [ -e "$work/home10/.handoff" ]; then
-    echo "FAILED: the installer took $wrong" >&2
+reject_arguments() {
+  if HOME="$work/home10" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh "$@" 2>/dev/null || [ -e "$work/home10/.handoff" ]; then
+    echo "FAILED: the installer took $*" >&2
     exit 1
   fi
-done
+}
+reject_arguments --join letmein
+reject_arguments --join hi_AAAAAAAAAAAAAAAAAAAAAA
+reject_arguments --join hi_AAAAAAAAAAAAAAAAAAAAAA.0123456789abcdef
+reject_arguments --join hi_AAAAAAAAAAAAAAAAAAAAAA.0123456789ABCDEI
+reject_arguments --harness clippy
+reject_arguments --yes
+reject_arguments --join "$token" --ai-name Grok
+reject_arguments --join "$token" --computer-name -box
+reject_arguments --join "$token" --computer-name box_1
+reject_arguments --join "$token" --ai-name abcdefghijklmnopqrstuvwxy
+reject_arguments --ai-name grok
 echo "ok: the installer refuses an invite or a name that is not one, and arguments it does not take"
 
 # The installer passes the line's token to setup, and its names: --ai-name as --agent and
@@ -199,8 +192,6 @@ fi
 cmp -s skill/SKILL.md "$work/home11/.claude/skills/handoff/SKILL.md"
 cmp -s skill/SKILL.md "$work/home11/.agents/skills/handoff/SKILL.md"
 echo "ok: two installs at once into one home both finish"
-
-# A file that does not match the release's checksums installs nothing.
 echo tampered >> "$work/release/$asset"
 if HOME="$work/home2" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh 2>/dev/null; then
   echo "FAILED: a tampered binary was installed" >&2

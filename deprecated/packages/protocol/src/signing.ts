@@ -1,7 +1,5 @@
 import { sha256Hex, utf8 } from "./encoding.ts";
 
-// MVP-ID-2: every relay request is signed by the device key. MVP-NET-4: every response is
-// signed by the relay key. Both bind a random request id, so neither can be replayed elsewhere.
 export const HEADERS = {
   device: "handoff-device",
   requestId: "handoff-request-id",

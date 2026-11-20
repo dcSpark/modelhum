@@ -1,28 +1,14 @@
 ---- MODULE Onboarding ----
-\* How a person installs Handoff on a Mac and sets it up, as the code does it, on a relay
-\* where people sign in. Claude Code and Codex are on the Mac when it installs. Another AI, such
-\* as Grok or Hermes, can come later.
-\*
-\* The person pastes the install line into an AI, which shows the command and runs it once the
-\* person agrees (install.sh). The installer checks every file of the release against its
-\* checksums before it puts any in place: the client, the app, and the skills handoff,
-\* create-channel-here and connect-to-channel. One that fails stops the install, and nothing is
-\* installed. Otherwise each AI on the Mac gets the skills.
-\*
-\* Setup opens the relay's page, where the person signs in and approves an agent for each ticked
-\* AI, or declines. The request lasts ten minutes. A relay older than this Handoff answers that it
-\* has not been updated yet, and nothing changes until it is. An AI that gets an agent later, from
-\* the app's Add or from the line in Add an AI, gets the skills with it (rule A-20).
 
 VARIABLES
-  mac,        \* "none", "asked", "checking", "refused", "installed", "waiting", "declined", "expired", "ready"
-  relayOld,   \* the relay is older than this Handoff
-  blocked,    \* setup ran on the older relay, and was told that it has not been updated yet
-  skills,     \* the AIs with the Handoff skills
-  agents,     \* the AIs with an agent of their own
-  ticked,     \* the AIs ticked on the sign-in page
-  approved,   \* the AIs that the person approved an agent for, on the page or with Add
-  later       \* an AI installed after Handoff: "none", "here"
+  mac,
+  relayOld,
+  blocked,
+  skills,
+  agents,
+  ticked,
+  approved,
+  later
 
 vars == <<mac, relayOld, blocked, skills, agents, ticked, approved, later>>
 
@@ -35,8 +21,6 @@ Init ==
   /\ ticked = {}
   /\ approved = {}
   /\ later = "none"
-
-\* ---- install ----
 
 YouPasteTheInstallLine ==
   /\ mac = "none"
@@ -68,8 +52,6 @@ EveryFilePasses ==
   /\ mac' = "installed"
   /\ skills' = {"claude", "codex"}
   /\ UNCHANGED <<relayOld, blocked, agents, ticked, approved, later>>
-
-\* ---- setup ----
 
 TheAIRunsSetup ==
   /\ mac = "installed"
@@ -118,8 +100,6 @@ SetupRunsAgain ==
   /\ ticked' = {"claude", "codex"}
   /\ UNCHANGED <<relayOld, blocked, skills, agents, approved, later>>
 
-\* ---- later ----
-
 YouAddCodex ==
   /\ mac = "ready" /\ "codex" \notin agents
   /\ approved' = approved \union {"codex"}
@@ -151,17 +131,11 @@ Next ==
 
 Spec == Init /\ [][Next]_vars
 
-\* ---- the rules ----
-
-\* No AI gets the skills from a release that has a file that failed its check.
 NothingFromAFailedCheck == mac \in {"none", "asked", "checking", "refused"} => skills = {}
 
-\* An AI gets an agent only when the person approved it: on the sign-in page, or with Add.
 AgentOnlyWithYourYes == agents \subseteq approved
 
-\* Every AI with an agent has the skills, so it knows how to use Handoff.
 EveryAgentKnowsHandoff == agents \subseteq skills
 
-\* Nothing is set up on a relay that is older than this Handoff.
 NothingOnAnOlderRelay == relayOld => agents = {}
 ====

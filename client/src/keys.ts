@@ -1,18 +1,8 @@
-// The shell around trust.ts (spec/privacy.md, rules P-6 to P-10): what this machine
-// remembers of other agents' keys, what the relay answers about keys and messages, read into
-// the core's types, and the one step that runs a decision of the core and keeps the pins it
-// returns. The decisions themselves are all in trust.ts.
-//
-// keys.json in the state folder holds the pins, as { "v": 3, "pins": Pin[] }. It holds public
-// keys only. The keys of this machine's own agents are in config.json, and count as pins here.
-
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { api, Exit, EXIT, FULL_ADDRESS, fullAddress, home, loadStored, locked, RelayError, writeAtomic, type Config, type MessageInfo, type Stored } from "./lib.ts";
 import { AT, isKey, isPublicKeys, isSealed, isStatement, publicKeysOf, type Envelope, type PublicKeys } from "./seal.ts";
 import { decideOpen, sameKeys, type KeyAnswer, type OpenDecision, type Pin, type Pins, type Received, type RelaySays } from "./trust.ts";
-
-// ---- keys.json -----------------------------------------------------------------------------
 
 const pinsFile = () => join(home(), "keys.json");
 
@@ -28,10 +18,6 @@ const isPin = (value: unknown): value is Pin => {
   );
 };
 
-/**
- * What keys.json holds. A machine that has none remembers nothing. One that cannot be read is
- * never taken as remembering nothing, because then the relay's next keys would be a first use.
- */
 function readPins(): Pin[] {
   let text: string;
   try {
@@ -57,7 +43,6 @@ const unreadable = () =>
       "Tell the person.\nThey can do one of these:\n- Put back a copy of the file.\n- Delete the file. This machine then treats the keys of each agent as new, and asks again before the first message to each.",
   );
 
-/** This machine's own agents as pins. Their keys were made here, so no relay has a say in them. */
 function ownPins(stored: Stored | null): Pin[] {
   if (!stored?.device) return [];
   const device = stored.device;
@@ -68,14 +53,12 @@ function ownPins(stored: Stored | null): Pin[] {
 
 const isOwn = (own: Pins, pin: Pin) => own.some((mine) => mine.email === pin.email && sameKeys(mine.keys, pin.keys));
 
-/** The pins that a decision is made on: this machine's own agents, and what keys.json holds. */
 function pinsWith(own: Pins, kept: Pins): Pins {
   const taken = new Set(own.map((pin) => pin.address));
   const local = own.map((pin): Pin => kept.some((p) => p.comparison === "mismatched" && p.email === pin.email && sameKeys(p.keys, pin.keys)) ? { ...pin, comparison: "mismatched" } : pin);
   return [...local, ...kept.filter((pin) => !isOwn(own, pin)).map((pin) => (pin.address !== null && taken.has(pin.address) ? { ...pin, address: null } : pin))];
 }
 
-/** What this machine remembers now, for a command that only looks. */
 export const currentPins = (): Pins => pinsWith(ownPins(loadStored()), readPins());
 
 function writePins(own: Pins, pins: Pins): void {
@@ -94,11 +77,6 @@ export async function updatePins(change: (pins: Pins) => Pins): Promise<void> {
   });
 }
 
-/**
- * Runs one decision of the trust core on the pins as they are at that moment, under the lock
- * of config.json, and keeps the pins that it returns. When the core asks where the relay says
- * other keys are now, that is asked outside the lock and the decision is made again.
- */
 type LookUp = { do: "look up"; keys: PublicKeys };
 
 export async function decided<D extends { do: string; pins?: Pins }>(config: Config, decide: (pins: Pins, incumbent: KeyAnswer | null | undefined) => D): Promise<Exclude<D, LookUp>> {
@@ -117,16 +95,12 @@ export async function decided<D extends { do: string; pins?: Pins }>(config: Con
   throw new Exit(EXIT.network, "the relay's answers about an agent's keys kept changing.\nTry again in a moment.");
 }
 
-// ---- what the relay answers ------------------------------------------------------------------
-
-/** GET /v1/keys, read into the core's type. An answer of any other form is null. */
 export function keyAnswerOf(raw: unknown): KeyAnswer | null {
   const answer = raw as Partial<KeyAnswer> | null;
   if (typeof answer?.address !== "string" || !FULL_ADDRESS.test(answer.address) || !isPublicKeys(answer.keys) || !isStatement(answer.statement)) return null;
   return { address: answer.address, keys: { sign: answer.keys.sign, box: answer.keys.box }, statement: { at: answer.statement.at, signature: answer.statement.signature } };
 }
 
-/** The agent that an address reaches now, as the relay answers it. An answer that is not keys is refused here, in words. */
 export async function keysAt(config: Config, address: string): Promise<KeyAnswer> {
   const raw = await api<unknown>(config.relay, "GET", `/v1/keys?address=${encodeURIComponent(address)}`, { token: config.token });
   const answer = keyAnswerOf(raw);
@@ -136,7 +110,6 @@ export async function keysAt(config: Config, address: string): Promise<KeyAnswer
   return answer;
 }
 
-/** The agent that holds a sign key now, as the relay answers it, or null when the relay knows none that this agent may write to. */
 export async function keysOfKey(config: Config, sign: string): Promise<KeyAnswer | null> {
   try {
     return keyAnswerOf(await api<unknown>(config.relay, "GET", `/v1/keys?key=${encodeURIComponent(sign)}`, { token: config.token }));
@@ -146,13 +119,11 @@ export async function keysOfKey(config: Config, sign: string): Promise<KeyAnswer
   }
 }
 
-/** What GET /v1/messages/<id> and GET /v1/sent give for a message. */
 export type FullMessage = MessageInfo & { sealed?: unknown; envelope?: unknown; fromAnswer?: unknown; title?: unknown; body?: unknown };
 
 export const MESSAGE_ID = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/;
 export const THREAD_ID = /^thr_[0-9A-HJKMNP-TV-Z]{26}$/;
 
-// An envelope's parts are printed, so they have to be of their form and nothing else.
 function envelopeOf(raw: unknown): Envelope | null {
   const e = raw as Partial<Envelope> | null;
   const fits =
@@ -168,7 +139,6 @@ function envelopeOf(raw: unknown): Envelope | null {
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
-/** A message as the relay gave it, read into the core's type. `id` is the one this machine asked for, or that a listing named. */
 export function receivedOf(m: FullMessage, id: string): Received {
   const relaySays: RelaySays = { id, thread: text(m.thread), re: typeof m.re === "string" ? m.re : null, from: text(m.from?.address), to: text(m.to?.address) };
   if (m.sealed === null) return { form: "plain", content: { title: text(m.title), body: text(m.body) }, relaySays };
@@ -177,35 +147,24 @@ export function receivedOf(m: FullMessage, id: string): Received {
   return { form: "sealed", sealed: m.sealed, envelope, relaySays, fromAnswer: keyAnswerOf(m.fromAnswer) };
 }
 
-// ---- opening a message ---------------------------------------------------------------------
-
 const DAY = 24 * 60 * 60 * 1000;
 
-/**
- * Whether this machine shows a message from before encryption, which has no signature. Only a
- * machine that was set up before encryption can have one, and the relay deletes such a message
- * 30 days after it was sent, so only such a machine does, and only for 30 days after it was
- * brought up to date.
- */
 const plainAllowed = (stored: Stored | null) => stored?.upgradedAt !== undefined && Date.now() - stored.upgradedAt < 30 * DAY;
 
 export type Opened = Exclude<OpenDecision, { do: "look up" }>;
 
-/** Opens a message as `config`'s agent, by the trust core, and keeps what the core remembers of it. */
-export function openAs(config: Config, m: FullMessage, id = m.id): Promise<Opened> {
+export function openAndUpdatePins(config: Config, m: FullMessage, id = m.id): Promise<Opened> {
   const received = receivedOf(m, id);
   const allowed = plainAllowed(loadStored());
   const me = { address: fullAddress(config), keys: config.keys };
   return decided(config, (pins, incumbent) => decideOpen(pins, me, received, { plainAllowed: allowed, incumbent }));
 }
 
-/** What to do when the keys at an address changed, said the same way before a send and at a read. */
 export const howToTrust = (address: string) =>
   "This happens when the agent's machine was set up again, or when another agent got its name.\n" +
   "A relay that wants to read the messages can also do this.\n\n" +
   `Only if the person says that the change is expected, run:\n  handoff contacts trust ${address}`;
 
-/** Why a message is held, in sentences that hold nothing a sender wrote. */
 export function whyHeld(held: Extract<Opened, { do: "hold" }>): string {
   const { about } = held;
   switch (held.why) {

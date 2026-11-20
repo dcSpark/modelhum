@@ -1,30 +1,11 @@
-// Checks the tokens that Clerk signs for a person who is signed in.
-//
-// The Handoff app signs a person in with Clerk and sends the relay the short-lived session token
-// that Clerk gives it. The Clerk application is set up to put the person's primary email and
-// whether Clerk verified it into that token (Sessions > Customize session token):
-//
-//   { "email": "{{user.primary_email_address}}", "email_verified": "{{user.email_verified}}", "name": "{{user.full_name}}" }
-//
-// The relay trusts an email only from such a token, with a good signature from the Clerk
-// instance it is set up for.
-//
-// No dependencies: the signature is checked with Web Crypto, which Node and Workers both have.
-
 export interface ClerkOptions {
-  /** The Clerk instance's Frontend API address. It is also the issuer of the instance's tokens. */
   issuer: string;
-  /** When set, a token must name this audience, so one made for another service is refused. */
   audience?: string;
-  /** The key the app shows Clerk's sign-in with. It is public. */
   publishableKey?: string;
-  /** Fetches the instance's signing keys. Tests replace it. */
   fetchKeys?: (url: string) => Promise<JsonWebKey[]>;
 }
 
-/** What a good token says about the person. */
 export interface Person {
-  /** Clerk's id for the user. */
   sub: string;
   email: string;
   name: string;
@@ -65,7 +46,6 @@ export function clerkFromPublishableKey(publishableKey: string, audience?: strin
   try {
     host = encoded ? new TextDecoder().decode(decode(encoded)).replace(/\$$/, "") : "";
   } catch {
-    // Not a publishable key.
   }
   if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(host) || !host.includes(".")) throw new Error("the Clerk publishable key does not hold an address");
   return { issuer: `https://${host}`, publishableKey, ...(audience ? { audience } : {}) };
@@ -73,15 +53,12 @@ export function clerkFromPublishableKey(publishableKey: string, audience?: strin
 
 export const looksLikeJwt = (token: string) => /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token);
 
-/** Returns a function that checks one token and says who it is for, or throws a TokenError. */
 export function createVerifier(options: ClerkOptions, now: () => number): (token: string) => Promise<Person> {
   const issuer = options.issuer.replace(/\/+$/, "");
   const keys = new Map<string, CryptoKey>();
   let fetchedAt = 0;
 
   async function keyFor(kid: string): Promise<CryptoKey> {
-    // A key id the relay has not seen may be a new signing key, so the keys are fetched again,
-    // but not more than once a minute.
     if (!keys.has(kid) && Date.now() - fetchedAt > REFETCH_AFTER_MS) {
       fetchedAt = Date.now();
       const fetched = await (options.fetchKeys ?? fetchKeys)(`${issuer}/.well-known/jwks.json`);

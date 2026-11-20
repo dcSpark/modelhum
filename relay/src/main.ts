@@ -22,7 +22,6 @@ const env = (name: string) => {
   return value === undefined || value === "" ? undefined : value;
 };
 
-// The source checkout and the container keep the installers next to the relay directory.
 function installScript(name: "install.sh" | "install.ps1"): string | undefined {
   try {
     return readFileSync(new URL(`../../${name}`, import.meta.url), "utf8");

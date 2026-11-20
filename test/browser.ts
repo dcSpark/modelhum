@@ -1,10 +1,3 @@
-// A browser for tests: headless Chrome with a profile of its own, driven over the DevTools
-// protocol, which opens no window. And a stand-in for Clerk's script, which signs a person in at
-// a click and gives the page a token signed the way Clerk signs one (fake-clerk.ts).
-//
-// HANDOFF_CHROME names the Chrome program. With HANDOFF_SCREENSHOTS set to a folder, a page
-// saves the pictures it is asked for there, each of the whole page.
-
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -134,7 +127,6 @@ export async function launch(program: string): Promise<Browser> {
   };
 }
 
-// The stand-in for Clerk's script has only the parts of window.Clerk that the relay's page uses.
 const STAND_IN = `(() => {
   const listeners = new Set();
   const at = new URL(document.currentScript.src).origin;
@@ -160,10 +152,6 @@ const STAND_IN = `(() => {
   window.Clerk = clerk;
 })();`;
 
-/**
- * Serves the stand-in at the address that the relay takes as its Clerk instance's, where the
- * relay's page loads Clerk's script from.
- */
 export async function standInClerk(port = 0): Promise<{ url: string; as(email: string, name: string): void; close(): Promise<void> }> {
   let person = { email: "", name: "" };
   const server = createServer((request, response) => {

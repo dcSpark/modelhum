@@ -19,3 +19,11 @@ Use a temp directory for `HOME` and `HANDOFF_HOME`. Never read or write the real
 - **Required communication standard.** Use ASD-STE100 Simplified Technical English for all user-facing answers and progress updates.
 - **Messages that Handoff prints.** Use the same standard for what the client, the installer and the app print. Say what happened and what to do next. Leave out what the person does not need to act.
 - **Terminal format.** Line 1 gives the result or the problem. Put each sentence on its own line, and a blank line between what happened, the details, and the next step. Put each command on its own line, indented two spaces, after a line that ends in ":". Write choices as a list of `- ` items. Use no color and no emoji.
+
+## Comments
+
+When a comment explains surprising behavior in code we own, first try a clearer name, type, or function boundary. Delete narration, section banners, commented-out code, and explanations made redundant by the change.
+
+Keep license notices, tool directives, and comments consumed as data. For example, the archived model documentation reads invariant descriptions from TLA+ comments. Keep public API contracts and short explanations of external constraints that a reader could miss. Name the platform, protocol, or dependency that imposes the constraint and link to the relevant issue or specification when it explains why.
+
+Treat a lint or TypeScript suppression as a finding. Fix the underlying type or behavior when the rule protects correctness or safety. Keep a narrow suppression only for a demonstrable false positive or a style-only exception. When a comment says “do not remove,” trace what depends on it and use a type, test, or runtime check when the project can enforce the requirement.

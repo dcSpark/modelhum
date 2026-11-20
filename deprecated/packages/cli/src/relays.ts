@@ -1,7 +1,5 @@
 import { fromB64 } from "@handoff/protocol";
 
-// MVP-NET-4: response keys built into this release. The development key is trusted only for
-// plain-HTTP relays on the developer's own machine or the test compose network.
 const DEV_KEY = "osTSX34mvATIamTtR3+2RlnVx/DxpeyVgJMSXw1rdr0=";
 const DEV_HOSTS = new Set(["localhost", "127.0.0.1", "relay"]);
 

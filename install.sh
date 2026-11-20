@@ -120,10 +120,8 @@ esac
 REPO="${HANDOFF_REPO:-dcSpark/handoff}"
 VERSION="${HANDOFF_VERSION:-latest}"
 DIR="${HANDOFF_HOME:-$HOME/.handoff}"
-# A relay that serves this script and has the release files rewrites the next line.
 DOWNLOADS="${HANDOFF_DOWNLOADS:-}"
 RELAY="${HANDOFF_RELAY:-}"
-# A relay that serves this script and makes accounts by sign-in rewrites the next line.
 SIGN_IN_RELAY="${HANDOFF_SIGN_IN_RELAY:-}"
 
 case "$(uname -s)" in
@@ -154,8 +152,6 @@ from_github_cli() {
   fi
 }
 
-# Every file has to come from the same release, so the place that has the release's checksums
-# is the place the other files come from too.
 source=""
 base=""
 if [ -n "${HANDOFF_DOWNLOAD_BASE:-}" ]; then
@@ -164,7 +160,6 @@ if [ -n "${HANDOFF_DOWNLOAD_BASE:-}" ]; then
 else
   if [ -n "$DOWNLOADS" ]; then
     release="$VERSION"
-    # "latest" is settled once, here, in case a new release is published during this install.
     if [ "$release" = latest ]; then release=$(curl -fsSL "$DOWNLOADS/latest" 2>/dev/null | tr -d '[:space:]'); fi
     case "$release" in
       *[!A-Za-z0-9.-]*) ;;
@@ -252,7 +247,6 @@ fetch "$asset"
 fetch SKILL.md
 verify "$asset"
 verify SKILL.md
-# The skills that are one command each, which the release has when it is new enough.
 channel_skills=""
 for name in create-channel-here connect-to-channel; do
   if listed "$name.SKILL.md"; then
@@ -466,9 +460,6 @@ elif [ -n "$left_out" ]; then
 fi
 echo
 if [ -n "$JOIN" ]; then
-  # The line says whose this computer becomes. This computer asks to join, and waits until the
-  # person approves it on the computer that made the line. On a computer that is set up as that
-  # person, the client adds the agent with no approval and cancels the invite.
   echo "Asking to join with the invite in the line."
   set -- setup --invite "$JOIN"
   if [ -n "$HARNESS" ]; then set -- "$@" --harness "$HARNESS"; fi
@@ -478,7 +469,6 @@ if [ -n "$JOIN" ]; then
   if [ -n "$setup_relay" ] && [ ! -e "$DIR/config.json" ]; then set -- "$@" --relay "$setup_relay"; fi
   "$DIR/bin/handoff" "$@"
 elif [ -e "$DIR/config.json" ]; then
-  # An update. The account and its agents are already here.
   echo "This machine is already set up."
   echo "To give an AI on it its own agent, run:"
   echo "  $DIR/bin/handoff agents add"
@@ -499,7 +489,6 @@ else
   echo "To hear about new messages without asking, run:"
   echo "  $DIR/bin/handoff notices on"
 fi
-# A watcher that was running before this install still runs the old client.
 if [ -e "$HOME/Library/LaunchAgents/io.dcspark.handoff.watch.plist" ] || [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/handoff-watch.service" ]; then
   echo
   echo "The background watcher still runs the old version."

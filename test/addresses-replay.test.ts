@@ -1,18 +1,7 @@
-// Histories of the model spec/addresses.qnt, run against the relay (relay/src/core.ts).
-//
-// The model proves its rules about its own checks. That says something about the relay only
-// while the relay answers the same. So this test has Quint make random histories of the model,
-// and gives each step to the real relay as the request that the person, a machine, or the page
-// in the browser would make. The relay has to give the model's answer, refusals included, and
-// keep the same agents, defaults, invite codes, requests, and requests to join afterwards.
-//
-// It needs quint, which CI has. Without it the test is skipped. To run it here:
-//   QUINT="npx --yes @informalsystems/quint@0.33.1" node --test test/addresses-replay.test.ts
-
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -22,17 +11,15 @@ import { createRelay } from "../relay/src/core.ts";
 import { sqliteSql } from "../relay/src/node.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { PROTOCOL_HEADER } from "./harness.ts";
+import { readItfStates } from "./itf.ts";
 
 const QUINT = (process.env.QUINT ?? "quint").split(" ");
 const HISTORIES = Number(process.env.HANDOFF_MODEL_HISTORIES ?? 400);
 const SEED = process.env.HANDOFF_MODEL_SEED ?? `0x${Math.floor(Math.random() * 2 ** 48).toString(16)}`;
-// Longer than the histories that the model checker goes through, so that more of the ways to meet come up.
 const STEPS = 12;
 const quint = (args: string[]) => spawnSync(QUINT[0]!, [...QUINT.slice(1), ...args], { encoding: "utf8" });
-// With QUINT set, as in CI, the test runs or fails. It is skipped only where nobody asked for it.
 const skip = process.env.QUINT || quint(["--version"]).status === 0 ? false : "needs quint: set QUINT to the command that runs it";
 
-// The model's limit of agents, which the relay is started with.
 const LIMIT = 3;
 const EMAIL = "ana@acme.test";
 const ACCOUNT = "acc_ana";
@@ -55,7 +42,6 @@ interface Request {
   shown: string;
   made: number[];
 }
-/** An invite code that waits. device is "" for a code that names none. maker is the agent that made it. */
 interface Invite {
   n: number;
   device: string;
@@ -80,7 +66,6 @@ interface State {
   "mbt::actionTaken": string;
   "mbt::nondetPicks": Picks;
 }
-/** What the model picked at random for a step. Only what the step's action picks is set. */
 interface Picks {
   by: string;
   byAgent: boolean;
@@ -94,32 +79,13 @@ interface Picks {
   machine: string;
   chosen: boolean;
   k: number;
-  /** For an invite code: the agent that makes it, whether one for no device lasts until used, the code a step uses, the device a machine chose for a code that names none, and the code whose request to join is answered. */
   maker: number;
   picked: boolean;
   code: Invite;
   named: string;
   which: number;
-  /** The agents that a request asks for, and the ones of them that the person ticks. */
   names: string[];
   pick: string[];
-}
-
-// ---- reading Quint's histories ---------------------------------------------------------------
-
-// ITF writes a number as {"#bigint"}, a set as {"#set"}, a map as {"#map"}, and what was not
-// picked in a step as the variant None.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function plain(value: any): any {
-  if (value === null || typeof value !== "object") return value;
-  if ("#bigint" in value) return Number(value["#bigint"]);
-  if ("#set" in value) return value["#set"].map(plain);
-  if ("#map" in value) return Object.fromEntries(value["#map"].map(([k, v]: [unknown, unknown]) => [String(plain(k)), plain(v)]));
-  if ("#tup" in value) return value["#tup"].map(plain);
-  if (value.tag === "Some") return plain(value.value);
-  if (value.tag === "None") return undefined;
-  if (Array.isArray(value)) return value.map(plain);
-  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, plain(v)]));
 }
 
 // Quint keeps every history it writes in memory, and thousands at once run a CI runner out of it,
@@ -138,7 +104,7 @@ function histories(): State[][] {
         `--max-samples=${n}`, `--n-traces=${n}`, `--seed=${seed}`, `--out-itf=${join(dir, "h.itf.json")}`,
       ]);
       assert.equal(run.status, 0, run.stdout + run.stderr);
-      for (const file of readdirSync(dir)) all.push(plain(JSON.parse(readFileSync(join(dir, file), "utf8")).states) as State[]);
+      for (const file of readdirSync(dir)) all.push(readItfStates(join(dir, file)) as State[]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -146,11 +112,8 @@ function histories(): State[][] {
   return all;
 }
 
-// The refusals that the relay has to give as the model does. A random history gives a rare one,
-// such as too_many_invites, only now and then, so one history ends in each.
 const REFUSALS = ["device_taken", "agent_taken", "too_many_agents", "too_many_invites", "last_agent", "answered", "waiting", "declined", "address_changed", "join_waiting"];
 
-/** A history of the model that ends in the answer: Quint's counterexample to "no step gives it". */
 function endingIn(answer: string): State[] {
   const dir = mkdtempSync(join(tmpdir(), "handoff-model-"));
   try {
@@ -159,19 +122,12 @@ function endingIn(answer: string): State[] {
       "--max-samples=100000", `--invariant=answer != "${answer}"`, `--seed=${SEED}`, `--out-itf=${join(dir, "h.itf.json")}`,
     ]);
     assert.equal(run.status, 1, `the model gave no history that ends in ${answer} (seed ${SEED})\n${run.stdout}${run.stderr}`);
-    return plain(JSON.parse(readFileSync(join(dir, "h.itf.json"), "utf8")).states) as State[];
+    return readItfStates(join(dir, "h.itf.json")) as State[];
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-// ---- the model's identity, on a real relay ---------------------------------------------------
-
-/**
- * A relay whose database holds the identity of the model's first state: an account from before
- * devices with the agents from before devices that the model starts with, which the relay then
- * puts on devices of their own names (rule A-9). The person has signed in before.
- */
 function relayFor(first: State) {
   let clock = Date.UTC(2026, 10, 11, 12);
   const sql = sqliteSql(":memory:");
@@ -185,7 +141,6 @@ function relayFor(first: State) {
      created_at INTEGER NOT NULL, delivered_at INTEGER, read_at INTEGER, from_agent TEXT, to_agent TEXT)`);
   sql.run("INSERT INTO accounts VALUES (?, ?, 'Ana', 'agents:acc_ana', 1000, 1000, NULL)", ACCOUNT, EMAIL);
 
-  // The relay's id and the token of each of the model's agents.
   const relayId = new Map<number, string>();
   const tokens = new Map<number, string>();
   for (const agent of [...first.identity.agents].sort((a, b) => a.id - b.id)) {
@@ -239,7 +194,6 @@ interface Asked {
   keys: AgentKeys;
 }
 
-/** What the relay holds of the identity, in the model's terms. */
 function heldBy(world: World, links: Map<number, { poll: string }>, codes: Map<number, Code>) {
   const byRelayId = new Map([...world.relayId].map(([model, relay]) => [relay, model]));
   const rows = world.sql.all<{ id: string; device: string; name: string; old: number; machine: string | null; identity_default: number; device_default: number }>(
@@ -292,14 +246,11 @@ function modelled(state: State) {
   };
 }
 
-// ---- one step of the model, on the real relay -------------------------------------------------
-
 type Answer = { status: number; body: Record<string, string> & { agents?: { device: string; agent: string; token: string }[] } };
 
 const said = (answer: Answer): string =>
   answer.status < 300 ? (answer.body.state === "waiting" ? "waiting" : "ok") : (answer.body.error ?? `status ${answer.status}`);
 
-/** Makes the step's request to the relay, and returns what it answered. */
 async function step(world: World, codes: Map<number, Code>, links: Map<number, { code: string; poll: string; shown?: string }>, joins: Map<number, Asked>, before: State, after: State): Promise<string> {
   const p = after["mbt::nondetPicks"];
   const { call, person, tokens } = world;
@@ -333,8 +284,6 @@ async function step(world: World, codes: Map<number, Code>, links: Map<number, {
       await keyed(world, p.maker);
       const secret = randomBytes(16).toString("base64url");
       const answer = await call("/v1/agents/invites", tokens.get(p.maker)!, { id: inviteId(secret), ...(p.device === "" ? {} : { device: p.device }), ...(p.picked && p.device === "" ? { minutes: null } : {}) });
-      // The model gives the new code the first n that no other code that waits has. A code for a
-      // device takes the place of the one before for it, which can leave the same n.
       const made = p.device === "" ? after.invites.find((x) => !before.invites.some((y) => y.n === x.n)) : after.invites.find((x) => x.device === p.device);
       if (answer.status === 201) codes.set(made!.n, { secret, id: inviteId(secret) });
       return said(answer);
@@ -386,7 +335,6 @@ async function step(world: World, codes: Map<number, Code>, links: Map<number, {
       }
       return said(answer);
     }
-    // As the page does: the approval names the device that the page showed, and the agents that the person ticked.
     case "approve":
       return said(await call("/v1/links/answer", person(), { code: link().code, approve: true, address: link().shown, agents: p.pick }));
     case "decline":
@@ -412,7 +360,6 @@ test("the relay answers every request of the model's histories as the model does
   assert.ok(all.length > 0, "quint wrote no history");
   const taken = new Map<string, number>();
   const answers = new Map<string, number>();
-  // How many agents each approval was for, and whether the person left some out.
   const approved = { one: 0, several: 0, some: 0 };
   for (const [h, states] of all.entries()) {
     const world = relayFor(states[0]!);
@@ -438,7 +385,6 @@ test("the relay answers every request of the model's histories as the model does
         throw new Error(`${where}: ${(e as Error).message}${context()}`);
       }
       assert.equal(answer, after.answer, `${where}: the relay answered otherwise than the model${context()}`);
-      // An agent that the relay made gets the model's id.
       for (const agent of after.identity.agents) {
         if (world.relayId.has(agent.id)) continue;
         const row = world.sql.all<{ id: string }>("SELECT id FROM agents WHERE account = ? AND device = ? AND name = ?", ACCOUNT, agent.device, agent.name)[0];
@@ -448,7 +394,6 @@ test("the relay answers every request of the model's histories as the model does
       assert.deepEqual(heldBy(world, links, codes), modelled(after), `${where}: the relay keeps otherwise than the model${context()}`);
     }
   }
-  // A run that never met a refusal of each kind would prove little about the checks.
   for (const action of ["addAgent", "removeAgent", "removeDevice", "renameAgent", "renameDevice", "move", "invite", "askToJoin", "approveJoin", "declineJoin", "cancel", "ask", "look", "approve", "decline", "collect", "timePasses"]) {
     assert.ok((taken.get(action) ?? 0) > 0, `no history had the step ${action}`);
   }

@@ -5,7 +5,6 @@ config:
     useMaxWidth: false
 ---
 stateDiagram-v2
-  %% self-loops left out
   state "Never reached you, you changed devices | Sender sees expired" as p0
   state "Never reached you | Sender sees expired" as p1
   state "On the relay, sealed to your old device | You changed devices" as p2

@@ -1,5 +1,3 @@
-// Runs the relay on node:http with a node:sqlite database.
-
 import { openAsBlob } from "node:fs";
 import { stat } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
@@ -40,10 +38,6 @@ export function sqliteSql(path: string): Sql & { close(): void } {
   };
 }
 
-/**
- * The release files, read from a folder laid out as <folder>/<tag>/<file>, with the newest
- * release's tag in <folder>/latest. The keys it is asked for are checked before they get here.
- */
 export function folderStore(folder: string): FileStore {
   return {
     async get(key, withBody) {
@@ -59,11 +53,9 @@ export function folderStore(folder: string): FileStore {
   };
 }
 
-/** Serves the relay. With `files`, it also serves the release files at /download. */
 export function serve(options: RelayOptions, files?: FileStore): { server: Server; relay: Relay } {
   const relay = createRelay({ ...options, downloads: options.downloads ?? files !== undefined });
   const server = createServer(async (req, res) => {
-    // A long-poll ends when the client goes away.
     const gone = new AbortController();
     res.on("close", () => gone.abort());
     try {
@@ -88,7 +80,6 @@ export function serve(options: RelayOptions, files?: FileStore): { server: Serve
         const download = await serveDownload(new Request(url, { method: req.method, headers }), files);
         if (download) {
           res.writeHead(download.status, Object.fromEntries(download.headers));
-          // A release's file can be large, so it is passed on piece by piece.
           if (download.body) for await (const piece of download.body) res.write(piece);
           res.end();
           return;
