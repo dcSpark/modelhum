@@ -17,7 +17,8 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { AppModel } from "../app/src/model.ts";
+import { AppModel, menuLines, menuList } from "../app/src/model.ts";
+import type { Conversation, Side } from "../app/src/types.ts";
 import { doInNode, fakeClerk, standIn, windowBuilt, windowServer, type WindowServer } from "./app-backend.ts";
 import { eventually, findChrome, launch, type Browser } from "./browser.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
@@ -101,7 +102,7 @@ interface Seen {
   loginItemOff: boolean;
   /** Where the app stands with a newer release: "unknown", "available 9.9.9", "installed 9.9.9", "failed: …". */
   update: string;
-  /** The menu bar item's menu, line by line, between Open Handoff and its actions. */
+  /** The tray's menu: what waits, line by line, from the channels to the contact requests. */
   menu: string[];
   /** Where Export logs put the file, or "". */
   exportedLogs: string;
@@ -597,6 +598,48 @@ test("the tray carries the number of unread messages and of requests that wait",
   const busy = await press(ana, anaToken(), "show");
   assert.equal(busy.unread, 1);
   assert.deepEqual(busy.tray, { title: "1", tooltip: "Handoff: 1 unread message" });
+});
+
+test("the tray's menu: each channel is a group that reads as a short report, and at most three show", () => {
+  const now = Date.UTC(2026, 10, 20, 12);
+  const [minute, hour, day] = [60_000, 3_600_000, 86_400_000];
+  const side = (email: string, name: string | null, agent: string | null): Side => ({ email, name, device: "studio", agent, address: `${email}/studio/${agent}`, verified: true });
+  const [claude, codex, bob] = [side("ana@acme.test", "Ana", "claude"), side("ana@acme.test", "Ana", "codex"), side("bob@acme.test", "Bob Lee", "main")];
+  const conversation = (id: string, channel: boolean, messages: number, unread: number, started: number, at: number, from: Side, to: Side, text: string): Conversation => ({
+    id, messages, unread, channel, started,
+    last: { id: `msg_${id}`, thread: id, at, state: "delivered", from, to, incoming: to.email === "ana@acme.test", encrypted: true, content: { title: "", text } },
+  });
+  const list = menuList(
+    [
+      conversation("thr_1", true, 6, 1, now - 2 * hour, now - 31 * minute, codex, claude, "Updated draft\nwith the second half"),
+      conversation("thr_2", true, 1, 0, now - 5 * day, now - 2 * day - hour, bob, claude, "Can we move the retries out of the loop before Friday?"),
+      conversation("thr_3", true, 2, 0, now - 20 * minute, now - 10 * 1000, claude, bob, "Done"),
+      conversation("thr_4", true, 3, 0, now - 9 * day, now - 9 * day, bob, claude, "Old"),
+      conversation("thr_5", false, 1, 1, now - 3 * minute, now - 3 * minute, bob, claude, "Not a channel"),
+    ],
+    [],
+    { kind: "available", latest: "9.9.9" },
+    now,
+  );
+  assert.deepEqual(menuLines(list), [
+    "Claude Code ↔ Codex",
+    "Active · opened 2h ago",
+    "6 messages · 1 unread · expires in 30 days",
+    "Last from Codex: Updated draft · 31m ago",
+    "Bob Lee",
+    "Idle 2 days · opened 5d ago",
+    "1 message · expires in 28 days",
+    "Last from Bob Lee: Can we move the retries out of… · 2d ago",
+    "Bob Lee",
+    "Active · opened 20m ago",
+    "2 messages · expires in 30 days",
+    "Last from Claude Code: Done · just now",
+    "1 more in Handoff…",
+    "Unread",
+    "Bob Lee: Not a channel · 3m",
+  ]);
+  // The newest message of a channel opens it, and a newer release is offered over the groups.
+  assert.deepEqual([list.channels.map((c) => c.latest.thread), list.update], [["thr_1", "thr_2", "thr_3"], "Update to 9.9.9"]);
 });
 
 test("settings: the switches change this computer through the client", { skip }, async () => {

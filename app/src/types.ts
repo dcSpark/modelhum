@@ -252,10 +252,12 @@ export interface Conversation {
   unread: number;
   /** A channel that an agent on this computer holds an end of (rule A-21). */
   channel: boolean;
+  /** When its first message that this computer knows was sent, in milliseconds. */
+  started: number;
   last: Message;
 }
 
-export const conversationList = shape<{ conversations: Conversation[] }>({ conversations: list(shape<Conversation>({ id: text, messages: count, unread: count, channel: flag, last: message })) });
+export const conversationList = shape<{ conversations: Conversation[] }>({ conversations: list(shape<Conversation>({ id: text, messages: count, unread: count, channel: flag, started: count, last: message })) });
 export const conversationDetail = shape<{ messages: Message[] }>({ messages: list(message) });
 
 /** What `handoff update --check --json` prints. */

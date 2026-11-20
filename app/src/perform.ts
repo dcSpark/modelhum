@@ -223,7 +223,7 @@ export function seen(model: AppModel): Record<string, unknown> {
     // "Who your addresses reach" in Devices, line by line.
     routes: state.email ? routes(state.email, model.devices).map(routeLine) : [],
     sheet: model.devicesSheet ?? "",
-    // The tray's menu, line by line, between Open Handoff and its actions.
+    // The tray's menu: what waits, line by line, from the channels to the contact requests.
     menu: menuLines(model.menuList),
     // The line in Add an AI, with its code, and the codes that wait.
     aiLine: model.aiLine ?? "",

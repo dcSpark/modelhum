@@ -275,12 +275,22 @@ export interface MenuRow {
 }
 
 /**
- * What the tray's menu lists, a few rows of each group at most, so the menu stays small: the
- * channels that this computer's agents hold, the other conversations with unread messages, the
- * contact requests that wait, and a newer release once one is out.
+ * A channel in the tray's menu, as a group of its own that reads as a short report: its two ends,
+ * how it stands since when, its messages, and its newest one, which opens the channel.
+ */
+export interface MenuChannel {
+  title: string;
+  report: string[];
+  latest: MenuRow;
+}
+
+/**
+ * What the tray's menu lists, a few of each at most, so the menu stays small: the channels that
+ * this computer's agents hold, each a group of its own, the other conversations with unread
+ * messages, the contact requests that wait, and a newer release once the app knows of one.
  */
 export interface MenuList {
-  channels: MenuRow[];
+  channels: MenuChannel[];
   moreChannels: number;
   unread: MenuRow[];
   moreUnread: number;
@@ -295,8 +305,7 @@ export function menuList(conversations: Conversation[], waiting: Person[], updat
   const channels = conversations.filter((conversation) => conversation.channel);
   const unread = conversations.filter((conversation) => !conversation.channel && conversation.unread > 0);
   return {
-    // In Channels a dot marks the ones with unread messages. Everything in Unread has some.
-    channels: channels.slice(0, MENU_ROWS).map((conversation) => ({ text: (conversation.unread > 0 ? "● " : "") + menuLine(conversation, now), thread: conversation.id })),
+    channels: channels.slice(0, MENU_ROWS).map((conversation) => menuChannel(conversation, now)),
     moreChannels: Math.max(0, channels.length - MENU_ROWS),
     unread: unread.slice(0, MENU_ROWS).map((conversation) => ({ text: menuLine(conversation, now), thread: conversation.id })),
     moreUnread: Math.max(0, unread.length - MENU_ROWS),
@@ -309,25 +318,71 @@ export function menuList(conversations: Conversation[], waiting: Person[], updat
 /** "N more in Handoff…" under a group that has more than it shows. */
 export const moreLine = (count: number): string => `${count} more in Handoff…`;
 
-/** The menu's lines between Open Handoff and its actions, in order, as the tests read them. */
+/** The menu's lines of what waits, from the channels to the contact requests, as the tests read them. */
 export function menuLines(list: MenuList): string[] {
   const group = (title: string, rows: MenuRow[], more: number) => (rows.length === 0 ? [] : [title, ...rows.map((row) => row.text), ...(more > 0 ? [moreLine(more)] : [])]);
-  return [...group("Channels", list.channels, list.moreChannels), ...group("Unread", list.unread, list.moreUnread), ...list.requests, ...(list.moreRequests > 0 ? [moreLine(list.moreRequests)] : []), ...(list.update !== null ? [list.update] : [])];
+  return [
+    ...list.channels.flatMap((channel) => [channel.title, ...channel.report, channel.latest.text]),
+    ...(list.moreChannels > 0 ? [moreLine(list.moreChannels)] : []),
+    ...group("Unread", list.unread, list.moreUnread),
+    ...list.requests,
+    ...(list.moreRequests > 0 ? [moreLine(list.moreRequests)] : []),
+  ];
+}
+
+/**
+ * A channel's group, as a short report:
+ *   Claude Code ↔ Codex
+ *   Active · opened 2h ago                       Idle after a day without a message
+ *   6 messages · 1 unread · expires in 30 days   the relay keeps a message 30 days
+ *   Last from Codex: Updated draft · 31m ago     opens the channel
+ */
+function menuChannel(conversation: Conversation, now: number): MenuChannel {
+  const last = conversation.last;
+  const idle = Math.floor(Math.max(0, now - last.at) / 86_400_000);
+  const days = (n: number) => (n === 1 ? "1 day" : `${n} days`);
+  const state = `${idle < 1 ? "Active" : `Idle ${days(idle)}`} · opened ${ago(conversation.started, now)}`;
+  const counts = [conversation.messages === 1 ? "1 message" : `${conversation.messages} messages`, conversation.unread > 0 ? `${conversation.unread} unread` : null, `expires in ${days(Math.max(0, 30 - idle))}`];
+  // The sender: one of the person's AIs by its program, or the other person by name.
+  const ours = last.from.email === last.to.email || !last.incoming;
+  const sender = ours ? (last.from.agent === null ? "a removed agent" : aiName(null, last.from.agent)) : last.from.name || last.from.email;
+  return {
+    title: menuWho(last),
+    report: [state, counts.filter((part) => part !== null).join(" · ")],
+    latest: { text: `Last from ${sender}: ${clipped(firstLine(last), 32)} · ${ago(last.at, now)}`, thread: conversation.id },
+  };
 }
 
 /** "Claude Code ↔ Grok: We moved the retries to… · 2m": who, the first line of the newest message, and how long ago it came. Nothing a held message's sender wrote. */
 function menuLine(conversation: Conversation, now: number): string {
   const message = conversation.last;
-  let first: string;
-  if ("held" in message.content) first = "Can't be shown";
-  else first = message.content.text.split(/\r?\n/).map((line) => line.trim()).find((line) => line !== "") ?? message.content.title;
-  // The two AIs of a conversation between the person's own agents, without their devices, else the other person.
+  return `${menuWho(message)}: ${clipped(firstLine(message), 40)} · ${age(message.at, now)}`;
+}
+
+/** The two AIs of a conversation between the person's own agents, without their devices, else the other person. */
+function menuWho(message: Message): string {
   const ai = (side: Side) => (side.agent === null ? "a removed agent" : aiName(null, side.agent));
-  const who = message.from.email === message.to.email ? [ai(message.from), ai(message.to)].sort().join(" ↔ ") : counterpart(message);
-  const clipped = first.length <= 40 ? first : `${first.slice(0, 39).trimEnd()}…`;
-  const seconds = Math.max(0, Math.floor((now - message.at) / 1000));
-  const age = seconds < 60 ? "now" : seconds < 3600 ? `${Math.floor(seconds / 60)}m` : seconds < 86_400 ? `${Math.floor(seconds / 3600)}h` : `${Math.floor(seconds / 86_400)}d`;
-  return `${who}: ${clipped} · ${age}`;
+  return message.from.email === message.to.email ? [ai(message.from), ai(message.to)].sort().join(" ↔ ") : counterpart(message);
+}
+
+/** The first line of a message's text, or its title, or that it cannot be shown. */
+function firstLine(message: Message): string {
+  if ("held" in message.content) return "Can't be shown";
+  return message.content.text.split(/\r?\n/).map((line) => line.trim()).find((line) => line !== "") ?? message.content.title;
+}
+
+const clipped = (text: string, most: number): string => (text.length <= most ? text : `${text.slice(0, most - 1).trimEnd()}…`);
+
+/** "now", "2m", "3h", "4d". */
+function age(at: number, now: number): string {
+  const seconds = Math.max(0, Math.floor((now - at) / 1000));
+  return seconds < 60 ? "now" : seconds < 3600 ? `${Math.floor(seconds / 60)}m` : seconds < 86_400 ? `${Math.floor(seconds / 3600)}h` : `${Math.floor(seconds / 86_400)}d`;
+}
+
+/** "31m ago", or "just now". */
+function ago(at: number, now: number): string {
+  const short = age(at, now);
+  return short === "now" ? "just now" : `${short} ago`;
 }
 
 /** When, as short as a list row allows: the time today, then Yesterday, the weekday within a week, and the date before that. */
@@ -628,16 +683,26 @@ export class AppModel {
     // A row's id says what its click does. "show:" ones open the window, on what they name.
     const conversations = (title: string, rows: MenuRow[], more: number, which: string): TrayRow[][] =>
       rows.length === 0 ? [] : [[{ id: null, text: title }, ...rows.map((row) => ({ id: `show:thread:${row.thread}`, text: row.text })), ...(more > 0 ? [{ id: `show:conversations:${which}`, text: moreLine(more) }] : [])]];
-    const waits = [
+    // Each channel is a group: its ends as the header, then a short report, then its newest message.
+    const channels: TrayRow[][] = list.channels.map((channel) => [{ id: null, text: channel.title }, ...channel.report.map((text) => ({ id: null, text })), { id: `show:thread:${channel.latest.thread}`, text: channel.latest.text }]);
+    const asking = [
       ...list.requests.map((text, index) => ({ id: `show:people:${index}`, text })),
       ...(list.moreRequests > 0 ? [{ id: "show:people:more", text: moreLine(list.moreRequests) }] : []),
-      ...(list.update !== null ? [{ id: "update", text: list.update }] : []),
     ];
+    // A newer release is installed from here once the app knows of one. The app looks once a
+    // day, so otherwise the menu looks now, in Settings.
+    const update: TrayRow = list.update !== null ? { id: "update", text: list.update } : { id: "show:settings:check-updates", text: "Check for Updates…" };
     return {
       title: count > 0 ? String(count) : "",
       tooltip: count > 0 ? `Handoff: ${[unread > 0 ? messages : null, requests].filter(Boolean).join(", ")}` : "Handoff",
-      // Who is signed in, and which Handoff this is.
-      groups: [[...(email ? [{ id: null, text: email }] : []), { id: null, text: `Handoff ${this.launch.version}` }], ...conversations("Channels", list.channels, list.moreChannels, "channels"), ...conversations("Unread", list.unread, list.moreUnread, "unread"), ...(waits.length > 0 ? [waits] : [])],
+      // Who is signed in, which Handoff this is, and a newer one.
+      groups: [
+        [...(email ? [{ id: null, text: email }] : []), { id: null, text: `Handoff ${this.launch.version}` }, update],
+        ...channels,
+        ...(list.moreChannels > 0 ? [[{ id: "show:conversations:channels", text: moreLine(list.moreChannels) }]] : []),
+        ...conversations("Unread", list.unread, list.moreUnread, "unread"),
+        ...(asking.length > 0 ? [asking] : []),
+      ],
       atLogin: this.state.status?.menu.atLogin ?? false,
     };
   }
@@ -658,6 +723,11 @@ export class AppModel {
       }
       if (what === "people") return this.set({ section: "people" });
       if (what === "add-ai") return this.set({ section: "devices", addingAI: true });
+      if (what === "settings") {
+        this.set({ section: "settings" });
+        if (rest[0] === "check-updates") return this.checkForUpdates();
+        return;
+      }
       return this.set({ section: "conversations" });
     }
     if (id === "update") return this.installUpdate();
