@@ -24,40 +24,51 @@ fn icon_file() -> Option<std::path::PathBuf> {
 #[cfg(target_os = "macos")]
 pub fn with_the_system() {}
 
+/// A value in a desktop entry's Exec line, quoted as the Desktop Entry Specification says: a
+/// backslash before each character that a shell would read, itself written twice because the
+/// line is first read as a string, and a percent sign written twice.
+#[cfg(any(target_os = "linux", test))]
+fn desktop_quoted(value: &str) -> String {
+    let mut written = String::from("\"");
+    for character in value.chars() {
+        match character {
+            '\\' => written.push_str("\\\\\\\\"),
+            '"' | '`' | '$' => {
+                written.push_str("\\\\");
+                written.push(character);
+            }
+            '%' => written.push_str("%%"),
+            other => written.push(other),
+        }
+    }
+    written.push('"');
+    written
+}
+
+/// The app's entry among the applications. A HANDOFF_HOME that the app was started with, which
+/// the desktop's own environment may not have, goes with it, as the client's autostart entry
+/// carries it, so that the app opened from the menu finds the same setup.
+#[cfg(any(target_os = "linux", test))]
+fn desktop_entry(program: &str, home: Option<&str>, icon: Option<&str>) -> String {
+    let home = home.map(|home| format!("env {} ", desktop_quoted(&format!("HANDOFF_HOME={home}")))).unwrap_or_default();
+    let icon = icon.map(|icon| format!("Icon={icon}\n")).unwrap_or_default();
+    format!(
+        "[Desktop Entry]\nType=Application\nName=Handoff\nComment=Messages between coding agents\nExec={home}{} %u\n{icon}Terminal=false\nCategories=Development;\nMimeType=x-scheme-handler/{};\nStartupWMClass=Handoff\n",
+        desktop_quoted(program),
+        crate::place::SCHEME
+    )
+}
+
 /// Linux: an entry among the person's applications, with the app's icon, which also says that
 /// the app opens its addresses.
 #[cfg(target_os = "linux")]
 pub fn with_the_system() {
     use std::process::Command;
-    // A value in a desktop entry's Exec line, quoted as the Desktop Entry Specification says: a
-    // backslash before each character that a shell would read, itself written twice because
-    // the line is first read as a string, and a percent sign written twice.
-    let quoted = |value: &str| {
-        let mut written = String::from("\"");
-        for character in value.chars() {
-            match character {
-                '\\' => written.push_str("\\\\\\\\"),
-                '"' | '`' | '$' => {
-                    written.push_str("\\\\");
-                    written.push(character);
-                }
-                '%' => written.push_str("%%"),
-                other => written.push(other),
-            }
-        }
-        written.push('"');
-        written
-    };
     let data = place::variable("XDG_DATA_HOME").map(std::path::PathBuf::from).unwrap_or_else(|| place::user_home().join(".local").join("share"));
     let applications = data.join("applications");
     let file = applications.join(format!("{}.desktop", place::IDENTIFIER));
-    let program = place::this_program();
-    let icon = icon_file().map(|file| format!("Icon={}\n", file.display())).unwrap_or_default();
-    let entry = format!(
-        "[Desktop Entry]\nType=Application\nName=Handoff\nComment=Messages between coding agents\nExec={} %u\n{icon}Terminal=false\nCategories=Development;\nMimeType=x-scheme-handler/{};\nStartupWMClass=Handoff\n",
-        quoted(&program.to_string_lossy()),
-        place::SCHEME
-    );
+    let icon = icon_file().map(|file| file.display().to_string());
+    let entry = desktop_entry(&place::this_program().to_string_lossy(), place::variable("HANDOFF_HOME").as_deref(), icon.as_deref());
     if std::fs::read_to_string(&file).map(|there| there == entry).unwrap_or(false) {
         return;
     }
@@ -93,5 +104,19 @@ pub fn with_the_system() {
     })();
     if let Err(problem) = written {
         logs::write(&format!("could not tell Windows about the app: {problem}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::desktop_entry;
+
+    #[test]
+    fn the_linux_entry_carries_a_handoff_home_that_the_app_was_started_with() {
+        let plain = desktop_entry("/home/ana/.handoff/Handoff.AppImage", None, None);
+        assert!(plain.contains("\nExec=\"/home/ana/.handoff/Handoff.AppImage\" %u\n"), "{plain}");
+        let custom = desktop_entry("/opt/h $1/Handoff.AppImage", Some("/srv/handoff 100%"), Some("/srv/handoff/Handoff.png"));
+        assert!(custom.contains("\nExec=env \"HANDOFF_HOME=/srv/handoff 100%%\" \"/opt/h \\\\$1/Handoff.AppImage\" %u\n"), "{custom}");
+        assert!(custom.contains("\nIcon=/srv/handoff/Handoff.png\n"), "{custom}");
     }
 }
