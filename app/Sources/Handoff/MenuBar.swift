@@ -1,5 +1,5 @@
-// The menu of the menu bar item: what waits for the person, and a few things to do. Each group
-// shows at most a few rows, of one short line each, so the menu stays small.
+// The menu of the menu bar item: what waits for the person, and a few things to do. Each channel
+// is a group of its own, and each group shows a few short lines, so the menu stays small.
 
 import SwiftUI
 
@@ -11,10 +11,18 @@ struct MenuList: Equatable {
     let thread: String
   }
 
+  /// A channel as a group of its own, like a short report: its two ends, how it stands since
+  /// when, its messages, and its newest one.
+  struct Channel: Equatable {
+    let title: String
+    let report: [String]
+    let latest: Row
+  }
+
   static let rows = 3
 
   /// The channels that this Mac's agents hold, newest first.
-  var channels: [Row] = []
+  var channels: [Channel] = []
   var moreChannels = 0
   /// The other conversations with unread messages, newest first.
   var unread: [Row] = []
@@ -28,8 +36,7 @@ struct MenuList: Equatable {
   init(conversations: [Conversation], requests waiting: [Person], update state: UpdateState, now: Date) {
     let channels = conversations.filter(\.channel)
     let unread = conversations.filter { !$0.channel && $0.unread > 0 }
-    // In Channels a dot marks the ones with unread messages. Everything in Unread has some.
-    self.channels = channels.prefix(Self.rows).map { Row(text: ($0.unread > 0 ? "● " : "") + line($0, now), thread: $0.id) }
+    self.channels = channels.prefix(Self.rows).map { channel($0, now) }
     moreChannels = max(0, channels.count - Self.rows)
     self.unread = unread.prefix(Self.rows).map { Row(text: line($0, now), thread: $0.id) }
     moreUnread = max(0, unread.count - Self.rows)
@@ -41,26 +48,52 @@ struct MenuList: Equatable {
   /// "N more in Handoff…" under a group that has more than it shows.
   static func more(_ count: Int) -> String { "\(count) more in Handoff…" }
 
-  /// The menu's lines between Open Handoff and the actions, in order, for the test state.
+  /// The menu's lines of what waits, from the channels to the contact requests, for the test state.
   var lines: [String] {
     let group = { (title: String, rows: [Row], more: Int) in rows.isEmpty ? [] : [title] + rows.map(\.text) + (more > 0 ? [Self.more(more)] : []) }
-    return group("Channels", channels, moreChannels) + group("Unread", unread, moreUnread)
-      + requests + (moreRequests > 0 ? [Self.more(moreRequests)] : []) + (update.map { [$0] } ?? [])
+    return channels.flatMap { [$0.title] + $0.report + [$0.latest.text] } + (moreChannels > 0 ? [Self.more(moreChannels)] : [])
+      + group("Unread", unread, moreUnread) + requests + (moreRequests > 0 ? [Self.more(moreRequests)] : [])
   }
+}
+
+/// A channel's group, as a short report:
+///   Claude Code ↔ Codex
+///   Active · opened 2h ago                       Idle after a day without a message
+///   6 messages · 1 unread · expires in 30 days   the relay keeps a message 30 days
+///   Last from Codex: Updated draft · 31m ago     opens the channel
+private func channel(_ conversation: Conversation, _ now: Date) -> MenuList.Channel {
+  let last = conversation.last
+  let idle = Int(max(0, now.timeIntervalSince(last.date)) / 86_400)
+  let days = { (n: Int) in n == 1 ? "1 day" : "\(n) days" }
+  let state = "\(idle < 1 ? "Active" : "Idle \(days(idle))") · opened \(ago(Date(timeIntervalSince1970: conversation.started / 1000), now))"
+  let counts = [conversation.messages == 1 ? "1 message" : "\(conversation.messages) messages", conversation.unread > 0 ? "\(conversation.unread) unread" : nil, "expires in \(days(max(0, 30 - idle)))"]
+  // The sender: one of the person's AIs by its program, or the other person by name.
+  let ours = last.from.email == last.to.email || !last.incoming
+  let sender = ours ? (last.from.agent.map { aiName(program: nil, agent: $0) } ?? "a removed agent") : (last.from.name.flatMap { $0.isEmpty ? nil : $0 } ?? last.from.email)
+  let newest = "Last from \(sender): \(clipped(firstLine(last), 32)) · \(ago(last.date, now))"
+  return MenuList.Channel(title: who(last), report: [state, counts.compactMap { $0 }.joined(separator: " · ")], latest: MenuList.Row(text: newest, thread: conversation.id))
+}
+
+/// "31m ago", or "just now".
+private func ago(_ date: Date, _ now: Date) -> String {
+  let short = age(date, now)
+  return short == "now" ? "just now" : "\(short) ago"
 }
 
 /// "Claude Code ↔ Grok: We moved the retries to… · 2m": who, the first line of the newest
 /// message, and how long ago it came.
 private func line(_ conversation: Conversation, _ now: Date) -> String {
-  let message = conversation.last
-  let first: String
+  "\(who(conversation.last)): \(clipped(firstLine(conversation.last), 40)) · \(age(conversation.last.date, now))"
+}
+
+/// The first line of a message's text, or its title, or that it cannot be shown.
+private func firstLine(_ message: Message) -> String {
   switch message.content {
-  case .held: first = "Can't be shown"
+  case .held: return "Can't be shown"
   case .open(let title, let text):
     let lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
-    first = lines.first { !$0.isEmpty } ?? title
+    return lines.first { !$0.isEmpty } ?? title
   }
-  return "\(who(message)): \(clipped(first, 40)) · \(age(message.date, now))"
 }
 
 /// The two AIs of a conversation between the person's own agents, without their devices, else the other person.
@@ -87,22 +120,40 @@ struct MenuContent: View {
     SwiftUI.Section {
       Button("Open Handoff") { AppDelegate.showWindow() }
     }
-    // Who is signed in, and which Handoff this is.
+    // Who is signed in, which Handoff this is, and a newer one: installed from here once the app
+    // knows of it, else looked for.
     SwiftUI.Section {
       if let email = model.email { Text(verbatim: email) }
       Text(verbatim: "Handoff \(AppModel.version)")
+      if let update = list.update {
+        Button(update) { Task { await model.installUpdate() } }
+      } else {
+        Button("Check for Updates…") {
+          show(.settings)
+          Task { await model.checkForUpdates() }
+        }
+      }
     }
-    if !list.channels.isEmpty {
-      SwiftUI.Section("Channels") { rows(list.channels, more: list.moreChannels) }
+    // Each channel is a group: its ends as the header, then a short report, then its newest message.
+    ForEach(list.channels, id: \.latest.thread) { channel in
+      SwiftUI.Section(channel.title) {
+        ForEach(channel.report, id: \.self) { line in Text(verbatim: line) }
+        Button(channel.latest.text) {
+          model.selectedThread = channel.latest.thread
+          show(.conversations)
+        }
+      }
+    }
+    if list.moreChannels > 0 {
+      SwiftUI.Section { Button(MenuList.more(list.moreChannels)) { show(.conversations) } }
     }
     if !list.unread.isEmpty {
       SwiftUI.Section("Unread") { rows(list.unread, more: list.moreUnread) }
     }
-    if !list.requests.isEmpty || list.update != nil {
+    if !list.requests.isEmpty {
       SwiftUI.Section {
         ForEach(list.requests, id: \.self) { request in Button(request) { show(.people) } }
         if list.moreRequests > 0 { Button(MenuList.more(list.moreRequests)) { show(.people) } }
-        if let update = list.update { Button(update) { Task { await model.installUpdate() } } }
       }
     }
     SwiftUI.Section {

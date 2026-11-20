@@ -71,7 +71,7 @@ interface Seen {
   loginItemOff: boolean;
   /** Where the app stands with a newer release: "unknown", "available 9.9.9", "installed 9.9.9", "failed: …". */
   update: string;
-  /** The menu bar item's menu, line by line, between Open Handoff and its actions. */
+  /** The menu bar item's menu: what waits, line by line, from Channels to the contact requests. */
   menu: string[];
   /** Where Export logs put the file, or "". */
   exportedLogs: string;

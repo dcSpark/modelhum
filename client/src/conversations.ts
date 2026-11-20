@@ -8,8 +8,9 @@
 //
 //   handoff conversations --json
 //     { "conversations": CONVERSATION[] }                      newest first
-//     CONVERSATION = { "id": "thr_…", "messages": 3, "unread": 1, "channel": false, "last": MESSAGE & { "preview": string | null } }
-//     channel is true for a channel that an agent here holds an end of (rule A-21).
+//     CONVERSATION = { "id": "thr_…", "messages": 3, "unread": 1, "channel": false, "started": 1700000000000, "last": MESSAGE & { "preview": string | null } }
+//     channel is true for a channel that an agent here holds an end of (rule A-21). started is
+//     when its first message that this machine knows was sent, in milliseconds.
 //
 //   handoff conversations <thread-id> --json
 //     { "id": "thr_…", "messages": (MESSAGE & { "body": string | null })[] }      oldest first
@@ -176,7 +177,7 @@ function preview(text: string): string {
 }
 
 type Described = ReturnType<typeof described>;
-type Listed = { id: string; messages: number; unread: number; channel: boolean; last: Described & { preview: string | null } };
+type Listed = { id: string; messages: number; unread: number; channel: boolean; started: number; last: Described & { preview: string | null } };
 type Shown = Described & { body: string | null };
 
 /** What a sender or the relay wrote, which is everything here but times and counts, without what changes what a terminal shows. */
@@ -329,6 +330,7 @@ export async function conversations(args: Args): Promise<void> {
         messages: messages.length,
         unread: messages.filter((s) => s.one.reader !== undefined && s.one.info.state !== "read").length,
         channel: channels.has(id),
+        started: messages[0]!.at,
         last: { ...described(last), preview: body === null ? null : preview(body) },
       };
     });
