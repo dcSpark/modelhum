@@ -1,4 +1,5 @@
-//   - The title and text are encrypted with AES-256-GCM under a key made for that one message.
+//   - The title and text, and the version of Handoff that sealed them, are encrypted with
+//     AES-256-GCM under a key made for that one message.
 //   - That key is encrypted for each of the two agents with HPKE (RFC 9180) in its base mode,
 //     with X25519, HKDF-SHA256, and AES-128-GCM. The tests check it against the RFC's values.
 //   - The signature is Ed25519.
@@ -213,11 +214,18 @@ export interface Content {
   body: string;
 }
 
+/**
+ * The version of Handoff that sealed a message, which the sender signs with what it wrote. It is
+ * for the person, in the Handoff app, and no command shows it to an AI. One line of at most 40
+ * characters that are safe to show: "0.11.0", or "dev" for a build from source.
+ */
+export const CLIENT = /^[0-9A-Za-z.+-]{1,40}$/;
+
 /** A message as the relay holds it. Each field is base64url. */
 export interface Sealed {
-  v: 3;
+  v: 4;
   nonce: string;
-  /** The title, a line break, and the text, encrypted under the message's own key. */
+  /** The version of Handoff that sealed it, the title, and the text, each after a line break but the first, encrypted under the message's own key. */
   text: string;
   /** That key, encrypted for the agent the message is for and for the agent that sends it. */
   keyTo: string;
@@ -228,19 +236,20 @@ export interface Sealed {
 
 const KEY_INFO = Buffer.from("handoff message key v2");
 
-const envelopeBytes = (e: Envelope) => Buffer.from(`handoff message v3\n${e.id}\n${e.thread}\n${e.from}\n${e.to}\n${e.toBox}\n${e.re ?? ""}\n${e.at}\n`);
+const envelopeBytes = (e: Envelope) => Buffer.from(`handoff message v4\n${e.id}\n${e.thread}\n${e.from}\n${e.to}\n${e.toBox}\n${e.re ?? ""}\n${e.at}\n`);
 
 const signedBytes = (e: Envelope, s: Omit<Sealed, "signature">) => Buffer.concat([envelopeBytes(e), Buffer.from(`${s.v}\n${s.nonce}\n${s.text}\n${s.keyTo}\n${s.keyFrom}\n`)]);
 
-export function sealMessage(content: Content, envelope: Envelope, sender: AgentKeys): Sealed {
+export function sealMessage(content: Content, envelope: Envelope, sender: AgentKeys, client: string): Sealed {
   if (content.title.includes("\n")) throw new SealError("a title is one line");
+  if (!CLIENT.test(client)) throw new SealError("a version of Handoff is one line of at most 40 letters, digits and . + -");
   const key = randomBytes(32);
   const nonce = randomBytes(12);
   const aad = envelopeBytes(envelope);
   const unsigned = {
-    v: 3 as const,
+    v: 4 as const,
     nonce: b64(nonce),
-    text: b64(aead("aes-256-gcm", key, nonce, aad, Buffer.from(`${content.title}\n${content.body}`, "utf8"))),
+    text: b64(aead("aes-256-gcm", key, nonce, aad, Buffer.from(`${client}\n${content.title}\n${content.body}`, "utf8"))),
     keyTo: b64(hpkeSeal(raw(envelope.toBox), KEY_INFO, aad, key)),
     keyFrom: b64(hpkeSeal(raw(sender.box.public), KEY_INFO, aad, key)),
   };
@@ -249,7 +258,7 @@ export function sealMessage(content: Content, envelope: Envelope, sender: AgentK
 
 export function isSealed(value: unknown): value is Sealed {
   const s = value as Partial<Sealed> | null;
-  return s?.v === 3 && [s.nonce, s.text, s.keyTo, s.keyFrom, s.signature].every((part) => typeof part === "string" && /^[A-Za-z0-9_-]+$/.test(part));
+  return s?.v === 4 && [s.nonce, s.text, s.keyTo, s.keyFrom, s.signature].every((part) => typeof part === "string" && /^[A-Za-z0-9_-]+$/.test(part));
 }
 
 export const signedBy = (sealed: Sealed, envelope: Envelope, signer: string): boolean => {
@@ -257,14 +266,14 @@ export const signedBy = (sealed: Sealed, envelope: Envelope, signer: string): bo
   return ed25519Verifies(signer, signedBytes(envelope, unsigned), signature);
 };
 
-export function openMessage(sealed: Sealed, envelope: Envelope, senderSign: string, reader: KeyPair, as: "to" | "from"): Content {
+export function openMessage(sealed: Sealed, envelope: Envelope, senderSign: string, reader: KeyPair, as: "to" | "from"): { content: Content; client: string } {
   if (!signedBy(sealed, envelope, senderSign)) throw new SealError("the signature is not the sender's");
   const aad = envelopeBytes(envelope);
   const key = hpkeOpen(reader, KEY_INFO, aad, raw(as === "to" ? sealed.keyTo : sealed.keyFrom));
   const nonce = raw(sealed.nonce);
   if (nonce.length !== 12) throw new SealError("it does not open with this key");
   const plain = unaead("aes-256-gcm", key, nonce, aad, raw(sealed.text)).toString("utf8");
-  const end = plain.indexOf("\n");
-  if (end === -1) throw new SealError("it does not hold a title and a text");
-  return { title: plain.slice(0, end), body: plain.slice(end + 1) };
+  const [client = "", title, ...body] = plain.split("\n");
+  if (!CLIENT.test(client) || title === undefined) throw new SealError("it does not hold a version of Handoff, a title and a text");
+  return { content: { title, body: body.join("\n") }, client };
 }

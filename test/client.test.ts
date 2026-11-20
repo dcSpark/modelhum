@@ -121,7 +121,7 @@ test("a briefing arrives wrapped as data, and neither the inbox nor the relay sh
   assert.match(await ana.ok(["inbox", "--sent"]), new RegExp(`${id}  to bob@acme.test/bob/main  delivered`));
   for (const who of [ana, bob]) {
     const held = await asked(who.config().agents.main!.token, `/v1/messages/${id}`);
-    assert.match(held, /"sealed":\{"v":3/);
+    assert.match(held, /"sealed":\{"v":4/);
     assert.doesNotMatch(held, /CANARY|Billing|backfill/);
   }
 
@@ -903,6 +903,24 @@ test("P-13: the client gives the Handoff app the conversations of this machine's
   const none = await ana.run(["channels", `thr_${"0".repeat(26)}`, "--json"]);
   assert.equal(none.code, 3);
   await ana.ok(["--as", "main", "read", id]);
+});
+
+test("P-23: a message carries the version of Handoff that sent it, which the app shows and no agent reads", async () => {
+  type Listed = { conversations: { id: string; last: { id: string; client: string | null } }[]; clients: { device: string; client: string; at: number }[] };
+  const older = await bob.sendRaw("desk", "ana@acme.test", { title: "From an older Handoff", body: "Which version am I?" }, undefined, "0.9.9");
+  const listed = JSON.parse(await ana.ok(["channels", "--json"])) as Listed;
+  assert.equal(listed.conversations.find((c) => c.last.id === older)!.last.client, "0.9.9");
+  assert.deepEqual(listed.clients.find((c) => c.device === "bob@acme.test/bob")?.client, "0.9.9", "the newest message from Bob's computer says which version it runs");
+  const one = JSON.parse(await ana.ok(["channels", listed.conversations.find((c) => c.last.id === older)!.id, "--json"])) as { messages: { client: string | null }[] };
+  assert.deepEqual(one.messages.map((m) => m.client), ["0.9.9"]);
+
+  // What a client from source sends says "dev". An AI that reads the message sees none of it.
+  const reply = messageId(await ana.ok(["--as", "main", "send", "--re", older], "This one is from source."));
+  assert.equal((JSON.parse(await ana.ok(["channels", "--json"])) as Listed).clients.find((c) => c.device === "ana@acme.test/ana")?.client, "dev");
+  const read = await ana.ok(["--as", "main", "read", older]);
+  assert.match(read, /Which version am I\?/);
+  assert.doesNotMatch(read, /0\.9\.9/);
+  assert.doesNotMatch(await bob.ok(["read", reply]), /\bdev\b/);
 });
 
 test("P-13: a person at a terminal reads this machine's conversations as plain text, which no agent program and no pipe gets", async () => {

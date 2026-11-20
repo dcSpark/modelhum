@@ -31,6 +31,7 @@ import {
   type ClientStatus,
   type ContactList,
   type ChannelEnd,
+  type ClientVersion,
   type Conversation,
   type Hook,
   type InviteCode,
@@ -78,6 +79,39 @@ export function here(platform: Platform, capital = false): string {
 
 /** What a person types to run the client, as the installer puts it. */
 export const CLIENT = "~/.handoff/bin/handoff";
+
+/**
+ * Whether the version `version` of Handoff is older than `than`. A build from source ("dev")
+ * is older than nothing, and nothing is older than it.
+ */
+export function isOlder(version: string, than: string): boolean {
+  const parts = (v: string): number[] | null => {
+    const numbers = (v.split("-")[0] ?? "").split(".");
+    return numbers.length === 3 && numbers.every((n) => /^\d+$/.test(n)) ? numbers.map(Number) : null;
+  };
+  const [a, b] = [parts(version), parts(than)];
+  if (a === null || b === null) return false;
+  for (let at = 0; at < 3; at++) if (a[at] !== b[at]) return a[at]! < b[at]!;
+  return false;
+}
+
+/**
+ * What the app says of the version of Handoff on a computer (rule P-23). `version` is null when no
+ * message from that computer opened here, and `mine` is the version on the computer the app runs
+ * on, to compare with. `label` is the version, or that it is not known. `words` is all of it in
+ * one line: "Handoff 0.11.0", "Handoff 0.9.9, older", or that it is not known. `help` is what the
+ * person reads on hover.
+ */
+export function versionSaid(version: string | null, mine: string | null, platform: Platform): { label: string; words: string; older: boolean; help: string } {
+  if (version === null) {
+    const label = "Handoff version not known";
+    return { label, words: label, older: false, help: `It shows once a message from this computer opens on ${here(platform)}.` };
+  }
+  const label = `Handoff ${version}`;
+  const older = mine !== null && isOlder(version, mine);
+  if (!older) return { label, words: label, older, help: `The newest message from this computer came from Handoff ${version}.` };
+  return { label, words: `${label}, older`, older, help: `${here(platform, true)} has Handoff ${mine}. To update that computer, run handoff update there.` };
+}
 
 // ---- what the client says when it gives no answer --------------------------------------------
 
@@ -714,6 +748,8 @@ export interface State {
   conversations: Conversation[];
   /** This computer's ends of channels, newest first. A channel with both ends here has two. */
   channels: ChannelEnd[];
+  /** The version of Handoff on each computer that a message here came from (rule P-23). */
+  clients: ClientVersion[];
   /** The channel or the conversation on show. A channel's id is the thread id of its conversation. */
   selectedThread: string | null;
   /** The messages of the one on show, oldest first, with all of their text. */
@@ -792,6 +828,7 @@ export class AppModel {
     name: null,
     conversations: [],
     channels: [],
+    clients: [],
     selectedThread: null,
     messages: [],
     channelsProblem: null,
@@ -1008,6 +1045,22 @@ export class AppModel {
       .filter((agent) => !known.has(agent.address))
       .map((agent) => ({ device: agent.device, name: agent.agent, address: agent.address, here: false, program: null, unread: null, default: agent.default, deviceDefault: agent.deviceDefault }));
     return [...local, ...elsewhere];
+  }
+
+  /**
+   * The version of Handoff on a computer: this computer's own, or else the one that the newest
+   * message from that computer carries. Null when no message from it opened on this computer.
+   */
+  handoffVersion(email: string, device: string): string | null {
+    const status = this.state.status;
+    if (status?.setUp === true && device === status.device && email.toLowerCase() === (status.email ?? "").toLowerCase()) return status.version;
+    const address = `${email}/${device}`.toLowerCase();
+    return this.state.clients.find((known) => known.device.toLowerCase() === address)?.client ?? null;
+  }
+
+  /** What the app says of the version of Handoff on a computer, next to this computer's own. */
+  versionSaid(email: string, device: string): ReturnType<typeof versionSaid> {
+    return versionSaid(this.handoffVersion(email, device), this.state.status?.version ?? null, this.platform);
   }
 
   /** The agents by device, with this computer's device first. */
@@ -1275,10 +1328,10 @@ export class AppModel {
    * cannot give them, what was on show stays, with the reason.
    */
   async loadChannels(): Promise<void> {
-    if (!this.hasAgentHere) return this.set({ conversations: [], channels: [], messages: [], selectedThread: null, channelsProblem: null });
+    if (!this.hasAgentHere) return this.set({ conversations: [], channels: [], clients: [], messages: [], selectedThread: null, channelsProblem: null });
     const listed = await this.json(channelsListed, ["channels", "--json"]);
     if (!listed.ok) return this.set({ channelsProblem: problemText(listed.why, this.platform) });
-    this.set({ conversations: listed.value.conversations, channels: listed.value.channels, channelsProblem: null });
+    this.set({ conversations: listed.value.conversations, channels: listed.value.channels, clients: listed.value.clients, channelsProblem: null });
     // The first in the list is on show until the person picks another or closes it, and once the one on show is gone.
     const shown = this.channelList;
     const selected = this.state.selectedThread;
@@ -1380,6 +1433,7 @@ export class AppModel {
         people: { contacts: [], incoming: [], outgoing: [] },
         conversations: [],
         channels: [],
+        clients: [],
         messages: [],
         selectedThread: null,
         channelsProblem: null,

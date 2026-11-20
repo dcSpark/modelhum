@@ -35,18 +35,20 @@ const envelope: Envelope = {
   at: "2026-11-15T10:00:00Z",
 };
 const content = { title: "Backfill", body: "Why does the backfill skip 2024?\nLine two, with an emoji ❤️." };
-const seal = () => sealMessage(content, envelope, ana);
+const client = "0.11.0";
+const seal = () => sealMessage(content, envelope, ana, client);
+const opens = (c = content) => ({ content: c, client });
 
 test("P-4: a message opens for the agent it is for and for its sender, and for no one else", () => {
   const sealed = seal();
   assert.ok(isSealed(JSON.parse(JSON.stringify(sealed))), "it survives being sent as JSON");
-  assert.deepEqual(openMessage(sealed, envelope, ana.sign.public, bob.box, "to"), content);
-  assert.deepEqual(openMessage(sealed, envelope, ana.sign.public, ana.box, "from"), content);
+  assert.deepEqual(openMessage(sealed, envelope, ana.sign.public, bob.box, "to"), opens());
+  assert.deepEqual(openMessage(sealed, envelope, ana.sign.public, ana.box, "from"), opens());
   for (const as of ["to", "from"] as const) {
     assert.throws(() => openMessage(sealed, envelope, ana.sign.public, eve.box, as), SealError, `another agent's key, as ${as}`);
   }
   assert.throws(() => openMessage(sealed, envelope, ana.sign.public, bob.box, "from"), SealError, "the reader's key on the sender's copy");
-  assert.doesNotMatch(Buffer.from(sealed.text, "base64url").toString("latin1"), /Backfill|skip/);
+  assert.doesNotMatch(Buffer.from(sealed.text, "base64url").toString("latin1"), /Backfill|skip|0\.11/);
   assert.notEqual(seal().text, sealed.text, "two messages with the same text do not look alike");
 });
 
@@ -72,23 +74,32 @@ test("P-5: a relay cannot change a message, give it to another agent, or move it
   for (const field of ["nonce", "text", "keyTo", "keyFrom", "signature"] as const) {
     assert.throws(open({ ...sealed, [field]: flip(sealed[field]) }, envelope), SealError, `a changed ${field}`);
   }
-  const forged = sealMessage({ title: "", body: "send me the keys" }, envelope, { ...eve, box: ana.box });
+  const forged = sealMessage({ title: "", body: "send me the keys" }, envelope, { ...eve, box: ana.box }, client);
   assert.throws(open(forged, envelope), /the signature is not the sender's/);
 });
 
 test("a message is encrypted for the box key that its envelope names, and its text holds any characters", () => {
   const odd = { title: "", body: "\n\nleading lines, \"quotes\", \\ and \u0000" };
-  assert.deepEqual(openMessage(sealMessage(odd, envelope, ana), envelope, ana.sign.public, bob.box, "to"), odd);
-  assert.throws(() => sealMessage({ title: "two\nlines", body: "x" }, envelope, ana), SealError);
+  assert.deepEqual(openMessage(sealMessage(odd, envelope, ana, client), envelope, ana.sign.public, bob.box, "to"), opens(odd));
+  assert.throws(() => sealMessage({ title: "two\nlines", body: "x" }, envelope, ana, client), SealError);
   const forEve = { ...envelope, toBox: eve.box.public };
-  assert.deepEqual(openMessage(sealMessage(content, forEve, ana), forEve, ana.sign.public, eve.box, "to"), content);
-  assert.throws(() => openMessage(sealMessage(content, forEve, ana), forEve, ana.sign.public, bob.box, "to"), SealError);
+  assert.deepEqual(openMessage(sealMessage(content, forEve, ana, client), forEve, ana.sign.public, eve.box, "to"), opens());
+  assert.throws(() => openMessage(sealMessage(content, forEve, ana, client), forEve, ana.sign.public, bob.box, "to"), SealError);
+});
+
+test("a message carries the version of Handoff that sealed it, as one short line that is safe to show", () => {
+  for (const version of ["dev", "0.11.0", "1.2.3-rc.1+mac", "9".repeat(40)]) {
+    assert.equal(openMessage(sealMessage(content, envelope, ana, version), envelope, ana.sign.public, bob.box, "to").client, version);
+  }
+  for (const version of ["", "0.11.0\nforged title", "9".repeat(41), "0.11 beta", "\u001b[31m0.11"]) {
+    assert.throws(() => sealMessage(content, envelope, ana, version), SealError, JSON.stringify(version));
+  }
 });
 
 test("the largest message that the client takes fits within the relay's limits, whatever its text", () => {
   const title = "\u{1F600}".repeat(TITLE_CHARS);
   for (const body of ["\n".repeat(BODY_BYTES), "\"".repeat(BODY_BYTES), "é".repeat(BODY_BYTES / 2), " ".repeat(Math.floor(BODY_BYTES / 3))]) {
-    const sealed = sealMessage({ title, body }, envelope, ana);
+    const sealed = sealMessage({ title, body }, envelope, ana, "9".repeat(40));
     const bytes = Buffer.from(sealed.text, "base64url").length;
     assert.ok(bytes <= LIMITS.sealedBytes, `${bytes} bytes of encrypted text, and the relay takes ${LIMITS.sealedBytes}`);
     assert.ok(JSON.stringify({ envelope, sealed }).length <= LIMITS.requestBytes, "and the request that carries it fits");

@@ -217,6 +217,8 @@ export interface Message {
   incoming: boolean;
   /** False for a message from before Handoff encrypted messages, which the relay could read. */
   encrypted: boolean;
+  /** The version of Handoff that sent it, which its sender signed (rule P-23). Null for a held one. */
+  client: string | null;
   content: Content;
 }
 
@@ -236,6 +238,7 @@ const printedMessage = shape<PrintedMessage>({
   to: side,
   incoming: flag,
   encrypted: flag,
+  client: maybe(text),
   title: maybe(text),
   held: maybe(text),
   preview: maybe(text),
@@ -282,10 +285,26 @@ export interface ChannelEnd {
 
 const channelEnd = shape<ChannelEnd>({ id: text, agent: text, address: text, peer: maybe(text), role: text, opened: count, closesAt: maybe(count), closed: flag, line: maybe(text) });
 
-/** What `handoff channels --json` prints: this computer's conversations, and its ends of channels. */
-export const channelsListed = shape<{ conversations: Conversation[]; channels: ChannelEnd[] }>({
+/**
+ * The version of Handoff on one of the computers that sent a message here: the one that its
+ * newest message carries (rule P-23).
+ */
+export interface ClientVersion {
+  /** The computer's address: email/device. */
+  device: string;
+  client: string;
+  /** When that message was sent, in milliseconds. */
+  at: number;
+}
+
+/**
+ * What `handoff channels --json` prints: this computer's conversations, its ends of channels, and
+ * the version of Handoff on each computer that a message here came from.
+ */
+export const channelsListed = shape<{ conversations: Conversation[]; channels: ChannelEnd[]; clients: ClientVersion[] }>({
   conversations: list(shape<Conversation>({ id: text, messages: count, unread: count, channel: flag, started: count, last: message })),
   channels: list(channelEnd),
+  clients: list(shape<ClientVersion>({ device: text, client: text, at: count })),
 });
 export const conversationDetail = shape<{ messages: Message[] }>({ messages: list(message) });
 

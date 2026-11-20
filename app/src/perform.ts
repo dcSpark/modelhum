@@ -222,7 +222,7 @@ export function seen(model: AppModel): Record<string, unknown> {
     device: status?.device ?? "",
     unread: model.unread,
     conversations: state.conversations.map((c) => ({ ...shown(c.last), id: c.id, messages: c.messages, unread: c.unread, with: counterpart(c.last) })),
-    messages: state.messages.map((m) => ({ ...shown(m), id: m.id, from: m.from.address, to: m.to.address, incoming: m.incoming, encrypted: m.encrypted })),
+    messages: state.messages.map((m) => ({ ...shown(m), id: m.id, from: m.from.address, to: m.to.address, incoming: m.incoming, encrypted: m.encrypted, client: m.client ?? "" })),
     // This computer's ends of channels, as the client lists them, each with the group that Channels
     // lists its channel in: active, waiting, idle or closed.
     channels: state.channels.map((end) => ({ id: end.id, agent: end.agent, peer: end.peer, role: end.role, state: findChannel(channels, end.id)?.state ?? "" })),
@@ -230,7 +230,8 @@ export function seen(model: AppModel): Record<string, unknown> {
     contacts: state.people.contacts.map((c) => ({ email: c.email, verified: c.verified ?? false, agents: (c.agents ?? []).map((a) => ({ address: a.address, default: a.default })) })),
     incoming: state.people.incoming.map((c) => ({ email: c.email, verified: c.verified ?? false })),
     outgoing: state.people.outgoing.map((c) => c.email),
-    devices: model.devices.map((d) => ({ name: d.name, thisComputer: d.thisComputer, agents: d.agents.map((a) => a.name) })),
+    // Each device with what Devices says of its version of Handoff (rule P-23).
+    devices: model.devices.map((d) => ({ name: d.name, thisComputer: d.thisComputer, agents: d.agents.map((a) => a.name), handoff: model.versionSaid(status?.email ?? state.email ?? "", d.name).words })),
     agents: model.agentRows.map((a) => ({ name: a.name, device: a.device, address: a.address, here: a.here, program: a.program ?? "", default: a.default, deviceDefault: a.deviceDefault })),
     hooks: (status?.hooks ?? []).map((h) => ({ program: h.program, on: h.on })),
     programs: model.programsHere,

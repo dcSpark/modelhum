@@ -3,8 +3,8 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { AppModel, menuLines, menuList } from "../app/src/model.ts";
-import type { Conversation, Side } from "../app/src/types.ts";
+import { AppModel, isOlder, menuLines, menuList } from "../app/src/model.ts";
+import type { ClientStatus, Conversation, Side } from "../app/src/types.ts";
 import { doInNode, fakeClerk, standIn, windowBuilt, windowServer, type WindowServer } from "./app-backend.ts";
 import { eventually, findChrome, launch, type Browser } from "./browser.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
@@ -58,12 +58,12 @@ interface Seen {
   conversations: (Shown & { id: string; messages: number; unread: number; with: string })[];
   /** This Mac's ends of channels, as the client lists them, each with the group that Channels lists its channel in. */
   channels: { id: string; agent: string; peer: string | null; role: "opened" | "joined"; state: "active" | "waiting" | "idle" | "closed" }[];
-  messages: (Shown & { id: string; from: string; to: string; incoming: boolean; encrypted: boolean })[];
+  messages: (Shown & { id: string; from: string; to: string; incoming: boolean; encrypted: boolean; client: string })[];
   channelsProblem: string;
   contacts: { email: string; verified: boolean; agents: { address: string; default: boolean }[] }[];
   incoming: { email: string; verified: boolean }[];
   outgoing: string[];
-  devices: { name: string; thisComputer: boolean; agents: string[] }[];
+  devices: { name: string; thisComputer: boolean; agents: string[]; handoff: string }[];
   agents: { name: string; device: string; address: string; here: boolean; program: string; default: boolean | null; deviceDefault: boolean | null }[];
   hooks: { program: string; on: boolean }[];
   programs: string[];
@@ -174,7 +174,7 @@ after(async () => {
  * Draws the window in headless Chrome after one action, on a section, and saves the picture
  * under `name` when SHOTS is set. Gives what the action ended with, and the picture.
  */
-async function drawn(who: Machine, token: string, name: string, section: string, action: string[], extra: Record<string, string> = {}): Promise<{ code: number; err: string; seen: Seen; picture: Buffer }> {
+async function drawn(who: Machine, token: string, name: string, section: string, action: string[], extra: Record<string, string> = {}): Promise<{ code: number; err: string; seen: Seen; picture: Buffer; text: string }> {
   browser ??= launch(chrome!);
   served ??= windowServer();
   const page = await (await browser).open((await served).page(environment(who, token, extra), section, action), { width: 1040, height: 680 });
@@ -183,13 +183,14 @@ async function drawn(who: Machine, token: string, name: string, section: string,
   await new Promise((resolve) => setTimeout(resolve, 150));
   const ended = await page.run<{ code: number; err: string; seen: Seen }>("window.__handoff");
   const picture = await page.shot();
+  const text = await page.run<string>("document.body.innerText");
   assert.deepEqual(page.problems, [], `${name}: the window reported a problem`);
   await page.close();
   if (SHOTS) {
     mkdirSync(SHOTS, { recursive: true });
     writeFileSync(join(SHOTS, `${name}.png`), picture);
   }
-  return { ...ended, picture };
+  return { ...ended, picture, text };
 }
 
 async function step(who: Machine, token: string, name: string, action: string, ...values: string[]): Promise<Seen> {
@@ -239,7 +240,7 @@ test("signed in, the app shows the person's agents on this computer's device, an
   await ana.ok(["agents", "add", "codex"]);
   const second = await press(ana, anaToken(), "show");
   assert.deepEqual(second.agents.map((a) => [a.address, a.program, a.default]), [["ana@acme.test/ana/claude", "claude", true], ["ana@acme.test/ana/codex", "codex", false]]);
-  assert.deepEqual(second.devices, [{ name: "ana", thisComputer: true, agents: ["claude", "codex"] }]);
+  assert.deepEqual(second.devices, [{ name: "ana", thisComputer: true, agents: ["claude", "codex"], handoff: "Handoff dev" }]);
   assert.deepEqual(second.prompts, ["claude", "codex", "grok", "muse", "openclaw", "hermes"], "the install lines for the six programs come from the relay");
 
   const renamed = await press(ana, anaToken(), "rename-agent", "ana/codex", "codex-laptop");
@@ -309,7 +310,7 @@ test("devices: the person sets this computer up in the app, and approves another
   assert.deepEqual([devices.onboarding, devices.sheet], [false, ""]);
   // Devices says which AI each address reaches. This computer has one, so there is nothing to choose.
   assert.deepEqual(devices.routes, ["hal@acme.test → Claude Code on hal", "hal@acme.test/hal → Claude Code (only AI)"]);
-  assert.deepEqual(devices.devices, [{ name: "hal", thisComputer: true, agents: ["claude"] }]);
+  assert.deepEqual(devices.devices, [{ name: "hal", thisComputer: true, agents: ["claude"], handoff: "Handoff dev" }]);
   const adding = await step(hal, token(), "devices-2-add-device", "open-add-device");
   assert.equal(adding.sheet, "addDevice");
 
@@ -325,7 +326,11 @@ test("devices: the person sets this computer up in the app, and approves another
   assert.match(await box.ok(["setup"], undefined, ssh), /Ready\. You are hal@acme\.test\/box\/claude /);
 
   const listed = await step(hal, token(), "devices-5-box-listed", "show");
-  assert.deepEqual(listed.devices, [{ name: "hal", thisComputer: true, agents: ["claude"] }, { name: "box", thisComputer: false, agents: ["claude"] }]);
+  // No message from the other computer opened here, so its version of Handoff is not known (rule P-23).
+  assert.deepEqual(listed.devices, [
+    { name: "hal", thisComputer: true, agents: ["claude"], handoff: "Handoff dev" },
+    { name: "box", thisComputer: false, agents: ["claude"], handoff: "Handoff version not known" },
+  ]);
   assert.deepEqual(listed.routes, ["hal@acme.test → Claude Code on hal", "hal@acme.test/hal → Claude Code (only AI)", "hal@acme.test/box → Claude Code (only AI)"]);
   assert.equal((await step(hal, token(), "devices-6-add-an-ai", "open-add-ai")).sheet, "addAI");
   const lasting = await press(hal, token(), "make-ai-code", "never");
@@ -406,7 +411,7 @@ test("the app lists the person's agents that this computer holds no key for, and
   rmSync(dan.home, { recursive: true, force: true });
   const after = await press(dan, token(), "show");
   assert.deepEqual(byAddress(after), [["dan@acme.test/dan/claude", false, ""]], "the app lists it, and this computer does not hold it");
-  assert.deepEqual(after.devices, [{ name: "dan", thisComputer: false, agents: ["claude"] }]);
+  assert.deepEqual(after.devices, [{ name: "dan", thisComputer: false, agents: ["claude"], handoff: "Handoff version not known" }]);
 
   assert.equal((await asPerson(token(), "/v1/agents", { device: "laptop", agent: "codex" })).status, 201);
   assert.deepEqual(byAddress(await press(dan, token(), "show")), [["dan@acme.test/dan/claude", false, ""], ["dan@acme.test/laptop/codex", false, ""]]);
@@ -462,6 +467,10 @@ test("conversations: the app shows what this computer's agents exchanged, decryp
     ["ana@acme.test/ana/claude", "bob@acme.test/bob/main", "Backfill", text, false, true, ""],
     ["bob@acme.test/bob/main", "ana@acme.test/ana/claude", "", "They were migrated by hand.", true, true, ""],
   ]);
+  // Each message says which version of Handoff sent it, and Devices says which one this computer
+  // has (rule P-23). A client run from its source is "dev".
+  assert.deepEqual(thread.messages.map((m) => m.client), ["dev", "dev"]);
+  assert.deepEqual(thread.devices.map((d) => [d.name, d.handoff]), [["ana", "Handoff dev"]]);
 
   const held = await run(ana, "", ["--do", "thread", seen.conversations[0]!.id]);
   assert.equal(held.code, 0, held.err);
@@ -498,7 +507,10 @@ test("settings: the person chooses the default agents, and renames and removes a
   const defaults = (seen: Seen) => seen.agents.map((a) => [`${a.device}/${a.name}`, a.default, a.deviceDefault]);
 
   const start = await press(eva, token(), "show");
-  assert.deepEqual(start.devices, [{ name: "eva", thisComputer: true, agents: ["claude", "codex"] }, { name: "laptop", thisComputer: false, agents: ["claude"] }]);
+  assert.deepEqual(start.devices, [
+    { name: "eva", thisComputer: true, agents: ["claude", "codex"], handoff: "Handoff dev" },
+    { name: "laptop", thisComputer: false, agents: ["claude"], handoff: "Handoff version not known" },
+  ]);
   assert.deepEqual(defaults(start), [["eva/claude", true, true], ["eva/codex", false, false], ["laptop/claude", false, true]]);
 
   assert.deepEqual(defaults(await press(eva, token(), "default-agent", "eva/codex")), [["eva/claude", false, true], ["eva/codex", true, false], ["laptop/claude", false, true]]);
@@ -517,7 +529,7 @@ test("settings: the person chooses the default agents, and renames and removes a
 
   assert.deepEqual((await press(eva, token(), "rename-device", "laptop", "travel")).devices.map((d) => d.name), ["studio", "travel"]);
   const removed = await press(eva, token(), "remove-device", "travel");
-  assert.deepEqual(removed.devices, [{ name: "studio", thisComputer: true, agents: ["claude", "codex"] }]);
+  assert.deepEqual(removed.devices, [{ name: "studio", thisComputer: true, agents: ["claude", "codex"], handoff: "Handoff dev" }]);
   assert.deepEqual(defaults(removed), [["studio/claude", true, false], ["studio/codex", false, true]]);
   const own = await run(eva, token(), ["--do", "remove-device", "studio"]);
   assert.equal(own.code, 3);
@@ -564,6 +576,28 @@ test("the tray carries the number of unread messages and of requests that wait",
   assert.deepEqual(busy.tray, { title: "1", tooltip: "Handoff: 1 unread message" });
 });
 
+test("P-23: each computer shows the version of Handoff that its newest message came from, and one older than this computer's is marked", () => {
+  const model = new AppModel(standIn(environment(machine("vic"), ""), { mode: "window", section: null, action: null }));
+  model.set({
+    status: { setUp: true, device: "studio", email: "ana@acme.test", version: "0.12.0" } as ClientStatus,
+    clients: [
+      { device: "ana@acme.test/studio", client: "0.1.0", at: 4 },
+      { device: "Bob@Acme.test/bob", client: "0.13.0", at: 3 },
+      { device: "ana@acme.test/laptop", client: "0.11.0", at: 2 },
+      { device: "ana@acme.test/laptop", client: "0.9.0", at: 1 },
+    ],
+  });
+  const words = (email: string, device: string) => model.versionSaid(email, device).words;
+  assert.deepEqual(
+    [words("ana@acme.test", "studio"), words("ana@acme.test", "laptop"), words("bob@acme.test", "bob"), words("ana@acme.test", "travel")],
+    ["Handoff 0.12.0", "Handoff 0.11.0, older", "Handoff 0.13.0", "Handoff version not known"],
+  );
+  assert.deepEqual(
+    [isOlder("0.9.9", "0.12.0"), isOlder("0.12.0", "0.12.0"), isOlder("0.12.0-rc.1", "0.12.0"), isOlder("dev", "0.12.0"), isOlder("0.12.0", "dev")],
+    [true, false, false, false, false],
+  );
+});
+
 test("the tray's menu: each channel is a group that reads as a short report, at most three show, and each computer that asks to join has a row", () => {
   const now = Date.UTC(2026, 10, 20, 12);
   const [minute, hour, day] = [60_000, 3_600_000, 86_400_000];
@@ -571,7 +605,7 @@ test("the tray's menu: each channel is a group that reads as a short report, at 
   const [claude, codex, bob] = [side("ana@acme.test", "Ana", "claude"), side("ana@acme.test", "Ana", "codex"), side("bob@acme.test", "Bob Lee", "main")];
   const conversation = (id: string, channel: boolean, messages: number, unread: number, started: number, at: number, from: Side, to: Side, text: string): Conversation => ({
     id, messages, unread, channel, started,
-    last: { id: `msg_${id}`, thread: id, at, state: "delivered", from, to, incoming: to.email === "ana@acme.test", encrypted: true, content: { title: "", text } },
+    last: { id: `msg_${id}`, thread: id, at, state: "delivered", from, to, incoming: to.email === "ana@acme.test", encrypted: true, client: "dev", content: { title: "", text } },
   });
   const list = menuList(
     [
@@ -657,10 +691,11 @@ test("after an update, the app shows what the Handoff plugin asks of the person 
 
 test("the window draws each section, and the sign-in screen", { skip: onlyWithPictures }, async () => {
   for (const section of ["channels", "devices", "people", "settings"]) {
-    const { code, err, picture, seen } = await drawn(ana, anaToken(), `section-${section}`, section, ["show"]);
+    const { code, err, picture, seen, text } = await drawn(ana, anaToken(), `section-${section}`, section, ["show"]);
     assert.equal(code, 0, `${section}: ${err}`);
     assert.equal(seen.section, section);
     assert.ok(picture.length > 20_000, `${section} is more than an empty window`);
+    if (section === "devices") assert.match(text, /Handoff dev/);
   }
   // A run for a picture uses nobody's sign-in, and its sign-in screen says so.
   const refused = await drawn(machine("sol"), "", "sign-in-refused", "channels", ["sign-in"]);

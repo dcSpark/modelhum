@@ -41,7 +41,7 @@ import {
 } from "./model.ts";
 import { SignInSheet } from "./signin-view.tsx";
 import type { JoinRequest, Person } from "./types.ts";
-import { BrandMark, Card, ComputerMark, CopyBox, Drawn, Empty, Icon, Menu, Page, Pill, Question, Sheet, Spinner, StepNumber, Switch, useModel, VerifiedMark, WorksWith } from "./ui.tsx";
+import { BrandMark, Card, ComputerMark, CopyBox, Drawn, Empty, Icon, Menu, Page, Pill, Question, Sheet, Spinner, StepNumber, Switch, useModel, VerifiedMark, VersionLabel, WorksWith } from "./ui.tsx";
 
 export function Root() {
   const { model, state } = useModel();
@@ -373,7 +373,7 @@ type DeviceChange = { kind: "renameAgent" | "removeAgent"; agent: AgentRow } | {
 
 /** A computer: its name, and its AIs, which are renamed and removed from their menus. On this computer, also the AIs found here that have no agent yet. */
 function DeviceSection({ device, change }: { device: DeviceGroup; change: (wanted: DeviceChange) => void }) {
-  const { model } = useModel();
+  const { model, state } = useModel();
   const found = device.thisComputer ? model.unconnectedHere : [];
   return (
     <div className="column" style={{ gap: 10 }}>
@@ -385,6 +385,7 @@ function DeviceSection({ device, change }: { device: DeviceGroup; change: (wante
           {device.name}
         </span>
         {device.thisComputer && <Pill text={here(model.platform, true)} tone="good" />}
+        <VersionLabel email={state.status?.email ?? state.email ?? ""} device={device.name} />
         <span className="spacer" />
         {/* The client makes these changes as one of this computer's agents, and does not remove the device it is on. Another machine does that. */}
         {model.hasAgentHere && (

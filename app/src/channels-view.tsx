@@ -34,7 +34,7 @@ import {
 } from "./model.ts";
 import { PROGRAM_ICONS } from "./program-icons.ts";
 import type { Conversation, Message, Side } from "./types.ts";
-import { Drawn, Empty, Icon, Pill, Question, Sheet, useContextMenu, useModel, when } from "./ui.tsx";
+import { Drawn, Empty, Icon, Pill, Question, Sheet, useContextMenu, useModel, VersionLabel, when } from "./ui.tsx";
 
 /** What the person asked to remove from this computer, while they confirm it. */
 interface Removal {
@@ -353,8 +353,8 @@ function DetailPanel({ children }: { children: ReactNode }) {
   );
 }
 
-/** One end in the detail's header: its AI's mark and name, its computer, and whose it is for someone else's. */
-function EndView({ mark, name, computer, owner, address }: { mark: ReactNode; name: string; computer: string; owner: string | null; address: string }) {
+/** One end in the detail's header: its AI's mark and name, its computer, whose it is for someone else's, and the version of Handoff on its computer (rule P-23). */
+function EndView({ mark, name, computer, owner, email, address }: { mark: ReactNode; name: string; computer: string; owner: string | null; email: string; address: string }) {
   return (
     <div className="end-view" title={address}>
       {mark}
@@ -368,6 +368,7 @@ function EndView({ mark, name, computer, owner, address }: { mark: ReactNode; na
         </span>
       )}
       {owner !== null && <span className="cut small tertiary">{owner}</span>}
+      <VersionLabel email={email} device={computer} />
     </div>
   );
 }
@@ -413,7 +414,7 @@ function Facts({ facts }: { facts: Fact[] }) {
 function ChannelDetail({ channel, messages, close, remove }: { channel: ChannelItem; messages: Message[]; close: () => void; remove: () => void }) {
   const { model } = useModel();
   const now = Date.now();
-  const end = (side: ChannelSide) => <EndView mark={<ProgramMark program={side.program ?? side.agent} size={28} />} name={sideAI(side)} computer={side.device} owner={sideOwner(side)} address={side.address} />;
+  const end = (side: ChannelSide) => <EndView mark={<ProgramMark program={side.program ?? side.agent} size={28} />} name={sideAI(side)} computer={side.device} owner={sideOwner(side)} email={side.email} address={side.address} />;
   const conversation = channel.conversation;
   const expires = channelExpires(channel);
   const word = channel.openedHere ? "Closed" : "Left";
@@ -504,7 +505,7 @@ function ConversationDetail({ conversation, messages, remove }: { conversation: 
         <Icon name="person" size={28} />
       </span>
     );
-    return <EndView mark={mark} name={sideName(side, last)} computer={side.device ?? ""} owner={own ? null : side.email} address={side.address} />;
+    return <EndView mark={mark} name={sideName(side, last)} computer={side.device ?? ""} owner={own ? null : side.email} email={side.email} address={side.address} />;
   };
   return (
     <DetailPanel>
@@ -589,7 +590,7 @@ function progress(message: Message): { text: string; tone: "accent" | "tertiary"
   return { text: "Waiting", tone: "tertiary" };
 }
 
-/** A message on the timeline: its title or first line, who sent it to whom, and whether it was read. Clicked, it opens to all of its text. */
+/** A message on the timeline: its title or first line, who sent it to whom, the version of Handoff that sent it (rule P-23), and whether it was read. Clicked, it opens to all of its text. */
 function MessageEntry({ message }: { message: Message }) {
   const [open, setOpen] = useState(false);
   const held = "held" in message.content;
@@ -613,6 +614,7 @@ function MessageEntry({ message }: { message: Message }) {
         </span>
         <span className="cut secondary" style={{ fontSize: 12 }}>
           {sideName(message.from, message)} → {sideName(message.to, message)}
+          {message.client !== null && ` · Handoff ${message.client}`}
         </span>
       </button>
       {open && (

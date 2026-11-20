@@ -103,6 +103,21 @@ export function Pill({ text, tone = "tertiary", title }: { text: string; tone?: 
   );
 }
 
+/**
+ * The version of Handoff on a computer, and a mark when it is older than the one on the computer
+ * the app runs on (rule P-23). A computer's version is known once a message from it opens here.
+ */
+export function VersionLabel({ email, device }: { email: string; device: string }) {
+  const { model } = useModel();
+  const said = model.versionSaid(email, device);
+  return (
+    <span className="row tertiary" style={{ gap: 6, fontSize: 12 }} title={said.help}>
+      <span className="cut">{said.label}</span>
+      {said.older && <Pill text="older" tone="warn" />}
+    </span>
+  );
+}
+
 export function VerifiedMark({ verified }: { verified: boolean | null }) {
   if (verified === true) return <Pill text="Signed in" tone="good" />;
   if (verified === false) return <Pill text="Not verified" tone="warn" />;
