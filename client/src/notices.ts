@@ -381,13 +381,14 @@ const watchLog = () => join(home(), "watch.log");
 /**
  * Ends a watcher that runs. launchd and systemd do that themselves. On Windows nothing else does.
  * watch.json keeps the pid of a watcher that has stopped, and Windows gives pids out again, so
- * the process is ended only while the watcher's heartbeat is fresh and the process is still a
- * handoff watch.
+ * on Windows the process is ended only while its command line is still a handoff watch, also when
+ * its heartbeat is old, as it is while the relay cannot be reached. Elsewhere, where only its
+ * heartbeat tells, only while the heartbeat is fresh.
  */
 function stopWatcher(): void {
   const state = readWatch();
-  if (!state || !alive(state.pid) || Date.now() - state.heartbeat >= STALE_MS) return;
-  if (platform() === "win32" && !isWatcherCommandLine(commandLineOf(state.pid))) return;
+  if (!state || !alive(state.pid)) return;
+  if (platform() === "win32" ? !isWatcherCommandLine(commandLineOf(state.pid)) : Date.now() - state.heartbeat >= STALE_MS) return;
   try {
     process.kill(state.pid);
   } catch {

@@ -57,6 +57,8 @@
 #   HANDOFF_HOME           where the client keeps its state (default: ~\.handoff)
 #   HANDOFF_DOWNLOAD_BASE  a folder or an address that holds one release's files, for testing.
 #                          When set, nothing else is tried.
+#   HANDOFF_UPDATING       1, set by handoff update. The install then keeps update-pending until
+#                          every file is in place, so that handoff update finishes it if it stops
 
 param(
   [string]$Join = "",
@@ -237,6 +239,16 @@ function Install-Handoff([string]$Join, [string]$Harness) {
       }
     }
     try {
+    # An update, as handoff update starts this, notes which release it is putting in place, until
+    # every file is in place. handoff update finds the note, and finishes an install that stopped
+    # partway even when the client already says it is the new version, as with install.sh.
+    $pending = Join-Path $Dir "update-pending"
+    $updating = $env:HANDOFF_UPDATING -eq "1"
+    if ($updating) {
+      $mode = if ($noApp) { "cli" } else { "app" }
+      [IO.File]::WriteAllText("$pending.new", "$Version $mode`n")
+      Move-Item -LiteralPath "$pending.new" -Destination $pending -Force
+    }
     Set-Program (Join-Path $tmp $asset) (Join-Path $Dir "bin\handoff.exe")
     # The skills as checked against the release. The client gives them to a program that gets an
     # agent later, such as one installed after this ran, so that it knows Handoff (rule A-20).
@@ -273,8 +285,10 @@ function Install-Handoff([string]$Join, [string]$Harness) {
     if ((Test-Present @((Join-Path $UserHome ".claude"))) -or $Harness -eq "claude") { $skills += Install-Skill ".claude\skills" }
     if ((Test-Present @((Join-Path $UserHome ".codex"), (Join-Path $UserHome ".agents"), (Join-Path $UserHome ".grok"), (Join-Path $config "muse"), (Join-Path $UserHome ".openclaw"))) -or ($Harness -and $Harness -ne "claude" -and $Harness -ne "hermes")) { $skills += Install-Skill ".agents\skills" }
     if ((Test-Present @((Join-Path $UserHome ".hermes"))) -or $Harness -eq "hermes") { $skills += Install-Skill ".hermes\skills" }
+    # Every file is in place. Joining, below, is the client's, which has a lock of its own.
+    if ($updating) { Remove-Item -LiteralPath $pending -Force -ErrorAction SilentlyContinue }
     } finally {
-      # The files are in place. Joining, below, is the client's, which has a lock of its own.
+      # The files are in place, unless this ended partway, when the note stays for the next update.
       $lock.Dispose()
     }
 

@@ -119,7 +119,9 @@ export async function update(args: Args): Promise<void> {
     writeFileSync(file, script, { mode: 0o700 });
     const hasApp = (!process.env.HANDOFF_NO_APP || process.env.HANDOFF_NO_APP === "0") && (pending?.app ?? appProgram() !== null);
     // The installer is told which release to install, so that it is the one that was found.
-    const env = { ...process.env, HANDOFF_VERSION: `v${latest}`, HANDOFF_UPDATE_FROM: start ?? "", HANDOFF_HOME: home(), HANDOFF_NO_APP: hasApp ? "0" : "1" };
+    // HANDOFF_UPDATING says that this is an update, for install.ps1: Windows keeps no variable
+    // whose value is empty, as HANDOFF_UPDATE_FROM is when no client was installed.
+    const env = { ...process.env, HANDOFF_VERSION: `v${latest}`, HANDOFF_UPDATE_FROM: start ?? "", HANDOFF_UPDATING: "1", HANDOFF_HOME: home(), HANDOFF_NO_APP: hasApp ? "0" : "1" };
     const [command, args] = windows ? ["powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file]] : ["sh", [file]];
     const ran = spawnSync(command!, args as string[], { env, encoding: "utf8", timeout: INSTALL_MINUTES * 60_000, windowsHide: true });
     if (ran.status !== 0) {
