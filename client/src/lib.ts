@@ -7,6 +7,7 @@ import { homedir, hostname, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type KeyPair, type PublicKeys, type Statement } from "./seal.ts";
 import { codexPluginOn, dropSharedSkills, SHARED_SKILL_PROGRAMS, sharedSkills } from "./codex.ts";
+import { claudePluginOn } from "./claude.ts";
 
 // Set at build time with --define. Unset when the source runs directly.
 declare const HANDOFF_DEFAULT_RELAY: string | undefined;
@@ -338,9 +339,9 @@ const SKILLS = [
  * kept, so that a program that came after the install knows Handoff once it has an agent here
  * (rule A-20). A skill that is there already stays as it is. The program that runs this command
  * is left out: it runs Handoff already, and may have the skills from elsewhere, such as a plugin,
- * which a second copy would repeat. Codex with Handoff's plugin on is left out too, because the
- * plugin has the skills. `missing` names the programs that have no handoff skill and could not
- * get it, because this machine keeps no copy.
+ * which a second copy would repeat. Claude Code or Codex with Handoff's plugin on is left out
+ * too, because the plugin has the skills. `missing` names the programs that have no handoff skill
+ * and could not get it, because this machine keeps no copy.
  */
 export function giveSkill(programs: string[]): { given: string[]; missing: string[] } {
   const given: string[] = [];
@@ -348,7 +349,7 @@ export function giveSkill(programs: string[]): { given: string[]; missing: strin
   const running = harness();
   for (const program of new Set(programs)) {
     const folder = SKILL_FOLDERS[program];
-    if (!folder || program === running || (program === "codex" && codexPluginOn())) continue;
+    if (!folder || program === running || (program === "codex" && codexPluginOn()) || (program === "claude" && claudePluginOn())) continue;
     let gave = false;
     for (const { name, kept } of SKILLS) {
       const file = join(homedir(), folder, name, "SKILL.md");
@@ -377,6 +378,27 @@ export function tidyCodexSkills(): string | null {
   const running = harness();
   if (programsHere().some((program) => SHARED_SKILL_PROGRAMS.includes(program)) || (running !== null && SHARED_SKILL_PROGRAMS.includes(running))) return null;
   return dropSharedSkills() ? sharedSkills() : null;
+}
+
+/**
+ * Writes the copies of the Handoff skills that the installer kept to where this program reads
+ * skills, also over older ones. Claude Code gets them so when the Handoff plugin cannot be on
+ * there, because the installer then left them out. Returns the folder when a file in it changed,
+ * otherwise null.
+ */
+export function putSkills(program: string): string | null {
+  const folder = SKILL_FOLDERS[program];
+  if (!folder) return null;
+  let changed = false;
+  for (const { name, kept } of SKILLS) {
+    const copy = join(home(), kept);
+    const file = join(homedir(), folder, name, "SKILL.md");
+    if (!existsSync(copy) || (existsSync(file) && readFileSync(file).equals(readFileSync(copy)))) continue;
+    mkdirSync(dirname(file), { recursive: true });
+    copyFileSync(copy, file);
+    changed = true;
+  }
+  return changed ? join(homedir(), folder) : null;
 }
 
 /** "Claude Code", "Claude Code and Codex", "Claude Code, Codex and Hermes". */

@@ -182,15 +182,16 @@ export function runCodex(program: string, words: string[]): { ok: boolean; outpu
 }
 
 /**
- * Removes the Handoff skills from ~/.agents/skills, where Codex lists them a second time next to
- * its plugin's. Only a SKILL.md whose name is that skill's goes, and its folder too when nothing
- * else is left in it. The caller makes sure that no other program here reads that folder.
- * Returns whether it removed any.
+ * Removes the Handoff skills from a skills folder, ~/.agents/skills by default, where Codex lists
+ * them a second time next to its plugin's. Claude Code's plugin uses it for ~/.claude/skills. Only
+ * a SKILL.md whose name is that skill's goes, and its folder too when nothing else is left in it.
+ * The caller makes sure that no other program here reads that folder. Returns whether it removed
+ * any.
  */
-export function dropSharedSkills(): boolean {
+export function dropSharedSkills(skills = sharedSkills()): boolean {
   let dropped = false;
   for (const name of SKILL_NAMES) {
-    const folder = join(sharedSkills(), name);
+    const folder = join(skills, name);
     const file = join(folder, "SKILL.md");
     let text: string;
     try {

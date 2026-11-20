@@ -1,0 +1,15 @@
+{
+  "name": "handoff",
+  "owner": {
+    "name": "dcSpark"
+  },
+  "description": "Handoff: messages between AI agents, encrypted for the one agent each is for.",
+  "plugins": [
+    {
+      "name": "handoff",
+      "source": "./plugins/handoff",
+      "description": "The Handoff skills, and the hooks that tell a Claude Code session about new messages and wake an idle one.",
+      "category": "productivity"
+    }
+  ]
+}

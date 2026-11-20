@@ -1,6 +1,6 @@
 #!/bin/sh
-# Makes the Handoff plugin for Codex in plugins/handoff from the files that it shares with the rest
-# of the repository, so that each of them has one source:
+# Makes the Handoff plugin for Claude Code and Codex in plugins/handoff from the files that it
+# shares with the rest of the repository, so that each of them has one source:
 #
 #   skill/SKILL.md                      -> plugins/handoff/skills/handoff/SKILL.md
 #   skill/create-channel-here.SKILL.md  -> plugins/handoff/skills/create-channel-here/SKILL.md
@@ -13,8 +13,9 @@
 #       writes those copies into plugins/handoff. Run it after a change to a skill or to the icon,
 #       and commit what it changes. A test fails while the copies differ from their sources.
 #   sh build-plugin.sh <version> <archive>
-#       packs the marketplace (.agents/plugins/marketplace.json and plugins/handoff), with the
-#       copies made from their sources and <version> in the plugin's manifest, into <archive>, a
+#       packs the marketplace (.agents/plugins/marketplace.json for Codex,
+#       .claude-plugin/marketplace.json for Claude Code, and plugins/handoff), with the copies made
+#       from their sources and <version> in both of the plugin's manifests, into <archive>, a
 #       .tar.gz. It does not change the repository. The release does this, and the installers
 #       unpack the archive into ~/.handoff/plugin.
 set -eu
@@ -59,17 +60,20 @@ fi
 
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-mkdir -p "$stage/.agents/plugins" "$stage/plugins/handoff"
+mkdir -p "$stage/.agents/plugins" "$stage/.claude-plugin" "$stage/plugins/handoff"
 cp .agents/plugins/marketplace.json "$stage/.agents/plugins/marketplace.json"
-cp -R plugins/handoff/.codex-plugin plugins/handoff/hooks "$stage/plugins/handoff/"
+cp .claude-plugin/marketplace.json "$stage/.claude-plugin/marketplace.json"
+cp -R plugins/handoff/.codex-plugin plugins/handoff/.claude-plugin plugins/handoff/hooks "$stage/plugins/handoff/"
 copies "$stage/plugins/handoff"
-manifest="$stage/plugins/handoff/.codex-plugin/plugin.json"
-sed "s/^  \"version\": \"[^\"]*\",\$/  \"version\": \"$version\",/" plugins/handoff/.codex-plugin/plugin.json > "$manifest"
-if ! grep -q "^  \"version\": \"$version\",\$" "$manifest"; then
-  echo "build-plugin.sh: could not put the version in $manifest" >&2
-  exit 1
-fi
+for program in .codex-plugin .claude-plugin; do
+  manifest="$stage/plugins/handoff/$program/plugin.json"
+  sed "s/^  \"version\": \"[^\"]*\",\$/  \"version\": \"$version\",/" "plugins/handoff/$program/plugin.json" > "$manifest"
+  if ! grep -q "^  \"version\": \"$version\",\$" "$manifest"; then
+    echo "build-plugin.sh: could not put the version in $manifest" >&2
+    exit 1
+  fi
+done
 mkdir -p "$(dirname "$archive")"
 # COPYFILE_DISABLE keeps macOS's tar from adding its own ._ files.
-COPYFILE_DISABLE=1 tar -czf "$archive" -C "$stage" .agents plugins
+COPYFILE_DISABLE=1 tar -czf "$archive" -C "$stage" .agents .claude-plugin plugins
 echo "built $archive (version $version)"

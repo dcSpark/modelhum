@@ -116,7 +116,9 @@ test("the release's archive holds the marketplace, with the release's version, a
   const manifest = json(join(unpacked, "plugins", "handoff", ".codex-plugin", "plugin.json"));
   assert.deepEqual(manifest, { ...json(join(PLUGIN, ".codex-plugin", "plugin.json")), version: "9.8.7" });
   for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(unpacked, "plugins", "handoff", "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"));
-  assert.deepEqual(readdirSync(join(unpacked, "plugins", "handoff")).sort(), [".codex-plugin", "assets", "hooks", "skills"]);
+  // Claude Code's manifest and marketplace are in it too (test/claude-plugin.test.ts).
+  assert.deepEqual(readdirSync(join(unpacked, "plugins", "handoff")).sort(), [".claude-plugin", ".codex-plugin", "assets", "hooks", "skills"]);
+  assert.deepEqual(readdirSync(unpacked).sort(), [".agents", ".claude-plugin", "plugins"]);
   assert.equal(readdirSync(unpacked).some((name) => name.startsWith("._")), false, "no files of macOS's own");
 
   const refused = (() => {
@@ -276,7 +278,8 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
   placePlugin(ida);
   rmSync(join(ida.userHome, ".codex"), { recursive: true });
   assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }), "");
-  assert.equal(await ida.ok(["plugin", "install"], undefined, { PATH: codex.path }), "Codex is not on this machine, so there is nothing to change.\n");
+  assert.equal(await ida.ok(["plugin", "install"], undefined, { PATH: codex.path }), "Found neither Claude Code nor Codex on this machine, so there is nothing to change.\n");
+  assert.equal(await ida.ok(["plugin", "install", "--only", "codex"], undefined, { PATH: codex.path }), "Codex is not on this machine, so there is nothing to change.\n");
   assert.deepEqual(codex.calls(ida), []);
 
   // Codex without its command on PATH: the person gets the two commands.
