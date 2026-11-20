@@ -328,8 +328,8 @@ test("handoff plugin: install and update add the plugin to Claude Code with its 
   const folder = join(eve.home, "plugin");
   assert.equal(
     await eve.ok(["plugin", "update"], undefined, { PATH: PATH_WITHOUT_CLAUDE }),
-    `Did not add the Handoff plugin to Claude Code, because the claude command is not on PATH.\n\nTo add it, run:\n  claude plugin marketplace add ${folder}\n  claude plugin install handoff@handoff\n` +
-      `Put the Handoff skills in ${skills}, because Claude Code does not have them from the plugin.\n`,
+    `Did not add the Handoff plugin to Claude Code, because the claude command is not on PATH.\n\nPut the Handoff skills in ${skills}, because Claude Code does not have them from the plugin.\n\n` +
+      `To add it, run:\n  claude plugin marketplace add ${folder}\n  claude plugin install handoff@handoff\n`,
   );
   for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(claudeSkill(eve, name), "utf8"), readFileSync(join(REPO, source), "utf8"));
   assert.equal(await eve.ok(["plugin", "update"], undefined, { PATH: PATH_WITHOUT_CLAUDE }), `Did not add the Handoff plugin to Claude Code, because the claude command is not on PATH.\n\nTo add it, run:\n  claude plugin marketplace add ${folder}\n  claude plugin install handoff@handoff\n`, "skills that are there already are not written again");
@@ -379,8 +379,8 @@ test("handoff plugin: install and update add the plugin to Claude Code with its 
 
   const failed = await eve.run(["plugin", "install"], undefined, { PATH: claude.path, FAKE_CLAUDE_FAIL: "no space" });
   assert.equal(failed.code, 3);
-  assert.equal(failed.stderr, "handoff: Claude Code did not install the Handoff plugin.\nIt said: error: no space\n");
-  assert.equal(failed.stdout, `Put the Handoff skills in ${skills}, because Claude Code does not have them from the plugin.\n`);
+  assert.equal(failed.stderr, `handoff: Claude Code did not install the Handoff plugin.\n\nIt said: error: no space\n\nPut the Handoff skills in ${skills}, because Claude Code does not have them from the plugin.\n\nTo try again, run:\n  handoff plugin install --only claude\n`);
+  assert.equal(failed.stdout, "");
 
   assert.match(await eve.ok(["plugin", "install"], undefined, { PATH: claude.path }), new RegExp(`^Added the Handoff plugin 9\\.8\\.8 to Claude Code\\.\\n\\n.*\\nRemoved the Handoff skills from ${skills.replaceAll(".", "\\.")}, because the plugin has them\\.\\n`));
   assert.equal(claude.calls(eve).at(-1), "plugin install handoff@handoff");
@@ -394,7 +394,7 @@ test("handoff plugin: when the first install fails after the marketplace was add
   mkdirSync(join(hal.userHome, ".claude"), { recursive: true });
   const skills = join(hal.userHome, ".claude", "skills");
   const failed = await hal.ok(["plugin", "update"], undefined, { PATH: claude.path, FAKE_CLAUDE_FAIL_INSTALL: "no space" });
-  assert.equal(failed, `Put the Handoff skills in ${skills}, because Claude Code does not have them from the plugin.\nClaude Code did not install the Handoff plugin.\nIt said: error: no space\n`);
+  assert.equal(failed, `Claude Code did not install the Handoff plugin.\n\nIt said: error: no space\n\nPut the Handoff skills in ${skills}, because Claude Code does not have them from the plugin.\n\nTo try again, run:\n  handoff plugin install --only claude\n`);
   assert.deepEqual(claude.calls(hal), [`plugin marketplace add ${join(hal.home, "plugin")}`, "plugin install handoff@handoff", "plugin marketplace remove handoff"]);
   assert.equal(json(settingsOf(hal)).extraKnownMarketplaces.handoff, undefined, "no marketplace is left that looks like a removed plugin");
   assert.match(await hal.ok(["plugin", "update"], undefined, { PATH: claude.path }), new RegExp(`^Added the Handoff plugin 9\\.8\\.7 to Claude Code\\.\\n\\n.*\\nRemoved the Handoff skills from ${skills.replaceAll(".", "\\.")}, because the plugin has them\\.\\n`));
@@ -420,7 +420,7 @@ test("handoff plugin: a marketplace from another source is kept, and install fro
   const fromClaude = await fay.ok(["plugin", "install"], undefined, { PATH: claude.path, CLAUDECODE: "1" });
   assert.equal(fromClaude, `Claude Code gets the Handoff plugin from dcSpark/handoff, so ${join(fay.home, "plugin")} was not added.\nClaude Code updated the Handoff plugin from where it gets it.\n`);
   assert.deepEqual(claude.calls(fay), ["plugin update handoff@handoff"]);
-  assert.equal(await fay.ok(["plugin", "install", "--harness", "grok"], undefined, { PATH: claude.path }), "Grok takes no plugin, so nothing changed.\nIt has the Handoff skills as files.\n");
+  assert.equal(await fay.ok(["plugin", "install", "--harness", "grok"], undefined, { PATH: claude.path }), "Grok takes no plugin, so nothing changed.\n\nIt has the Handoff skills as files.\n");
   assert.equal((await fay.run(["plugin", "install", "--only", "grok"])).code, 1);
 });
 
@@ -525,7 +525,7 @@ test("without the claude command, the skills go into the skills folder of the pr
   const work = join(jo.userHome, ".claude-work");
   mkdirSync(work, { recursive: true });
   const said = await jo.ok(["plugin", "update", "--only", "claude"], undefined, { PATH: PATH_WITHOUT_CLAUDE, CLAUDE_CONFIG_DIR: work });
-  assert.ok(said.endsWith(`\nPut the Handoff skills in ${join(work, "skills")}, because Claude Code does not have them from the plugin.\n`), said);
+  assert.ok(said.includes(`\n\nPut the Handoff skills in ${join(work, "skills")}, because Claude Code does not have them from the plugin.\n\n`), said);
   assert.ok(existsSync(join(work, "skills", "handoff", "SKILL.md")));
   assert.equal(existsSync(join(jo.userHome, ".claude", "skills")), false);
 });

@@ -400,8 +400,8 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
 
   const failed = await ida.run(["plugin", "install"], undefined, { PATH: codex.path, FAKE_CODEX_FAIL: "no network" });
   assert.equal(failed.code, 3);
-  assert.equal(failed.stderr, "handoff: Codex did not install the Handoff plugin.\nIt said: error: no network\n");
-  assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path, FAKE_CODEX_FAIL: "no network" }), "Codex did not install the Handoff plugin.\nIt said: error: no network\n");
+  assert.equal(failed.stderr, "handoff: Codex did not install the Handoff plugin.\n\nIt said: error: no network\n\nTo try again, run:\n  handoff plugin install --only codex\n");
+  assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path, FAKE_CODEX_FAIL: "no network" }), "Codex did not install the Handoff plugin.\n\nIt said: error: no network\n\nTo try again, run:\n  handoff plugin install --only codex\n");
 
   assert.equal((await ida.run(["plugin", "remove"])).code, 1);
 });
@@ -411,7 +411,7 @@ test("handoff plugin: a first install that failed is tried again at the next upd
   const codex = fakeCodex();
   placePlugin(rae);
   mkdirSync(join(rae.userHome, ".codex"));
-  assert.equal(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path, FAKE_CODEX_FAIL_ADD: "busy" }), "Codex did not install the Handoff plugin.\nIt said: error: busy\n");
+  assert.equal(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path, FAKE_CODEX_FAIL_ADD: "busy" }), "Codex did not install the Handoff plugin.\n\nIt said: error: busy\n\nTo try again, run:\n  handoff plugin install --only codex\n");
   assert.match(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path }), /^Added the Handoff plugin /);
   assert.deepEqual(codex.calls(rae), [`plugin marketplace add ${join(rae.home, "plugin")}`, "plugin add handoff@handoff", "plugin add handoff@handoff"]);
   writeFileSync(config(rae), readFileSync(config(rae), "utf8").replace(/\n\[plugins\."handoff@handoff"\]\nenabled = true\n/, "\n"));

@@ -72,7 +72,7 @@ export async function plugin(args: Args): Promise<void> {
   // step, so it does each program here, as the installers give each program its skills.
   const running = harness();
   if (asked && named === undefined && running !== null && !(TAKERS as readonly string[]).includes(running)) {
-    return out(`${PROGRAMS[running] ?? running} takes no plugin, so nothing changed.\nIt has the Handoff skills as files.`);
+    return out(`${PROGRAMS[running] ?? running} takes no plugin, so nothing changed.\n\nIt has the Handoff skills as files.`);
   }
   const one = (named ?? (asked && running !== null ? running : undefined)) as Taker | undefined;
   const programs = TAKERS.filter((program) => (one === undefined || program === one) && isHere(program));
@@ -90,6 +90,8 @@ const problemFor = (asked: boolean) => (text: string) => {
   if (asked) throw new Exit(EXIT.refused, text);
   out(text.charAt(0).toUpperCase() + text.slice(1));
 };
+
+const tryAgain = (program: Taker) => `\n\nTo try again, run:\n  handoff plugin install --only ${program}`;
 
 const noCopy = (folder: string, name: string) => `this machine has no copy of the Handoff plugin for ${name}.\nThe installer of a newer Handoff puts one in ${folder}.\n\nTo get it, run:\n  handoff update`;
 
@@ -119,7 +121,7 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
   if (registered === null) {
     const added = runProgram(codex, ["plugin", "marketplace", "add", folder]);
     if (!added.ok) {
-      problem(`Codex did not add the Handoff marketplace in ${folder}.\nIt said: ${firstLine(added.output)}`);
+      problem(`Codex did not add the Handoff marketplace in ${folder}.\n\nIt said: ${firstLine(added.output)}${tryAgain("codex")}`);
       return true;
     }
   } else if (!sameFolder(registered, folder)) {
@@ -132,7 +134,7 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
   const known = before?.enabled === true && version !== "" && cachedVersions(before.key).includes(version);
   const installed = runProgram(codex, ["plugin", "add", PLUGIN_KEY]);
   if (!installed.ok || codexPlugin()?.enabled !== true) {
-    problem(`Codex did not install the Handoff plugin.\nIt said: ${firstLine(installed.output)}`);
+    problem(`Codex did not install the Handoff plugin.\n\nIt said: ${firstLine(installed.output)}${tryAgain("codex")}`);
     return true;
   }
   recordInstall();
@@ -140,17 +142,14 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
   const hooks = dropSettingsHooks("codex");
   const numbered = version ? ` ${version}` : "";
   const changed = before?.enabled === true && version !== "" && !known;
-  if (!before?.enabled) {
-    out(`Added the Handoff plugin${numbered} to Codex.`);
-    out("\nIt gives Codex the Handoff skills, and two hooks that tell a session about new messages when it starts and at each prompt.");
-  } else if (known) {
-    out(`The Handoff plugin in Codex is up to date, at version ${version}.`);
-  } else if (version) {
-    out(`The Handoff plugin in Codex is now version ${version}.`);
-  } else {
-    out("Codex installed the Handoff plugin again, from where it gets it.");
-  }
-  if (hooks) out(`Removed the Handoff hooks from ${hooks}, because the plugin has the same hooks.`);
+  if (!before?.enabled) out(`Added the Handoff plugin${numbered} to Codex.`);
+  else if (known) out(`The Handoff plugin in Codex is up to date, at version ${version}.`);
+  else if (version) out(`The Handoff plugin in Codex is now version ${version}.`);
+  else out("Codex installed the Handoff plugin again, from where it gets it.");
+  details([
+    !before?.enabled ? "It gives Codex the Handoff skills, and two hooks that tell a session about new messages when it starts and at each prompt." : "",
+    hooks ? `Removed the Handoff hooks from ${hooks}, because the plugin has the same hooks.` : "",
+  ]);
   // The Handoff app shows the review as one line, also after it reopens from an update.
   if (!before?.enabled || hooks) {
     out("\nNew Codex sessions get the plugin.\nCodex runs the plugin's hooks only after you review them.\n\nTo trust the two Handoff hooks, run in Codex:\n  /hooks");
@@ -180,29 +179,26 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
 
   const asFiles = () => {
     const skills = putSkills("claude");
-    if (skills) out(`Put the Handoff skills in ${skills}, because Claude Code does not have them from the plugin.`);
+    return skills ? `\n\nPut the Handoff skills in ${skills}, because Claude Code does not have them from the plugin.` : "";
   };
   const claude = onPath("claude");
   if (!claude) {
     if (before?.enabled) {
       out(`The Handoff plugin in Claude Code stays at its old version, because the claude command is not on PATH.\n\nTo update it, run:\n  claude plugin update ${key}`);
     } else {
-      out(`Did not add the Handoff plugin to Claude Code, because the claude command is not on PATH.\n\nTo add it, run:\n  claude plugin marketplace add ${typed(folder)}\n  claude plugin install ${PLUGIN_KEY}`);
-      asFiles();
+      out(`Did not add the Handoff plugin to Claude Code, because the claude command is not on PATH.${asFiles()}\n\nTo add it, run:\n  claude plugin marketplace add ${typed(folder)}\n  claude plugin install ${PLUGIN_KEY}`);
     }
     return true;
   }
   if (!runsShHooks()) {
     // Without Git Bash, Claude Code on Windows runs hooks with PowerShell, which cannot run the plugin's.
-    out("Did not add the Handoff plugin to Claude Code, because Claude Code runs the plugin's hooks with Git Bash, which this computer does not have.\n\nTo add it, install Git for Windows, then run:\n  handoff plugin install --only claude");
-    if (!before?.enabled) asFiles();
+    out(`Did not add the Handoff plugin to Claude Code, because Claude Code runs the plugin's hooks with Git Bash, which this computer does not have.${before?.enabled ? "" : asFiles()}\n\nTo add it, install Git for Windows, then run:\n  handoff plugin install --only claude`);
     return true;
   }
   if (registered === null) {
     const added = runProgram(claude, ["plugin", "marketplace", "add", folder]);
     if (!added.ok) {
-      asFiles();
-      problem(`Claude Code did not add the Handoff marketplace in ${folder}.\nIt said: ${firstLine(added.output)}`);
+      problem(`Claude Code did not add the Handoff marketplace in ${folder}.\n\nIt said: ${firstLine(added.output)}${asFiles()}${tryAgain("claude")}`);
       return true;
     }
   } else if (!sameFolder(registered, folder)) {
@@ -225,30 +221,31 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
   }
   if (!done.ok || claudePlugin()?.enabled !== true) {
     if (registered === null) forgetMarketplace(claude);
-    if (!before?.enabled) asFiles();
-    problem(`Claude Code did not ${before?.enabled ? "update" : turnOn ? "turn on" : "install"} the Handoff plugin.\nIt said: ${firstLine(done.output)}`);
+    problem(`Claude Code did not ${before?.enabled ? "update" : turnOn ? "turn on" : "install"} the Handoff plugin.\n\nIt said: ${firstLine(done.output)}${before?.enabled ? "" : asFiles()}${tryAgain("claude")}`);
     return true;
   }
 
   const hooks = dropSettingsHooks("claude");
   const skills = tidyClaudeSkills();
   const numbered = version ? ` ${version}` : "";
-  if (turnOn) {
-    out(`Turned on the Handoff plugin${numbered} in Claude Code again.`);
-  } else if (!before?.enabled) {
-    out(`Added the Handoff plugin${numbered} to Claude Code.`);
-    out("\nIt gives Claude Code the Handoff skills, and hooks that tell a session about new messages when it starts and at each prompt, and wake an idle session when one arrives.");
-  } else if (known) {
-    out(`The Handoff plugin in Claude Code is up to date, at version ${version}.`);
-  } else if (version) {
-    out(`The Handoff plugin in Claude Code is now version ${version}.`);
-  } else {
-    out("Claude Code updated the Handoff plugin from where it gets it.");
-  }
-  if (hooks) out(`Removed the Handoff hooks from ${hooks}, because the plugin has the same hooks.`);
-  if (skills) out(`Removed the Handoff skills from ${skills}, because the plugin has them.`);
+  if (turnOn) out(`Turned on the Handoff plugin${numbered} in Claude Code again.`);
+  else if (!before?.enabled) out(`Added the Handoff plugin${numbered} to Claude Code.`);
+  else if (known) out(`The Handoff plugin in Claude Code is up to date, at version ${version}.`);
+  else if (version) out(`The Handoff plugin in Claude Code is now version ${version}.`);
+  else out("Claude Code updated the Handoff plugin from where it gets it.");
+  details([
+    !before?.enabled && !turnOn ? "It gives Claude Code the Handoff skills, and hooks that tell a session about new messages when it starts and at each prompt, and wake an idle session when one arrives." : "",
+    hooks ? `Removed the Handoff hooks from ${hooks}, because the plugin has the same hooks.` : "",
+    skills ? `Removed the Handoff skills from ${skills}, because the plugin has them.` : "",
+  ]);
   if (!before?.enabled) out("\nNew Claude Code sessions get the plugin.\n\nTo get it in a session that is open now, run there:\n  /reload-plugins");
   return true;
+}
+
+/** The lines under a result, after a blank line. */
+function details(lines: string[]): void {
+  const said = lines.filter((line) => line !== "");
+  if (said.length > 0) out(`\n${said.join("\n")}`);
 }
 
 /** A marketplace without the plugin looks like a plugin that the person removed, which update leaves alone, so a failed first install takes it out again. */
