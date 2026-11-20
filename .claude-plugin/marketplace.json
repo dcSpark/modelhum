@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "handoff",
-      "source": "./plugins/handoff",
+      "source": "./plugins/claude-code",
       "description": "The Handoff skills, and the hooks that tell a Claude Code session about new messages and wake an idle one.",
       "category": "productivity"
     }

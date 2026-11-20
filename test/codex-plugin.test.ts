@@ -116,8 +116,9 @@ test("the release's archive holds the marketplace, with the release's version, a
   const manifest = json(join(unpacked, "plugins", "handoff", ".codex-plugin", "plugin.json"));
   assert.deepEqual(manifest, { ...json(join(PLUGIN, ".codex-plugin", "plugin.json")), version: "9.8.7" });
   for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(unpacked, "plugins", "handoff", "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"));
-  // Claude Code's manifest and marketplace are in it too (test/claude-plugin.test.ts).
-  assert.deepEqual(readdirSync(join(unpacked, "plugins", "handoff")).sort(), [".claude-plugin", ".codex-plugin", "assets", "hooks", "skills"]);
+  assert.deepEqual(readdirSync(join(unpacked, "plugins", "handoff")).sort(), [".codex-plugin", "assets", "hooks", "skills"]);
+  // Claude Code's plugin and marketplace are in it too, in a folder of their own (test/claude-plugin.test.ts).
+  assert.deepEqual(readdirSync(join(unpacked, "plugins")).sort(), ["claude-code", "handoff"]);
   assert.deepEqual(readdirSync(unpacked).sort(), [".agents", ".claude-plugin", "plugins"]);
   assert.equal(readdirSync(unpacked).some((name) => name.startsWith("._")), false, "no files of macOS's own");
 

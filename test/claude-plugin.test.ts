@@ -1,6 +1,7 @@
 // The Handoff plugin for Claude Code: its manifest and marketplace, its hooks and the script that
 // they run, what the installer does with it, and how `handoff plugin` and `handoff notices` work
-// with it. It shares plugins/handoff with the Codex plugin (test/codex-plugin.test.ts). Every test
+// with it. It is in plugins/claude-code, next to the Codex plugin in plugins/handoff
+// (test/codex-plugin.test.ts), and has the same skills. Every test
 // has its own HOME and HANDOFF_HOME, and a stand-in for Claude Code's claude command that writes
 // what Claude Code 2.1 writes. The real ~/.claude and ~/.handoff, the real claude command, and the
 // deployed relay are never used.
@@ -15,7 +16,8 @@ import { after, test } from "node:test";
 import { BIN, BIN_ARGS, messageId, relayAndMachines } from "./harness.ts";
 
 const REPO = join(import.meta.dirname, "..");
-const PLUGIN = join(REPO, "plugins", "handoff");
+const PLUGIN = join(REPO, "plugins", "claude-code");
+const CODEX_PLUGIN = join(REPO, "plugins", "handoff");
 const SKILLS: Record<string, string> = {
   handoff: "skill/SKILL.md",
   "create-channel-here": "skill/create-channel-here.SKILL.md",
@@ -49,21 +51,29 @@ test("the marketplace lists the plugin as Claude Code reads one, and the manifes
   assert.equal(marketplace.owner.name, "dcSpark");
   assert.deepEqual(
     marketplace.plugins.map((p: Json) => [p.name, p.source]),
-    [["handoff", "./plugins/handoff"]],
+    [["handoff", "./plugins/claude-code"]],
   );
 
   const manifest = json(join(PLUGIN, ".claude-plugin", "plugin.json"));
   assert.equal(manifest.name, "handoff");
-  assert.equal(manifest.version, json(join(PLUGIN, ".codex-plugin", "plugin.json")).version, "both manifests have the same version");
+  assert.equal(manifest.version, json(join(CODEX_PLUGIN, ".codex-plugin", "plugin.json")).version, "both manifests have the same version");
   assert.equal(manifest.hooks, "./hooks/claude.json");
   assert.equal(manifest.author.name, "dcSpark");
-  // Claude Code loads skills/ by itself, and a plugin's hooks/hooks.json too, which would load Codex's hooks.
+  // Claude Code loads skills/ by itself, and a plugin's hooks/hooks.json too, next to the file that the manifest names.
   assert.equal(manifest.skills, undefined);
   assert.equal(existsSync(join(PLUGIN, "hooks", "hooks.json")), false);
   assert.deepEqual(readdirSync(join(PLUGIN, "skills")).sort(), Object.keys(SKILLS).sort());
-  for (const name of Object.keys(SKILLS)) {
-    assert.match(readFileSync(join(PLUGIN, "skills", name, "SKILL.md"), "utf8"), new RegExp(`^---\\nname: ${name}\\n`), "the name gives the skill its short command, /<name>, next to /handoff:<name>");
+  for (const [name, source] of Object.entries(SKILLS)) {
+    const text = readFileSync(join(PLUGIN, "skills", name, "SKILL.md"), "utf8");
+    assert.equal(text, readFileSync(join(REPO, source), "utf8"), `${name}: run sh build-plugin.sh and commit what it changes`);
+    assert.match(text, new RegExp(`^---\\nname: ${name}\\n`), "the name gives the skill its short command, /<name>, next to /handoff:<name>");
   }
+  // Each program has a folder of its own. Codex takes every file in its plugin's folder into the
+  // trust of the plugin's hooks, so a file of Claude Code's there would make Codex ask again.
+  assert.deepEqual(readdirSync(PLUGIN).sort(), [".claude-plugin", "hooks", "skills"]);
+  assert.deepEqual(readdirSync(join(PLUGIN, "hooks")).sort(), ["claude.json", "claude.sh"]);
+  assert.equal(existsSync(join(CODEX_PLUGIN, ".claude-plugin")), false);
+  assert.equal(readdirSync(join(CODEX_PLUGIN, "hooks")).some((name) => name.startsWith("claude")), false);
   if (process.platform !== "win32") assert.ok(statSync(join(PLUGIN, "hooks", "claude.sh")).mode & 0o100, "claude.sh can run");
 });
 
@@ -97,9 +107,11 @@ test("the plugin's hooks are the hooks that notices on writes into settings.json
 test("the release's archive has Claude Code's manifest and marketplace, with the release's version", { skip: onWindows }, () => {
   const { unpacked } = builtPlugin("v9.8.7");
   assert.deepEqual(json(join(unpacked, ".claude-plugin", "marketplace.json")), json(join(REPO, ".claude-plugin", "marketplace.json")));
-  assert.deepEqual(json(join(unpacked, "plugins", "handoff", ".claude-plugin", "plugin.json")), { ...json(join(PLUGIN, ".claude-plugin", "plugin.json")), version: "9.8.7" });
-  assert.deepEqual(json(join(unpacked, "plugins", "handoff", "hooks", "claude.json")), json(join(PLUGIN, "hooks", "claude.json")));
-  assert.ok(statSync(join(unpacked, "plugins", "handoff", "hooks", "claude.sh")).mode & 0o100);
+  assert.deepEqual(json(join(unpacked, "plugins", "claude-code", ".claude-plugin", "plugin.json")), { ...json(join(PLUGIN, ".claude-plugin", "plugin.json")), version: "9.8.7" });
+  assert.deepEqual(json(join(unpacked, "plugins", "claude-code", "hooks", "claude.json")), json(join(PLUGIN, "hooks", "claude.json")));
+  assert.ok(statSync(join(unpacked, "plugins", "claude-code", "hooks", "claude.sh")).mode & 0o100);
+  assert.deepEqual(readdirSync(join(unpacked, "plugins", "claude-code")).sort(), [".claude-plugin", "hooks", "skills"]);
+  for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(unpacked, "plugins", "claude-code", "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"));
 });
 
 /** The release's archive of the plugin, made by build-plugin.sh, unpacked into a new folder. */
@@ -233,7 +245,7 @@ const settings = read(settingsFile);
 const installed = read(installedFile);
 installed.version = 2;
 installed.plugins = installed.plugins || {};
-const versionIn = (folder) => read(path.join(folder, "plugins", "handoff", ".claude-plugin", "plugin.json")).version;
+const versionIn = (folder) => read(path.join(folder, "plugins", "claude-code", ".claude-plugin", "plugin.json")).version;
 const source = () => ((settings.extraKnownMarketplaces || {}).handoff || {}).source || {};
 switch (words.slice(0, 3).join(" ")) {
   case "plugin marketplace add": {

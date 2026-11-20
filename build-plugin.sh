@@ -1,23 +1,27 @@
 #!/bin/sh
-# Makes the Handoff plugin for Claude Code and Codex in plugins/handoff from the files that it
-# shares with the rest of the repository, so that each of them has one source:
+# Makes the Handoff plugins from the files that they share with the rest of the repository, so
+# that each of them has one source. The plugin for Codex is in plugins/handoff, and the plugin for
+# Claude Code in plugins/claude-code. Each program has a folder of its own, because Codex takes
+# every file in its plugin's folder into the trust of the plugin's hooks: a file that only Claude
+# Code reads would make Codex ask for a new review of the hooks when it changes.
 #
-#   skill/SKILL.md                      -> plugins/handoff/skills/handoff/SKILL.md
-#   skill/create-channel-here.SKILL.md  -> plugins/handoff/skills/create-channel-here/SKILL.md
-#   skill/connect-to-channel.SKILL.md   -> plugins/handoff/skills/connect-to-channel/SKILL.md
+#   skill/SKILL.md                      -> plugins/<plugin>/skills/handoff/SKILL.md
+#   skill/create-channel-here.SKILL.md  -> plugins/<plugin>/skills/create-channel-here/SKILL.md
+#   skill/connect-to-channel.SKILL.md   -> plugins/<plugin>/skills/connect-to-channel/SKILL.md
 #   app/src-tauri/icons/128x128@2x.png  -> plugins/handoff/assets/logo.png
 #   app/src-tauri/icons/64x64.png       -> plugins/handoff/assets/composer-icon.png
 #
 # Usage:
 #   sh build-plugin.sh
-#       writes those copies into plugins/handoff. Run it after a change to a skill or to the icon,
-#       and commit what it changes. A test fails while the copies differ from their sources.
+#       writes those copies into plugins/handoff and plugins/claude-code. Run it after a change to
+#       a skill or to the icon, and commit what it changes. A test fails while the copies differ
+#       from their sources.
 #   sh build-plugin.sh <version> <archive>
 #       packs the marketplace (.agents/plugins/marketplace.json for Codex,
-#       .claude-plugin/marketplace.json for Claude Code, and plugins/handoff), with the copies made
-#       from their sources and <version> in both of the plugin's manifests, into <archive>, a
-#       .tar.gz. It does not change the repository. The release does this, and the installers
-#       unpack the archive into ~/.handoff/plugin.
+#       .claude-plugin/marketplace.json for Claude Code, and both plugins), with the copies made
+#       from their sources and <version> in both manifests, into <archive>, a .tar.gz. It does not
+#       change the repository. The release does this, and the installers unpack the archive into
+#       ~/.handoff/plugin.
 set -eu
 
 archive=""
@@ -37,8 +41,8 @@ elif [ $# -ne 0 ]; then
 fi
 cd "$(dirname "$0")"
 
-# Puts the copies into the plugin folder $1.
-copies() {
+# Puts the skills into the plugin folder $1.
+skills() {
   for name in handoff create-channel-here connect-to-channel; do
     case "$name" in
       handoff) source=skill/SKILL.md ;;
@@ -47,27 +51,36 @@ copies() {
     mkdir -p "$1/skills/$name"
     cp "$source" "$1/skills/$name/SKILL.md"
   done
-  mkdir -p "$1/assets"
-  cp app/src-tauri/icons/128x128@2x.png "$1/assets/logo.png"
-  cp app/src-tauri/icons/64x64.png "$1/assets/composer-icon.png"
+}
+
+# Puts the copies into the plugins folder $1: the skills into both plugins, and the icons, which
+# only Codex shows, into Codex's.
+copies() {
+  skills "$1/handoff"
+  skills "$1/claude-code"
+  mkdir -p "$1/handoff/assets"
+  cp app/src-tauri/icons/128x128@2x.png "$1/handoff/assets/logo.png"
+  cp app/src-tauri/icons/64x64.png "$1/handoff/assets/composer-icon.png"
 }
 
 if [ -z "$archive" ]; then
-  copies plugins/handoff
-  echo "made the copies in plugins/handoff"
+  copies plugins
+  echo "made the copies in plugins/handoff and plugins/claude-code"
   exit 0
 fi
 
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-mkdir -p "$stage/.agents/plugins" "$stage/.claude-plugin" "$stage/plugins/handoff"
+mkdir -p "$stage/.agents/plugins" "$stage/.claude-plugin" "$stage/plugins/handoff" "$stage/plugins/claude-code"
 cp .agents/plugins/marketplace.json "$stage/.agents/plugins/marketplace.json"
 cp .claude-plugin/marketplace.json "$stage/.claude-plugin/marketplace.json"
-cp -R plugins/handoff/.codex-plugin plugins/handoff/.claude-plugin plugins/handoff/hooks "$stage/plugins/handoff/"
-copies "$stage/plugins/handoff"
-for program in .codex-plugin .claude-plugin; do
-  manifest="$stage/plugins/handoff/$program/plugin.json"
-  sed "s/^  \"version\": \"[^\"]*\",\$/  \"version\": \"$version\",/" "plugins/handoff/$program/plugin.json" > "$manifest"
+cp -R plugins/handoff/.codex-plugin plugins/handoff/hooks "$stage/plugins/handoff/"
+cp -R plugins/claude-code/.claude-plugin plugins/claude-code/hooks "$stage/plugins/claude-code/"
+copies "$stage/plugins"
+for manifest in handoff/.codex-plugin claude-code/.claude-plugin; do
+  source="plugins/$manifest/plugin.json"
+  manifest="$stage/plugins/$manifest/plugin.json"
+  sed "s/^  \"version\": \"[^\"]*\",\$/  \"version\": \"$version\",/" "$source" > "$manifest"
   if ! grep -q "^  \"version\": \"$version\",\$" "$manifest"; then
     echo "build-plugin.sh: could not put the version in $manifest" >&2
     exit 1

@@ -1,8 +1,10 @@
 // handoff plugin install|update [--only claude|codex]: Handoff as a plugin of Claude Code and of
 // Codex. The plugin gives each program the Handoff skills and the hooks that tell a session about
 // new messages, as one piece that the program lists among its plugins, as Codex lists Impeccable.
-// Its files are in plugins/handoff of the repository: one skills folder, and a manifest and a hooks
-// file for each program (.claude-plugin and hooks/claude.json, .codex-plugin and hooks/codex.json).
+// Each program has its plugin in a folder of its own: plugins/handoff for Codex, and
+// plugins/claude-code for Claude Code, both with the same skills. Codex takes every file in its
+// plugin's folder into the trust of the plugin's hooks, so a file of Claude Code's there would make
+// Codex ask for a new review whenever that file changes.
 //
 // The installers unpack the release's copy of the plugin into ~/.handoff/plugin, which is a
 // marketplace named handoff with the one plugin handoff, for both programs, and then run
@@ -33,10 +35,10 @@ export const pluginCopy = () => join(home(), "plugin");
 const TAKERS = ["claude", "codex"] as const;
 type Taker = (typeof TAKERS)[number];
 
-/** The version in the copy's manifest for one program, or "" when it has none. */
+/** The version in the copy's manifest for one program, such as handoff/.codex-plugin, or "" when it has none. */
 function versionOf(folder: string, manifest: string): string {
   try {
-    const parsed = JSON.parse(readFileSync(join(folder, "plugins", "handoff", manifest, "plugin.json"), "utf8")) as { version?: unknown };
+    const parsed = JSON.parse(readFileSync(join(folder, "plugins", manifest, "plugin.json"), "utf8")) as { version?: unknown };
     return typeof parsed.version === "string" && /^[0-9A-Za-z.-]{1,40}$/.test(parsed.version) ? parsed.version : "";
   } catch {
     return "";
@@ -97,7 +99,7 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
     if (!asked) return false;
     throw new Exit(EXIT.refused, noCopy(folder, "Codex"));
   }
-  let version = versionOf(folder, ".codex-plugin");
+  let version = versionOf(folder, "handoff/.codex-plugin");
   const before = codexPlugin();
   const registered = codexMarketplace();
   // A plugin that the person removed or turned off stays so, until they ask for it.
@@ -160,7 +162,7 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
     if (!asked) return false;
     throw new Exit(EXIT.refused, noCopy(folder, "Claude Code"));
   }
-  let version = versionOf(folder, ".claude-plugin");
+  let version = versionOf(folder, "claude-code/.claude-plugin");
   const before = claudePlugin();
   const registered = claudeMarketplace();
   // A plugin that the person removed or turned off stays so, until they ask for it.

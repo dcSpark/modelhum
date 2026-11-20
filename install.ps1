@@ -245,7 +245,7 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
       $tarProgram = Join-Path $env:SystemRoot "System32\tar.exe"
       if (-not (Test-Path -LiteralPath $tarProgram)) { $tarProgram = "tar.exe" }
       & $tarProgram -xzf (Join-Path $tmp "handoff-plugin.tar.gz") -C $plugin
-      $parts = @(".agents\plugins\marketplace.json", "plugins\handoff\.codex-plugin\plugin.json", ".claude-plugin\marketplace.json", "plugins\handoff\.claude-plugin\plugin.json")
+      $parts = @(".agents\plugins\marketplace.json", "plugins\handoff\.codex-plugin\plugin.json", ".claude-plugin\marketplace.json", "plugins\claude-code\.claude-plugin\plugin.json")
       if ($LASTEXITCODE -ne 0 -or ($parts | Where-Object { -not (Test-Path -LiteralPath (Join-Path $plugin $_)) })) {
         throw "handoff: the release's plugin is incomplete.`nNothing was installed."
       }

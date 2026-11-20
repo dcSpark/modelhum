@@ -288,7 +288,7 @@ if listed handoff-plugin.tar.gz; then
   mkdir "$tmp/plugin"
   tar -xzf "$tmp/handoff-plugin.tar.gz" -C "$tmp/plugin"
   if [ ! -f "$tmp/plugin/.agents/plugins/marketplace.json" ] || [ ! -f "$tmp/plugin/plugins/handoff/.codex-plugin/plugin.json" ] ||
-    [ ! -f "$tmp/plugin/.claude-plugin/marketplace.json" ] || [ ! -f "$tmp/plugin/plugins/handoff/.claude-plugin/plugin.json" ]; then
+    [ ! -f "$tmp/plugin/.claude-plugin/marketplace.json" ] || [ ! -f "$tmp/plugin/plugins/claude-code/.claude-plugin/plugin.json" ]; then
     echo "handoff: the release's plugin is incomplete." >&2
     echo "Nothing was installed." >&2
     exit 1
