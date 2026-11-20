@@ -198,7 +198,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   ///   open-add-ai                                   opens Add an AI, for the computer on show
   ///   make-ai-code <minutes>|never                  makes the code for Add an AI's line, lasting that long
   ///   cancel-codes                                  cancels every invite code that waits to be used
-  ///   select-device <device>                        shows that device in Devices
   ///
   /// The exit code is 3 when the action left a
   /// problem for the person, and 1 when the action or what it names is unknown.
@@ -276,9 +275,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     case "cancel-codes":
       await model.loadWaitingCodes()
       for code in model.waitingCodes { await model.cancelCode(code.id) }
-    case "select-device":
-      guard model.devices.contains(where: { $0.name == value(0) }) else { return unknown("no device \(value(0))") }
-      model.selectedDevice = value(0)
     default:
       return unknown("unknown action \(action)")
     }
@@ -323,8 +319,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "onboarding": model.onboarding,
       "steps": Dictionary(uniqueKeysWithValues: model.onboardingSteps.map { ($0.rawValue, model.state(of: $0).rawValue) }),
       "section": model.section.rawValue,
-      // The device that Devices shows, and the sheet on show over it: addDevice, approve, or "".
-      "selectedDevice": model.shownDevice?.name ?? "",
+      // "Who your addresses reach" in Devices, line by line, and the sheet on show over Devices:
+      // addDevice, approve, addAI, or "".
+      "routes": model.email.map { email in routes(email: email, devices: model.devices).map(\.line) } ?? [],
       "sheet": model.devicesSheet?.rawValue ?? "",
       // The line in Add an AI for the first program, with its code, and the codes that wait.
       "aiLine": model.aiCode.flatMap { code in model.config?.install.map { addAILine(install: $0.command, code: code.code, relay: model.relay) } } ?? "",

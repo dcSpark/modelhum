@@ -86,8 +86,8 @@ interface Seen {
   steps: Partial<Record<"signIn" | "thisMac" | "otherComputers" | "people", "done" | "current" | "later">>;
   /** The section the window shows once the setup screen is gone. */
   section: string;
-  /** The device that Devices shows, this Mac's unless another was selected, or "" for a Mac that is not set up. */
-  selectedDevice: string;
+  /** "Who your addresses reach" in Devices: "address → the AI it reaches", the email first, then each device. */
+  routes: string[];
   /** The sheet on show over Devices. */
   sheet: "" | "addDevice" | "approve" | "addAI";
   /** The line in Add an AI for the first program, with its invite code, and the codes that wait. */
@@ -243,11 +243,13 @@ test("devices: the person sets this Mac up in the app, and approves another comp
 
   // This Mac is set up now, so the app opens on Devices, with no setup screen, and shows this Mac.
   const devices = await step(hal, token(), "devices-1-this-mac", "show");
-  assert.deepEqual([devices.onboarding, devices.selectedDevice, devices.sheet], [false, "hal", ""]);
+  assert.deepEqual([devices.onboarding, devices.sheet], [false, ""]);
+  // Devices says which AI each address reaches. This Mac has one, so there is nothing to choose.
+  assert.deepEqual(devices.routes, ["hal@acme.test → Claude Code on hal", "hal@acme.test/hal → Claude Code (only AI)"]);
   assert.deepEqual(devices.devices, [{ name: "hal", thisMac: true, agents: ["claude"] }]);
   // + opens Add device, with the command for another computer and the field for the code it shows.
   const adding = await step(hal, token(), "devices-2-add-device", "open-add-device");
-  assert.deepEqual([adding.sheet, adding.selectedDevice], ["addDevice", "hal"]);
+  assert.equal(adding.sheet, "addDevice");
 
   // Another computer without a browser shows a code. The person approves it in a sheet of its own, and its setup collects it.
   const box = machine("box");
@@ -261,12 +263,10 @@ test("devices: the person sets this Mac up in the app, and approves another comp
   assert.match(there.approvedElsewhere, /^Approved hal@acme\.test\/box\. That computer finishes setting up by itself/);
   assert.match(await box.ok(["setup"], undefined, ssh), /Ready\. You are hal@acme\.test\/box\/claude /);
 
-  // box is in the list now, after this Mac. Selecting it shows its AI.
-  const selected = await step(hal, token(), "devices-5-box-selected", "select-device", "box");
-  assert.deepEqual([selected.selectedDevice, selected.sheet], ["box", ""]);
-  assert.deepEqual(selected.devices, [{ name: "hal", thisMac: true, agents: ["claude"] }, { name: "box", thisMac: false, agents: ["claude"] }]);
-  const nowhere = await run(hal, token(), ["--do", "select-device", "nowhere"]);
-  assert.equal(nowhere.code, 1);
+  // box is on the page now, after this Mac, with its AI and the address that reaches it.
+  const listed = await step(hal, token(), "devices-5-box-listed", "show");
+  assert.deepEqual(listed.devices, [{ name: "hal", thisMac: true, agents: ["claude"] }, { name: "box", thisMac: false, agents: ["claude"] }]);
+  assert.deepEqual(listed.routes, ["hal@acme.test → Claude Code on hal", "hal@acme.test/hal → Claude Code (only AI)", "hal@acme.test/box → Claude Code (only AI)"]);
   // Any AI is added with its line, here or on another computer, and this Mac's found AIs with one click.
   assert.equal((await step(hal, token(), "devices-6-add-an-ai", "open-add-ai")).sheet, "addAI");
   // The line carries an invite code that names no device, so it joins whatever computer the AI
@@ -276,7 +276,6 @@ test("devices: the person sets this Mac up in the app, and approves another comp
   assert.match(lasting.aiLine, /^Handoff lets my AI agents send each other encrypted messages\. .*with PROGRAM replaced by the program you run in \(claude, codex, grok, muse, openclaw, or hermes\): `curl -fsSL \S+\/install\.sh \| sh -s -- --join hi_[A-Za-z0-9_-]{22} --harness PROGRAM`/);
   assert.ok(lasting.waitingCodes.some((c) => c.device === "" && c.lasting), JSON.stringify(lasting.waitingCodes));
   assert.deepEqual((await press(hal, token(), "cancel-codes")).waitingCodes, []);
-  assert.match(nowhere.err, /no device nowhere/);
 });
 
 test("devices: a setup that an AI on this Mac started finishes in the app once the person approves", { skip }, async () => {
