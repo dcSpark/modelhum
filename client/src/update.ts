@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
-import { api, BUILT_IN_RELAY, checkRelayUrl, Exit, EXIT, flag, home, loadStored, only, out, VERSION, type Args } from "./lib.ts";
+import { api, appProgram, BUILT_IN_RELAY, checkRelayUrl, Exit, EXIT, flag, home, loadStored, only, out, VERSION, type Args } from "./lib.ts";
 import { watcherState } from "./notices.ts";
 
 // A release's tag, such as v0.4.2, or v0.5.0-rc.1 for one that is not final.
@@ -85,9 +85,6 @@ async function look(pending: ReturnType<typeof interrupted>, current: string): P
   return { relay, current, latest, available: isNewer(tag, current) || (pending?.tag === tag && latest === current) };
 }
 
-/** The app's program as the installer of each system puts it in the state folder. */
-const INSTALLED_APP: Partial<Record<NodeJS.Platform, string>> = { darwin: "Handoff.app/Contents/MacOS/Handoff", win32: "Handoff.exe", linux: "Handoff.AppImage" };
-
 function installedVersion(): string | null {
   const bin = join(home(), "bin", platform() === "win32" ? "handoff.exe" : "handoff");
   const ran = spawnSync(bin, ["version"], { encoding: "utf8", timeout: 5000 });
@@ -120,7 +117,7 @@ export async function update(args: Args): Promise<void> {
   try {
     const file = join(folder, name);
     writeFileSync(file, script, { mode: 0o700 });
-    const hasApp = (!process.env.HANDOFF_NO_APP || process.env.HANDOFF_NO_APP === "0") && (pending?.app ?? existsSync(join(home(), INSTALLED_APP[platform()] ?? INSTALLED_APP.linux!)));
+    const hasApp = (!process.env.HANDOFF_NO_APP || process.env.HANDOFF_NO_APP === "0") && (pending?.app ?? appProgram() !== null);
     // The installer is told which release to install, so that it is the one that was found.
     const env = { ...process.env, HANDOFF_VERSION: `v${latest}`, HANDOFF_UPDATE_FROM: start ?? "", HANDOFF_HOME: home(), HANDOFF_NO_APP: hasApp ? "0" : "1" };
     const [command, args] = windows ? ["powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file]] : ["sh", [file]];

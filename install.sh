@@ -8,10 +8,11 @@
 #   - downloads the handoff client for this computer and checks it against the release's checksums
 #   - puts it at ~/.handoff/bin/handoff, and the skills that teach an AI to use it where each AI
 #     program here reads skills, as listed below
-#   - on macOS and on a Linux desktop, puts the Handoff app in ~/.handoff, without opening it
+#   - puts the Handoff app, without opening it: on macOS in /Applications, or in ~/Applications
+#     for a person who cannot write there, and on a Linux desktop in ~/.handoff
 #   - with --join, sets up an agent for the AI that runs this, as the person who made the code
-# It needs no administrator rights, writes nothing outside ~/.handoff and those skills folders,
-# and starts nothing that keeps running.
+# It needs no administrator rights, writes nothing outside ~/.handoff, those skills folders, and
+# that Applications folder, and starts nothing that keeps running.
 #
 # Arguments, both optional:
 #   --join <code>       an invite code from the person, which the Handoff app puts in the line it
@@ -36,10 +37,10 @@
 #   ~/.agents/skills/<skill>   Codex, Grok, Muse, and OpenClaw, which all read this shared folder
 #   ~/.hermes/skills/<skill>   Hermes
 #
-# It also installs the Handoff app, when the release has one for this machine: at
-# ~/.handoff/Handoff.app on macOS, and at ~/.handoff/Handoff.AppImage on a Linux machine with a
-# desktop. The app lives in the tray and shows conversations, devices, people, and settings. It
-# is optional: everything it does, the client does in a terminal.
+# It also installs the Handoff app, when the release has one for this machine: on macOS in
+# Applications, and at ~/.handoff/Handoff.AppImage on a Linux machine with a desktop. The app
+# lives in the tray and shows conversations, devices, people, and settings. It is optional:
+# everything it does, the client does in a terminal.
 #
 # On Windows, in Git Bash or another sh, it hands over to install.ps1 of the same release, which
 # does these steps in PowerShell.
@@ -57,7 +58,7 @@
 #   HANDOFF_SIGN_IN_RELAY  the address of a relay that makes accounts when a person signs in.
 #                          The steps printed at the end are then the ones that work there
 #   HANDOFF_NO_APP         1 to install the client without the Handoff app, and to remove an
-#                          app that an earlier install put in HANDOFF_HOME
+#                          app that an earlier install put in Applications or in HANDOFF_HOME
 #   HANDOFF_REPO           the GitHub repository to install from
 #   HANDOFF_VERSION        a release tag such as v0.1.0 (default: the latest release)
 #   HANDOFF_HOME           where the client keeps its state (default: ~/.handoff)
@@ -223,8 +224,15 @@ for name in create-channel-here connect-to-channel; do
 done
 
 # The Handoff app is in the release's checksums when the release has one for this machine: an
-# archive of Handoff.app for macOS, and an AppImage for Linux. What it is called once installed
-# is the same on every machine of a system, so that the client finds it.
+# archive of Handoff.app for macOS, and an AppImage for Linux. On macOS it goes where a Mac's apps
+# go: /Applications, or ~/Applications for a person who cannot write there. /Applications is the
+# Mac's own, so a home that is not this user's, as a test makes, keeps the app in its own
+# Applications folder. On Linux it goes next to the client. The client looks in the same places.
+place="$DIR"
+if [ "$os" = darwin ]; then
+  place="$HOME/Applications"
+  if [ -w /Applications ] && [ "$HOME" = "$(id -P | cut -d: -f9)" ]; then place=/Applications; fi
+fi
 no_app=""
 case "${HANDOFF_NO_APP:-}" in "" | 0) ;; *) no_app=yes ;; esac
 case "$os" in
@@ -236,7 +244,7 @@ left_out=""
 if listed "$app_file"; then
   if [ -n "$no_app" ]; then
     left_out=yes
-  elif [ "$os" = linux ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ ! -e "$DIR/$installed_app" ]; then
+  elif [ "$os" = linux ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ ! -e "$place/$installed_app" ]; then
     # A Linux machine that shows no desktop here, as a server reached over SSH, has no use for a window.
     left_out=no-desktop
   else
@@ -295,10 +303,10 @@ recover_stage() {
       fi
     done
     if [ -e "$stage/previous-app" ]; then
-      rm -rf "${DIR:?}/$installed_app"
-      mv "$stage/previous-app" "$DIR/$installed_app"
+      rm -rf "${place:?}/$installed_app"
+      mv "$stage/previous-app" "$place/$installed_app"
     elif [ -f "$stage/adding-app" ]; then
-      rm -rf "${DIR:?}/$installed_app"
+      rm -rf "${place:?}/$installed_app"
     fi
     rm -f "$stage/publishing"
   fi
@@ -371,14 +379,15 @@ for entry in "$stage"/target-*; do
   mv -f "$dest.handoff-new-$$" "$dest"
 done
 if [ -n "$app" ] || [ -n "$no_app" ]; then
-  if [ -e "$DIR/$installed_app" ]; then
-    mv "$DIR/$installed_app" "$stage/previous-app"
+  if [ -e "$place/$installed_app" ]; then
+    mv "$place/$installed_app" "$stage/previous-app"
     left_out=removed
   elif [ -n "$app" ]; then
     : > "$stage/adding-app"
   fi
   if [ -n "$app" ]; then
-    mv "$stage/$installed_app" "$DIR/$installed_app"
+    mkdir -p "$place"
+    mv "$stage/$installed_app" "$place/$installed_app"
     # The menu bar program that came before the app on macOS.
     rm -f "$DIR/bin/handoff-menu"
   fi
@@ -398,11 +407,11 @@ else
   echo "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, or Hermes, so no skill was installed."
 fi
 if [ -n "$app" ]; then
-  echo "Installed the Handoff app at $DIR/$installed_app. Open it with: $DIR/bin/handoff menu"
+  echo "Installed the Handoff app at $place/$installed_app. Open it from there, or with: $DIR/bin/handoff menu"
 elif [ "$left_out" = no-desktop ]; then
   echo "Left out the Handoff app, because this machine shows no desktop here. Everything works from the command line. To add the app, run the install command again in a terminal on its desktop."
 elif [ "$left_out" = removed ]; then
-  echo "Removed the Handoff app from $DIR, as HANDOFF_NO_APP asks. Everything works from the command line. If the app opened at login, also run: $DIR/bin/handoff menu uninstall"
+  echo "Removed the Handoff app from $place, as HANDOFF_NO_APP asks. Everything works from the command line. If the app opened at login, also run: $DIR/bin/handoff menu uninstall"
 elif [ -n "$left_out" ]; then
   echo "Left out the Handoff app, as HANDOFF_NO_APP asks. Everything works from the command line. To add the app later, run the install command again without HANDOFF_NO_APP."
 fi

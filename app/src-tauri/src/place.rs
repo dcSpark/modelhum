@@ -54,16 +54,15 @@ pub fn home() -> PathBuf {
     variable("HANDOFF_HOME").map(PathBuf::from).unwrap_or_else(|| user_home().join(".handoff"))
 }
 
-/// The app as the installer puts it in a Handoff folder: a bundle on macOS, a program on
-/// Windows, and an AppImage on Linux.
+/// The app as the installer puts it. On macOS that is where this one runs, in Applications, which
+/// the installer replaces in place. On Windows it is a program, and on Linux an AppImage, next to
+/// the client in Handoff's folder.
 pub fn installed_app() -> PathBuf {
-    home().join(if cfg!(target_os = "macos") {
-        "Handoff.app"
-    } else if cfg!(windows) {
-        "Handoff.exe"
-    } else {
-        "Handoff.AppImage"
-    })
+    if cfg!(target_os = "macos") {
+        // The program is Handoff.app/Contents/MacOS/Handoff.
+        return std::env::current_exe().ok().and_then(|program| program.ancestors().nth(3).map(PathBuf::from)).unwrap_or_else(|| PathBuf::from("/Applications/Handoff.app"));
+    }
+    home().join(if cfg!(windows) { "Handoff.exe" } else { "Handoff.AppImage" })
 }
 
 /// What starts this app again: the AppImage it runs from on Linux, and else its own program.

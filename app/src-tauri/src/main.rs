@@ -276,9 +276,8 @@ fn reopen(app: AppHandle) {
     // This app steps aside first, so that the new one is not taken for a second start of it.
     tauri_plugin_single_instance::destroy(&app);
     let started = if cfg!(target_os = "macos") {
-        let bundle = if installed.exists() { installed } else { place::this_program().ancestors().nth(3).map(Into::into).unwrap_or(installed) };
         // -n, because macOS would otherwise only bring this old one to the front.
-        client::program("/usr/bin/open").arg("-n").arg(bundle).spawn()
+        client::program("/usr/bin/open").arg("-n").arg(installed).spawn()
     } else {
         client::program(&(if installed.exists() { installed } else { place::this_program() }).to_string_lossy()).spawn()
     };

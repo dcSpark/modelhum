@@ -24,10 +24,11 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/release" "$work/home/.claude" "$work/home/.codex" "$work/home2/.claude" "$work/home3/.grok" "$work/home3/.hermes" "$work/home4/.config/muse" "$work/home5"
 cp "$binary" "$work/release/$asset"
 cp skill/SKILL.md skill/create-channel-here.SKILL.md skill/connect-to-channel.SKILL.md "$work/release/"
-# The app as a release holds it, and as the installer leaves it in Handoff's folder.
+# The app as a release holds it, and where the installer leaves it in a home: in its own
+# Applications folder on macOS, as a test's home is not the user's, and next to the client on Linux.
 case "$os" in
-  darwin) packed="Handoff-$os-$arch.zip"; installed=Handoff.app ;;
-  *) packed="Handoff-$os-$arch.AppImage"; installed=Handoff.AppImage ;;
+  darwin) packed="Handoff-$os-$arch.zip"; installed=Handoff.app; where=Applications ;;
+  *) packed="Handoff-$os-$arch.AppImage"; installed=Handoff.AppImage; where=.handoff ;;
 esac
 if [ -n "$app" ] && [ "$os" = darwin ]; then ditto -c -k --keepParent "$app" "$work/release/$packed"; fi
 if [ -n "$app" ] && [ "$os" = linux ]; then cp "$app" "$work/release/$packed"; fi
@@ -44,15 +45,15 @@ echo "$said" | grep -q "Restart it with: .*handoff watch install"
 "$work/home/.handoff/bin/handoff" version >/dev/null
 if [ -n "$app" ]; then
   if [ "$os" = darwin ]; then
-    cmp -s "$app/Contents/MacOS/Handoff" "$work/home/.handoff/Handoff.app/Contents/MacOS/Handoff"
-    codesign --verify --deep "$work/home/.handoff/Handoff.app"
+    cmp -s "$app/Contents/MacOS/Handoff" "$work/home/$where/Handoff.app/Contents/MacOS/Handoff"
+    codesign --verify --deep "$work/home/$where/Handoff.app"
   else
-    cmp -s "$app" "$work/home/.handoff/Handoff.AppImage"
-    test -x "$work/home/.handoff/Handoff.AppImage"
+    cmp -s "$app" "$work/home/$where/Handoff.AppImage"
+    test -x "$work/home/$where/Handoff.AppImage"
   fi
   HOME="$work/home" "$work/home/.handoff/bin/handoff" status --json | grep -q '"available": true'
   echo "ok: the Handoff app was installed where the client finds it, as the release has it"
-elif [ -e "$work/home/.handoff/$installed" ]; then
+elif [ -e "$work/home/$where/$installed" ]; then
   echo "FAILED: an app was installed from a release that has none" >&2
   exit 1
 fi
@@ -82,16 +83,16 @@ else
 fi
 (cd "$work/release-app" && sha256 * > checksums.txt)
 said=$(HOME="$work/home7" HANDOFF_NO_APP=1 HANDOFF_SIGN_IN_RELAY="https://relay.example.com" HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh install.sh)
-if [ -e "$work/home7/.handoff/$installed" ]; then
+if [ -e "$work/home7/$where/$installed" ]; then
   echo "FAILED: HANDOFF_NO_APP=1 installed the app" >&2
   exit 1
 fi
 echo "$said" | grep "Left out the Handoff app, as HANDOFF_NO_APP asks." >/dev/null
 echo "$said" | grep "It opens the relay's page in this machine's browser" >/dev/null
-HOME="$work/home8" HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh install.sh | grep "Installed the Handoff app at .*/$installed\. Open it with: " >/dev/null
-test -x "$work/home8/.handoff/$program"
+HOME="$work/home8" HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh install.sh | grep "Installed the Handoff app at .*/$installed\. Open it from there, or with: " >/dev/null
+test -x "$work/home8/$where/$program"
 said=$(HOME="$work/home8" HANDOFF_NO_APP=yes HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh install.sh)
-if [ -e "$work/home8/.handoff/$installed" ]; then
+if [ -e "$work/home8/$where/$installed" ]; then
   echo "FAILED: HANDOFF_NO_APP left the app of an earlier install" >&2
   exit 1
 fi
@@ -101,7 +102,7 @@ echo "ok: HANDOFF_NO_APP installs the client without the app and removes an earl
 # A Linux machine that shows no desktop, as a server reached over SSH, gets the client alone.
 if [ "$os" = linux ]; then
   said=$(env -u DISPLAY -u WAYLAND_DISPLAY HOME="$work/home9" HANDOFF_DOWNLOAD_BASE="file://$work/release-app" sh install.sh)
-  if [ -e "$work/home9/.handoff/$installed" ]; then
+  if [ -e "$work/home9/$where/$installed" ]; then
     echo "FAILED: the app was installed on a machine that shows no desktop" >&2
     exit 1
   fi

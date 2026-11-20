@@ -87,16 +87,14 @@ test("a slow update cannot downgrade a newer release installed while it was down
 test("an update preserves the machine's choice of the optional app", async () => {
   const machine = withAppChoice.machine("app-choice");
   mkdirSync(machine.home, { recursive: true });
-  // The app's program as the installer of this system leaves it in a state folder.
-  const program = process.platform === "darwin" ? "Handoff.app/Contents/MacOS/Handoff" : process.platform === "win32" ? "Handoff.exe" : "Handoff.AppImage";
-  const other = join(machine.userHome, ".handoff", program);
-  mkdirSync(dirname(other), { recursive: true });
-  writeFileSync(other, "the default installation's app");
   await machine.ok(["update"]);
   assert.equal(readFileSync(join(machine.home, "app-choice"), "utf8"), "1");
-  const app = join(machine.home, program.split("/")[0]!);
-  mkdirSync(dirname(join(machine.home, program)), { recursive: true });
-  writeFileSync(join(machine.home, program), "");
+  // The app as the installer of this system leaves it: in Applications on macOS, of which a
+  // test's home has its own, and next to the client elsewhere.
+  const program = process.platform === "darwin" ? join(machine.userHome, "Applications/Handoff.app/Contents/MacOS/Handoff") : join(machine.home, process.platform === "win32" ? "Handoff.exe" : "Handoff.AppImage");
+  const app = process.platform === "darwin" ? join(machine.userHome, "Applications/Handoff.app") : program;
+  mkdirSync(dirname(program), { recursive: true });
+  writeFileSync(program, "");
   await machine.ok(["update"]);
   assert.equal(readFileSync(join(machine.home, "app-choice"), "utf8"), "0");
   // An interrupted app replacement can temporarily leave its active path empty.
@@ -106,7 +104,6 @@ test("an update preserves the machine's choice of the optional app", async () =>
   assert.equal(readFileSync(join(machine.home, "app-choice"), "utf8"), "0");
   await machine.ok(["update"], undefined, { HANDOFF_NO_APP: "1" });
   assert.equal(readFileSync(join(machine.home, "app-choice"), "utf8"), "1");
-  assert.equal(readFileSync(other, "utf8"), "the default installation's app");
 });
 
 test("a failure while staging a skill preserves the installed client and skills; a same-version retry finishes", async () => {
