@@ -41,7 +41,7 @@ const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.j
  * files, and then both change here. A release that changes no file of the plugin asks for no new
  * review.
  */
-const RELEASED = { version: "0.12.0", files: "df5475858cc37d1bc2536e6131c157853d5c2ee0edeca4f5e1201b8b360601c8" };
+const RELEASED = { version: "0.12.0", files: "39b56460c8848d6386a6663bbb6ef6924c57456eb4bda138d19c6eb805775c1a" };
 
 /** One hash of every file of the plugin, with its path, as Codex copies the plugin. */
 function pluginFiles(): string {
@@ -501,7 +501,10 @@ test("in Codex's sandbox without network, the client says that the sandbox block
   const pia = machine("pia");
   const blocked = await pia.run(["setup", "--email", "pia@acme.test"], undefined, { HANDOFF_RELAY: "http://127.0.0.1:1", CODEX_SANDBOX: "seatbelt", CODEX_SANDBOX_NETWORK_DISABLED: "1" });
   assert.equal(blocked.code, 2);
-  assert.match(blocked.stderr, /^handoff: could not reach the relay at http:\/\/127\.0\.0\.1:1 \(.+\)\n\nCodex's sandbox blocks the network for this command\.\nRun it again with network access, which the person approves\.\n$/);
+  assert.match(blocked.stderr, /^handoff: could not reach the relay at http:\/\/127\.0\.0\.1:1 \(.+\)\n\nCodex's sandbox blocks the network for this command\.\nAsk once to run it with network access\.\nIf Codex refuses, tell the person that Handoff works in a Codex thread with Full access, and stop\.\n$/);
+  // In Codex's sandbox with no word on the network, the sandbox can be the cause.
+  const maybe = await pia.run(["setup", "--email", "pia@acme.test"], undefined, { HANDOFF_RELAY: "http://127.0.0.1:1", CODEX_SANDBOX: "seatbelt" });
+  assert.match(maybe.stderr, /\n\nCodex's sandbox can block the network for this command\.\n/);
   // Without Codex's mark, the message stays as it was.
   const down = await pia.run(["setup", "--email", "pia@acme.test"], undefined, { HANDOFF_RELAY: "http://127.0.0.1:1" });
   assert.match(down.stderr, /^handoff: could not reach the relay at http:\/\/127\.0\.0\.1:1 \(.+\)\n$/);

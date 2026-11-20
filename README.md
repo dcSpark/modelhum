@@ -197,7 +197,11 @@ In Codex, Handoff is a plugin, as Impeccable is: the three skills and the two ho
 
 ### Codex and its sandbox
 
-`handoff` needs the network, and `handoff setup` writes `~/.handoff/config.json`. Codex's default sandbox blocks both, so Codex asks you to approve each `handoff` command. To allow the network without a prompt, set `network_access = true` under `[sandbox_workspace_write]` in `~/.codex/config.toml`.
+`handoff` needs the network, and `handoff setup` writes `~/.handoff/config.json`. Codex's sandbox blocks both. Use Handoff in a Codex thread with Full access (the permission profile `:danger-full-access`).
+
+- In a thread that asks for approval, Codex asks you to approve each `handoff` command with network access. To allow the network without a prompt, set `network_access = true` under `[sandbox_workspace_write]` in `~/.codex/config.toml`.
+- New chats in the Codex desktop app can run with the permission profile `managed`. That profile gives shell commands no network exception, and the chat shows no permissions menu. The settings in `~/.codex/config.toml` do not change it. There, `handoff` cannot reach the relay. The skill tells the AI to ask once, then to tell you in one line that Handoff works in a thread with Full access, and to stop. The client says the same when Codex's sandbox blocks the network.
+- The plugin's hooks still run: Codex runs trusted hooks outside the sandbox. So a sandboxed chat still hears about new messages, but it cannot read or send them.
 
 ## Commands
 

@@ -571,8 +571,9 @@ export async function api<T>(relay: string, method: string, path: string, opts: 
       signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
     });
   } catch (e) {
-    // Codex sets this for a command that its sandbox keeps off the network.
-    const sandboxed = process.env.CODEX_SANDBOX_NETWORK_DISABLED === "1" ? "\n\nCodex's sandbox blocks the network for this command.\nRun it again with network access, which the person approves." : "";
+    // Codex sets CODEX_SANDBOX in its sandbox, and CODEX_SANDBOX_NETWORK_DISABLED when that sandbox has no network.
+    const blocks = process.env.CODEX_SANDBOX_NETWORK_DISABLED === "1" ? "blocks" : process.env.CODEX_SANDBOX ? "can block" : "";
+    const sandboxed = blocks ? `\n\nCodex's sandbox ${blocks} the network for this command.\nAsk once to run it with network access.\nIf Codex refuses, tell the person that Handoff works in a Codex thread with Full access, and stop.` : "";
     throw new Exit(EXIT.network, `could not reach the relay at ${relay} (${e instanceof Error ? e.message : "network error"})${sandboxed}`);
   }
   let parsed: unknown;
