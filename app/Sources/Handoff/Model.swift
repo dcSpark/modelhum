@@ -333,12 +333,9 @@ final class AppModel: ObservableObject {
   @Published var approval: PendingApproval?
   /// What the person last approved for another computer, which that computer picks up by itself.
   @Published var approvedElsewhere: String?
-  /// The device that the person selected in Devices, by its name. Nil, or a name that no device
-  /// has any more, is this Mac.
-  @Published var selectedDevice: String?
   /// Whether the person opened Add device.
   @Published var addingDevice = false
-  /// Whether Add an AI is open, for the computer on show in Devices.
+  /// Whether Add an AI is open.
   @Published var addingAI = false
   /// The invite code that the line in Add an AI carries, how many minutes a new one lasts (nil:
   /// until it is used), and the codes that wait to be used (rule A-13).
@@ -428,12 +425,6 @@ final class AppModel: ObservableObject {
     return byDevice.keys.sorted { $0 == mine || ($1 != mine && $0 < $1) }.map { DeviceGroup(name: $0, thisMac: $0 == mine, agents: byDevice[$0] ?? []) }
   }
 
-  /// The device that Devices shows: the one selected, else this Mac's. Nil when that is this Mac
-  /// and it is not set up, which shows how to set it up.
-  var shownDevice: DeviceGroup? {
-    let all = devices
-    return all.first { $0.name == selectedDevice } ?? all.first(where: \.thisMac)
-  }
 
   /// The sheet on show in Devices. Another computer's request comes first, also when its code was
   /// entered in Add device.
@@ -744,7 +735,6 @@ final class AppModel: ObservableObject {
     conversationsProblem = nil
     approval = nil
     approvedElsewhere = nil
-    selectedDevice = nil
     addingDevice = false
     addingAI = false
     aiCode = nil
