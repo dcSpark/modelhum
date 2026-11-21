@@ -11,7 +11,6 @@ interface InboxPage extends InboxListing {
   next?: string;
 }
 
-/** What a caller knows of an agent's inbox from its last listing. */
 export interface InboxSeen {
   unread: number;
   requests: number;
@@ -23,7 +22,6 @@ export function listInbox(relay: string, token: string, options: { all?: boolean
   return fetchInbox(relay, token, options);
 }
 
-/** listInbox, or with `wait` the long-poll, whose first page the relay holds until the inbox differs from what the caller saw. */
 async function fetchInbox(relay: string, token: string, options: { all?: boolean; wait?: InboxSeen & { seconds: number }; timeoutMs?: number }): Promise<InboxListing> {
   const query = new URLSearchParams({ pages: "1" });
   if (options.all) query.set("all", "1");
@@ -58,8 +56,9 @@ const PING_EVERY_MS = 30_000;
 const SILENT_MS = 75_000;
 /**
  * How long the relay has to end the connection after it sent its close frame. RFC 6455, section
- * 7.1.1, lets a client drop it after that. On the local Workers runtime the relay's close of a
- * hibernated socket does not end the connection, and the socket stays closing with no close event.
+ * 7.1.1, lets a client drop it after that: https://www.rfc-editor.org/rfc/rfc6455#section-7.1.1
+ * On the local Workers runtime the relay's close of a hibernated socket is slow to end the
+ * connection, and the socket stays closing with no close event until then.
  */
 const CLOSING_MS = 2000;
 const TICK_MS = 1000;
@@ -68,7 +67,6 @@ const LAST_BACKOFF_MS = 60_000;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
 
-/** Whether a listing differs from what the caller saw, as the relay's long-poll compares them. */
 const differs = (listing: InboxListing, seen: InboxSeen) =>
   listing.requests !== seen.requests || (listing.revision !== undefined && seen.revision !== undefined ? listing.revision !== seen.revision : listing.messages.length !== seen.unread);
 
@@ -76,12 +74,10 @@ async function longPoll(relay: string, token: string, seen: InboxSeen, until: nu
   const started = Date.now();
   const seconds = Math.min(LONG_POLL_SECONDS, Math.max(1, Math.ceil((until - started) / 1000)));
   const listing = await fetchInbox(relay, token, { wait: { ...seen, seconds } });
-  // An old relay answers at once with nothing new, and would be asked again at once.
   if (!differs(listing, seen) && Date.now() - started < 1000) await sleep(Math.min(5000, until - Date.now()));
   return listing;
 }
 
-/** What the relay's socket sends: the revision of the agent's unread mail and how many contact requests wait (rule S-12). */
 interface InboxState {
   revision: string;
   requests: number;
@@ -96,19 +92,14 @@ function stateOf(frame: unknown): InboxState | null {
   }
 }
 
-/** The close code of a socket whose token the relay does not know, of a removed agent, or without the protocol header. */
 const SOCKET_REFUSED = 4001;
 
-/** An agent's socket to its mailbox. `fresh` says that no listing has answered `latest` yet. */
 interface InboxSocket {
   readonly latest: InboxState | null;
   fresh: boolean;
   readonly ended: boolean;
-  /** Whether the relay closed the socket. */
   readonly byRelay: boolean;
-  /** The code that the relay closed the socket with, null when it is not known. */
   readonly code: number | null;
-  /** Resolves once `ready` holds, which is checked at each frame and at the end, or at the time `until`. */
   until(ready: () => boolean, until: number): Promise<void>;
   close(): void;
 }
@@ -178,26 +169,13 @@ function openSocket(relay: string, token: string): InboxSocket {
 }
 
 export interface InboxWatch {
-  /**
-   * Waits until the relay says that the inbox differs from `seen`, or until the time `until`, and
-   * gives the inbox then. Gives null when the time came and the relay said nothing changed. A
-   * long-poll can give the inbox sooner, also when nothing changed.
-   */
   next(seen: InboxSeen, until: number): Promise<InboxListing | null>;
   close(): void;
 }
 
-/**
- * How a caller waits for an agent's mail. On a relay whose config offers it, the watch keeps one
- * socket open and lists the inbox when a frame shows a change. A socket that closes is opened
- * again after 1 second, and after each further close twice as long, up to a minute, until one
- * gets a state from the relay. Its first frame shows what arrived in between. A relay without the
- * socket, or one that refuses the upgrade, gets the long-poll.
- */
 export function watchInbox(relay: string, token: string): InboxWatch {
   let offered: boolean | null = null;
   let socket: InboxSocket | null = null;
-  /** Whether the last socket ended before the relay sent it a state: the relay refused the upgrade, or was not reached. */
   let refused = false;
   let reopenAt = 0;
   let backoff = FIRST_BACKOFF_MS;
@@ -233,7 +211,6 @@ export function watchInbox(relay: string, token: string): InboxWatch {
         if (!refused) backoff = FIRST_BACKOFF_MS;
         reopenAt = Date.now() + backoff;
         backoff = Math.min(backoff * 2, LAST_BACKOFF_MS);
-        // A listing gets the relay's whole answer, which for a token that it does not know is a 401.
         if (open.byRelay && (open.code === SOCKET_REFUSED || open.code === null)) return listInbox(relay, token);
       }
     },

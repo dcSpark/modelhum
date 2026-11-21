@@ -7,7 +7,6 @@ import { watchInbox } from "../client/src/inbox.ts";
 import { handshakeKey, openSocket, type ServerSocket } from "../relay/src/websocket.ts";
 import { PROTOCOL_HEADER, until } from "./harness.ts";
 
-/** A relay whose answers the test sets: the inbox it lists, and the frames its socket sends. It counts the listings. */
 const relay = { revision: "0:", requests: 0, listings: 0, failListing: false, sockets: [] as ServerSocket[], connections: [] as Duplex[] };
 const server = createServer((req, res) => {
   const path = new URL(req.url ?? "/", "http://relay").pathname;
@@ -59,7 +58,6 @@ test("S-12: a frame lists the inbox once, also when the inbox is past it already
   const mail = watchInbox(url, "hk_test");
   const waiting = mail.next({ unread: 1, requests: 0, revision: "1:msg_1" }, soon(5000));
   await opened();
-  // A second message arrives, and the first one expires, which the relay sends no frame for.
   relay.revision = "1:msg_2";
   frame("2:msg_2");
   const listing = await waiting;
@@ -90,7 +88,6 @@ test("a socket whose close frame comes without the end of its connection is clos
   const waiting = mail.next(known, soon(10_000));
   await opened();
   frame("0:");
-  // A close frame with code 4001, as the relay sends to a removed agent. The relay reads nothing more, and the connection stays.
   const connection = relay.connections.at(-1)!;
   connection.removeAllListeners("data");
   connection.write(Buffer.from([0x88, 0x02, 0x0f, 0xa1]));

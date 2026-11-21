@@ -265,7 +265,6 @@ async function runWatcher(once: boolean): Promise<void> {
         if (result) revision = result.revision;
         backoff = 1000;
         if (!once && loadStored()?.agents[agent]?.token !== token) break;
-        // No listing means that the relay said nothing changed, so the state is the same, and heard now.
         record(agent, result ? cleanSnapshot({ unread: toItems(result.messages), requests: result.requests }) : before!);
         if (once) return;
         first = false;

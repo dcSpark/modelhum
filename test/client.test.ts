@@ -13,7 +13,6 @@ import { joinWith, messageId, PROTOCOL_HEADER, relayAndMachines, sleep, threadId
 import { lyingRelay } from "./lying-relay.ts";
 
 const { relay, machine } = relayAndMachines();
-/** A relay from before the socket of rule S-12, on which inbox --wait long-polls. */
 const withoutSocket = relayAndMachines({ inboxSocket: false });
 
 const ana = machine("ana");

@@ -7,7 +7,6 @@ import { test } from "node:test";
 import { BIN, messageId, PROTOCOL_HEADER, relayAndMachines, sleep, until } from "./harness.ts";
 
 const { relay, machine, server } = relayAndMachines();
-/** A relay from before the socket of rule S-12, on which a watcher long-polls. */
 const withoutSocket = relayAndMachines({ inboxSocket: false });
 const nora = machine("nora");
 const omar = machine("omar");
@@ -109,7 +108,6 @@ test("without a watcher, a hook asks the relay itself, at most once a minute", a
 
 type Machine = ReturnType<typeof machine>;
 
-/** How many requests that wait for mail reached the relay in Node while `during` ran. */
 async function longPollsDuring(during: () => Promise<void>): Promise<number> {
   let polls = 0;
   const count = (req: IncomingMessage) => void (/[?&]wait=/.test(req.url ?? "") && polls++);
@@ -122,11 +120,6 @@ async function longPollsDuring(during: () => Promise<void>): Promise<number> {
   return polls;
 }
 
-/**
- * With the reader's watcher running, a message, its read, and a contact request each reach the
- * watcher's state within seconds, and the desktop is told of the message and of the request. The
- * reader declines the request after, so that later tests count none.
- */
 async function hearsWithinSeconds({ reader, sender, asker }: Record<"reader" | "sender" | "asker", Machine>): Promise<void> {
   const readerEmail = reader.config().email;
   const before = notificationsOf(reader.notifications);
@@ -159,7 +152,6 @@ test("a running watcher learns of a message, of a read and of a contact request 
 
     const second = await nora.run(["watch"]);
     assert.deepEqual([second.code, /already running/.test(second.stdout)], [0, true]);
-    // It says which version of the client runs it, so that notices on can start an old one again.
     assert.equal(watchFile(nora.home).version, (await nora.ok(["--version"])).trim());
 
     await hearsWithinSeconds({ reader: nora, sender: omar, asker: quinn });
@@ -520,7 +512,6 @@ test("an agent's socket that the relay closes with 4001 ends the watch of that a
   if (relay.sockets() !== null) await until(() => relay.sockets() === 2, "a socket for each agent");
 
   const polls = await longPollsDuring(async () => {
-    // Another machine of the account removes the agent, so this machine still holds its token.
     const removed = await fetch(`${relay.url}/v1/agents/remove`, {
       method: "POST",
       headers: { authorization: `Bearer ${uri.config().agents.claude!.token}`, "content-type": "application/json", ...PROTOCOL_HEADER },

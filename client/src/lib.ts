@@ -90,7 +90,6 @@ export interface Stored {
   device?: string;
   upgradedAt?: number;
   machine?: string;
-  /** The relay's id of the account that the agents are of. Each request with an agent's token names it, so that the relay finds the account's mailbox without asking its directory. */
   account?: string;
   agents: Record<string, LocalAgent>;
 }
@@ -342,7 +341,6 @@ export function alive(pid: number): boolean {
   }
 }
 
-/** Whether this process holds the lock of config.json now. */
 let holdingLock = false;
 
 export async function locked<T>(work: () => Promise<T>): Promise<T> {
@@ -468,10 +466,8 @@ async function settleLocked(stored: Stored, chosen?: string): Promise<Machine> {
   return stored as Machine;
 }
 
-/** How long a command waits for the account's id. Without it, requests go without the header. */
 const ACCOUNT_ASK_MS = 1500;
 
-/** Takes the account's id from an answer of GET /v1/me, or asks for one. Whether it learned the id. */
 async function learnAccount(stored: Stored, asked: Iterable<Me>): Promise<boolean> {
   let me = [...asked][0];
   for (const agent of Object.values(stored.agents)) {
@@ -487,7 +483,6 @@ async function learnAccount(stored: Stored, asked: Iterable<Me>): Promise<boolea
   return true;
 }
 
-/** Forgets an account id that the relay refused, and asks for the right one. */
 async function relearnAccount(relay: string, wrong: string): Promise<void> {
   await locked(async () => {
     const stored = loadStored();
@@ -637,7 +632,6 @@ export class RelayError extends Error {
  */
 const PROTOCOL = { header: "handoff-protocol", version: "4" } as const;
 
-/** The headers of each request to the relay, also of a WebSocket's upgrade. */
 export const relayHeaders = (token?: string, account?: string): Record<string, string> => ({
   ...(token ? { authorization: `Bearer ${token}` } : {}),
   ...(account ? { "handoff-account": account } : {}),
@@ -645,10 +639,8 @@ export const relayHeaders = (token?: string, account?: string): Record<string, s
   [PROTOCOL.header]: PROTOCOL.version,
 });
 
-/** Account ids that the relay refused in this process. */
 const refusedAccounts = new Set<string>();
 
-/** The account id to send with a token: the stored one, when the token is one of this machine's agents on that relay. */
 export function accountOf(relay: string, token: string): string | undefined {
   try {
     const stored = loadStored();
@@ -659,12 +651,6 @@ export function accountOf(relay: string, token: string): string | undefined {
   }
 }
 
-/**
- * A request to the relay. With an agent's token it names the agent's account, and a 401 that comes
- * only with the account named is asked again without it. That account id is then forgotten, and
- * the right one asked for, unless this process holds the lock of config.json, which a later
- * command then does.
- */
 export async function api<T>(relay: string, method: string, path: string, opts: { token?: string; body?: object; timeoutMs?: number } = {}): Promise<T> {
   const account = opts.token ? accountOf(relay, opts.token) : undefined;
   try {

@@ -12,7 +12,6 @@ const WRONG = `acc_${"0".repeat(26)}`;
 
 const bearer = (req: IncomingMessage) => /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1] ?? null;
 
-/** Each request and socket upgrade that reaches the relay in Node while `during` runs, with its token and account header. */
 async function requestsDuring(during: () => Promise<void>): Promise<{ what: string; token: string | null; account: string | null }[]> {
   const seen: { what: string; token: string | null; account: string | null }[] = [];
   const note = (kind: string) => (req: IncomingMessage) => void seen.push({ what: `${kind}${req.method} ${req.url}`, token: bearer(req), account: (req.headers[ACCOUNT_HEADER] as string | undefined) ?? null });
@@ -83,7 +82,6 @@ test("a config.json from before the account id asks GET /v1/me for it once, keep
   assert.deepEqual(second.filter((r) => r.what === "GET /v1/me" || r.account !== id).map((r) => r.what), []);
 });
 
-/** A relay in front of the relay in Node that refuses, with 401, a request that names another account than its token's. */
 function strictRelay(real: string) {
   const accounts = new Map<string, string>();
   let refused = 0;
