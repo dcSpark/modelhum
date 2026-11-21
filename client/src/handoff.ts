@@ -76,6 +76,7 @@ import { forgetLink, setupInBrowser } from "./link.ts";
 import { parseToken, type Line } from "./join.ts";
 import { approveJoin, declineJoin, forgetInvite, joinWithLine, listJoins, makeInvite } from "./invites.ts";
 import { INVISIBLE, mask, scanHidden, scanInbound, scanSecrets, type Finding } from "./scan.ts";
+import { folderHere } from "./sessions.ts";
 
 function printInbox(result: InboxListing, seen: (message: MessageInfo) => Sight): void {
   const messages = result.messages.filter((m) => seen(m) === "held" || seen(m) === "open");
@@ -631,7 +632,7 @@ async function createChannelHere(args: Args): Promise<void> {
   const me = (await whoAmI(config)).address;
   const session = sessionHere();
   const channel = newId("thr");
-  await updateEnds((ends) => void ends.push({ channel, owner: config.keys.sign.public, session, peer: null, last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
+  await updateEnds((ends) => void ends.push({ channel, owner: config.keys.sign.public, session, folder: folderHere(), peer: null, last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
   out(`Opened the channel ${channel} for ${me}.\n${holding(config.agent, session)}\n`);
   out("To connect another AI session to this one, tell the person to paste this line there:");
   out(`  handoff connect-to-channel ${me} ${channel}`);
@@ -732,7 +733,7 @@ async function connectToChannel(args: Args): Promise<void> {
     }
     if (own.length > 1) {
       if (pick === undefined) return askWhichEnd(config, me, channel, own);
-      await updateEnds((ends) => void Object.assign(endsOf(ends, channel, config)[pick === "opened" ? 0 : 1]!, { session, at: Date.now() }));
+      await updateEnds((ends) => void Object.assign(endsOf(ends, channel, config)[pick === "opened" ? 0 : 1]!, { session, folder: folderHere(), at: Date.now() }));
       out(`Moved the end of the channel ${channel} that ${pick === "opened" ? "opened it" : "joined it"} to this session.\n${holding(config.agent, session)}`);
       out("It talks with another session of this agent.\nIts waiting messages are now for this session.\n\nTo list them, run:\n  handoff inbox");
       return;
@@ -743,7 +744,7 @@ async function connectToChannel(args: Args): Promise<void> {
     if (own.length > 1) throw new Exit(EXIT.refused, `the channel ${channel} is between two sessions of ${me}, but this line names ${other}.\nAsk for a new line from handoff create-channel-here in the other session.`);
     const moved = await updateEnds((ends) => {
       const end = endsOf(ends, channel, config)[0];
-      if (end) Object.assign(end, { session, at: Date.now() });
+      if (end) Object.assign(end, { session, folder: folderHere(), at: Date.now() });
       return end ? { ...end } : null;
     });
     if (moved) {

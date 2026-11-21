@@ -45,9 +45,9 @@ function machine(device: string) {
     HANDOFF_NOTIFY_LOG: join(root, `${device}-notifications.log`),
     NODE_NO_WARNINGS: "1",
   };
-  const run = (agent: string | null, args: string[], stdin = "", extra: Record<string, string> = {}): Promise<string> =>
+  const run = (agent: string | null, args: string[], stdin = "", extra: Record<string, string> = {}, cwd?: string): Promise<string> =>
     new Promise((resolve, reject) => {
-      const child = execFile(BIN, [...BIN_ARGS, ...(agent ? ["--as", agent] : []), ...args], { env: { ...env, ...extra } as NodeJS.ProcessEnv, encoding: "utf8" }, (error, out, err) =>
+      const child = execFile(BIN, [...BIN_ARGS, ...(agent ? ["--as", agent] : []), ...args], { cwd, env: { ...env, ...extra } as NodeJS.ProcessEnv, encoding: "utf8" }, (error, out, err) =>
         error ? reject(new Error(`handoff ${args.join(" ")} on ${device}: ${err}${out}`)) : resolve(out),
       );
       child.stdin!.end(stdin);
@@ -109,16 +109,27 @@ await studio.run("codex", ["read", own]);
 await send(studio, "codex", ["--re", own], "billing-retries, with a 90 second visibility timeout.");
 
 // A channel between a Claude Code session and a Codex session on Ana's Mac, and one that waits for its other side.
+// Each program named its sessions in its own files, and each session works in its own folder.
 const claudeSession = (id: string) => ({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: id });
 const codexSession = (id: string) => ({ CODEX_THREAD_ID: id });
+const transcripts = join(studio.userHome, ".claude", "projects", "-src-billing");
+mkdirSync(transcripts, { recursive: true });
+for (const [id, name] of [["review", "Review the retry worker"], ["deploy", "Deploy the billing flag"]]) writeFileSync(join(transcripts, `${id}.jsonl`), `${JSON.stringify({ type: "custom-title", customTitle: name, sessionId: id })}\n`);
+mkdirSync(join(studio.userHome, ".codex"), { recursive: true });
+writeFileSync(join(studio.userHome, ".codex", "session_index.jsonl"), `${JSON.stringify({ id: "backoff", thread_name: "Tighten the backoff", updated_at: "2026-11-20T12:00:00Z" })}\n`);
+const sessionFolder = (folder: string) => {
+  const at = join(studio.userHome, "src", folder);
+  mkdirSync(at, { recursive: true });
+  return at;
+};
 const connectLine = /\n {2}handoff connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n$/;
-const [, channelAt, channelId] = connectLine.exec(await studio.run(null, ["create-channel-here"], "", claudeSession("review")))!;
-await studio.run(null, ["connect-to-channel", channelAt!, channelId!], "", codexSession("review"));
+const [, channelAt, channelId] = connectLine.exec(await studio.run(null, ["create-channel-here"], "", claudeSession("review"), sessionFolder("billing")))!;
+await studio.run(null, ["connect-to-channel", channelAt!, channelId!], "", codexSession("backoff"), sessionFolder("billing-retries"));
 await pause();
 await studio.run(null, ["send", "--title", "Review the retry worker"], "Please review the retry worker in billing/retry.ts before the flag goes on for the first tenant.", claudeSession("review"));
 await pause();
-await studio.run(null, ["send", "--title", "Updated draft"], "Looks right. I tightened the backoff and added a test for the 2024 backfill.", codexSession("review"));
-await studio.run(null, ["create-channel-here"], "", claudeSession("deploy"));
+await studio.run(null, ["send", "--title", "Updated draft"], "Looks right. I tightened the backoff and added a test for the 2024 backfill.", codexSession("backoff"));
+await studio.run(null, ["create-channel-here"], "", claudeSession("deploy"), sessionFolder("billing"));
 
 const bin = [BIN, ...BIN_ARGS].join("\n");
 const folder = process.argv.indexOf("--pictures") > 0 ? process.argv[process.argv.indexOf("--pictures") + 1] : undefined;

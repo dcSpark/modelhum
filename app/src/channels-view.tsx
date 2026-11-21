@@ -6,13 +6,14 @@
 // Everything a sender wrote is drawn as plain text. Nothing in a message is a link, a command,
 // or markup to this app.
 
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import {
   ago,
   channelComputers,
   channelListEmpty,
   channelMine,
   channelNames,
+  channelSessions,
   channelsIn,
   closeVerb,
   findChannel,
@@ -208,7 +209,7 @@ function ChannelRow({ channel, selected, close, remove }: { channel: ChannelItem
         <EndMarks first={channel.opener} second={channel.joiner} />
         <span className="column fill" style={{ gap: 3 }}>
           <MiddleCut style={{ fontSize: 13, fontWeight: 600 }} text={channelNames(channel)} />
-          <MiddleCut className="small tertiary" text={channelComputers(channel)} />
+          <Where channel={channel} />
         </span>
         <span className="channel-status column">
           {channel.state === "waiting" ? (
@@ -242,6 +243,22 @@ function ChannelRow({ channel, selected, close, remove }: { channel: ChannelItem
 }
 
 const unreadOf = (channel: ChannelItem): number => channel.conversation?.unread ?? 0;
+
+/** A row's grey line: the sessions of a channel here, each cut at its end so that the arrow between them stays, else its computers. */
+function Where({ channel }: { channel: ChannelItem }) {
+  const sessions = channelSessions(channel);
+  if (sessions === null) return <MiddleCut className="small tertiary" text={channelComputers(channel)} />;
+  return (
+    <span className="row small tertiary" style={{ gap: 4, minWidth: 0 }} title={sessions.join(" ↔ ")}>
+      {sessions.map((name, index) => (
+        <Fragment key={index}>
+          {index > 0 && <span style={{ flexShrink: 0 }}>↔</span>}
+          <span className="cut">{name}</span>
+        </Fragment>
+      ))}
+    </span>
+  );
+}
 
 /** The second line of a row's status: closed, unread, or when it closes. */
 function StatusAfter({ channel, now }: { channel: ChannelItem; now: number }) {
@@ -376,8 +393,12 @@ function DetailPanel({ children }: { children: ReactNode }) {
   );
 }
 
-/** One end in the detail's header: its AI's mark and name, its computer, whose it is for someone else's, and the version of Handoff on its computer (rule P-23). */
-function EndView({ mark, name, computer, owner, email, address }: { mark: ReactNode; name: string; computer: string; owner: string | null; email: string; address: string }) {
+/**
+ * One end in the detail's header: its AI's mark and name, its computer, the session that holds it
+ * and that session's folder for an end here, whose it is for someone else's, and the version of
+ * Handoff on its computer (rule P-23).
+ */
+function EndView({ mark, name, computer, session = null, folder = null, owner, email, address }: { mark: ReactNode; name: string; computer: string; session?: string | null; folder?: string | null; owner: string | null; email: string; address: string }) {
   return (
     <div className="end-view" title={address}>
       {mark}
@@ -388,6 +409,19 @@ function EndView({ mark, name, computer, owner, email, address }: { mark: ReactN
         <span className="row secondary" style={{ gap: 5, fontSize: 12, maxWidth: "100%" }}>
           <Drawn name="laptop" size={13} />
           <span className="cut">{computer}</span>
+        </span>
+      )}
+      {session !== null && (
+        <span className="row secondary" style={{ gap: 5, fontSize: 12, maxWidth: "100%" }}>
+          <Icon name="terminal" size={12} />
+          <span className="cut" title={session}>
+            {session}
+          </span>
+        </span>
+      )}
+      {folder !== null && (
+        <span className="cut small tertiary" title={folder}>
+          {folder}
         </span>
       )}
       {owner !== null && <span className="cut small tertiary">{owner}</span>}
@@ -437,7 +471,7 @@ function Facts({ facts }: { facts: Fact[] }) {
 function ChannelDetail({ channel, messages, close, remove }: { channel: ChannelItem; messages: Message[]; close: () => void; remove: () => void }) {
   const { model } = useModel();
   const now = Date.now();
-  const end = (side: ChannelSide) => <EndView mark={<ProgramMark program={side.program ?? side.agent} size={28} />} name={sideAI(side)} computer={side.device} owner={sideOwner(side)} email={side.email} address={side.address} />;
+  const end = (side: ChannelSide) => <EndView mark={<ProgramMark program={side.program ?? side.agent} size={28} />} name={sideAI(side)} computer={side.device} session={side.session} folder={side.folder} owner={sideOwner(side)} email={side.email} address={side.address} />;
   const conversation = channel.conversation;
   const word = channel.openedHere ? "Closed" : "Left";
   const facts: Fact[] = [{ label: "Opened", value: ago(channel.opened, now), at: channel.opened }];

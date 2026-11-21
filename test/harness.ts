@@ -110,9 +110,10 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
       ...extra,
     });
 
-    const start = (args: string[], stdin?: string, extra: Record<string, string> = {}, terminal = false): Running => {
+    /** `cwd` is the folder that the client runs in, as an AI session's folder. */
+    const start = (args: string[], stdin?: string, extra: Record<string, string> = {}, { terminal = false, cwd }: { terminal?: boolean; cwd?: string } = {}): Running => {
       const [command, argv] = terminal ? ["python3", [...IN_A_TERMINAL, bin, ...binArgs, ...args]] : [bin, [...binArgs, ...args]];
-      const child = spawn(command, argv, { env: environment(extra), stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+      const child = spawn(command, argv, { cwd, env: environment(extra), stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
       let stdout = "";
       let stderr = "";
       let over = false;
@@ -140,13 +141,13 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
       return handle;
     };
 
-    const run = (args: string[], stdin?: string, extra: Record<string, string> = {}): Promise<Run> => start(args, stdin, extra).done;
+    const run = (args: string[], stdin?: string, extra: Record<string, string> = {}, cwd?: string): Promise<Run> => start(args, stdin, extra, { cwd }).done;
     const tty = async (args: string[], extra: Record<string, string> = {}): Promise<Run> => {
-      const result = await start(args, undefined, extra, true).done;
+      const result = await start(args, undefined, extra, { terminal: true }).done;
       return { ...result, stdout: result.stdout.replace(/\r\n/g, "\n") };
     };
-    const ok = async (args: string[], stdin?: string, extra: Record<string, string> = {}): Promise<string> => {
-      const result = await run(args, stdin, extra);
+    const ok = async (args: string[], stdin?: string, extra: Record<string, string> = {}, cwd?: string): Promise<string> => {
+      const result = await run(args, stdin, extra, cwd);
       assert.equal(result.code, 0, `handoff ${args.join(" ")} failed: ${result.stderr}${result.stdout}`);
       return result.stdout;
     };

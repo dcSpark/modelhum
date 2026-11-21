@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { idTime, isKey, isPublicKeys, newId, type PublicKeys } from "./seal.ts";
 import { Exit, EXIT, FULL_ADDRESS, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
+import { folderHere } from "./sessions.ts";
 import { sameKeys } from "./trust.ts";
 
 export interface ChannelEnd {
@@ -14,6 +15,8 @@ export interface ChannelEnd {
   /** Whether this end opened the channel (create-channel-here) or joined it (connect-to-channel). */
   role?: "opened" | "joined";
   session: string | null;
+  /** The folder that the session worked in when it took this end. */
+  folder?: string;
   peer: string | null;
   /** Remembered on a verified read or send so the channel can outlive the encrypted message. */
   peerKeys?: PublicKeys;
@@ -45,6 +48,7 @@ const isEnd = (value: unknown): value is ChannelEnd => {
     (end.joining === undefined || (end.joining === true && typeof end.last === "string" && typeof end.peer === "string")) &&
     (end.role === undefined || end.role === "opened" || end.role === "joined") &&
     orNull(end.session, (s) => SESSION_ID.test(s)) &&
+    (end.folder === undefined || typeof end.folder === "string") &&
     orNull(end.peer, (s) => FULL_ADDRESS.test(s)) &&
     orNull(end.last, (s) => MESSAGE_ID.test(s)) &&
     typeof end.lastAt === "number" && typeof end.at === "number"
@@ -83,7 +87,7 @@ export function reserveJoin(config: Config, channel: string, peer: string, sessi
       return { id: before.last!, retry: true, session: before.session };
     }
     const id = newId("msg");
-    ends.push({ channel, owner: config.keys.sign.public, session, peer, last: id, lastAt: 0, at: Date.now(), sent: [id], joining: true, role: "joined" });
+    ends.push({ channel, owner: config.keys.sign.public, session, folder: folderHere(), peer, last: id, lastAt: 0, at: Date.now(), sent: [id], joining: true, role: "joined" });
     return { id, retry: false, session };
   });
 }
