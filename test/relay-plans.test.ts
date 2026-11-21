@@ -4,7 +4,7 @@ import { FIRST_AGENT, type Sql, type SqlValue } from "../relay/src/core.ts";
 import { localRelay, sqliteSql } from "../relay/src/node.ts";
 import { b64, keysBody, messageBody } from "./load.ts";
 
-test("S-11: no request on a message's way reads a whole table", async () => {
+async function recordedRelay() {
   const sql = sqliteSql(":memory:");
   const seen = new Map<string, SqlValue[]>();
   let recording = false;
@@ -37,25 +37,70 @@ test("S-11: no request on a message's way reads a whole table", async () => {
   const bob = await join("bob@acme.test");
   await call("POST", "/v1/contacts", ana.token, JSON.stringify({ email: "bob@acme.test" }), 202);
   await call("POST", "/v1/contacts/accept", bob.token, JSON.stringify({ email: "ana@acme.test" }), 200);
-  const text = b64(1024);
   await relay.cleanup();
+  const watch = async (token: string) => {
+    const response = await relay.watch(new Request("https://relay.test/v1/inbox/socket", { headers: { "handoff-protocol": "4", authorization: `Bearer ${token}` } }));
+    assert.equal(response.status, 204, "the mailbox opened the socket");
+  };
+  const record = async (steps: () => Promise<void>) => {
+    recording = true;
+    await steps();
+    recording = false;
+    assert.ok(seen.size > 10, "the relay ran its queries through the recorded database");
+    return seen;
+  };
+  return { sql, call, ana, bob, record, watch };
+}
 
-  recording = true;
-  const first = messageBody(ana.address, bob.address, bob.box, text);
-  await call("POST", "/v1/messages", ana.token, first.json, 201);
-  await call("GET", "/v1/inbox?pages=1", bob.token, null, 200);
-  await call("GET", `/v1/messages/${first.id}`, bob.token, null, 200);
-  await call("POST", `/v1/messages/${first.id}/read`, bob.token, "{}", 200);
-  await call("POST", "/v1/messages", bob.token, messageBody(bob.address, ana.address, ana.box, text, first.id, first.thread).json, 201);
-  await call("GET", "/v1/sent", ana.token, null, 200);
-  await call("GET", "/v1/inbox?all=1&pages=1", ana.token, null, 200);
-  recording = false;
+test("S-11: no request on a message's way reads a whole table", async () => {
+  const { sql, call, ana, bob, record, watch } = await recordedRelay();
+  const text = b64(1024);
+  await watch(bob.token);
+  await watch(ana.token);
+  const seen = await record(async () => {
+    const first = messageBody(ana.address, bob.address, bob.box, text);
+    await call("POST", "/v1/messages", ana.token, first.json, 201);
+    await call("GET", "/v1/inbox?pages=1", bob.token, null, 200);
+    await call("GET", `/v1/messages/${first.id}`, bob.token, null, 200);
+    await call("POST", `/v1/messages/${first.id}/read`, bob.token, "{}", 200);
+    await call("POST", "/v1/messages", bob.token, messageBody(bob.address, ana.address, ana.box, text, first.id, first.thread).json, 201);
+    await call("GET", "/v1/sent", ana.token, null, 200);
+    await call("GET", "/v1/inbox?all=1&pages=1", ana.token, null, 200);
+  });
 
   const scans = [...seen].flatMap(([query, params]) =>
     sql.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, ...params)
       .filter((step) => step.detail.startsWith("SCAN"))
       .map((step) => `${step.detail} <- ${query.replace(/\s+/g, " ").trim()}`),
   );
-  assert.ok(seen.size > 10, "the relay ran its queries through the recorded database");
+  const ran = (pattern: RegExp) => [...seen.keys()].some((query) => pattern.test(query));
+  assert.deepEqual(
+    [ran(/^INSERT INTO outbox/), ran(/^SELECT from_account FROM messages WHERE owner = \? AND id = \?/), ran(/^UPDATE messages SET delivered_at = COALESCE/), ran(/^DELETE FROM outbox/)],
+    [true, true, true, true],
+    "the queries of a delivery to the reader's mailbox and of the receipts back are among them",
+  );
   assert.deepEqual(scans, []);
+});
+
+test("S-9: each query on a mailbox's rows names the account whose rows they are", async () => {
+  const { call, ana, bob, record, watch } = await recordedRelay();
+  const text = b64(1024);
+  const thread = `thr_${"1".repeat(26)}`;
+  const seen = await record(async () => {
+    await watch(bob.token);
+    const first = messageBody(ana.address, bob.address, bob.box, text);
+    await call("POST", "/v1/messages", ana.token, first.json, 201);
+    await call("POST", "/v1/messages", ana.token, messageBody(ana.address, ana.address, ana.box, text).json, 201);
+    await call("POST", "/v1/messages", bob.token, JSON.stringify({ ...JSON.parse(messageBody(bob.address, ana.address, ana.box, text, null, thread).json), channel: "join" }), 201);
+    for (const path of ["/v1/inbox?pages=1", "/v1/inbox?all=1", "/v1/sent?all=1", "/v1/me", "/v1/agents", "/v1/contacts", "/v1/channels", `/v1/keys?address=${ana.address}`]) await call("GET", path, bob.token, null, 200);
+    await call("GET", `/v1/messages/${first.id}`, bob.token, null, 200);
+    await call("POST", `/v1/messages/${first.id}/read`, bob.token, "{}", 200);
+    await call("POST", "/v1/channels/close", ana.token, JSON.stringify({ thread }), 200);
+    await call("GET", "/v1/sent", ana.token, null, 200);
+  });
+
+  const mailboxTables = /\b(?:messages|channel_routes|copies|outbox)\b/;
+  const unnamed = [...seen.keys()].filter((query) => mailboxTables.test(query) && !(/^INSERT/.test(query) ? /\(owner, /.test(query) : /\bowner = \?/.test(query)));
+  assert.ok([...seen.keys()].filter((query) => mailboxTables.test(query)).length > 20);
+  assert.deepEqual(unnamed, []);
 });

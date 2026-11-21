@@ -2,7 +2,7 @@
 
 This page says how many messages a second the relay on Cloudflare carries, what limits it, and a design that lets it carry 1,000 a second and more. The design is a proposal. The last section says what of it exists.
 
-On Cloudflare the relay is two parts. The **Worker** receives each request and keeps no data, and Cloudflare runs as many copies of it as the traffic needs. The **object** is one Durable Object with one SQLite database, which holds every account, contact and message, and does one thing at a time. [relay/src/worker.ts](../relay/src/worker.ts) is the Worker, and [relay/src/core.ts](../relay/src/core.ts) runs inside the object.
+Up to stage 2, the relay on Cloudflare is two parts. The **Worker** receives each request and keeps no data, and Cloudflare runs as many copies of it as the traffic needs. The **object** is one Durable Object with one SQLite database, which holds every account, contact and message, and does one thing at a time. From stage 3, that object is the directory only, and each account's mailbox is an object of its own. [relay/src/worker.ts](../relay/src/worker.ts) is the Worker, which runs [relay/src/edge.ts](../relay/src/edge.ts), and holds both classes of object. [relay/src/directory.ts](../relay/src/directory.ts) runs in the directory's object, and [relay/src/mailbox.ts](../relay/src/mailbox.ts) in each mailbox's.
 
 ## What was measured
 
@@ -58,19 +58,20 @@ A request goes to one of two places. **What changes who exists goes to the direc
 
 ### Rules
 
-Rules S-7 and S-11 are checked by tests whose names start with their numbers. The others are proposed, and no test or model checks them yet.
+Rules S-1 to S-9, S-11 and S-12 are checked by tests whose names start with their numbers, in [test/relay.test.ts](../test/relay.test.ts), [test/relay-plans.test.ts](../test/relay-plans.test.ts), [test/move.test.ts](../test/move.test.ts) and [test/socket.test.ts](../test/socket.test.ts). The tests of S-2, and of S-9 and S-11 for a mailbox object, run the parts as stage 3 runs them on Cloudflare, in one program: the directory on its database, and each mailbox on a database of its own. No test checks S-10, which only Cloudflare's billing shows. No model checks any of them yet.
 
 - **S-1.** Each fact has one owner. Who exists is the directory's. That an agent holds a message, and whether it read it, is the reader's mailbox's. That an agent sent a message is the sender's mailbox's. A message's encrypted text is in its records.
 - **S-2.** To send, list, read or mark a message, a request touches the mailboxes of the two accounts, and no object that all accounts share. The one exception is S-5.
 - **S-3.** A mailbox answers from its copy of the directory: its account, its agents with their tokens and keys, its contacts with their agents and keys, and the requests for contact that wait. Only the directory changes a copy. Each copy has a number that grows, and a mailbox keeps the one with the highest number.
-- **S-4.** After an agent changes something in the directory, its next request sees the change. The directory sends the account's own mailbox the new copy before it answers. The mailboxes of the account's contacts get theirs after.
-- **S-5.** The edge learns which account a token belongs to by asking the directory once, and remembers the answer. That answer only chooses the mailbox. The mailbox checks the token against its copy, and a mailbox that does not know a token makes the edge ask again.
-- **S-6.** A call from one part to another can be repeated and changes nothing the second time. A part that cannot reach another keeps the call and tries again. One way does this for a copy, a delivery, a receipt, and a channel that closes.
+- **S-4.** After an agent changes something in the directory, its next request sees the change. The directory sends the copy of the account that asks to its own mailbox before it answers, and tries that call three times. A request waits for no other copy: the mailboxes of the account's contacts, and any other copy that waits, get theirs after the answer, and the hourly cleanup sends what is left.
+- **S-5.** The edge takes the account of a token from what it remembers, else from the client's header `handoff-account`, else by asking the directory, and remembers it. That account only chooses the mailbox. The mailbox's check of the token against its copy decides, and a mailbox that does not know a token makes the edge ask the directory, once. The header spares the directory a question from each copy of the Worker for each token, which a busy relay runs many of. Its cost: a client can make the edge wake any account's mailbox object by its id. That costs the object one check of a token, and its move when it has not moved yet, which the hourly cleanup makes in any case. A token that the relay does not know costs a question to the directory in the same way.
+- **S-6.** A call from one part to another can be repeated and changes nothing the second time. A part that cannot reach another keeps the call and tries again. The calls from one part to one mailbox go in the order they were made, and one at a time: a call waits until each earlier one has returned, and a call that one attempt holds is not tried by another. One way does this for a copy, a delivery, a receipt, and a change to a channel.
 - **S-7.** The edge does the work that needs no database. It reads a send, checks its shape and its sizes, and hashes its token. An object gets the send as the edge parsed it, and runs one transaction for it. Nothing else takes a send.
-- **S-8.** A send is taken once the sender's mailbox has stored it. A refusal by the reader's mailbox that comes back with the call is the send's answer, as today. When the reader's mailbox cannot be reached, the send is answered as queued and tried again, and a refusal that comes then shows the message as `undelivered`.
+- **S-8.** A send is taken once the sender's mailbox has stored it. A refusal by the reader's mailbox that comes back with the call is the send's answer, as today. When the reader's mailbox cannot be reached, the send is answered as queued and tried again, and a refusal that comes then shows the message as `undelivered`. The refusals come in the order they always did: when the sender's mailbox refuses a send for its keys or its limit for the day, it first asks the reader's mailbox whether it refuses the address or the thread.
 - **S-9.** The relay in a container runs the same code with one SQLite file. Each row of a mailbox names its account, so one file holds every mailbox, and a call to another mailbox stays in the program.
-- **S-10.** An account that nobody writes to costs no running time. Its watchers wait on a WebSocket that lets the object sleep, and a message wakes it.
+- **S-10.** An account that nobody writes to costs no running time. Its watchers wait on a WebSocket that lets the object sleep, and a message wakes it. On Cloudflare a mailbox object takes a watcher's socket with the hibernation API, answers `"ping"` without waking, and keeps an alarm only while it holds records or calls that wait: for when its oldest record expires, or within the hour while a call waits. The mailbox tells the object as soon as it has such work, before it makes a call that may not return, and the object also looks at what it holds when it starts.
 - **S-11.** No request on a message's way reads a whole table. Each query that the relay runs to send, to list the inbox or what was sent, to read, or to mark read uses an index, so its cost does not grow with the messages that the relay stores.
+- **S-12.** A watcher can wait on a WebSocket at `GET /v1/inbox/socket`, with its agent's token in the `Authorization` header and never in the URL. Its mailbox sends one text frame of JSON, `{ "revision": ..., "requests": ... }`, at once, and again each time either value changes for that agent: the revision of its unread mail, as the first page of `GET /v1/inbox?pages=1` gives it, and how many requests for contact wait. The mailbox looks at each socket wherever a long-poll wakes, so a socket gets every change that the agent's long-poll would, and no frame for a change of another agent. A token that the mailbox does not know, a request without the protocol header, and an agent that its account removed close the socket with code 4001. `GET /v1/config` says `"inboxSocket": true`. In the container a socket reads nothing after it closes, holds at most one frame of 4 KiB that has not all arrived, and closes when 64 KiB wait to be sent to a client that does not read. A binary frame is let go on both hosts.
 
 ### A message, step by step
 
@@ -84,23 +85,34 @@ Ana's agent writes to Ben's.
 
 ### Where the parts meet in code
 
+The ports are in [relay/src/core.ts](../relay/src/core.ts). Each call takes and gives plain data, and no part counts on sharing a transaction with another.
+
 ```ts
 interface Directory {
   /** Which account a token belongs to. It chooses a mailbox and checks nothing (S-5). */
   whose(tokenHash: string): Promise<AccountId | null>;
-  /** Every request that changes who exists, as the relay answers it today. */
+  /** Every request but an agent's to its own mailbox. */
   handle(request: Request, from?: string): Promise<Response>;
 }
 
 interface Mailbox {
-  /** From the directory. The copy with the highest number is kept (S-3). */
-  identity(copy: Identity): Promise<void>;
-  /** From the sender's mailbox. The same message twice is stored once (S-6). */
-  deliver(message: Delivery): Promise<Refusal | null>;
-  /** From the reader's mailbox: delivered, read. */
+  /** From the directory. A copy with a lower version than the one held changes nothing (S-3). */
+  copy(copy: Copy): Promise<void>;
+  /** From the sender's mailbox. null when the message is stored, also when it was stored before (S-6). */
+  deliver(delivery: Delivery): Promise<Refusal | null>;
+  /** From the sender's mailbox, when it refuses a send for its keys or its limit: this mailbox's refusal that comes first, if any (S-8). */
+  wouldRefuse(delivery: Delivery): Promise<Refusal | null>;
+  /** From the reader's mailbox: delivered, read, or undelivered because its agent was removed. */
   receipts(batch: Receipt[]): Promise<void>;
-  /** The agent's own requests. */
-  handle(request: Request): Promise<Response>;
+  /** From the mailbox of a channel's other end: that the channel closes at a time, or is gone with its agent there. */
+  channel(change: ChannelChange): Promise<void>;
+  /** An agent's own request, by the hash of its token. */
+  handle(request: Request, tokenHash: string): Promise<Response>;
+  /** An agent's socket (S-12). Only a host's upgrade path asks for one. */
+  watch(request: Request, tokenHash: string): Promise<Response>;
+  send(tokenHash: string, outgoing: Outgoing): Promise<Reply>;
+  /** Removes the messages that are kept no longer, and tries again what its outbox holds. */
+  cleanup(): Promise<void>;
 }
 
 interface Mailboxes {
@@ -108,7 +120,15 @@ interface Mailboxes {
 }
 ```
 
-`core.ts` becomes `directory.ts` and `mailbox.ts`, and a new `edge.ts` holds the one routing rule for both hosts. On Cloudflare `Mailboxes.of` gives another object, and in the container a mailbox on the same file (S-9).
+The data that passes between them:
+
+- **A record** is a row of `messages` with its owner, the account whose record it is, and `(owner, id)` is its key. A message between two accounts has two records, the sender's and the reader's, and one between two agents of one account has one. Both records keep the encrypted text and the time the sender's mailbox took the message, so they expire together. The reader's record holds when the message was delivered and read, and that it reaches nobody when its agent was removed before it read it. The sender's learns these from receipts, and holds the refusal when a delivery that was tried again was refused.
+- **The copy** (`Copy`) is one value for each account: the account, its agents with the hashes of their tokens, their keys, statements and machines, its former agents, its contacts with their agents, keys, statements and former agents, and the requests for contact that wait in both directions. The directory gives it a version in the transaction of each change, in `copy_versions`, and a mailbox keeps it in `copies`. A mailbox keeps the copy with the highest version, and parses it once for each version. One call carries the newest copy, and takes out with it each copy call that waited for that mailbox.
+- **A delivery** is the message as the sender's mailbox stored it, with the agents it found for both ends. **A receipt** names a message and its reader's account, and says when it was delivered and read, or that it reaches nobody. **A change to a channel** names its thread and the account that changed it, and says when it closes or that it is gone.
+- **The outbox** is one table for every call from one part to another that must not be lost: a copy, a delivery that was not confirmed, receipts, and a change to a channel. A part writes the call in the transaction of its own change, makes it at once, and forgets it when the call returns. Each write first asks the part's host to wake it within the hour, so that a call that never returns is tried again. The calls from one owner to one mailbox go in the order they were written, and one at a time, so a close that follows a join waits for it, and a send and cleanup never carry one delivery at once. A call that cannot be made stops the calls after it to that mailbox until cleanup tries again.
+- **A channel's route** is kept by each of its two accounts, with the other account named. A send checks the routes of both mailboxes, so when both ends close a channel at once, the earlier time holds for what is sent. When an agent is removed, its account's mailbox drops the routes of that agent and tells the mailbox at each route's other end.
+
+[relay/src/edge.ts](../relay/src/edge.ts) holds the one routing rule for both hosts, and remembers which account each token belongs to. [relay/src/parts.ts](../relay/src/parts.ts) puts the directory and every mailbox on one database, as the container runs them on its one file (S-9). On Cloudflare, from stage 3, `Mailboxes.of` gives the stub of the account's own object, `MailboxObject`, which the Worker, the directory and the other mailboxes call by RPC, and a watcher's socket by `fetch`. The directory's object, `RelayObject`, is reached by the name `relay`.
 
 ### The other shape, and why not
 
@@ -126,8 +146,8 @@ Each stage works without the next one. Each is measured on a twin relay before i
 | --- | --- | --- |
 | 0 | `messages` gets an index on `thread` | Sends stay clean at 200 a second while the stored messages grow. Measured up to 31,000 |
 | 1 | The edge reads, parses and hashes, and the object runs one transaction for a send. Still one object | Every test passes through the edge on both hosts, and one object answers no fewer sends a second than at stage 0. Measured: see below |
-| 2 | The code is a directory and mailboxes, in one object and one database | Every test passes on Cloudflare's runtime and in the container. The rates of stage 1 hold |
-| 3 | On Cloudflare each mailbox is an object of its own. Stored messages move to them. A watcher can wait on a WebSocket | 1,000 whole messages a second for 60 seconds, 99 of 100 answered in under a second. A mailbox whose watcher waits is not billed for that time |
+| 2 | The code is a directory and mailboxes, in one object and one database | Every test passes on Cloudflare's runtime and in the container. The rates of stage 1 hold. Built and measured: see "What exists". Alone it costs one step for a send to another account, so it is deployed only with stage 3 |
+| 3 | On Cloudflare each mailbox is an object of its own. Stored messages move to them. A watcher can wait on a WebSocket | 1,000 whole messages a second for 60 seconds, 99 of 100 answered in under a second. A mailbox whose watcher waits is not billed for that time. Built and measured: see "What exists" |
 | 4 | The client waits on the WebSocket, and the relay stops holding a request open | No current client sends `wait` to `/v1/inbox` |
 
 Stage 1 against stage 0, on two twins, in three alternating runs with steps of 5 seconds:
@@ -143,16 +163,18 @@ Stage 3 costs money without stage 4's WebSocket. A request that waits keeps its 
 
 ## What a person would notice
 
-To be agreed before stage 2.
+These were agreed before stage 2, and stage 2 brings them. Nothing else changes for a person.
 
-- The sender sees that a message was read a moment later than the reader marked it.
-- The relay refuses a thread id that is in use among an account's own messages. Today it refuses one that is in use anywhere on the relay.
-- A message from a person who is no longer a contact shows the address it was sent with, not the address that person has today.
+- The sender sees that a message was delivered and read a moment later than the reader's mailbox notes it. The receipt that tells the sender's mailbox waits in the outbox when that mailbox cannot be reached.
+- The relay refuses a thread id or a message id that is in use among an account's own messages. Before stage 2 it refused one that was in use anywhere on the relay. Each of the two mailboxes checks its own, so a new conversation still has a thread of its own at both ends, and a third agent still cannot join a channel.
+- A message from a person who is no longer a contact shows the address it was sent with, from its envelope, and no name.
 
 ## What is open
 
-- **Channels.** A channel is known to both of its agents' mailboxes. When both close it at once, the earlier time holds. [channels.qnt](channels.qnt) models the relay as one place and has to be looked at again.
-- **Moving the stored messages** in stage 3. It is small while the relay holds little.
+- **Channels.** A channel is known to both of its agents' mailboxes, and a close is carried from one to the other. When both close it at once, the earlier time holds for what is sent, but each end lists the time that its own mailbox holds. [channels.qnt](channels.qnt) models the relay as one place and has to be looked at again.
+- **A send to another account is three transactions:** the sender's record with its outbox entry, the reader's record, and the end of the outbox entry. On one machine, with the relay in Node on a file, such a send took about twice as long as at stage 1, and a send inside an account no longer. In one object on Cloudflare it cost one step of 50 sends a second. See "What exists".
+- **One pair of accounts carries some tens of whole messages a second,** because the calls from one mailbox to another go one at a time (S-6). A real account sends at most 200 messages a day.
+- **A removed agent's socket on Cloudflare** is closed with 4001 about 10 seconds after the removal is answered. The client drops it 2 seconds after the close frame.
 - **The price of storing texts in objects.** A message between two accounts keeps its text in two records. See R2 under "The other shape, and why not".
 - **Limits that count the whole relay,** such as how many machines wait for a person, stay in the directory.
 - **Cost.** Not measured. An estimate from Cloudflare's prices is about 10 US dollars for each million messages, most of it for rows written.
@@ -169,4 +191,57 @@ Read on 2026-11-20 in Cloudflare's documentation: [Durable Objects limits](https
 
 ## What exists
 
-Stage 0 and stage 1 are in the relay: the index with the test of rule S-11, and the edge in `relay/src/edge.ts`. Nothing of stages 2 to 4 is built.
+Stage 0 and stage 1 are in the relay: the index with the test of rule S-11, and the edge in `relay/src/edge.ts`.
+
+Stage 2 is built: the directory in `relay/src/directory.ts`, the mailboxes in `relay/src/mailbox.ts`, the routing rule in `relay/src/edge.ts`, and both parts in the one object and the one database. When it starts, the relay gives each stored message its owner and a message between two accounts its second record, gives each channel a route in each of its accounts, and sends each account's mailbox its first copy. The whole suite passes with the relay in Node, as the container runs it, and the tests of the client and of the watcher pass on Cloudflare's local runtime, as the Relay workflow runs them. Its measurement on twin relays is below, with stage 3's.
+
+Measured on 2026-11-21 on one machine, against stage 1 at commit `bc863fa`. The two sides took turns, with two to five runs of each. "Through the edge" is one Node process with no HTTP, one send after another.
+
+| What | Stage 1 | Stage 2 |
+| --- | --- | --- |
+| Sends of 1 KiB at 200 a second for 10 seconds, with `test/load.ts`, to the relay in Node on a file | 0 failed, half in 1 ms, 99 of 100 in 3 to 4 ms | 0 failed, half in 0 to 1 ms, 99 of 100 in 2 to 5 ms |
+| One send to the same account, through the edge, on a file | 108 to 110 µs for half | 100 to 108 µs for half |
+| One send to another account, through the edge, on a file | 111 to 115 µs for half | 228 to 238 µs for half |
+| The same, on a database in memory | 59 to 60 µs for half | 68 to 69 µs for half |
+
+On a file, most of a send's time is its commits, and a send to another account has three. What three commits cost in an object was not measured.
+
+Stage 3 is built. On Cloudflare, `MailboxObject` (binding `MAILBOX`, migration `v2`) runs the mailbox of the account whose name it has, on its own database. `RelayObject` is the directory only. The container is as in stage 2, and serves the socket with the small part of RFC 6455 that it needs, in [relay/src/websocket.ts](../relay/src/websocket.ts). The send keeps the order of stage 2: the sender's object stores its record with the outbox entry, calls the reader's object, and removes the entry, and it can take other requests while it waits.
+
+The outbox keeps rule S-6 in each object: the calls from one owner to one target go one at a time, on a chain of promises in the owner's object. When an object restarts with calls in flight, the chain is gone and the calls are not: each stays in the outbox until its answer is stored. The next call to that target, or the alarm, carries them again from the first, in order. A target can then get a call twice, which changes nothing the second time. A call of the object before the restart can still reach its target after the calls that follow it. A delivery or a receipt is the same either way. A close of a channel can then end with the time of the earlier close, which is the one case where the order shows.
+
+The rows of stage 2 move from the directory's database to each mailbox once, in [relay/src/move.ts](../relay/src/move.ts). The mailbox pulls them: its first call of any kind, also a delivery to an account that asked nothing, starts the move, and it answers nothing until the move is done. It asks the directory for pages of at most 50 rows, its copy of the directory, its routes, its outbox and its records, and stores each page in one transaction, where a row that is there already stays as it is. A record keeps its `rowid`, so the inbox's revision is the same before and after. With the last page, the directory says how many rows of each table it holds for the account, and the mailbox compares them with its own. Only then does it note its move as `copied` and ask the directory to delete its rows, 500 of each table in one call, until none is left, and then as `released`. A move that stops at any step ends the same when it runs again. The mailbox pulls, and not the directory pushes, so that no loop goes over all accounts, and the account that is used is the one that moves. A move that finds other counts than the directory's stops, and its mailbox answers nothing until a later call moves it whole.
+
+The deploy of stage 3:
+
+- The objects take the new code at the deploy (`code_update_strategy` `immediate` in [relay/wrangler.jsonc](../relay/wrangler.jsonc)). With Cloudflare's default an active object keeps its old code for up to five minutes, and the new Worker calls methods that the old code does not have. On a twin with main's code and data, that made 301 of 420 whole messages fail in those five minutes. With `immediate`, the same test lost 1 of 240, at the switch.
+- The accounts move in the hours after the deploy. Each account moves at its first call, and the hourly cleanup calls the move of 50 more that have not moved, so that an account that is never used moves too. A request waits for the move of its own account and of no other.
+- A relay from before stage 2, as main is, has no versions of the copies. The directory then makes a copy for each account when it starts, and sends them after its answers, one account after another. Each copy moves its mailbox, so these accounts move in the minutes after the deploy, and no request waits for them.
+- **A return to the code before stage 3 loses mail.** Once a mailbox has moved, the directory has deleted its rows. The code before stage 3 reads only the directory's database, so it lists none of the moved messages, and the messages sent after the deploy are only in the mailbox objects. To go back, the moved rows have to be copied back from the mailbox objects first, which nothing does yet.
+
+Measured on twin relays on Cloudflare on 2026-11-21. Stage 2 alone, against main at `a9edb3e`, sends of 1 KiB, three alternating runs with steps of 5 seconds:
+
+| Sends | Stage 1 | Stage 2 |
+| --- | --- | --- |
+| To the sender's own agent | Clean at 400 a second in 3 runs of 3 | Clean at 400 a second in 3 runs of 3 |
+| To a contact's agent | Clean at 400 a second in 3 runs of 3 | Clean at 350 a second in 3 runs of 3, and at 400 in 1 |
+
+In one object, a send to another account is three transactions, and that costs one step. Stage 3 runs them in the two accounts' objects, so stage 2 is not deployed without stage 3.
+
+Stage 3, at the head of its review's fixes, on a twin: whole messages of 1 KiB between accounts that are contacts, the sender's send and the reader's listing, read and mark. A whole message is four requests in a row from the machine that sends them, about 0.25 s each. 60 seconds at 100 a second, then 60 seconds at 1,000 a second, over 331 accounts, about 3 whole messages a second each. Two runs:
+
+| At 1,000 a second for 60 seconds | Run 1 | Run 2 |
+| --- | --- | --- |
+| Whole messages answered | 59,901 of 60,000 | 59,937 of 60,000 |
+| Answered each second while sending | 979 | 979 |
+| Half answered within (100 a second: 1.06 s) | 1.13 s | 1.15 s |
+| 99 of 100 answered within | 1.83 s | 1.82 s |
+
+- Every request that failed in run 2 was a stream that Cloudflare refused with `REFUSED_STREAM` while it closed a connection, twice in a row: 650 refused streams, 588 sent again with success, 62 refused again. A refused stream never reaches the relay (RFC 9113, section 8.7). One read came before its delivery, which rule S-8 allows. The relay itself failed 1 request in 240,000.
+- The directory's `/healthz` answered in under 0.5 s in 69 of 69 tries during run 1. Before `handoff-account`, the same load overloaded the directory: 15% to 67% of whole messages failed with `Durable Object is overloaded`, and the directory's `/healthz` slowed to 2 s, because each Worker instance asked `whose` once for each token.
+- One pair of accounts carries some tens of whole messages a second, because the calls from one mailbox to another go one at a time (rule S-6). With 51 accounts at 1,000 a second, about 20 a second each, half of the whole messages took 14 s. A real account sends at most 200 messages a day.
+- What is not verified: that a mailbox whose watcher waits on the socket is not billed for that time (rule S-10). Cloudflare's documentation says so for sockets taken with the hibernation API; the twin's bill does not show it per object.
+
+The move, on Cloudflare: a twin ran main's code and got 6 accounts, contacts, and 160 messages of 2 KiB and 64 KiB, read and unread. Stage 3 was deployed on it. Each account then listed the same as before (30 answers compared, with a first listing's `queued` read as `delivered`), and the same again at a second listing.
+
+Checked on the local Workers runtime, started as the Relay workflow starts it, before the fixes of the review that followed: the client's tests and the tests of notices pass, `test/load.ts` in mode cycle between contacts, with texts of 64 KiB, has no failure at 5, 10 and 20 messages a second, and a socket opened with Node's own WebSocket gets a frame within 6 ms of a message to its agent. For the move, the relay at stage 2 made 4 accounts with 240 records, and stopped. The relay at stage 3 started on the same data: each account listed the same as before, and once each was used, the directory's database held none of their rows, and the mailbox objects held all 240. Stage 4 is not built.

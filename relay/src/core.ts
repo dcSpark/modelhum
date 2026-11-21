@@ -1,6 +1,4 @@
-import { createVerifier, looksLikeJwt, TokenError, type ClerkOptions, type Person } from "./clerk.ts";
-import { DOWNLOAD_PREFIX } from "./downloads.ts";
-import { installPrompts, landingHtml, landingText, linkHtml, PROCESSOR_HINTS, visitorOf, type PageFacts } from "./page.ts";
+import { looksLikeJwt, type ClerkOptions } from "./clerk.ts";
 
 export type SqlValue = string | number | null;
 
@@ -24,6 +22,8 @@ export interface RelayOptions {
   now?: () => number;
   maxWaitMs?: number;
   agentsPerAccount?: number;
+  reachMailboxes?: (mailboxes: Mailboxes) => Mailboxes;
+  waitUntil?: (work: Promise<unknown>) => void;
 }
 
 export interface Reply {
@@ -38,15 +38,121 @@ export interface Outgoing {
   bytes: number;
 }
 
-export interface Core {
-  handle(request: Request, from?: string): Promise<Response>;
-  confirm(agentHash: string | null): Promise<Reply | null>;
-  send(agentHash: string | null, outgoing: Outgoing): Promise<Reply>;
+export type AccountId = string & { readonly brand: "AccountId" };
+
+export interface Delivery {
+  from: { account: AccountId; agent: string };
+  to: { account: AccountId; agent: string };
+  sealed: Sealed;
+  envelope: Envelope;
+  channel: Outgoing["channel"];
+  bytes: number;
+  at: number;
+}
+
+export type Receipt = { id: string; reader: AccountId } & ({ delivered: number; read: number | null } | { agentRemoved: true });
+
+export type ChannelChange = { thread: string; by: AccountId } & ({ closesAt: number } | { gone: true });
+
+export type Refusal = Reply;
+
+export interface AccountFacts {
+  id: AccountId;
+  email: string;
+  name: string;
+  verified_at: number | null;
+}
+
+export interface PublicAgent {
+  id: string;
+  device: string;
+  name: string;
+  created_at: number;
+  old: number;
+  identity_default: number;
+  device_default: number;
+  sign_key: string | null;
+  box_key: string | null;
+  statement: Statement | null;
+}
+
+export interface OwnAgent extends PublicAgent {
+  token_hash: string;
+  machine: string | null;
+}
+
+export interface FormerAgent {
+  id: string;
+  device: string;
+  name: string;
+}
+
+export interface Contact {
+  account: AccountFacts;
+  since: number;
+  agents: PublicAgent[];
+  former: FormerAgent[];
+}
+
+export interface Copy {
+  version: number;
+  account: AccountFacts;
+  agents: OwnAgent[];
+  former: FormerAgent[];
+  contacts: Contact[];
+  incoming: { email: string; name: string; at: number; verified: boolean }[];
+  outgoing: { email: string; at: number }[];
+}
+
+/** Each call is plain data, and can be repeated with no other effect (rule S-6). */
+export interface Mailbox {
+  /** A copy with a lower version than the one held changes nothing. */
+  copy(copy: Copy): Promise<void>;
+  /** null when the message is stored, also when it was stored before. */
+  deliver(delivery: Delivery): Promise<Refusal | null>;
+  /** The refusal of the thread or of the address that deliver would give first, or null. It stores nothing. */
+  wouldRefuse(delivery: Delivery): Promise<Refusal | null>;
+  receipts(batch: Receipt[]): Promise<void>;
+  channel(change: ChannelChange): Promise<void>;
+  handle(request: Request, tokenHash: string): Promise<Response>;
+  /** An agent's socket. Only a host's upgrade path asks for one (rule S-12). */
+  watch(request: Request, tokenHash: string): Promise<Response>;
+  send(tokenHash: string, outgoing: Outgoing): Promise<Reply>;
   cleanup(): Promise<void>;
 }
 
-export interface Relay extends Core {
-  waiting(): number;
+export interface Mailboxes {
+  of(account: AccountId): Mailbox;
+}
+
+export interface Watcher {
+  readonly tokenHash: string;
+  /** The last state sent. A host keeps it with the socket, since a Cloudflare Durable Object loses its memory when it hibernates. */
+  sent: string | null;
+  send(text: string): void;
+  close(code: number, reason: string): void;
+}
+
+export interface Watchers {
+  open(owner: AccountId, agent: string, tokenHash: string): { response: Response; watcher: Watcher };
+  of(owner: AccountId): Iterable<Watcher>;
+}
+
+export const SOCKET_REFUSED = 4001;
+
+export const SOCKET_PATH = "/v1/inbox/socket";
+
+export const notAWebSocket = () => new HttpError(400, "websocket_required", `${SOCKET_PATH} is a WebSocket`);
+
+export async function socketRefusal(response: Response): Promise<{ code: number; reason: string }> {
+  const body = (await response.json().catch(() => ({}))) as { error?: unknown };
+  return { code: response.status >= 500 ? 1011 : SOCKET_REFUSED, reason: typeof body.error === "string" ? body.error : String(response.status) };
+}
+
+export interface Directory {
+  /** Chooses a mailbox and checks nothing (rule S-5). */
+  whose(tokenHash: string): Promise<AccountId | null>;
+  handle(request: Request, from?: string): Promise<Response>;
 }
 
 const TEXT_BYTES = 64 * 1024;
@@ -78,76 +184,23 @@ export const LIMITS = {
   listed: 50,
 } as const;
 
-
 export const FIRST_AGENT = "main";
 
-const AGENT_TABLES = [
-  `CREATE TABLE IF NOT EXISTS agents (
-     id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, name TEXT NOT NULL,
-     token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, old INTEGER NOT NULL DEFAULT 0,
-     identity_default INTEGER NOT NULL DEFAULT 0, device_default INTEGER NOT NULL DEFAULT 0,
-     sign_key TEXT, box_key TEXT, machine TEXT,
-     UNIQUE (account, device, name))`,
-  `CREATE UNIQUE INDEX IF NOT EXISTS agents_identity_default ON agents (account) WHERE identity_default = 1`,
-  `CREATE UNIQUE INDEX IF NOT EXISTS agents_device_default ON agents (account, device) WHERE device_default = 1`,
+export const OUTBOX_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY, owner TEXT NOT NULL, target TEXT NOT NULL, call TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS outbox_queues ON outbox (owner, target, seq)`,
 ];
 
-const INVITES_TABLE = `CREATE TABLE IF NOT EXISTS agent_invites (
-     code_hash TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT, expires_at INTEGER, made_at INTEGER NOT NULL, maker TEXT NOT NULL)`;
+export const DIRECTORY = "directory";
 
-// A computer's request to join an account with an invite (rule A-13), which the invite's maker
-// approves or declines. sign and box are the public keys that the computer made for its agent,
-// and proof the HMAC of the request under the invite's secret, which only the maker's machine
-// can check. state is waiting, approved, or declined. An approved one holds what the computer
-// collects once: the statement and signature of the approval, the signer's address and keys
-// as JSON, the new agent's id, and its token, which is kept only until then.
-const JOINS_TABLE = `CREATE TABLE IF NOT EXISTS join_requests (
-     id TEXT PRIMARY KEY, invite TEXT NOT NULL, account TEXT NOT NULL, machine TEXT NOT NULL,
-     device TEXT NOT NULL, agent TEXT NOT NULL, program TEXT, sign TEXT NOT NULL, box TEXT NOT NULL,
-     proof TEXT NOT NULL, asked_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, state TEXT NOT NULL,
-     statement TEXT, signature TEXT, signer TEXT, token TEXT, made TEXT)`;
-
-const SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS accounts (
-     id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
-     token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL,
-     verified_at INTEGER, clerk_sub TEXT)`,
-  ...AGENT_TABLES,
-  `CREATE TABLE IF NOT EXISTS former_agents (
-     id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, name TEXT NOT NULL, removed_at INTEGER NOT NULL)`,
-  INVITES_TABLE,
-  JOINS_TABLE,
-  `CREATE TABLE IF NOT EXISTS link_requests (
-     code_hash TEXT PRIMARY KEY, poll_hash TEXT NOT NULL UNIQUE,
-     agents TEXT NOT NULL, device TEXT NOT NULL, chosen INTEGER NOT NULL, machine TEXT NOT NULL,
-     expires_at INTEGER NOT NULL, answer TEXT, account TEXT, placed TEXT, collected TEXT, caller TEXT)`,
-  `CREATE TABLE IF NOT EXISTS link_misses (account TEXT NOT NULL, at INTEGER NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS contact_requests (
-     id TEXT PRIMARY KEY, from_account TEXT NOT NULL, to_email TEXT NOT NULL,
-     state TEXT NOT NULL, created_at INTEGER NOT NULL, closed_at INTEGER)`,
-  `CREATE INDEX IF NOT EXISTS contact_requests_to ON contact_requests (to_email, state)`,
-  `CREATE TABLE IF NOT EXISTS contacts (
-     owner TEXT NOT NULL, peer TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (owner, peer))`,
-  `CREATE TABLE IF NOT EXISTS messages (
-     id TEXT PRIMARY KEY, thread TEXT NOT NULL, from_account TEXT NOT NULL, to_account TEXT NOT NULL,
-     title TEXT NOT NULL, body TEXT NOT NULL, re TEXT, bytes INTEGER NOT NULL,
-     created_at INTEGER NOT NULL, delivered_at INTEGER, read_at INTEGER,
-     from_agent TEXT, to_agent TEXT, sealed TEXT, envelope TEXT)`,
-  `CREATE INDEX IF NOT EXISTS messages_to ON messages (to_account, read_at, created_at)`,
-  `CREATE INDEX IF NOT EXISTS messages_from ON messages (from_account, created_at)`,
-  `CREATE INDEX IF NOT EXISTS messages_thread ON messages (thread)`,
-  // The two agents of a channel, by its thread, kept after its messages expire and until one of
-  // them is removed.
-  `CREATE TABLE IF NOT EXISTS channel_routes (thread TEXT PRIMARY KEY, first_agent TEXT NOT NULL, second_agent TEXT NOT NULL, closes_at INTEGER)`,
-];
-
-export const INSTALLER_DOWNLOADS_LINE = 'DOWNLOADS="${HANDOFF_DOWNLOADS:-}"';
-export const INSTALLER_RELAY_LINE = 'RELAY="${HANDOFF_RELAY:-}"';
-export const INSTALLER_SIGN_IN_LINE = 'SIGN_IN_RELAY="${HANDOFF_SIGN_IN_RELAY:-}"';
-/** The same two lines of install.ps1, the installer for Windows. */
-export const WINDOWS_INSTALLER_DOWNLOADS_LINE = '$Downloads = if ($env:HANDOFF_DOWNLOADS) { $env:HANDOFF_DOWNLOADS } else { "" }';
-export const WINDOWS_INSTALLER_RELAY_LINE = '$Relay = if ($env:HANDOFF_RELAY) { $env:HANDOFF_RELAY } else { "" }';
-export const WINDOWS_INSTALLER_SIGN_IN_LINE = '$SignInRelay = if ($env:HANDOFF_SIGN_IN_RELAY) { $env:HANDOFF_SIGN_IN_RELAY } else { "" }';
+export function olderRelayLeft(sql: Sql, query: string): boolean {
+  try {
+    sql.all(query);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export class HttpError extends Error {
   readonly status: number;
@@ -161,14 +214,7 @@ export class HttpError extends Error {
   }
 }
 
-interface Account {
-  id: string;
-  email: string;
-  name: string;
-  verified_at?: number | null;
-}
-
-interface Agent {
+export interface Agent {
   id: string;
   account: string;
   device: string;
@@ -181,8 +227,6 @@ interface Agent {
   box_key: string | null;
   machine: string | null;
 }
-
-const AGENT_COLUMNS = "id, account, device, name, created_at, old, identity_default, device_default, sign_key, box_key, machine";
 
 /** The public halves of an agent's keys, each 32 bytes in base64url: one that it signs with, and one that messages are encrypted for (rule P-1). */
 export interface PublicKeys {
@@ -227,129 +271,91 @@ export interface Statement {
   signature: string;
 }
 
-interface Caller extends Account {
-  agent: Agent | null;
+export type OutboxCall = { copyVersion: number } | { deliver: Delivery } | { receipts: Receipt[] } | { channel: ChannelChange };
+
+export interface OutboxEntry {
+  seq: number;
+  target: AccountId;
+  call: OutboxCall;
 }
 
-interface Secret {
-  value: string;
-  hash: string;
+export interface Carrier<A> {
+  carry(owner: string, entry: OutboxEntry): Promise<A>;
+  settle(owner: string, entry: OutboxEntry, answer: A): void;
 }
 
-interface Call {
-  request: Request;
-  from: string | null;
-  url: URL;
-  bearer: string;
-  agentHash: string | null;
-  person: Person | TokenError | null;
-  body: Record<string, unknown> | HttpError;
-  fresh: { token: Secret; tokens: Secret[]; link: { code: Secret; poll: Secret } } | null;
-  signedBy: string | null;
-  linkHash: string | null;
-  pollHash: string | null;
-}
+/** Tells a host the time by which a part has work. A host that keeps an alarm keeps it at the earliest time it was told. */
+export type WakeNoLaterThan = (owner: AccountId, at: number) => void;
 
-interface Me extends Account {
-  agent: Agent;
-}
+/**
+ * The outbox of rule S-6, which the tests named S-6 check: the calls from one owner to one target
+ * are carried in the order they were written and one at a time, a call that fails stops the calls
+ * after it until the next attempt, and each write asks to wake its owner within the hour before
+ * the call is made.
+ */
+export function outboxOn<A>(sql: Sql, carrier: Carrier<A>, { now = Date.now, wakeNoLaterThan = () => {} }: { now?: () => number; wakeNoLaterThan?: WakeNoLaterThan } = {}) {
+  const running = new Map<string, Promise<void>>();
+  const awaited = new Map<number, { answer: A } | null>();
 
-interface MessageRow {
-  id: string;
-  thread: string;
-  from_account: string;
-  to_account: string;
-  from_agent: string | null;
-  to_agent: string | null;
-  title: string;
-  body: string;
-  sealed: string | null;
-  envelope: string | null;
-  re: string | null;
-  bytes: number;
-  created_at: number;
-  delivered_at: number | null;
-  read_at: number | null;
-}
-
-type Participants = Pick<MessageRow, "from_account" | "from_agent" | "to_account" | "to_agent">;
-
-// A message read before devices may still belong to its recipient account as a whole.
-const addressedTo = (row: Participants, account: string, agent: string) =>
-  row.to_account === account && (row.to_agent === agent || row.to_agent === null);
-
-function replyTarget(parent: Participants, account: string, agent: string): { account: string; agent: string | null } | null {
-  if (parent.from_account === account && parent.from_agent === agent) return { account: parent.to_account, agent: parent.to_agent };
-  if (addressedTo(parent, account, agent)) return { account: parent.from_account, agent: parent.from_agent };
-  return null;
-}
-
-interface LinkRow {
-  code_hash: string;
-  poll_hash: string;
-  agents: string;
-  device: string;
-  chosen: number;
-  machine: string;
-  expires_at: number;
-  answer: "approved" | "declined" | "collected" | null;
-  account: string | null;
-  placed: string | null;
-  collected: string | null;
-}
-
-interface AskedAgent {
-  agent: string;
-  program: string | null;
-}
-
-const askedIn = (link: LinkRow): AskedAgent[] => JSON.parse(link.agents) as AskedAgent[];
-
-const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-const ID_RE = /^(?:acc|req|msg|thr)_[0-9A-HJKMNP-TV-Z]{26}$/;
-
-function randomBytes(n: number): Uint8Array {
-  return crypto.getRandomValues(new Uint8Array(n));
-}
-
-function newId(prefix: "acc" | "agt" | "req" | "msg" | "thr" | "join", now: number): string {
-  let time = "";
-  let t = now;
-  for (let i = 0; i < 10; i++) {
-    time = CROCKFORD[t % 32] + time;
-    t = Math.floor(t / 32);
+  async function drain(owner: string, target: AccountId): Promise<void> {
+    for (;;) {
+      const row = sql.all<{ seq: number; call: string }>("SELECT seq, call FROM outbox WHERE owner = ? AND target = ? ORDER BY seq LIMIT 1", owner, target)[0];
+      if (!row) return;
+      const entry: OutboxEntry = { seq: row.seq, target, call: JSON.parse(row.call) as OutboxCall };
+      let answer: A;
+      try {
+        answer = await carrier.carry(owner, entry);
+      } catch (e) {
+        console.error(`relay: a call to the mailbox of ${target} failed, and it waits for cleanup with the calls after it:`, e instanceof Error ? e.message : e);
+        return;
+      }
+      sql.tx(() => {
+        carrier.settle(owner, entry, answer);
+        sql.run("DELETE FROM outbox WHERE owner = ? AND seq = ?", owner, entry.seq);
+      });
+      if (awaited.has(entry.seq)) awaited.set(entry.seq, { answer });
+    }
   }
-  let rand = "";
-  for (const b of randomBytes(16)) rand += CROCKFORD[b % 32];
-  return `${prefix}_${time}${rand}`;
+
+  function carryTo(owner: string, target: AccountId): Promise<void> {
+    const key = `${owner} ${target}`;
+    const turn = (running.get(key) ?? Promise.resolve()).then(() => drain(owner, target));
+    const done = turn.then(() => {}, () => {});
+    running.set(key, done);
+    void done.then(() => {
+      if (running.get(key) === done) running.delete(key);
+    });
+    return turn;
+  }
+
+  return {
+    post(owner: string, target: AccountId, call: OutboxCall): OutboxEntry {
+      wakeNoLaterThan(owner as AccountId, now() + CLEANUP_INTERVAL_MS);
+      const [row] = sql.all<{ seq: number }>("INSERT INTO outbox (owner, target, call) VALUES (?, ?, ?) RETURNING seq", owner, target, JSON.stringify(call));
+      return { seq: row!.seq, target, call };
+    },
+    carryTo,
+    async carry(owner: string, entries: OutboxEntry[]): Promise<void> {
+      for (const target of new Set(entries.map((entry) => entry.target))) await carryTo(owner, target);
+    },
+    async carryAll(owner: string): Promise<void> {
+      for (const { target } of sql.all<{ target: AccountId }>("SELECT DISTINCT target FROM outbox WHERE owner = ?", owner)) await carryTo(owner, target);
+    },
+    async answerTo(owner: string, entry: OutboxEntry): Promise<{ answer: A } | null> {
+      awaited.set(entry.seq, null);
+      try {
+        await carryTo(owner, entry.target);
+        return awaited.get(entry.seq) ?? null;
+      } finally {
+        awaited.delete(entry.seq);
+      }
+    },
+  };
 }
 
-function base64url(bytes: Uint8Array): string {
-  let s = "";
-  for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
-}
-
-async function sha256Hex(text: string): Promise<string> {
+export async function sha256Hex(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function fromBase64url(text: string): Uint8Array<ArrayBuffer> {
-  const plain = atob(text.replaceAll("-", "+").replaceAll("_", "/"));
-  const bytes = new Uint8Array(plain.length);
-  for (let i = 0; i < plain.length; i++) bytes[i] = plain.charCodeAt(i);
-  return bytes;
-}
-
-/** Whether `signature` is the Ed25519 signature of the text by the holder of the sign key `key`, each in base64url. */
-async function ed25519Holds(key: string, text: string, signature: string): Promise<boolean> {
-  try {
-    const verifier = await crypto.subtle.importKey("raw", fromBase64url(key), { name: "Ed25519" }, false, ["verify"]);
-    return await crypto.subtle.verify({ name: "Ed25519" }, verifier, fromBase64url(signature), new TextEncoder().encode(text));
-  } catch {
-    return false;
-  }
 }
 
 const LOCAL = /^[A-Za-z0-9._+-]{1,64}$/;
@@ -366,27 +372,10 @@ export function parseEmail(raw: unknown): string {
 }
 
 const AGENT_TOKEN = /^hk_[A-Za-z0-9_-]{43}$/;
-/** An invite's id: the SHA-256 of the secret that its maker's client made, in lower-case hex (rule A-13). */
-const INVITE_ID = /^[0-9a-f]{64}$/;
-/** A computer's request to join an account. */
-const JOIN_ID = /^join_[0-9A-HJKMNP-TV-Z]{26}$/;
-const LINK_POLL = /^hl_[A-Za-z0-9_-]{43}$/;
-
-const LINK_LETTERS = "BCDFGHJKLMNPQRSTVWXZ";
-const LINK_CODE = /^[BCDFGHJKLMNPQRSTVWXZ]{8}$/;
-const typedCode = (raw: unknown) => (typeof raw === "string" ? raw.toUpperCase().replace(/[\s-]/g, "") : "");
-
-function newLinkCode(): string {
-  let code = "";
-  while (code.length < 8) {
-    for (const b of randomBytes(8)) if (b < 256 - (256 % LINK_LETTERS.length) && code.length < 8) code += LINK_LETTERS[b % LINK_LETTERS.length];
-  }
-  return code;
-}
 
 const AGENT = /^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/;
 
-function parseWord(raw: unknown, code: string, what: string, examples: string): string {
+export function parseWord(raw: unknown, code: string, what: string, examples: string): string {
   const name = typeof raw === "string" ? raw.trim().toLowerCase() : "";
   if (!AGENT.test(name)) {
     throw new HttpError(400, code, `${what} is 1 to ${LIMITS.agentChars} lower-case letters, digits, or hyphens, such as ${examples}`);
@@ -397,19 +386,7 @@ function parseWord(raw: unknown, code: string, what: string, examples: string): 
 export const parseAgent = (raw: unknown): string => parseWord(raw, "invalid_agent", "an agent's name", "claude or codex");
 export const parseDevice = (raw: unknown): string => parseWord(raw, "invalid_device", "a device's name", "studio or laptop");
 
-export function networkOf(address: string): string {
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
-  if (mapped) return mapped[1]!;
-  if (!address.includes(":")) return address;
-  const [head = "", tail] = address.toLowerCase().split("::");
-  const groups = head === "" ? [] : head.split(":");
-  const filled = tail === undefined ? groups : [...groups, ...Array<string>(Math.max(0, 8 - groups.length - (tail === "" ? 0 : tail.split(":").length))).fill("0")];
-  return `${[0, 1, 2, 3].map((i) => (filled[i] ?? "0").replace(/^0+(?=.)/, "")).join(":")}::/64`;
-}
-
-const numbered = (name: string, n: number) => (n === 1 ? name : `${name.slice(0, LIMITS.agentChars - `-${n}`.length).replace(/-+$/, "")}-${n}`);
-
-const updateRequired = (change: string) => new HttpError(426, "update_required", `${change}, and this copy of handoff is from before that. Run: handoff update`);
+export const updateRequired = (change: string) => new HttpError(426, "update_required", `${change}, and this copy of handoff is from before that. Run: handoff update`);
 
 /**
  * The version of the requests and answers between an agent's client and the relay. The client
@@ -417,31 +394,9 @@ const updateRequired = (change: string) => new HttpError(426, "update_required",
  */
 const PROTOCOL = { header: "handoff-protocol", version: "4" } as const;
 
-function parseMachine(raw: unknown): string {
-  if (typeof raw !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(raw)) {
-    throw new HttpError(400, "bad_machine", "machine is the id that handoff made for this machine, of letters, digits, - and _");
-  }
-  return raw;
-}
-
-const beforeDevices = () => updateRequired("this relay puts every agent on a device");
-
-function deviceIn(body: Record<string, unknown>): string {
-  if (body.device === undefined || body.device === null) throw beforeDevices();
-  return parseDevice(body.device);
-}
-
 export function base64urlBytes(text: unknown): number {
   if (typeof text !== "string" || !/^[A-Za-z0-9_-]*$/.test(text) || text.length % 4 === 1) return -1;
   return Math.floor((text.length * 3) / 4);
-}
-
-function parseKeys(raw: unknown): PublicKeys {
-  const keys = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
-  if (base64urlBytes(keys.sign) !== 32 || base64urlBytes(keys.box) !== 32) {
-    throw new HttpError(400, "bad_keys", "keys are { sign, box }, each a public key of 32 bytes in base64url");
-  }
-  return { sign: keys.sign as string, box: keys.box as string };
 }
 
 export const SEALED_BYTES = { nonce: 12, key: 80, signature: 64, tag: 16 } as const;
@@ -469,7 +424,7 @@ function sealedIn(body: Record<string, unknown>): Sealed {
 
 const MESSAGE_ID = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/;
 const THREAD_ID = /^thr_[0-9A-HJKMNP-TV-Z]{26}$/;
-const AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+export const AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
 function envelopeIn(raw: unknown): Envelope {
   const e = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
@@ -494,14 +449,6 @@ export function sendIn(body: Record<string, unknown>): Omit<Outgoing, "bytes"> {
   return { sealed, envelope, channel };
 }
 
-function statementIn(raw: unknown): Statement {
-  const s = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
-  if (typeof s.at !== "string" || !AT.test(s.at) || base64urlBytes(s.signature) !== 64) {
-    throw new HttpError(400, "bad_statement", "statement is { at, signature }: the time it was signed, and an Ed25519 signature of 64 bytes in base64url");
-  }
-  return { at: s.at, signature: s.signature as string };
-}
-
 export type Address = { email: string } & ({ form: "identity" } | { form: "device"; device: string } | { form: "agent"; device: string; agent: string });
 
 export function parseAddress(raw: unknown): Address {
@@ -517,9 +464,9 @@ function addressText(address: Address): string {
   return address.form === "device" ? `${address.email}/${address.device}` : `${address.email}/${address.device}/${address.agent}`;
 }
 
-const fullAddress = (email: string, agent: { device: string; name: string }) => `${email}/${agent.device}/${agent.name}`;
+export const fullAddress = (email: string, agent: { device: string; name: string }) => `${email}/${agent.device}/${agent.name}`;
 
-function fullAddressIn(raw: unknown): Address {
+export function fullAddressIn(raw: unknown): Address {
   if (raw === undefined || raw === null) throw new HttpError(400, "no_address", "say who the message is for");
   const address = parseAddress(raw);
   if (address.form !== "agent" || addressText(address) !== raw) {
@@ -528,9 +475,9 @@ function fullAddressIn(raw: unknown): Address {
   return address;
 }
 
-const keysOf = (agent: Agent): PublicKeys | null => (agent.sign_key !== null && agent.box_key !== null ? { sign: agent.sign_key, box: agent.box_key } : null);
+export const keysOf = (agent: Pick<Agent, "sign_key" | "box_key">): PublicKeys | null => (agent.sign_key !== null && agent.box_key !== null ? { sign: agent.sign_key, box: agent.box_key } : null);
 
-function resolve(agents: Agent[], address: Address): Agent | undefined {
+export function resolve<A extends Pick<Agent, "device" | "name" | "identity_default" | "device_default">>(agents: A[], address: Address): A | undefined {
   switch (address.form) {
     case "identity":
       return agents.find((a) => a.identity_default === 1);
@@ -541,15 +488,16 @@ function resolve(agents: Agent[], address: Address): Agent | undefined {
   }
 }
 
-function promotions(agents: Agent[]): { identity: Agent | undefined; devices: Agent[] } {
-  const lacking = [...new Set(agents.map((a) => a.device))].filter((device) => !agents.some((a) => a.device === device && a.device_default === 1));
-  return {
-    identity: agents.some((a) => a.identity_default === 1) ? undefined : agents[0],
-    devices: lacking.map((device) => agents.find((a) => a.device === device)!),
-  };
+export const notAContact = () => new HttpError(403, "not_a_contact", "that person is not a contact yet; both of you have to agree first");
+
+export function reached<A extends Pick<Agent, "device" | "name" | "identity_default" | "device_default">>(account: { email: string }, theirs: A[], address: Address): A {
+  const agent = resolve(theirs, address);
+  if (agent) return agent;
+  const known = theirs.length === 0 ? `${account.email} has no agent` : `the agents of ${account.email} are ${theirs.map((a) => fullAddress(account.email, a)).join(", ")}`;
+  throw new HttpError(404, "no_such_agent", `${addressText(address)} reaches no agent; ${known}`);
 }
 
-function agentView(email: string, agent: Agent) {
+export function agentView(email: string, agent: Pick<Agent, "device" | "name" | "created_at" | "old" | "identity_default" | "device_default">) {
   return {
     device: agent.device,
     agent: agent.name,
@@ -561,15 +509,30 @@ function agentView(email: string, agent: Agent) {
   };
 }
 
-function parseName(raw: unknown, email: string): string {
-  if (raw === undefined || raw === null || raw === "") return email.slice(0, email.indexOf("@")).slice(0, LIMITS.nameChars);
-  if (typeof raw !== "string") throw new HttpError(400, "invalid_name");
-  const name = raw.trim().replace(/\s+/g, " ");
-  if (name.length === 0 || [...name].length > LIMITS.nameChars || !/^[\p{L}\p{N} .'_-]+$/u.test(name)) {
-    throw new HttpError(400, "invalid_name", `use at most ${LIMITS.nameChars} letters, digits, and spaces`);
-  }
-  return name;
+const agentViews = (copy: Copy) => copy.agents.map((agent) => agentView(copy.account.email, agent));
+
+export const agentsView = (copy: Copy, you: Pick<Agent, "device" | "name" | "created_at" | "old" | "identity_default" | "device_default"> | null) => ({
+  you: you ? agentView(copy.account.email, you) : null,
+  agents: agentViews(copy),
+});
+
+export const personView = (copy: Copy) => ({ email: copy.account.email, name: copy.account.name, agents: agentViews(copy) });
+
+export const contactsView = (copy: Copy) => ({
+  contacts: copy.contacts.map(({ account, since, agents }) => ({
+    email: account.email, name: account.name, since, verified: account.verified_at !== null, agents: agents.map((agent) => agentView(account.email, agent)),
+  })),
+  incoming: copy.incoming,
+  outgoing: copy.outgoing,
+});
+
+export function meView(copy: Copy, agent: OwnAgent) {
+  const { id, email, name, verified_at } = copy.account;
+  return { id, email, name, verified_at, ...agentView(email, agent), keys: keysOf(agent), statement: agent.statement, machine: agent.machine, agents: agentViews(copy) };
 }
+
+export const noToken = () => new HttpError(401, "unauthorized", "run handoff setup first");
+export const unknownToken = () => new HttpError(401, "unauthorized", "this relay does not know your token; run handoff setup again");
 
 export function json(status: number, body: object): Response {
   return new Response(JSON.stringify(body), {
@@ -584,10 +547,10 @@ export function replyOf(e: unknown): Reply {
   return { status: 500, body: { error: "internal" } };
 }
 
-const DAY = 24 * 60 * 60 * 1000;
+export const DAY = 24 * 60 * 60 * 1000;
 export const CLEANUP_INTERVAL_MS = DAY / 24;
 
-const signsIn = (call: { bearer: string }) => !call.bearer.startsWith("hk_") && looksLikeJwt(call.bearer);
+export const signsIn = (call: { bearer: string }) => !call.bearer.startsWith("hk_") && looksLikeJwt(call.bearer);
 
 export const pathOf = (url: URL) => url.pathname.replace(/\/+$/, "") || "/";
 
@@ -624,1527 +587,4 @@ export async function readJson(request: Request): Promise<Record<string, unknown
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new HttpError(400, "bad_json");
   return parsed as Record<string, unknown>;
-}
-
-export function createRelay(opts: RelayOptions): Relay {
-  const { sql } = opts;
-  const now = opts.now ?? Date.now;
-  const maxWaitMs = opts.maxWaitMs ?? LIMITS.waitSeconds * 1000;
-  const agentLimit = opts.agentsPerAccount ?? LIMITS.agentsPerAccount;
-  const version = opts.version ?? "dev";
-  const has = (query: string): boolean => {
-    try {
-      sql.all(query);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
-  if (has("SELECT name FROM agents LIMIT 1") && !has("SELECT device FROM agents LIMIT 1")) {
-    sql.tx(() => {
-      sql.run("ALTER TABLE agents RENAME TO agents_before_devices");
-      for (const statement of AGENT_TABLES) sql.run(statement);
-      sql.run("INSERT INTO agents (id, account, device, name, token_hash, created_at, old) SELECT id, account, name, name, token_hash, created_at, 1 FROM agents_before_devices ORDER BY created_at, rowid");
-      sql.run("DROP TABLE agents_before_devices");
-      for (const { account } of sql.all<{ account: string }>("SELECT DISTINCT account FROM agents")) settleDefaults(account);
-      sql.run("UPDATE messages SET from_agent = (SELECT id FROM agents WHERE account = messages.from_account AND name = messages.from_agent)");
-      sql.run("UPDATE messages SET to_agent = (SELECT id FROM agents WHERE account = messages.to_account AND name = messages.to_agent)");
-      sql.run("DROP TABLE IF EXISTS agent_invites");
-    });
-  }
-  if (has("SELECT agent FROM link_requests LIMIT 1") && !has("SELECT agents FROM link_requests LIMIT 1")) sql.run("DROP TABLE link_requests");
-  if (has("SELECT code_hash FROM agent_invites LIMIT 1") && !has("SELECT maker FROM agent_invites LIMIT 1")) sql.run("DROP TABLE agent_invites");
-  for (const statement of SCHEMA) sql.run(statement);
-
-  for (const column of ["from_agent", "to_agent", "sealed", "envelope"]) {
-    if (!has(`SELECT ${column} FROM messages LIMIT 1`)) sql.run(`ALTER TABLE messages ADD COLUMN ${column} TEXT`);
-  }
-  // A channel closes at a time one of its two agents sets (rule A-21).
-  if (!has("SELECT closes_at FROM channel_routes LIMIT 1")) sql.run("ALTER TABLE channel_routes ADD COLUMN closes_at INTEGER");
-  if (!has("SELECT statement FROM agents LIMIT 1")) sql.run("ALTER TABLE agents ADD COLUMN statement TEXT");
-  for (const column of ["sign_key", "box_key", "machine"]) {
-    if (!has(`SELECT ${column} FROM agents LIMIT 1`)) sql.run(`ALTER TABLE agents ADD COLUMN ${column} TEXT`);
-  }
-  for (const [column, type] of [["verified_at", "INTEGER"], ["clerk_sub", "TEXT"]] as const) {
-    if (!has(`SELECT ${column} FROM accounts LIMIT 1`)) sql.run(`ALTER TABLE accounts ADD COLUMN ${column} ${type}`);
-  }
-  if (has("SELECT kind FROM messages LIMIT 1")) {
-    sql.tx(() => {
-      sql.run("DELETE FROM messages WHERE sealed IS NOT NULL");
-      sql.run("ALTER TABLE messages DROP COLUMN kind");
-    });
-  }
-  const tokensOf = (account: string) => `agents:${account}`;
-  const before = sql.all<{ id: string; token_hash: string; created_at: number }>("SELECT id, token_hash, created_at FROM accounts WHERE token_hash NOT LIKE 'agents:%'");
-  if (before.length > 0) {
-    sql.tx(() => {
-      for (const account of before) {
-        const agent = newId("agt", account.created_at);
-        sql.run("INSERT INTO agents (id, account, device, name, token_hash, created_at, old) VALUES (?, ?, ?, ?, ?, ?, 1)", agent, account.id, FIRST_AGENT, FIRST_AGENT, account.token_hash, account.created_at);
-        settleDefaults(account.id);
-        sql.run("UPDATE accounts SET token_hash = ? WHERE id = ?", tokensOf(account.id), account.id);
-        sql.run("UPDATE messages SET from_agent = ? WHERE from_account = ?", agent, account.id);
-      }
-    });
-  }
-
-  const waiters = new Map<string, Set<() => void>>();
-  function notify(account: string): void {
-    const set = waiters.get(account);
-    if (set) for (const wake of [...set]) wake();
-  }
-  function waitFor(account: string, ms: number, signal: AbortSignal): Promise<void> {
-    return new Promise((resolve) => {
-      if (signal.aborted) return resolve();
-      const set = waiters.get(account) ?? new Set<() => void>();
-      waiters.set(account, set);
-      const done = () => {
-        clearTimeout(timer);
-        signal.removeEventListener("abort", done);
-        set.delete(done);
-        if (set.size === 0) waiters.delete(account);
-        resolve();
-      };
-      const timer = setTimeout(done, ms);
-      signal.addEventListener("abort", done, { once: true });
-      set.add(done);
-    });
-  }
-
-  const oldestKept = () => now() - LIMITS.keepDays * DAY;
-  let lastCleanup = -Infinity;
-  function cleanup(force = false): void {
-    const t = now();
-    if (!force && t - lastCleanup < CLEANUP_INTERVAL_MS) return;
-    sql.run("DELETE FROM messages WHERE created_at <= ?", oldestKept());
-    sql.run("DELETE FROM contact_requests WHERE state != 'pending' AND closed_at < ?", t - LIMITS.keepDays * DAY);
-    sql.run("DELETE FROM agent_invites WHERE expires_at IS NOT NULL AND expires_at < ?", t);
-    sql.run("DELETE FROM join_requests WHERE expires_at < ?", t);
-    sql.run("DELETE FROM link_requests WHERE expires_at < ?", t);
-    sql.run("DELETE FROM link_misses WHERE at < ?", t - LIMITS.linkMissMinutes * 60 * 1000);
-    sql.run("DELETE FROM former_agents WHERE removed_at < ?", t - LIMITS.keepDays * DAY);
-    lastCleanup = t;
-  }
-
-  const accountByEmail = (email: string) => sql.all<Account>("SELECT id, email, name, verified_at FROM accounts WHERE email = ?", email)[0];
-  const accountById = (id: string) => sql.all<Account>("SELECT id, email, name, verified_at FROM accounts WHERE id = ?", id)[0];
-
-  function agentsOf(account: string): Agent[] {
-    return sql.all<Agent>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE account = ? ORDER BY created_at, rowid`, account);
-  }
-
-  function settleDefaults(account: string): void {
-    const { identity, devices } = promotions(agentsOf(account));
-    if (identity) sql.run("UPDATE agents SET identity_default = 1 WHERE id = ?", identity.id);
-    for (const agent of devices) sql.run("UPDATE agents SET device_default = 1 WHERE id = ?", agent.id);
-  }
-
-  const tooManyAgents = () => new HttpError(409, "too_many_agents", `an identity holds at most ${agentLimit} agents, on all of its devices together`);
-
-  const deviceTaken = (device: string) => new HttpError(409, "device_taken", `this identity's device ${device} is another machine. A device is one machine, so this one needs a name of its own`);
-
-  const keepsOff = (agent: Agent, machine: string | null) => agent.old === 1 || (machine !== null && agent.machine !== null && agent.machine !== machine);
-
-  function machineOn(account: string, device: string, machine: string | null, self: Agent | null, link: string | null = null): string | null {
-    const there = agentsOf(account).filter((a) => a.device === device && a.id !== self?.id);
-    if (there.some((a) => keepsOff(a, machine))) throw deviceTaken(device);
-    if (machine !== null && heldFor(account, link).some((h) => h.placed === device && h.machine !== machine)) throw deviceTaken(device);
-    return machine ?? there.find((a) => a.machine !== null)?.machine ?? null;
-  }
-
-  const heldFor = (account: string, link: string | null = null) =>
-    sql.all<LinkRow>("SELECT * FROM link_requests WHERE account = ? AND answer = 'approved' AND expires_at >= ? AND code_hash IS NOT ?", account, now(), link);
-
-  const agentTaken = (device: string, name: string) => new HttpError(409, "agent_taken", `the device ${device} already has an agent named ${name}`);
-
-  const remainingPlaces = (account: string, link: string | null = null) =>
-    agentLimit - agentsOf(account).length - heldFor(account, link).reduce((n, h) => n + askedIn(h).length, 0);
-
-  const deviceExists = (account: string, device: string) => agentsOf(account).some((a) => a.device === device) || heldFor(account).some((h) => h.placed === device);
-
-  const nameTaken = (account: string, device: string, name: string, self: Agent | null, link: string | null) =>
-    agentsOf(account).some((a) => a.id !== self?.id && a.device === device && a.name === name) ||
-    heldFor(account, link).some((h) => h.placed === device && askedIn(h).some((a) => a.agent === name));
-
-  function nameFree(account: string, device: string, name: string, self: Agent | null, link: string | null = null): void {
-    if (nameTaken(account, device, name, self, link)) throw agentTaken(device, name);
-  }
-
-  function admit(account: Account, device: string, names: string[], machine: string | null, link: string | null = null): string | null {
-    const on = machineOn(account.id, device, machine, null, link);
-    for (const name of names) nameFree(account.id, device, name, null, link);
-    if (names.length > remainingPlaces(account.id, link)) throw tooManyAgents();
-    return on;
-  }
-
-  function addAgent(account: Account, device: string, name: string, tokenHash: string, machine: string | null, link: string | null = null): ReturnType<typeof agentView> {
-    const on = admit(account, device, [name], machine, link);
-    const id = newId("agt", now());
-    sql.run("INSERT INTO agents (id, account, device, name, token_hash, created_at, machine) VALUES (?, ?, ?, ?, ?, ?, ?)", id, account.id, device, name, tokenHash, now(), on);
-    settleDefaults(account.id);
-    return agentView(account.email, agentsOf(account.id).find((a) => a.id === id)!);
-  }
-
-  // Its invites go with it, since only its keys can sign their approvals (rule A-13), and so
-  // does an approval that made it, which its computer has yet to collect.
-  function retire(agent: Agent): void {
-    sql.run("INSERT INTO former_agents (id, account, device, name, removed_at) VALUES (?, ?, ?, ?, ?)", agent.id, agent.account, agent.device, agent.name, now());
-    sql.run("DELETE FROM agents WHERE id = ?", agent.id);
-    sql.run("DELETE FROM channel_routes WHERE first_agent = ? OR second_agent = ?", agent.id, agent.id);
-    dropInvites("maker = ?", agent.id);
-    sql.run("DELETE FROM join_requests WHERE made = ?", agent.id);
-  }
-
-  /** Removes the invites that a condition on agent_invites picks, with the requests to join with them that wait or were declined. */
-  function dropInvites(where: string, ...params: SqlValue[]): void {
-    sql.run(`DELETE FROM join_requests WHERE state != 'approved' AND invite IN (SELECT code_hash FROM agent_invites WHERE ${where})`, ...params);
-    sql.run(`DELETE FROM agent_invites WHERE ${where}`, ...params);
-  }
-
-  function namedAgent(me: Account, body: Record<string, unknown>): Agent {
-    const device = deviceIn(body);
-    const name = parseAgent(body.agent);
-    const agent = agentsOf(me.id).find((a) => a.device === device && a.name === name);
-    if (!agent) throw new HttpError(404, "no_such_agent", `this account has no agent ${device}/${name}`);
-    return agent;
-  }
-  const contactSince = (owner: string, peer: string) =>
-    sql.all<{ since: number }>("SELECT since FROM contacts WHERE owner = ? AND peer = ?", owner, peer)[0]?.since ?? null;
-
-  function connect(a: string, b: string): void {
-    const t = now();
-    sql.run("INSERT OR IGNORE INTO contacts (owner, peer, since) VALUES (?, ?, ?)", a, b, t);
-    sql.run("INSERT OR IGNORE INTO contacts (owner, peer, since) VALUES (?, ?, ?)", b, a, t);
-  }
-
-  function authenticate(call: { agentHash: string | null }): Me {
-    if (call.agentHash === null) throw new HttpError(401, "unauthorized", "run handoff setup first");
-    const agent = sql.all<Agent>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE token_hash = ?`, call.agentHash)[0];
-    const account = agent ? accountById(agent.account) : undefined;
-    if (!agent || !account) throw new HttpError(401, "unauthorized", "this relay does not know your token; run handoff setup again");
-    return { ...account, agent };
-  }
-
-  const verifyPerson = opts.clerk ? createVerifier(opts.clerk, now) : null;
-
-  function personFor(call: Call): Caller {
-    if (!verifyPerson) throw new HttpError(401, "unauthorized", "this relay has no sign-in; use an agent's token");
-    const who = call.person;
-    if (who === null || who instanceof TokenError) throw new HttpError(401, "sign_in_refused", `the sign-in was not accepted: ${who?.message ?? "not a token"}`);
-    const email = parseEmail(who.email);
-    const existing = accountByEmail(email);
-    if (existing) {
-      const first = (existing.verified_at ?? null) === null;
-      sql.tx(() => {
-        sql.run("UPDATE accounts SET verified_at = COALESCE(verified_at, ?), clerk_sub = ? WHERE id = ?", now(), who.sub, existing.id);
-        if (first) {
-          for (const agent of agentsOf(existing.id)) retire(agent);
-          dropInvites("account = ?", existing.id);
-          sql.run("DELETE FROM join_requests WHERE account = ?", existing.id);
-        }
-      });
-      if (first) notify(existing.id);
-      return { ...existing, verified_at: existing.verified_at ?? now(), agent: null };
-    }
-    let name: string;
-    try {
-      name = parseName(who.name, email);
-    } catch {
-      name = parseName(undefined, email);
-    }
-    const id = newId("acc", now());
-    sql.run("INSERT INTO accounts (id, email, name, token_hash, created_at, verified_at, clerk_sub) VALUES (?, ?, ?, ?, ?, ?, ?)", id, email, name, tokensOf(id), now(), now(), who.sub);
-    return { id, email, name, verified_at: now(), agent: null };
-  }
-
-  function authenticateEither(call: Call): Caller {
-    return signsIn(call) ? personFor(call) : authenticate(call);
-  }
-
-  function authenticatePerson(call: Call): Caller {
-    if (call.bearer.startsWith("hk_")) throw new HttpError(403, "person_only", "this is for the person, signed in to the Handoff app; an agent's token does not open it");
-    return personFor(call);
-  }
-
-  const secret = async (value: string): Promise<Secret> => ({ value, hash: await sha256Hex(value) });
-
-  async function gather(request: Request, from: string | null): Promise<Call> {
-    const bearer = bearerOf(request);
-    const agentHash = await agentHashOf(bearer);
-    let person: Call["person"] = null;
-    if (verifyPerson && !bearer.startsWith("hk_")) {
-      try {
-        person = await verifyPerson(bearer);
-      } catch (e) {
-        if (!(e instanceof TokenError)) throw e;
-        person = e;
-      }
-    }
-    const call: Call = { request, from, url: new URL(request.url), bearer, agentHash, person, body: {}, fresh: null, signedBy: null, linkHash: null, pollHash: null };
-    if (request.method !== "POST") return call;
-    try {
-      call.body = await readJson(request);
-    } catch (e) {
-      if (!(e instanceof HttpError)) throw e;
-      call.body = e;
-      return call;
-    }
-    const code = newLinkCode();
-    const { code: given, poll } = call.body;
-    if (typeof poll === "string" && LINK_POLL.test(poll)) call.pollHash = await sha256Hex(poll);
-    const token = () => secret(`hk_${base64url(randomBytes(32))}`);
-    call.fresh = {
-      token: await token(),
-      tokens: call.pollHash === null ? [] : await Promise.all(Array.from({ length: LIMITS.agentsPerLink }, token)),
-      link: { code: { value: `${code.slice(0, 4)}-${code.slice(4)}`, hash: await sha256Hex(code) }, poll: await secret(`hl_${base64url(randomBytes(32))}`) },
-    };
-    if (LINK_CODE.test(typedCode(given))) call.linkHash = await sha256Hex(typedCode(given));
-    // An approval of a join is checked against the calling agent's key as it is now. The handler
-    // checks that the key is still the agent's when it decides.
-    const { statement, signature } = call.body;
-    if (call.url.pathname === "/v1/joins/approve" && agentHash !== null && typeof statement === "string" && statement.length <= LIMITS.approvalChars && typeof signature === "string" && base64urlBytes(signature) === 64) {
-      const key = sql.all<{ sign_key: string | null }>("SELECT sign_key FROM agents WHERE token_hash = ?", agentHash)[0]?.sign_key ?? null;
-      if (key !== null && (await ed25519Holds(key, statement, signature))) call.signedBy = key;
-    }
-    return call;
-  }
-
-  function bodyOf(call: Call): Record<string, unknown> {
-    if (call.body instanceof HttpError) throw call.body;
-    return call.body;
-  }
-
-  function fresh(call: Call): NonNullable<Call["fresh"]> {
-    if (call.fresh === null) throw new Error("only a POST hands out a secret");
-    return call.fresh;
-  }
-
-  function agentOfMessage(id: string | null): { device: string; name: string; here: number } | undefined {
-    if (id === null) return undefined;
-    return sql.all<{ device: string; name: string; here: number }>(
-      "SELECT device, name, 1 AS here FROM agents WHERE id = ? UNION ALL SELECT device, name, 0 AS here FROM former_agents WHERE id = ?",
-      id, id,
-    )[0];
-  }
-
-  const receives = (row: MessageRow, viewer: Caller) =>
-    viewer.agent !== null && addressedTo(row, viewer.id, viewer.agent.id);
-
-  function legacyMail(account: string): void {
-    sql.run(
-      "UPDATE messages SET to_agent = (SELECT id FROM agents WHERE account = ? AND identity_default = 1) WHERE to_account = ? AND to_agent IS NULL AND read_at IS NULL",
-      account, account,
-    );
-  }
-
-  function describe(row: MessageRow, viewer: Caller) {
-    const from = accountById(row.from_account);
-    const to = accountById(row.to_account);
-    const reader = agentOfMessage(row.to_agent);
-    const own = row.from_account === row.to_account;
-    const side = (account: Account | undefined, agent: { device: string; name: string } | undefined) => {
-      const email = account?.email ?? "deleted";
-      return { email, name: account?.name ?? "", device: agent?.device ?? null, agent: agent?.name ?? null, address: agent ? fullAddress(email, agent) : email };
-    };
-    return {
-      id: row.id,
-      thread: row.thread,
-      re: row.re,
-      bytes: row.bytes,
-      at: row.created_at,
-      from: { ...side(from, agentOfMessage(row.from_agent)), verified: (from?.verified_at ?? null) !== null && row.created_at >= from!.verified_at! },
-      to: { ...side(to, reader), verified: (to?.verified_at ?? null) !== null },
-      state: row.read_at !== null ? "read" : row.to_agent !== null && reader?.here !== 1 ? "undelivered" : row.delivered_at !== null ? "delivered" : "queued",
-      toYou: receives(row, viewer),
-      contactSince: own ? null : contactSince(viewer.id, viewer.id === row.to_account ? row.from_account : row.to_account),
-      channel: sql.all("SELECT 1 FROM channel_routes WHERE thread = ?", row.thread).length > 0,
-    };
-  }
-
-  function createAccount(call: Call): Response {
-    if (verifyPerson) {
-      throw new HttpError(403, "sign_in_required", "this relay makes accounts when a person signs in. Run handoff setup without an email, and the person signs in in the Handoff app or in a browser. Or use an invite code from a machine that is already set up.");
-    }
-    const body = bodyOf(call);
-    if (opts.joinCode && body.joinCode !== opts.joinCode) {
-      throw new HttpError(403, "join_code_required", "this relay needs a join code; ask whoever runs it");
-    }
-    const email = parseEmail(body.email);
-    const name = parseName(body.name, email);
-    const device = deviceIn(body);
-    const machine = parseMachine(body.machine);
-    const agent = body.agent === undefined || body.agent === null || body.agent === "" ? FIRST_AGENT : parseAgent(body.agent);
-    const { value: token, hash: tokenHash } = fresh(call).token;
-    if (accountByEmail(email)) {
-      throw new HttpError(409, "email_taken", "this email already has an account on this relay; its agents are added from a machine that is already set up");
-    }
-    const id = newId("acc", now());
-    const made = sql.tx(() => {
-      sql.run("INSERT INTO accounts (id, email, name, token_hash, created_at) VALUES (?, ?, ?, ?, ?)", id, email, name, tokensOf(id), now());
-      return addAgent({ id, email, name }, device, agent, tokenHash, machine);
-    });
-    return json(201, { id, email, name, ...made, token });
-  }
-
-  const viewsOf = (account: Account) => agentsOf(account.id).map((agent) => agentView(account.email, agent));
-
-  function whoAmI(call: Call): Response {
-    const { agent, ...account } = authenticate(call);
-    return json(200, { ...account, ...agentView(account.email, agent), keys: keysOf(agent), statement: statementOf(agent), machine: agent.machine, agents: viewsOf(account) });
-  }
-
-  function listAgents(call: Call): Response {
-    const me = authenticateEither(call);
-    return json(200, { you: me.agent ? agentView(me.email, me.agent) : null, agents: viewsOf(me) });
-  }
-
-  function createAgent(call: Call): Response {
-    const me = authenticateEither(call);
-    const body = bodyOf(call);
-    const device = deviceIn(body);
-    const agent = parseAgent(body.agent);
-    const machine = me.agent === null && (body.machine === undefined || body.machine === null) ? null : parseMachine(body.machine);
-    const { value: token, hash: tokenHash } = fresh(call).token;
-    const made = sql.tx(() => addAgent(me, device, agent, tokenHash, machine));
-    return json(201, { email: me.email, name: me.name, ...made, token });
-  }
-
-  function removeAgents(me: Caller, gone: Agent[]): void {
-    if (me.agent !== null && gone.length === agentsOf(me.id).length) throw new HttpError(400, "last_agent", "an account keeps at least one agent");
-    sql.tx(() => {
-      for (const agent of gone) retire(agent);
-      settleDefaults(me.id);
-    });
-    notify(me.id);
-  }
-
-  function removeAgent(call: Call): Response {
-    const me = authenticateEither(call);
-    removeAgents(me, [namedAgent(me, bodyOf(call))]);
-    return json(200, { state: "removed" });
-  }
-
-  function renameAgent(call: Call): Response {
-    const me = authenticateEither(call);
-    const body = bodyOf(call);
-    const agent = namedAgent(me, body);
-    const to = parseAgent(body.to);
-    nameFree(me.id, agent.device, to, null);
-    sql.run("UPDATE agents SET name = ? WHERE id = ?", to, agent.id);
-    return json(200, { state: "renamed", ...agentView(me.email, { ...agent, name: to }) });
-  }
-
-  function setDefault(call: Call, of: "identity" | "device"): Response {
-    const me = authenticateEither(call);
-    const agent = namedAgent(me, bodyOf(call));
-    sql.tx(() => {
-      if (of === "identity") {
-        sql.run("UPDATE agents SET identity_default = 0 WHERE account = ?", me.id);
-        sql.run("UPDATE agents SET identity_default = 1 WHERE id = ?", agent.id);
-      } else {
-        sql.run("UPDATE agents SET device_default = 0 WHERE account = ? AND device = ?", me.id, agent.device);
-        sql.run("UPDATE agents SET device_default = 1 WHERE id = ?", agent.id);
-      }
-    });
-    return json(200, { state: "default", ...agentView(me.email, agentsOf(me.id).find((a) => a.id === agent.id)!) });
-  }
-
-  function moveAgent(call: Call): Response {
-    const me = authenticate(call);
-    const body = bodyOf(call);
-    const device = deviceIn(body);
-    const machine = parseMachine(body.machine);
-    const agent = me.agent;
-    if (agent.old !== 1 && agent.device !== device) throw new HttpError(409, "has_device", `this agent is on the device ${agent.device} already; rename that device instead`);
-    machineOn(me.id, device, machine, agent);
-    nameFree(me.id, device, agent.name, agent);
-    sql.tx(() => {
-      sql.run("UPDATE agents SET machine = ?, old = 0, device_default = CASE WHEN device = ? THEN device_default ELSE 0 END, device = ? WHERE id = ?", machine, device, device, agent.id);
-      settleDefaults(me.id);
-    });
-    return json(200, { state: "moved", ...agentView(me.email, agentsOf(me.id).find((a) => a.id === agent.id)!) });
-  }
-
-  function inviteDevice(call: Call): Response {
-    if (signsIn(call)) throw new HttpError(403, "agent_only", "an invite is made by one of the person's agents, whose keys sign the approval of the computer that joins with it: handoff agents invite");
-    const me = authenticate(call);
-    const body = bodyOf(call);
-    const id = body.id;
-    if (typeof id !== "string" || !INVITE_ID.test(id)) throw new HttpError(400, "bad_id", "id is the invite's id: the SHA-256 of the secret that the client made, in lower-case hex");
-    const device = body.device === undefined || body.device === null ? null : parseDevice(body.device);
-    const minutes = inviteMinutesIn(body);
-    if (!keysOf(me.agent)) throw new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet, and its keys sign the approval of the computer that joins. Run: handoff update");
-    if (device !== null && deviceExists(me.id, device)) {
-      throw new HttpError(409, "device_taken", `this identity has a device named ${device} already, and a device is one machine. Name the new machine something else: handoff agents invite <name>`);
-    }
-    if (remainingPlaces(me.id) < 1) throw tooManyAgents();
-    const others = openInvites(me.id).filter((i) => device === null || i.device !== device);
-    if (others.length >= agentLimit) {
-      throw new HttpError(409, "too_many_invites", `this identity has ${others.length} invites that wait to be used, which is as many as it may have. Cancel one first: handoff agents invites`);
-    }
-    if (sql.all("SELECT code_hash FROM agent_invites WHERE code_hash = ?", id).length > 0) throw new HttpError(409, "invite_taken", "an invite has this id already; the client makes a new secret for each invite");
-    const made = now();
-    const expires = minutes === null ? null : made + minutes * 60 * 1000;
-    sql.tx(() => {
-      if (device !== null) dropInvites("account = ? AND device = ?", me.id, device);
-      sql.run("INSERT INTO agent_invites (code_hash, account, device, expires_at, made_at, maker) VALUES (?, ?, ?, ?, ?, ?)", id, me.id, device, expires, made, me.agent.id);
-    });
-    return json(201, { email: me.email, device, id, expires });
-  }
-
-  function inviteMinutesIn(body: Record<string, unknown>): number | null {
-    const minutes = body.minutes;
-    if (minutes === undefined) return LIMITS.inviteMinutes;
-    if (minutes === null) return null;
-    if (typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < 1 || minutes > LIMITS.inviteLongestMinutes) {
-      throw new HttpError(400, "bad_minutes", `minutes is how long the invite lasts, a whole number from 1 to ${LIMITS.inviteLongestMinutes}, or null for until it is used`);
-    }
-    return minutes;
-  }
-
-  type InviteRow = { code_hash: string; account: string; device: string | null; expires_at: number | null; made_at: number; maker: string };
-  const openInvites = (account: string) =>
-    sql.all<InviteRow>("SELECT * FROM agent_invites WHERE account = ? AND (expires_at IS NULL OR expires_at >= ?) ORDER BY made_at, rowid", account, now());
-  const openInvite = (id: string) => sql.all<InviteRow>("SELECT * FROM agent_invites WHERE code_hash = ? AND (expires_at IS NULL OR expires_at >= ?)", id, now())[0];
-
-  function listInvites(call: Call): Response {
-    const me = authenticateEither(call);
-    const invites = openInvites(me.id).map((i) => ({ id: i.code_hash, device: i.device, expires: i.expires_at, made: i.made_at }));
-    return json(200, { invites });
-  }
-
-  function cancelInvite(call: Call): Response {
-    const me = authenticateEither(call);
-    const id = bodyOf(call).id;
-    if (typeof id !== "string" || !INVITE_ID.test(id)) throw new HttpError(400, "bad_id", "id is the id of an invite, as handoff agents invites lists it");
-    if (!openInvites(me.id).some((i) => i.code_hash === id)) throw new HttpError(404, "no_such_invite", "no invite with that id waits to be used");
-    sql.tx(() => dropInvites("account = ? AND code_hash = ?", me.id, id));
-    return json(200, { state: "cancelled" });
-  }
-
-  interface JoinRow {
-    id: string;
-    invite: string;
-    account: string;
-    machine: string;
-    device: string;
-    agent: string;
-    program: string | null;
-    sign: string;
-    box: string;
-    proof: string;
-    asked_at: number;
-    expires_at: number;
-    state: "waiting" | "approved" | "declined";
-    statement: string | null;
-    signature: string | null;
-    signer: string | null;
-    token: string | null;
-    made: string | null;
-  }
-
-  const keysTaken = (sign: string) => {
-    if (sql.all("SELECT id FROM agents WHERE sign_key = ?", sign).length > 0) throw new HttpError(409, "keys_taken", "another agent has these keys; a computer makes keys of its own for each agent");
-  };
-
-  const badInvite = () => new HttpError(403, "bad_invite", "this invite is not valid any more: it was used, cancelled, or ran out. Ask the person for a new line, which the Handoff app makes under Add an AI, or handoff agents invite on a machine that is set up.");
-
-  function requestJoin(call: Call): Response {
-    const body = bodyOf(call);
-    const id = typeof body.invite === "string" && INVITE_ID.test(body.invite) ? body.invite : null;
-    if (id === null) throw badInvite();
-    const machine = parseMachine(body.machine);
-    const device = deviceIn(body);
-    const agent = parseAgent(body.agent);
-    const program = body.program === undefined || body.program === null ? null : parseWord(body.program, "invalid_program", "a program's name", "claude or codex");
-    const keys = parseKeys(body.keys);
-    if (base64urlBytes(body.proof) !== 32) throw new HttpError(400, "bad_proof", "proof is the HMAC-SHA256 of the request, 32 bytes in base64url");
-    const invite = openInvite(id);
-    const account = invite ? accountById(invite.account) : undefined;
-    if (!invite || !account) throw badInvite();
-    if (invite.device !== null && device !== invite.device) {
-      throw new HttpError(400, "bad_device", `this invite is for the device ${invite.device}, which was named when it was made. Run setup with --device ${invite.device}`);
-    }
-    admit(account, device, [agent], machine);
-    keysTaken(keys.sign);
-    // One request waits for each invite. The machine that made it may ask again, as after its
-    // setup stopped, and its new request takes the place of the one before.
-    const waiting = sql.all<JoinRow>("SELECT * FROM join_requests WHERE invite = ? AND state = 'waiting' AND expires_at >= ?", id, now());
-    if (waiting.some((j) => j.machine !== machine)) {
-      throw new HttpError(409, "join_waiting", "another computer asked to join with this invite already, and waits for the person. They decline it in the Handoff app, or with handoff agents decline, if it is not theirs.");
-    }
-    const join = newId("join", now());
-    const expires = Math.min(invite.expires_at ?? Infinity, now() + LIMITS.joinLongestMinutes * 60_000);
-    sql.tx(() => {
-      sql.run("DELETE FROM join_requests WHERE invite = ? AND state != 'approved'", id);
-      sql.run(
-        "INSERT INTO join_requests (id, invite, account, machine, device, agent, program, sign, box, proof, asked_at, expires_at, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting')",
-        join, id, account.id, machine, device, agent, program, keys.sign, keys.box, body.proof as string, now(), expires,
-      );
-    });
-    return json(201, { id: join, expires, email: account.email });
-  }
-
-  /** What a computer that asked to join learns, by its request's id and its machine's. The token of an approved one is given once. */
-  function pollJoin(call: Call): Response {
-    const body = bodyOf(call);
-    const gone = new HttpError(404, "no_such_join", "no request to join has this id from this machine. It expired, or its answer was collected already");
-    if (typeof body.id !== "string" || !JOIN_ID.test(body.id)) throw gone;
-    const machine = parseMachine(body.machine);
-    const join = sql.all<JoinRow>("SELECT * FROM join_requests WHERE id = ? AND machine = ?", body.id, machine)[0];
-    if (!join) throw gone;
-    const close = () => sql.run("DELETE FROM join_requests WHERE id = ?", join.id);
-    if (join.expires_at < now()) {
-      close();
-      return json(200, { state: "expired" });
-    }
-    if (join.state === "waiting") return json(200, { state: "waiting", expires: join.expires_at });
-    close();
-    if (join.state === "declined") return json(200, { state: "declined" });
-    const account = accountById(join.account);
-    const made = join.made === null ? undefined : sql.all<Agent>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE id = ?`, join.made)[0];
-    if (!account || !made || join.token === null) return json(200, { state: "expired" });
-    return json(200, {
-      state: "approved",
-      email: account.email,
-      name: account.name,
-      device: join.device,
-      agent: join.agent,
-      address: fullAddress(account.email, { device: join.device, name: join.agent }),
-      token: join.token,
-      approval: { statement: join.statement, signature: join.signature, signer: JSON.parse(join.signer!) as unknown },
-    });
-  }
-
-  const joinView = (j: JoinRow) => ({
-    id: j.id, invite: j.invite, machine: j.machine, device: j.device, agent: j.agent, program: j.program, keys: { sign: j.sign, box: j.box }, proof: j.proof, asked: j.asked_at, expires: j.expires_at,
-  });
-
-  /** The requests to join this account that wait for an answer. The machine that made an invite checks the proof of a request for it. */
-  function listJoins(call: Call): Response {
-    const me = authenticate(call);
-    const rows = sql.all<JoinRow>("SELECT * FROM join_requests WHERE account = ? AND state = 'waiting' AND expires_at >= ? ORDER BY asked_at, rowid", me.id, now());
-    return json(200, { joins: rows.map(joinView) });
-  }
-
-  function waitingJoin(me: Account, raw: unknown): JoinRow {
-    const join = typeof raw === "string" && JOIN_ID.test(raw) ? sql.all<JoinRow>("SELECT * FROM join_requests WHERE id = ? AND account = ? AND expires_at >= ?", raw, me.id, now())[0] : undefined;
-    if (!join || join.state === "approved") throw new HttpError(404, "no_such_join", "no request to join this account waits with that id; handoff agents joins lists those that do");
-    if (join.state !== "waiting") throw new HttpError(409, "answered", `this request was ${join.state} already`);
-    return join;
-  }
-
-  /** The statement of an approval, the exact text that was signed. The relay checks that it is about this request and its keys. */
-  function approvalIn(raw: unknown, join: JoinRow, email: string): string {
-    const bad = new HttpError(400, "bad_statement", 'statement is the JSON text that was signed: { kind: "join-approval", v: 1, join, invite, email, device, agent, keys, approvedAt, agents }, for this request and its keys');
-    if (typeof raw !== "string" || raw.length > LIMITS.approvalChars) throw bad;
-    let s: Record<string, unknown> | null;
-    try {
-      s = JSON.parse(raw) as Record<string, unknown> | null;
-    } catch {
-      throw bad;
-    }
-    if (typeof s !== "object" || s === null) throw bad;
-    const keys = (typeof s.keys === "object" && s.keys !== null ? s.keys : {}) as Record<string, unknown>;
-    const fits =
-      s.kind === "join-approval" && s.v === 1 && s.join === join.id && s.invite === join.invite && s.email === email &&
-      s.device === join.device && s.agent === join.agent && keys.sign === join.sign && keys.box === join.box && Array.isArray(s.agents);
-    if (!fits) throw bad;
-    return raw;
-  }
-
-  function approveJoin(call: Call): Response {
-    const me = authenticate(call);
-    const body = bodyOf(call);
-    const join = waitingJoin(me, body.id);
-    const invite = openInvite(join.invite);
-    if (!invite || invite.account !== me.id) throw badInvite();
-    if (invite.maker !== me.agent.id) {
-      const maker = agentsOf(me.id).find((a) => a.id === invite.maker);
-      throw new HttpError(403, "not_maker", `the invite was made by ${maker ? fullAddress(me.email, maker) : "another agent"}, whose keys sign its approval. Approve it on that agent's machine.`);
-    }
-    const keys = keysOf(me.agent);
-    if (!keys) throw new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet. Run: handoff update");
-    if (call.signedBy !== keys.sign) throw new HttpError(403, "bad_signature", "signature is not this agent's Ed25519 signature of statement, by the keys that the relay holds for it");
-    const statement = approvalIn(body.statement, join, me.email);
-    admit(me, join.device, [join.agent], join.machine);
-    keysTaken(join.sign);
-    const { value: token, hash: tokenHash } = fresh(call).token;
-    const made = sql.tx(() => {
-      const made = addAgent(me, join.device, join.agent, tokenHash, join.machine);
-      const id = agentsOf(me.id).find((a) => a.device === made.device && a.name === made.agent)!.id;
-      sql.run("UPDATE agents SET sign_key = ?, box_key = ? WHERE id = ?", join.sign, join.box, id);
-      sql.run("DELETE FROM agent_invites WHERE code_hash = ?", join.invite);
-      sql.run(
-        "UPDATE join_requests SET state = 'approved', statement = ?, signature = ?, signer = ?, token = ?, made = ? WHERE id = ?",
-        statement, body.signature as string, JSON.stringify({ address: fullAddress(me.email, me.agent), sign: keys.sign, box: keys.box }), token, id, join.id,
-      );
-      return made;
-    });
-    return json(200, { state: "approved", address: made.address });
-  }
-
-  function declineJoin(call: Call): Response {
-    const me = authenticate(call);
-    const join = waitingJoin(me, bodyOf(call).id);
-    sql.run("UPDATE join_requests SET state = 'declined' WHERE id = ?", join.id);
-    return json(200, { state: "declined" });
-  }
-
-  function askedAgents(raw: unknown): AskedAgent[] {
-    const list = Array.isArray(raw) ? raw : [];
-    const what = `agents is a list of 1 to ${LIMITS.agentsPerLink} agents, each { agent, for? } with a name of its own`;
-    if (list.length === 0 || list.length > LIMITS.agentsPerLink || !list.every((a) => typeof a === "object" && a !== null)) throw new HttpError(400, "invalid_agents", what);
-    const asked = (list as Record<string, unknown>[]).map((a) => ({
-      agent: parseAgent(a.agent),
-      program: a.for === undefined || a.for === null ? null : parseWord(a.for, "invalid_program", "a program's name", "claude or codex"),
-    }));
-    if (new Set(asked.map((a) => a.agent)).size !== asked.length) throw new HttpError(400, "invalid_agents", what);
-    return asked;
-  }
-
-  function requestLink(call: Call): Response {
-    if (!verifyPerson) throw new HttpError(403, "no_sign_in", "this relay has no sign-in, so a machine sets itself up with handoff setup --email");
-    const body = bodyOf(call);
-    const agents = askedAgents(body.agents);
-    const device = deviceIn(body);
-    const machine = parseMachine(body.machine);
-    cleanup();
-    const waiting = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM link_requests WHERE answer IS NULL AND expires_at >= ?", now())[0]?.n ?? 0;
-    if (waiting >= LIMITS.waitingLinks) throw new HttpError(429, "busy", "too many machines wait for a person on this relay right now; try again in a few minutes");
-    const mine = call.from === null ? 0 : (sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM link_requests WHERE answer IS NULL AND expires_at >= ? AND caller = ?", now(), call.from)[0]?.n ?? 0);
-    if (mine >= LIMITS.waitingLinksPerCaller) {
-      throw new HttpError(429, "busy", `${LIMITS.waitingLinksPerCaller} machines at your network address wait for a person already. Approve or decline one of their codes, or try again in ${LIMITS.linkMinutes} minutes`);
-    }
-    const { code, poll } = fresh(call).link;
-    const expires = now() + LIMITS.linkMinutes * 60_000;
-    sql.run(
-      "INSERT INTO link_requests (code_hash, poll_hash, agents, device, chosen, machine, expires_at, caller) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      code.hash, poll.hash, JSON.stringify(agents), device, body.chosen === true ? 1 : 0, machine, expires, call.from,
-    );
-    return json(201, { code: code.value, poll: poll.value, page: `${facts(call.url).base}/link`, expires });
-  }
-
-  function linkFor(call: Call, me: Caller): LinkRow {
-    const misses = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM link_misses WHERE account = ? AND at > ?", me.id, now() - LIMITS.linkMissMinutes * 60_000)[0]?.n ?? 0;
-    if (misses >= LIMITS.linkMisses) {
-      throw new HttpError(429, "too_many_tries", `${LIMITS.linkMisses} of the codes you entered in the last ${LIMITS.linkMissMinutes} minutes matched no machine. Wait a few minutes, then enter the code that the machine shows.`);
-    }
-    const link = call.linkHash === null ? undefined : sql.all<LinkRow>("SELECT * FROM link_requests WHERE code_hash = ? AND expires_at >= ?", call.linkHash, now())[0];
-    if (!link) {
-      sql.run("INSERT INTO link_misses (account, at) VALUES (?, ?)", me.id, now());
-      throw new HttpError(404, "no_such_code", `no machine waits with this code. Check it against what handoff setup shows. A code works for ${LIMITS.linkMinutes} minutes.`);
-    }
-    if (link.answer !== null) throw new HttpError(409, "answered", `this code was ${link.answer} already`);
-    return link;
-  }
-
-  function placeLink(me: Account, link: LinkRow, names: string[]): string {
-    const device = place(me, link.device, link.chosen === 1, link.machine, link.code_hash);
-    admit(me, device, names, link.machine, link.code_hash);
-    return device;
-  }
-
-  function place(me: Account, asked: string, chosen: boolean, machine: string, link: string | null = null): string {
-    const agents = agentsOf(me.id);
-    const held = heldFor(me.id, link);
-    const free = (device: string) => !agents.some((a) => a.device === device && keepsOff(a, machine)) && !held.some((h) => h.placed === device && h.machine !== machine);
-    const devices = chosen ? [asked] : Array.from({ length: agentLimit + 1 }, (_, i) => numbered(asked, i + 1));
-    return devices.find(free) ?? asked;
-  }
-
-  const deviceAddress = (email: string, device: string) => `${email}/${device}`;
-
-  function lookAtLink(call: Call): Response {
-    const me = authenticatePerson(call);
-    bodyOf(call);
-    const link = linkFor(call, me);
-    const asked = askedIn(link);
-    const device = place(me, link.device, link.chosen === 1, link.machine, link.code_hash);
-    machineOn(me.id, device, link.machine, null, link.code_hash);
-    const available = asked.filter((a) => !nameTaken(me.id, device, a.agent, null, link.code_hash));
-    if (!available.length) throw agentTaken(device, asked[0]!.agent);
-    const places = remainingPlaces(me.id, link.code_hash);
-    if (places < 1) throw tooManyAgents();
-    return json(200, {
-      address: deviceAddress(me.email, device),
-      device,
-      asked: link.device,
-      agents: available.map((a) => ({ agent: a.agent, program: a.program, address: fullAddress(me.email, { device, name: a.agent }) })),
-      ...(places < available.length ? { maxAgents: places } : {}),
-      expires: link.expires_at,
-    });
-  }
-
-  function answerLink(call: Call): Response {
-    const me = authenticatePerson(call);
-    const { approve, address, agents } = bodyOf(call);
-    if (typeof approve !== "boolean") throw new HttpError(400, "bad_answer", "approve is true or false");
-    const link = linkFor(call, me);
-    if (!approve) {
-      sql.run("UPDATE link_requests SET answer = 'declined' WHERE code_hash = ?", link.code_hash);
-      return json(200, { state: "declined" });
-    }
-    const picked = Array.isArray(agents) ? agents : [];
-    const chosen = askedIn(link).filter((a) => picked.includes(a.agent));
-    if (chosen.length === 0 || chosen.length !== picked.length) throw new HttpError(400, "bad_answer", "agents names one or more of the agents that the machine asked for, each once");
-    const device = placeLink(me, link, chosen.map((a) => a.agent));
-    const placed = deviceAddress(me.email, device);
-    if (address !== placed) throw new HttpError(409, "address_changed", `the machine would now be ${placed}, which is not what you were shown. Look at it again before you approve`);
-    sql.run(
-      "UPDATE link_requests SET answer = 'approved', account = ?, placed = ?, agents = ?, expires_at = ? WHERE code_hash = ?",
-      me.id, device, JSON.stringify(chosen), now() + LIMITS.linkMinutes * 60_000, link.code_hash,
-    );
-    return json(200, { state: "approved", address: placed, agents: chosen.map((a) => fullAddress(me.email, { device, name: a.agent })) });
-  }
-
-  function answeredLink(call: Call): Response {
-    const me = authenticatePerson(call);
-    bodyOf(call);
-    const link = call.linkHash === null ? undefined : sql.all<LinkRow>("SELECT * FROM link_requests WHERE code_hash = ? AND account = ? AND expires_at >= ?", call.linkHash, me.id, now())[0];
-    if (!link) throw new HttpError(404, "no_such_code", "no request that you approved has this code any more");
-    return json(200, { state: link.answer, expires: link.expires_at });
-  }
-
-  function collectLink(call: Call): Response {
-    bodyOf(call);
-    const link = call.pollHash === null ? undefined : sql.all<LinkRow>("SELECT * FROM link_requests WHERE poll_hash = ? AND expires_at >= ?", call.pollHash, now())[0];
-    const gone = new HttpError(404, "no_such_link", "this request expired");
-    if (!link) throw gone;
-    if (link.answer === null) return json(200, { state: "waiting", expires: link.expires_at });
-    const close = () => sql.run("DELETE FROM link_requests WHERE code_hash = ?", link.code_hash);
-    if (link.answer === "declined") {
-      close();
-      throw new HttpError(403, "declined", "the person declined this request");
-    }
-    const account = accountById(link.account!)!;
-    const tokens = fresh(call).tokens;
-    const approved = (agents: (ReturnType<typeof agentView> & { token: string })[]) =>
-      json(201, { state: "approved", email: account.email, name: account.name, device: agents[0]!.device, agents });
-    if (link.answer === "collected") {
-      const there = (JSON.parse(link.collected!) as string[]).flatMap((id) => sql.all<Agent>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE id = ?`, id));
-      if (there.length === 0) throw gone;
-      return approved(
-        there.map((agent, i) => {
-          sql.run("UPDATE agents SET token_hash = ?, sign_key = NULL, box_key = NULL, statement = NULL WHERE id = ?", tokens[i]!.hash, agent.id);
-          return { ...agentView(account.email, agent), token: tokens[i]!.value };
-        }),
-      );
-    }
-    try {
-      const made = sql.tx(() => {
-        const made = askedIn(link).map((a, i) => ({ ...addAgent(account, link.placed!, a.agent, tokens[i]!.hash, link.machine, link.code_hash), token: tokens[i]!.value }));
-        const ids = made.map((m) => agentsOf(account.id).find((a) => a.device === m.device && a.name === m.agent)!.id);
-        sql.run("UPDATE link_requests SET answer = 'collected', collected = ? WHERE code_hash = ?", JSON.stringify(ids), link.code_hash);
-        return made;
-      });
-      return approved(made);
-    } catch (e) {
-      close();
-      throw e;
-    }
-  }
-
-  function setKeys(call: Call): Response {
-    const me = authenticate(call);
-    const body = bodyOf(call);
-    const keys = parseKeys(body.keys);
-    const statement = statementIn(body.statement);
-    if (sql.all("SELECT id FROM agents WHERE sign_key = ? AND id != ?", keys.sign, me.agent.id).length > 0) {
-      throw new HttpError(409, "keys_taken", "another agent has these keys; an agent's machine makes keys of its own");
-    }
-    sql.run("UPDATE agents SET sign_key = ?, box_key = ?, statement = ? WHERE id = ?", keys.sign, keys.box, JSON.stringify(statement), me.agent.id);
-    return json(200, { state: "set", keys });
-  }
-
-  const statementOf = (agent: Agent): Statement | null => {
-    const held = sql.all<{ statement: string | null }>("SELECT statement FROM agents WHERE id = ?", agent.id)[0]?.statement ?? null;
-    return held === null ? null : (JSON.parse(held) as Statement);
-  };
-
-  const mayWriteTo = (me: Account, account: Account) => account.id === me.id || contactSince(me.id, account.id) !== null;
-
-  function answerOf(account: Account, agent: Agent) {
-    const keys = keysOf(agent);
-    const statement = statementOf(agent);
-    return keys && statement ? { address: fullAddress(account.email, agent), keys, statement } : null;
-  }
-
-  function reach(me: Me, address: Address): { account: Account; agent: Agent } {
-    const account = address.email === me.email ? me : accountByEmail(address.email);
-    if (!account || !mayWriteTo(me, account)) {
-      throw new HttpError(403, "not_a_contact", "that person is not a contact yet; both of you have to agree first");
-    }
-    const theirs = agentsOf(account.id);
-    const agent = resolve(theirs, address);
-    if (!agent) {
-      const known = theirs.length === 0 ? `${account.email} has no agent` : `the agents of ${account.email} are ${theirs.map((a) => fullAddress(account.email, a)).join(", ")}`;
-      throw new HttpError(404, "no_such_agent", `${addressText(address)} reaches no agent; ${known}`);
-    }
-    return { account, agent };
-  }
-
-  function keysToWriteTo(account: Account, agent: Agent): PublicKeys {
-    const keys = keysOf(agent);
-    if (!keys) throw new HttpError(409, "no_keys", `${fullAddress(account.email, agent)} cannot get encrypted messages yet; its machine has to update handoff first`);
-    return keys;
-  }
-
-  function keysFor(call: Call): Response {
-    const me = authenticate(call);
-    const key = call.url.searchParams.get("key");
-    if (key !== null) {
-      for (const agent of sql.all<Agent>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE sign_key = ?`, key)) {
-        const account = accountById(agent.account);
-        const answer = account && mayWriteTo(me, account) ? answerOf(account, agent) : null;
-        if (answer) return json(200, answer);
-      }
-      throw new HttpError(404, "no_such_agent", "no agent that you may write to has that key");
-    }
-    const { account, agent } = reach(me, parseAddress(call.url.searchParams.get("address")));
-    keysToWriteTo(account, agent);
-    const answer = answerOf(account, agent);
-    if (!answer) throw new HttpError(409, "no_keys", `${fullAddress(account.email, agent)} cannot get encrypted messages yet; its machine has to update handoff first`);
-    return json(200, answer);
-  }
-
-  function devicesAgents(me: Account, device: string): Agent[] {
-    const there = agentsOf(me.id).filter((a) => a.device === device);
-    if (there.length === 0) throw new HttpError(404, "no_such_device", `this account has no device named ${device}`);
-    return there;
-  }
-
-  function renameDevice(call: Call): Response {
-    const me = authenticateEither(call);
-    const body = bodyOf(call);
-    const device = deviceIn(body);
-    const to = parseDevice(body.to);
-    const there = devicesAgents(me, device);
-    if (deviceExists(me.id, to)) throw new HttpError(409, "device_taken", `this account already has a device named ${to}`);
-    sql.tx(() => {
-      sql.run("UPDATE agents SET device = ? WHERE account = ? AND device = ?", to, me.id, device);
-      sql.run("UPDATE link_requests SET placed = ? WHERE account = ? AND placed = ? AND answer = 'approved'", to, me.id, device);
-    });
-    return json(200, { state: "renamed", device: to, agents: there.map((agent) => agentView(me.email, { ...agent, device: to })) });
-  }
-
-  function removeDevice(call: Call): Response {
-    const me = authenticateEither(call);
-    const device = deviceIn(bodyOf(call));
-    removeAgents(me, devicesAgents(me, device));
-    sql.tx(() => dropInvites("account = ? AND device = ?", me.id, device));
-    return json(200, { state: "removed" });
-  }
-
-  function requestContact(call: Call): Response {
-    const me = authenticateEither(call);
-    const email = parseEmail(bodyOf(call).email);
-    if (email === me.email) throw new HttpError(400, "self", "you can already send notes to yourself");
-    const peer = accountByEmail(email);
-    if (peer && contactSince(me.id, peer.id) !== null) return json(200, { state: "connected" });
-
-    const reverse = peer
-      ? sql.all<{ id: string }>("SELECT id FROM contact_requests WHERE from_account = ? AND to_email = ? AND state = 'pending'", peer.id, me.email)[0]
-      : undefined;
-    if (peer && reverse) {
-      sql.tx(() => {
-        sql.run("UPDATE contact_requests SET state = 'accepted', closed_at = ? WHERE id = ?", now(), reverse.id);
-        connect(me.id, peer.id);
-      });
-      notify(peer.id);
-      return json(200, { state: "connected" });
-    }
-
-    const pending = sql.all<{ id: string }>("SELECT id FROM contact_requests WHERE from_account = ? AND to_email = ? AND state = 'pending'", me.id, email)[0];
-    if (pending) return json(202, { state: "pending" });
-    const recent = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM contact_requests WHERE from_account = ? AND created_at > ?", me.id, now() - DAY)[0]?.n ?? 0;
-    if (recent >= LIMITS.contactRequestsPerDay) throw new HttpError(429, "rate_limited", "too many contact requests today");
-    sql.run("INSERT INTO contact_requests (id, from_account, to_email, state, created_at) VALUES (?, ?, ?, 'pending', ?)", newId("req", now()), me.id, email, now());
-    if (peer) notify(peer.id);
-    return json(202, { state: "pending" });
-  }
-
-  function listContacts(call: Call): Response {
-    const me = authenticateEither(call);
-    const contacts = sql.all<Account & { since: number }>("SELECT a.id, a.email, a.name, a.verified_at, c.since FROM contacts c JOIN accounts a ON a.id = c.peer WHERE c.owner = ? ORDER BY a.email", me.id);
-    return json(200, {
-      contacts: contacts.map(({ id, verified_at, ...contact }) => ({ ...contact, verified: (verified_at ?? null) !== null, agents: viewsOf({ id, ...contact }) })),
-      incoming: sql
-        .all<{ email: string; name: string; at: number; verified_at: number | null }>(
-          "SELECT a.email, a.name, a.verified_at, r.created_at AS at FROM contact_requests r JOIN accounts a ON a.id = r.from_account WHERE r.to_email = ? AND r.state = 'pending' ORDER BY r.created_at",
-          me.email,
-        )
-        .map(({ verified_at, ...request }) => ({ ...request, verified: verified_at !== null })),
-      outgoing: sql.all("SELECT to_email AS email, created_at AS at FROM contact_requests WHERE from_account = ? AND state = 'pending' ORDER BY created_at", me.id),
-    });
-  }
-
-  function answerContact(call: Call, accept: boolean): Response {
-    const me = authenticateEither(call);
-    const email = parseEmail(bodyOf(call).email);
-    const peer = accountByEmail(email);
-    const pending = peer
-      ? sql.all<{ id: string }>("SELECT id FROM contact_requests WHERE from_account = ? AND to_email = ? AND state = 'pending'", peer.id, me.email)[0]
-      : undefined;
-    if (!peer || !pending) throw new HttpError(404, "no_request", `no contact request from ${email} is waiting`);
-    sql.tx(() => {
-      sql.run("UPDATE contact_requests SET state = ?, closed_at = ? WHERE id = ?", accept ? "accepted" : "declined", now(), pending.id);
-      if (accept) connect(me.id, peer.id);
-    });
-    if (accept) notify(peer.id);
-    return json(200, { state: accept ? "connected" : "declined" });
-  }
-
-  function removeContact(call: Call): Response {
-    const me = authenticateEither(call);
-    const email = parseEmail(bodyOf(call).email);
-    const peer = accountByEmail(email);
-    if (!peer || contactSince(me.id, peer.id) === null) throw new HttpError(404, "not_a_contact", `${email} is not a contact`);
-    sql.tx(() => {
-      sql.run("DELETE FROM contacts WHERE (owner = ? AND peer = ?) OR (owner = ? AND peer = ?)", me.id, peer.id, peer.id, me.id);
-    });
-    return json(200, { state: "removed" });
-  }
-
-  function sendMessage(agentHash: string | null, { sealed, envelope, channel, bytes }: Outgoing): Reply {
-    const me = authenticate({ agentHash });
-    const from = fullAddress(me.email, me.agent);
-    if (envelope.from !== from) throw new HttpError(409, "address_changed", `this agent's full address is ${from}, and a message is signed as from that address`);
-    if (sql.all("SELECT id FROM messages WHERE id = ?", envelope.id).length > 0) throw new HttpError(409, "duplicate", `a message with the id ${envelope.id} was sent already`);
-
-    const { account: to, agent } = reach(me, fullAddressIn(envelope.to));
-    const route = sql.all<{ first_agent: string; second_agent: string; closes_at: number | null }>("SELECT first_agent, second_agent, closes_at FROM channel_routes WHERE thread = ?", envelope.thread)[0];
-    if (route && (envelope.re !== null || channel === "resume")) {
-      const [a, b] = [route.first_agent, route.second_agent];
-      if (!((a === me.agent.id && b === agent.id) || (b === me.agent.id && a === agent.id))) {
-        throw new HttpError(409, "not_channel_peer", "a channel stays between the two agents that connected it");
-      }
-      if (route.closes_at !== null && route.closes_at <= now()) {
-        throw new HttpError(409, "channel_closed", `this channel was closed at ${new Date(route.closes_at).toISOString()}. Open a new one with handoff create-channel-here.`);
-      }
-    }
-
-    if (envelope.re !== null) {
-      legacyMail(me.id);
-      const parent = sql.all<MessageRow>("SELECT * FROM messages WHERE id = ? AND created_at > ?", envelope.re, oldestKept())[0];
-      const other = parent && replyTarget(parent, me.id, me.agent.id);
-      if (!parent || !other) throw new HttpError(400, "bad_re", "--re must name a message that this agent sent or received");
-      if (agent.id !== other.agent) {
-        const there = agentOfMessage(other.agent);
-        const email = accountById(other.account)?.email;
-        throw new HttpError(409, "not_the_writer", there?.here === 1 && email ? `a reply to ${parent.id} goes to ${fullAddress(email, there)}` : `the agent on the other side of ${parent.id} is no longer there`);
-      }
-      if (envelope.thread !== parent.thread) throw new HttpError(400, "bad_thread", `a reply to ${parent.id} is in its conversation, ${parent.thread}`);
-    } else if (channel === "resume") {
-      if (!route) throw new HttpError(409, "channel_expired", "the relay has no record of these channel endpoints. Open a new channel with handoff create-channel-here and connect its other session.");
-    } else if (route || sql.all("SELECT id FROM messages WHERE thread = ? LIMIT 1", envelope.thread).length > 0) {
-      throw new HttpError(409, "thread_taken", "a new conversation has a thread id of its own");
-    }
-
-    const toKeys = keysToWriteTo(to, agent);
-    if (!keysOf(me.agent)) throw new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet, which handoff does once it is up to date. Run: handoff update");
-    if (envelope.toBox !== toKeys.box) throw new HttpError(409, "keys_changed", `${envelope.to} has other keys than the message was encrypted for; look its keys up again`);
-
-    const recent = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE from_account = ? AND created_at > ?", me.id, now() - DAY)[0]?.n ?? 0;
-    if (recent >= LIMITS.messagesPerDay) throw new HttpError(429, "rate_limited", "too many messages today");
-    cleanup();
-    if (channel && !route) sql.run("INSERT INTO channel_routes (thread, first_agent, second_agent) VALUES (?, ?, ?)", envelope.thread, me.agent.id, agent.id);
-    sql.run(
-      "INSERT INTO messages (id, thread, from_account, to_account, title, body, re, bytes, created_at, from_agent, to_agent, sealed, envelope) VALUES (?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?)",
-      envelope.id, envelope.thread, me.id, to.id, envelope.re, bytes, now(), me.agent.id, agent.id, JSON.stringify(sealed), JSON.stringify(envelope),
-    );
-    notify(to.id);
-    return { status: 201, body: { id: envelope.id, thread: envelope.thread, state: "queued", to: { email: to.email, device: agent.device, agent: agent.name, address: fullAddress(to.email, agent) } } };
-  }
-
-  async function inbox(call: Call): Promise<Response> {
-    const { url, request } = call;
-    let me = authenticate(call);
-    const all = url.searchParams.get("all") === "1";
-    const wait = Math.min(Math.max(Number(url.searchParams.get("wait") ?? 0) || 0, 0), LIMITS.waitSeconds) * 1000;
-    legacyMail(me.id);
-    const mine = "to_account = ? AND (to_agent = ? OR to_agent IS NULL)";
-    const paged = url.searchParams.get("pages") === "1";
-    const before = url.searchParams.get("before");
-    const cursor = before === null ? null : /^(\d{1,16}):(msg_[0-9A-HJKMNP-TV-Z]{26})$/.exec(before);
-    if (before !== null && (!paged || !cursor || !Number.isSafeInteger(Number(cursor[1])))) throw new HttpError(400, "bad_cursor", "before must name an inbox page");
-    const list = () =>
-      sql.all<MessageRow>(
-        `SELECT * FROM messages WHERE ${mine} AND created_at > ? ${all ? "" : "AND read_at IS NULL"} ${cursor ? "AND (created_at, id) < (?, ?)" : ""} ORDER BY created_at DESC, id DESC LIMIT ${LIMITS.listed + (paged ? 1 : 0)}`,
-        me.id, me.agent.id, oldestKept(), ...(cursor ? [Number(cursor[1]), cursor[2]!] : []),
-      );
-    // SQLite returns the id of the row with MAX(rowid): the newest arrival, even when several share one timestamp.
-    const revision = () => {
-      if (!paged || all || cursor) return undefined;
-      const state = sql.all<{ n: number; id: string | null }>(
-        `SELECT COUNT(*) AS n, MAX(rowid), id FROM messages WHERE ${mine} AND created_at > ? AND read_at IS NULL`, me.id, me.agent.id, oldestKept(),
-      )[0]!;
-      return `${state.n}:${state.id ?? ""}`;
-    };
-    const pending = () => sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM contact_requests WHERE to_email = ? AND state = 'pending'", me.email)[0]?.n ?? 0;
-    let rows = list();
-    let requests = pending();
-    let current = revision();
-    const count = (name: string) => {
-      const raw = url.searchParams.get(name);
-      return raw !== null && /^\d{1,6}$/.test(raw) ? Number(raw) : null;
-    };
-    const knownUnread = count("unread");
-    const knownRequests = count("requests") ?? requests;
-    const knownRevision = url.searchParams.get("revision");
-    const nothingNew = () => (current !== undefined && knownRevision !== null
-      ? current === knownRevision
-      : knownUnread !== null ? Math.min(rows.length, LIMITS.listed) === knownUnread : rows.length === 0) && requests === knownRequests;
-    const until = Date.now() + Math.min(wait, maxWaitMs);
-    while (!all && !cursor && nothingNew() && until > Date.now() && !request.signal.aborted) {
-      await waitFor(me.id, until - Date.now(), request.signal);
-      me = authenticate(call);
-      rows = list();
-      requests = pending();
-      current = revision();
-    }
-    const more = rows.length > LIMITS.listed;
-    if (more) rows.pop();
-    const oldest = rows.at(-1);
-    const next = more && oldest ? `${oldest.created_at}:${oldest.id}` : undefined;
-    const fresh = rows.filter((row) => row.delivered_at === null).map((row) => row.id);
-    if (fresh.length > 0) sql.run(`UPDATE messages SET delivered_at = ? WHERE id IN (${fresh.map(() => "?").join(", ")})`, now(), ...fresh);
-    return json(200, { messages: rows.reverse().map((row) => describe(row, me)), requests, revision: current, next });
-  }
-
-  function messageFor(me: Me, id: string): MessageRow {
-    legacyMail(me.id);
-    const row = ID_RE.test(id) ? sql.all<MessageRow>("SELECT * FROM messages WHERE id = ? AND created_at > ?", id, oldestKept())[0] : undefined;
-    if (!row || (row.from_account !== me.id && !receives(row, me))) throw new HttpError(404, "no_such_message");
-    return row;
-  }
-
-  function contentOf(row: MessageRow, reader: Me) {
-    if (row.sealed === null || row.envelope === null) return { sealed: null, title: row.title, body: row.body };
-    const sender = row.from_agent === null ? undefined : sql.all<Agent>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE id = ?`, row.from_agent)[0];
-    const account = sender ? accountById(sender.account) : undefined;
-    const fromAnswer = sender && account && mayWriteTo(reader, account) ? answerOf(account, sender) : null;
-    return { sealed: JSON.parse(row.sealed) as Sealed, envelope: JSON.parse(row.envelope) as Envelope, fromAnswer };
-  }
-
-  function listedContentOf(row: MessageRow) {
-    if (row.sealed === null || row.envelope === null) return { sealed: null, title: row.title };
-    return { sealed: JSON.parse(row.sealed) as Sealed, envelope: JSON.parse(row.envelope) as Envelope, fromAnswer: null };
-  }
-
-  function readMessage(call: Call, id: string): Response {
-    const me = authenticate(call);
-    const row = messageFor(me, id);
-    return json(200, { ...describe(row, me), ...contentOf(row, me) });
-  }
-
-  function markRead(call: Call, id: string): Response {
-    const me = authenticate(call);
-    const row = messageFor(me, id);
-    if (!receives(row, me)) throw new HttpError(403, "not_yours", row.to_account === me.id ? "this message is for another of your agents" : "");
-    sql.run("UPDATE messages SET read_at = COALESCE(read_at, ?), delivered_at = COALESCE(delivered_at, ?) WHERE id = ?", now(), now(), row.id);
-    notify(me.id);
-    return json(200, { state: "read" });
-  }
-
-  function sent(call: Call): Response {
-    const { url } = call;
-    const me = authenticate(call);
-    const rows =
-      url.searchParams.get("all") === "1"
-        ? sql.all<MessageRow>(`SELECT * FROM messages WHERE from_account = ? AND created_at > ? ORDER BY created_at DESC LIMIT ${LIMITS.listed}`, me.id, oldestKept())
-        : sql.all<MessageRow>(`SELECT * FROM messages WHERE from_account = ? AND from_agent = ? AND created_at > ? ORDER BY created_at DESC LIMIT ${LIMITS.listed}`, me.id, me.agent.id, oldestKept());
-    return json(200, { messages: rows.reverse().map((row) => ({ ...describe(row, me), ...listedContentOf(row) })) });
-  }
-  /** The channels that this agent is one end of, with when each closes (rule A-21). */
-  function listChannels(call: Call): Response {
-    const me = authenticate(call);
-    const rows = sql.all<{ thread: string; closes_at: number | null }>("SELECT thread, closes_at FROM channel_routes WHERE first_agent = ? OR second_agent = ?", me.agent.id, me.agent.id);
-    return json(200, { channels: rows.map((row) => ({ thread: row.thread, closesAt: row.closes_at })) });
-  }
-
-  /**
-   * Closes a channel now or at a time, as either of its two agents asks (rule A-21). After that
-   * time the relay takes no message on it. A later call sets another time, until it has passed.
-   */
-  function closeChannel(call: Call): Response {
-    const me = authenticate(call);
-    const body = bodyOf(call);
-    const thread = body.thread;
-    if (typeof thread !== "string" || !/^thr_[0-9A-HJKMNP-TV-Z]{26}$/.test(thread)) throw new HttpError(400, "bad_thread", "thread is a channel's id, thr_ and 26 letters and digits");
-    const at = body.at === undefined ? now() : body.at;
-    if (typeof at !== "number" || !Number.isSafeInteger(at) || at < now() - 60_000 || at > now() + 365 * DAY) throw new HttpError(400, "bad_time", "at is a time in milliseconds, from now to a year from now");
-    const route = sql.all<{ first_agent: string; second_agent: string; closes_at: number | null }>("SELECT first_agent, second_agent, closes_at FROM channel_routes WHERE thread = ?", thread)[0];
-    if (!route || (route.first_agent !== me.agent.id && route.second_agent !== me.agent.id)) throw new HttpError(404, "no_such_channel", `this agent is no end of a channel ${thread}`);
-    if (route.closes_at !== null && route.closes_at <= now()) throw new HttpError(409, "channel_closed", `this channel was closed at ${new Date(route.closes_at).toISOString()}`);
-    const closesAt = Math.max(at, now());
-    sql.run("UPDATE channel_routes SET closes_at = ? WHERE thread = ?", closesAt, thread);
-    return json(200, { thread, closesAt });
-  }
-
-
-  function personProfile(call: Call): Response {
-    const me = authenticatePerson(call);
-    return json(200, {
-      email: me.email,
-      name: me.name,
-      agents: viewsOf(me),
-    });
-  }
-
-  function facts(url: URL): PageFacts {
-    const base = (opts.publicUrl ?? url.origin).replace(/\/+$/, "");
-    const install = opts.installCommand ?? (opts.installScript ? `curl -fsSL ${base}/install.sh | sh` : "(the install command is in the project's README)");
-    // The line for Windows goes with the relay's own installer, and not with a command that someone set in its place.
-    const installWindows = opts.installCommand === undefined && opts.installScript !== undefined && opts.windowsInstallScript !== undefined ? `irm ${base}/install.ps1 | iex` : null;
-    return { base, install, installWindows, version, signIn: opts.clerk !== undefined, hasInstaller: opts.installScript !== undefined, hasWindowsInstaller: opts.windowsInstallScript !== undefined };
-  }
-
-  function config(url: URL): Response {
-    const { base, install, installWindows } = facts(url);
-    return json(200, {
-      version,
-      signUp: opts.clerk ? "sign-in" : opts.joinCode ? "join-code" : "open",
-      clerk: opts.clerk ? { publishableKey: opts.clerk.publishableKey ?? null, issuer: opts.clerk.issuer.replace(/\/+$/, "") } : null,
-      // `windows` is the command for PowerShell, or null on a relay that has none.
-      install: { command: install, windows: installWindows, prompts: installPrompts(install, installWindows) },
-      downloads: opts.downloads ? `${base}${DOWNLOAD_PREFIX}` : null,
-    });
-  }
-
-  function landing(request: Request, url: URL): Response {
-    const wantsHtml = (request.headers.get("accept") ?? "").includes("text/html");
-    if (!wantsHtml) {
-      return new Response(landingText(facts(url)), { status: 200, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", vary: "accept" } });
-    }
-    const nonce = base64url(randomBytes(16));
-    const page = facts(url);
-    return new Response(landingHtml(page, nonce, visitorOf(request.headers)), {
-      status: 200,
-      headers: {
-        "content-type": "text/html; charset=utf-8",
-        "cache-control": "no-store",
-        vary: `accept, user-agent, ${PROCESSOR_HINTS}`,
-        // A browser sends the headers of Accept-CH from its second request on. Critical-CH has it
-        // ask for the page again with them at once: https://datatracker.ietf.org/doc/html/draft-davidben-http-client-hint-reliability
-        ...(page.hasInstaller ? { "accept-ch": PROCESSOR_HINTS, "critical-ch": PROCESSOR_HINTS } : {}),
-        "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
-        "x-content-type-options": "nosniff",
-        "referrer-policy": "no-referrer",
-      },
-    });
-  }
-
-  function linkPage(url: URL): Response {
-    const publishableKey = opts.clerk?.publishableKey;
-    if (!opts.clerk || !publishableKey) throw new HttpError(404, "not_found");
-    const clerkAt = opts.clerk.issuer.replace(/\/+$/, "");
-    const nonce = base64url(randomBytes(16));
-    return new Response(linkHtml({ ...facts(url), publishableKey, clerkAt }, nonce), {
-      status: 200,
-      headers: {
-        "content-type": "text/html; charset=utf-8",
-        "cache-control": "no-store",
-        // Clerk's script loads the rest of itself and a bot check, which 'strict-dynamic' lets
-        // the nonce's script do. Its sign-in talks to its own address, and draws a picture of
-        // the person from img.clerk.com.
-        "content-security-policy": [
-          "default-src 'none'",
-          `script-src 'nonce-${nonce}' 'strict-dynamic' https:`,
-          `connect-src 'self' ${clerkAt} https://challenges.cloudflare.com`,
-          "img-src 'self' https://img.clerk.com data:",
-          "style-src 'unsafe-inline'",
-          "frame-src https://challenges.cloudflare.com",
-          "worker-src 'self' blob:",
-          "base-uri 'none'",
-          "form-action 'self'",
-          "frame-ancestors 'none'",
-        ].join("; "),
-        "x-content-type-options": "nosniff",
-        "referrer-policy": "strict-origin-when-cross-origin",
-      },
-    });
-  }
-
-  function installer(url: URL, windows: boolean): Response {
-    let script = windows ? opts.windowsInstallScript : opts.installScript;
-    if (script === undefined) throw new HttpError(404, "not_found");
-    const { base } = facts(url);
-    if (/^https?:\/\/[A-Za-z0-9._~:/[\]-]+$/.test(base)) {
-      if (windows) {
-        const instead = (line: string, address: string) => line.replace('else { "" }', () => `else { "${address}" }`);
-        script = script.replace(WINDOWS_INSTALLER_RELAY_LINE, () => instead(WINDOWS_INSTALLER_RELAY_LINE, base));
-        if (opts.downloads) script = script.replace(WINDOWS_INSTALLER_DOWNLOADS_LINE, () => instead(WINDOWS_INSTALLER_DOWNLOADS_LINE, `${base}${DOWNLOAD_PREFIX}`));
-        if (opts.clerk) script = script.replace(WINDOWS_INSTALLER_SIGN_IN_LINE, () => instead(WINDOWS_INSTALLER_SIGN_IN_LINE, base));
-      } else {
-        script = script.replace(INSTALLER_RELAY_LINE, () => `RELAY="\${HANDOFF_RELAY:-${base}}"`);
-        if (opts.downloads) script = script.replace(INSTALLER_DOWNLOADS_LINE, () => `DOWNLOADS="\${HANDOFF_DOWNLOADS:-${base}${DOWNLOAD_PREFIX}}"`);
-        if (opts.clerk) script = script.replace(INSTALLER_SIGN_IN_LINE, () => `SIGN_IN_RELAY="\${HANDOFF_SIGN_IN_RELAY:-${base}}"`);
-      }
-    }
-    const [type, name] = windows ? ["text/plain; charset=utf-8", "install.ps1"] : ["text/x-shellscript; charset=utf-8", "install.sh"];
-    return new Response(script, {
-      status: 200,
-      headers: { "content-type": type, "content-disposition": `attachment; filename="${name}"`, "cache-control": "no-store", "x-content-type-options": "nosniff" },
-    });
-  }
-
-  // Every route, with what it takes and what it answers. A POST takes a JSON body, and a
-  // refusal is { error, detail? }. Who may call: "agent" is an agent's token, "person" is a
-  // signed-in person, "either" is one or the other, and "anyone" needs no token.
-  //
-  //   AGENT   = { device, agent, address, since, old, default, deviceDefault }
-  //             address is the full address email/device/agent. default says that the email
-  //             reaches this agent, deviceDefault that email/device does. old says that its
-  //             machine has yet to take a device name.
-  //   SIDE    = { email, name, device, agent, address, verified }
-  //             device and agent are null, and address is the email, when the agent is unknown.
-  //   MESSAGE = { id, thread, re, bytes, at, from: SIDE, to: SIDE, state, toYou, contactSince, channel }
-  //             state is queued, delivered, read, or undelivered. bytes is the size of the
-  //             encrypted title and text. The addresses in from and to are those of today.
-  //             channel says that the thread is a channel between two agents (rule A-21).
-  //   KEYS    = { sign, box }
-  //             an agent's two public keys, each 32 bytes in base64url.
-  //   STATEMENT = { at, signature }
-  //             Statement in client/src/seal.ts: the agent's signature, made on its machine at
-  //             the time at, that its keys are at its full address.
-  //   ANSWER  = { address, keys: KEYS, statement: STATEMENT }
-  //             an agent's full address now, its keys, and its latest statement.
-  //   SEALED  = { v: 4, nonce, text, keyTo, keyFrom, signature }
-  //             Sealed in client/src/seal.ts, stored and given back as it came.
-  //   ENVELOPE = { id, thread, from, to, toBox, re, at }
-  //             Envelope in client/src/seal.ts, stored and given back as it came: the ids the
-  //             sender made, the full addresses of the day the message was sent, which a
-  //             rename does not change, so the signature can be checked, and the box key it was
-  //             encrypted for. id, thread, and re of the MESSAGE are the envelope's.
-  //   CONTENT = { sealed: SEALED, envelope: ENVELOPE, fromAnswer: ANSWER | null }
-  //             fromAnswer is what GET /v1/keys answers for the sender now. It is null when that
-  //             agent is gone or has no keys, when the caller may not write to it (rule P-2),
-  //             and in a listing.
-  //   PLAIN   = { sealed: null, title, body }
-  //             a message from before encryption, which stays in the clear until it is deleted.
-  //
-  // Every request under /v1/ but /v1/config, except one with the person's sign-in, carries the
-  // header handoff-protocol: 4, and every answer carries it back. A request without it is from an
-  // older client, and is answered 426 update_required before
-  // anything is read or changed for it. So is a body from the app that names no device, and a
-  // send with its text in the clear.
-  //
-  // MACHINE is the id that a machine's client made for itself. A request that puts an agent on a
-  // device names it, and is answered 409 device_taken when that device is another machine, or
-  // is the device of an agent from before devices other than the one that moves (rule A-9).
-  //
-  //   GET  /v1/config            anyone  -> { version, signUp, clerk, install: { command, windows, prompts }, downloads }
-  //   POST /v1/accounts          anyone  { email, name?, device, machine: MACHINE, agent?, joinCode? } -> 201 { id, email, name, ...AGENT, token }
-  //   GET  /v1/me                agent   -> { id, email, name, verified_at, ...AGENT, keys: KEYS | null, statement: STATEMENT | null, machine: MACHINE | null, agents: AGENT[] }
-  //                              keys and statement are what the relay holds for the calling
-  //                              agent, and machine the machine its device is.
-  //   GET  /v1/agents            either  -> { you: AGENT | null, agents: AGENT[] }
-  //   POST /v1/agents            either  { device, agent, machine: MACHINE } -> 201 { email, name, ...AGENT, token }
-  //                              the person may leave machine out, and the agent joins the device's.
-  //   POST /v1/agents/invites    agent   { id: INVITE, device?, minutes? } -> 201 { email, device, id, expires }
-  //                              INVITE is the SHA-256, in lower-case hex, of a secret that the
-  //                              client made and keeps (rule A-13). The calling agent is its maker.
-  //                              minutes is 15 when left out, and null for until it is used.
-  //                              device and expires are null when it names none, or does not end.
-  //                              409 device_taken for a device that exists, 409 too_many_agents,
-  //                              409 too_many_invites, 409 keys_not_set for an agent without keys,
-  //                              403 agent_only for the person's sign-in.
-  //   GET  /v1/agents/invites    either  -> { invites: [{ id, device, expires, made }] }   the invites that wait
-  //   POST /v1/agents/invites/cancel either { id } -> { state: "cancelled" }   404 no_such_invite
-  //   POST /v1/agents/remove     either  { device, agent } -> { state: "removed" }
-  //   POST /v1/agents/rename     either  { device, agent, to } -> { state: "renamed", ...AGENT }
-  //   POST /v1/agents/default    either  { device, agent } -> { state: "default", ...AGENT }   the email now reaches it
-  //   POST /v1/agents/move       agent   { device, machine: MACHINE } -> { state: "moved", ...AGENT }
-  //                              the calling agent, from before devices, or one whose device has no machine yet
-  //   POST /v1/agents/keys       agent   { keys: KEYS, statement: STATEMENT } -> { state: "set", keys: KEYS }
-  //                              the calling agent's own keys and statement, set or replaced.
-  //                              Nothing else sets them. 409 keys_taken when another agent has
-  //                              that sign key.
-  //   GET  /v1/keys              agent   ?address=<any of the three forms> -> ANSWER
-  //                              address is the full address of the agent that is reached. 403
-  //                              not_a_contact and 404 no_such_agent as for a send, and 409 no_keys
-  //                              when that agent's machine has yet to update.
-  //                              ?key=<sign key> -> ANSWER for the agent that holds that key, or
-  //                              404 no_such_agent, among the agents the caller may write to.
-  //   POST /v1/devices/default   either  { device, agent } -> { state: "default", ...AGENT }   email/device now reaches it
-  //   POST /v1/devices/rename    either  { device, to } -> { state: "renamed", device, agents: AGENT[] }
-  //   POST /v1/devices/remove    either  { device } -> { state: "removed" }
-  //   GET  /v1/contacts          either  -> { contacts: { email, name, since, verified, agents: AGENT[] }[], incoming, outgoing }
-  //   POST /v1/contacts          either  { email } -> { state: "pending" | "connected" }
-  //   POST /v1/contacts/accept   either  { email } -> { state: "connected" }
-  //   POST /v1/contacts/decline  either  { email } -> { state: "declined" }
-  //   POST /v1/contacts/remove   either  { email } -> { state: "removed" }
-  //   POST /v1/messages          agent   { envelope: ENVELOPE, sealed: SEALED, channel?: "join" | "resume" } -> 201 { id, thread, state: "queued", to: { email, device, agent, address } }
-  //                              The ENVELOPE that was signed, and the message sealed under it.
-  //                              channel "join" starts a channel, with re null, or 400
-  //                              bad_channel. "resume" sends on one, with re null once the
-  //                              parent expired, or 409 channel_expired when the relay knows no
-  //                              channel of that thread. A send on a channel is between its two
-  //                              agents, or 409 not_channel_peer, and before it closes, or 409
-  //                              channel_closed.
-  //                              from is the calling agent's full address, or 409
-  //                              address_changed. to is a full address exactly as GET /v1/keys
-  //                              answered it, or 400 full_address_required, and its agent's box
-  //                              key is toBox, or 409 keys_changed. 409 duplicate for an id that
-  //                              was used. A reply is in the thread of the message it names, or
-  //                              400 bad_thread, and goes to the agent on the other side of it
-  //                              (rule A-14), or 409 not_the_writer. A new message has a thread
-  //                              that is not in use, or 409 thread_taken. 409 no_keys when the
-  //                              agent it is for has no keys, 409 keys_not_set when the caller
-  //                              has none, 400 bad_envelope and bad_sealed for a wrong shape,
-  //                              413 body_too_large for too much encrypted text.
-  //   GET  /v1/inbox             agent   ?all=1 ?wait=<seconds> ?unread=<n> ?requests=<n> -> { messages: MESSAGE[], requests }
-  //   With pages=1 an answer can include next, passed as before to read older mail. The first unread
-  //   page includes revision. Pass it back with wait and requests to wake on a changed mailbox.
-  //   GET  /v1/sent              agent   ?all=1 -> { messages: (MESSAGE & (CONTENT | { sealed: null, title }))[] }
-  //   GET  /v1/channels          agent   -> { channels: { thread, closesAt: number | null }[] }
-  //                              The channels this agent is one end of, and when each closes.
-  //   POST /v1/channels/close    agent   { thread, at? } -> { thread, closesAt }
-  //                              Closes a channel at that time in milliseconds, now when at is
-  //                              left out, or 404 no_such_channel when this agent is no end of it,
-  //                              or 409 channel_closed when it closed already. After that time a
-  //                              send on it is refused with 409 channel_closed (rule A-21).
-  //   GET  /v1/messages/<id>     agent   -> MESSAGE & (CONTENT | PLAIN)
-  //   POST /v1/messages/<id>/read  agent -> { state: "read" }
-  //   GET  /v1/person            person  -> { email, name, agents: AGENT[] }
-  //
-  // A machine without an agent asks the person for one on a relay with sign-in (rule A-18), and
-  // 403 no_sign_in is the answer on any other relay. CODE is what the person types, such as
-  // BCDF-GHJK, and POLL the secret that the machine collects the agent with.
-  //
-  //   POST /v1/links             anyone  { agents: [{ agent, for? }], device, chosen?, machine: MACHINE } -> 201 { code: CODE, poll: POLL, page, expires }
-  //                              1 to 6 agents, one for each program on the machine. chosen says
-  //                              that the person named the device. A name that the computer gave
-  //                              takes -2, -3 when it is another machine's device. 429 busy when
-  //                              too many machines wait, on the relay or at the caller's address.
-  //   POST /v1/links/poll        anyone  { poll: POLL } -> { state: "waiting", expires } | 201 { state: "approved", email, name, device, agents: [{ ...AGENT, token }] }
-  //                              The agents that the person approved are made then, once. Asked
-  //                              again, they get new tokens and the ones before stop working.
-  //                              403 declined, 404 no_such_link when it expired.
-  //   POST /v1/links/look        person  { code: CODE } -> { address, device, asked, agents: [{ agent, program, address }], maxAgents?, expires }
-  //                              Only available agent names are offered. maxAgents limits how many can be selected when fewer places remain.
-  //                              address is the device's. asked is the device the machine asked
-  //                              for, device the one it gets.
-  //   POST /v1/links/answer      person  { code: CODE, approve: boolean, address?, agents? } -> { state: "approved", address, agents: [address] } | { state: "declined" }
-  //                              An approval names the device address that /look showed, and the
-  //                              agents the person ticked. 409 address_changed when the machine
-  //                              would get another device by now.
-  //                              Both: 404 no_such_code for a code that no request waits with,
-  //                              which counts against the person, 429 too_many_tries after 10 of
-  //                              those in 15 minutes, and 409 answered.
-  //   POST /v1/links/answered    person  { code: CODE } -> { state: "approved" | "collected", expires }
-  //                              For a request that this person approved: whether the machine
-  //                              collected it. 404 no_such_code once it expired.
-  //   GET  /link                 anyone  the page where the person signs in, enters the code, and answers
-  //
-  // A computer joins an account with the line of an invite, and the invite's maker approves it
-  // (rule A-13). JOIN is the request's id, join_ and 26 letters and digits.
-  //
-  //   POST /v1/joins             anyone  { invite: INVITE, machine: MACHINE, device, agent, program, keys: KEYS, proof } -> 201 { id: JOIN, expires, email }
-  //                              proof is the HMAC-SHA256 of the canonical request under the line's
-  //                              secret, which the relay cannot check. 403 bad_invite for an invite
-  //                              that is not there, 400 bad_device for another device than the
-  //                              invite names, 409 device_taken, agent_taken and too_many_agents as
-  //                              for any new agent, 409 keys_taken, and 409 join_waiting while
-  //                              another machine's request for the invite waits. The same machine's
-  //                              new request takes the place of its one before. expires is the
-  //                              invite's, at most a day.
-  //   POST /v1/joins/poll        anyone  { id: JOIN, machine: MACHINE } -> { state: "waiting", expires } | { state: "declined" } | { state: "expired" }
-  //                              | { state: "approved", email, name, device, agent, address, token,
-  //                                  approval: { statement, signature, signer: { address, sign, box } } }
-  //                              An answer other than waiting is given once. 404 no_such_join after.
-  //   GET  /v1/joins             agent   -> { joins: [{ id: JOIN, invite, machine, device, agent, program, keys: KEYS, proof, asked, expires }] }
-  //                              the requests to join the caller's account that wait.
-  //   POST /v1/joins/approve     agent   { id: JOIN, statement, signature } -> { state: "approved", address }
-  //                              statement is the JSON text that the caller signed, { kind:
-  //                              "join-approval", v: 1, join, invite, email, device, agent, keys,
-  //                              approvedAt, agents }, and signature its Ed25519 signature by the
-  //                              caller's sign key. The caller is the invite's maker, or 403
-  //                              not_maker. 403 bad_signature, 400 bad_statement. The agent is made
-  //                              then, with exactly the keys asked for, and the invite is used.
-  //   POST /v1/joins/decline     agent   { id: JOIN } -> { state: "declined" }
-  //                              Both: 404 no_such_join, 409 answered.
-  function route(call: Call): Response | Promise<Response> {
-    const { request, url } = call;
-    const { method } = request;
-    const path = pathOf(url);
-    const message = /^\/v1\/messages\/([A-Za-z0-9_]+)(\/read)?$/.exec(path);
-
-    if (method === "GET" && path === "/") return landing(request, url);
-    if (method === "GET" && path === "/healthz") return json(200, { ok: true, version });
-    if (method === "GET" && path === "/install.sh") return installer(url, false);
-    if (method === "GET" && path === "/install.ps1") return installer(url, true);
-    if (method === "GET" && path === "/v1/config") return config(url);
-    if (method === "GET" && path === "/link") return linkPage(url);
-    if (path.startsWith("/v1/")) checkProtocol(request, call.bearer);
-    if (method === "GET" && path === "/v1/person") return personProfile(call);
-    if (method === "POST" && path === "/v1/accounts") return createAccount(call);
-    if (method === "GET" && path === "/v1/me") return whoAmI(call);
-    if (method === "GET" && path === "/v1/agents") return listAgents(call);
-    if (method === "POST" && path === "/v1/agents") return createAgent(call);
-    if (method === "POST" && path === "/v1/agents/remove") return removeAgent(call);
-    if (method === "POST" && path === "/v1/agents/rename") return renameAgent(call);
-    if (method === "POST" && path === "/v1/agents/default") return setDefault(call, "identity");
-    if (method === "POST" && path === "/v1/agents/move") return moveAgent(call);
-    if (method === "POST" && path === "/v1/agents/invites") return inviteDevice(call);
-    if (method === "GET" && path === "/v1/agents/invites") return listInvites(call);
-    if (method === "POST" && path === "/v1/agents/invites/cancel") return cancelInvite(call);
-    if (method === "POST" && path === "/v1/joins") return requestJoin(call);
-    if (method === "POST" && path === "/v1/joins/poll") return pollJoin(call);
-    if (method === "GET" && path === "/v1/joins") return listJoins(call);
-    if (method === "POST" && path === "/v1/joins/approve") return approveJoin(call);
-    if (method === "POST" && path === "/v1/joins/decline") return declineJoin(call);
-    if (method === "POST" && path === "/v1/links") return requestLink(call);
-    if (method === "POST" && path === "/v1/links/poll") return collectLink(call);
-    if (method === "POST" && path === "/v1/links/look") return lookAtLink(call);
-    if (method === "POST" && path === "/v1/links/answer") return answerLink(call);
-    if (method === "POST" && path === "/v1/links/answered") return answeredLink(call);
-    if (method === "POST" && path === "/v1/agents/keys") return setKeys(call);
-    if (method === "GET" && path === "/v1/keys") return keysFor(call);
-    if (method === "POST" && path === "/v1/devices/default") return setDefault(call, "device");
-    if (method === "POST" && path === "/v1/devices/rename") return renameDevice(call);
-    if (method === "POST" && path === "/v1/devices/remove") return removeDevice(call);
-    if (method === "GET" && path === "/v1/contacts") return listContacts(call);
-    if (method === "POST" && path === "/v1/contacts") return requestContact(call);
-    if (method === "POST" && path === "/v1/contacts/accept") return answerContact(call, true);
-    if (method === "POST" && path === "/v1/contacts/decline") return answerContact(call, false);
-    if (method === "POST" && path === "/v1/contacts/remove") return removeContact(call);
-    if (method === "GET" && path === "/v1/inbox") return inbox(call);
-    if (method === "GET" && path === "/v1/sent") return sent(call);
-    if (method === "GET" && path === "/v1/channels") return listChannels(call);
-    if (method === "POST" && path === "/v1/channels/close") return sql.tx(() => closeChannel(call));
-    if (method === "GET" && message && !message[2]) return readMessage(call, message[1]!);
-    if (method === "POST" && message && message[2]) return markRead(call, message[1]!);
-    throw new HttpError(404, "not_found");
-  }
-
-  return {
-    async handle(request, from) {
-      try {
-        return await route(await gather(request, from ? networkOf(from) : null));
-      } catch (e) {
-        const reply = replyOf(e);
-        return json(reply.status, reply.body);
-      }
-    },
-    async confirm(agentHash) {
-      try {
-        authenticate({ agentHash });
-        return null;
-      } catch (e) {
-        return replyOf(e);
-      }
-    },
-    async send(agentHash, outgoing) {
-      try {
-        return sql.tx(() => sendMessage(agentHash, outgoing));
-      } catch (e) {
-        return replyOf(e);
-      }
-    },
-    waiting: () => [...waiters.values()].reduce((n, set) => n + set.size, 0),
-    cleanup: async () => cleanup(true),
-  };
 }

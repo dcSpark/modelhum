@@ -1,0 +1,376 @@
+import assert from "node:assert/strict";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { FIRST_AGENT, type AccountId, type Delivery, type Mailboxes, type Sql, type SqlValue } from "../relay/src/core.ts";
+import { createDirectory, prepareDirectory } from "../relay/src/directory.ts";
+import { createEdge } from "../relay/src/edge.ts";
+import { createMailboxes, type MailboxStore } from "../relay/src/mailbox.ts";
+import { eachMovedOnce, moveMailbox, movedFirst, moveSome, storedMailboxes, type StoredMailboxes } from "../relay/src/move.ts";
+import { localRelay, sqliteSql } from "../relay/src/node.ts";
+import { socketWatchers } from "../relay/src/websocket.ts";
+import { b64, keysBody, messageBody } from "./load.ts";
+
+type Handle = (request: Request) => Promise<Response>;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const PROTOCOL = { "handoff-protocol": "4" };
+
+const caller = (handle: Handle) => async (method: string, path: string, token: string | null, body?: unknown): Promise<Record<string, unknown>> => {
+  const response = await handle(
+    new Request(`https://relay.test${path}`, {
+      method,
+      headers: { ...PROTOCOL, ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+    }),
+  );
+  const answer = (await response.json()) as Record<string, unknown>;
+  assert.ok(response.ok, `${method} ${path}: ${response.status} ${JSON.stringify(answer)}`);
+  return answer;
+};
+
+function relayAsOnCloudflare(
+  dir: Sql,
+  { record, stored = storedMailboxes(dir), wakeNoLaterThan, reachMailboxes = (real) => real }: { record?: (sql: Sql) => Sql; stored?: StoredMailboxes; wakeNoLaterThan?: (owner: AccountId, at: number) => void; reachMailboxes?: (mailboxes: Mailboxes) => Mailboxes } = {},
+) {
+  prepareDirectory(dir);
+  const dbs = new Map<AccountId, Sql>();
+  const stores = new Map<AccountId, MailboxStore>();
+  const storeOf = (account: AccountId): MailboxStore => {
+    let store = stores.get(account);
+    if (!store) {
+      const sql = (record ?? ((plain: Sql) => plain))(sqliteSql(":memory:"));
+      dbs.set(account, sql);
+      store = createMailboxes({ sql, now: Date.now, maxWaitMs: 1000, peers: () => reachMailboxes(mailboxes), watchers: socketWatchers(), wakeNoLaterThan });
+      stores.set(account, store);
+    }
+    return store;
+  };
+  const dbOf = (account: AccountId) => {
+    storeOf(account);
+    return dbs.get(account)!;
+  };
+  const moved = eachMovedOnce((account) => moveMailbox(dbOf(account), account, stored));
+  const mailboxes: Mailboxes = movedFirst({ of: (account) => storeOf(account).mailboxes.of(account) }, moved);
+  const directory = createDirectory({ sql: dir, now: Date.now }, mailboxes);
+  const edge = createEdge(directory, mailboxes);
+  return { watch: (request: Request) => edge.watch(request), call: caller((request) => edge.handle(request)), dbs, stores, mailboxes, moved };
+}
+
+const MOVED = {
+  copies: "SELECT owner, version, copy FROM copies WHERE owner = ?",
+  channel_routes: "SELECT * FROM channel_routes WHERE owner = ? ORDER BY thread",
+  outbox: "SELECT * FROM outbox WHERE owner = ? ORDER BY seq",
+  messages: "SELECT rowid, * FROM messages WHERE owner = ? ORDER BY id",
+};
+const rowsOf = (sql: Sql, account: string) => Object.fromEntries(Object.entries(MOVED).map(([table, query]) => [table, sql.all<Record<string, SqlValue>>(query, account)]));
+const heldBy = (sql: Sql, account: string) => Object.values(rowsOf(sql, account)).reduce((n, rows) => n + rows.length, 0);
+
+interface Agent {
+  id: AccountId;
+  email: string;
+  token: string;
+  address: string;
+  box: string;
+}
+
+const AGENT_PATHS = ["/v1/inbox?all=1&pages=1", "/v1/inbox?pages=1", "/v1/sent?all=1", "/v1/channels", "/v1/me", "/v1/contacts"];
+
+const folder = mkdtempSync(join(tmpdir(), "handoff-move-"));
+const stage2 = join(folder, "stage2.db");
+const people: Record<"ana" | "bob" | "carol" | "dan", Agent> = {} as never;
+let listed: Record<string, Record<string, unknown>[]> = {};
+
+before(async () => {
+  const sql = sqliteSql(stage2);
+  const down = new Set<string>();
+  const relay = localRelay({
+    sql,
+    reachMailboxes: (real) => ({
+      of: (account) => {
+        const box = real.of(account);
+        const lost = (method: string) => down.has(`${method} ${account}`) && Promise.reject(new Error("the mailbox cannot be reached"));
+        return { ...box, deliver: (d) => lost("deliver") || box.deliver(d), copy: (copy) => lost("copy") || box.copy(copy) };
+      },
+    }),
+  });
+  const call = caller((request) => relay.handle(request));
+  for (const name of ["ana", "bob", "carol", "dan"] as const) {
+    const email = `${name}@acme.test`;
+    const { token } = (await call("POST", "/v1/accounts", null, { email, device: "studio", machine: `machine-of-${name}` })) as { token: string };
+    const keys = keysBody();
+    await call("POST", "/v1/agents/keys", token, keys.json);
+    const { id } = (await call("GET", "/v1/me", token)) as { id: AccountId };
+    people[name] = { id, email, token, address: `${email}/studio/${FIRST_AGENT}`, box: keys.box };
+  }
+  const { ana, bob, carol, dan } = people;
+  for (const other of [bob, carol]) {
+    await call("POST", "/v1/contacts", ana.token, { email: other.email });
+    await call("POST", "/v1/contacts/accept", other.token, { email: ana.email });
+  }
+  const send = (from: Agent, to: Agent, change: { channel?: string } = {}) => call("POST", "/v1/messages", from.token, { ...JSON.parse(messageBody(from.address, to.address, to.box, b64(256)).json), ...change }) as Promise<{ id: string }>;
+  const first = await send(bob, ana);
+  for (let i = 0; i < 70; i++) await send(bob, ana);
+  await send(ana, ana);
+  await send(ana, bob, { channel: "join" });
+  await call("GET", "/v1/inbox?pages=1", ana.token);
+  await call("POST", `/v1/messages/${first.id}/read`, ana.token, "{}");
+  down.add(`deliver ${carol.id}`);
+  await send(ana, carol);
+  down.add(`copy ${dan.id}`);
+  await call("POST", "/v1/contacts", ana.token, { email: dan.email });
+
+  for (const name of ["ana", "bob", "carol"] as const) for (const path of AGENT_PATHS) await call("GET", path, people[name].token);
+  listed = Object.fromEntries(
+    await Promise.all((["ana", "bob", "carol"] as const).map(async (name) => [name, await Promise.all(AGENT_PATHS.map((path) => call("GET", path, people[name].token)))])),
+  );
+  assert.ok(rowsOf(sql, ana.id).messages!.length > 50 && rowsOf(sql, ana.id).outbox!.length === 1 && rowsOf(sql, ana.id).channel_routes!.length === 1);
+  assert.equal(sql.all("SELECT seq FROM outbox WHERE owner = 'directory' AND target = ?", dan.id).length, 1);
+  sql.close();
+});
+
+after(() => rmSync(folder, { recursive: true, force: true }));
+
+let copies = 0;
+const copyOfStage2 = (): Sql & { close(): void } => {
+  const path = join(folder, `copy-${++copies}.db`);
+  copyFileSync(stage2, path);
+  return sqliteSql(path);
+};
+
+test("stage 3: each row of a mailbox arrives once, also when its move stops at any step and runs again, and only then does the directory delete its rows", async () => {
+  const { ana } = people;
+  let steps = 0;
+  for (let stop = 1; ; stop++) {
+    const dir = copyOfStage2();
+    const before = rowsOf(dir, ana.id);
+    const others = Object.values(people).filter((p) => p !== ana).map((p) => heldBy(dir, p.id));
+    const stored = storedMailboxes(dir, { releaseRows: 20 });
+    const mailbox = sqliteSql(":memory:");
+    createMailboxes({ sql: mailbox, now: Date.now, maxWaitMs: 1000, peers: () => ({ of: () => assert.fail("a move calls no mailbox") }), watchers: socketWatchers() });
+
+    let step = 0;
+    const halt = (where: string) => {
+      if (++step === stop) throw new Error(`stopped ${where}`);
+    };
+    const halting: StoredMailboxes = {
+      async page(account, from) {
+        halt("before a page");
+        const page = await stored.page(account, from);
+        halt("after a page");
+        return page;
+      },
+      async release(account) {
+        halt("before the directory deletes");
+        const done = await stored.release(account);
+        halt("after the directory deleted");
+        return done;
+      },
+    };
+    const haltingSql: Sql = { all: (q, ...p) => mailbox.all(q, ...p), run: (q, ...p) => (/^(INSERT|UPDATE)/.test(q) && halt(q), mailbox.run(q, ...p)), tx: (fn) => (halt("before a page is stored"), mailbox.tx(fn)) };
+
+    const stopped = await moveMailbox(haltingSql, ana.id, halting).then(() => false, (e: Error) => (assert.match(e.message, /^stopped /), true));
+    if (stopped) {
+      const deleted = heldBy(dir, ana.id) < Object.values(before).reduce((n, rows) => n + rows.length, 0);
+      const confirmed = mailbox.all("SELECT state FROM moves WHERE owner = ?", ana.id).length === 1;
+      assert.ok(!deleted || confirmed, `the directory deleted rows before the copy was confirmed, at step ${stop}`);
+      await moveMailbox(mailbox, ana.id, stored);
+    }
+    assert.deepEqual(rowsOf(mailbox, ana.id), before, `at step ${stop}`);
+    assert.equal(heldBy(dir, ana.id), 0);
+    assert.deepEqual(Object.values(people).filter((p) => p !== ana).map((p) => heldBy(dir, p.id)), others, "the rows of the other accounts stay");
+    assert.equal(dir.all("SELECT seq FROM outbox WHERE owner = 'directory'").length, 1, "and so do the directory's own calls");
+    dir.close();
+    if (!stopped) break;
+    steps = stop;
+  }
+  assert.ok(steps >= 12, `the move had ${steps} steps: pages, their storing, the confirmation, and the deletes`);
+});
+
+test("stage 3: each agent lists the same after its mailbox moved, a call that waited in an outbox is still carried, and the directory keeps no row of a mailbox that was used", async () => {
+  const dir = copyOfStage2();
+  const { call, stores } = relayAsOnCloudflare(dir);
+  for (const name of ["ana", "bob", "carol"] as const) {
+    assert.deepEqual(await Promise.all(AGENT_PATHS.map((path) => call("GET", path, people[name].token))), listed[name], name);
+  }
+  const { ana, carol, dan } = people;
+  await stores.get(ana.id)!.mailboxes.of(ana.id).cleanup();
+  assert.equal(((await call("GET", "/v1/inbox", carol.token)).messages as unknown[]).length, 1, "the delivery that waited in the outbox of ana");
+  const incoming = (await call("GET", "/v1/contacts", dan.token)).incoming as { email: string }[];
+  assert.deepEqual(incoming.map((request) => request.email), [ana.email], "the copy that waited in the directory's outbox");
+  for (const person of Object.values(people)) assert.equal(heldBy(dir, person.id), 0, person.email);
+  dir.close();
+});
+
+test("stage 3: the inbox's revision is the same after the mailbox moved, since each record keeps its rowid", async () => {
+  const dir = copyOfStage2();
+  const { call } = relayAsOnCloudflare(dir);
+  const before = listed.ana![AGENT_PATHS.indexOf("/v1/inbox?pages=1")]!.revision as string;
+  assert.match(before, /^\d+:msg_/, "ana has unread mail, so the revision names its newest arrival");
+  assert.equal((await call("GET", "/v1/inbox?pages=1", people.ana.token)).revision, before);
+  dir.close();
+});
+
+test("stage 3: a delivery to a mailbox that has not moved moves it first", async () => {
+  const dir = copyOfStage2();
+  const { call, dbs } = relayAsOnCloudflare(dir);
+  const { ana, bob } = people;
+  const held = heldBy(dir, ana.id);
+  const { id } = (await call("POST", "/v1/messages", bob.token, messageBody(bob.address, ana.address, ana.box, b64(64)).json)) as { id: string };
+  assert.equal(heldBy(dir, ana.id), 0, "the mailbox of ana moved, and she asked nothing");
+  assert.equal(heldBy(dbs.get(ana.id)!, ana.id), held + 1);
+  assert.equal(((await call("GET", "/v1/inbox?all=1", ana.token)).messages as { id: string }[]).at(-1)?.id, id);
+  dir.close();
+});
+
+test("stage 3: after a deploy over a relay from before copies, an account's first request waits for its own mailbox's move and no other", async () => {
+  const dir = copyOfStage2();
+  dir.run("DROP TABLE copy_versions");
+  dir.run("DELETE FROM copies");
+  const stored = storedMailboxes(dir);
+  const { ana } = people;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const holding: StoredMailboxes = { page: async (account, from) => (account !== ana.id && (await held), stored.page(account, from)), release: (account) => stored.release(account) };
+  const { call } = relayAsOnCloudflare(dir, { stored: holding });
+  const answered = await Promise.race([call("GET", "/v1/me", ana.token), sleep(2000).then(() => null)]);
+  assert.equal(answered?.email, ana.email, "the moves of the other accounts wait, and the request does not");
+  release();
+  for (const deadline = Date.now() + 5000; Object.values(people).some((p) => heldBy(dir, p.id) > 0) && Date.now() < deadline; ) await sleep(10);
+  assert.deepEqual(Object.values(people).map((p) => heldBy(dir, p.id)), [0, 0, 0, 0], "the copies of the deploy moved every account after the answer");
+  dir.close();
+});
+
+test("stage 3: each hourly cleanup moves a bounded number of the mailboxes whose rows the directory still holds", async () => {
+  const dir = copyOfStage2();
+  const { moved } = relayAsOnCloudflare(dir);
+  const stored = storedMailboxes(dir);
+  const { dan } = people;
+  for (const deadline = Date.now() + 2000; heldBy(dir, dan.id) > 0 && Date.now() < deadline; ) await sleep(10);
+  const holding = () => Object.values(people).filter((p) => heldBy(dir, p.id) > 0).length;
+  assert.equal(holding(), 3, "the copy that waited for dan moved his mailbox");
+  const started: string[] = [];
+  const move = (account: AccountId) => (started.push(account), moved(account));
+  await moveSome(stored, move, 2);
+  assert.equal(started.length, 2, "a cleanup starts two moves");
+  for (let runs = 0; holding() > 0 && runs < 3; runs++) await moveSome(stored, move, 2);
+  assert.equal(holding(), 0);
+  assert.equal(dir.all("SELECT seq FROM outbox WHERE owner = 'directory'").length, 0, "and the directory's own calls are carried, not moved");
+  dir.close();
+});
+
+test("S-2: to send, list, read and mark a message, a request touches the mailboxes of the two accounts, and not the directory", async () => {
+  const dir = copyOfStage2();
+  const asked: string[] = [];
+  let watching = false;
+  const watched: Sql = {
+    all: (query, ...params) => (watching && asked.push(query), dir.all(query, ...params)),
+    run: (query, ...params) => (watching && asked.push(query), dir.run(query, ...params)),
+    tx: (fn) => dir.tx(fn),
+  };
+  const { call } = relayAsOnCloudflare(watched);
+  const { ana, bob } = people;
+  for (const person of [ana, bob]) await call("GET", "/v1/me", person.token);
+
+  watching = true;
+  const { id } = (await call("POST", "/v1/messages", ana.token, messageBody(ana.address, bob.address, bob.box, b64(64)).json)) as { id: string };
+  await call("GET", "/v1/inbox?pages=1", bob.token);
+  await call("GET", `/v1/messages/${id}`, bob.token);
+  await call("POST", `/v1/messages/${id}/read`, bob.token, "{}");
+  await call("GET", `/v1/messages/${id}`, ana.token);
+  watching = false;
+  assert.deepEqual(asked, []);
+  dir.close();
+});
+
+test("stage 3: a mailbox's cleanup is due within the hour while calls wait in its outbox, else when its oldest record expires", async () => {
+  const dir = copyOfStage2();
+  const { call, dbs, stores } = relayAsOnCloudflare(dir);
+  const { ana, carol } = people;
+  await call("GET", "/v1/me", ana.token);
+  const store = stores.get(ana.id)!;
+  const due = store.cleanupDue(ana.id)!;
+  assert.ok(due > Date.now() && due <= Date.now() + 60 * 60 * 1000, "the delivery to carol waits");
+  await call("GET", "/v1/me", carol.token);
+  await store.mailboxes.of(ana.id).cleanup();
+  const oldest = dbs.get(ana.id)!.all<{ at: number }>("SELECT MIN(created_at) AS at FROM messages WHERE owner = ?", ana.id)[0]!.at;
+  assert.equal(store.cleanupDue(ana.id), oldest + 30 * 24 * 60 * 60 * 1000);
+  const empty = createMailboxes({ sql: sqliteSql(":memory:"), now: Date.now, maxWaitMs: 1000, peers: () => assert.fail("no call"), watchers: socketWatchers() });
+  assert.equal(empty.cleanupDue(people.dan.id), null, "a mailbox that holds nothing sets no alarm");
+  dir.close();
+});
+
+const HOUR = 60 * 60 * 1000;
+
+test("stage 3: a call that starts to wait in an outbox asks for the mailbox's cleanup within the hour, before the call is made", async () => {
+  const dir = copyOfStage2();
+  const { ana, bob } = people;
+  const events: string[] = [];
+  const { call } = relayAsOnCloudflare(dir, {
+    wakeNoLaterThan: (owner, at) => void (owner === ana.id && at <= Date.now() + HOUR && events.push("the cleanup of ana within the hour")),
+    reachMailboxes: (real) => ({ of: (account) => ({ ...real.of(account), deliver: (d) => (events.push(`a delivery to ${account === bob.id ? "bob" : "another"}`), account === bob.id ? new Promise(() => {}) : real.of(account).deliver(d)) }) }),
+  });
+  await call("GET", "/v1/me", ana.token);
+  events.length = 0;
+  void call("POST", "/v1/messages", ana.token, messageBody(ana.address, bob.address, bob.box, b64(64)).json);
+  for (const deadline = Date.now() + 2000; !events.includes("a delivery to bob") && Date.now() < deadline; ) await sleep(5);
+  const [asked, made] = [events.indexOf("the cleanup of ana within the hour"), events.indexOf("a delivery to bob")];
+  assert.ok(asked >= 0 && made > asked, `the alarm is asked for before the call that may never return: ${events.join(", ")}`);
+  dir.close();
+});
+
+test("stage 3: a record that arrives late asks for the cleanup when it expires", async () => {
+  const dir = copyOfStage2();
+  const { ana, carol } = people;
+  const dues: number[] = [];
+  const { mailboxes } = relayAsOnCloudflare(dir, { wakeNoLaterThan: (owner, at) => void (owner === carol.id && dues.push(at)) });
+  const waiting = (JSON.parse(dir.all<{ call: string }>("SELECT call FROM outbox WHERE owner = ? AND target = ?", ana.id, carol.id)[0]!.call) as { deliver: Delivery }).deliver;
+  const late = { ...waiting, at: Date.now() - 10 * 24 * HOUR };
+  assert.equal(await mailboxes.of(carol.id).deliver(late), null);
+  assert.deepEqual(dues, [late.at + 30 * 24 * HOUR]);
+  dir.close();
+});
+
+function recording() {
+  const seen = new Map<string, { sql: Sql; params: SqlValue[] }>();
+  const record = (sql: Sql): Sql => ({
+    all: (query, ...params) => (seen.has(query) || seen.set(query, { sql, params }), sql.all(query, ...params)),
+    run: (query, ...params) => (seen.has(query) || seen.set(query, { sql, params }), sql.run(query, ...params)),
+    tx: (fn) => sql.tx(fn),
+  });
+  return { seen, record };
+}
+
+test("S-9, S-11: each query of a mailbox object names its account, and none reads a whole table, also in a move", async () => {
+  const dir = copyOfStage2();
+  const mailboxQueries = recording();
+  const directoryQueries = recording();
+  const { watch, call, stores } = relayAsOnCloudflare(dir, { record: mailboxQueries.record, stored: storedMailboxes(directoryQueries.record(dir)) });
+  const { ana, bob } = people;
+  const sent = (await call("POST", "/v1/messages", ana.token, messageBody(ana.address, bob.address, bob.box, b64(64)).json)) as { id: string; thread: string };
+  for (const path of ["/v1/inbox?pages=1", `/v1/messages/${sent.id}`, "/v1/sent?all=1", "/v1/channels", "/v1/me", "/v1/contacts", `/v1/keys?address=${ana.address}`]) await call("GET", path, bob.token);
+  await call("POST", `/v1/messages/${sent.id}/read`, bob.token, "{}");
+  const watched = await watch(new Request("https://relay.test/v1/inbox/socket", { headers: { ...PROTOCOL, authorization: `Bearer ${bob.token}` } }));
+  assert.equal(watched.status, 204, "the container's host took the socket");
+  await call("POST", "/v1/messages", ana.token, messageBody(ana.address, bob.address, bob.box, b64(64)).json);
+  for (const person of [ana, bob]) {
+    const store = stores.get(person.id)!;
+    await store.mailboxes.of(person.id).cleanup();
+    store.cleanupDue(person.id);
+  }
+
+  const mailboxTables = /\b(?:messages|channel_routes|copies|outbox|moves)\b/;
+  const queries = [...mailboxQueries.seen.keys()].filter((query) => mailboxTables.test(query) && !/^CREATE /.test(query));
+  assert.ok(queries.length > 20);
+  assert.deepEqual(queries.filter((query) => !(/^INSERT/.test(query) ? /\((?:seq, |rowid, )?owner, /.test(query) : /\bowner = \?/.test(query))), []);
+
+  const probe = /^SELECT \w+ FROM \w+ LIMIT 1$/;
+  const scans = [...mailboxQueries.seen, ...directoryQueries.seen]
+    .filter(([query]) => !/^(CREATE|PRAGMA|ALTER|DROP)/.test(query) && !probe.test(query))
+    .flatMap(([query, { sql, params }]) => sql.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, ...params).filter((step) => step.detail.startsWith("SCAN")).map((step) => `${step.detail} <- ${query}`));
+  assert.ok([...directoryQueries.seen.keys()].some((query) => /^DELETE FROM messages/.test(query)), "the queries of the move are among them");
+  assert.deepEqual(scans, []);
+  dir.close();
+});

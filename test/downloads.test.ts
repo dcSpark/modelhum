@@ -6,9 +6,10 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { createRelay, INSTALLER_DOWNLOADS_LINE, INSTALLER_SIGN_IN_LINE, WINDOWS_INSTALLER_DOWNLOADS_LINE, WINDOWS_INSTALLER_RELAY_LINE, WINDOWS_INSTALLER_SIGN_IN_LINE, type RelayOptions } from "../relay/src/core.ts";
+import type { RelayOptions } from "../relay/src/core.ts";
+import { INSTALLER_DOWNLOADS_LINE, INSTALLER_SIGN_IN_LINE, WINDOWS_INSTALLER_DOWNLOADS_LINE, WINDOWS_INSTALLER_RELAY_LINE, WINDOWS_INSTALLER_SIGN_IN_LINE } from "../relay/src/directory.ts";
 import { memoryStore, serveDownload } from "../relay/src/downloads.ts";
-import { folderStore, serve, sqliteSql } from "../relay/src/node.ts";
+import { folderStore, localRelay, serve, sqliteSql } from "../relay/src/node.ts";
 import { clerk } from "./fake-clerk.ts";
 
 const INSTALLER = readFileSync(new URL("../install.sh", import.meta.url), "utf8");
@@ -85,7 +86,7 @@ test("downloads: a relay that has the release files points the installer it serv
   assert.equal(INSTALLER.split(INSTALLER_DOWNLOADS_LINE).length, 2, "the installer has the line that a relay rewrites, once");
 
   const served = async (options: Partial<RelayOptions>) => {
-    const relay = createRelay({ sql: sqliteSql(":memory:"), installScript: INSTALLER, ...options });
+    const relay = localRelay({ sql: sqliteSql(":memory:"), installScript: INSTALLER, ...options });
     const get = (path: string) => relay.handle(new Request(`https://relay.test${path}`));
     return { script: await (await get("/install.sh")).text(), config: (await (await get("/v1/config")).json()) as { downloads: string | null } };
   };
@@ -118,7 +119,7 @@ test("downloads: the installer for Windows gets the same addresses, and the rela
   assert.equal(WINDOWS_INSTALLER.split(WINDOWS_INSTALLER_SIGN_IN_LINE).length, 2, "and the line for a sign-in relay, once");
 
   const served = async (options: Partial<RelayOptions>) => {
-    const relay = createRelay({ sql: sqliteSql(":memory:"), installScript: INSTALLER, windowsInstallScript: WINDOWS_INSTALLER, ...options });
+    const relay = localRelay({ sql: sqliteSql(":memory:"), installScript: INSTALLER, windowsInstallScript: WINDOWS_INSTALLER, ...options });
     const get = (path: string) => relay.handle(new Request(`https://relay.test${path}`));
     const file = await get("/install.ps1");
     return { status: file.status, script: await file.text(), install: ((await (await get("/v1/config")).json()) as { install: { command: string; windows: string | null; prompts: { prompt: string }[] } }).install };

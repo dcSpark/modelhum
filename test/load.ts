@@ -20,6 +20,8 @@ export interface LoadOptions {
   /** Who a message goes to: the sender's own agent, or the agent of another account that is a contact. */
   between?: "self" | "contacts";
   report?: (step: Step) => void;
+  /** Gets the accounts that were made, each with the token of its agent, before the first step. */
+  made?: (accounts: { email: string; address: string; token: string }[]) => void;
 }
 
 export interface Step {
@@ -225,7 +227,9 @@ export async function runLoad(options: LoadOptions): Promise<Step[]> {
       const email = `lt-${run}-${i}@loadtest.example`;
       const made = await call("POST", "/v1/accounts", PROTOCOL, JSON.stringify({ email, device: "lt", machine: `lt-${run}-${i}`, agent: "a", ...(options.joinCode ? { joinCode: options.joinCode } : {}) }));
       if (made.status !== 201) throw new Error(`account ${i}: ${made.status} ${made.text.slice(0, 200)}`);
-      const headers = { ...PROTOCOL, authorization: `Bearer ${(JSON.parse(made.text) as { token: string }).token}` };
+      const { id, token } = JSON.parse(made.text) as { id: string; token: string };
+      // The account in its header spares the relay's directory a question for each new copy of the relay's Worker (rule S-5).
+      const headers = { ...PROTOCOL, authorization: `Bearer ${token}`, "handoff-account": id };
       const keys = keysBody();
       const set = await call("POST", "/v1/agents/keys", headers, keys.json);
       if (set.status !== 200) throw new Error(`keys ${i}: ${set.status} ${set.text.slice(0, 200)}`);
@@ -254,6 +258,7 @@ export async function runLoad(options: LoadOptions): Promise<Step[]> {
         }));
       }
     }
+    options.made?.(accounts.map(({ email, address, headers }) => ({ email, address, token: headers.authorization!.slice("Bearer ".length) })));
     let turn = 0;
     const sender = (): Account => {
       for (let tries = 0; tries < accounts.length; tries++) {
@@ -382,6 +387,7 @@ async function main(): Promise<void> {
       "relay-with-people": { type: "boolean", default: false },
       between: { type: "string", default: "self" },
       out: { type: "string" },
+      accounts: { type: "string" },
     },
   });
   const modes: Mode[] = ["healthz", "unknown-token", "send", "cycle"];
@@ -402,6 +408,7 @@ async function main(): Promise<void> {
       "",
       "send and cycle make accounts, so they need a relay without sign-in.",
       "With --between contacts, the accounts are in pairs of contacts, and each writes to the other's agent.",
+      "With --accounts <file>, the accounts that were made are written to that file, each with its agent's token.",
     ].join("\n"));
     process.exit(2);
   }
@@ -414,6 +421,7 @@ async function main(): Promise<void> {
       console.log([s.rate, s.sent, s.ok, s.failed, s.okPerSecondWhileSending, s.p50, s.p90, s.p99, s.max, s.drainSeconds, s.clientStallMs, s.sentAgain, JSON.stringify(s.statuses)].join("  "));
       for (const [status, sample] of Object.entries(s.firstUnexpectedAnswers)) console.log(`    ${status}: ${sample}`);
     },
+    made: values.accounts ? (accounts) => writeFileSync(values.accounts!, JSON.stringify(accounts, null, 2)) : undefined,
   });
   const last = steps.at(-1);
   if (last && steps.length < values.rates.split(",").length) console.log(`Stopped at ${last.rate} a second: the relay did not keep up.`);
