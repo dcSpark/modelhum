@@ -2595,7 +2595,7 @@ test("S-1: the reader's mailbox holds that a message was delivered and read, and
   assert.deepEqual((await call("GET", "/v1/sent", { token: ana })).body.messages.map((m) => [m.id, m.state]), [[id, "read"]]);
 });
 
-test("S-8: a delivery that cannot be made is tried again by cleanup and arrives once, and one that is refused then shows as undelivered to its sender", async (t) => {
+test("S-6, S-8: a delivery that cannot be made is tried again by cleanup and arrives once, and one that is refused then shows as undelivered to its sender", async (t) => {
   t.mock.method(console, "error", () => {});
   const lost = unreachable();
   const sql = sqliteSql(":memory:");
