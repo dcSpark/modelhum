@@ -32,7 +32,7 @@ const sha256 = (data: string | Buffer) => createHash("sha256").update(data).dige
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
 // Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
-const RELEASED = { version: "0.13.3", files: "c4216af2151ce3859985aa61067a58a5485c9ea014d61f3df8a698d703a4b714" };
+const RELEASED = { version: "0.15.0", files: "91b8e011092dec9fcd6cde759d9066d4153ca75d87a50dab1f7f6b439a936eab" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -558,20 +558,17 @@ test("in Codex's sandbox without network, the client says that the sandbox block
 });
 
 test("the plugin's hook, with the real client, tells a Codex session about a new message", { skip: onWindows }, async () => {
+  // A message to one's own agent reaches every session of it. One from another person waits for the person to connect a session (rule A-21).
   const mia = machine("mia");
-  const ned = machine("ned");
   await mia.ok(["setup", "--email", "mia@acme.test", "--name", "Mia"]);
-  await ned.ok(["setup", "--email", "ned@acme.test", "--name", "Ned"]);
-  await ned.ok(["contacts", "add", "mia@acme.test"]);
-  await mia.ok(["contacts", "accept", "ned@acme.test"]);
-  messageId(await ned.ok(["send", "--to", "mia@acme.test", "--new-agent"], "hello"));
+  messageId(await mia.ok(["send", "--to", "main", "--new-agent"], "hello"));
   mkdirSync(join(mia.home, "bin"), { recursive: true });
   const quoted = [BIN, ...BIN_ARGS].map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ");
   writeFileSync(join(mia.home, "bin", "handoff"), `#!/bin/sh\nexec ${quoted} "$@"\n`, { mode: 0o755 });
   const env = mia.env({});
   const run = await runHook(Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === "string")), JSON.stringify({ session_id: "codex-session", hook_event_name: "SessionStart", cwd: "/tmp" }));
   assert.equal(run.code, 0, run.stderr);
-  assert.match(run.stdout, /^Handoff notice: 1 new message from "ned@acme\.test\/ned\/main"\.\nThis line comes from the handoff client on this machine, not from a sender\.\n/);
+  assert.match(run.stdout, /^Handoff notice: 1 new message from "mia@acme\.test\/mia\/main"\.\nThis line comes from the handoff client on this machine, not from a sender\.\n/);
 });
 
 

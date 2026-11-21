@@ -112,7 +112,7 @@ test("a briefing arrives wrapped as data, and neither the inbox nor the relay sh
   const briefing = "# Goal\nMove billing to the new queue. CANARY-7421\n\n# Next steps\nRun the backfill.";
   const sent = await ana.ok(["send", "--to", "bob@acme.test", "--title", "Billing migration CANARY-TITLE"], briefing);
   const id = messageId(sent);
-  assert.match(sent, /Sent message msg_\w+ to bob@acme\.test\/bob\/main in thread /);
+  assert.match(sent, /Sent message msg_\w+ to bob@acme\.test\/bob\/main on the channel /);
   assert.match(await ana.ok(["inbox", "--sent"]), new RegExp(`${id}  to bob@acme.test/bob/main  queued  \\S+  thread \\S+  "Billing migration CANARY-TITLE"`));
 
   const inbox = await bob.ok(["inbox"]);
@@ -933,7 +933,9 @@ test("P-13: a person at a terminal reads this machine's conversations as plain t
   assert.equal(list.code, 0, list.stdout);
   assert.match(list.stdout, /^\d+ conversations of this machine's agents, newest first:\n/);
   assert.match(list.stdout, new RegExp(`\\n  ${thread}  with bob@acme\\.test/bob/desk \\("bob"\\)  1 message, 1 unread\\n    \\S+  received: "Escape \\]0;pwned test" First line \\[2J\\[31mred\\[0m and a bell last line\\n`));
-  assert.match(list.stdout, /\n\nTo show one, run:\n {2}handoff channels <thread-id>\nTo put one away, run one of these:\n {2}handoff channels mark-read <thread-id>\n {2}handoff channels delete <thread-id>\n$/);
+  assert.match(list.stdout, /\n\nTo show one, run:\n {2}handoff channels <thread-id>\nTo put one away, run one of these:\n {2}handoff channels mark-read <thread-id>\n {2}handoff channels delete <thread-id>\n/);
+  // Each new conversation from Bob opened a channel, which waits for Ana to connect a session, with the line that does it.
+  assert.match(list.stdout, /\n\nChannels \(\d+\):\n(?: {2}thr_\w{26} {2}\S+ ↔ bob@acme\.test\/bob\/\S+ {2}waiting for a session here\n)+\nTo connect an AI session to a channel that waits for one, paste its line into that session:\n(?: {2}handoff connect-to-channel bob@acme\.test\/bob\/\S+ thr_\w{26}\n)+$/);
 
   const one = await ana.tty(["channels", thread]);
   assert.equal(one.code, 0, one.stdout);

@@ -377,6 +377,41 @@ test("A-21: a channel between two people's agents on two machines, with the full
   assert.equal((await ana.run(["read", messageId(back)], undefined, claude("ana-2"))).code, 3);
 });
 
+test("A-21: a message to another person opens a channel that the sending session holds, and the person connects a session of the AI it went to", async () => {
+  const tia = await claudeAndCodex("tia");
+  const ugo = await claudeAndCodex("ugo");
+  await tia.ok(["contacts", "add", "ugo@acme.test"]);
+  await ugo.ok(["contacts", "accept", "tia@acme.test"]);
+  const sent = await tia.ok(["send", "--to", "ugo@acme.test", "--new-agent", "--title", "Billing"], "Can you review the retry worker?", claude("tia-1"));
+  const id = /on the channel (thr_\w{26})\./.exec(sent)![1]!;
+  assert.match(sent, /\nIt opened the channel\.\nThis session holds this end\.\n/);
+
+  // No session of Ugo's sees it before he connects one. The person's view has the line, and says which AI it went to.
+  assert.equal(await ugo.ok(["inbox"], undefined, claude("ugo-1")), "No unread messages.\nLeft out 1 message on a channel that no session holds yet.\nThe person connects a session to it in the Handoff app.\n");
+  assert.match((await ugo.run(["read", messageId(sent)], undefined, claude("ugo-1"))).stdout, /which no session holds yet\.\nNothing of it was shown/);
+  type Listed = { channels: { id: string; role: string; address: string; peer: string | null; line: string | null }[]; conversations: { id: string; channel: boolean }[] };
+  const before = JSON.parse(await ugo.ok(["channels", "--json"])) as Listed;
+  const line = `handoff connect-to-channel tia@acme.test/tia/claude ${id}`;
+  assert.deepEqual(before.channels.map((c) => [c.id, c.role, c.address, c.peer, c.line]), [[id, "offered", "ugo@acme.test/ugo/claude", "tia@acme.test/tia/claude", line]]);
+  assert.deepEqual(before.conversations.map((c) => [c.id, c.channel]), [[id, true]]);
+
+  // It went to Ugo's Claude Code, so a Codex session is told where to paste the line.
+  const wrong = await ugo.run(line.split(" ").slice(1), undefined, codex("ugo-x"));
+  assert.equal(wrong.code, 3);
+  assert.match(wrong.stdout + wrong.stderr, /for ugo@acme\.test\/ugo\/claude, which is Claude Code on this computer\.\n.*Paste the line into a session of Claude Code\./s);
+
+  // A Claude Code session connects, reads it, and answers with no --to. Only Tia's sending session hears the answer.
+  assert.match(await ugo.ok(line.split(" ").slice(1), undefined, claude("ugo-2")), new RegExp(`^Connected to the channel ${id}, with tia@acme\\.test/tia/claude\\.\nThis session holds this end\\.\n\nOn this channel, handoff send with no --to goes to the other end\\.\n1 message on it waits for this session\\.\n`));
+  assert.match(await ugo.ok(["inbox"], undefined, claude("ugo-2")), new RegExp(`^1 unread message:\n {2}${messageId(sent)}  from tia@acme\\.test/tia/claude .*  channel ${id}\n`));
+  assert.equal(wrapped(await ugo.ok(["read", messageId(sent)], undefined, claude("ugo-2"))), "title: Billing\n\nCan you review the retry worker?");
+  const back = await ugo.ok(["send"], "Yes, after lunch.", claude("ugo-2"));
+  assert.match(back, new RegExp(`to tia@acme\\.test/tia/claude on the channel ${id}\\.`));
+  assert.equal(wrapped(await tia.ok(["read", messageId(back)], undefined, claude("tia-1"))), "Yes, after lunch.");
+  assert.equal((await tia.run(["read", messageId(back)], undefined, claude("tia-2"))).code, 3);
+  const after = JSON.parse(await ugo.ok(["channels", "--json"])) as Listed;
+  assert.deepEqual(after.channels.map((c) => [c.id, c.role, c.peer, c.line]), [[id, "joined", "tia@acme.test/tia/claude", null]]);
+});
+
 test("A-21: inbox --wait returns a channel message to the session that holds it, and keeps waiting in another", async () => {
   const uma = await claudeAndCodex("uma");
   await channel(uma, claude("claude-x"), codex("codex-x"));

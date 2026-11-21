@@ -7,13 +7,16 @@
 //     channel is true for a channel that an agent here holds an end of (rule A-21). started is
 //     when its first message that this machine knows was sent, in milliseconds.
 //     CHANNEL = { "id": "thr_…", "agent": "claude", "address": FULL ADDRESS, "peer": FULL ADDRESS | null,
-//                 "role": "opened" | "joined", "opened": ms, "closesAt": ms | null, "closed": boolean,
+//                 "role": "opened" | "joined" | "offered", "opened": ms, "closesAt": ms | null, "closed": boolean,
 //                 "line": "handoff connect-to-channel …" | null,
 //                 "session": "Fix the retry worker" | null, "folder": "~/src/billing" | null }
 //     One for each end that an agent here holds; peer is null until the other session connects,
 //     closesAt is when the relay closes it, and line is the connect line while it waits. session is
 //     the name that Claude Code or Codex shows for the session that holds the end, and folder is the
 //     folder that the session worked in when it took the end, with ~ for the home folder.
+//     An end is offered when a message from another agent opened the channel, and no session here
+//     holds it yet: address is the agent here that the message went to, opened is when the first
+//     one was sent, and line is the line that connects a session to it.
 //     CLIENT = { "device": "ana@example.com/studio", "client": "0.11.0", "at": ms }
 //     For each device that sent a message that this machine opened, the version of Handoff
 //     that its newest one carries, and when it was sent.
@@ -73,7 +76,7 @@ import { join } from "node:path";
 import { heard, learn, loadEnds } from "./channels.ts";
 import { listInbox } from "./inbox.ts";
 import { MESSAGE_ID, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
-import { api, Exit, EXIT, flag, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, settle, withLock, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
+import { api, Exit, EXIT, flag, FULL_ADDRESS, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, settle, withLock, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
 import { INVISIBLE } from "./scan.ts";
 import { sessionName, shortFolder } from "./sessions.ts";
 
@@ -315,7 +318,8 @@ export async function conversations(args: Args): Promise<void> {
 
   const threads = new Map<string, Seen[]>();
   for (const s of all) threads.set(s.thread, [...(threads.get(s.thread) ?? []), s]);
-  const channels = new Set(loadEnds().map((end) => end.channel));
+  const ends = await channelsOf(agents, all);
+  const channels = new Set([...loadEnds().map((end) => end.channel), ...ends.map((end) => end.id)]);
   const listed: Listed[] = [...threads]
     .sort(([, a], [, b]) => b.at(-1)!.at - a.at(-1)!.at || b.at(-1)!.id.localeCompare(a.at(-1)!.id))
     .map(([id, messages]) => {
@@ -330,7 +334,6 @@ export async function conversations(args: Args): Promise<void> {
         last: { ...described(last), preview: body === null ? null : preview(body) },
       };
     });
-  const ends = await channelsOf(agents);
   if (json) return out(JSON.stringify({ conversations: listed, channels: ends, clients: clientsOf(all) }, null, 2));
   printList(listed);
   printChannels(ends);
@@ -347,18 +350,43 @@ function clientsOf(seen: Seen[]): { device: string; client: string; at: number }
   return [...newest.values()].sort((a, b) => b.at - a.at);
 }
 
-type ChannelInfo = { id: string; agent: string; address: string; peer: string | null; role: "opened" | "joined"; opened: number; closesAt: number | null; closed: boolean; line: string | null; session: string | null; folder: string | null };
+type ChannelInfo = { id: string; agent: string; address: string; peer: string | null; role: "opened" | "joined" | "offered"; opened: number; closesAt: number | null; closed: boolean; line: string | null; session: string | null; folder: string | null };
 
-/** This machine's ends of channels, newest first, with when the relay closes each (rule A-21). */
-async function channelsOf(configs: Config[]): Promise<ChannelInfo[]> {
+/**
+ * This machine's ends of channels, newest first, with when the relay closes each (rule A-21), and
+ * the ends that messages here offer. `seen` is oldest first.
+ */
+async function channelsOf(configs: Config[], seen: Seen[]): Promise<ChannelInfo[]> {
   const closing = new Map<string, number | null>();
   for (const config of configs) {
     const { channels } = await api<{ channels: { thread: string; closesAt: number | null }[] }>(config.relay, "GET", "/v1/channels", { token: config.token });
     for (const c of channels) closing.set(c.thread, c.closesAt);
   }
-  return loadEnds()
-    .filter((end) => !end.joining)
-    .flatMap((end) => {
+  const held = loadEnds().filter((end) => !end.joining);
+  const offered = new Map<string, ChannelInfo>();
+  for (const s of seen) {
+    const config = s.one.reader;
+    if (!config || !s.one.info.channel || !FULL_ADDRESS.test(s.from.address)) continue;
+    if (held.some((end) => end.channel === s.thread && end.owner === config.keys.sign.public)) continue;
+    const key = `${s.thread} ${config.agent}`;
+    if (offered.has(key)) continue;
+    const closesAt = closing.get(s.thread) ?? null;
+    offered.set(key, {
+      id: s.thread,
+      agent: config.agent,
+      address: `${config.email}/${config.device}/${config.agent}`,
+      peer: s.from.address,
+      role: "offered",
+      opened: s.at,
+      closesAt,
+      closed: closesAt !== null && closesAt <= Date.now(),
+      line: `handoff connect-to-channel ${s.from.address} ${s.thread}`,
+      session: null,
+      folder: null,
+    });
+  }
+  return held
+    .flatMap((end): ChannelInfo[] => {
       const config = configs.find((c) => c.keys.sign.public === end.owner);
       if (!config) return [];
       const address = `${config.email}/${config.device}/${config.agent}`;
@@ -378,15 +406,21 @@ async function channelsOf(configs: Config[]): Promise<ChannelInfo[]> {
         folder: end.folder === undefined ? null : shortFolder(end.folder),
       }];
     })
+    .concat([...offered.values()])
     .sort((a, b) => b.opened - a.opened);
 }
 
 function printChannels(ends: ChannelInfo[]): void {
   if (ends.length === 0) return;
-  out(`Channels (${ends.length}):`);
+  out(`\nChannels (${ends.length}):`);
   for (const end of ends) {
-    const state = end.closed ? `closed at ${iso(end.closesAt!)}` : end.closesAt !== null ? `closes at ${iso(end.closesAt)}` : end.peer === null ? "waiting for the other session" : "open";
+    const state = end.closed ? `closed at ${iso(end.closesAt!)}` : end.closesAt !== null ? `closes at ${iso(end.closesAt)}` : end.role === "offered" ? "waiting for a session here" : end.peer === null ? "waiting for the other session" : "open";
     out(`  ${end.id}  ${end.agent}${end.session === null ? "" : ` ("${end.session}")`} ↔ ${end.peer ?? "no other end yet"}  ${state}`);
   }
-  out("\nTo close one, run:\n  handoff close-channel <channel-id> [--at <when>]");
+  const offered = ends.filter((end) => end.role === "offered" && !end.closed);
+  if (offered.length > 0) {
+    out(`\nTo connect an AI session to ${offered.length === 1 ? "the channel that waits for one" : "a channel that waits for one"}, paste its line into that session:`);
+    for (const end of offered) out(`  ${end.line}`);
+  }
+  if (ends.some((end) => end.role !== "offered" && !end.closed)) out("\nTo close one, run:\n  handoff close-channel <channel-id> [--at <when>]");
 }
