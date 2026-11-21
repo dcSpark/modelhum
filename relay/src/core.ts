@@ -131,6 +131,12 @@ export interface Mailbox {
   identity(copy: Identity): Promise<void>;
   /** From the sender's mailbox. null when the message is stored, also when it was stored before. */
   deliver(delivery: Delivery): Promise<Refusal | null>;
+  /**
+   * From the sender's mailbox, when it refuses a send for its keys or its limit for the day: the
+   * refusal of the thread or of the address that this mailbox gives first, as the relay always
+   * did, or null. It stores nothing.
+   */
+  wouldRefuse(delivery: Delivery): Promise<Refusal | null>;
   receipts(batch: Receipt[]): Promise<void>;
   closes(closing: Closing): Promise<void>;
   /** An agent's own request, which the edge's routing rule sends here, by the hash of its token. */
