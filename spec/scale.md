@@ -2,7 +2,7 @@
 
 This page says how many messages a second the relay on Cloudflare carries, what limits it, and a design that lets it carry 1,000 a second and more. The design is a proposal. The last section says what of it exists.
 
-On Cloudflare the relay is two parts. The **Worker** receives each request and keeps no data, and Cloudflare runs as many copies of it as the traffic needs. The **object** is one Durable Object with one SQLite database, which holds every account, contact and message, and does one thing at a time. [relay/src/worker.ts](../relay/src/worker.ts) is the Worker, and [relay/src/core.ts](../relay/src/core.ts) runs inside the object.
+On Cloudflare the relay is two parts. The **Worker** receives each request and keeps no data, and Cloudflare runs as many copies of it as the traffic needs. The **object** is one Durable Object with one SQLite database, which holds every account, contact and message, and does one thing at a time. [relay/src/worker.ts](../relay/src/worker.ts) is the Worker, which runs [relay/src/edge.ts](../relay/src/edge.ts). [relay/src/directory.ts](../relay/src/directory.ts) and [relay/src/mailbox.ts](../relay/src/mailbox.ts) run inside the object.
 
 ## What was measured
 
@@ -58,7 +58,7 @@ A request goes to one of two places. **What changes who exists goes to the direc
 
 ### Rules
 
-Rules S-7 and S-11 are checked by tests whose names start with their numbers. The others are proposed, and no test or model checks them yet.
+Rules S-1 and S-3 to S-9 and S-11 are checked by tests whose names start with their numbers, in [test/relay.test.ts](../test/relay.test.ts) and [test/relay-plans.test.ts](../test/relay-plans.test.ts). Stage 2 keeps every mailbox in one object, so S-2 holds in the code, which reaches a mailbox only through `Mailboxes.of`, but no test can see it before stage 3. S-10 is for stages 3 and 4. No model checks any of them yet.
 
 - **S-1.** Each fact has one owner. Who exists is the directory's. That an agent holds a message, and whether it read it, is the reader's mailbox's. That an agent sent a message is the sender's mailbox's. A message's encrypted text is in its records.
 - **S-2.** To send, list, read or mark a message, a request touches the mailboxes of the two accounts, and no object that all accounts share. The one exception is S-5.
@@ -84,23 +84,30 @@ Ana's agent writes to Ben's.
 
 ### Where the parts meet in code
 
+The ports are in [relay/src/core.ts](../relay/src/core.ts). Each call takes and gives plain data, and no part counts on sharing a transaction with another.
+
 ```ts
 interface Directory {
   /** Which account a token belongs to. It chooses a mailbox and checks nothing (S-5). */
   whose(tokenHash: string): Promise<AccountId | null>;
-  /** Every request that changes who exists, as the relay answers it today. */
+  /** Every request but an agent's to its own mailbox. */
   handle(request: Request, from?: string): Promise<Response>;
 }
 
 interface Mailbox {
-  /** From the directory. The copy with the highest number is kept (S-3). */
+  /** From the directory. A copy with a lower version than the one held changes nothing (S-3). */
   identity(copy: Identity): Promise<void>;
-  /** From the sender's mailbox. The same message twice is stored once (S-6). */
-  deliver(message: Delivery): Promise<Refusal | null>;
-  /** From the reader's mailbox: delivered, read. */
+  /** From the sender's mailbox. null when the message is stored, also when it was stored before (S-6). */
+  deliver(delivery: Delivery): Promise<Refusal | null>;
+  /** From the reader's mailbox: delivered, and read. */
   receipts(batch: Receipt[]): Promise<void>;
-  /** The agent's own requests. */
-  handle(request: Request): Promise<Response>;
+  /** From the mailbox of a channel's other end: when the channel closes. */
+  closes(closing: Closing): Promise<void>;
+  /** An agent's own request, by the hash of its token. */
+  handle(request: Request, tokenHash: string): Promise<Response>;
+  send(tokenHash: string, outgoing: Outgoing): Promise<Reply>;
+  /** Removes the messages that are kept no longer, and tries again what its outbox holds. */
+  cleanup(): Promise<void>;
 }
 
 interface Mailboxes {
@@ -108,7 +115,15 @@ interface Mailboxes {
 }
 ```
 
-`core.ts` becomes `directory.ts` and `mailbox.ts`, and a new `edge.ts` holds the one routing rule for both hosts. On Cloudflare `Mailboxes.of` gives another object, and in the container a mailbox on the same file (S-9).
+The data that passes between them:
+
+- **A record** is a row of `messages` with its owner, the account whose record it is, and `(owner, id)` is its key. A message between two accounts has two records, the sender's and the reader's, and one between two agents of one account has one. Both records keep the encrypted text and the time the sender's mailbox took the message, so they expire together. The reader's record holds when the message was delivered and read. The sender's learns that from receipts, and holds the refusal when a delivery that was tried again was refused.
+- **The identity copy** is one value for each account: the account, its agents with the hashes of their tokens, their keys, statements and machines, its former agents, its contacts with their agents, keys, statements and former agents, and the requests for contact that wait in both directions. The directory gives it a version in the transaction of each change. A mailbox keeps the copy with the highest version, and parses it once for each version.
+- **A delivery** is the message as the sender's mailbox stored it, with the agents it found for both ends. **A receipt** names a message, its reader's account, and when it was delivered and read. **A closing** names a channel's thread, the account that closed it, and the time.
+- **The outbox** is one table for every call from one part to another that must not be lost: a copy, a delivery that was not confirmed, receipts, and a channel that closes. A part writes the call in the transaction of its own change, makes it at once, and forgets it when the call returns. Cleanup tries again what is left.
+- **A channel's route** is kept by each of its two accounts, with the other account named. A send checks the routes of both mailboxes, so when both ends close a channel at once, the earlier time holds for what is sent.
+
+[relay/src/edge.ts](../relay/src/edge.ts) holds the one routing rule for both hosts, and remembers which account each token belongs to. [relay/src/parts.ts](../relay/src/parts.ts) puts the directory and every mailbox on one database, which both hosts run in stage 2: on Cloudflare in the one object, which the Worker calls for the directory and for a mailbox by its account, and in the container on its one file (S-9). In stage 3 `Mailboxes.of` gives the account's own object.
 
 ### The other shape, and why not
 
@@ -126,7 +141,7 @@ Each stage works without the next one. Each is measured on a twin relay before i
 | --- | --- | --- |
 | 0 | `messages` gets an index on `thread` | Sends stay clean at 200 a second while the stored messages grow. Measured up to 31,000 |
 | 1 | The edge reads, parses and hashes, and the object runs one transaction for a send. Still one object | Every test passes through the edge on both hosts, and one object answers no fewer sends a second than at stage 0. Measured: see below |
-| 2 | The code is a directory and mailboxes, in one object and one database | Every test passes on Cloudflare's runtime and in the container. The rates of stage 1 hold |
+| 2 | The code is a directory and mailboxes, in one object and one database | Every test passes on Cloudflare's runtime and in the container. The rates of stage 1 hold. Built: see "What exists" |
 | 3 | On Cloudflare each mailbox is an object of its own. Stored messages move to them. A watcher can wait on a WebSocket | 1,000 whole messages a second for 60 seconds, 99 of 100 answered in under a second. A mailbox whose watcher waits is not billed for that time |
 | 4 | The client waits on the WebSocket, and the relay stops holding a request open | No current client sends `wait` to `/v1/inbox` |
 
@@ -143,15 +158,16 @@ Stage 3 costs money without stage 4's WebSocket. A request that waits keeps its 
 
 ## What a person would notice
 
-To be agreed before stage 2.
+These were agreed before stage 2, and stage 2 brings them. Nothing else changes for a person.
 
-- The sender sees that a message was read a moment later than the reader marked it.
-- The relay refuses a thread id that is in use among an account's own messages. Today it refuses one that is in use anywhere on the relay.
-- A message from a person who is no longer a contact shows the address it was sent with, not the address that person has today.
+- The sender sees that a message was delivered and read a moment later than the reader's mailbox notes it. The receipt that tells the sender's mailbox waits in the outbox when that mailbox cannot be reached.
+- The relay refuses a thread id or a message id that is in use among an account's own messages. Before stage 2 it refused one that was in use anywhere on the relay. Each of the two mailboxes checks its own, so a new conversation still has a thread of its own at both ends, and a third agent still cannot join a channel.
+- A message from a person who is no longer a contact shows the address it was sent with, from its envelope, and no name.
 
 ## What is open
 
-- **Channels.** A channel is known to both of its agents' mailboxes. When both close it at once, the earlier time holds. [channels.qnt](channels.qnt) models the relay as one place and has to be looked at again.
+- **Channels.** A channel is known to both of its agents' mailboxes, and a close is carried from one to the other. When both close it at once, the earlier time holds for what is sent, but each end lists the time that its own mailbox holds. [channels.qnt](channels.qnt) models the relay as one place and has to be looked at again.
+- **A send to another account is three transactions:** the sender's record with its outbox entry, the reader's record, and the end of the outbox entry. On one machine, with the relay in Node on a file, such a send took about twice as long as at stage 1, and a send inside an account no longer. See "What exists".
 - **Moving the stored messages** in stage 3. It is small while the relay holds little.
 - **The price of storing texts in objects.** A message between two accounts keeps its text in two records. See R2 under "The other shape, and why not".
 - **Limits that count the whole relay,** such as how many machines wait for a person, stay in the directory.
@@ -169,4 +185,17 @@ Read on 2026-11-20 in Cloudflare's documentation: [Durable Objects limits](https
 
 ## What exists
 
-Stage 0 and stage 1 are in the relay: the index with the test of rule S-11, and the edge in `relay/src/edge.ts`. Nothing of stages 2 to 4 is built.
+Stage 0 and stage 1 are in the relay: the index with the test of rule S-11, and the edge in `relay/src/edge.ts`.
+
+Stage 2 is built: the directory in `relay/src/directory.ts`, the mailboxes in `relay/src/mailbox.ts`, the routing rule in `relay/src/edge.ts`, and both parts in the one object and the one database. When it starts, the relay gives each stored message its owner and a message between two accounts its second record, gives each channel a route in each of its accounts, and sends each account's mailbox its first copy. The whole suite passes with the relay in Node, as the container runs it, and the tests of the client and of the watcher pass on Cloudflare's local runtime, as the Relay workflow runs them. It is not measured on a twin relay yet.
+
+Measured on 2026-11-21 on one machine, against stage 1 at commit `bc863fa`. The two sides took turns: three runs of each for the first two lines, and two for the last two. "Through the edge" is one Node process with no HTTP, one send after another.
+
+| What | Stage 1 | Stage 2 |
+| --- | --- | --- |
+| Sends of 1 KiB at 200 a second for 10 seconds, with `test/load.ts`, to the relay in Node on a file | 0 failed, half in 1 ms, 99 of 100 in 3 to 4 ms | 0 failed, half in 0 to 1 ms, 99 of 100 in 2 to 5 ms |
+| One send to the same account, through the edge, on a file | 109 to 110 µs for half | 101 to 108 µs for half |
+| One send to another account, through the edge, on a file | 113 to 115 µs for half | 228 to 233 µs for half |
+| The same, on a database in memory | 59 to 60 µs for half | 68 to 69 µs for half |
+
+On a file, most of a send's time is its commits, and a send to another account has three. What three commits cost in an object was not measured. Stages 3 and 4 are not built.
