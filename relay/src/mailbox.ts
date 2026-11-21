@@ -133,6 +133,23 @@ export interface MailboxStore {
   cleanupDue(owner: AccountId): number | null;
 }
 
+/** What a long-poll's caller knows of its inbox. The client compares its listings in the same way, and a test checks that. */
+export interface KnownInbox {
+  revision: string | null;
+  unread: number | null;
+  requests: number;
+}
+
+export interface InboxNow {
+  revision: string | undefined;
+  unread: number;
+  requests: number;
+}
+
+export const nothingNewFor = (known: KnownInbox, now: InboxNow): boolean =>
+  (now.revision !== undefined && known.revision !== null ? now.revision === known.revision : known.unread !== null ? now.unread === known.unread : now.unread === 0) &&
+  now.requests === known.requests;
+
 export function giveRecordsOwners(sql: Sql): void {
   const has = (query: string) => olderRelayLeft(sql, query);
   const holdsMessages = has("SELECT id FROM messages LIMIT 1");
@@ -544,12 +561,8 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
       const raw = url.searchParams.get(name);
       return raw !== null && /^\d{1,6}$/.test(raw) ? Number(raw) : null;
     };
-    const knownUnread = count("unread");
-    const knownRequests = count("requests") ?? requests;
-    const knownRevision = url.searchParams.get("revision");
-    const nothingNew = () => (current !== undefined && knownRevision !== null
-      ? current === knownRevision
-      : knownUnread !== null ? Math.min(rows.length, LIMITS.listed) === knownUnread : rows.length === 0) && requests === knownRequests;
+    const known: KnownInbox = { revision: url.searchParams.get("revision"), unread: count("unread"), requests: count("requests") ?? requests };
+    const nothingNew = () => nothingNewFor(known, { revision: current, unread: Math.min(rows.length, LIMITS.listed), requests });
     const until = Date.now() + Math.min(wait, maxWaitMs);
     while (!all && !cursor && nothingNew() && until > Date.now() && !signal.aborted) {
       await waitFor(owner, until - Date.now(), signal);

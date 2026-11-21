@@ -1,5 +1,5 @@
 import type { WebSocket as UndiciWebSocket } from "undici-types";
-import { accountOf, api, Exit, EXIT, relayHeaders, RelayError, type MessageInfo } from "./lib.ts";
+import { accountIdFor, api, Exit, EXIT, relayHeaders, RelayError, type MessageInfo } from "./lib.ts";
 
 export interface InboxListing {
   messages: MessageInfo[];
@@ -17,37 +17,30 @@ export interface InboxSeen {
   revision?: string;
 }
 
+const firstPageQuery = (all = false) => new URLSearchParams({ pages: "1", ...(all ? { all: "1" } : {}) });
+
 /** Fetches every page before session visibility and notification rules count the messages. */
 export function listInbox(relay: string, token: string, options: { all?: boolean; timeoutMs?: number } = {}): Promise<InboxListing> {
-  return fetchInbox(relay, token, options);
+  const query = firstPageQuery(options.all);
+  return allPages(relay, token, query, query, Date.now() + (options.timeoutMs ?? 20_000));
 }
 
-async function fetchInbox(relay: string, token: string, options: { all?: boolean; wait?: InboxSeen & { seconds: number }; timeoutMs?: number }): Promise<InboxListing> {
-  const query = new URLSearchParams({ pages: "1" });
-  if (options.all) query.set("all", "1");
-  const params = new URLSearchParams(query);
-  const wait = options.wait;
-  if (wait) {
-    params.set("wait", String(wait.seconds));
-    params.set("unread", String(wait.unread));
-    params.set("requests", String(wait.requests));
-    if (wait.revision) params.set("revision", wait.revision);
-  }
-  const deadline = Date.now() + (options.timeoutMs ?? ((wait?.seconds ?? 5) + 15) * 1000);
-  const page = (q: URLSearchParams) => api<InboxPage>(relay, "GET", `/v1/inbox?${q}`, { token, timeoutMs: Math.max(1, deadline - Date.now()) });
-  const first = await page(params);
-  const pages = [first.messages];
+async function allPages(relay: string, token: string, first: URLSearchParams, older: URLSearchParams, deadline: number): Promise<InboxListing> {
+  const page = (query: URLSearchParams) => api<InboxPage>(relay, "GET", `/v1/inbox?${query}`, { token, timeoutMs: Math.max(1, deadline - Date.now()) });
+  const head = await page(first);
+  const pages = [head.messages];
   const visited = new Set<string>();
-  let next = first.next;
+  let next = head.next;
   while (next) {
     if (visited.has(next) || Date.now() >= deadline) throw new Exit(EXIT.network, "the relay did not finish listing this inbox");
     visited.add(next);
-    query.set("before", next);
-    const older = await page(query);
-    pages.push(older.messages);
-    next = older.next;
+    const before = new URLSearchParams(older);
+    before.set("before", next);
+    const more = await page(before);
+    pages.push(more.messages);
+    next = more.next;
   }
-  return { messages: pages.reverse().flat(), requests: first.requests, revision: first.revision };
+  return { messages: pages.reverse().flat(), requests: head.requests, revision: head.revision };
 }
 
 /** The relay waits 30 seconds at most, so one long-poll asks for less. */
@@ -67,15 +60,26 @@ const LAST_BACKOFF_MS = 60_000;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
 
-const differs = (listing: InboxListing, seen: InboxSeen) =>
+/** Whether a listing differs from `seen` as the relay's long-poll counts a change: `nothingNewFor` in relay/src/mailbox.ts. */
+export const changedSince = (listing: InboxListing, seen: InboxSeen): boolean =>
   listing.requests !== seen.requests || (listing.revision !== undefined && seen.revision !== undefined ? listing.revision !== seen.revision : listing.messages.length !== seen.unread);
 
 async function longPoll(relay: string, token: string, seen: InboxSeen, until: number): Promise<InboxListing> {
   const started = Date.now();
   const seconds = Math.min(LONG_POLL_SECONDS, Math.max(1, Math.ceil((until - started) / 1000)));
-  const listing = await fetchInbox(relay, token, { wait: { ...seen, seconds } });
-  if (!differs(listing, seen) && Date.now() - started < 1000) await sleep(Math.min(5000, until - Date.now()));
+  const query = firstPageQuery();
+  const waiting = new URLSearchParams(query);
+  waiting.set("wait", String(seconds));
+  waiting.set("unread", String(seen.unread));
+  waiting.set("requests", String(seen.requests));
+  if (seen.revision) waiting.set("revision", seen.revision);
+  const listing = await allPages(relay, token, waiting, query, started + (seconds + 15) * 1000);
+  if (!changedSince(listing, seen)) await pauseIfTheRelayDidNotWait(started, until);
   return listing;
+}
+
+async function pauseIfTheRelayDidNotWait(started: number, until: number): Promise<void> {
+  if (Date.now() - started < 1000) await sleep(Math.min(5000, until - Date.now()));
 }
 
 interface InboxState {
@@ -94,46 +98,47 @@ function stateOf(frame: unknown): InboxState | null {
 
 const SOCKET_REFUSED = 4001;
 
+/** How a socket ended. `unfinished`: the relay's close frame came, and its connection did not end. */
+type SocketEnd = { kind: "dropped" } | { kind: "closed"; code: number } | { kind: "unfinished" };
+
+const mayBeRefused = (end: SocketEnd) => end.kind === "unfinished" || (end.kind === "closed" && end.code === SOCKET_REFUSED);
+
 interface InboxSocket {
   readonly latest: InboxState | null;
-  fresh: boolean;
-  readonly ended: boolean;
-  readonly byRelay: boolean;
-  readonly code: number | null;
-  until(ready: () => boolean, until: number): Promise<void>;
+  latestUnlisted: boolean;
+  readonly ended: SocketEnd | null;
+  waitFor(ready: () => boolean, deadline: number): Promise<void>;
   close(): void;
 }
 
 function openSocket(relay: string, token: string): InboxSocket {
   // TypeScript's DOM library types the browser's WebSocket, whose constructor takes no headers. Node's is undici's, and Bun's takes them too.
-  const ws = new (WebSocket as unknown as typeof UndiciWebSocket)(`${relay.replace(/^http/, "ws")}/v1/inbox/socket`, { headers: relayHeaders(token, accountOf(relay, token)) });
+  const ws = new (WebSocket as unknown as typeof UndiciWebSocket)(`${relay.replace(/^http/, "ws")}/v1/inbox/socket`, { headers: relayHeaders(token, accountIdFor(relay, token)) });
   let wake = () => {};
   let heardAt = Date.now();
   let pingedAt = Date.now();
   let closingSince: number | null = null;
   const socket = {
     latest: null as InboxState | null,
-    fresh: false,
-    ended: false,
-    byRelay: false,
-    code: null as number | null,
-    until(ready: () => boolean, until: number) {
+    latestUnlisted: false,
+    ended: null as SocketEnd | null,
+    waitFor(ready: () => boolean, deadline: number) {
       return new Promise<void>((resolve) => {
         const done = () => {
           clearTimeout(timer);
           wake = () => {};
           resolve();
         };
-        const timer = setTimeout(done, Math.max(0, until - Date.now()));
+        const timer = setTimeout(done, Math.max(0, deadline - Date.now()));
         wake = () => void (ready() && done());
         wake();
       });
     },
-    close: () => end(),
+    close: () => end({ kind: "dropped" }),
   };
-  const end = () => {
+  const end = (how: SocketEnd) => {
     if (socket.ended) return;
-    socket.ended = true;
+    socket.ended = how;
     clearInterval(tick);
     ws.close();
     wake();
@@ -141,11 +146,8 @@ function openSocket(relay: string, token: string): InboxSocket {
   const tick = setInterval(() => {
     const now = Date.now();
     if (ws.readyState === ws.CLOSING) closingSince ??= now;
-    if (closingSince !== null && now - closingSince >= CLOSING_MS) {
-      socket.byRelay = true;
-      return end();
-    }
-    if (now - heardAt >= SILENT_MS) return end();
+    if (closingSince !== null && now - closingSince >= CLOSING_MS) return end({ kind: "unfinished" });
+    if (now - heardAt >= SILENT_MS) return end({ kind: "dropped" });
     if (ws.readyState === ws.OPEN && now - pingedAt >= PING_EVERY_MS) {
       pingedAt = now;
       ws.send("ping");
@@ -156,29 +158,59 @@ function openSocket(relay: string, token: string): InboxSocket {
     const state = stateOf(event.data);
     if (!state) return;
     socket.latest = state;
-    socket.fresh = true;
+    socket.latestUnlisted = true;
     wake();
   };
-  ws.onclose = (event) => {
-    if (socket.ended) return;
-    socket.byRelay = true;
-    socket.code = event.code;
-    end();
-  };
+  ws.onclose = (event) => end({ kind: "closed", code: event.code });
   return socket;
 }
 
+function reopenSchedule() {
+  let at = 0;
+  let delay = FIRST_BACKOFF_MS;
+  return {
+    get at() {
+      return at;
+    },
+    ended(gotState: boolean) {
+      if (gotState) delay = FIRST_BACKOFF_MS;
+      at = Date.now() + delay;
+      delay = Math.min(delay * 2, LAST_BACKOFF_MS);
+    },
+  };
+}
+
+/** A long-poll gives the inbox also when nothing changed. `quiet`: the time came, and nothing changed. */
+export type InboxWaited = { kind: "listed"; listing: InboxListing } | { kind: "quiet" };
+
+const listed = (listing: InboxListing): InboxWaited => ({ kind: "listed", listing });
+const QUIET: InboxWaited = { kind: "quiet" };
+
+/** A listing gets the relay's whole answer for a socket that it may have refused, such as a 401 for a removed agent. */
+const askWhyItClosed = (relay: string, token: string) => listInbox(relay, token);
+
 export interface InboxWatch {
-  next(seen: InboxSeen, until: number): Promise<InboxListing | null>;
+  next(seen: InboxSeen, until: number): Promise<InboxWaited>;
   close(): void;
 }
 
 export function watchInbox(relay: string, token: string): InboxWatch {
   let offered: boolean | null = null;
   let socket: InboxSocket | null = null;
-  let refused = false;
-  let reopenAt = 0;
-  let backoff = FIRST_BACKOFF_MS;
+  let endedWithoutState = false;
+  const reopen = reopenSchedule();
+
+  async function listTheLatest(open: InboxSocket): Promise<InboxListing> {
+    const frame = open.latest;
+    open.latestUnlisted = false;
+    try {
+      return await listInbox(relay, token);
+    } catch (e) {
+      if (open.latest === frame) open.latestUnlisted = true;
+      throw e;
+    }
+  }
+
   return {
     async next(seen, until) {
       offered ??= await api<{ inboxSocket?: unknown }>(relay, "GET", "/v1/config").then(
@@ -186,32 +218,22 @@ export function watchInbox(relay: string, token: string): InboxWatch {
         (e: unknown) => (e instanceof RelayError && e.status < 500 ? false : null),
       );
       for (;;) {
-        if (!offered) return longPoll(relay, token, seen, until);
-        if (Date.now() < reopenAt) {
-          if (refused) return longPoll(relay, token, seen, Math.min(until, reopenAt));
-          await sleep(Math.min(until, reopenAt) - Date.now());
-          if (Date.now() < reopenAt) return null;
+        if (!offered) return listed(await longPoll(relay, token, seen, until));
+        if (Date.now() < reopen.at) {
+          if (endedWithoutState) return listed(await longPoll(relay, token, seen, Math.min(until, reopen.at)));
+          await sleep(Math.min(until, reopen.at) - Date.now());
+          if (Date.now() < reopen.at) return QUIET;
         }
         const open = (socket ??= openSocket(relay, token));
-        const news = () => open.fresh && open.latest !== null && (open.latest.revision !== seen.revision || open.latest.requests !== seen.requests);
-        await open.until(() => open.ended || news(), until);
-        if (news()) {
-          const frame = open.latest;
-          open.fresh = false;
-          try {
-            return await listInbox(relay, token);
-          } catch (e) {
-            if (open.latest === frame) open.fresh = true;
-            throw e;
-          }
-        }
-        if (!open.ended) return null;
+        const unlistedChange = () => open.latestUnlisted && open.latest !== null && (open.latest.revision !== seen.revision || open.latest.requests !== seen.requests);
+        await open.waitFor(() => open.ended !== null || unlistedChange(), until);
+        if (unlistedChange()) return listed(await listTheLatest(open));
+        const end = open.ended;
+        if (!end) return QUIET;
         socket = null;
-        refused = open.latest === null;
-        if (!refused) backoff = FIRST_BACKOFF_MS;
-        reopenAt = Date.now() + backoff;
-        backoff = Math.min(backoff * 2, LAST_BACKOFF_MS);
-        if (open.byRelay && (open.code === SOCKET_REFUSED || open.code === null)) return listInbox(relay, token);
+        endedWithoutState = open.latest === null;
+        reopen.ended(!endedWithoutState);
+        if (mayBeRefused(end)) return listed(await askWhyItClosed(relay, token));
       }
     },
     close: () => socket?.close(),

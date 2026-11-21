@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { appProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, logFailure, only, out, plural, PROGRAMS, readStdin, readyAsMachine, RelayError, VERSION, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 import { codexPluginOn } from "./codex.ts";
 import { claudePluginOn, tidyClaudeSkills } from "./claude.ts";
-import { listInbox, watchInbox } from "./inbox.ts";
+import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { watcherAtLogin } from "./startup.ts";
@@ -254,18 +254,23 @@ async function runWatcher(once: boolean): Promise<void> {
   async function follow(agent: string, token: string): Promise<void> {
     const mail = watchInbox(stored.relay, token);
     let revision: string | undefined;
+    const snapshotOf = (listing: InboxListing): Snapshot => {
+      revision = listing.revision;
+      return cleanSnapshot({ unread: toItems(listing.messages), requests: listing.requests });
+    };
+    const heardSince = async (before: Snapshot): Promise<Snapshot> => {
+      const waited = await mail.next({ unread: before.unread.length, requests: before.requests, revision }, Date.now() + POLL_SECONDS * 1000);
+      return waited.kind === "listed" ? snapshotOf(waited.listing) : before;
+    };
     let first = true;
     let backoff = 1000;
     for (;;) {
       try {
-        const before = known.get(agent);
-        const result = first || !before
-          ? await listInbox(stored.relay, token)
-          : await mail.next({ unread: before.unread.length, requests: before.requests, revision }, Date.now() + POLL_SECONDS * 1000);
-        if (result) revision = result.revision;
+        const before = first ? undefined : known.get(agent);
+        const now = before ? await heardSince(before) : snapshotOf(await listInbox(stored.relay, token));
         backoff = 1000;
         if (!once && loadStored()?.agents[agent]?.token !== token) break;
-        record(agent, result ? cleanSnapshot({ unread: toItems(result.messages), requests: result.requests }) : before!);
+        record(agent, now);
         if (once) return;
         first = false;
       } catch (e) {

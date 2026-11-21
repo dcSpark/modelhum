@@ -24,7 +24,7 @@ export interface RelayOptions {
   agentsPerAccount?: number;
   reachMailboxes?: (mailboxes: Mailboxes) => Mailboxes;
   waitUntil?: (work: Promise<unknown>) => void;
-  inboxSocket?: boolean;
+  beforeSocket?: true;
 }
 
 export interface Reply {

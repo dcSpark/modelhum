@@ -13,7 +13,7 @@ import { joinWith, messageId, PROTOCOL_HEADER, relayAndMachines, sleep, threadId
 import { lyingRelay } from "./lying-relay.ts";
 
 const { relay, machine } = relayAndMachines();
-const withoutSocket = relayAndMachines({ inboxSocket: false });
+const withoutSocket = relayAndMachines({ beforeSocket: true });
 
 const ana = machine("ana");
 const bob = machine("bob");
@@ -179,8 +179,8 @@ test("inbox --wait 5 ends when a message arrives, on a relay with the socket and
   await cy.ok(["contacts", "add", "dee@acme.test"]);
   await dee.ok(["contacts", "accept", "cy@acme.test"]);
   const kinds = [
-    { from: ana, to: bob, email: "bob@acme.test", waits: () => relay.sockets(), heldOpen: () => relay.waiting() },
-    { from: cy, to: dee, email: "dee@acme.test", waits: () => withoutSocket.relay.waiting(), heldOpen: () => withoutSocket.relay.sockets() },
+    { from: ana, to: bob, email: "bob@acme.test", waits: () => relay.sockets(), heldOpen: () => relay.longPolls() },
+    { from: cy, to: dee, email: "dee@acme.test", waits: () => withoutSocket.relay.longPolls(), heldOpen: () => withoutSocket.relay.sockets() },
   ];
   for (const { from, to, email, waits, heldOpen } of kinds) {
     const started = Date.now();

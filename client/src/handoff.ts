@@ -190,7 +190,7 @@ async function setup(args: Args): Promise<void> {
   const machine = newMachineId();
   try {
     const made = await api<Identity>(relay, "POST", "/v1/accounts", { body: { email, name: flag(args, "name"), joinCode: flag(args, "join-code"), device: device ?? deviceName(), machine, agent } });
-    await enroll({ relay, email: made.email, name: made.name, device: made.device, machine, ...(made.id ? { account: made.id } : {}), agents: {} }, { [made.agent]: { token: made.token, ...(program ? { for: program } : {}) } });
+    await enroll({ relay, email: made.email, name: made.name, device: made.device, machine, ...(made.id ? { accountId: made.id } : {}), agents: {} }, { [made.agent]: { token: made.token, ...(program ? { for: program } : {}) } });
     out(`Ready. You are ${who(made)} on ${relay}.\n`);
     out(NEXT);
   } catch (e) {
@@ -1012,10 +1012,10 @@ async function inbox(args: Args): Promise<void> {
       const mine = shown(result);
       if (mine.messages.some((m) => seen(m) === "held" || seen(m) === "open") || (channel === undefined && result.requests > previousRequests)) return printInbox(mine, seen);
       if (Date.now() >= deadline) break;
-      const next = await mail.next({ unread: result.messages.length, requests: result.requests, revision: result.revision }, deadline);
-      if (!next) break;
+      const waited = await mail.next({ unread: result.messages.length, requests: result.requests, revision: result.revision }, deadline);
+      if (waited.kind === "quiet") break;
       previousRequests = result.requests;
-      result = next;
+      result = waited.listing;
     }
   } finally {
     mail.close();

@@ -29,11 +29,11 @@ async function requestsDuring(during: () => Promise<void>): Promise<{ what: stri
 
 const accountAt = async (url: string, token: string) => ((await (await fetch(`${url}/v1/me`, { headers: { authorization: `Bearer ${token}`, ...PROTOCOL_HEADER } })).json()) as { id: string }).id;
 
-function setAccount(home: string, account: string | undefined): void {
+function setAccountId(home: string, accountId: string | undefined): void {
   const file = join(home, "config.json");
   const stored = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-  if (account === undefined) delete stored.account;
-  else stored.account = account;
+  if (accountId === undefined) delete stored.accountId;
+  else stored.accountId = accountId;
   writeFileSync(file, JSON.stringify(stored));
 }
 
@@ -55,9 +55,9 @@ test("each request with an agent's token, and the socket's upgrade, names the ag
   });
   const accounts = new Map<string, string>();
   for (const person of [ann, bo]) {
-    const { agents, account } = person.config();
+    const { agents, accountId } = person.config();
     for (const agent of Object.values(agents)) accounts.set(agent.token, await accountAt(relay.url, agent.token));
-    assert.equal(account, accounts.get(agents.main!.token), "config.json keeps the account's id");
+    assert.equal(accountId, accounts.get(agents.main!.token), "config.json keeps the account's id");
   }
   const withToken = seen.filter((r) => r.token !== null && accounts.has(r.token));
   assert.ok(withToken.some((r) => r.what.startsWith("upgrade ")), "the socket's upgrade is among them");
@@ -68,21 +68,21 @@ test("each request with an agent's token, and the socket's upgrade, names the ag
 test("a config.json from before the account id asks GET /v1/me for it once, keeps it, and names no account until then", { skip: process.env.HANDOFF_TEST_RELAY !== undefined && "the test reads the requests that reach the relay in Node" }, async () => {
   const cy = machine("hcy");
   await cy.ok(["setup", "--email", "hcy@acme.test"]);
-  const id = cy.config().account!;
+  const id = cy.config().accountId!;
   assert.match(id, /^acc_/);
-  setAccount(cy.home, undefined);
+  setAccountId(cy.home, undefined);
 
   const first = await requestsDuring(async () => void (await cy.ok(["inbox"])));
   assert.deepEqual(first.filter((r) => r.what === "GET /v1/me").map((r) => r.account), [null], "one GET /v1/me, which names no account");
   assert.deepEqual(first.slice(first.findIndex((r) => r.what === "GET /v1/me") + 1).filter((r) => r.account !== id).map((r) => r.what), [], "each request after it names the account");
-  assert.equal(cy.config().account, id);
+  assert.equal(cy.config().accountId, id);
 
   const second = await requestsDuring(async () => void (await cy.ok(["inbox"])));
   assert.ok(second.length > 0);
   assert.deepEqual(second.filter((r) => r.what === "GET /v1/me" || r.account !== id).map((r) => r.what), []);
 });
 
-function strictRelay(real: string) {
+function relayRefusingWrongAccount(real: string) {
   const accounts = new Map<string, string>();
   let refused = 0;
   const proxy = createServer(async (req, res) => {
@@ -118,18 +118,18 @@ function strictRelay(real: string) {
 test("a request that names a wrong account gets its answer: the relay asks its directory then, and from a relay that refuses it, the client asks again without it, drops the id and keeps the right one", async () => {
   const dee = machine("hdee");
   await dee.ok(["setup", "--email", "hdee@acme.test"]);
-  setAccount(dee.home, WRONG);
+  setAccountId(dee.home, WRONG);
   assert.equal(await dee.ok(["inbox"]), "No unread messages.\n");
 
-  const strict = strictRelay(relay.url);
+  const strict = relayRefusingWrongAccount(relay.url);
   const eve = machine("heve");
   await eve.ok(["setup", "--email", "heve@acme.test", "--relay", await strict.url()]);
-  const right = eve.config().account;
+  const right = eve.config().accountId;
   assert.match(right ?? "", /^acc_/);
-  setAccount(eve.home, WRONG);
+  setAccountId(eve.home, WRONG);
   assert.equal(await eve.ok(["inbox"]), "No unread messages.\n");
   assert.equal(strict.refused(), 1);
-  assert.equal(eve.config().account, right);
+  assert.equal(eve.config().accountId, right);
   assert.equal(await eve.ok(["inbox"]), "No unread messages.\n");
   assert.equal(strict.refused(), 1, "the right id is not refused");
 });

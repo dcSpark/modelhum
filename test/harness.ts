@@ -69,20 +69,19 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
   const root = mkdtempSync(join(tmpdir(), "handoff-test-"));
   const sql = sqliteSql(join(root, "relay.db"));
   const { server, relay: local } = serve({ sql, ...options }, files);
-  const sockets = new Map<Duplex, boolean>();
+  const openSockets = new Set<Duplex>();
   server.on("upgrade", (_req, socket: Duplex) => {
-    sockets.set(socket, true);
-    socket.on("end", () => sockets.has(socket) && sockets.set(socket, false));
-    socket.on("close", () => sockets.delete(socket));
+    openSockets.add(socket);
+    socket.on("close", () => openSockets.delete(socket));
   });
   const external = process.env.HANDOFF_TEST_RELAY !== undefined;
   const relay = {
     url: "",
     root,
-    waiting: (): number | null => (external ? null : local.waiting()),
-    sockets: (): number | null => (external ? null : [...sockets.values()].filter(Boolean).length),
+    longPolls: (): number | null => (external ? null : local.waiting()),
+    sockets: (): number | null => (external ? null : openSockets.size),
     dropSockets: () => {
-      for (const socket of sockets.keys()) socket.destroy();
+      for (const socket of openSockets) socket.destroy();
     },
   };
   const running = new Set<Running>();
@@ -227,7 +226,7 @@ export interface StoredConfig {
   name: string;
   device?: string;
   machine?: string;
-  account?: string;
+  accountId?: string;
   agents: Record<string, { token: string; for?: string; keys: AgentKeys; registered?: boolean }>;
 }
 
