@@ -56,6 +56,13 @@ async function fetchInbox(relay: string, token: string, options: { all?: boolean
 const LONG_POLL_SECONDS = 25;
 const PING_EVERY_MS = 30_000;
 const SILENT_MS = 75_000;
+/**
+ * How long the relay has to end the connection after it sent its close frame. RFC 6455, section
+ * 7.1.1, lets a client drop it after that. On the local Workers runtime the relay's close of a
+ * hibernated socket does not end the connection, and the socket stays closing with no close event.
+ */
+const CLOSING_MS = 2000;
+const TICK_MS = 1000;
 const FIRST_BACKOFF_MS = 1000;
 const LAST_BACKOFF_MS = 60_000;
 
@@ -97,7 +104,9 @@ interface InboxSocket {
   readonly latest: InboxState | null;
   fresh: boolean;
   readonly ended: boolean;
-  /** The code that the socket closed with, null while it is open or when this side ended it. */
+  /** Whether the relay closed the socket. */
+  readonly byRelay: boolean;
+  /** The code that the relay closed the socket with, null when it is not known. */
   readonly code: number | null;
   /** Resolves once `ready` holds, which is checked at each frame and at the end, or at the time `until`. */
   until(ready: () => boolean, until: number): Promise<void>;
@@ -108,11 +117,14 @@ function openSocket(relay: string, token: string): InboxSocket {
   // TypeScript's DOM library types the browser's WebSocket, whose constructor takes no headers. Node's is undici's, and Bun's takes them too.
   const ws = new (WebSocket as unknown as typeof UndiciWebSocket)(`${relay.replace(/^http/, "ws")}/v1/inbox/socket`, { headers: relayHeaders(token, accountOf(relay, token)) });
   let wake = () => {};
-  let silence: ReturnType<typeof setTimeout> | undefined;
+  let heardAt = Date.now();
+  let pingedAt = Date.now();
+  let closingSince: number | null = null;
   const socket = {
     latest: null as InboxState | null,
     fresh: false,
     ended: false,
+    byRelay: false,
     code: null as number | null,
     until(ready: () => boolean, until: number) {
       return new Promise<void>((resolve) => {
@@ -131,19 +143,25 @@ function openSocket(relay: string, token: string): InboxSocket {
   const end = () => {
     if (socket.ended) return;
     socket.ended = true;
-    clearTimeout(silence);
-    clearInterval(ping);
+    clearInterval(tick);
     ws.close();
     wake();
   };
-  const heard = () => {
-    clearTimeout(silence);
-    silence = setTimeout(end, SILENT_MS).unref();
-  };
-  const ping = setInterval(() => ws.readyState === ws.OPEN && ws.send("ping"), PING_EVERY_MS).unref();
-  heard();
+  const tick = setInterval(() => {
+    const now = Date.now();
+    if (ws.readyState === ws.CLOSING) closingSince ??= now;
+    if (closingSince !== null && now - closingSince >= CLOSING_MS) {
+      socket.byRelay = true;
+      return end();
+    }
+    if (now - heardAt >= SILENT_MS) return end();
+    if (ws.readyState === ws.OPEN && now - pingedAt >= PING_EVERY_MS) {
+      pingedAt = now;
+      ws.send("ping");
+    }
+  }, TICK_MS).unref();
   ws.onmessage = (event) => {
-    heard();
+    heardAt = Date.now();
     const state = stateOf(event.data);
     if (!state) return;
     socket.latest = state;
@@ -151,7 +169,9 @@ function openSocket(relay: string, token: string): InboxSocket {
     wake();
   };
   ws.onclose = (event) => {
-    if (!socket.ended) socket.code = event.code;
+    if (socket.ended) return;
+    socket.byRelay = true;
+    socket.code = event.code;
     end();
   };
   return socket;
@@ -214,7 +234,7 @@ export function watchInbox(relay: string, token: string): InboxWatch {
         reopenAt = Date.now() + backoff;
         backoff = Math.min(backoff * 2, LAST_BACKOFF_MS);
         // A listing gets the relay's whole answer, which for a token that it does not know is a 401.
-        if (open.code === SOCKET_REFUSED) return listInbox(relay, token);
+        if (open.byRelay && (open.code === SOCKET_REFUSED || open.code === null)) return listInbox(relay, token);
       }
     },
     close: () => socket?.close(),
