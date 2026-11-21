@@ -214,6 +214,47 @@ test("stage 3: a delivery to a mailbox that has not moved moves it first", async
   dir.close();
 });
 
+test("S-2: to send, list, read and mark a message, a request touches the mailboxes of the two accounts, and not the directory", async () => {
+  const dir = copyOfStage2();
+  const asked: string[] = [];
+  let watching = false;
+  const watched: Sql = {
+    all: (query, ...params) => (watching && asked.push(query), dir.all(query, ...params)),
+    run: (query, ...params) => (watching && asked.push(query), dir.run(query, ...params)),
+    tx: (fn) => dir.tx(fn),
+  };
+  const { call } = stage3(watched);
+  const { ana, bob } = people;
+  for (const person of [ana, bob]) await call("GET", "/v1/me", person.token);
+
+  watching = true;
+  const { id } = (await call("POST", "/v1/messages", ana.token, messageBody(ana.address, bob.address, bob.box, b64(64)).json)) as { id: string };
+  await call("GET", "/v1/inbox?pages=1", bob.token);
+  await call("GET", `/v1/messages/${id}`, bob.token);
+  await call("POST", `/v1/messages/${id}/read`, bob.token, "{}");
+  await call("GET", `/v1/messages/${id}`, ana.token);
+  watching = false;
+  assert.deepEqual(asked, []);
+  dir.close();
+});
+
+test("stage 3: a mailbox's cleanup is due within the hour while calls wait in its outbox, else when its oldest record expires", async () => {
+  const dir = copyOfStage2();
+  const { call, dbs, stores } = stage3(dir);
+  const { ana, carol } = people;
+  await call("GET", "/v1/me", ana.token);
+  const store = stores.get(ana.id)!;
+  const due = store.cleanupDue(ana.id)!;
+  assert.ok(store.waits(ana.id) && due > Date.now() && due <= Date.now() + 60 * 60 * 1000, "the delivery to carol waits");
+  await call("GET", "/v1/me", carol.token);
+  await store.mailboxes.of(ana.id).cleanup();
+  const oldest = dbs.get(ana.id)!.all<{ at: number }>("SELECT MIN(created_at) AS at FROM messages WHERE owner = ?", ana.id)[0]!.at;
+  assert.deepEqual([store.waits(ana.id), store.cleanupDue(ana.id)], [false, oldest + 30 * 24 * 60 * 60 * 1000]);
+  const empty = createMailboxes({ sql: sqliteSql(":memory:"), now: Date.now, maxWaitMs: 1000, peers: () => assert.fail("no call"), watchers: socketWatchers() });
+  assert.equal(empty.cleanupDue(people.dan.id), null, "a mailbox that holds nothing sets no alarm");
+  dir.close();
+});
+
 /** A database that keeps each query that runs on it, with the values of its first run. */
 function recording() {
   const seen = new Map<string, { sql: Sql; params: SqlValue[] }>();
