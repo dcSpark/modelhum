@@ -9,6 +9,7 @@ import { createEdge } from "../relay/src/edge.ts";
 import { localRelay, serve, sqliteSql } from "../relay/src/node.ts";
 import { createParts } from "../relay/src/parts.ts";
 import { b64, clerk, ISSUER, signedIn, strangerKey } from "./fake-clerk.ts";
+import { messageBody } from "./load.ts";
 
 const PROTOCOL_HEADER = { "handoff-protocol": "4" };
 const machineOf = (device: string) => `machine-of-${device.toLowerCase()}`;
@@ -2809,6 +2810,27 @@ test("S-6: a call that one attempt holds is not tried by another, so a send and 
   await sweeping;
   assert.deepEqual([sent.status, sent.body.error, calls], [403, "not_a_contact", 1]);
   assert.deepEqual([await inboxIds(call, bob), (await call("GET", "/v1/sent?all=1", { token: ana })).body.messages], [[], []], "neither account keeps the message");
+});
+
+test("S-8: the reader's refusals of a thread still come before the sender's refusals of keys, as they always did", async () => {
+  const { call, join, pair } = start();
+  const { ana, bob } = await pair();
+  const carol = await join("carol@acme.test");
+  await call("POST", "/v1/contacts", { token: bob, body: { email: "carol@acme.test" } });
+  await call("POST", "/v1/contacts/accept", { token: carol, body: { email: "bob@acme.test" } });
+  assert.equal((await call("POST", "/v1/agents", { token: bob, body: { device: "studio", agent: "grok", machine: machineOf("studio") } })).status, 201);
+  const otherBox = randomBytes(32).toString("base64url");
+  const post = async (to: string, toBox: string, thread?: string, channel?: string) => {
+    const body = JSON.parse(messageBody(`${ANA}/studio/main`, to, toBox, randomBytes(64).toString("base64url"), null, thread).json) as Fields;
+    const answer = await call("POST", "/v1/messages", { token: ana, body: { ...body, ...(channel ? { channel } : {}) } });
+    return [answer.status, answer.body.error];
+  };
+
+  assert.deepEqual(await post("bob@acme.test/studio/main", otherBox, newId("thr"), "resume"), [409, "channel_expired"], "a channel that the reader does not hold, with other keys");
+  const used = textField((await sendSealed(call, bob, { to: "carol@acme.test", body: "a thread of bob's" })).body.thread);
+  assert.deepEqual(await post("bob@acme.test/studio/main", otherBox, used), [409, "thread_taken"], "a thread that the reader uses, with other keys");
+  assert.deepEqual(await post("bob@acme.test/studio/grok", otherBox, used), [409, "thread_taken"], "a thread that the reader uses, to an agent without keys");
+  assert.deepEqual(await post("bob@acme.test/studio/main", otherBox), [409, "keys_changed"], "and the sender's refusal when the reader has none");
 });
 
 test("S-3: a person who signs in shows as verified in the copy of each account that a request for contact from them waits at", async () => {

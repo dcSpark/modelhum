@@ -283,9 +283,12 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
     return { account: there.account, agent: reached(there.account, there.agents, address) };
   }
 
+  const noKeys = (account: AccountFacts, agent: PublicAgent) =>
+    new HttpError(409, "no_keys", `${fullAddress(account.email, agent)} cannot get encrypted messages yet; its machine has to update handoff first`);
+
   function keysToWriteTo(account: AccountFacts, agent: PublicAgent): PublicKeys {
     const keys = keysOf(agent);
-    if (!keys) throw new HttpError(409, "no_keys", `${fullAddress(account.email, agent)} cannot get encrypted messages yet; its machine has to update handoff first`);
+    if (!keys) throw noKeys(account, agent);
     return keys;
   }
 
@@ -303,7 +306,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
     const { account, agent } = reach(me, parseAddress(url.searchParams.get("address")));
     keysToWriteTo(account, agent);
     const answer = answerOf(account, agent);
-    if (!answer) throw new HttpError(409, "no_keys", `${fullAddress(account.email, agent)} cannot get encrypted messages yet; its machine has to update handoff first`);
+    if (!answer) throw noKeys(account, agent);
     return json(200, answer);
   }
 
@@ -359,8 +362,12 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
     sql.run("DELETE FROM channel_routes WHERE owner = ? AND thread = ? AND first_agent = ? AND second_agent = ?", owner, d.envelope.thread, d.from.agent, d.to.agent);
   }
 
-  /** Checks a send in the sender's mailbox and stores the sender's record. A message to another account waits in the outbox for the reader's mailbox. */
-  function take(me: Self, { sealed, envelope, channel, bytes }: Outgoing): { reply: Reply; delivery: OutboxEntry | null } {
+  /**
+   * Checks a send in the sender's mailbox and stores the sender's record. A message to another
+   * account waits in the outbox for the reader's mailbox. A refusal of the keys or of the limit
+   * comes with the delivery, since the reader's refusals of the thread come before it.
+   */
+  function take(me: Self, { sealed, envelope, channel, bytes }: Outgoing): { reply: Reply; delivery: OutboxEntry | null } | { refused: HttpError; delivery: Delivery } {
     const owner = me.account.id;
     const from = fullAddress(me.account.email, me.agent);
     if (envelope.from !== from) throw new HttpError(409, "address_changed", `this agent's full address is ${from}, and a message is signed as from that address`);
@@ -386,13 +393,12 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
       throw threadTaken();
     }
 
-    const toKeys = keysToWriteTo(to, agent);
-    if (!keysOf(me.agent)) throw new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet, which handoff does once it is up to date. Run: handoff update");
-    if (envelope.toBox !== toKeys.box) throw keysChanged(envelope.to);
-
-    const recent = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE owner = ? AND from_account = ? AND created_at > ?", owner, owner, now() - DAY)[0]?.n ?? 0;
-    if (recent >= LIMITS.messagesPerDay) throw new HttpError(429, "rate_limited", "too many messages today");
     const delivery: Delivery = { from: { account: owner, agent: me.agent.id }, to: { account: to.id, agent: agent.id }, sealed, envelope, channel, bytes, at: now() };
+    const refused = lateRefusal(me, to, agent, envelope);
+    if (refused) {
+      if (to.id === owner) throw refused;
+      return { refused, delivery };
+    }
     store(owner, delivery);
     const reply = { status: 201, body: { id: envelope.id, thread: envelope.thread, state: "queued", to: { email: to.email, device: agent.device, agent: agent.name, address: fullAddress(to.email, agent) } } };
     if (to.id === owner) {
@@ -402,11 +408,25 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
     return { reply, delivery: outbox.post(owner, to.id, { deliver: delivery }) };
   }
 
-  /** The reader's mailbox takes a delivery: from a contact, for one of its agents with the keys that it was encrypted for, on a thread that it may use. */
-  function accept(owner: AccountId, d: Delivery): void {
+  /** The sender's checks that come after the reader's: the keys at both ends, and the limit for the day. */
+  function lateRefusal(me: Self, to: AccountFacts, agent: PublicAgent, envelope: Envelope): HttpError | null {
+    const toKeys = keysOf(agent);
+    if (!toKeys) return noKeys(to, agent);
+    if (!keysOf(me.agent)) return new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet, which handoff does once it is up to date. Run: handoff update");
+    if (envelope.toBox !== toKeys.box) return keysChanged(envelope.to);
+    const recent = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE owner = ? AND from_account = ? AND created_at > ?", me.account.id, me.account.id, now() - DAY)[0]?.n ?? 0;
+    return recent >= LIMITS.messagesPerDay ? new HttpError(429, "rate_limited", "too many messages today") : null;
+  }
+
+  /**
+   * The reader's checks of a delivery that come before those of its keys: a message id of its own,
+   * a sender that is a contact, an agent of its own at the address, and a thread that it may use.
+   * null when the message is stored already.
+   */
+  function admit(owner: AccountId, d: Delivery): { me: AccountFacts; agent: PublicAgent } | null {
     const held = sql.all<{ from_account: string }>("SELECT from_account FROM messages WHERE owner = ? AND id = ?", owner, d.envelope.id)[0];
     if (held) {
-      if (held.from_account === d.from.account) return;
+      if (held.from_account === d.from.account) return null;
       throw duplicate(d.envelope.id);
     }
     const known = knownOf(owner);
@@ -415,7 +435,6 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
     const me = known.copy.account;
     const address = fullAddressIn(d.envelope.to);
     const agent = reached(me, address.email === me.email ? known.copy.agents : [], address);
-    if (agent.id !== d.to.agent || d.envelope.toBox !== keysToWriteTo(me, agent).box) throw keysChanged(d.envelope.to);
     const route = routeOf(owner, d.envelope.thread);
     checkRoute(route, d.envelope, d.channel, d.from.agent, d.to.agent);
     if (d.envelope.re === null) {
@@ -425,6 +444,15 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
         throw threadTaken();
       }
     }
+    return { me, agent };
+  }
+
+  /** The reader's mailbox takes a delivery that it admits, for one of its agents with the keys that it was encrypted for. */
+  function accept(owner: AccountId, d: Delivery): void {
+    const admitted = admit(owner, d);
+    if (!admitted) return;
+    const { me, agent } = admitted;
+    if (agent.id !== d.to.agent || d.envelope.toBox !== keysToWriteTo(me, agent).box) throw keysChanged(d.envelope.to);
     store(owner, d);
   }
 
@@ -452,6 +480,16 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
       taken = sql.tx(() => take(authenticate(owner, tokenHash), outgoing));
     } catch (e) {
       return replyOf(e);
+    }
+    if ("refused" in taken) {
+      const { delivery, refused } = taken;
+      let first: Refusal | null = null;
+      try {
+        first = await peers().of(delivery.to.account).wouldRefuse(delivery);
+      } catch {
+        // The reader's mailbox cannot be reached, and the sender's refusal is the answer.
+      }
+      return first ?? replyOf(refused);
     }
     const { reply, delivery } = taken;
     if (delivery === null) return reply;
@@ -640,6 +678,15 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
         }
         notify(owner);
         return null;
+      },
+      async wouldRefuse(delivery) {
+        try {
+          admit(owner, delivery);
+          return null;
+        } catch (e) {
+          if (e instanceof HttpError) return replyOf(e);
+          throw e;
+        }
       },
       async receipts(batch) {
         sql.tx(() => {
