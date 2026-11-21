@@ -3,7 +3,7 @@ import { stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import { CLEANUP_INTERVAL_MS, LIMITS, type RelayOptions, type Sql, type SqlValue } from "./core.ts";
+import { CLEANUP_INTERVAL_MS, LIMITS, pathOf, SOCKET_PATH, type RelayOptions, type Sql, type SqlValue } from "./core.ts";
 import { serveDownload, type FileStore } from "./downloads.ts";
 import { createEdge, type Edge } from "./edge.ts";
 import { createParts, type Parts } from "./parts.ts";
@@ -114,13 +114,14 @@ export function serve(options: RelayOptions, files?: FileStore): { server: Serve
   });
   server.on("upgrade", async (req, socket, head) => {
     socket.on("error", () => socket.destroy());
+    const request = requestOf(req);
     const key = handshakeKey(req);
-    if (!key) {
-      socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+    if (!key || pathOf(new URL(request.url)) !== SOCKET_PATH) {
+      socket.end(`HTTP/1.1 ${key ? "404 Not Found" : "400 Bad Request"}\r\nConnection: close\r\n\r\n`);
       return;
     }
     try {
-      await answerUpgrade(relay.watchers, await relay.handle(requestOf(req), req.socket.remoteAddress), socket, head, key);
+      await answerUpgrade(relay.watchers, await relay.handle(request, req.socket.remoteAddress), socket, head, key);
     } catch (e) {
       console.error("relay: a socket request failed:", e instanceof Error ? e.message : e);
       socket.destroy();
