@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { messageId, relayAndMachines, sleep, until, wrapped } from "./harness.ts";
@@ -134,6 +134,31 @@ test("A-21: two sessions talk on a channel with no --to, and the other sessions 
   const own = await pia.run(["connect-to-channel", address!, id!], undefined, claude("claude-c"));
   assert.equal(own.code, 3);
   assert.equal(own.stderr, `handoff: the channel ${id} has its two ends already.\nAsk for a new line from handoff create-channel-here in the other session.\n`);
+});
+
+test("the person's view names the session that holds each end of a channel here, and the folder that it worked in", async () => {
+  const elm = await claudeAndCodex("elm");
+  // Claude Code names a session in its transcript again and again, and the last name counts, megabytes before the end.
+  const transcripts = join(elm.userHome, ".claude", "projects", "-work-relay");
+  mkdirSync(transcripts, { recursive: true });
+  const title = (name: string) => `${JSON.stringify({ type: "custom-title", customTitle: name, sessionId: "relay" })}\n`;
+  const long = `${JSON.stringify({ type: "user", sessionId: "relay", message: { content: "x".repeat(1_500_000) } })}\n`;
+  writeFileSync(join(transcripts, "relay.jsonl"), [title("First name"), long, title("Fix the relay\n  retries"), long, long].join(""));
+  // Codex names a thread in its index, and a new name is a new line.
+  mkdirSync(join(elm.userHome, ".codex"), { recursive: true });
+  const threads = [{ id: "notes", thread_name: "Old name" }, { id: "other", thread_name: "Another thread" }, { id: "notes", thread_name: "Review notes" }];
+  writeFileSync(join(elm.userHome, ".codex", "session_index.jsonl"), threads.map((thread) => `${JSON.stringify({ ...thread, updated_at: "2026-11-20T12:00:00Z" })}\n`).join(""));
+  const [relayFolder, notesFolder] = [join(elm.userHome, "work", "relay"), join(elm.userHome, "work", "notes")];
+  for (const folder of [relayFolder, notesFolder]) mkdirSync(folder, { recursive: true });
+
+  const [, address, id] = LINE.exec(await elm.ok(["create-channel-here"], undefined, claude("relay"), relayFolder))!;
+  await elm.ok(["connect-to-channel", address!, id!], undefined, codex("notes"), notesFolder);
+  const [, , waiting] = LINE.exec(await elm.ok(["create-channel-here"], undefined, claude("unnamed"), elm.userHome))!;
+  const listed = (JSON.parse(await elm.ok(["channels", "--json"])) as { channels: { id: string; agent: string; session: string | null; folder: string | null }[] }).channels;
+  const end = (channel: string, agent: string) => listed.filter((c) => c.id === channel && c.agent === agent).map((c) => [c.session, c.folder]);
+  assert.deepEqual(end(id!, "claude"), [["Fix the relay retries", "~/work/relay"]]);
+  assert.deepEqual(end(id!, "codex"), [["Review notes", "~/work/notes"]]);
+  assert.deepEqual(end(waiting!, "claude"), [[null, "~"]]);
 });
 
 test("A-21: two sessions of one agent, such as two Claude Code sessions, talk on a channel, and each hears only the other", async () => {
