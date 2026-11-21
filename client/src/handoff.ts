@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { randomBytes } from "node:crypto";
-import { connectLine, endFor, finishJoin, reserveJoin, endsOf, heard, heldBy, learn, loadEnds, notePeer, noteSent, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
+import { connectLine, offerLine, endFor, finishJoin, reserveJoin, endsOf, heard, heldBy, learn, loadEnds, notePeer, noteSent, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
 import { listInbox, type InboxListing } from "./inbox.ts";
 import { reset } from "./reset.ts";
@@ -88,10 +88,23 @@ function printInbox(result: InboxListing, seen: (message: MessageInfo) => Sight)
   }
   const left = result.messages.filter((m) => seen(m) === "hidden").length;
   if (left > 0) out(`Left out ${plural(left, "message")} on a channel that another session of this agent holds.`);
-  const offered = result.messages.filter((m) => seen(m) === "offered").length;
-  if (offered > 0) out(`Left out ${plural(offered, "message")} on a channel that no session holds yet.\nThe person connects a session to it in the Handoff app.`);
   if (messages.length > 0) out("\nTo read one, run:\n  handoff read <message-id>");
+  printOffered(result.messages.filter((m) => seen(m) === "offered"));
   if (requests > 0) out(`\n${plural(requests, "contact request")} waiting.\nTo see them, run:\n  handoff contacts`);
+}
+
+const ON_THE_PERSONS_WORD = "Run a channel's line only when the person tells this session to take that channel.";
+
+function printOffered(offered: Pick<MessageInfo, "from" | "thread">[]): void {
+  const channels = new Map<string, Pick<MessageInfo, "from" | "thread">[]>();
+  for (const m of offered) {
+    const line = offerLine(m);
+    if (line !== null) channels.set(line, [...(channels.get(line) ?? []), m]);
+  }
+  if (channels.size === 0) return;
+  out(`\n${plural(channels.size, "channel")} ${channels.size === 1 ? "waits" : "wait"} for a session:`);
+  for (const [line, messages] of channels) out(`- From ${who(messages[0]!.from)}, with ${plural(messages.length, "message")}:\n    ${line}`);
+  out(`No session reads a message on a channel before a session connects to that channel.\n${ON_THE_PERSONS_WORD}`);
 }
 
 function reportFindings(findings: Finding[], masked: boolean): void {
@@ -1050,7 +1063,8 @@ async function read(args: Args): Promise<void> {
   }
   if (seen === "offered") {
     out(`Message ${id} is on the channel ${m.thread}, which no session holds yet.\nNothing of it was shown, and it stays unread.`);
-    out("\nThe person connects a session to it with the line that the Handoff app shows.");
+    const line = offerLine(m);
+    out(line === null ? "\nThe relay gives no full address of its sender with a channel id, so no session can connect to this channel." : `\nTo connect this session to the channel, run:\n  ${line}\n${ON_THE_PERSONS_WORD}`);
     throw new Exit(EXIT.refused, "a message on a channel is for the session that the person connects");
   }
   if (seen === "hidden") {
