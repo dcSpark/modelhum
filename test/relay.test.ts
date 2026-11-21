@@ -2762,3 +2762,51 @@ test("S-5: the edge asks the directory once whose a token is, and asks again whe
   assert.equal((await call("GET", "/v1/inbox", codex)).status, 401);
   assert.equal(asked, 5, "and the edge does not remember a token that the directory does not know");
 });
+
+test("S-6: the calls from one mailbox to another go in order, so a close that follows a join waits for it", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const lost = unreachable();
+  const { relay, call, pair } = start({ between: lost.between });
+  const { ana, bob } = await pair();
+  const thread = newId("thr");
+  lost.down.add(`deliver ${await accountOf(call, bob)}`);
+  const joined = await call("POST", "/v1/messages", { token: ana, body: { channel: "join", ...(await draft(call, ana, "bob@acme.test", { title: "", body: "joins" }, { thread })) } });
+  assert.deepEqual([joined.status, joined.body.state], [201, "queued"]);
+  const closed = await call("POST", "/v1/channels/close", { token: ana, body: { thread } });
+  assert.equal(closed.status, 200);
+  assert.deepEqual((await call("GET", "/v1/channels", { token: bob })).body.channels, []);
+
+  lost.down.clear();
+  await relay.cleanup();
+  assert.deepEqual((await call("GET", "/v1/channels", { token: bob })).body.channels, [{ thread, closesAt: closed.body.closesAt }]);
+});
+
+test("S-6: a call that one attempt holds is not tried by another, so a send and cleanup do not both deliver it", async () => {
+  let calls = 0;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const between = (real: Mailboxes): Mailboxes => ({
+    of: (account) => ({
+      ...real.of(account),
+      deliver: async (delivery) => {
+        calls++;
+        if (calls > 1) return real.of(account).deliver(delivery);
+        await held;
+        return { status: 403, body: { error: "not_a_contact" } };
+      },
+    }),
+  });
+  const { relay, call, pair } = start({ between });
+  const { ana, bob } = await pair();
+  const sending = sendSealed(call, ana, { to: "bob@acme.test", body: "one attempt at a time" });
+  while (calls === 0) await sleep(5);
+  const sweeping = relay.cleanup();
+  await sleep(30);
+  assert.equal(calls, 1, "cleanup waits for the attempt that holds the delivery");
+
+  release();
+  const sent = await sending;
+  await sweeping;
+  assert.deepEqual([sent.status, sent.body.error, calls], [403, "not_a_contact", 1]);
+  assert.deepEqual([await inboxIds(call, bob), (await call("GET", "/v1/sent?all=1", { token: ana })).body.messages], [[], []], "neither account keeps the message");
+});

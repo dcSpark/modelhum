@@ -189,7 +189,7 @@ export const FIRST_AGENT = "main";
 // makes the call, DIRECTORY or a mailbox's account, and target the account whose mailbox it calls.
 export const OUTBOX_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY, owner TEXT NOT NULL, target TEXT NOT NULL, call TEXT NOT NULL)`,
-  `CREATE INDEX IF NOT EXISTS outbox_of ON outbox (owner, target)`,
+  `CREATE INDEX IF NOT EXISTS outbox_queues ON outbox (owner, target, seq)`,
 ];
 
 export const DIRECTORY = "directory";
@@ -282,28 +282,79 @@ export interface OutboxEntry {
   call: OutboxCall;
 }
 
-/** The outbox: a part writes a call in the transaction of its change, makes it, and forgets it once it returns (rule S-6). */
-export function outboxOn(sql: Sql) {
+/** What a part does with the calls in its outbox: makes one, and settles its answer in the transaction that removes the call. */
+export interface Carrier<A> {
+  /** A throw means that the target could not be reached. */
+  carry(owner: string, entry: OutboxEntry): Promise<A>;
+  settle(owner: string, entry: OutboxEntry, answer: A): void;
+}
+
+/**
+ * The outbox (rule S-6). A part writes a call in the transaction of its own change. The calls from
+ * one owner to one target are carried in the order they were written, and one at a time: a call
+ * waits until each earlier one to that target has returned, and a call that one attempt holds is
+ * not tried by another. A call that cannot be made stops the calls after it to that target until
+ * the next attempt, which cleanup makes at the latest.
+ */
+export function outboxOn<A>(sql: Sql, carrier: Carrier<A>) {
+  const running = new Map<string, Promise<void>>();
+  const awaited = new Map<number, { answer: A } | null>();
+
+  async function drain(owner: string, target: AccountId): Promise<void> {
+    for (;;) {
+      const row = sql.all<{ seq: number; call: string }>("SELECT seq, call FROM outbox WHERE owner = ? AND target = ? ORDER BY seq LIMIT 1", owner, target)[0];
+      if (!row) return;
+      const entry: OutboxEntry = { seq: row.seq, target, call: JSON.parse(row.call) as OutboxCall };
+      let answer: A;
+      try {
+        answer = await carrier.carry(owner, entry);
+      } catch (e) {
+        console.error(`relay: a call to the mailbox of ${target} failed, and it waits for cleanup with the calls after it:`, e instanceof Error ? e.message : e);
+        return;
+      }
+      sql.tx(() => {
+        carrier.settle(owner, entry, answer);
+        sql.run("DELETE FROM outbox WHERE owner = ? AND seq = ?", owner, entry.seq);
+      });
+      if (awaited.has(entry.seq)) awaited.set(entry.seq, { answer });
+    }
+  }
+
+  /** Carries what waits from owner to target, after the attempt that holds those calls now. */
+  function carryTo(owner: string, target: AccountId): Promise<void> {
+    const key = `${owner} ${target}`;
+    const turn = (running.get(key) ?? Promise.resolve()).then(() => drain(owner, target));
+    const done = turn.then(() => {}, () => {});
+    running.set(key, done);
+    void done.then(() => {
+      if (running.get(key) === done) running.delete(key);
+    });
+    return turn;
+  }
+
   return {
     post(owner: string, target: AccountId, call: OutboxCall): OutboxEntry {
       const [row] = sql.all<{ seq: number }>("INSERT INTO outbox (owner, target, call) VALUES (?, ?, ?) RETURNING seq", owner, target, JSON.stringify(call));
       return { seq: row!.seq, target, call };
     },
-    forget: (owner: string, entry: OutboxEntry) => sql.run("DELETE FROM outbox WHERE owner = ? AND seq = ?", owner, entry.seq),
-    held: (owner: string): OutboxEntry[] =>
-      sql.all<{ seq: number; target: AccountId; call: string }>("SELECT seq, target, call FROM outbox WHERE owner = ? ORDER BY seq", owner)
-        .map((row) => ({ ...row, call: JSON.parse(row.call) as OutboxCall })),
+    carryTo,
+    async carry(owner: string, entries: OutboxEntry[]): Promise<void> {
+      for (const target of new Set(entries.map((entry) => entry.target))) await carryTo(owner, target);
+    },
+    async carryAll(owner: string): Promise<void> {
+      for (const { target } of sql.all<{ target: AccountId }>("SELECT DISTINCT target FROM outbox WHERE owner = ?", owner)) await carryTo(owner, target);
+    },
+    /** Carries a call whose answer its part waits for. null when the call still waits. */
+    async answerTo(owner: string, entry: OutboxEntry): Promise<{ answer: A } | null> {
+      awaited.set(entry.seq, null);
+      try {
+        await carryTo(owner, entry.target);
+        return awaited.get(entry.seq) ?? null;
+      } finally {
+        awaited.delete(entry.seq);
+      }
+    },
   };
-}
-
-/** Makes a call to a mailbox. null when it could not be reached: the call stays in the outbox, and cleanup tries it again. */
-export async function attempt<T>(target: AccountId, call: () => Promise<T>): Promise<{ answer: T } | null> {
-  try {
-    return { answer: await call() };
-  } catch (e) {
-    console.error(`relay: a call to the mailbox of ${target} failed and waits for cleanup:`, e instanceof Error ? e.message : e);
-    return null;
-  }
 }
 
 export async function sha256Hex(text: string): Promise<string> {

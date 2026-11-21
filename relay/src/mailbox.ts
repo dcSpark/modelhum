@@ -1,5 +1,5 @@
 import {
-  attempt, agentsView, contactsView, DAY, fullAddress, fullAddressIn, HttpError, json, keysOf, LIMITS, meView, notAContact, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
+  agentsView, contactsView, DAY, fullAddress, fullAddressIn, HttpError, json, keysOf, LIMITS, meView, notAContact, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
   reached, readJson, replyOf, runs, unknownToken, type AccountFacts, type AccountId, type Address, type Contact, type Delivery, type Envelope, type FormerAgent,
   type Identity, type Mailbox, type Mailboxes, type OutboxEntry, type Outgoing, type OwnAgent, type PublicAgent, type PublicKeys, type Receipt, type Refusal,
   type Reply, type Sealed, type Sql,
@@ -189,7 +189,18 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
   }
 
   const oldestKept = () => now() - LIMITS.keepDays * DAY;
-  const outbox = outboxOn(sql);
+  const outbox = outboxOn<Refusal | null>(sql, {
+    async carry(_owner, { target, call }) {
+      const mailbox = peers().of(target);
+      if ("deliver" in call) return mailbox.deliver(call.deliver);
+      if ("receipts" in call) await mailbox.receipts(call.receipts);
+      else if ("closes" in call) await mailbox.closes(call.closes);
+      return null;
+    },
+    settle(owner, { call }, answer) {
+      if (answer !== null && "deliver" in call) refuse(owner as AccountId, call.deliver, answer);
+    },
+  });
 
   const parsed = new Map<string, Known>();
   /** The owner's copy, parsed once for each version it holds. null before the directory sent one. */
@@ -337,7 +348,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
     unroute(owner, d);
   }
 
-  /** Marks the sender's record of a delivery that the reader's mailbox refused when it was tried again: the send was answered already (rule S-8). */
+  /** Marks the sender's record of a delivery that the reader's mailbox refused. A send that waits for that answer then takes its record back (rule S-8). */
   function refuse(owner: AccountId, d: Delivery, refusal: Refusal): void {
     sql.run("UPDATE messages SET refused = ? WHERE owner = ? AND id = ?", String(refusal.body.error ?? refusal.status), owner, d.envelope.id);
     unroute(owner, d);
@@ -417,23 +428,6 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
     store(owner, d);
   }
 
-  /** Makes a call that the outbox holds. undefined when the mailbox could not be reached: the call stays, and cleanup tries it again (rule S-6). */
-  async function carry(entry: OutboxEntry): Promise<Refusal | null | undefined> {
-    const { call } = entry;
-    const made = await attempt(entry.target, async () => {
-      const mailbox = peers().of(entry.target);
-      if ("deliver" in call) return mailbox.deliver(call.deliver);
-      if ("receipts" in call) await mailbox.receipts(call.receipts);
-      else if ("closes" in call) await mailbox.closes(call.closes);
-      return null;
-    });
-    return made === null ? undefined : made.answer;
-  }
-
-  async function carryAll(owner: AccountId, entries: OutboxEntry[]): Promise<void> {
-    for (const entry of entries) if ((await carry(entry)) !== undefined) outbox.forget(owner, entry);
-  }
-
   /** The receipts that a reader's mailbox owes the senders of messages it delivered or read, one call for each sender. */
   function owe(owner: AccountId, owed: { sender: string; receipt: Receipt }[]): OutboxEntry[] {
     const bySender = Map.groupBy(owed.filter((o) => o.sender !== owner), (o) => o.sender as AccountId);
@@ -449,13 +443,11 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
     }
     const { reply, delivery } = taken;
     if (delivery === null) return reply;
-    const answer = await carry(delivery);
-    if (answer === undefined) return reply;
-    sql.tx(() => {
-      if (answer !== null && "deliver" in delivery.call) withdraw(owner, delivery.call.deliver);
-      outbox.forget(owner, delivery);
-    });
-    return answer ?? reply;
+    const made = await outbox.answerTo(owner, delivery);
+    if (made === null || made.answer === null || !("deliver" in delivery.call)) return reply;
+    const { deliver } = delivery.call;
+    sql.tx(() => withdraw(owner, deliver));
+    return made.answer;
   }
 
   async function inbox(owner: AccountId, tokenHash: string, url: URL, signal: AbortSignal): Promise<Response> {
@@ -513,7 +505,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
         sql.run(`UPDATE messages SET delivered_at = ? WHERE owner = ? AND id IN (${fresh.map(() => "?").join(", ")})`, t, owner, ...fresh.map((row) => row.id));
         return owe(owner, fresh.map((row) => ({ sender: row.from_account, receipt: { id: row.id, reader: owner, delivered: t, read: null } })));
       });
-      await carryAll(owner, owed);
+      await outbox.carry(owner, owed);
     }
     return json(200, { messages: rows.reverse().map((row) => describe(row, me)), requests, revision: current, next });
   }
@@ -547,7 +539,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
       return row.read_at === null ? owe(owner, [{ sender: row.from_account, receipt: { id: row.id, reader: owner, delivered: row.delivered_at ?? t, read: t } }]) : [];
     });
     notify(owner);
-    await carryAll(owner, owed);
+    await outbox.carry(owner, owed);
     return json(200, { state: "read" });
   }
 
@@ -585,7 +577,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
       sql.run("UPDATE channel_routes SET closes_at = ? WHERE owner = ? AND thread = ?", closesAt, owner, thread);
       return route.peer === null ? [] : [outbox.post(owner, route.peer as AccountId, { closes: { thread, by: owner, at: closesAt } })];
     });
-    await carryAll(owner, told);
+    await outbox.carry(owner, told);
     return json(200, { thread, closesAt });
   }
 
@@ -659,14 +651,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
       send: (tokenHash, outgoing) => send(owner, tokenHash, outgoing),
       async cleanup() {
         sql.run("DELETE FROM messages WHERE owner = ? AND created_at <= ?", owner, oldestKept());
-        for (const entry of outbox.held(owner)) {
-          const answer = await carry(entry);
-          if (answer === undefined) continue;
-          sql.tx(() => {
-            if (answer !== null && "deliver" in entry.call) refuse(owner, entry.call.deliver, answer);
-            outbox.forget(owner, entry);
-          });
-        }
+        await outbox.carryAll(owner);
       },
     };
   }
