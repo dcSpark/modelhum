@@ -1,6 +1,6 @@
 import { platform } from "node:os";
 import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, hintOwnAgent, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, PROGRAMS, programsHere, ready, RelayError, settle, VERSION, who, whoAmI, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
-import { heldBy, loadEnds, sessionHere } from "./channels.ts";
+import { connectLine, heldBy, loadEnds, sessionHere } from "./channels.ts";
 import { keyCode, publicKeysOf } from "./seal.ts";
 import { listInbox } from "./inbox.ts";
 import { hooksState, watcherState } from "./notices.ts";
@@ -185,7 +185,7 @@ export async function status(args: Args): Promise<void> {
         const peer = end.peer === fullAddress(config) ? "another session of this agent" : end.peer;
         const closesAt = closing.find((c) => c.thread === end.channel)?.closesAt ?? null;
         const when = closesAt === null ? "" : closesAt <= Date.now() ? `\nIt was closed at ${new Date(closesAt).toISOString()}.` : `\nIt closes at ${new Date(closesAt).toISOString()}.`;
-        out(peer ? `${holds}, with ${peer}.${when}` : `${holds}, and has not heard from its other end yet.\nThe other session connects with:\n  handoff connect-to-channel ${fullAddress(config)} ${end.channel}`);
+        out(peer ? `${holds}, with ${peer}.${when}` : `${holds}, and has not heard from its other end yet.\nThe other session connects with:\n  ${connectLine(fullAddress(config), end.channel)}`);
       }
     }
   }

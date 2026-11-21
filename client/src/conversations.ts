@@ -73,10 +73,10 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { heard, learn, loadEnds } from "./channels.ts";
+import { connectLine, heard, learn, loadEnds, offerLine } from "./channels.ts";
 import { listInbox } from "./inbox.ts";
 import { MESSAGE_ID, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
-import { api, Exit, EXIT, flag, FULL_ADDRESS, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, settle, withLock, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
+import { api, Exit, EXIT, flag, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, settle, withLock, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
 import { INVISIBLE } from "./scan.ts";
 import { sessionName, shortFolder } from "./sessions.ts";
 
@@ -366,7 +366,8 @@ async function channelsOf(configs: Config[], seen: Seen[]): Promise<ChannelInfo[
   const offered = new Map<string, ChannelInfo>();
   for (const s of seen) {
     const config = s.one.reader;
-    if (!config || !s.one.info.channel || !FULL_ADDRESS.test(s.from.address)) continue;
+    const line = offerLine(s.one.info);
+    if (!config || !s.one.info.channel || line === null) continue;
     if (held.some((end) => end.channel === s.thread && end.owner === config.keys.sign.public)) continue;
     const key = `${s.thread} ${config.agent}`;
     if (offered.has(key)) continue;
@@ -380,7 +381,7 @@ async function channelsOf(configs: Config[], seen: Seen[]): Promise<ChannelInfo[
       opened: s.at,
       closesAt,
       closed: closesAt !== null && closesAt <= Date.now(),
-      line: `handoff connect-to-channel ${s.from.address} ${s.thread}`,
+      line,
       session: null,
       folder: null,
     });
@@ -401,7 +402,7 @@ async function channelsOf(configs: Config[], seen: Seen[]): Promise<ChannelInfo[
         opened: end.at,
         closesAt,
         closed: closesAt !== null && closesAt <= Date.now(),
-        line: role === "opened" && end.peer === null ? `handoff connect-to-channel ${address} ${end.channel}` : null,
+        line: role === "opened" && end.peer === null ? connectLine(address, end.channel) : null,
         session: end.session === null ? null : sessionName(end.session),
         folder: end.folder === undefined ? null : shortFolder(end.folder),
       }];
