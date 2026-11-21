@@ -26,6 +26,14 @@ for (const mode of ["healthz", "unknown-token", "send", "cycle"] satisfies Mode[
   });
 }
 
+for (const mode of ["send", "cycle"] satisfies Mode[]) {
+  test(`load: in ${mode}, accounts in pairs of contacts write to each other, and each message reaches the other account`, async () => {
+    const [step] = await withRelay({}, (relay) => runLoad({ relay, mode, ratesPerSecond: [20], seconds: 1, between: "contacts" }));
+    assert.ok(step && step.sent >= 15, JSON.stringify(step));
+    assert.equal(step.failed, 0, JSON.stringify(step));
+  });
+}
+
 test("load: a relay where people sign in is refused, until it is told that people use it", async () => {
   await withRelay({ clerk }, async (relay) => {
     await assert.rejects(runLoad({ relay, mode: "healthz", ratesPerSecond: [5], seconds: 1 }), /people sign in/);
