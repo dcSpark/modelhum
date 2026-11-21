@@ -597,17 +597,19 @@ export class RelayError extends Error {
  */
 const PROTOCOL = { header: "handoff-protocol", version: "4" } as const;
 
+/** The headers of each request to the relay, also of a WebSocket's upgrade. */
+export const relayHeaders = (token?: string): Record<string, string> => ({
+  ...(token ? { authorization: `Bearer ${token}` } : {}),
+  "user-agent": `handoff/${VERSION}`,
+  [PROTOCOL.header]: PROTOCOL.version,
+});
+
 export async function api<T>(relay: string, method: string, path: string, opts: { token?: string; body?: object; timeoutMs?: number } = {}): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${relay}${path}`, {
       method,
-      headers: {
-        ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}),
-        ...(opts.body ? { "content-type": "application/json" } : {}),
-        "user-agent": `handoff/${VERSION}`,
-        [PROTOCOL.header]: PROTOCOL.version,
-      },
+      headers: { ...relayHeaders(opts.token), ...(opts.body ? { "content-type": "application/json" } : {}) },
       body: opts.body ? JSON.stringify(opts.body) : undefined,
       signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
     });
