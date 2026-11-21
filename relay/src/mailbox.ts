@@ -1,7 +1,7 @@
 import {
   agentsView, CLEANUP_INTERVAL_MS, contactsView, DAY, fullAddress, fullAddressIn, HttpError, json, keysOf, LIMITS, meView, notAContact, notAWebSocket, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
   reached, readJson, replyOf, runs, SOCKET_PATH, SOCKET_REFUSED, unknownToken, type AccountFacts, type AccountId, type Address, type Contact, type Delivery,
-  type Envelope, type FormerAgent, type Identity, type Mailbox, type Mailboxes, type OutboxEntry, type Outgoing, type OwnAgent, type PublicAgent, type PublicKeys,
+  type Envelope, type FormerAgent, type Identity, type Mailbox, type Mailboxes, type OutboxCall, type OutboxEntry, type Outgoing, type OwnAgent, type PublicAgent, type PublicKeys,
   type Receipt, type Refusal, type Reply, type Sealed, type Sql, type Watcher, type Watchers,
 } from "./core.ts";
 
@@ -122,6 +122,8 @@ interface MailboxOptions {
   /** How a mailbox reaches another: the mailboxes themselves, or a way that a test makes fail (rule S-6). */
   peers: () => Mailboxes;
   watchers: Watchers;
+  /** Tells the host the time by which the account's cleanup has work, as soon as it has: a host that keeps an alarm keeps it at the earliest time it was told. */
+  due?: (owner: AccountId, at: number) => void;
 }
 
 /** The mailboxes on one database: every account's in the container (rule S-9), and one account's in its object on Cloudflare. */
@@ -130,8 +132,6 @@ export interface MailboxStore {
   waiting(): number;
   /** The accounts that have a mailbox here. */
   owners(): AccountId[];
-  /** Whether calls of the account wait in its outbox. */
-  waits(owner: AccountId): boolean;
   /** When the account's cleanup has work: soon while calls wait in its outbox, else when its oldest record expires. null when it holds neither. */
   cleanupDue(owner: AccountId): number | null;
 }
@@ -176,7 +176,7 @@ export function giveRecordsOwners(sql: Sql): void {
   });
 }
 
-export function createMailboxes({ sql, now, maxWaitMs, peers, watchers }: MailboxOptions): MailboxStore {
+export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = () => {} }: MailboxOptions): MailboxStore {
   for (const statement of [MESSAGES_TABLE, ROUTES_TABLE, ...MAILBOX_SCHEMA]) sql.run(statement);
 
   const waiters = new Map<string, Set<() => void>>();
@@ -240,6 +240,11 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers }: Mailbo
       if (answer !== null && "deliver" in call) refuse(owner as AccountId, call.deliver, answer);
     },
   });
+  /** Writes a call in the outbox. Its cleanup is due within the hour, which the host learns before the call is made, so that a call that never returns is still tried again. */
+  const post = (owner: AccountId, target: AccountId, call: OutboxCall): OutboxEntry => {
+    due(owner, now() + CLEANUP_INTERVAL_MS);
+    return outbox.post(owner, target, call);
+  };
 
   const parsed = new Map<string, Known>();
   /** The owner's copy, parsed once for each version it holds. null before the directory sent one. */
@@ -442,7 +447,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers }: Mailbo
       notify(owner);
       return { reply, delivery: null };
     }
-    return { reply, delivery: outbox.post(owner, to.id, { deliver: delivery }) };
+    return { reply, delivery: post(owner, to.id, { deliver: delivery }) };
   }
 
   /** The sender's checks that come after the reader's: the keys at both ends, and the limit for the day. */
@@ -497,7 +502,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers }: Mailbo
   function dropRoutesOf(owner: AccountId, agent: string): OutboxEntry[] {
     const routes = sql.all<{ thread: string; peer: AccountId | null }>("SELECT thread, peer FROM channel_routes WHERE owner = ? AND (first_agent = ? OR second_agent = ?)", owner, agent, agent);
     sql.run("DELETE FROM channel_routes WHERE owner = ? AND (first_agent = ? OR second_agent = ?)", owner, agent, agent);
-    return routes.flatMap(({ thread, peer }) => (peer === null ? [] : [outbox.post(owner, peer, { channel: { thread, by: owner, gone: true } })]));
+    return routes.flatMap(({ thread, peer }) => (peer === null ? [] : [post(owner, peer, { channel: { thread, by: owner, gone: true } })]));
   }
 
   /**
@@ -515,7 +520,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers }: Mailbo
   /** The receipts that a reader's mailbox owes the senders of messages it delivered or read, one call for each sender. */
   function owe(owner: AccountId, owed: { sender: string; receipt: Receipt }[]): OutboxEntry[] {
     const bySender = Map.groupBy(owed.filter((o) => o.sender !== owner), (o) => o.sender as AccountId);
-    return [...bySender].map(([sender, batch]) => outbox.post(owner, sender, { receipts: batch.map((o) => o.receipt) }));
+    return [...bySender].map(([sender, batch]) => post(owner, sender, { receipts: batch.map((o) => o.receipt) }));
   }
 
   async function send(owner: AccountId, tokenHash: string, outgoing: Outgoing): Promise<Reply> {
@@ -672,7 +677,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers }: Mailbo
       if (!route || (route.first_agent !== me.agent.id && route.second_agent !== me.agent.id)) throw new HttpError(404, "no_such_channel", `this agent is no end of a channel ${thread}`);
       if (route.closes_at !== null && route.closes_at <= now()) throw new HttpError(409, "channel_closed", `this channel was closed at ${new Date(route.closes_at).toISOString()}`);
       sql.run("UPDATE channel_routes SET closes_at = ? WHERE owner = ? AND thread = ?", closesAt, owner, thread);
-      return route.peer === null ? [] : [outbox.post(owner, route.peer as AccountId, { channel: { thread, by: owner, closesAt } })];
+      return route.peer === null ? [] : [post(owner, route.peer as AccountId, { channel: { thread, by: owner, closesAt } })];
     });
     await outbox.carry(owner, told);
     return json(200, { thread, closesAt });
@@ -783,7 +788,6 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers }: Mailbo
     mailboxes: { of: mailboxOf },
     waiting: () => [...waiters.values()].reduce((n, set) => n + set.size, 0),
     owners: () => sql.all<{ owner: AccountId }>("SELECT owner FROM identities").map((row) => row.owner),
-    waits,
     cleanupDue(owner) {
       if (waits(owner)) return now() + CLEANUP_INTERVAL_MS;
       const oldest = sql.all<{ at: number | null }>("SELECT MIN(created_at) AS at FROM messages WHERE owner = ?", owner)[0]?.at ?? null;

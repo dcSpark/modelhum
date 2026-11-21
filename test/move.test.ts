@@ -3,7 +3,7 @@ import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { FIRST_AGENT, type AccountId, type Mailboxes, type Sql, type SqlValue } from "../relay/src/core.ts";
+import { FIRST_AGENT, type AccountId, type Delivery, type Mailboxes, type Sql, type SqlValue } from "../relay/src/core.ts";
 import { createDirectory, prepareDirectory } from "../relay/src/directory.ts";
 import { createEdge } from "../relay/src/edge.ts";
 import { createMailboxes, type MailboxStore } from "../relay/src/mailbox.ts";
@@ -32,7 +32,10 @@ const caller = (handle: Handle) => async (method: string, path: string, token: s
 };
 
 /** The relay as stage 3 runs it on Cloudflare, in one program: the directory on its database, and each mailbox on a database of its own, which moves its rows from the directory first. */
-function stage3(dir: Sql, { record, stored = storedMailboxes(dir) }: { record?: (sql: Sql) => Sql; stored?: StoredMailboxes } = {}) {
+function stage3(
+  dir: Sql,
+  { record, stored = storedMailboxes(dir), due, between = (real) => real }: { record?: (sql: Sql) => Sql; stored?: StoredMailboxes; due?: (owner: AccountId, at: number) => void; between?: (mailboxes: Mailboxes) => Mailboxes } = {},
+) {
   prepareDirectory(dir);
   const dbs = new Map<AccountId, Sql>();
   const stores = new Map<AccountId, MailboxStore>();
@@ -41,7 +44,7 @@ function stage3(dir: Sql, { record, stored = storedMailboxes(dir) }: { record?: 
     if (!store) {
       const sql = (record ?? ((plain: Sql) => plain))(sqliteSql(":memory:"));
       dbs.set(account, sql);
-      store = createMailboxes({ sql, now: Date.now, maxWaitMs: 1000, peers: () => mailboxes, watchers: socketWatchers() });
+      store = createMailboxes({ sql, now: Date.now, maxWaitMs: 1000, peers: () => between(mailboxes), watchers: socketWatchers(), due });
       stores.set(account, store);
     }
     return store;
@@ -283,13 +286,32 @@ test("stage 3: a mailbox's cleanup is due within the hour while calls wait in it
   await call("GET", "/v1/me", ana.token);
   const store = stores.get(ana.id)!;
   const due = store.cleanupDue(ana.id)!;
-  assert.ok(store.waits(ana.id) && due > Date.now() && due <= Date.now() + 60 * 60 * 1000, "the delivery to carol waits");
+  assert.ok(due > Date.now() && due <= Date.now() + 60 * 60 * 1000, "the delivery to carol waits");
   await call("GET", "/v1/me", carol.token);
   await store.mailboxes.of(ana.id).cleanup();
   const oldest = dbs.get(ana.id)!.all<{ at: number }>("SELECT MIN(created_at) AS at FROM messages WHERE owner = ?", ana.id)[0]!.at;
-  assert.deepEqual([store.waits(ana.id), store.cleanupDue(ana.id)], [false, oldest + 30 * 24 * 60 * 60 * 1000]);
+  assert.equal(store.cleanupDue(ana.id), oldest + 30 * 24 * 60 * 60 * 1000);
   const empty = createMailboxes({ sql: sqliteSql(":memory:"), now: Date.now, maxWaitMs: 1000, peers: () => assert.fail("no call"), watchers: socketWatchers() });
   assert.equal(empty.cleanupDue(people.dan.id), null, "a mailbox that holds nothing sets no alarm");
+  dir.close();
+});
+
+const HOUR = 60 * 60 * 1000;
+
+test("stage 3: a call that starts to wait in an outbox asks for the mailbox's cleanup within the hour, before the call is made", async () => {
+  const dir = copyOfStage2();
+  const { ana, bob } = people;
+  const events: string[] = [];
+  const { call } = stage3(dir, {
+    due: (owner, at) => void (owner === ana.id && at <= Date.now() + HOUR && events.push("the cleanup of ana within the hour")),
+    between: (real) => ({ of: (account) => ({ ...real.of(account), deliver: (d) => (events.push(`a delivery to ${account === bob.id ? "bob" : "another"}`), account === bob.id ? new Promise(() => {}) : real.of(account).deliver(d)) }) }),
+  });
+  await call("GET", "/v1/me", ana.token);
+  events.length = 0;
+  void call("POST", "/v1/messages", ana.token, messageBody(ana.address, bob.address, bob.box, b64(64)).json);
+  for (const deadline = Date.now() + 2000; !events.includes("a delivery to bob") && Date.now() < deadline; ) await sleep(5);
+  const [asked, made] = [events.indexOf("the cleanup of ana within the hour"), events.indexOf("a delivery to bob")];
+  assert.ok(asked >= 0 && made > asked, `the alarm is asked for before the call that may never return: ${events.join(", ")}`);
   dir.close();
 });
 
@@ -319,7 +341,6 @@ test("S-9, S-11: each query of a mailbox object names its account, and none read
   for (const person of [ana, bob]) {
     const store = stores.get(person.id)!;
     await store.mailboxes.of(person.id).cleanup();
-    store.waits(person.id);
     store.cleanupDue(person.id);
   }
 

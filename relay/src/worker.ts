@@ -3,7 +3,7 @@ import installScript from "../../install.sh";
 import windowsInstallScript from "../../install.ps1";
 import { clerkFromPublishableKey } from "./clerk.ts";
 import {
-  CLEANUP_INTERVAL_MS, LIMITS, pathOf, SOCKET_PATH, socketRefusal, type AccountId, type ChannelChange, type Delivery, type Directory, type Identity, type Mailbox,
+  LIMITS, pathOf, SOCKET_PATH, socketRefusal, type AccountId, type ChannelChange, type Delivery, type Directory, type Identity, type Mailbox,
   type Mailboxes, type Outgoing, type Receipt, type Sql, type SqlValue, type Watcher, type Watchers,
 } from "./core.ts";
 import { createDirectory, prepareDirectory } from "./directory.ts";
@@ -163,43 +163,48 @@ export class MailboxObject extends DurableObject<Env> implements MailboxCalls {
   private readonly account: AccountId;
   private readonly store: MailboxStore;
   private readonly mailbox: Mailbox;
-  /** When the alarm is set, null for none, and undefined before the object asked. */
-  private alarmAt: number | null | undefined;
+  /** When the alarm is set, null for none. */
+  private alarmAt: number | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     if (!ctx.id.name) throw new Error("a mailbox object is reached by the name of its account");
     this.account = ctx.id.name as AccountId;
     const sql = sqlOf(ctx);
-    this.store = createMailboxes({ sql, now: Date.now, maxWaitMs: LIMITS.waitSeconds * 1000, peers: () => mailboxObjects(env), watchers: hibernating(ctx) });
-    this.mailbox = movedFirst(this.store.mailboxes, (account) => moveMailbox(sql, account, directoryOf(env))).of(this.account);
+    this.store = createMailboxes({
+      sql, now: Date.now, maxWaitMs: LIMITS.waitSeconds * 1000, peers: () => mailboxObjects(env), watchers: hibernating(ctx), due: (_owner, at) => this.due(at),
+    });
+    this.mailbox = movedFirst(this.store.mailboxes, async (account) => {
+      await moveMailbox(sql, account, directoryOf(env));
+      this.dueFromStore();
+    }).of(this.account);
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+    // What the object held when it stopped, a call in flight among it, has its alarm too.
+    void ctx.blockConcurrencyWhile(async () => {
+      this.alarmAt = await ctx.storage.getAlarm();
+      this.dueFromStore();
+    });
   }
 
-  /** Keeps an alarm while the mailbox holds records or calls that wait: within the hour while calls wait, else when its oldest record expires. */
-  private async schedule(): Promise<void> {
-    if (this.alarmAt === undefined) this.alarmAt = await this.ctx.storage.getAlarm();
-    if (this.alarmAt !== null && (this.alarmAt <= Date.now() + CLEANUP_INTERVAL_MS || !this.store.waits(this.account))) return;
-    const due = this.store.cleanupDue(this.account);
-    if (due === null || (this.alarmAt !== null && due >= this.alarmAt)) return;
-    await this.ctx.storage.setAlarm(due);
-    this.alarmAt = due;
+  /** Keeps the alarm at the earliest time by which the mailbox's cleanup has work. */
+  private due(at: number): void {
+    if (this.alarmAt !== null && this.alarmAt <= at) return;
+    this.alarmAt = at;
+    // Not in the transaction that the mailbox may run when it learns the time.
+    queueMicrotask(() => void this.ctx.storage.setAlarm(at).catch((e: unknown) => console.error(`relay: the mailbox of ${this.account} set no alarm:`, e instanceof Error ? e.message : e)));
   }
 
-  private async after<T>(answer: Promise<T>): Promise<T> {
-    try {
-      return await answer;
-    } finally {
-      await this.schedule().catch((e: unknown) => console.error(`relay: the mailbox of ${this.account} set no alarm:`, e instanceof Error ? e.message : e));
-    }
+  private dueFromStore(): void {
+    const at = this.store.cleanupDue(this.account);
+    if (at !== null) this.due(at);
   }
 
   identity(copy: Identity) {
-    return this.after(this.mailbox.identity(copy));
+    return this.mailbox.identity(copy);
   }
 
   deliver(delivery: Delivery) {
-    return this.after(this.mailbox.deliver(delivery));
+    return this.mailbox.deliver(delivery);
   }
 
   wouldRefuse(delivery: Delivery) {
@@ -207,23 +212,23 @@ export class MailboxObject extends DurableObject<Env> implements MailboxCalls {
   }
 
   receipts(batch: Receipt[]) {
-    return this.after(this.mailbox.receipts(batch));
+    return this.mailbox.receipts(batch);
   }
 
   channel(change: ChannelChange) {
-    return this.after(this.mailbox.channel(change));
+    return this.mailbox.channel(change);
   }
 
   handle(request: Request, tokenHash: string) {
-    return this.after(this.mailbox.handle(request, tokenHash));
+    return this.mailbox.handle(request, tokenHash);
   }
 
   send(tokenHash: string, outgoing: Outgoing) {
-    return this.after(this.mailbox.send(tokenHash, outgoing));
+    return this.mailbox.send(tokenHash, outgoing);
   }
 
   cleanup() {
-    return this.after(this.mailbox.cleanup());
+    return this.mailbox.cleanup();
   }
 
   /** A watcher's socket, which only the Worker sends, with the hash of the token in a header that it set. */
@@ -233,7 +238,11 @@ export class MailboxObject extends DurableObject<Env> implements MailboxCalls {
 
   async alarm(): Promise<void> {
     this.alarmAt = null;
-    await this.cleanup();
+    try {
+      await this.mailbox.cleanup();
+    } finally {
+      this.dueFromStore();
+    }
   }
 
   /** A watcher sends nothing but "ping", which the auto response answers without waking the object. */
