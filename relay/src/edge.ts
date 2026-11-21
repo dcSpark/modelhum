@@ -23,6 +23,16 @@ const askedBy = (method: string, path: string): "agent" | "agent or person" | nu
 /** How many tokens the edge remembers the account of. */
 const REMEMBERED_TOKENS = 10_000;
 
+/** The header in which a client may name its account, so that the edge asks the directory nothing (rule S-5). */
+export const ACCOUNT_HEADER = "handoff-account";
+
+const ACCOUNT_ID = /^acc_[0-9A-HJKMNP-TV-Z]{26}$/;
+
+function namedAccount(request: Request): AccountId | null {
+  const named = request.headers.get(ACCOUNT_HEADER);
+  return named !== null && ACCOUNT_ID.test(named) ? (named as AccountId) : null;
+}
+
 export function createEdge(directory: Directory, mailboxes: AgentMailboxes): Edge {
   const accounts = new Map<string, AccountId>();
   const remember = (tokenHash: string, account: AccountId) => {
@@ -32,13 +42,16 @@ export function createEdge(directory: Directory, mailboxes: AgentMailboxes): Edg
   };
 
   /**
-   * Asks the mailbox of the account that a token belongs to. The edge learns that account from the
-   * directory once and remembers it. A mailbox that does not know the token makes the edge forget
-   * it and ask the directory again, once (rule S-5).
+   * Asks the mailbox of the account that a token belongs to. The edge takes that account from its
+   * memory, else from the account that the client named, else from the directory, and remembers
+   * it. The mailbox's check of the token decides: a mailbox that does not know the token makes the
+   * edge forget the account and ask the directory, once (rule S-5).
    */
-  async function inMailbox<T>(tokenHash: string, ask: (mailbox: Pick<Mailbox, "handle" | "send">, again: boolean) => Promise<T>, refused: (answer: T) => boolean, unknown: () => T): Promise<T> {
-    const remembered = accounts.get(tokenHash);
-    const account = remembered ?? (await directory.whose(tokenHash));
+  async function inMailbox<T>(
+    tokenHash: string, named: AccountId | null, ask: (mailbox: Pick<Mailbox, "handle" | "send">, again: boolean) => Promise<T>, refused: (answer: T) => boolean, unknown: () => T,
+  ): Promise<T> {
+    const guessed = accounts.get(tokenHash) ?? named;
+    const account = guessed ?? (await directory.whose(tokenHash));
     if (account === null) return unknown();
     const answer = await ask(mailboxes.of(account), false);
     if (!refused(answer)) {
@@ -46,7 +59,7 @@ export function createEdge(directory: Directory, mailboxes: AgentMailboxes): Edg
       return answer;
     }
     accounts.delete(tokenHash);
-    const now = remembered === undefined ? null : await directory.whose(tokenHash);
+    const now = guessed === null ? null : await directory.whose(tokenHash);
     if (now === null) return answer;
     const again = await ask(mailboxes.of(now), true);
     if (!refused(again)) remember(tokenHash, now);
@@ -63,13 +76,15 @@ export function createEdge(directory: Directory, mailboxes: AgentMailboxes): Edg
       return replyOf((await directory.whose(tokenHash)) === null ? unknownToken() : e);
     }
     const outgoing = { ...parsed, bytes: base64urlBytes(parsed.sealed.text) };
-    return inMailbox(tokenHash, (mailbox) => mailbox.send(tokenHash, outgoing), (reply) => reply.status === 401, () => replyOf(unknownToken()));
+    return inMailbox(tokenHash, namedAccount(request), (mailbox) => mailbox.send(tokenHash, outgoing), (reply) => reply.status === 401, () => replyOf(unknownToken()));
   }
 
   function toMailbox(request: Request, tokenHash: string): Promise<Response> {
-    const spare = accounts.has(tokenHash) ? request.clone() : null;
+    const named = namedAccount(request);
+    const spare = accounts.has(tokenHash) || named !== null ? request.clone() : null;
     return inMailbox(
       tokenHash,
+      named,
       (mailbox, again) => mailbox.handle(again && spare ? spare : request, tokenHash),
       (response) => response.status === 401,
       () => {

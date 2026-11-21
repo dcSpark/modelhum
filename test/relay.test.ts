@@ -2876,6 +2876,25 @@ test("P-11: what a removed agent had not read stays undelivered to its sender, a
   assert.deepEqual(await states(), [[read, "read"], [unread, "undelivered"]], "the sender's record holds it, whatever its copy says of the reader");
 });
 
+test("S-5: a request that names its account in handoff-account goes to that mailbox with no question to the directory, and a wrong or malformed one changes no answer", async () => {
+  const parts = createParts({ sql: sqliteSql(":memory:") });
+  const signUp = createEdge(parts.directory, parts.mailboxes);
+  const made = async (email: string) =>
+    (await (await signUp.handle(new Request("https://relay.test/v1/accounts", { method: "POST", headers: PROTOCOL_HEADER, body: JSON.stringify({ email, device: "studio", machine: machineOf("studio") }) }))).json()) as { id: string; token: string };
+  const [ana, bob] = [await made(ANA), await made("bob@acme.test")];
+  const ask = async (account: string | undefined) => {
+    let asked = 0;
+    const edge = createEdge({ whose: (tokenHash) => (asked++, parts.directory.whose(tokenHash)), handle: (request) => parts.directory.handle(request) }, parts.mailboxes);
+    const headers = { ...PROTOCOL_HEADER, authorization: `Bearer ${ana.token}`, ...(account === undefined ? {} : { "handoff-account": account }) };
+    const response = await edge.handle(new Request("https://relay.test/v1/me", { headers }));
+    return { status: response.status, email: ((await response.json()) as Fields).email, asked };
+  };
+  assert.deepEqual(await ask(ana.id), { status: 200, email: ANA, asked: 0 });
+  assert.deepEqual(await ask(undefined), { status: 200, email: ANA, asked: 1 });
+  assert.deepEqual(await ask(bob.id), { status: 200, email: ANA, asked: 1 }, "the mailbox of bob does not know the token, and the edge asks the directory");
+  for (const malformed of ["acc_short", `${ana.id}0`, ana.id.toLowerCase(), "directory"]) assert.deepEqual(await ask(malformed), { status: 200, email: ANA, asked: 1 }, malformed);
+});
+
 test("S-4: a removed agent's token stops working when the removal is answered, also when the first copies to its account's mailbox are lost", async (t) => {
   t.mock.method(console, "error", () => {});
   let target = "";
