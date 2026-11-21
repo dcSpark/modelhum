@@ -12,14 +12,12 @@ import { createEdge, type Edge } from "./edge.ts";
 import { createMailboxes, type MailboxStore } from "./mailbox.ts";
 import { moveMailbox, movedFirst, moveSome, storedMailboxes, type MoveCursor, type StoredMailboxes, type StoredRows } from "./move.ts";
 
-/** What the Worker and the mailboxes call in the directory's object. */
 interface DirectoryCalls extends StoredMailboxes {
   fetch(request: Request): Promise<Response>;
   whose(tokenHash: string): Promise<AccountId | null>;
   cleanup(): Promise<void>;
 }
 
-/** What the Worker, the directory and the other mailboxes call in an account's object: its mailbox, and a watcher's socket by fetch. */
 interface MailboxCalls extends Mailbox {
   fetch(request: Request): Promise<Response>;
 }
@@ -36,7 +34,8 @@ interface Env {
   HANDOFF_CLERK_AUDIENCE?: string;
 }
 
-/** The header in which the Worker gives a mailbox object the hash of a socket's token. The Worker sets it over any that the caller sent. */
+// A Durable Object is reached only through the Worker's binding, so a mailbox object may trust a
+// header that the Worker sets over the client's. A socket's upgrade reaches the object only by fetch.
 const TOKEN_HASH_HEADER = "handoff-token-hash";
 
 const set = (value: string | undefined) => (value === undefined || value === "" ? undefined : value);
@@ -54,7 +53,6 @@ function sqlOf({ storage }: DurableObjectState): Sql {
 
 const directoryOf = (env: Env) => env.RELAY.get(env.RELAY.idFromName("relay"));
 
-/** Each account's mailbox, in its own object (stage 3). A watcher's socket reaches it by fetch, as Cloudflare passes a WebSocket only so. */
 function mailboxObjects(env: Env): Mailboxes {
   return {
     of(account) {
@@ -78,7 +76,6 @@ function mailboxObjects(env: Env): Mailboxes {
   };
 }
 
-/** The directory, and nothing else since stage 3. It still holds the mailboxes' rows of stage 2 until each mailbox has taken its own. */
 export class RelayObject extends DurableObject<Env> implements DirectoryCalls {
   private readonly directory: ReturnType<typeof createDirectory>;
   private readonly stored: StoredRows;
@@ -114,7 +111,6 @@ export class RelayObject extends DurableObject<Env> implements DirectoryCalls {
     return this.directory.whose(tokenHash);
   }
 
-  /** Cleans the directory, carries its outbox, and starts the move of some mailboxes that have not moved. */
   async cleanup() {
     await this.directory.cleanup();
     await moveSome(this.stored, mailboxObjects(this.env));
@@ -129,7 +125,6 @@ export class RelayObject extends DurableObject<Env> implements DirectoryCalls {
   }
 }
 
-/** The sockets of an object's watchers, taken with the hibernation API, so that the object can sleep while they wait (rule S-10). */
 function hibernating(ctx: DurableObjectState): Watchers {
   const OPEN = 1;
   const watcherOf = (ws: HibernatableWebSocket): Watcher => {
@@ -158,12 +153,10 @@ function hibernating(ctx: DurableObjectState): Watchers {
   };
 }
 
-/** One account's mailbox, on a database of its own. It takes its account's rows from the directory before it answers anything. */
 export class MailboxObject extends DurableObject<Env> implements MailboxCalls {
   private readonly account: AccountId;
   private readonly store: MailboxStore;
   private readonly mailbox: Mailbox;
-  /** When the alarm is set, null for none. */
   private alarmAt: number | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -179,18 +172,15 @@ export class MailboxObject extends DurableObject<Env> implements MailboxCalls {
       this.dueFromStore();
     }).of(this.account);
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
-    // What the object held when it stopped, a call in flight among it, has its alarm too.
     void ctx.blockConcurrencyWhile(async () => {
       this.alarmAt = await ctx.storage.getAlarm();
       this.dueFromStore();
     });
   }
 
-  /** Keeps the alarm at the earliest time by which the mailbox's cleanup has work. */
   private due(at: number): void {
     if (this.alarmAt !== null && this.alarmAt <= at) return;
     this.alarmAt = at;
-    // Not in the transaction that the mailbox may run when it learns the time.
     queueMicrotask(() => void this.ctx.storage.setAlarm(at).catch((e: unknown) => console.error(`relay: the mailbox of ${this.account} set no alarm:`, e instanceof Error ? e.message : e)));
   }
 
@@ -231,7 +221,6 @@ export class MailboxObject extends DurableObject<Env> implements MailboxCalls {
     return this.mailbox.cleanup();
   }
 
-  /** A watcher's socket, which only the Worker sends, with the hash of the token in a header that it set. */
   fetch(request: Request): Promise<Response> {
     return this.mailbox.handle(request, request.headers.get(TOKEN_HASH_HEADER) ?? "");
   }
@@ -245,11 +234,13 @@ export class MailboxObject extends DurableObject<Env> implements MailboxCalls {
     }
   }
 
-  /** A watcher sends nothing but "ping", which the auto response answers without waking the object. */
+  /** Cloudflare's auto response answers "ping" without waking the object, and a watcher sends nothing else. */
   webSocketMessage(): void {}
 
   webSocketClose(ws: HibernatableWebSocket, code: number, reason: string): void {
-    // Before compatibility date 2026-04-07 the runtime does not answer a client's close frame itself. 1005 and 1006 cannot be sent, and 1006 had no close frame.
+    // Before compatibility date 2026-04-07 the Workers runtime does not answer a client's close frame itself:
+    // https://developers.cloudflare.com/workers/configuration/compatibility-flags/#websocket-auto-reply-to-close
+    // 1005 and 1006 cannot be sent, and 1006 had no close frame.
     if (code !== 1006 && ws.readyState === 1) ws.close(code === 1005 ? 1000 : code, reason);
   }
 }
@@ -276,7 +267,6 @@ const edgeOf = (env: Env): Edge => {
   return edge;
 };
 
-/** A socket that the relay refused opens and closes at once, so that the watcher reads why from its close code. */
 async function refusedSocket(response: Response): Promise<Response> {
   const { code, reason } = await socketRefusal(response);
   const { 0: client, 1: server } = new WebSocketPair();

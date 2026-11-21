@@ -2534,7 +2534,6 @@ test("S-7: a send through the edge is refused in the order it always was: the pr
   assert.deepEqual(await send(ana, "{}"), [400, "bad_sealed"]);
 });
 
-/** A way between the relay's parts that loses each call that down names, as `${method} ${account}`: the call throws, as one to a mailbox that cannot be reached does. */
 function unreachable() {
   const down = new Set<string>();
   const between = (mailboxes: Mailboxes): Mailboxes => ({

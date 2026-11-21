@@ -1,6 +1,5 @@
-// The part of RFC 6455 that a watcher's socket needs in the container, where Node has no
-// WebSocket server: the handshake, text frames from the relay, and the client's masked text, ping,
-// pong and close frames. https://www.rfc-editor.org/rfc/rfc6455
+// Node has a WebSocket client but no WebSocket server, so the container speaks the part of
+// RFC 6455 that a watcher's socket needs: https://www.rfc-editor.org/rfc/rfc6455
 
 import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
@@ -9,7 +8,6 @@ import { socketRefusal, type AccountId, type Watcher, type Watchers } from "./co
 
 const ACCEPT_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
-/** The largest frame that the relay takes from a client, which sends "ping" and little else. */
 export const LARGEST_FRAME = 4 * 1024;
 
 const OPCODE = { continuation: 0x0, text: 0x1, binary: 0x2, close: 0x8, ping: 0x9, pong: 0xa } as const;
@@ -20,10 +18,8 @@ export const CLOSE = { normal: 1000, protocol: 1002, unsupported: 1003, notText:
 /** The codes that a close frame may hold (RFC 6455, section 7.4, and IANA's registry). 1004 is reserved, and 1005, 1006 and 1015 are never sent. */
 const SENDABLE_CODE = (code: number) => (code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1014) || (code >= 3000 && code <= 4999);
 
-/** How much the relay holds for a client that does not read, beyond what the system buffers, before it closes the socket. */
 const LARGEST_UNSENT = 64 * 1024;
 
-/** How long the relay waits for the client's close frame after its own. */
 const CLOSE_WAIT_MS = 5000;
 
 /** The key of a WebSocket handshake, or null when the request is not one (RFC 6455, section 4.2.1). */
@@ -40,7 +36,6 @@ export interface ServerSocket {
 
 type Frame = { opcode: number; payload: Buffer; size: number } | { refuse: number; reason: string } | null;
 
-/** The first frame in data, null while it has not all arrived. */
 function readFrame(data: Buffer): Frame {
   if (data.length < 2) return null;
   const [first, second] = [data[0]!, data[1]!];
@@ -79,11 +74,6 @@ function frame(opcode: number, payload: Buffer): Buffer {
   return Buffer.concat([header, payload]);
 }
 
-/**
- * Answers a handshake with 101 and runs the socket. A text frame "ping" is answered "pong", as
- * Cloudflare's auto response does, and any other text or binary frame is let go, as the mailbox
- * object does. ended runs once, when the socket is gone.
- */
 export function openSocket(socket: Duplex, head: Buffer, key: string, ended: () => void): ServerSocket {
   const accept = createHash("sha1").update(key + ACCEPT_GUID).digest("base64");
   socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
@@ -96,11 +86,9 @@ export function openSocket(socket: Duplex, head: Buffer, key: string, ended: () 
   };
   const write = (opcode: number, payload: Buffer) => {
     if (socket.destroyed || !socket.writable) return;
-    // A client that reads nothing would get no close frame either.
     if (socket.writableLength > LARGEST_UNSENT) return void socket.destroy();
     socket.write(frame(opcode, payload));
   };
-  // At most one frame that has not all arrived: a frame over LARGEST_FRAME is refused by its header.
   let pending: Buffer = Buffer.alloc(0);
   const close = (code: number, reason: string, echo?: Buffer) => {
     if (closing) return;
@@ -161,9 +149,7 @@ export function openSocket(socket: Duplex, head: Buffer, key: string, ended: () 
   return { send: (said) => write(OPCODE.text, Buffer.from(said)), close: (code, reason) => close(code, reason) };
 }
 
-/** The sockets of the watchers in the container, by account. */
 export interface SocketWatchers extends Watchers {
-  /** The socket request that a mailbox took with this response, which waits for its socket. */
   taken(response: Response): ((socket: Duplex, head: Buffer, key: string) => void) | undefined;
 }
 
@@ -203,7 +189,6 @@ export function socketWatchers(): SocketWatchers {
   };
 }
 
-/** Gives an upgrade request the relay's answer: the socket that its mailbox took, or a socket that closes at once with the refusal's code. */
 export async function answerUpgrade(watchers: SocketWatchers, response: Response, socket: Duplex, head: Buffer, key: string): Promise<void> {
   const taken = watchers.taken(response);
   if (taken) return taken(socket, head, key);

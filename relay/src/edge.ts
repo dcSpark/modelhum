@@ -4,23 +4,15 @@ export interface Edge {
   handle(request: Request, from?: string): Promise<Response>;
 }
 
-/** What the edge asks of a mailbox: an agent's own requests. */
 export interface AgentMailboxes {
   of(account: AccountId): Pick<Mailbox, "handle" | "send">;
 }
 
 const MAILBOX_ROUTES = /^(?:GET \/v1\/(?:me|agents|contacts|keys|inbox|inbox\/socket|sent|channels|messages\/[A-Za-z0-9_]+)|POST \/v1\/(?:messages|channels\/close|messages\/[A-Za-z0-9_]+\/read))$/;
 
-/**
- * The routing rule. What an agent asks of its own messages, channels, agents, contacts and keys
- * goes to its mailbox. Everything else goes to the directory: a request that changes who exists,
- * every request with the person's sign-in, and every request without a token. GET /v1/agents and
- * GET /v1/contacts are the person's too.
- */
 const askedBy = (method: string, path: string): "agent" | "agent or person" | null =>
   !MAILBOX_ROUTES.test(`${method} ${path}`) ? null : method === "GET" && (path === "/v1/agents" || path === "/v1/contacts") ? "agent or person" : "agent";
 
-/** How many tokens the edge remembers the account of. */
 const REMEMBERED_TOKENS = 10_000;
 
 /** The header in which a client may name its account, so that the edge asks the directory nothing (rule S-5). */
@@ -41,12 +33,6 @@ export function createEdge(directory: Directory, mailboxes: AgentMailboxes): Edg
     accounts.set(tokenHash, account);
   };
 
-  /**
-   * Asks the mailbox of the account that a token belongs to. The edge takes that account from its
-   * memory, else from the account that the client named, else from the directory, and remembers
-   * it. The mailbox's check of the token decides: a mailbox that does not know the token makes the
-   * edge forget the account and ask the directory, once (rule S-5).
-   */
   async function inMailbox<T>(
     tokenHash: string, named: AccountId | null, ask: (mailbox: Pick<Mailbox, "handle" | "send">, again: boolean) => Promise<T>, refused: (answer: T) => boolean, unknown: () => T,
   ): Promise<T> {
@@ -72,7 +58,6 @@ export function createEdge(directory: Directory, mailboxes: AgentMailboxes): Edg
       parsed = sendIn(await readJson(request));
     } catch (e) {
       if (!(e instanceof HttpError)) throw e;
-      // Not from memory: a token that the edge remembers can be gone since, and its 401 comes first.
       return replyOf((await directory.whose(tokenHash)) === null ? unknownToken() : e);
     }
     const outgoing = { ...parsed, bytes: base64urlBytes(parsed.sealed.text) };

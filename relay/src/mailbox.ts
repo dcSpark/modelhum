@@ -5,12 +5,6 @@ import {
   type Receipt, type Refusal, type Reply, type Sealed, type Sql, type Watcher, type Watchers,
 } from "./core.ts";
 
-// A message between two accounts has two records, the sender's and the reader's, and one
-// between two agents of one account has one. owner is the account whose record it is. The
-// reader's record holds when the message was delivered and read, and the sender's learns it
-// from receipts. undelivered says why a message reaches nobody: the error with which the reader's
-// mailbox refused a delivery that was tried again, or that its agent was removed before it read it. A row without an owner is from before records had one, and is given its
-// owners when the relay starts.
 const MESSAGES_TABLE = `CREATE TABLE IF NOT EXISTS messages (
      owner TEXT, id TEXT NOT NULL, thread TEXT NOT NULL, from_account TEXT NOT NULL, to_account TEXT NOT NULL,
      title TEXT NOT NULL, body TEXT NOT NULL, re TEXT, bytes INTEGER NOT NULL,
@@ -20,9 +14,6 @@ const MESSAGES_TABLE = `CREATE TABLE IF NOT EXISTS messages (
 
 const MESSAGE_COLUMNS = "id, thread, from_account, to_account, title, body, re, bytes, created_at, delivered_at, read_at, from_agent, to_agent, sealed, envelope";
 
-// The two agents of a channel, by its thread, kept after its messages expire and until one of
-// them is removed. Each of the two accounts keeps its own, and peer is the other account, or
-// null when both agents are the owner's.
 const ROUTES_TABLE = `CREATE TABLE IF NOT EXISTS channel_routes (
      owner TEXT NOT NULL, thread TEXT NOT NULL, first_agent TEXT NOT NULL, second_agent TEXT NOT NULL, closes_at INTEGER, peer TEXT,
      PRIMARY KEY (owner, thread))`;
@@ -78,13 +69,11 @@ const ID_RE = /^(?:acc|req|msg|thr)_[0-9A-HJKMNP-TV-Z]{26}$/;
 
 const AGENT_REMOVED = "agent_removed";
 
-/** A copy indexed for the questions that a mailbox asks it. */
 interface Known {
   copy: Identity;
   byToken: Map<string, OwnAgent>;
   contacts: Map<string, Contact>;
   byEmail: Map<string, Contact>;
-  /** Every agent that the copy names, of the account and of its contacts, and whether it is still there. */
   agents: Map<string, { account: AccountFacts } & ({ here: true; agent: PublicAgent } | { here: false; agent: FormerAgent })>;
 }
 
@@ -105,10 +94,8 @@ function knowing(copy: Identity): Known {
   };
 }
 
-/** How many parsed copies the mailboxes keep in memory. */
 const KNOWN_COPIES = 1000;
 
-/** The agent that asks, as its account's copy knows it. */
 interface Self {
   known: Known;
   account: AccountFacts;
@@ -119,29 +106,18 @@ interface MailboxOptions {
   sql: Sql;
   now: () => number;
   maxWaitMs: number;
-  /** How a mailbox reaches another: the mailboxes themselves, or a way that a test makes fail (rule S-6). */
   peers: () => Mailboxes;
   watchers: Watchers;
-  /** Tells the host the time by which the account's cleanup has work, as soon as it has: a host that keeps an alarm keeps it at the earliest time it was told. */
   due?: (owner: AccountId, at: number) => void;
 }
 
-/** The mailboxes on one database: every account's in the container (rule S-9), and one account's in its object on Cloudflare. */
 export interface MailboxStore {
   mailboxes: Mailboxes;
   waiting(): number;
-  /** The accounts that have a mailbox here. */
   owners(): AccountId[];
-  /** When the account's cleanup has work: soon while calls wait in its outbox, else when its oldest record expires. null when it holds neither. */
   cleanupDue(owner: AccountId): number | null;
 }
 
-/**
- * Moves what a relay stored before records had owners: each message gets the reader's record and,
- * between two accounts, the sender's, and each channel a route for each of its accounts. Its agents
- * are looked up once, here. It runs on the database that held every mailbox: the container's, and
- * the directory's on Cloudflare.
- */
 export function giveRecordsOwners(sql: Sql): void {
   const has = (query: string) => runs(sql, query);
   const holdsMessages = has("SELECT id FROM messages LIMIT 1");
@@ -180,7 +156,6 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
   for (const statement of [MESSAGES_TABLE, ROUTES_TABLE, ...MAILBOX_SCHEMA]) sql.run(statement);
 
   const waiters = new Map<string, Set<() => void>>();
-  /** Wakes the account's long-polls, and sends its sockets what changed once the change is stored (rule S-12). */
   function notify(account: AccountId): void {
     const set = waiters.get(account);
     if (set) for (const wake of [...set]) wake();
@@ -193,7 +168,6 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
     });
   }
 
-  /** Sends each socket its agent's state when it differs from what it has, and closes the socket of a token that the account's copy no longer holds. */
   function push(owner: AccountId, to: Iterable<Watcher>): void {
     let known: Known | null | undefined;
     for (const watcher of to) {
@@ -240,14 +214,12 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
       if (answer !== null && "deliver" in call) refuse(owner as AccountId, call.deliver, answer);
     },
   });
-  /** Writes a call in the outbox. Its cleanup is due within the hour, which the host learns before the call is made, so that a call that never returns is still tried again. */
   const post = (owner: AccountId, target: AccountId, call: OutboxCall): OutboxEntry => {
     due(owner, now() + CLEANUP_INTERVAL_MS);
     return outbox.post(owner, target, call);
   };
 
   const parsed = new Map<string, Known>();
-  /** The owner's copy, parsed once for each version it holds. null before the directory sent one. */
   function knownOf(owner: AccountId): Known | null {
     const cached = parsed.get(owner);
     const row = sql.all<{ version: number; copy: string | null }>(
@@ -263,7 +235,6 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
     return known;
   }
 
-  /** The agent that holds a token, by the owner's copy. The edge asks the directory again when this refuses it (rule S-5). */
   function authenticate(owner: AccountId, tokenHash: string): Self {
     const known = knownOf(owner);
     const agent = known?.byToken.get(tokenHash);
@@ -283,7 +254,6 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
   function describe(row: MessageRow, me: Self) {
     const { known } = me;
     const envelope = row.envelope === null ? null : (JSON.parse(row.envelope) as Envelope);
-    // Who is no longer a contact is shown by the address that the message was sent with.
     const side = (accountId: string, agentId: string | null, sentAs: string | undefined) => {
       const account = accountIn(known, accountId);
       if (!account) {
@@ -313,7 +283,6 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
     };
   }
 
-  /** What GET /v1/keys answers for an agent: its full address, its keys, and its statement. */
   function answerOf(account: AccountFacts, agent: PublicAgent) {
     const keys = keysOf(agent);
     return keys && agent.statement ? { address: fullAddress(account.email, agent), keys, statement: agent.statement } : null;
@@ -361,7 +330,6 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
     sql.all<RouteRow>("SELECT first_agent, second_agent, closes_at, peer FROM channel_routes WHERE owner = ? AND thread = ?", owner, thread)[0];
   const threadUsed = (owner: AccountId, thread: string) => sql.all("SELECT id FROM messages WHERE owner = ? AND thread = ? LIMIT 1", owner, thread).length > 0;
 
-  /** A message on a channel, or a reply in one, goes between the channel's two agents, and only before it closes (rule A-21). */
   function checkRoute(route: RouteRow | undefined, envelope: Envelope, channel: Outgoing["channel"], from: string, to: string): void {
     if (!route || (envelope.re === null && channel !== "resume")) return;
     const [a, b] = [route.first_agent, route.second_agent];
@@ -371,7 +339,6 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
     }
   }
 
-  /** Stores an account's record of a message, and the account's route of the channel that the message starts. */
   function store(owner: AccountId, d: Delivery): void {
     const { envelope } = d;
     if (d.channel === "join" && !routeOf(owner, envelope.thread)) {
@@ -385,17 +352,14 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
       "INSERT INTO messages (owner, id, thread, from_account, to_account, title, body, re, bytes, created_at, from_agent, to_agent, sealed, envelope) VALUES (?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?)",
       owner, envelope.id, envelope.thread, d.from.account, d.to.account, envelope.re, d.bytes, d.at, d.from.agent, d.to.agent, JSON.stringify(d.sealed), JSON.stringify(envelope),
     );
-    // A delivery that was tried again for days brings a record that expires before the ones that arrived meanwhile.
     due(owner, d.at + LIMITS.keepDays * DAY);
   }
 
-  /** Takes back the sender's record of a delivery that the reader's mailbox refused while the send waited, with the route that it made. */
   function withdraw(owner: AccountId, d: Delivery): void {
     sql.run("DELETE FROM messages WHERE owner = ? AND id = ?", owner, d.envelope.id);
     unroute(owner, d);
   }
 
-  /** Marks the sender's record of a delivery that the reader's mailbox refused. A send that waits for that answer then takes its record back (rule S-8). */
   function refuse(owner: AccountId, d: Delivery, refusal: Refusal): void {
     sql.run("UPDATE messages SET undelivered = ? WHERE owner = ? AND id = ?", String(refusal.body.error ?? refusal.status), owner, d.envelope.id);
     unroute(owner, d);
@@ -406,11 +370,6 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
     sql.run("DELETE FROM channel_routes WHERE owner = ? AND thread = ? AND first_agent = ? AND second_agent = ?", owner, d.envelope.thread, d.from.agent, d.to.agent);
   }
 
-  /**
-   * Checks a send in the sender's mailbox and stores the sender's record. A message to another
-   * account waits in the outbox for the reader's mailbox. A refusal of the keys or of the limit
-   * comes with the delivery, since the reader's refusals of the thread come before it.
-   */
   function take(me: Self, { sealed, envelope, channel, bytes }: Outgoing): { reply: Reply; delivery: OutboxEntry | null } | { refused: HttpError; delivery: Delivery } {
     const owner = me.account.id;
     const from = fullAddress(me.account.email, me.agent);
@@ -431,7 +390,6 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
       }
       if (envelope.thread !== parent.thread) throw new HttpError(400, "bad_thread", `a reply to ${parent.id} is in its conversation, ${parent.thread}`);
     } else if (channel === "resume") {
-      // A channel with another account is known to its mailbox too, which answers for it.
       if (!route && to.id === owner) throw channelExpired();
     } else if (route || threadUsed(owner, envelope.thread)) {
       throw threadTaken();
@@ -452,7 +410,6 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
     return { reply, delivery: post(owner, to.id, { deliver: delivery }) };
   }
 
-  /** The sender's checks that come after the reader's: the keys at both ends, and the limit for the day. */
   function lateRefusal(me: Self, to: AccountFacts, agent: PublicAgent, envelope: Envelope): HttpError | null {
     const toKeys = keysOf(agent);
     if (!toKeys) return noKeys(to, agent);
@@ -462,11 +419,6 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
     return recent >= LIMITS.messagesPerDay ? new HttpError(429, "rate_limited", "too many messages today") : null;
   }
 
-  /**
-   * The reader's checks of a delivery that come before those of its keys: a message id of its own,
-   * a sender that is a contact, an agent of its own at the address, and a thread that it may use.
-   * null when the message is stored already.
-   */
   function admit(owner: AccountId, d: Delivery): { me: AccountFacts; agent: PublicAgent } | null {
     const held = sql.all<{ from_account: string }>("SELECT from_account FROM messages WHERE owner = ? AND id = ?", owner, d.envelope.id)[0];
     if (held) {
@@ -491,7 +443,6 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
     return { me, agent };
   }
 
-  /** The reader's mailbox takes a delivery that it admits, for one of its agents with the keys that it was encrypted for. */
   function accept(owner: AccountId, d: Delivery): void {
     const admitted = admit(owner, d);
     if (!admitted) return;
@@ -500,17 +451,12 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
     store(owner, d);
   }
 
-  /** A channel goes with either of its agents (rule A-21). The account of the removed agent drops its routes, and tells the mailbox at each route's other end. */
   function dropRoutesOf(owner: AccountId, agent: string): OutboxEntry[] {
     const routes = sql.all<{ thread: string; peer: AccountId | null }>("SELECT thread, peer FROM channel_routes WHERE owner = ? AND (first_agent = ? OR second_agent = ?)", owner, agent, agent);
     sql.run("DELETE FROM channel_routes WHERE owner = ? AND (first_agent = ? OR second_agent = ?)", owner, agent, agent);
     return routes.flatMap(({ thread, peer }) => (peer === null ? [] : [post(owner, peer, { channel: { thread, by: owner, gone: true } })]));
   }
 
-  /**
-   * What an agent that its account removed had not read reaches nobody (rule P-11). The account's
-   * mailbox learns the removal from its copy, marks its records, and tells each sender's mailbox.
-   */
   function reachesNobody(owner: AccountId, agent: string): OutboxEntry[] {
     const unread = sql.all<{ id: string; from_account: string }>(
       "SELECT id, from_account FROM messages WHERE owner = ? AND to_account = ? AND to_agent = ? AND read_at IS NULL", owner, owner, agent,
@@ -519,7 +465,6 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
     return owe(owner, unread.map((row) => ({ sender: row.from_account, receipt: { id: row.id, reader: owner, undelivered: true } })));
   }
 
-  /** The receipts that a reader's mailbox owes the senders of messages it delivered or read, one call for each sender. */
   function owe(owner: AccountId, owed: { sender: string; receipt: Receipt }[]): OutboxEntry[] {
     const bySender = Map.groupBy(owed.filter((o) => o.sender !== owner), (o) => o.sender as AccountId);
     return [...bySender].map(([sender, batch]) => post(owner, sender, { receipts: batch.map((o) => o.receipt) }));
@@ -538,7 +483,6 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
       try {
         first = await peers().of(delivery.to.account).wouldRefuse(delivery);
       } catch {
-        // The reader's mailbox cannot be reached, and the sender's refusal is the answer.
       }
       return first ?? replyOf(refused);
     }
@@ -553,7 +497,6 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
 
   const MINE = "owner = ? AND to_account = ? AND (to_agent = ? OR to_agent IS NULL)";
 
-  /** What an agent's first inbox page and its socket give as the state of its unread mail: how many, and the newest arrival. */
   function revisionOf(owner: AccountId, agent: string): string {
     // SQLite returns the id of the row with MAX(rowid): the newest arrival, even when several share one timestamp.
     const state = sql.all<{ n: number; id: string | null }>(
@@ -661,11 +604,6 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
     return json(200, { channels: rows.map((row) => ({ thread: row.thread, closesAt: row.closes_at })) });
   }
 
-  /**
-   * Closes a channel now or at a time, as either of its two agents asks (rule A-21). After that
-   * time the relay takes no message on it. A later call sets another time, until it has passed.
-   * The other account's mailbox is told, and its route closes then too.
-   */
   async function closeChannel(me: Self, request: Request): Promise<Response> {
     const owner = me.account.id;
     const body = await readJson(request);
@@ -709,7 +647,6 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
     throw new HttpError(404, "not_found");
   }
 
-  /** Takes an agent's socket, and sends it the agent's state at once (rule S-12). */
   function watch(me: Self, tokenHash: string, request: Request): Response {
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") throw notAWebSocket();
     const { response, watcher } = watchers.open(me.account.id, me.agent.id, tokenHash);

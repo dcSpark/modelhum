@@ -43,7 +43,6 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS former_agents (
      id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, name TEXT NOT NULL, removed_at INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS former_agents_of ON former_agents (account)`,
-  // The version of the last copy that the directory made of each account for its mailbox (rule S-3).
   `CREATE TABLE IF NOT EXISTS identity_versions (account TEXT PRIMARY KEY, version INTEGER NOT NULL)`,
   INVITES_TABLE,
   JOINS_TABLE,
@@ -61,7 +60,6 @@ const SCHEMA = [
      owner TEXT NOT NULL, peer TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (owner, peer))`,
 ];
 
-/** How often a request tries to send its own account's copy before it answers. A call that still fails waits in the outbox for the next request or cleanup. */
 const OWN_COPY_TRIES = 3;
 
 export const INSTALLER_DOWNLOADS_LINE = 'DOWNLOADS="${HANDOFF_DOWNLOADS:-}"';
@@ -107,7 +105,6 @@ interface Call {
   signedBy: string | null;
   linkHash: string | null;
   pollHash: string | null;
-  /** The account of the agent or the person that asks, once the request names one. Its copy is sent before the answer (rule S-4). */
   asker: AccountId | null;
 }
 
@@ -269,11 +266,9 @@ function settleDefaults(sql: Sql, account: string): void {
   for (const agent of devices) sql.run("UPDATE agents SET device_default = 1 WHERE id = ?", agent.id);
 }
 
-/** Makes the directory's tables, and moves what older relays left in them. It runs before the mailboxes start, since a move here names the agents of older messages. */
 export function prepareDirectory(sql: Sql): void {
   const has = (query: string) => runs(sql, query);
 
-  // The messages from before records had owners, which the mailboxes give owners when they start.
   const holdsMessages = has("SELECT id FROM messages LIMIT 1");
   if (has("SELECT name FROM agents LIMIT 1") && !has("SELECT device FROM agents LIMIT 1")) {
     sql.tx(() => {
@@ -325,7 +320,6 @@ export function prepareDirectory(sql: Sql): void {
   }
 }
 
-/** The directory: who exists, and every request but an agent's to its own mailbox. It sends each mailbox the copy of its account (rule S-3). */
 export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Directory & { cleanup(): Promise<void> } {
   const { sql } = opts;
   const now = opts.now ?? Date.now;
@@ -350,7 +344,6 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       if (copy !== null) await mailboxes.of(target).identity(copy);
       return copy?.version ?? ("identity" in call ? call.identity : 0);
     },
-    // The copy that was sent is as new as the change of each call before it.
     settle: (owner, { target }, version) => sql.run("DELETE FROM outbox WHERE owner = ? AND target = ? AND json_extract(call, '$.identity') <= ?", owner, target, version),
   });
 
@@ -364,7 +357,6 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   const formerOf = (account: string) => sql.all<FormerAgent>("SELECT id, device, name FROM former_agents WHERE account = ?", account);
   const factsOf = (account: Account): AccountFacts => ({ id: account.id as AccountId, email: account.email, name: account.name, verified_at: account.verified_at ?? null });
 
-  /** The copy of what the directory knows of an account, for its mailbox and for the person's views (rule S-3). */
   function identityOf(id: AccountId): Identity | null {
     const account = accountById(id);
     if (!account) return null;
@@ -391,11 +383,6 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     };
   }
 
-  /**
-   * Gives each account a new version of its copy, in the transaction of the change, and holds the
-   * copy for its mailbox in the outbox. With others, each account whose copy shows these accounts
-   * gets one too: their contacts, and the accounts that a request for contact waits to or from.
-   */
   function changed(accounts: string[], { others = true } = {}): void {
     const all = new Set(accounts);
     if (others) for (const account of accounts) for (const { id } of showing(account)) all.add(id);
@@ -413,23 +400,17 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       account, account, account,
     );
 
-  /** Sends the mailboxes whose copies changed the copies as they are now. After a request, and in cleanup for what is left. */
   async function publish(only?: AccountId): Promise<void> {
     if (only === undefined) await outbox.carryAll(DIRECTORY);
     else await outbox.carryTo(DIRECTORY, only);
   }
 
-  /**
-   * Sends an account's own mailbox its copy before the directory answers (rule S-4), and tries
-   * again when the call fails, so that a token that the change removed stops working at the answer.
-   */
   async function publishOwn(account: AccountId): Promise<void> {
     for (let tries = 0; tries < OWN_COPY_TRIES && (tries === 0 || sql.all("SELECT seq FROM outbox WHERE owner = ? AND target = ? LIMIT 1", DIRECTORY, account).length > 0); tries++) {
       await publish(account);
     }
   }
 
-  /** Which account a token belongs to. It chooses a mailbox and checks nothing (rule S-5). A copy that waits for that mailbox goes first, so that it knows the token. */
   async function whose(tokenHash: string): Promise<AccountId | null> {
     const account = sql.all<{ account: AccountId }>("SELECT account FROM agents WHERE token_hash = ?", tokenHash)[0]?.account ?? null;
     if (account !== null) await publishOwn(account);
@@ -1553,8 +1534,6 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
 
   const later = opts.later ?? ((work: Promise<unknown>) => void work.catch((e: unknown) => console.error("relay: the copies that go after an answer were not sent:", e instanceof Error ? e.message : e)));
 
-  // An account from before mailboxes gets its first copy when the relay starts. A request waits
-  // only for the copy of its own account, which whose sends first.
   sql.tx(() => {
     for (const { id } of sql.all<{ id: string }>("SELECT id FROM accounts WHERE id NOT IN (SELECT account FROM identity_versions)")) changed([id], { others: false });
   });

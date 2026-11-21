@@ -31,7 +31,6 @@ const caller = (handle: Handle) => async (method: string, path: string, token: s
   return answer;
 };
 
-/** The relay as stage 3 runs it on Cloudflare, in one program: the directory on its database, and each mailbox on a database of its own, which moves its rows from the directory first. */
 function stage3(
   dir: Sql,
   { record, stored = storedMailboxes(dir), due, between = (real) => real }: { record?: (sql: Sql) => Sql; stored?: StoredMailboxes; due?: (owner: AccountId, at: number) => void; between?: (mailboxes: Mailboxes) => Mailboxes } = {},
@@ -77,14 +76,8 @@ const AGENT_PATHS = ["/v1/inbox?all=1&pages=1", "/v1/inbox?pages=1", "/v1/sent?a
 const folder = mkdtempSync(join(tmpdir(), "handoff-move-"));
 const stage2 = join(folder, "stage2.db");
 const people: Record<"ana" | "bob" | "carol" | "dan", Agent> = {} as never;
-/** What each agent of ana, bob and carol listed on the relay of stage 2, by path. */
 let listed: Record<string, Record<string, unknown>[]> = {};
 
-/**
- * A relay of stage 2 on a file: every mailbox in the directory's database. ana holds more records
- * than fit one page, a channel with bob, and a delivery to carol that waits in her outbox. The
- * directory's outbox holds a copy for dan.
- */
 before(async () => {
   const sql = sqliteSql(stage2);
   const down = new Set<string>();
@@ -136,7 +129,6 @@ before(async () => {
 after(() => rmSync(folder, { recursive: true, force: true }));
 
 let copies = 0;
-/** A copy of the relay of stage 2, as the directory's database finds it after the deploy. */
 const copyOfStage2 = (): Sql & { close(): void } => {
   const path = join(folder, `copy-${++copies}.db`);
   copyFileSync(stage2, path);
@@ -327,7 +319,6 @@ test("stage 3: a record that arrives late asks for the cleanup when it expires",
   dir.close();
 });
 
-/** A database that keeps each query that runs on it, with the values of its first run. */
 function recording() {
   const seen = new Map<string, { sql: Sql; params: SqlValue[] }>();
   const record = (sql: Sql): Sql => ({
@@ -361,7 +352,6 @@ test("S-9, S-11: each query of a mailbox object names its account, and none read
   assert.ok(queries.length > 20);
   assert.deepEqual(queries.filter((query) => !(/^INSERT/.test(query) ? /\((?:seq, |rowid, )?owner, /.test(query) : /\bowner = \?/.test(query))), []);
 
-  // A probe of which tables an older relay left reads one row, once, when the directory starts.
   const probe = /^SELECT \w+ FROM \w+ LIMIT 1$/;
   const scans = [...mailboxQueries.seen, ...directoryQueries.seen]
     .filter(([query]) => !/^(CREATE|PRAGMA|ALTER|DROP)/.test(query) && !probe.test(query))

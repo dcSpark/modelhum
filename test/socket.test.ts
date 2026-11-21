@@ -18,7 +18,6 @@ const { server, relay } = serve({ sql: sqliteSql(":memory:") });
 await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 const port = (server.address() as AddressInfo).port;
 const base = `http://127.0.0.1:${port}`;
-/** The relay's own side of each socket request, in the order they came. */
 const served: Socket[] = [];
 server.on("upgrade", (_req, socket) => served.push(socket as Socket));
 after(async () => {
@@ -77,7 +76,6 @@ const send = async (from: Agent, to: Agent) => (await call("POST", "/v1/messages
 
 const revision = async (agent: Agent) => (await call("GET", "/v1/inbox?pages=1", agent.token)).revision;
 
-/** A socket that Node's own client opened to the relay, with the frames it got and how it closed. */
 function watch(token: string | null, headers: Record<string, string> = PROTOCOL) {
   const socket = new NodeWebSocket(`${base.replace("http", "ws")}/v1/inbox/socket`, { headers: { ...headers, ...(token ? { authorization: `Bearer ${token}` } : {}) } });
   const frames: string[] = [];
@@ -86,10 +84,8 @@ function watch(token: string | null, headers: Record<string, string> = PROTOCOL)
   socket.onclose = (event) => (closed = { code: event.code, reason: event.reason });
   return {
     socket,
-    /** The states that came, each parsed. */
     states: () => frames.filter((frame) => frame !== "pong").map((frame) => JSON.parse(frame) as { revision: string; requests: number }),
     closed: () => until(() => closed, "the socket to close"),
-    /** Waits until each frame that the relay sent before now has come: "ping" is answered after them. */
     async settled() {
       await until(() => socket.readyState === WebSocket.OPEN, "the socket to open");
       const pongs = frames.filter((frame) => frame === "pong").length;
@@ -160,13 +156,9 @@ test("S-12: \"ping\" is answered \"pong\", and a frame over 4 KiB closes the soc
 
 interface Raw {
   client: Socket;
-  /** The relay's side of the connection. */
   relaySide: Socket;
-  /** The frames that the relay sent after the handshake. */
   frames(): { opcode: number; payload: Buffer }[];
-  /** The code of the relay's close frame, once it came. */
   closed(): Promise<number>;
-  /** Sends a masked frame. first is its first byte: FIN and the opcode. */
   send(first: number, payload: Buffer): void;
 }
 
@@ -175,7 +167,6 @@ const masked = (first: number, payload: Buffer) => {
   return Buffer.concat([Buffer.from([first, 0x80 | payload.length]), mask, payload.map((byte, i) => byte ^ mask[i & 3]!)]);
 };
 
-/** A socket over plain TCP, for frames that Node's own client does not send. With halfOpen, the client goes on writing after the relay ends its side. */
 async function raw(token: string | null, { halfOpen = false } = {}): Promise<Raw> {
   const before = served.length;
   const client = connect({ port, host: "127.0.0.1", allowHalfOpen: halfOpen });
@@ -213,7 +204,6 @@ async function raw(token: string | null, { halfOpen = false } = {}): Promise<Raw
 
 const closeFrame = (code: number) => Buffer.from([code >> 8, code & 0xff]);
 
-/** Writes chunk again and again for at most ms, while the connection takes it, and gives how many bytes were written. */
 async function flood(client: Socket, chunk: Buffer, ms: number, stop: () => boolean = () => false): Promise<number> {
   let sent = 0;
   for (const end = Date.now() + ms; Date.now() < end && !client.destroyed && !stop(); sent += chunk.length) {
@@ -232,7 +222,6 @@ test("S-12: the container reads nothing more of a socket that it closed", async 
 });
 
 test("S-12: the container closes a socket that reads nothing once what waits to be sent to it passes 64 KiB", async () => {
-  // A connection whose writes never complete, as one to a client that reads nothing once the system's buffers are full.
   let largest = 0;
   const connection = new Duplex({ read() {}, write() {} });
   const socket = openSocket(connection, Buffer.alloc(0), randomBytes(16).toString("base64"), () => {});

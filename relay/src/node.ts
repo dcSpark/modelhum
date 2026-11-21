@@ -105,7 +105,6 @@ export function serve(options: RelayOptions, files?: FileStore): { server: Serve
         }
       }
       const request = requestOf(req, { body: hasBody ? Buffer.concat(chunks) : undefined, signal: gone.signal });
-      // A request that Node did not take as an upgrade gets no socket, whatever its headers say.
       const response = pathOf(new URL(request.url)) === SOCKET_PATH
         ? notWebSocket()
         // Behind a proxy this is the proxy's address, and every caller shares its 5 places.

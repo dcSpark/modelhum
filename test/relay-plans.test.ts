@@ -4,7 +4,6 @@ import { FIRST_AGENT, type Sql, type SqlValue } from "../relay/src/core.ts";
 import { localRelay, sqliteSql } from "../relay/src/node.ts";
 import { b64, keysBody, messageBody } from "./load.ts";
 
-/** A relay whose queries, while recording, are kept with the values of their first run. Two accounts on it, ana and bob, are contacts. */
 async function recordedRelay() {
   const sql = sqliteSql(":memory:");
   const seen = new Map<string, SqlValue[]>();
@@ -39,7 +38,6 @@ async function recordedRelay() {
   await call("POST", "/v1/contacts", ana.token, JSON.stringify({ email: "bob@acme.test" }), 202);
   await call("POST", "/v1/contacts/accept", bob.token, JSON.stringify({ email: "ana@acme.test" }), 200);
   await relay.cleanup();
-  /** Opens a socket for the agent, as the host's watcher would, so that each change runs the queries that tell it (rule S-12). */
   const watch = async (token: string) => {
     const response = await relay.handle(new Request("https://relay.test/v1/inbox/socket", { headers: { upgrade: "websocket", "handoff-protocol": "4", authorization: `Bearer ${token}` } }));
     assert.ok(relay.watchers.taken(response), "the mailbox took the socket");

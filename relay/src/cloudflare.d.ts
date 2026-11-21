@@ -9,7 +9,6 @@ declare module "*.ps1" {
   export default text;
 }
 
-// The globals of the Workers runtime that the relay uses, beside Node's.
 declare class WebSocketPair {
   0: import("cloudflare:workers").HibernatableWebSocket;
   1: import("cloudflare:workers").HibernatableWebSocket;
@@ -28,7 +27,6 @@ declare module "cloudflare:workers" {
     toArray(): Record<string, unknown>[];
   }
 
-  /** A WebSocket of the Workers runtime, with what the hibernation API adds to it. */
   export interface HibernatableWebSocket {
     readonly readyState: number;
     accept(): void;

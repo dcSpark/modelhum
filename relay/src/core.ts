@@ -1,6 +1,3 @@
-// What the edge, the directory and the mailboxes share: the shapes that pass between them, the
-// limits, the parsing of a request, and the views of an identity copy.
-
 import { looksLikeJwt, type ClerkOptions } from "./clerk.ts";
 
 export type SqlValue = string | number | null;
@@ -25,9 +22,7 @@ export interface RelayOptions {
   now?: () => number;
   maxWaitMs?: number;
   agentsPerAccount?: number;
-  /** How a call from one part of the relay reaches a mailbox. A test gives a way that fails, to see the call kept and tried again (rule S-6). */
   between?: (mailboxes: Mailboxes) => Mailboxes;
-  /** Goes on with work after a request was answered: ctx.waitUntil on Cloudflare. By default nothing waits for the work. */
   later?: (work: Promise<unknown>) => void;
 }
 
@@ -45,7 +40,6 @@ export interface Outgoing {
 
 export type AccountId = string & { readonly brand: "AccountId" };
 
-/** A message that the sender's mailbox stored and gives the reader's mailbox to store. The agents are those that the sender's mailbox found. */
 export interface Delivery {
   from: { account: AccountId; agent: string };
   to: { account: AccountId; agent: string };
@@ -53,23 +47,15 @@ export interface Delivery {
   envelope: Envelope;
   channel: Outgoing["channel"];
   bytes: number;
-  /** When the sender's mailbox took the message. Both records keep it, so they expire together. */
   at: number;
 }
 
-/**
- * A reader's mailbox's word to the sender's about a message: that it was delivered, and read when
- * read is set, or that its agent was removed before it read it, so that it reaches nobody (rule P-11).
- */
 export type Receipt = { id: string; reader: AccountId } & ({ delivered: number; read: number | null } | { undelivered: true });
 
-/** One end's mailbox tells the other end's what became of a channel: that it closes at a time, or that it is gone with an agent that its account removed (rule A-21). */
 export type ChannelChange = { thread: string; by: AccountId } & ({ closesAt: number } | { gone: true });
 
-/** A refusal that the reader's mailbox gives a delivery. It is the send's answer. */
 export type Refusal = Reply;
 
-/** An account as the directory has it, and as its copies show it. */
 export interface AccountFacts {
   id: AccountId;
   email: string;
@@ -77,7 +63,6 @@ export interface AccountFacts {
   verified_at: number | null;
 }
 
-/** An agent as the mailboxes of its account's contacts know it. */
 export interface PublicAgent {
   id: string;
   device: string;
@@ -91,13 +76,11 @@ export interface PublicAgent {
   statement: Statement | null;
 }
 
-/** An agent as its own account's mailbox knows it: also the hash of its token, and its machine. */
 export interface OwnAgent extends PublicAgent {
   token_hash: string;
   machine: string | null;
 }
 
-/** An agent that was removed, which messages still name. The directory keeps it for keepDays. */
 export interface FormerAgent {
   id: string;
   device: string;
@@ -111,36 +94,28 @@ export interface Contact {
   former: FormerAgent[];
 }
 
-/** A mailbox's copy of what the directory knows of its account (rule S-3). Only the directory makes one, and version grows with each change. */
 export interface Identity {
   version: number;
   account: AccountFacts;
   agents: OwnAgent[];
   former: FormerAgent[];
   contacts: Contact[];
-  /** The requests for contact that wait: from others to this account, and from it to others. */
   incoming: { email: string; name: string; at: number; verified: boolean }[];
   outgoing: { email: string; at: number }[];
 }
 
-/** One account's messages. Each call is plain data, and can be repeated with no other effect (rule S-6). */
+/** Each call is plain data, and can be repeated with no other effect (rule S-6). */
 export interface Mailbox {
-  /** From the directory. A copy with a lower version than the one held changes nothing. */
+  /** A copy with a lower version than the one held changes nothing. */
   identity(copy: Identity): Promise<void>;
-  /** From the sender's mailbox. null when the message is stored, also when it was stored before. */
+  /** null when the message is stored, also when it was stored before. */
   deliver(delivery: Delivery): Promise<Refusal | null>;
-  /**
-   * From the sender's mailbox, when it refuses a send for its keys or its limit for the day: the
-   * refusal of the thread or of the address that this mailbox gives first, as the relay always
-   * did, or null. It stores nothing.
-   */
+  /** The refusal of the thread or of the address that deliver would give first, or null. It stores nothing. */
   wouldRefuse(delivery: Delivery): Promise<Refusal | null>;
   receipts(batch: Receipt[]): Promise<void>;
   channel(change: ChannelChange): Promise<void>;
-  /** An agent's own request, which the edge's routing rule sends here, by the hash of its token. */
   handle(request: Request, tokenHash: string): Promise<Response>;
   send(tokenHash: string, outgoing: Outgoing): Promise<Reply>;
-  /** Removes the messages that are kept no longer, and tries again the calls that its outbox holds. */
   cleanup(): Promise<void>;
 }
 
@@ -148,41 +123,33 @@ export interface Mailboxes {
   of(account: AccountId): Mailbox;
 }
 
-/** An agent's open WebSocket to its mailbox (rule S-12), as the host holds it. */
 export interface Watcher {
-  /** The hash of the token that opened it. The mailbox checks it again at each change. */
   readonly tokenHash: string;
-  /** The last state sent. The host keeps it with the socket, also while its object sleeps. */
+  /** The last state sent. A host keeps it with the socket, since a Cloudflare Durable Object loses its memory when it hibernates. */
   sent: string | null;
   send(text: string): void;
   close(code: number, reason: string): void;
 }
 
-/** The sockets that a host holds for its mailboxes. */
 export interface Watchers {
-  /** Takes an agent's socket request, which its mailbox checked. The response is the host's answer to the request. */
   open(owner: AccountId, agent: string, tokenHash: string): { response: Response; watcher: Watcher };
   of(owner: AccountId): Iterable<Watcher>;
 }
 
-/** The close code of a socket whose caller the relay refuses: a token that it does not know, a removed agent, or a request without the protocol header. */
 export const SOCKET_REFUSED = 4001;
 
 export const SOCKET_PATH = "/v1/inbox/socket";
 
 export const notAWebSocket = () => new HttpError(400, "websocket_required", `${SOCKET_PATH} is a WebSocket`);
 
-/** How a host closes a socket request that the relay answered with a refusal. */
 export async function socketRefusal(response: Response): Promise<{ code: number; reason: string }> {
   const body = (await response.json().catch(() => ({}))) as { error?: unknown };
   return { code: response.status >= 500 ? 1011 : SOCKET_REFUSED, reason: typeof body.error === "string" ? body.error : String(response.status) };
 }
 
-/** Who exists. One for the whole relay. */
 export interface Directory {
-  /** Which account a token belongs to. It chooses a mailbox and checks nothing (rule S-5). */
+  /** Chooses a mailbox and checks nothing (rule S-5). */
   whose(tokenHash: string): Promise<AccountId | null>;
-  /** Every request but an agent's to its own mailbox. */
   handle(request: Request, from?: string): Promise<Response>;
 }
 
@@ -217,8 +184,6 @@ export const LIMITS = {
 
 export const FIRST_AGENT = "main";
 
-// The calls from one part to another that must not be lost (rule S-6). owner is the part that
-// makes the call, DIRECTORY or a mailbox's account, and target the account whose mailbox it calls.
 export const OUTBOX_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY, owner TEXT NOT NULL, target TEXT NOT NULL, call TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS outbox_queues ON outbox (owner, target, seq)`,
@@ -226,7 +191,6 @@ export const OUTBOX_SCHEMA = [
 
 export const DIRECTORY = "directory";
 
-/** Whether a query runs on this database, as a way to see which tables and columns an older relay left. */
 export function runs(sql: Sql, query: string): boolean {
   try {
     sql.all(query);
@@ -305,7 +269,6 @@ export interface Statement {
   signature: string;
 }
 
-/** A call that waits in the outbox. identity names the version from which the directory sends the account's copy. */
 export type OutboxCall = { identity: number } | { deliver: Delivery } | { receipts: Receipt[] } | { channel: ChannelChange };
 
 export interface OutboxEntry {
@@ -314,20 +277,11 @@ export interface OutboxEntry {
   call: OutboxCall;
 }
 
-/** What a part does with the calls in its outbox: makes one, and settles its answer in the transaction that removes the call. */
 export interface Carrier<A> {
-  /** A throw means that the target could not be reached. */
   carry(owner: string, entry: OutboxEntry): Promise<A>;
   settle(owner: string, entry: OutboxEntry, answer: A): void;
 }
 
-/**
- * The outbox (rule S-6). A part writes a call in the transaction of its own change. The calls from
- * one owner to one target are carried in the order they were written, and one at a time: a call
- * waits until each earlier one to that target has returned, and a call that one attempt holds is
- * not tried by another. A call that cannot be made stops the calls after it to that target until
- * the next attempt, which cleanup makes at the latest.
- */
 export function outboxOn<A>(sql: Sql, carrier: Carrier<A>) {
   const running = new Map<string, Promise<void>>();
   const awaited = new Map<number, { answer: A } | null>();
@@ -352,7 +306,6 @@ export function outboxOn<A>(sql: Sql, carrier: Carrier<A>) {
     }
   }
 
-  /** Carries what waits from owner to target, after the attempt that holds those calls now. */
   function carryTo(owner: string, target: AccountId): Promise<void> {
     const key = `${owner} ${target}`;
     const turn = (running.get(key) ?? Promise.resolve()).then(() => drain(owner, target));
@@ -376,7 +329,6 @@ export function outboxOn<A>(sql: Sql, carrier: Carrier<A>) {
     async carryAll(owner: string): Promise<void> {
       for (const { target } of sql.all<{ target: AccountId }>("SELECT DISTINCT target FROM outbox WHERE owner = ?", owner)) await carryTo(owner, target);
     },
-    /** Carries a call whose answer its part waits for. null when the call still waits. */
     async answerTo(owner: string, entry: OutboxEntry): Promise<{ answer: A } | null> {
       awaited.set(entry.seq, null);
       try {
@@ -544,9 +496,6 @@ export function agentView(email: string, agent: Pick<Agent, "device" | "name" | 
     deviceDefault: agent.device_default === 1,
   };
 }
-
-// The answers about who exists are views of an identity copy: the mailbox gives them to an
-// agent, and the directory to the person.
 
 const agentViews = (copy: Identity) => copy.agents.map((agent) => agentView(copy.account.email, agent));
 
