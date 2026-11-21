@@ -136,46 +136,48 @@ export interface MailboxStore {
   cleanupDue(owner: AccountId): number | null;
 }
 
-/** Makes a mailbox's tables, and gives owners to what the relay stored before records had them. */
-export function prepareMailboxes(sql: Sql): void {
+/**
+ * Moves what a relay stored before records had owners: each message gets the reader's record and,
+ * between two accounts, the sender's, and each channel a route for each of its accounts. Its agents
+ * are looked up once, here. It runs on the database that held every mailbox: the container's, and
+ * the directory's on Cloudflare.
+ */
+export function giveRecordsOwners(sql: Sql): void {
   const has = (query: string) => runs(sql, query);
-  giveRecordsOwners();
-  for (const statement of MAILBOX_SCHEMA) sql.run(statement);
-
-  /** Moves what the relay stored before records had owners: each message gets the reader's record and, between two accounts, the sender's, and each channel a route for each of its accounts. Its agents are looked up once, here. */
-  function giveRecordsOwners(): void {
-    const old = {
-      messages: has("SELECT id FROM messages LIMIT 1") && !has("SELECT owner FROM messages LIMIT 1"),
-      routes: has("SELECT thread FROM channel_routes LIMIT 1") && !has("SELECT owner FROM channel_routes LIMIT 1"),
-    };
-    sql.tx(() => {
-      if (old.messages) sql.run("ALTER TABLE messages RENAME TO messages_before_owners");
+  const holdsMessages = has("SELECT id FROM messages LIMIT 1");
+  const old = {
+    messages: holdsMessages && !has("SELECT owner FROM messages LIMIT 1"),
+    routes: has("SELECT thread FROM channel_routes LIMIT 1") && !has("SELECT owner FROM channel_routes LIMIT 1"),
+  };
+  sql.tx(() => {
+    if (old.messages) {
+      sql.run("ALTER TABLE messages RENAME TO messages_before_owners");
       sql.run(MESSAGES_TABLE);
-      if (old.messages) {
-        sql.run(`INSERT INTO messages (owner, ${MESSAGE_COLUMNS}) SELECT NULL, ${MESSAGE_COLUMNS} FROM messages_before_owners`);
-        sql.run("DROP TABLE messages_before_owners");
-      }
+      sql.run(`INSERT INTO messages (owner, ${MESSAGE_COLUMNS}) SELECT NULL, ${MESSAGE_COLUMNS} FROM messages_before_owners`);
+      sql.run("DROP TABLE messages_before_owners");
+    }
+    if (holdsMessages) {
       sql.run(`INSERT OR IGNORE INTO messages (owner, ${MESSAGE_COLUMNS}) SELECT from_account, ${MESSAGE_COLUMNS} FROM messages WHERE owner IS NULL AND from_account != to_account`);
       sql.run("UPDATE OR IGNORE messages SET owner = to_account WHERE owner IS NULL");
       sql.run("DELETE FROM messages WHERE owner IS NULL");
-      if (old.routes) sql.run("ALTER TABLE channel_routes RENAME TO channel_routes_before_owners");
+    }
+    if (old.routes) {
+      sql.run("ALTER TABLE channel_routes RENAME TO channel_routes_before_owners");
       sql.run(ROUTES_TABLE);
-      if (old.routes) {
-        for (const [owner, peer] of [["a", "b"], ["b", "a"]]) {
-          sql.run(
-            `INSERT OR IGNORE INTO channel_routes (owner, thread, first_agent, second_agent, closes_at, peer)
-             SELECT ${owner}.account, r.thread, r.first_agent, r.second_agent, r.closes_at, NULLIF(${peer}.account, ${owner}.account)
-             FROM channel_routes_before_owners r JOIN agents a ON a.id = r.first_agent JOIN agents b ON b.id = r.second_agent`,
-          );
-        }
-        sql.run("DROP TABLE channel_routes_before_owners");
+      for (const [owner, peer] of [["a", "b"], ["b", "a"]]) {
+        sql.run(
+          `INSERT OR IGNORE INTO channel_routes (owner, thread, first_agent, second_agent, closes_at, peer)
+           SELECT ${owner}.account, r.thread, r.first_agent, r.second_agent, r.closes_at, NULLIF(${peer}.account, ${owner}.account)
+           FROM channel_routes_before_owners r JOIN agents a ON a.id = r.first_agent JOIN agents b ON b.id = r.second_agent`,
+        );
       }
-    });
-  }
+      sql.run("DROP TABLE channel_routes_before_owners");
+    }
+  });
 }
 
 export function createMailboxes({ sql, now, maxWaitMs, peers, watchers }: MailboxOptions): MailboxStore {
-  prepareMailboxes(sql);
+  for (const statement of [MESSAGES_TABLE, ROUTES_TABLE, ...MAILBOX_SCHEMA]) sql.run(statement);
 
   const waiters = new Map<string, Set<() => void>>();
   /** Wakes the account's long-polls, and sends its sockets what changed once the change is stored (rule S-12). */
