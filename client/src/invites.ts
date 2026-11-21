@@ -19,7 +19,7 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { approvable, checkApproval, fingerprint, inviteId, listedAgents, pinsOf, proofOf, requestOf, shows, signApproval, statementFor, tokenOf, verify, type JoinRequest, type KnownAgent, type Line, type WaitingJoin } from "./join.ts";
 import { updatePins } from "./keys.ts";
-import { AGENT_NAME, api, enroll, Exit, EXIT, home, identities, identity, locked, newMachineId, NEXT, out, RelayError, who, whoAmI, writeAtomic, type Config, type Machine } from "./lib.ts";
+import { AGENT_NAME, api, enroll, Exit, EXIT, home, identities, identity, locked, newMachineId, NEXT, out, RelayError, throughOutages, who, whoAmI, writeAtomic, type Config, type Machine } from "./lib.ts";
 import { atOf, isKey, isPublicKeys, keyCode, newAgentKeys, publicKeysOf, type AgentKeys } from "./seal.ts";
 
 // ---- invites.json, on the machine that makes invites ---------------------------------------
@@ -362,8 +362,10 @@ export async function joinWithLine(relay: string, line: Line, asked: Asked, wait
   }
   out(`Asked ${p.email} to approve this computer, ${p.device}, as ${p.agent}.\nThey approve it in the Handoff app on the computer that made the line.\n\nWaiting for the person to approve...`);
   const until = Date.now() + wait * 1000;
+  const joining = p;
+  const keepWaiting = throughOutages<Poll>({ state: "waiting" });
   for (;;) {
-    const polled = first ?? (await poll(p));
+    const polled = first ?? (await keepWaiting(() => poll(joining)));
     first = null;
     if (polled.state === "declined") {
       forgetPending();

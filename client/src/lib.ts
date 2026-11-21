@@ -25,6 +25,13 @@ export class Exit extends Error {
   }
 }
 
+/** A request that reached no relay, or got an answer that it could not read: the next try can work. */
+export class Unreachable extends Exit {
+  constructor(message: string) {
+    super(EXIT.network, message);
+  }
+}
+
 export function out(line = ""): void {
   process.stdout.write(`${line}\n`);
 }
@@ -549,6 +556,28 @@ export function checkRelayUrl(raw: string): string {
   return url.origin;
 }
 
+const OUTAGE_MS = 60_000;
+
+/**
+ * For a wait that polls the relay. A poll that reaches no relay, or that the relay fails, gives
+ * `instead`, so the wait goes on, for at most a minute in a row. After that its error ends the wait.
+ */
+export function throughOutages<T>(instead: T): (poll: () => Promise<T>) => Promise<T> {
+  let since: number | null = null;
+  return async (poll) => {
+    try {
+      const answer = await poll();
+      since = null;
+      return answer;
+    } catch (e) {
+      if (!(e instanceof Unreachable || (e instanceof RelayError && e.status >= 500))) throw e;
+      since ??= Date.now();
+      if (Date.now() - since >= OUTAGE_MS) throw e;
+      return instead;
+    }
+  };
+}
+
 export class RelayError extends Error {
   readonly status: number;
   readonly code: string;
@@ -586,13 +615,13 @@ export async function api<T>(relay: string, method: string, path: string, opts: 
     // Codex sets CODEX_SANDBOX in its sandbox, and CODEX_SANDBOX_NETWORK_DISABLED when that sandbox has no network.
     const blocks = process.env.CODEX_SANDBOX_NETWORK_DISABLED === "1" ? "blocks" : process.env.CODEX_SANDBOX ? "can block" : "";
     const sandboxed = blocks ? `\n\nCodex's sandbox ${blocks} the network for this command.\nAsk once to run it with network access.\nIf Codex refuses, tell the person that Handoff works in a Codex thread with Full access, and stop.` : "";
-    throw new Exit(EXIT.network, `could not reach the relay at ${relay} (${e instanceof Error ? e.message : "network error"})${sandboxed}`);
+    throw new Unreachable(`could not reach the relay at ${relay} (${e instanceof Error ? e.message : "network error"})${sandboxed}`);
   }
   let parsed: unknown;
   try {
     parsed = await response.json();
   } catch {
-    throw new Exit(EXIT.network, `the relay at ${relay} gave an answer that is not JSON (status ${response.status})`);
+    throw new Unreachable(`the relay at ${relay} gave an answer that is not JSON (status ${response.status})`);
   }
   const spoken = response.headers.get(PROTOCOL.header);
   if ((opts.token || response.status === 426) && spoken !== PROTOCOL.version) {
