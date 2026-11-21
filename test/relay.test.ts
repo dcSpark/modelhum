@@ -2811,6 +2811,19 @@ test("S-6: a call that one attempt holds is not tried by another, so a send and 
   assert.deepEqual([await inboxIds(call, bob), (await call("GET", "/v1/sent?all=1", { token: ana })).body.messages], [[], []], "neither account keeps the message");
 });
 
+test("S-3: a person who signs in shows as verified in the copy of each account that a request for contact from them waits at", async () => {
+  const sql = sqliteSql(":memory:");
+  const before = start({ sql });
+  const ana = await before.join(ANA);
+  const bob = await before.join("bob@acme.test");
+  assert.equal((await before.call("POST", "/v1/contacts", { token: ana, body: { email: "bob@acme.test" } })).status, 202);
+  const { call, now } = start({ sql, clerk });
+  const incoming = async () => (await call("GET", "/v1/contacts", { token: bob })).body.incoming.map((request) => [request.email, request.verified]);
+  assert.deepEqual(await incoming(), [[ANA, false]]);
+  assert.equal((await call("GET", "/v1/person", { token: signedIn(now, ANA) })).status, 200);
+  assert.deepEqual(await incoming(), [[ANA, true]]);
+});
+
 test("P-11: what a removed agent had not read stays undelivered to its sender, also once the two are no longer contacts", async () => {
   const { call, pair } = start();
   const { ana, bob } = await pair();

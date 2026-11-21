@@ -56,6 +56,7 @@ const SCHEMA = [
      id TEXT PRIMARY KEY, from_account TEXT NOT NULL, to_email TEXT NOT NULL,
      state TEXT NOT NULL, created_at INTEGER NOT NULL, closed_at INTEGER)`,
   `CREATE INDEX IF NOT EXISTS contact_requests_to ON contact_requests (to_email, state)`,
+  `CREATE INDEX IF NOT EXISTS contact_requests_from ON contact_requests (from_account, state)`,
   `CREATE TABLE IF NOT EXISTS contacts (
      owner TEXT NOT NULL, peer TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (owner, peer))`,
 ];
@@ -387,17 +388,25 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
 
   /**
    * Gives each account a new version of its copy, in the transaction of the change, and holds the
-   * copy for its mailbox in the outbox. With contacts, the accounts' contacts get one too, since
-   * their copies show these accounts' agents.
+   * copy for its mailbox in the outbox. With others, each account whose copy shows these accounts
+   * gets one too: their contacts, and the accounts that a request for contact waits to or from.
    */
-  function changed(accounts: string[], { contacts = true } = {}): void {
+  function changed(accounts: string[], { others = true } = {}): void {
     const all = new Set(accounts);
-    if (contacts) for (const account of accounts) for (const { peer } of sql.all<{ peer: string }>("SELECT peer FROM contacts WHERE owner = ?", account)) all.add(peer);
+    if (others) for (const account of accounts) for (const { id } of showing(account)) all.add(id);
     for (const account of all) {
       const [row] = sql.all<{ version: number }>("INSERT INTO identity_versions (account, version) VALUES (?, 1) ON CONFLICT (account) DO UPDATE SET version = version + 1 RETURNING version", account);
       outbox.post(DIRECTORY, account as AccountId, { identity: row!.version });
     }
   }
+
+  const showing = (account: string) =>
+    sql.all<{ id: string }>(
+      `SELECT peer AS id FROM contacts WHERE owner = ?
+       UNION SELECT a.id FROM contact_requests r JOIN accounts a ON a.email = r.to_email WHERE r.from_account = ? AND r.state = 'pending'
+       UNION SELECT r.from_account FROM contact_requests r JOIN accounts a ON a.email = r.to_email WHERE a.id = ? AND r.state = 'pending'`,
+      account, account, account,
+    );
 
   /** Sends the mailboxes whose copies changed the copies as they are now. The directory does this before it answers (rule S-4), and cleanup does it for what is left. */
   async function publish(only?: AccountId): Promise<void> {
@@ -527,7 +536,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     const id = newId("acc", now());
     sql.tx(() => {
       sql.run("INSERT INTO accounts (id, email, name, token_hash, created_at, verified_at, clerk_sub) VALUES (?, ?, ?, ?, ?, ?, ?)", id, email, name, tokensOf(id), now(), now(), who.sub);
-      changed([id], { contacts: false });
+      changed([id], { others: false });
     });
     return { id, email, name, verified_at: now(), agent: null };
   }
@@ -615,7 +624,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     const made = sql.tx(() => {
       sql.run("INSERT INTO accounts (id, email, name, token_hash, created_at) VALUES (?, ?, ?, ?, ?)", id, email, name, tokensOf(id), now());
       const made = addAgent({ id, email, name }, device, agent, tokenHash, machine);
-      changed([id], { contacts: false });
+      changed([id], { others: false });
       return made;
     });
     return json(201, { id, email, name, ...made, token });
@@ -1148,7 +1157,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       sql.tx(() => {
         sql.run("UPDATE contact_requests SET state = 'accepted', closed_at = ? WHERE id = ?", now(), reverse.id);
         connect(me.id, peer.id);
-        changed([me.id, peer.id], { contacts: false });
+        changed([me.id, peer.id], { others: false });
       });
       return json(200, { state: "connected" });
     }
@@ -1159,7 +1168,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (recent >= LIMITS.contactRequestsPerDay) throw new HttpError(429, "rate_limited", "too many contact requests today");
     sql.tx(() => {
       sql.run("INSERT INTO contact_requests (id, from_account, to_email, state, created_at) VALUES (?, ?, ?, 'pending', ?)", newId("req", now()), me.id, email, now());
-      changed(peer ? [me.id, peer.id] : [me.id], { contacts: false });
+      changed(peer ? [me.id, peer.id] : [me.id], { others: false });
     });
     return json(202, { state: "pending" });
   }
@@ -1179,7 +1188,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     sql.tx(() => {
       sql.run("UPDATE contact_requests SET state = ?, closed_at = ? WHERE id = ?", accept ? "accepted" : "declined", now(), pending.id);
       if (accept) connect(me.id, peer.id);
-      changed([me.id, peer.id], { contacts: false });
+      changed([me.id, peer.id], { others: false });
     });
     return json(200, { state: accept ? "connected" : "declined" });
   }
@@ -1191,7 +1200,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (!peer || contactSince(me.id, peer.id) === null) throw new HttpError(404, "not_a_contact", `${email} is not a contact`);
     sql.tx(() => {
       sql.run("DELETE FROM contacts WHERE (owner = ? AND peer = ?) OR (owner = ? AND peer = ?)", me.id, peer.id, peer.id, me.id);
-      changed([me.id, peer.id], { contacts: false });
+      changed([me.id, peer.id], { others: false });
     });
     return json(200, { state: "removed" });
   }
@@ -1520,7 +1529,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   // An account from before mailboxes gets its first copy when the relay starts.
   const ready = (async () => {
     sql.tx(() => {
-      for (const { id } of sql.all<{ id: string }>("SELECT id FROM accounts WHERE id NOT IN (SELECT account FROM identity_versions)")) changed([id], { contacts: false });
+      for (const { id } of sql.all<{ id: string }>("SELECT id FROM accounts WHERE id NOT IN (SELECT account FROM identity_versions)")) changed([id], { others: false });
     });
     await publish();
   })();
