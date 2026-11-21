@@ -80,6 +80,7 @@ export function keysBody(): { box: string; json: string } {
 }
 
 let refusedStreams = 0;
+const REQUEST_TIMEOUT_MS = 30_000;
 
 function client(base: URL): { call: Call; close: () => void } {
   if (base.protocol !== "https:") {
@@ -90,7 +91,7 @@ function client(base: URL): { call: Call; close: () => void } {
         const finish = (status: number, text: string) => resolve({ status, ms: performance.now() - started, text });
         const request = http.request(
           {
-            hostname: base.hostname, port: base.port, path, method, agent, timeout: 30_000,
+            hostname: base.hostname, port: base.port, path, method, agent, timeout: REQUEST_TIMEOUT_MS,
             headers: { ...headers, ...(body === null ? {} : { "content-type": "application/json", "content-length": Buffer.byteLength(body) }) },
           },
           (response) => {
@@ -137,7 +138,7 @@ function client(base: URL): { call: Call; close: () => void } {
   };
   // RFC 9113, section 8.7: a stream that the server refused with REFUSED_STREAM was not
   // processed, so it may be sent again. Cloudflare refuses streams while it closes a connection.
-  const once = (method: string, path: string, headers: Record<string, string>, body: string | null): Promise<Answer & { refused?: true }> =>
+  const once = (method: string, path: string, headers: Record<string, string>, body: string | null, timeoutMs: number): Promise<Answer & { refused?: true }> =>
     new Promise((resolve) => {
       const started = performance.now();
       const session = pick();
@@ -171,17 +172,21 @@ function client(base: URL): { call: Call; close: () => void } {
         finish(0, e.code ?? e.message);
       });
       stream.on("close", () => finish(0, "closed"));
-      stream.setTimeout(30_000, () => {
+      stream.setTimeout(timeoutMs, () => {
         finish(0, "timeout");
         stream.close(http2.constants.NGHTTP2_CANCEL);
       });
       stream.end(body ?? undefined);
     });
+  // Both tries share one deadline, so that a step's drain sees every answer.
   const call: Call = async (method, path, headers, body) => {
-    const first = await once(method, path, headers, body);
+    const deadline = performance.now() + REQUEST_TIMEOUT_MS;
+    const first = await once(method, path, headers, body, REQUEST_TIMEOUT_MS);
     if (!first.refused) return first;
     refusedStreams++;
-    const again = await once(method, path, headers, body);
+    const left = Math.floor(deadline - performance.now());
+    if (left <= 0) return { status: 0, ms: first.ms, text: "timeout" };
+    const again = await once(method, path, headers, body, left);
     return { status: again.status, ms: first.ms + again.ms, text: again.text };
   };
   return { call, close: () => [...sessions].forEach((s) => s.link.close()) };
@@ -340,7 +345,7 @@ export async function runLoad(options: LoadOptions): Promise<Step[]> {
       sending = false;
       const sendSeconds = (performance.now() - start) / 1000;
       const drainStart = performance.now();
-      while (done < sent && performance.now() - drainStart < 35_000) await new Promise((r) => setTimeout(r, 20));
+      while (done < sent && performance.now() - drainStart < REQUEST_TIMEOUT_MS + 5_000) await new Promise((r) => setTimeout(r, 20));
       times.sort((a, b) => a - b);
       const ok = statuses[expected] ?? 0;
       return {
