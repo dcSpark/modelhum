@@ -9,16 +9,46 @@ declare module "*.ps1" {
   export default text;
 }
 
+// The globals of the Workers runtime that the relay uses, beside Node's.
+declare class WebSocketPair {
+  0: import("cloudflare:workers").HibernatableWebSocket;
+  1: import("cloudflare:workers").HibernatableWebSocket;
+}
+
+declare class WebSocketRequestResponsePair {
+  constructor(request: string, response: string);
+}
+
+interface ResponseInit {
+  webSocket?: import("cloudflare:workers").HibernatableWebSocket;
+}
+
 declare module "cloudflare:workers" {
   export interface SqlStorageCursor {
     toArray(): Record<string, unknown>[];
   }
 
+  /** A WebSocket of the Workers runtime, with what the hibernation API adds to it. */
+  export interface HibernatableWebSocket {
+    readonly readyState: number;
+    accept(): void;
+    send(message: string): void;
+    close(code?: number, reason?: string): void;
+    serializeAttachment(value: unknown): void;
+    deserializeAttachment(): unknown;
+  }
+
   export interface DurableObjectState {
+    readonly id: DurableObjectId;
     readonly storage: {
       readonly sql: { exec(query: string, ...bindings: (string | number | null)[]): SqlStorageCursor };
       transactionSync<T>(closure: () => T): T;
+      getAlarm(): Promise<number | null>;
+      setAlarm(scheduledTime: number): Promise<void>;
     };
+    acceptWebSocket(ws: HibernatableWebSocket, tags?: string[]): void;
+    getWebSockets(tag?: string): HibernatableWebSocket[];
+    setWebSocketAutoResponse(pair: WebSocketRequestResponsePair): void;
   }
 
   export abstract class DurableObject<Env = unknown> {
@@ -28,6 +58,8 @@ declare module "cloudflare:workers" {
   }
 
   export interface DurableObjectId {
+    /** The name that idFromName was given, also inside the object. */
+    readonly name?: string;
     toString(): string;
   }
 
