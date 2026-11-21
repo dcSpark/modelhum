@@ -43,6 +43,10 @@ function machine(device: string) {
     HANDOFF_RELAY: address,
     HANDOFF_OPEN_FILE: join(root, `${device}-asked.log`),
     HANDOFF_NOTIFY_LOG: join(root, `${device}-notifications.log`),
+    // A send starts the watcher as a service of the person's own login session, under the name
+    // that their real watcher has, so the fixture only writes its definition, as test/harness.ts does.
+    HANDOFF_SERVICE_DRY_RUN: "1",
+    HANDOFF_AUTO_UPDATE: "off",
     NODE_NO_WARNINGS: "1",
   };
   const run = (agent: string | null, args: string[], stdin = "", extra: Record<string, string> = {}, cwd?: string): Promise<string> =>
