@@ -958,6 +958,7 @@ export function createRelay(opts: RelayOptions): Relay {
       state: row.read_at !== null ? "read" : row.to_agent !== null && reader?.here !== 1 ? "undelivered" : row.delivered_at !== null ? "delivered" : "queued",
       toYou: receives(row, viewer),
       contactSince: own ? null : contactSince(viewer.id, viewer.id === row.to_account ? row.from_account : row.to_account),
+      channel: sql.all("SELECT 1 FROM channel_routes WHERE thread = ?", row.thread).length > 0,
     };
   }
 
@@ -1899,9 +1900,10 @@ export function createRelay(opts: RelayOptions): Relay {
   //             machine has yet to take a device name.
   //   SIDE    = { email, name, device, agent, address, verified }
   //             device and agent are null, and address is the email, when the agent is unknown.
-  //   MESSAGE = { id, thread, re, bytes, at, from: SIDE, to: SIDE, state, toYou, contactSince }
+  //   MESSAGE = { id, thread, re, bytes, at, from: SIDE, to: SIDE, state, toYou, contactSince, channel }
   //             state is queued, delivered, read, or undelivered. bytes is the size of the
   //             encrypted title and text. The addresses in from and to are those of today.
+  //             channel says that the thread is a channel between two agents (rule A-21).
   //   KEYS    = { sign, box }
   //             an agent's two public keys, each 32 bytes in base64url.
   //   STATEMENT = { at, signature }

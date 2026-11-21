@@ -31,6 +31,7 @@ interface Item {
   thread: string;
   from: string;
   at: number;
+  channel: boolean;
 }
 
 interface Snapshot {
@@ -96,11 +97,12 @@ function alive(pid: number): boolean {
 
 const SENDER = /^[a-z0-9._+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?){0,2}$/;
 
-const itemOf = (raw: { id: string; thread?: unknown; from?: unknown; at: unknown }): Item => ({
+const itemOf = (raw: { id: string; thread?: unknown; from?: unknown; at: unknown; channel?: unknown }): Item => ({
   id: raw.id,
   thread: typeof raw.thread === "string" && THREAD_ID.test(raw.thread) ? raw.thread : "",
   from: typeof raw.from === "string" && SENDER.test(raw.from) ? raw.from : "",
   at: Number(raw.at) || 0,
+  channel: raw.channel === true,
 });
 
 const toItems = (messages: MessageInfo[]): Item[] => messages.filter((m) => MESSAGE_ID.test(m.id)).map((m) => itemOf({ ...m, from: m.from?.address }));
@@ -241,7 +243,9 @@ async function runWatcher(once: boolean): Promise<void> {
     state.heartbeat = Date.now();
     writeAtomic(watchFile(), JSON.stringify(state));
     if (fresh.length > 0 || freshRequests > 0) {
-      const shown = desktopNotify(describe(fresh, freshRequests));
+      const ends = loadEnds();
+      const offered = fresh.filter((i) => i.channel && !ends.some((end) => end.channel === i.thread)).length;
+      const shown = desktopNotify(`${describe(fresh, freshRequests)}${offered > 0 ? `. Connect an AI session to ${offered === 1 ? "it" : "them"} in Handoff` : ""}`);
       if (once) notifying.push(shown);
     }
     return !before || fresh.length > 0 || now.requests > before.requests;

@@ -88,6 +88,8 @@ function printInbox(result: InboxListing, seen: (message: MessageInfo) => Sight)
   }
   const left = result.messages.filter((m) => seen(m) === "hidden").length;
   if (left > 0) out(`Left out ${plural(left, "message")} on a channel that another session of this agent holds.`);
+  const offered = result.messages.filter((m) => seen(m) === "offered").length;
+  if (offered > 0) out(`Left out ${plural(offered, "message")} on a channel that no session holds yet.\nThe person connects a session to it in the Handoff app.`);
   if (messages.length > 0) out("\nTo read one, run:\n  handoff read <message-id>");
   if (requests > 0) out(`\n${plural(requests, "contact request")} waiting.\nTo see them, run:\n  handoff contacts`);
 }
@@ -580,11 +582,20 @@ async function send(args: Args): Promise<void> {
   const draft = { title, body, allowed: new Set(args.flags.get("allow") ?? []) };
   const newAgent = flag(args, "new-agent") === "true";
   const end = given === undefined && re === null ? await channelToSend(config, channel, usage) : null;
-  const sent = await deliver(config, draft, end ? { to: end.peer, re: end.last, thread: end.channel, channel: "resume", peerKeys: end.peerKeys, newAgent } : { to: given === undefined ? undefined : addressGiven(config, given, usage), re, newAgent });
-  await noteSent(config, sessionHere(), sent);
-  out(`Sent message ${sent.id} to ${sent.to} ${end ? "on the channel" : "in thread"} ${sent.thread}.\n`);
-  out("To see whether it arrived, run:\n  handoff inbox --sent");
-  if (end) out(`To wait for the reply, run:\n  handoff inbox --wait 600 --channel ${end.channel}`);
+  const to = given === undefined ? undefined : addressGiven(config, given, usage);
+  // A new conversation with another person is a channel, which this session holds (rule A-21).
+  const opens = to !== undefined && re === null && (to.split("/")[0] ?? "").toLowerCase() !== config.email.toLowerCase();
+  const sent = await deliver(config, draft, end ? { to: end.peer, re: end.last, thread: end.channel, channel: "resume", peerKeys: end.peerKeys, newAgent } : { to, re, newAgent, channel: opens ? "join" : undefined });
+  const session = sessionHere();
+  // A command that runs in no AI program, as at a terminal, keeps no end, so no session holds the channel until the person connects one.
+  const holds = opens && harness() !== null;
+  if (holds) await updateEnds((ends) => void ends.push({ channel: sent.thread, owner: config.keys.sign.public, session, folder: folderHere(), peer: null, last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
+  await noteSent(config, session, sent);
+  out(`Sent message ${sent.id} to ${sent.to} ${end || opens ? "on the channel" : "in thread"} ${sent.thread}.`);
+  if (holds) out(`It opened the channel.\n${holding(config.agent, session)}\nThe reply comes to this end after the other person connects one of their AI sessions to it.`);
+  else if (opens) out("It opened the channel, which no AI session here holds, because this command runs in none.\nWhen the answer comes, the Handoff app offers the channel to a session.");
+  out("\nTo see whether it arrived, run:\n  handoff inbox --sent");
+  if (end || holds) out(`To wait for the reply, run:\n  handoff inbox --wait 600 --channel ${sent.thread}`);
 }
 
 async function channelToSend(config: Config, channel: string | undefined, usage: string): Promise<{ channel: string; peer: string; last: string; peerKeys?: PublicKeys }> {
@@ -752,6 +763,7 @@ async function connectToChannel(args: Args): Promise<void> {
       out(moved.peer ? `It talks with ${moved.peer}.` : `No other session has connected to it yet.\nThe other session connects with:\n  handoff connect-to-channel ${me} ${channel}`);
       return;
     }
+    if (await takeOffered(config, channel, other, session)) return;
   }
   const program = harness();
   const draft = {
@@ -783,6 +795,36 @@ async function connectToChannel(args: Args): Promise<void> {
   const with_ = other === me ? "another session of this agent" : sent.to;
   out(`Connected to the channel ${channel}, with ${with_}.\n${holding(config.agent, session)}\n`);
   out(`On this channel, handoff send with no --to goes to the other end.\nTo listen for its messages, run:\n  handoff inbox --wait 600 --channel ${channel}`);
+}
+
+/** Holds the end of a channel that a message from `other` opened, here, as a message to this agent or to another agent on this machine shows. */
+async function takeOffered(config: Config, channel: string, other: string, session: string | null): Promise<boolean> {
+  const from = (m: MessageInfo) => m.thread === channel && m.channel && m.toYou && m.from.address.toLowerCase() === other.toLowerCase();
+  const waiting = (await listInbox(config.relay, config.token, { all: true })).messages.filter(from);
+  if (waiting.length === 0) {
+    const machine = await settle();
+    if (!machine) return false;
+    const offeredTo = (agent: Config) => agent.agent !== config.agent && endsOf(loadEnds(), channel, agent).length === 0;
+    for (const agent of identities(machine).filter(offeredTo)) {
+      const theirs = (await listInbox(agent.relay, agent.token, { all: true })).messages.find(from);
+      if (!theirs) continue;
+      const program = machine.agents[agent.agent]?.for;
+      const name = program ? (PROGRAMS[program] ?? program) : `the agent ${agent.agent}`;
+      out(`The channel ${channel} came with a message for ${theirs.to.address}, which is ${name} on this computer.`);
+      throw new Exit(EXIT.refused, `only ${name} can read that message.\nPaste the line into a session of ${name}.`);
+    }
+    return false;
+  }
+  const newest = waiting.reduce((a, b) => (Number(b.at) > Number(a.at) ? b : a));
+  await updateEnds((ends) => {
+    const there = endsOf(ends, channel, config)[0];
+    if (there) Object.assign(there, { session, folder: folderHere(), at: Date.now() });
+    else ends.push({ channel, owner: config.keys.sign.public, session, folder: folderHere(), peer: other, last: newest.id, lastAt: Number(newest.at) || 0, at: Date.now(), sent: [], role: "joined" });
+  });
+  const unread = waiting.filter((m) => m.state !== "read").length;
+  out(`Connected to the channel ${channel}, with ${other}.\n${holding(config.agent, session)}\n`);
+  out(`On this channel, handoff send with no --to goes to the other end.\n${unread > 0 ? `${plural(unread, "message")} on it ${unread === 1 ? "waits" : "wait"} for this session.\n` : ""}To read ${unread === 1 ? "it" : "them"}, run:\n  handoff inbox`);
+  return true;
 }
 
 async function joinedMessage(config: Config, channel: string, peer: string, id: string): Promise<Awaited<ReturnType<typeof deliver>> | null> {
@@ -1005,6 +1047,11 @@ async function read(args: Args): Promise<void> {
   if (seen === "mine") {
     out(`Message ${id} is one that this session sent on the channel ${m.thread}, to the other session of this agent.\nNothing of it was shown, and it stays unread for that session.`);
     throw new Exit(EXIT.refused, "a message on a channel is for the session at its other end");
+  }
+  if (seen === "offered") {
+    out(`Message ${id} is on the channel ${m.thread}, which no session holds yet.\nNothing of it was shown, and it stays unread.`);
+    out("\nThe person connects a session to it with the line that the Handoff app shows.");
+    throw new Exit(EXIT.refused, "a message on a channel is for the session that the person connects");
   }
   if (seen === "hidden") {
     out(`Message ${id} is on the channel ${m.thread}, which another session of this agent holds.\nNothing of it was shown, and it stays unread.`);

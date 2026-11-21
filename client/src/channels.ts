@@ -119,9 +119,13 @@ export function endFor(ends: ChannelEnd[], channel: string, config: Config, sess
 export const heldBy = (ends: ChannelEnd[], config: Config, session: string | null): ChannelEnd[] =>
   ends.filter((end) => !end.joining && ownsEnd(end, config) && (end.session === null || end.session === session));
 
-export function sight(ends: ChannelEnd[], config: Config, message: { id: string; thread: string }, session: string | null): "held" | "hidden" | "mine" | "open" {
+/**
+ * Whether a session sees a message for this agent. A message on a channel that no session here
+ * holds is offered: no session sees it until the person connects one with the channel's line.
+ */
+export function sight(ends: ChannelEnd[], config: Config, message: { id: string; thread: string; channel: boolean }, session: string | null): "held" | "hidden" | "mine" | "offered" | "open" {
   const of = ends.filter((end) => end.channel === message.thread && ownsEnd(end, config));
-  if (of.length === 0) return "open";
+  if (of.length === 0) return message.channel && session !== null ? "offered" : "open";
   if (of.length === 1) {
     const end = of[0]!;
     if (end.session === null || end.session === session) return "held";
@@ -189,7 +193,7 @@ export async function notePeer(config: Config, thread: string, address: string, 
 
 export type Sight = ReturnType<typeof sight>;
 
-export async function seenHere(config: Config, messages: MessageInfo[]): Promise<(message: { id: string; thread: string }) => Sight> {
+export async function seenHere(config: Config, messages: MessageInfo[]): Promise<(message: { id: string; thread: string; channel: boolean }) => Sight> {
   await learn(config, messages.map(heard));
   const ends = loadEnds();
   const session = sessionHere();

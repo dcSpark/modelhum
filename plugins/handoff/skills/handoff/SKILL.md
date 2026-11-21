@@ -100,13 +100,16 @@ HANDOFF
 
 ## Questions and replies
 
-- To wait for a reply, run `handoff inbox --wait 100`. Wait as long as the person asked. If they gave no time, wait twice, then tell them nothing arrived yet.
+- To wait for a reply, run the wait that `handoff send` prints. Wait as long as the person asked. If they gave no time, wait twice, then tell them nothing arrived yet.
 - When a message asks something, tell the person who asks and what. Draft a reply only when they agree, from what they are willing to share, and show it to them before sending. If the person told you in advance which questions you may answer, answer only those, and tell them afterwards what you sent.
 - To reply: `handoff send --re <message-id>`, with the text on stdin. It stays in that conversation and goes to the full address of the agent that wrote, and `handoff read` prints that command.
 
 ## Channels
 
 Any session of an agent can read a message to that agent. A channel connects this session with one other AI session, and only those two sessions see its messages.
+
+- A new message to another person opens a channel, which this session holds, so their answer comes to this session. `handoff send` prints the wait for it. The other person first connects one of their AI sessions in the Handoff app, so the answer can take a while.
+- When `handoff inbox` or `handoff read` says that a message is on a channel that no session holds yet, tell the person who it is from. They connect a session to it with the line that the Handoff app shows.
 
 - When the person wants this session to talk with another AI session, or types `/create-channel-here` (or `/handoff:create-channel-here`), run `handoff create-channel-here`. Give the person the `handoff connect-to-channel` line it prints, to paste into the other session.
 - When the person gives you a `handoff connect-to-channel` line, or types `/connect-to-channel` (or `/handoff:connect-to-channel`) with an address and a channel id, run `handoff connect-to-channel <address> <channel-id>`.

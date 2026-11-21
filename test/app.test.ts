@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { AppModel, channelList, isOlder, menuLines, menuList } from "../app/src/model.ts";
+import { AppModel, channelList, findChannel, isOlder, menuLines, menuList, sideAI } from "../app/src/model.ts";
 import type { ChannelEnd, ClientStatus, Conversation, JoinRequest, Side } from "../app/src/types.ts";
 import type { Tray } from "../app/src/backend.ts";
 import { doInNode, fakeClerk, standIn, windowBuilt, windowServer, type WindowServer } from "./app-backend.ts";
@@ -455,13 +455,15 @@ test("conversations: the app shows what this computer's agents exchanged, decryp
     ["Bob Lee", 2, 1, "", "They were migrated by hand.", false],
   ]);
   assert.equal(seen.unread, 3);
-  // The tray's menu lists each unread conversation in one short line: who, the first
-  // line of the newest message, and how long ago. Nothing a held message's sender wrote shows.
-  assert.deepEqual(seen.menu.slice(0, 4).map((line) => line.replace(/ · (now|\d+[mhd])$/, " · <age>")), [
+  // Ana's message to Bob opened a channel, which Claude Code holds, so the menu lists it with the channels.
+  // It lists each other unread conversation in one short line: who, the first line of the newest
+  // message, and how long ago. Nothing a held message's sender wrote shows.
+  assert.deepEqual(seen.menu.slice(0, 5).map((line) => line.replace(/ · (now|just now|\d+[mhd]|\d+[mhd] ago)$/, " · <age>")), [
+    "[active] Claude Code ↔ main · ana ↔ bob · Bob Lee",
+    "Waits for Claude Code · They were migrated by hand. · <age>",
     "Unread",
     "Bob Lee: Can't be shown · <age>",
     "Claude Code ↔ Codex: between Ana's own agents · <age>",
-    "Bob Lee: They were migrated by hand. · <age>",
   ]);
   const thread = await press(ana, "", "thread", seen.conversations[2]!.id);
   assert.deepEqual(thread.messages.map((m) => [m.from, m.to, m.title, m.text, m.incoming, m.encrypted, m.held]), [
@@ -699,6 +701,23 @@ test("the tray's menu: each channel that is not closed has a row with its dot an
     "Waits for the other AI to connect",
     "2 more in Handoff…",
   ]);
+});
+
+test("Channels and the tray: a channel that another person's message opened waits for a session here, and names the AI and computer it went to", () => {
+  const now = Date.UTC(2026, 10, 20, 12);
+  const minute = 60_000;
+  const side = (email: string, name: string, device: string, agent: string): Side => ({ email, name, device, agent, address: `${email}/${device}/${agent}`, verified: true });
+  const [codex, bob] = [side("ana@acme.test", "Ana", "studio", "codex"), side("bob@acme.test", "Bob Lee", "laptop", "main")];
+  const line = `handoff connect-to-channel ${bob.address} thr_o`;
+  const offered: ChannelEnd = { id: "thr_o", agent: "codex", address: codex.address, peer: bob.address, role: "offered", opened: now - 5 * minute, closesAt: null, closed: false, line, session: null, folder: null };
+  const conversation: Conversation = {
+    id: "thr_o", messages: 1, unread: 1, channel: true, started: now - 5 * minute,
+    last: { id: "msg_o", thread: "thr_o", at: now - 5 * minute, state: "delivered", from: bob, to: codex, incoming: true, encrypted: true, client: "dev", content: { title: "Retry worker", text: "Can you review it?" } },
+  };
+  const list = channelList([offered], [conversation], new Map([[codex.address, "codex"]]), now);
+  const channel = findChannel(list, "thr_o")!;
+  assert.deepEqual([channel.state, channel.offered, channel.line, sideAI(channel.opener), sideAI(channel.joiner!), channel.joiner!.device, channel.joiner!.here], ["waiting", true, line, "main", "Codex", "studio", true]);
+  assert.deepEqual(menuLines(menuList(list, [], [], { kind: "available", latest: "9.9.9" }, now)), ["[waiting] main ↔ Codex · laptop · Bob Lee ↔ studio", "Connect a Codex session to read it"]);
 });
 
 test("settings: the switches change this computer through the client", { skip }, async () => {
