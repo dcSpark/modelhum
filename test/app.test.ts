@@ -641,8 +641,9 @@ test("the tray's menu: each channel that is not closed has a row with its dot an
     id, messages: 3, unread, channel, started: at - hour,
     last: { id: `msg_${id}`, thread: id, at, state: "delivered", from, to, incoming: to.email === "ana@acme.test", encrypted: true, client: "dev", content: { title, text } },
   });
-  const end = (id: string, mine: Side, peer: Side | null, role: "opened" | "joined", opened: number, closed = false): ChannelEnd => ({
+  const end = (id: string, mine: Side, peer: Side | null, role: "opened" | "joined", opened: number, closed = false, held: { session?: string; folder?: string } = {}): ChannelEnd => ({
     id, agent: mine.agent!, address: mine.address, peer: peer?.address ?? null, role, opened, closesAt: closed ? now - minute : null, closed, line: peer ? null : `handoff connect-to-channel ${mine.address} ${id}`,
+    session: held.session ?? null, folder: held.folder ?? null,
   });
   const joins: JoinRequest[] = [
     // A computer that asks with a line made here, and one whose line another computer made.
@@ -651,12 +652,14 @@ test("the tray's menu: each channel that is not closed has a row with its dot an
   ];
   const menu = (ends: ChannelEnd[], conversations: Conversation[]) => menuList(channelList(ends, conversations, programs, now), [], joins, { kind: "available", latest: "9.9.9" }, now);
 
-  // Both ends of the first channel are on this computer. Its newest message has a title, which shows, and not its path.
+  // Both ends of the first channel are on this computer, so its sessions tell them apart: by the name that the
+  // program gave one, and by the folder of the other, which has none. Its newest message has a title, which shows, and not its path.
+  // The sessions of a channel with an end on another computer do not show, and its computers do.
   const ends = [
-    end("thr_1", claude, codex, "opened", now - 2 * hour),
-    end("thr_1", codex, claude, "joined", now - 2 * hour),
-    end("thr_w", claude, null, "opened", now - 20 * minute),
-    end("thr_2", claude, grok, "joined", now - 5 * day),
+    end("thr_1", claude, codex, "opened", now - 2 * hour, false, { session: "Fix the relay", folder: "~/src/relay" }),
+    end("thr_1", codex, claude, "joined", now - 2 * hour, false, { folder: "~/src/notes" }),
+    end("thr_w", claude, null, "opened", now - 20 * minute, false, { session: "Deploy the worker" }),
+    end("thr_2", claude, grok, "joined", now - 5 * day, false, { session: "Retries" }),
     end("thr_c", claude, codex, "opened", now - hour, true),
   ];
   const conversations = [
@@ -668,9 +671,9 @@ test("the tray's menu: each channel that is not closed has a row with its dot an
   ];
   const list = menu(ends, conversations);
   assert.deepEqual(menuLines(list), [
-    "[active] Claude Code ↔ Codex",
+    "[active] Claude Code ↔ Codex · Fix the relay ↔ notes",
     "Waits for Claude Code · Review notes · 31m ago",
-    "[waiting] Claude Code",
+    "[waiting] Claude Code · Deploy the worker",
     "Waits for the other AI to connect",
     "[idle] Grok ↔ Claude Code · vm ↔ studio",
     "Idle · Can we move the retries out of… · 2d ago",
@@ -690,9 +693,9 @@ test("the tray's menu: each channel that is not closed has a row with its dot an
   assert.deepEqual(menuLines(more).slice(0, 7), [
     "[active] Claude Code ↔ main · studio ↔ laptop · Bob Lee",
     "Waits for Bob Lee's main · Done · just now",
-    "[active] Claude Code ↔ Codex",
+    "[active] Claude Code ↔ Codex · Fix the relay ↔ notes",
     "Waits for Claude Code · Review notes · 31m ago",
-    "[waiting] Claude Code",
+    "[waiting] Claude Code · Deploy the worker",
     "Waits for the other AI to connect",
     "2 more in Handoff…",
   ]);
@@ -917,10 +920,17 @@ test("channels: the app groups this computer's channels, closes one, and removes
   const lea = plain.machine("lea");
   await lea.ok(["setup", "--email", "lea@acme.test", "--name", "Lea"], undefined, claude("setup"));
   await lea.ok(["agents", "add"], undefined, codex("setup"));
-  // A channel between two of Lea's sessions, and one that waits for its other side.
-  const [, address, open] = line.exec(await lea.ok(["create-channel-here"], undefined, claude("left")))!;
-  await lea.ok(["connect-to-channel", address!, open!], undefined, codex("right"));
-  const [, , waiting] = line.exec(await lea.ok(["create-channel-here"], undefined, claude("third")))!;
+  // A channel between two of Lea's sessions, and one that waits for its other side. Claude Code named the first session.
+  const work = (folder: string) => {
+    const at = join(lea.userHome, "work", folder);
+    mkdirSync(at, { recursive: true });
+    return at;
+  };
+  mkdirSync(join(lea.userHome, ".claude", "projects", "-work-relay"), { recursive: true });
+  writeFileSync(join(lea.userHome, ".claude", "projects", "-work-relay", "left.jsonl"), `${JSON.stringify({ type: "custom-title", customTitle: "Fix the relay", sessionId: "left" })}\n`);
+  const [, address, open] = line.exec(await lea.ok(["create-channel-here"], undefined, claude("left"), work("relay")))!;
+  await lea.ok(["connect-to-channel", address!, open!], undefined, codex("right"), work("notes"));
+  const [, , waiting] = line.exec(await lea.ok(["create-channel-here"], undefined, claude("third"), work("deploy")))!;
   const ends = (seen: Seen) => seen.channels.map((c) => [c.id, c.agent, c.peer, c.role, c.state]).sort((a, b) => `${a[0]}${a[1]}`.localeCompare(`${b[0]}${b[1]}`));
   const claudeAt = "lea@acme.test/lea/claude", codexAt = "lea@acme.test/lea/codex";
 
@@ -933,10 +943,11 @@ test("channels: the app groups this computer's channels, closes one, and removes
     [waiting, "claude", null, "opened", "waiting"],
   ].sort((a, b) => `${a[0]}${a[1]}`.localeCompare(`${b[0]}${b[1]}`)));
   // The tray's menu has both, in the order of Channels: the active one, which waits for the AI that the connect message went to, then the waiting one.
+  // Each names its sessions: by the name that Claude Code gave one, else by its folder.
   assert.deepEqual(shown.menu.slice(0, 4).map((row) => row.replace(/ · .+ · just now$/, " · … · just now")), [
-    "[active] Claude Code ↔ Codex",
+    "[active] Claude Code ↔ Codex · Fix the relay ↔ notes",
     "Waits for Claude Code · … · just now",
-    "[waiting] Claude Code",
+    "[waiting] Claude Code · deploy",
     "Waits for the other AI to connect",
   ]);
   // Its activity is its messages, with their text, from the client on this computer.
@@ -948,7 +959,7 @@ test("channels: the app groups this computer's channels, closes one, and removes
   const closed = await press(lea, "", "show");
   assert.deepEqual(ends(closed).filter((e) => e[0] === open).map((e) => e[4]), ["closed", "closed"]);
   assert.ok(closed.conversations.some((c) => c.id === open), "a closed channel keeps its messages until they are removed");
-  assert.deepEqual(closed.menu.slice(0, 2), ["[waiting] Claude Code", "Waits for the other AI to connect"]);
+  assert.deepEqual(closed.menu.slice(0, 2), ["[waiting] Claude Code · deploy", "Waits for the other AI to connect"]);
   // Remove from this computer takes its messages away here.
   assert.equal((await press(lea, "", "delete", open!)).conversations.some((c) => c.id === open), false);
 });

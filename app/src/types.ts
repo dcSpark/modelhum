@@ -281,9 +281,13 @@ export interface ChannelEnd {
   closed: boolean;
   /** The line that connects another AI session, while the channel waits for it. */
   line: string | null;
+  /** The name that Claude Code or Codex shows for the session that holds this end, when it has one. */
+  session: string | null;
+  /** The folder that the session worked in when it took this end, with ~ for the home folder. */
+  folder: string | null;
 }
 
-const channelEnd = shape<ChannelEnd>({ id: text, agent: text, address: text, peer: maybe(text), role: text, opened: count, closesAt: maybe(count), closed: flag, line: maybe(text) });
+const channelEnd = shape<ChannelEnd>({ id: text, agent: text, address: text, peer: maybe(text), role: text, opened: count, closesAt: maybe(count), closed: flag, line: maybe(text), session: maybe(text), folder: maybe(text) });
 
 /**
  * The version of Handoff on one of the computers that sent a message here: the one that its

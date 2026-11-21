@@ -372,8 +372,9 @@ export function menuLines(list: MenuList): string[] {
 }
 
 /**
- * A channel's two rows. Its computers show when its two AIs are not on one.
- *   ● Claude Code ↔ Codex
+ * A channel's two rows. Its computers show when its two AIs are not on one, and its sessions when
+ * they are on this one.
+ *   ● Claude Code ↔ Codex · Fix the relay ↔ Review notes
  *     Waits for Claude Code · Review notes · 12m ago
  *   ● Claude Code ↔ Grok · studio ↔ vm
  *     Idle · What Handoff is · 2d ago
@@ -390,7 +391,13 @@ function menuChannel(channel: ChannelItem & { state: TrayDot }, now: number): Me
       : last === null
         ? "No message yet"
         : `${channel.state === "active" ? `Waits for ${answering(channel, last)}` : "Idle"} · ${clipped(headline(last), 32)} · ${ago(last.at, now)}`;
-  return { dot: channel.state, title: apart ? `${channelNames(channel)} · ${channelComputers(channel)}` : channelNames(channel), detail, thread: channel.id };
+  const sessions = channelSessions(channel);
+  const title = apart
+    ? `${channelNames(channel)} · ${channelComputers(channel)}`
+    : sessions === null
+      ? channelNames(channel)
+      : `${channelNames(channel)} · ${sessions.map((name) => clipped(name, 24)).join(" ↔ ")}`;
+  return { dot: channel.state, title, detail, thread: channel.id };
 }
 
 /** The end that the newest message went to, which answers next, as Channels names it. */
@@ -457,11 +464,16 @@ export interface ChannelSide {
   own: boolean;
   /** The other person's name, for an agent of someone else's, when their messages say it. */
   person: string | null;
+  /** Whether this computer holds this end. */
+  here: boolean;
+  /** For an end here: the name that its AI program shows for the session that holds it, and the folder that the session worked in. */
+  session: string | null;
+  folder: string | null;
 }
 
-function channelSide(address: string, program: string | null, ownEmail: string, person: string | null): ChannelSide {
+function channelSide(address: string, program: string | null, ownEmail: string, person: string | null, end: ChannelEnd | null): ChannelSide {
   const [email = address, device = "", ...agent] = address.split("/");
-  return { address, email, device, agent: agent.join("/"), program, own: email.toLowerCase() === ownEmail.toLowerCase(), person };
+  return { address, email, device, agent: agent.join("/"), program, own: email.toLowerCase() === ownEmail.toLowerCase(), person, here: end !== null, session: end?.session ?? null, folder: end?.folder ?? null };
 }
 
 /** The AI of an end, as people call it. */
@@ -495,13 +507,14 @@ function channelItem(ends: ChannelEnd[], conversation: Conversation | null, prog
   const mine = ends.find((end) => end.role === "opened") ?? ends[0]!;
   const ownEmail = mine.address.split("/")[0] ?? "";
   const sides = conversation ? [conversation.last.from, conversation.last.to] : [];
-  const side = (address: string) => {
+  const side = (address: string, end: ChannelEnd | null) => {
     const email = (address.split("/")[0] ?? "").toLowerCase();
     const named = sides.find((s) => s.email.toLowerCase() === email)?.name || null;
-    return channelSide(address, programs.get(address) ?? null, ownEmail, named);
+    return channelSide(address, programs.get(address) ?? null, ownEmail, named, end);
   };
-  const here = side(mine.address);
-  const other = mine.peer === null ? null : side(mine.peer);
+  // Both ends can be of one agent, in two of its sessions, so the other end here is found by itself and not by its address.
+  const here = side(mine.address, mine);
+  const other = mine.peer === null ? null : side(mine.peer, ends.find((end) => end !== mine) ?? null);
   const openedHere = mine.role === "opened";
   const [opener, joiner] = openedHere || other === null ? [here, other] : [other, here];
   const closes = ends.map((end) => end.closesAt).filter((at): at is number => at !== null);
@@ -529,6 +542,19 @@ const lastActivity = (channel: ChannelItem): number => channel.conversation?.las
 export const channelNames = (channel: ChannelItem): string => (channel.joiner ? `${sideAI(channel.opener)} ↔ ${sideAI(channel.joiner)}` : sideAI(channel.opener));
 /** "studio ↔ laptop", or one computer while it waits. */
 export const channelComputers = (channel: ChannelItem): string => (channel.joiner ? `${sideComputer(channel.opener)} ↔ ${sideComputer(channel.joiner)}` : sideComputer(channel.opener));
+/** A session as Channels names it: its name, else the last part of its folder. */
+export const sideSession = (side: ChannelSide): string | null => side.session ?? (side.folder === null ? null : (side.folder.split(/[\\/]/).filter(Boolean).pop() ?? side.folder));
+/**
+ * ["Fix the relay", "Review notes"]: the sessions that hold a channel whose ends are all on this
+ * computer, opener first, or the one that waits. Null when an end is on another computer, or when
+ * no session has a name or a folder.
+ */
+export function channelSessions(channel: ChannelItem): string[] | null {
+  const sides = channel.joiner === null ? [channel.opener] : [channel.opener, channel.joiner];
+  if (!sides.every((side) => side.here)) return null;
+  const names = sides.map(sideSession);
+  return names.every((name) => name === null) ? null : names.map((name) => name ?? "an unnamed session");
+}
 
 /** This computer's channels as Channels groups them, and the conversations outside them. */
 export interface ChannelList {
