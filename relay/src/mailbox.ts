@@ -196,7 +196,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
       const mailbox = peers().of(target);
       if ("deliver" in call) return mailbox.deliver(call.deliver);
       if ("receipts" in call) await mailbox.receipts(call.receipts);
-      else if ("closes" in call) await mailbox.closes(call.closes);
+      else if ("channel" in call) await mailbox.channel(call.channel);
       return null;
     },
     settle(owner, { call }, answer) {
@@ -456,6 +456,13 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
     store(owner, d);
   }
 
+  /** A channel goes with either of its agents (rule A-21). The account of the removed agent drops its routes, and tells the mailbox at each route's other end. */
+  function dropRoutesOf(owner: AccountId, agent: string): OutboxEntry[] {
+    const routes = sql.all<{ thread: string; peer: AccountId | null }>("SELECT thread, peer FROM channel_routes WHERE owner = ? AND (first_agent = ? OR second_agent = ?)", owner, agent, agent);
+    sql.run("DELETE FROM channel_routes WHERE owner = ? AND (first_agent = ? OR second_agent = ?)", owner, agent, agent);
+    return routes.flatMap(({ thread, peer }) => (peer === null ? [] : [outbox.post(owner, peer, { channel: { thread, by: owner, gone: true } })]));
+  }
+
   /**
    * What an agent that its account removed had not read reaches nobody (rule P-11). The account's
    * mailbox learns the removal from its copy, marks its records, and tells each sender's mailbox.
@@ -625,7 +632,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
       if (!route || (route.first_agent !== me.agent.id && route.second_agent !== me.agent.id)) throw new HttpError(404, "no_such_channel", `this agent is no end of a channel ${thread}`);
       if (route.closes_at !== null && route.closes_at <= now()) throw new HttpError(409, "channel_closed", `this channel was closed at ${new Date(route.closes_at).toISOString()}`);
       sql.run("UPDATE channel_routes SET closes_at = ? WHERE owner = ? AND thread = ?", closesAt, owner, thread);
-      return route.peer === null ? [] : [outbox.post(owner, route.peer as AccountId, { closes: { thread, by: owner, at: closesAt } })];
+      return route.peer === null ? [] : [outbox.post(owner, route.peer as AccountId, { channel: { thread, by: owner, closesAt } })];
     });
     await outbox.carry(owner, told);
     return json(200, { thread, closesAt });
@@ -662,9 +669,8 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
         const removed = new Set(before?.former.map((agent) => agent.id));
         const told = sql.tx(() => {
           sql.run("INSERT INTO identities (owner, version, copy) VALUES (?, ?, ?) ON CONFLICT (owner) DO UPDATE SET version = excluded.version, copy = excluded.copy", owner, copy.version, JSON.stringify(copy));
-          // A route goes with either of its agents (rule A-21).
-          for (const { id } of [...copy.former, ...copy.contacts.flatMap((contact) => contact.former)]) sql.run("DELETE FROM channel_routes WHERE owner = ? AND (first_agent = ? OR second_agent = ?)", owner, id, id);
-          return copy.former.filter((agent) => !removed.has(agent.id)).flatMap((agent) => reachesNobody(owner, agent.id));
+          const routes = copy.former.flatMap((agent) => dropRoutesOf(owner, agent.id));
+          return [...routes, ...copy.former.filter((agent) => !removed.has(agent.id)).flatMap((agent) => reachesNobody(owner, agent.id))];
         });
         notify(owner);
         await outbox.carry(owner, told);
@@ -702,8 +708,9 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
           }
         });
       },
-      async closes({ thread, by, at }) {
-        sql.run("UPDATE channel_routes SET closes_at = ? WHERE owner = ? AND thread = ? AND peer = ? AND (closes_at IS NULL OR closes_at > ?)", at, owner, thread, by, now());
+      async channel(change) {
+        if ("gone" in change) sql.run("DELETE FROM channel_routes WHERE owner = ? AND thread = ? AND peer = ?", owner, change.thread, change.by);
+        else sql.run("UPDATE channel_routes SET closes_at = ? WHERE owner = ? AND thread = ? AND peer = ? AND (closes_at IS NULL OR closes_at > ?)", change.closesAt, owner, change.thread, change.by, now());
       },
       async handle(request, tokenHash) {
         try {
