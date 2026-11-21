@@ -147,8 +147,7 @@ export function socketWatchers(): SocketWatchers {
       const set = byOwner.get(owner) ?? new Set<Watcher>();
       byOwner.set(owner, set);
       let open: ServerSocket | null = null;
-      // What the mailbox sends before the handshake is answered.
-      const early: ((socket: ServerSocket) => void)[] = [];
+      const beforeHandshake: ((socket: ServerSocket) => void)[] = [];
       const leave = () => {
         set.delete(watcher);
         if (set.size === 0 && byOwner.get(owner) === set) byOwner.delete(owner);
@@ -156,18 +155,18 @@ export function socketWatchers(): SocketWatchers {
       const watcher: Watcher = {
         tokenHash,
         sent: null,
-        send: (text) => (open ? open.send(text) : early.push((socket) => socket.send(text))),
+        send: (text) => (open ? open.send(text) : beforeHandshake.push((socket) => socket.send(text))),
         close: (code, reason) => {
           leave();
           if (open) open.close(code, reason);
-          else early.push((socket) => socket.close(code, reason));
+          else beforeHandshake.push((socket) => socket.close(code, reason));
         },
       };
       set.add(watcher);
       const response = new Response(null, { status: 204 });
       waiting.set(response, (socket, head, key) => {
         open = openSocket(socket, head, key, leave);
-        for (const step of early.splice(0)) step(open);
+        for (const step of beforeHandshake.splice(0)) step(open);
       });
       return { response, watcher };
     },
