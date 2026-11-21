@@ -10,7 +10,7 @@ import { createDirectory, prepareDirectory } from "./directory.ts";
 import { serveDownload, type FileStore } from "./downloads.ts";
 import { createEdge, type Edge } from "./edge.ts";
 import { createMailboxes, type MailboxStore } from "./mailbox.ts";
-import { moveMailbox, movedFirst, storedMailboxes, type MoveCursor, type StoredMailboxes } from "./move.ts";
+import { moveMailbox, movedFirst, moveSome, storedMailboxes, type MoveCursor, type StoredMailboxes, type StoredRows } from "./move.ts";
 
 /** What the Worker and the mailboxes call in the directory's object. */
 interface DirectoryCalls extends StoredMailboxes {
@@ -81,7 +81,7 @@ function mailboxObjects(env: Env): Mailboxes {
 /** The directory, and nothing else since stage 3. It still holds the mailboxes' rows of stage 2 until each mailbox has taken its own. */
 export class RelayObject extends DurableObject<Env> implements DirectoryCalls {
   private readonly directory: ReturnType<typeof createDirectory>;
-  private readonly stored: StoredMailboxes;
+  private readonly stored: StoredRows;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -114,8 +114,10 @@ export class RelayObject extends DurableObject<Env> implements DirectoryCalls {
     return this.directory.whose(tokenHash);
   }
 
-  cleanup() {
-    return this.directory.cleanup();
+  /** Cleans the directory, carries its outbox, and starts the move of some mailboxes that have not moved. */
+  async cleanup() {
+    await this.directory.cleanup();
+    await moveSome(this.stored, mailboxObjects(this.env));
   }
 
   page(account: AccountId, from: MoveCursor | null) {

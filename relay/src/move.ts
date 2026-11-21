@@ -3,7 +3,7 @@
 // pages, confirms the copy by counting them, and only then has the directory delete its rows. It
 // answers nothing before, and its first call of any kind starts the move.
 
-import { runs, type AccountId, type Mailboxes, type Sql, type SqlValue } from "./core.ts";
+import { DIRECTORY, runs, type AccountId, type Mailboxes, type Sql, type SqlValue } from "./core.ts";
 import { giveRecordsOwners } from "./mailbox.ts";
 
 /** The tables of a mailbox, in the order a move copies them, each paged by the key of its rows within an account. */
@@ -57,8 +57,14 @@ const ACCOUNT_ID = /^acc_[0-9A-HJKMNP-TV-Z]{26}$/;
 const countsOf = (sql: Sql, account: AccountId, tables: Set<MovedTable>) =>
   Object.fromEntries(TABLES.map(({ name }) => [name, tables.has(name) ? sql.all<{ n: number }>(`SELECT COUNT(*) AS n FROM ${name} WHERE owner = ?`, account)[0]!.n : 0])) as Record<MovedTable, number>;
 
+/** The directory's side of the moves. */
+export interface StoredRows extends StoredMailboxes {
+  /** At most limit accounts whose rows the directory still holds. */
+  unmoved(limit: number): AccountId[];
+}
+
 /** The mailboxes' rows that the directory's database holds from stage 2, which their mailboxes take from it. */
-export function storedMailboxes(sql: Sql, { pageRows = PAGE_ROWS, releaseRows = RELEASE_ROWS } = {}): StoredMailboxes {
+export function storedMailboxes(sql: Sql, { pageRows = PAGE_ROWS, releaseRows = RELEASE_ROWS } = {}): StoredRows {
   giveRecordsOwners(sql);
   const kept = new Set<MovedTable>(TABLES.filter(({ name }) => runs(sql, `SELECT owner FROM ${name} LIMIT 1`)).map(({ name }) => name));
   const checked = (account: AccountId) => {
@@ -89,7 +95,28 @@ export function storedMailboxes(sql: Sql, { pageRows = PAGE_ROWS, releaseRows = 
       for (const name of kept) sql.run(`DELETE FROM ${name} WHERE rowid IN (SELECT rowid FROM ${name} WHERE owner = ? LIMIT ${releaseRows})`, account);
       return [...kept].every((name) => sql.all(`SELECT owner FROM ${name} WHERE owner = ? LIMIT 1`, account).length === 0);
     },
+    unmoved(limit) {
+      const found = new Set<AccountId>();
+      for (const name of kept) {
+        for (const { owner } of sql.all<{ owner: AccountId }>(`SELECT DISTINCT owner FROM ${name} WHERE owner != ? LIMIT ${limit}`, DIRECTORY)) {
+          if (found.size < limit && ACCOUNT_ID.test(owner)) found.add(owner);
+        }
+      }
+      return [...found];
+    },
   };
+}
+
+/** How many mailboxes each hourly cleanup moves, so that every account moves in the hours after the deploy, also one that is never used, with no loop over all accounts. */
+export const MOVES_PER_CLEANUP = 50;
+
+/** Starts the move of at most limit of the accounts whose rows the directory still holds. A mailbox's cleanup moves it first, then removes what expired and carries its outbox. */
+export async function moveSome(stored: StoredRows, mailboxes: Mailboxes, limit = MOVES_PER_CLEANUP): Promise<void> {
+  const accounts = stored.unmoved(limit);
+  const done = await Promise.allSettled(accounts.map((account) => mailboxes.of(account).cleanup()));
+  done.forEach((result, i) => {
+    if (result.status === "rejected") console.error(`relay: the mailbox of ${accounts[i]} did not move:`, result.reason instanceof Error ? result.reason.message : result.reason);
+  });
 }
 
 // released is 0 once the copy is confirmed, and 1 once the directory deleted its rows.

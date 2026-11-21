@@ -7,7 +7,7 @@ import { FIRST_AGENT, type AccountId, type Mailboxes, type Sql, type SqlValue } 
 import { createDirectory, prepareDirectory } from "../relay/src/directory.ts";
 import { createEdge } from "../relay/src/edge.ts";
 import { createMailboxes, type MailboxStore } from "../relay/src/mailbox.ts";
-import { moveMailbox, movedFirst, storedMailboxes, type StoredMailboxes } from "../relay/src/move.ts";
+import { moveMailbox, movedFirst, moveSome, storedMailboxes, type StoredMailboxes } from "../relay/src/move.ts";
 import { localRelay, sqliteSql } from "../relay/src/node.ts";
 import { socketWatchers } from "../relay/src/websocket.ts";
 import { b64, keysBody, messageBody } from "./load.ts";
@@ -49,7 +49,7 @@ function stage3(dir: Sql, { record, stored = storedMailboxes(dir) }: { record?: 
   const mailboxes: Mailboxes = movedFirst({ of: (account) => storeOf(account).mailboxes.of(account) }, (account) => moveMailbox(dbs.get(account)!, account, stored));
   const directory = createDirectory({ sql: dir, now: Date.now }, mailboxes);
   const edge = createEdge(directory, mailboxes);
-  return { handle: (request: Request) => edge.handle(request), call: caller((request) => edge.handle(request)), dbs, stores };
+  return { handle: (request: Request) => edge.handle(request), call: caller((request) => edge.handle(request)), dbs, stores, mailboxes };
 }
 
 const MOVED = {
@@ -231,6 +231,24 @@ test("stage 3: after a deploy over a relay from before copies, an account's firs
   release();
   for (const deadline = Date.now() + 5000; Object.values(people).some((p) => heldBy(dir, p.id) > 0) && Date.now() < deadline; ) await sleep(10);
   assert.deepEqual(Object.values(people).map((p) => heldBy(dir, p.id)), [0, 0, 0, 0], "the copies of the deploy moved every account after the answer");
+  dir.close();
+});
+
+test("stage 3: each hourly cleanup moves a bounded number of the mailboxes whose rows the directory still holds", async () => {
+  const dir = copyOfStage2();
+  const { mailboxes } = stage3(dir);
+  const stored = storedMailboxes(dir);
+  const { dan } = people;
+  for (const deadline = Date.now() + 2000; heldBy(dir, dan.id) > 0 && Date.now() < deadline; ) await sleep(10);
+  const holding = () => Object.values(people).filter((p) => heldBy(dir, p.id) > 0).length;
+  assert.equal(holding(), 3, "the copy that waited for dan moved his mailbox");
+  const started: string[] = [];
+  const counted: Mailboxes = { of: (account) => ({ ...mailboxes.of(account), cleanup: () => (started.push(account), mailboxes.of(account).cleanup()) }) };
+  await moveSome(stored, counted, 2);
+  assert.equal(started.length, 2, "a cleanup starts two moves, and a move can carry a call that moves another mailbox");
+  for (let runs = 0; holding() > 0 && runs < 3; runs++) await moveSome(stored, counted, 2);
+  assert.equal(holding(), 0);
+  assert.equal(dir.all("SELECT seq FROM outbox WHERE owner = 'directory'").length, 0, "and the directory's own calls are carried, not moved");
   dir.close();
 });
 
