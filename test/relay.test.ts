@@ -2546,7 +2546,7 @@ function unreachable() {
         identity: (copy) => lost("identity") || box.identity(copy),
         deliver: (d) => lost("deliver") || box.deliver(d),
         receipts: (b) => lost("receipts") || box.receipts(b),
-        closes: (c) => lost("closes") || box.closes(c),
+        channel: (change) => lost("channel") || box.channel(change),
       };
     },
   });
@@ -2639,7 +2639,7 @@ test("A-21: a channel that one end closes closes in the other account's mailbox 
   const channels = async (token: string) => (await call("GET", "/v1/channels", { token })).body.channels;
   assert.deepEqual([await channels(ana), await channels(bob)], [[{ thread, closesAt: null }], [{ thread, closesAt: null }]]);
 
-  lost.down.add(`closes ${await accountOf(call, bob)}`);
+  lost.down.add(`channel ${await accountOf(call, bob)}`);
   const closed = await call("POST", "/v1/channels/close", { token: ana, body: { thread } });
   assert.equal(closed.status, 200);
   assert.deepEqual(await channels(bob), [{ thread, closesAt: null }], "the mailbox of bob has not heard yet");
@@ -2810,6 +2810,21 @@ test("S-6: a call that one attempt holds is not tried by another, so a send and 
   await sweeping;
   assert.deepEqual([sent.status, sent.body.error, calls], [403, "not_a_contact", 1]);
   assert.deepEqual([await inboxIds(call, bob), (await call("GET", "/v1/sent?all=1", { token: ana })).body.messages], [[], []], "neither account keeps the message");
+});
+
+test("A-21: a channel goes with either of its agents, also when its two accounts are no longer contacts", async () => {
+  const { call, pair } = start();
+  const { ana, bob } = await pair();
+  const codex = await addAgent(call, bob, "codex", "laptop");
+  const thread = newId("thr");
+  const joined = await call("POST", "/v1/messages", { token: ana, body: { channel: "join", ...(await draft(call, ana, "bob@acme.test", { title: "", body: "joins" }, { thread })) } });
+  assert.equal(joined.status, 201);
+  const channels = async (token: string) => (await call("GET", "/v1/channels", { token })).body.channels;
+  assert.deepEqual(await channels(ana), [{ thread, closesAt: null }]);
+
+  assert.equal((await call("POST", "/v1/contacts/remove", { token: ana, body: { email: "bob@acme.test" } })).status, 200);
+  assert.equal((await call("POST", "/v1/agents/remove", { token: codex, body: { device: "studio", agent: "main" } })).status, 200);
+  assert.deepEqual(await channels(ana), []);
 });
 
 test("S-8: the reader's refusals of a thread still come before the sender's refusals of keys, as they always did", async () => {

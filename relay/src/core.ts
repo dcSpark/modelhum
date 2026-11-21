@@ -61,12 +61,8 @@ export interface Delivery {
  */
 export type Receipt = { id: string; reader: AccountId } & ({ delivered: number; read: number | null } | { undelivered: true });
 
-/** One end of a channel tells the other end's mailbox when the channel closes (rule A-21). */
-export interface Closing {
-  thread: string;
-  by: AccountId;
-  at: number;
-}
+/** One end's mailbox tells the other end's what became of a channel: that it closes at a time, or that it is gone with an agent that its account removed (rule A-21). */
+export type ChannelChange = { thread: string; by: AccountId } & ({ closesAt: number } | { gone: true });
 
 /** A refusal that the reader's mailbox gives a delivery. It is the send's answer. */
 export type Refusal = Reply;
@@ -138,7 +134,7 @@ export interface Mailbox {
    */
   wouldRefuse(delivery: Delivery): Promise<Refusal | null>;
   receipts(batch: Receipt[]): Promise<void>;
-  closes(closing: Closing): Promise<void>;
+  channel(change: ChannelChange): Promise<void>;
   /** An agent's own request, which the edge's routing rule sends here, by the hash of its token. */
   handle(request: Request, tokenHash: string): Promise<Response>;
   send(tokenHash: string, outgoing: Outgoing): Promise<Reply>;
@@ -278,7 +274,7 @@ export interface Statement {
 }
 
 /** A call that waits in the outbox. identity names the version from which the directory sends the account's copy. */
-export type OutboxCall = { identity: number } | { deliver: Delivery } | { receipts: Receipt[] } | { closes: Closing };
+export type OutboxCall = { identity: number } | { deliver: Delivery } | { receipts: Receipt[] } | { channel: ChannelChange };
 
 export interface OutboxEntry {
   seq: number;
