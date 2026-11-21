@@ -90,9 +90,13 @@ export function openSocket(socket: Duplex, head: Buffer, key: string, ended: () 
   const write = (opcode: number, payload: Buffer) => {
     if (!socket.destroyed && socket.writable) socket.write(frame(opcode, payload));
   };
+  // At most one frame that has not all arrived: a frame over LARGEST_FRAME is refused by its header.
+  let pending: Buffer = Buffer.alloc(0);
   const close = (code: number, reason: string, echo?: Buffer) => {
     if (closing) return;
     closing = true;
+    socket.pause();
+    pending = Buffer.alloc(0);
     const body = echo ?? Buffer.concat([Buffer.from([code >> 8, code & 0xff]), Buffer.from(reason).subarray(0, 123)]);
     write(OPCODE.close, body);
     socket.end();
@@ -101,8 +105,8 @@ export function openSocket(socket: Duplex, head: Buffer, key: string, ended: () 
   };
   const text = new TextDecoder("utf-8", { fatal: true });
 
-  let pending: Buffer = Buffer.alloc(0);
   socket.on("data", (chunk: Buffer) => {
+    if (closing) return;
     pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
     while (!closing) {
       const read = readFrame(pending);

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { connect, type AddressInfo } from "node:net";
+import { connect, type AddressInfo, type Socket } from "node:net";
 import { after, test } from "node:test";
 import type { WebSocket as UndiciWebSocket } from "undici-types";
-import { FIRST_AGENT } from "../relay/src/core.ts";
+import { FIRST_AGENT, type AccountId } from "../relay/src/core.ts";
 import { serve, sqliteSql } from "../relay/src/node.ts";
 import { b64, keysBody, messageBody } from "./load.ts";
 
@@ -12,10 +12,15 @@ const PROTOCOL = { "handoff-protocol": "4" };
 // TypeScript's DOM library types the browser's WebSocket, whose constructor takes no headers. Node's WebSocket is undici's, which takes them.
 const NodeWebSocket = WebSocket as unknown as typeof UndiciWebSocket;
 
-const { server } = serve({ sql: sqliteSql(":memory:") });
+const { server, relay } = serve({ sql: sqliteSql(":memory:") });
 await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+const port = (server.address() as AddressInfo).port;
+const base = `http://127.0.0.1:${port}`;
+/** The relay's own side of each socket request, in the order they came. */
+const served: Socket[] = [];
+server.on("upgrade", (_req, socket) => served.push(socket as Socket));
 after(async () => {
+  for (const socket of served) socket.destroy();
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
 });
@@ -151,23 +156,76 @@ test("S-12: \"ping\" is answered \"pong\", and a frame over 4 KiB closes the soc
   assert.equal((await watcher.closed()).code, 1009);
 });
 
-test("S-12: the container refuses a fragmented frame from a client", async () => {
-  const ana = await account();
-  const socket = connect((server.address() as AddressInfo).port, "127.0.0.1");
-  let got = Buffer.alloc(0);
-  socket.on("data", (chunk: Buffer) => (got = Buffer.concat([got, chunk])));
-  socket.write(
-    `GET /v1/inbox/socket HTTP/1.1\r\nHost: relay\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n` +
-      `Sec-WebSocket-Key: ${randomBytes(16).toString("base64")}\r\nAuthorization: Bearer ${ana.token}\r\nhandoff-protocol: 4\r\n\r\n`,
-  );
-  await until(() => got.includes("\r\n\r\n") && got.length > got.indexOf("\r\n\r\n") + 4, "the handshake and the first state");
-  assert.match(got.toString("latin1"), /^HTTP\/1\.1 101 /);
+interface Raw {
+  client: Socket;
+  /** The relay's side of the connection. */
+  relaySide: Socket;
+  /** The frames that the relay sent after the handshake. */
+  frames(): { opcode: number; payload: Buffer }[];
+  /** The code of the relay's close frame, once it came. */
+  closed(): Promise<number>;
+  /** Sends a masked frame. first is its first byte: FIN and the opcode. */
+  send(first: number, payload: Buffer): void;
+}
+
+const masked = (first: number, payload: Buffer) => {
   const mask = randomBytes(4);
-  const payload = Buffer.from("pi").map((byte, i) => byte ^ mask[i & 3]!);
-  socket.write(Buffer.concat([Buffer.from([0x01, 0x80 | payload.length]), mask, payload]));
-  await until(() => socket.readableEnded || socket.destroyed, "the relay to end the connection");
-  const frames = got.subarray(got.indexOf("\r\n\r\n") + 4);
-  const close = frames.subarray(frames.lastIndexOf(0x88));
-  assert.equal(close.readUInt16BE(2), 1003);
-  socket.destroy();
+  return Buffer.concat([Buffer.from([first, 0x80 | payload.length]), mask, payload.map((byte, i) => byte ^ mask[i & 3]!)]);
+};
+
+/** A socket over plain TCP, for frames that Node's own client does not send. With halfOpen, the client goes on writing after the relay ends its side. */
+async function raw(token: string | null, { halfOpen = false } = {}): Promise<Raw> {
+  const before = served.length;
+  const client = connect({ port, host: "127.0.0.1", allowHalfOpen: halfOpen });
+  client.on("error", () => {});
+  let got = Buffer.alloc(0);
+  client.on("data", (chunk: Buffer) => (got = Buffer.concat([got, chunk])));
+  client.write(
+    `GET /v1/inbox/socket HTTP/1.1\r\nHost: relay\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n` +
+      `Sec-WebSocket-Key: ${randomBytes(16).toString("base64")}\r\nhandoff-protocol: 4\r\n${token ? `Authorization: Bearer ${token}\r\n` : ""}\r\n`,
+  );
+  await until(() => got.includes("\r\n\r\n"), "the handshake");
+  assert.match(got.toString("latin1"), /^HTTP\/1\.1 101 /);
+  const relaySide = await until(() => served[before], "the relay's side of the socket");
+  const frames = () => {
+    const found: { opcode: number; payload: Buffer }[] = [];
+    let at = got.indexOf("\r\n\r\n") + 4;
+    while (at + 2 <= got.length) {
+      let length = got[at + 1]! & 0x7f;
+      let start = at + 2;
+      if (length === 126) [length, start] = [got.readUInt16BE(at + 2), at + 4];
+      if (start + length > got.length) break;
+      found.push({ opcode: got[at]! & 0x0f, payload: got.subarray(start, start + length) });
+      at = start + length;
+    }
+    return found;
+  };
+  return {
+    client,
+    relaySide,
+    frames,
+    closed: async () => (await until(() => frames().find((f) => f.opcode === 0x8), "the relay's close frame")).payload.readUInt16BE(0),
+    send: (first, payload) => void client.write(masked(first, payload)),
+  };
+}
+
+const closeFrame = (code: number) => Buffer.from([code >> 8, code & 0xff]);
+
+/** Writes chunk again and again for at most ms, while the connection takes it, and gives how many bytes were written. */
+async function flood(client: Socket, chunk: Buffer, ms: number, stop: () => boolean = () => false): Promise<number> {
+  let sent = 0;
+  for (const end = Date.now() + ms; Date.now() < end && !client.destroyed && !stop(); sent += chunk.length) {
+    if (!client.write(chunk)) await Promise.race([new Promise((resolve) => client.once("drain", resolve)), sleep(100)]);
+  }
+  return sent;
+}
+
+test("S-12: the container reads nothing more of a socket that it closed", async () => {
+  const socket = await raw(null, { halfOpen: true });
+  assert.equal(await socket.closed(), 4001);
+  const sent = await flood(socket.client, randomBytes(64 * 1024), 1500);
+  await sleep(100);
+  assert.ok(socket.relaySide.bytesRead < 1024 * 1024, `the relay read ${socket.relaySide.bytesRead} bytes, and the client wrote ${sent} after the close`);
+  socket.client.destroy();
 });
+
