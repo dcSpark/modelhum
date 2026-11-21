@@ -14,6 +14,8 @@ import { b64, keysBody, messageBody } from "./load.ts";
 
 type Handle = (request: Request) => Promise<Response>;
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 const PROTOCOL = { "handoff-protocol": "4" };
 
 const caller = (handle: Handle) => async (method: string, path: string, token: string | null, body?: unknown): Promise<Record<string, unknown>> => {
@@ -211,6 +213,24 @@ test("stage 3: a delivery to a mailbox that has not moved moves it first", async
   assert.equal(heldBy(dir, ana.id), 0, "the mailbox of ana moved, and she asked nothing");
   assert.equal(heldBy(dbs.get(ana.id)!, ana.id), held + 1);
   assert.equal(((await call("GET", "/v1/inbox?all=1", ana.token)).messages as { id: string }[]).at(-1)?.id, id);
+  dir.close();
+});
+
+test("stage 3: after a deploy over a relay from before copies, an account's first request waits for its own mailbox's move and no other", async () => {
+  const dir = copyOfStage2();
+  dir.run("DROP TABLE identity_versions");
+  dir.run("DELETE FROM identities");
+  const stored = storedMailboxes(dir);
+  const { ana } = people;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const holding: StoredMailboxes = { page: async (account, from) => (account !== ana.id && (await held), stored.page(account, from)), release: (account) => stored.release(account) };
+  const { call } = stage3(dir, { stored: holding });
+  const answered = await Promise.race([call("GET", "/v1/me", ana.token), sleep(2000).then(() => null)]);
+  assert.equal(answered?.email, ana.email, "the moves of the other accounts wait, and the request does not");
+  release();
+  for (const deadline = Date.now() + 5000; Object.values(people).some((p) => heldBy(dir, p.id) > 0) && Date.now() < deadline; ) await sleep(10);
+  assert.deepEqual(Object.values(people).map((p) => heldBy(dir, p.id)), [0, 0, 0, 0], "the copies of the deploy moved every account after the answer");
   dir.close();
 });
 

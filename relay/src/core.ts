@@ -27,6 +27,8 @@ export interface RelayOptions {
   agentsPerAccount?: number;
   /** How a call from one part of the relay reaches a mailbox. A test gives a way that fails, to see the call kept and tried again (rule S-6). */
   between?: (mailboxes: Mailboxes) => Mailboxes;
+  /** Goes on with work after a request was answered: ctx.waitUntil on Cloudflare. By default nothing waits for the work. */
+  later?: (work: Promise<unknown>) => void;
 }
 
 export interface Reply {

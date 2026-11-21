@@ -91,6 +91,7 @@ export class RelayObject extends DurableObject<Env> implements DirectoryCalls {
     this.directory = createDirectory(
       {
         sql,
+        later: (work) => ctx.waitUntil(work),
         joinCode: set(env.HANDOFF_JOIN_CODE),
         publicUrl: set(env.HANDOFF_PUBLIC_URL),
         installCommand: set(env.HANDOFF_INSTALL_COMMAND),

@@ -104,6 +104,8 @@ interface Call {
   signedBy: string | null;
   linkHash: string | null;
   pollHash: string | null;
+  /** The account of the agent or the person that asks, once the request names one. Its copy is sent before the answer (rule S-4). */
+  asker: AccountId | null;
 }
 
 interface Me extends Account {
@@ -498,11 +500,12 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     sql.run("INSERT OR IGNORE INTO contacts (owner, peer, since) VALUES (?, ?, ?)", b, a, t);
   }
 
-  function authenticate(call: { agentHash: string | null }): Me {
+  function authenticate(call: Call): Me {
     if (call.agentHash === null) throw new HttpError(401, "unauthorized", "run handoff setup first");
     const agent = sql.all<Agent>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE token_hash = ?`, call.agentHash)[0];
     const account = agent ? accountById(agent.account) : undefined;
     if (!agent || !account) throw new HttpError(401, "unauthorized", "this relay does not know your token; run handoff setup again");
+    call.asker = account.id as AccountId;
     return { ...account, agent };
   }
 
@@ -525,6 +528,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
           changed([existing.id]);
         }
       });
+      call.asker = existing.id as AccountId;
       return { ...existing, verified_at: existing.verified_at ?? now(), agent: null };
     }
     let name: string;
@@ -538,6 +542,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       sql.run("INSERT INTO accounts (id, email, name, token_hash, created_at, verified_at, clerk_sub) VALUES (?, ?, ?, ?, ?, ?, ?)", id, email, name, tokensOf(id), now(), now(), who.sub);
       changed([id], { others: false });
     });
+    call.asker = id as AccountId;
     return { id, email, name, verified_at: now(), agent: null };
   }
 
@@ -564,7 +569,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
         person = e;
       }
     }
-    const call: Call = { request, from, url: new URL(request.url), bearer, agentHash, person, body: {}, fresh: null, signedBy: null, linkHash: null, pollHash: null };
+    const call: Call = { request, from, url: new URL(request.url), bearer, agentHash, person, body: {}, fresh: null, signedBy: null, linkHash: null, pollHash: null, asker: null };
     if (request.method !== "POST") return call;
     try {
       call.body = await readJson(request);
@@ -1533,27 +1538,25 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     throw new HttpError(404, "not_found");
   }
 
-  // An account from before mailboxes gets its first copy when the relay starts.
-  const ready = (async () => {
-    sql.tx(() => {
-      for (const { id } of sql.all<{ id: string }>("SELECT id FROM accounts WHERE id NOT IN (SELECT account FROM identity_versions)")) changed([id], { others: false });
-    });
-    await publish();
-  })();
+  const later = opts.later ?? ((work: Promise<unknown>) => void work.catch((e: unknown) => console.error("relay: the copies that go after an answer were not sent:", e instanceof Error ? e.message : e)));
+
+  // An account from before mailboxes gets its first copy when the relay starts. A request waits
+  // only for the copy of its own account, which whose sends first.
+  sql.tx(() => {
+    for (const { id } of sql.all<{ id: string }>("SELECT id FROM accounts WHERE id NOT IN (SELECT account FROM identity_versions)")) changed([id], { others: false });
+  });
+  later(publish());
 
   return {
-    async whose(tokenHash) {
-      await ready;
-      return whose(tokenHash);
-    },
+    whose,
     async handle(request, from) {
       try {
-        await ready;
         const call = await gather(request, from ? networkOf(from) : null);
         try {
           return await route(call);
         } finally {
-          await publish();
+          if (call.asker !== null) await publish(call.asker);
+          later(publish());
         }
       } catch (e) {
         const reply = replyOf(e);

@@ -2875,3 +2875,23 @@ test("P-11: what a removed agent had not read stays undelivered to its sender, a
   assert.equal((await call("POST", "/v1/contacts/remove", { token: ana, body: { email: "bob@acme.test" } })).status, 200);
   assert.deepEqual(await states(), [[read, "read"], [unread, "undelivered"]], "the sender's record holds it, whatever its copy says of the reader");
 });
+
+test("S-4: a request to the directory waits for its own account's copy, and its contacts' copies go after the answer", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let holding = "";
+  const between = (real: Mailboxes): Mailboxes => ({
+    of: (account) => ({ ...real.of(account), identity: async (copy) => (account === holding && (await held), real.of(account).identity(copy)) }),
+  });
+  const { call, pair } = start({ between });
+  const { ana, bob } = await pair();
+  holding = await accountOf(call, bob);
+  const renamed = await Promise.race([call("POST", "/v1/agents/rename", { token: ana, body: { device: "studio", agent: "main", to: "claude" } }), sleep(2000).then(() => null)]);
+  assert.equal(renamed?.status, 200, "the request does not wait for the copy of a contact");
+  assert.equal((await call("GET", "/v1/me", { token: ana })).body.address, `${ANA}/studio/claude`);
+  const theirs = async () => ((await call("GET", "/v1/contacts", { token: bob })).body.contacts[0]?.agents ?? []).map((a) => a.address);
+  assert.deepEqual(await theirs(), [`${ANA}/studio/main`], "the contact's copy waits");
+  release();
+  for (const deadline = Date.now() + 2000; (await theirs())[0] !== `${ANA}/studio/claude` && Date.now() < deadline; ) await sleep(10);
+  assert.deepEqual(await theirs(), [`${ANA}/studio/claude`]);
+});
