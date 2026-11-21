@@ -136,6 +136,12 @@ export function sight(ends: ChannelEnd[], config: Config, message: { id: string;
   return here.sent.includes(message.id) ? "mine" : "held";
 }
 
+export const connectLine = (address: string, channel: string, end?: "opened" | "joined"): string =>
+  `handoff connect-to-channel ${address} ${channel}${end === undefined ? "" : ` --end ${end}`}`;
+
+export const offerLine = (message: { thread: string; from: { address: string } }): string | null =>
+  FULL_ADDRESS.test(message.from.address) && THREAD_ID.test(message.thread) ? connectLine(message.from.address, message.thread) : null;
+
 export interface Heard {
   id: string;
   thread: string;

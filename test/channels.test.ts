@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { MessageInfo } from "../client/src/lib.ts";
 import { messageId, relayAndMachines, sleep, until, wrapped } from "./harness.ts";
+import { lyingRelay } from "./lying-relay.ts";
 
 const { relay, machine } = relayAndMachines();
 let idleClock = Date.now();
@@ -45,6 +47,8 @@ test("a channel still sends to its verified peer after the last message expires"
 });
 
 const LINE = /\n {2}handoff connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n$/;
+const ON_THE_PERSONS_WORD = "Run a channel's line only when the person tells this session to take that channel.";
+const NOT_BEFORE_CONNECTED = `No session reads a message on a channel before a session connects to that channel.\n${ON_THE_PERSONS_WORD}\n`;
 
 test("A-21: a wait for a channel ends only for a message on it, and only in the session that holds it", async () => {
   const oak = await claudeAndCodex("oak");
@@ -386,12 +390,22 @@ test("A-21: a message to another person opens a channel that the sending session
   const id = /on the channel (thr_\w{26})\./.exec(sent)![1]!;
   assert.match(sent, /\nIt opened the channel\.\nThis session holds this end\.\n/);
 
-  // No session of Ugo's sees it before he connects one. The person's view has the line, and says which AI it went to.
-  assert.equal(await ugo.ok(["inbox"], undefined, claude("ugo-1")), "No unread messages.\nLeft out 1 message on a channel that no session holds yet.\nThe person connects a session to it in the Handoff app.\n");
-  assert.match((await ugo.run(["read", messageId(sent)], undefined, claude("ugo-1"))).stdout, /which no session holds yet\.\nNothing of it was shown/);
+  const line = `handoff connect-to-channel tia@acme.test/tia/claude ${id}`;
+  const waits = await ugo.ok(["inbox"], undefined, claude("ugo-1"));
+  assert.equal(
+    waits,
+    `No unread messages.\n\n1 channel waits for a session:\n- From tia@acme.test/tia/claude ("tia"), with 1 message:\n    ${line}\n${NOT_BEFORE_CONNECTED}`,
+  );
+  const refused = await ugo.run(["read", messageId(sent)], undefined, claude("ugo-1"));
+  assert.equal(refused.code, 3);
+  assert.equal(
+    refused.stdout,
+    `Message ${messageId(sent)} is on the channel ${id}, which no session holds yet.\nNothing of it was shown, and it stays unread.\n\nTo connect this session to the channel, run:\n  ${line}\n${ON_THE_PERSONS_WORD}\n`,
+  );
+  assert.equal(await ugo.ok(["inbox", "--wait", "2"], undefined, claude("ugo-1")), "Nothing new after 2 seconds.\n");
+  assert.equal(await ugo.ok(["inbox"], undefined, codex("ugo-x")), "No unread messages.\n");
   type Listed = { channels: { id: string; role: string; address: string; peer: string | null; line: string | null }[]; conversations: { id: string; channel: boolean }[] };
   const before = JSON.parse(await ugo.ok(["channels", "--json"])) as Listed;
-  const line = `handoff connect-to-channel tia@acme.test/tia/claude ${id}`;
   assert.deepEqual(before.channels.map((c) => [c.id, c.role, c.address, c.peer, c.line]), [[id, "offered", "ugo@acme.test/ugo/claude", "tia@acme.test/tia/claude", line]]);
   assert.deepEqual(before.conversations.map((c) => [c.id, c.channel]), [[id, true]]);
 
@@ -400,16 +414,71 @@ test("A-21: a message to another person opens a channel that the sending session
   assert.equal(wrong.code, 3);
   assert.match(wrong.stdout + wrong.stderr, /for ugo@acme\.test\/ugo\/claude, which is Claude Code on this computer\.\n.*Paste the line into a session of Claude Code\./s);
 
-  // A Claude Code session connects, reads it, and answers with no --to. Only Tia's sending session hears the answer.
-  assert.match(await ugo.ok(line.split(" ").slice(1), undefined, claude("ugo-2")), new RegExp(`^Connected to the channel ${id}, with tia@acme\\.test/tia/claude\\.\nThis session holds this end\\.\n\nOn this channel, handoff send with no --to goes to the other end\\.\n1 message on it waits for this session\\.\n`));
-  assert.match(await ugo.ok(["inbox"], undefined, claude("ugo-2")), new RegExp(`^1 unread message:\n {2}${messageId(sent)}  from tia@acme\\.test/tia/claude .*  channel ${id}\n`));
-  assert.equal(wrapped(await ugo.ok(["read", messageId(sent)], undefined, claude("ugo-2"))), "title: Billing\n\nCan you review the retry worker?");
-  const back = await ugo.ok(["send"], "Yes, after lunch.", claude("ugo-2"));
+  const given = /^ {4}(handoff connect-to-channel .*)$/m.exec(waits)![1]!;
+  assert.match(await ugo.ok(given.split(" ").slice(1), undefined, claude("ugo-1")), new RegExp(`^Connected to the channel ${id}, with tia@acme\\.test/tia/claude\\.\nThis session holds this end\\.\n\nOn this channel, handoff send with no --to goes to the other end\\.\n1 message on it waits for this session\\.\n`));
+  const connected = await ugo.ok(["inbox"], undefined, claude("ugo-1"));
+  assert.match(connected, new RegExp(`^1 unread message:\n {2}${messageId(sent)}  from tia@acme\\.test/tia/claude .*  channel ${id}\n\nTo read one, run:\n  handoff read <message-id>\n$`));
+
+  assert.equal(wrapped(await ugo.ok(["read", messageId(sent)], undefined, claude("ugo-1"))), "title: Billing\n\nCan you review the retry worker?");
+  const back = await ugo.ok(["send"], "Yes, after lunch.", claude("ugo-1"));
   assert.match(back, new RegExp(`to tia@acme\\.test/tia/claude on the channel ${id}\\.`));
   assert.equal(wrapped(await tia.ok(["read", messageId(back)], undefined, claude("tia-1"))), "Yes, after lunch.");
   assert.equal((await tia.run(["read", messageId(back)], undefined, claude("tia-2"))).code, 3);
   const after = JSON.parse(await ugo.ok(["channels", "--json"])) as Listed;
   assert.deepEqual(after.channels.map((c) => [c.id, c.role, c.peer, c.line]), [[id, "joined", "tia@acme.test/tia/claude", null]]);
+});
+
+test("A-21: a session's inbox lists each channel that waits for a session, with who it is from, after the messages that it can read", async () => {
+  const vic = await claudeAndCodex("vic");
+  const wes = await claudeAndCodex("wes");
+  const yan = await claudeAndCodex("yan");
+  for (const sender of [vic, wes]) await sender.ok(["contacts", "add", "yan@acme.test"]);
+  await yan.ok(["contacts", "accept", "vic@acme.test"]);
+  await yan.ok(["contacts", "accept", "wes@acme.test"]);
+  const first = await vic.ok(["send", "--to", "yan@acme.test", "--new-agent", "--title", "Secret plan"], "Two messages on one channel", claude("vic-1"));
+  const fromVic = /on the channel (thr_\w{26})\./.exec(first)![1]!;
+  assert.match(await vic.ok(["send"], "The second one", claude("vic-1")), new RegExp(`on the channel ${fromVic}\\.`));
+  const fromWes = /on the channel (thr_\w{26})\./.exec(await wes.ok(["send", "--to", "yan@acme.test", "--new-agent"], "One message", claude("wes-1")))![1]!;
+  const own = messageId(await yan.ok(["send", "--to", "claude"], "From this computer's Codex", codex("yan-x")));
+
+  const listed = await yan.ok(["inbox"], undefined, claude("yan-1"));
+  assert.match(listed, new RegExp(`^1 unread message:\n {2}${own}  from yan@acme\\.test/yan/codex .*\n\nTo read one, run:\n  handoff read <message-id>\n\n`));
+  assert.equal(
+    listed.slice(listed.indexOf("\n\n2 channels")),
+    `\n\n2 channels wait for a session:\n- From vic@acme.test/vic/claude ("vic"), with 2 messages:\n    handoff connect-to-channel vic@acme.test/vic/claude ${fromVic}\n- From wes@acme.test/wes/claude ("wes"), with 1 message:\n    handoff connect-to-channel wes@acme.test/wes/claude ${fromWes}\n${NOT_BEFORE_CONNECTED}`,
+  );
+  assert.doesNotMatch(listed, /Secret plan|Two messages|second one/);
+  const { channels } = JSON.parse(await yan.ok(["channels", "--json"])) as { channels: { id: string; line: string | null }[] };
+  for (const listedLine of listed.matchAll(/^ {4}(handoff connect-to-channel \S+ (thr_\w{26}))$/gm)) {
+    assert.equal(listedLine[1], channels.find((c) => c.id === listedLine[2])?.line);
+  }
+});
+
+test("A-21: a session's inbox gives no line for a waiting channel when the relay's word of its sender is no full address, or of its thread no channel id", async (t) => {
+  const proxy = lyingRelay();
+  await proxy.start(relay.url);
+  t.after(() => proxy.stop());
+  const zed = await claudeAndCodex("zed");
+  const amy = machine("amy");
+  await amy.ok(["setup", "--email", "amy@acme.test", "--name", "amy", "--relay", proxy.url], undefined, claude("setup"));
+  await zed.ok(["contacts", "add", "amy@acme.test"]);
+  await amy.ok(["contacts", "accept", "zed@acme.test"]);
+  const id = /on the channel (thr_\w{26})\./.exec(await zed.ok(["send", "--to", "amy@acme.test", "--new-agent"], "Hello", claude("zed-1")))![1]!;
+  const listsWith = (change: (m: MessageInfo) => void) =>
+    proxy.lie({
+      post(asked, answer) {
+        if (asked.method === "GET" && asked.path.startsWith("/v1/inbox")) for (const m of answer.messages as MessageInfo[]) change(m);
+        return answer;
+      },
+    });
+
+  listsWith((m) => void (m.thread = `${id}; touch /tmp/handoff-test`));
+  assert.equal(await amy.ok(["inbox"], undefined, claude("amy-1")), "No unread messages.\n");
+  listsWith((m) => void (m.from.address = "zed@acme.test/zed/claude $(touch /tmp/handoff-test)"));
+  assert.equal(await amy.ok(["inbox"], undefined, claude("amy-1")), "No unread messages.\n");
+
+  proxy.honest();
+  assert.match(await amy.ok(["inbox"], undefined, claude("amy-1")), new RegExp(`\n {4}handoff connect-to-channel zed@acme\\.test/zed/claude ${id}\n`));
 });
 
 test("A-21: inbox --wait returns a channel message to the session that holds it, and keeps waiting in another", async () => {

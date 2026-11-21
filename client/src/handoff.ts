@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { randomBytes } from "node:crypto";
-import { endFor, finishJoin, reserveJoin, endsOf, heard, heldBy, learn, loadEnds, notePeer, noteSent, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
+import { connectLine, offerLine, endFor, finishJoin, reserveJoin, endsOf, heard, heldBy, learn, loadEnds, notePeer, noteSent, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
 import { listInbox, type InboxListing } from "./inbox.ts";
 import { reset } from "./reset.ts";
@@ -88,10 +88,23 @@ function printInbox(result: InboxListing, seen: (message: MessageInfo) => Sight)
   }
   const left = result.messages.filter((m) => seen(m) === "hidden").length;
   if (left > 0) out(`Left out ${plural(left, "message")} on a channel that another session of this agent holds.`);
-  const offered = result.messages.filter((m) => seen(m) === "offered").length;
-  if (offered > 0) out(`Left out ${plural(offered, "message")} on a channel that no session holds yet.\nThe person connects a session to it in the Handoff app.`);
   if (messages.length > 0) out("\nTo read one, run:\n  handoff read <message-id>");
+  printOffered(result.messages.filter((m) => seen(m) === "offered"));
   if (requests > 0) out(`\n${plural(requests, "contact request")} waiting.\nTo see them, run:\n  handoff contacts`);
+}
+
+const ON_THE_PERSONS_WORD = "Run a channel's line only when the person tells this session to take that channel.";
+
+function printOffered(offered: Pick<MessageInfo, "from" | "thread">[]): void {
+  const channels = new Map<string, Pick<MessageInfo, "from" | "thread">[]>();
+  for (const m of offered) {
+    const line = offerLine(m);
+    if (line !== null) channels.set(line, [...(channels.get(line) ?? []), m]);
+  }
+  if (channels.size === 0) return;
+  out(`\n${plural(channels.size, "channel")} ${channels.size === 1 ? "waits" : "wait"} for a session:`);
+  for (const [line, messages] of channels) out(`- From ${who(messages[0]!.from)}, with ${plural(messages.length, "message")}:\n    ${line}`);
+  out(`No session reads a message on a channel before a session connects to that channel.\n${ON_THE_PERSONS_WORD}`);
 }
 
 function reportFindings(findings: Finding[], masked: boolean): void {
@@ -624,7 +637,7 @@ async function channelToSend(config: Config, channel: string | undefined, usage:
   const { peer, last } = end;
   if (peer === null || last === null) {
     out(`Not sent. No other session has connected to the channel ${end.channel} yet.`);
-    out(`Tell the person to paste this line into the other AI session:\n  handoff connect-to-channel ${fullAddress(config)} ${end.channel}`);
+    out(`Tell the person to paste this line into the other AI session:\n  ${connectLine(fullAddress(config), end.channel)}`);
     throw new Exit(EXIT.refused, "a channel needs its other end first");
   }
   return { channel: end.channel, peer, last, peerKeys: end.peerKeys };
@@ -646,7 +659,7 @@ async function createChannelHere(args: Args): Promise<void> {
   await updateEnds((ends) => void ends.push({ channel, owner: config.keys.sign.public, session, folder: folderHere(), peer: null, last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
   out(`Opened the channel ${channel} for ${me}.\n${holding(config.agent, session)}\n`);
   out("To connect another AI session to this one, tell the person to paste this line there:");
-  out(`  handoff connect-to-channel ${me} ${channel}`);
+  out(`  ${connectLine(me, channel)}`);
 }
 
 /** When --at asks a channel to close: a time from now such as 30m, 2h or 1d, or a date and time. */
@@ -760,7 +773,7 @@ async function connectToChannel(args: Args): Promise<void> {
     });
     if (moved) {
       out(`Moved this agent's end of the channel ${channel} to this session.\n${holding(config.agent, session)}`);
-      out(moved.peer ? `It talks with ${moved.peer}.` : `No other session has connected to it yet.\nThe other session connects with:\n  handoff connect-to-channel ${me} ${channel}`);
+      out(moved.peer ? `It talks with ${moved.peer}.` : `No other session has connected to it yet.\nThe other session connects with:\n  ${connectLine(me, channel)}`);
       return;
     }
     if (await takeOffered(config, channel, other, session)) return;
@@ -848,8 +861,8 @@ async function askWhichEnd(config: Config, me: string, channel: string, own: Cha
   const [opened, joined] = [own[0]!, own[1]!];
   out(`The channel ${channel} is between two sessions of ${me}, and this session holds neither end.\n`);
   out("To continue one of them here, ask the person which session ended, and run its line:");
-  out(`- The session that opened it, with ${plural(waiting(opened, joined), "message")} waiting:\n    handoff connect-to-channel ${me} ${channel} --end opened`);
-  out(`- The session that joined it, with ${plural(waiting(joined, opened), "message")} waiting:\n    handoff connect-to-channel ${me} ${channel} --end joined`);
+  out(`- The session that opened it, with ${plural(waiting(opened, joined), "message")} waiting:\n    ${connectLine(me, channel, "opened")}`);
+  out(`- The session that joined it, with ${plural(waiting(joined, opened), "message")} waiting:\n    ${connectLine(me, channel, "joined")}`);
   throw new Exit(EXIT.refused, "a channel between two sessions of one agent takes no third session");
 }
 
@@ -1050,15 +1063,16 @@ async function read(args: Args): Promise<void> {
   }
   if (seen === "offered") {
     out(`Message ${id} is on the channel ${m.thread}, which no session holds yet.\nNothing of it was shown, and it stays unread.`);
-    out("\nThe person connects a session to it with the line that the Handoff app shows.");
+    const line = offerLine(m);
+    out(line === null ? "\nThe relay gives no full address of its sender with a channel id, so no session can connect to this channel." : `\nTo connect this session to the channel, run:\n  ${line}\n${ON_THE_PERSONS_WORD}`);
     throw new Exit(EXIT.refused, "a message on a channel is for the session that the person connects");
   }
   if (seen === "hidden") {
     out(`Message ${id} is on the channel ${m.thread}, which another session of this agent holds.\nNothing of it was shown, and it stays unread.`);
     const ends = endsOf(loadEnds(), m.thread, config);
-    if (ends.length === 1) out(`\nTo move the channel to this session, run:\n  handoff connect-to-channel ${ends[0]!.peer ?? "<the other end's address>"} ${m.thread}`);
+    if (ends.length === 1) out(`\nTo move the channel to this session, run:\n  ${connectLine(ends[0]!.peer ?? "<the other end's address>", m.thread)}`);
     const forEnd = ends.length === 2 ? (ends[0]!.sent.includes(m.id) ? "joined" : ends[1]!.sent.includes(m.id) ? "opened" : null) : null;
-    if (forEnd) out(`\nIt is for the session that ${forEnd === "opened" ? "opened" : "joined"} the channel.\nTo continue that session here, run:\n  handoff connect-to-channel ${fullAddress(config)} ${m.thread} --end ${forEnd}`);
+    if (forEnd) out(`\nIt is for the session that ${forEnd === "opened" ? "opened" : "joined"} the channel.\nTo continue that session here, run:\n  ${connectLine(fullAddress(config), m.thread, forEnd)}`);
     throw new Exit(EXIT.refused, "a message on a channel is for the session that holds it");
   }
 
