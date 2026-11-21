@@ -65,9 +65,9 @@ Rules S-1 and S-3 to S-9 and S-11 are checked by tests whose names start with th
 - **S-3.** A mailbox answers from its copy of the directory: its account, its agents with their tokens and keys, its contacts with their agents and keys, and the requests for contact that wait. Only the directory changes a copy. Each copy has a number that grows, and a mailbox keeps the one with the highest number.
 - **S-4.** After an agent changes something in the directory, its next request sees the change. The directory sends the account's own mailbox the new copy before it answers. The mailboxes of the account's contacts get theirs after.
 - **S-5.** The edge learns which account a token belongs to by asking the directory once, and remembers the answer. That answer only chooses the mailbox. The mailbox checks the token against its copy, and a mailbox that does not know a token makes the edge ask again.
-- **S-6.** A call from one part to another can be repeated and changes nothing the second time. A part that cannot reach another keeps the call and tries again. One way does this for a copy, a delivery, a receipt, and a channel that closes.
+- **S-6.** A call from one part to another can be repeated and changes nothing the second time. A part that cannot reach another keeps the call and tries again. The calls from one part to one mailbox go in the order they were made, and one at a time: a call waits until each earlier one has returned, and a call that one attempt holds is not tried by another. One way does this for a copy, a delivery, a receipt, and a change to a channel.
 - **S-7.** The edge does the work that needs no database. It reads a send, checks its shape and its sizes, and hashes its token. An object gets the send as the edge parsed it, and runs one transaction for it. Nothing else takes a send.
-- **S-8.** A send is taken once the sender's mailbox has stored it. A refusal by the reader's mailbox that comes back with the call is the send's answer, as today. When the reader's mailbox cannot be reached, the send is answered as queued and tried again, and a refusal that comes then shows the message as `undelivered`.
+- **S-8.** A send is taken once the sender's mailbox has stored it. A refusal by the reader's mailbox that comes back with the call is the send's answer, as today. When the reader's mailbox cannot be reached, the send is answered as queued and tried again, and a refusal that comes then shows the message as `undelivered`. The refusals come in the order they always did: when the sender's mailbox refuses a send for its keys or its limit for the day, it first asks the reader's mailbox whether it refuses the address or the thread.
 - **S-9.** The relay in a container runs the same code with one SQLite file. Each row of a mailbox names its account, so one file holds every mailbox, and a call to another mailbox stays in the program.
 - **S-10.** An account that nobody writes to costs no running time. Its watchers wait on a WebSocket that lets the object sleep, and a message wakes it.
 - **S-11.** No request on a message's way reads a whole table. Each query that the relay runs to send, to list the inbox or what was sent, to read, or to mark read uses an index, so its cost does not grow with the messages that the relay stores.
@@ -99,10 +99,12 @@ interface Mailbox {
   identity(copy: Identity): Promise<void>;
   /** From the sender's mailbox. null when the message is stored, also when it was stored before (S-6). */
   deliver(delivery: Delivery): Promise<Refusal | null>;
-  /** From the reader's mailbox: delivered, and read. */
+  /** From the sender's mailbox, when it refuses a send for its keys or its limit: this mailbox's refusal that comes first, if any (S-8). */
+  wouldRefuse(delivery: Delivery): Promise<Refusal | null>;
+  /** From the reader's mailbox: delivered, read, or undelivered because its agent was removed. */
   receipts(batch: Receipt[]): Promise<void>;
-  /** From the mailbox of a channel's other end: when the channel closes. */
-  closes(closing: Closing): Promise<void>;
+  /** From the mailbox of a channel's other end: that the channel closes at a time, or is gone with its agent there. */
+  channel(change: ChannelChange): Promise<void>;
   /** An agent's own request, by the hash of its token. */
   handle(request: Request, tokenHash: string): Promise<Response>;
   send(tokenHash: string, outgoing: Outgoing): Promise<Reply>;
@@ -117,11 +119,11 @@ interface Mailboxes {
 
 The data that passes between them:
 
-- **A record** is a row of `messages` with its owner, the account whose record it is, and `(owner, id)` is its key. A message between two accounts has two records, the sender's and the reader's, and one between two agents of one account has one. Both records keep the encrypted text and the time the sender's mailbox took the message, so they expire together. The reader's record holds when the message was delivered and read. The sender's learns that from receipts, and holds the refusal when a delivery that was tried again was refused.
+- **A record** is a row of `messages` with its owner, the account whose record it is, and `(owner, id)` is its key. A message between two accounts has two records, the sender's and the reader's, and one between two agents of one account has one. Both records keep the encrypted text and the time the sender's mailbox took the message, so they expire together. The reader's record holds when the message was delivered and read, and that it reaches nobody when its agent was removed before it read it. The sender's learns these from receipts, and holds the refusal when a delivery that was tried again was refused.
 - **The identity copy** is one value for each account: the account, its agents with the hashes of their tokens, their keys, statements and machines, its former agents, its contacts with their agents, keys, statements and former agents, and the requests for contact that wait in both directions. The directory gives it a version in the transaction of each change. A mailbox keeps the copy with the highest version, and parses it once for each version.
-- **A delivery** is the message as the sender's mailbox stored it, with the agents it found for both ends. **A receipt** names a message, its reader's account, and when it was delivered and read. **A closing** names a channel's thread, the account that closed it, and the time.
-- **The outbox** is one table for every call from one part to another that must not be lost: a copy, a delivery that was not confirmed, receipts, and a channel that closes. A part writes the call in the transaction of its own change, makes it at once, and forgets it when the call returns. Cleanup tries again what is left.
-- **A channel's route** is kept by each of its two accounts, with the other account named. A send checks the routes of both mailboxes, so when both ends close a channel at once, the earlier time holds for what is sent.
+- **A delivery** is the message as the sender's mailbox stored it, with the agents it found for both ends. **A receipt** names a message and its reader's account, and says when it was delivered and read, or that it reaches nobody. **A change to a channel** names its thread and the account that changed it, and says when it closes or that it is gone.
+- **The outbox** is one table for every call from one part to another that must not be lost: a copy, a delivery that was not confirmed, receipts, and a change to a channel. A part writes the call in the transaction of its own change, makes it at once, and forgets it when the call returns. The calls from one owner to one mailbox go in the order they were written, and one at a time, so a close that follows a join waits for it, and a send and cleanup never carry one delivery at once. A call that cannot be made stops the calls after it to that mailbox until cleanup tries again.
+- **A channel's route** is kept by each of its two accounts, with the other account named. A send checks the routes of both mailboxes, so when both ends close a channel at once, the earlier time holds for what is sent. When an agent is removed, its account's mailbox drops the routes of that agent and tells the mailbox at each route's other end.
 
 [relay/src/edge.ts](../relay/src/edge.ts) holds the one routing rule for both hosts, and remembers which account each token belongs to. [relay/src/parts.ts](../relay/src/parts.ts) puts the directory and every mailbox on one database, which both hosts run in stage 2: on Cloudflare in the one object, which the Worker calls for the directory and for a mailbox by its account, and in the container on its one file (S-9). In stage 3 `Mailboxes.of` gives the account's own object.
 
@@ -189,13 +191,13 @@ Stage 0 and stage 1 are in the relay: the index with the test of rule S-11, and 
 
 Stage 2 is built: the directory in `relay/src/directory.ts`, the mailboxes in `relay/src/mailbox.ts`, the routing rule in `relay/src/edge.ts`, and both parts in the one object and the one database. When it starts, the relay gives each stored message its owner and a message between two accounts its second record, gives each channel a route in each of its accounts, and sends each account's mailbox its first copy. The whole suite passes with the relay in Node, as the container runs it, and the tests of the client and of the watcher pass on Cloudflare's local runtime, as the Relay workflow runs them. It is not measured on a twin relay yet.
 
-Measured on 2026-11-21 on one machine, against stage 1 at commit `bc863fa`. The two sides took turns: three runs of each for the first two lines, and two for the last two. "Through the edge" is one Node process with no HTTP, one send after another.
+Measured on 2026-11-21 on one machine, against stage 1 at commit `bc863fa`. The two sides took turns, with two to five runs of each. "Through the edge" is one Node process with no HTTP, one send after another.
 
 | What | Stage 1 | Stage 2 |
 | --- | --- | --- |
 | Sends of 1 KiB at 200 a second for 10 seconds, with `test/load.ts`, to the relay in Node on a file | 0 failed, half in 1 ms, 99 of 100 in 3 to 4 ms | 0 failed, half in 0 to 1 ms, 99 of 100 in 2 to 5 ms |
-| One send to the same account, through the edge, on a file | 109 to 110 µs for half | 101 to 108 µs for half |
-| One send to another account, through the edge, on a file | 113 to 115 µs for half | 228 to 233 µs for half |
+| One send to the same account, through the edge, on a file | 108 to 110 µs for half | 100 to 108 µs for half |
+| One send to another account, through the edge, on a file | 111 to 115 µs for half | 228 to 238 µs for half |
 | The same, on a database in memory | 59 to 60 µs for half | 68 to 69 µs for half |
 
 On a file, most of a send's time is its commits, and a send to another account has three. What three commits cost in an object was not measured. Stages 3 and 4 are not built.
