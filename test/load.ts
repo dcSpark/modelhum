@@ -35,6 +35,8 @@ export interface Step {
   max: number | null;
   drainSeconds: number;
   clientStallMs: number;
+  /** Requests that Cloudflare refused before it processed them, and that were sent again once. */
+  sentAgain: number;
   statuses: Record<string, number>;
   firstUnexpectedAnswers: Record<string, string>;
 }
@@ -76,6 +78,8 @@ export function keysBody(): { box: string; json: string } {
   const keys = { sign: b64(32), box: b64(32) };
   return { box: keys.box, json: JSON.stringify({ keys, statement: { at: at(), signature: b64(64) } }) };
 }
+
+let refusedStreams = 0;
 
 function client(base: URL): { call: Call; close: () => void } {
   if (base.protocol !== "https:") {
@@ -131,7 +135,9 @@ function client(base: URL): { call: Call; close: () => void } {
     sessions.push(made);
     return made;
   };
-  const call: Call = (method, path, headers, body) =>
+  // RFC 9113, section 8.7: a stream that the server refused with REFUSED_STREAM was not
+  // processed, so it may be sent again. Cloudflare refuses streams while it closes a connection.
+  const once = (method: string, path: string, headers: Record<string, string>, body: string | null): Promise<Answer & { refused?: true }> =>
     new Promise((resolve) => {
       const started = performance.now();
       const session = pick();
@@ -155,7 +161,15 @@ function client(base: URL): { call: Call; close: () => void } {
       stream.on("response", (head) => (status = Number(head[":status"] ?? 0)));
       stream.on("data", (chunk: Buffer) => chunks.push(chunk));
       stream.on("end", () => finish(status, Buffer.concat(chunks).toString("utf8")));
-      stream.on("error", (e: NodeJS.ErrnoException) => finish(0, e.code ?? e.message));
+      stream.on("error", (e: NodeJS.ErrnoException) => {
+        if (stream.rstCode === http2.constants.NGHTTP2_REFUSED_STREAM && !settled) {
+          settled = true;
+          session.open--;
+          resolve({ status: 0, ms: performance.now() - started, text: e.code ?? e.message, refused: true });
+          return;
+        }
+        finish(0, e.code ?? e.message);
+      });
       stream.on("close", () => finish(0, "closed"));
       stream.setTimeout(30_000, () => {
         finish(0, "timeout");
@@ -163,6 +177,13 @@ function client(base: URL): { call: Call; close: () => void } {
       });
       stream.end(body ?? undefined);
     });
+  const call: Call = async (method, path, headers, body) => {
+    const first = await once(method, path, headers, body);
+    if (!first.refused) return first;
+    refusedStreams++;
+    const again = await once(method, path, headers, body);
+    return { status: again.status, ms: first.ms + again.ms, text: again.text };
+  };
   return { call, close: () => [...sessions].forEach((s) => s.link.close()) };
 }
 
@@ -282,6 +303,7 @@ export async function runLoad(options: LoadOptions): Promise<Step[]> {
       let okWhileSending = 0;
       let sending = true;
       let worstGap = 0;
+      const refusedBefore = refusedStreams;
       const start = performance.now();
       let lastTick = start;
       await new Promise<void>((resolve) => {
@@ -324,7 +346,7 @@ export async function runLoad(options: LoadOptions): Promise<Step[]> {
       return {
         rate, sent, skipped, ok, failed: sent - ok, okPerSecondWhileSending: Number((okWhileSending / sendSeconds).toFixed(1)),
         p50: percentile(times, 50), p90: percentile(times, 90), p99: percentile(times, 99), max: percentile(times, 100),
-        drainSeconds: Number(((performance.now() - drainStart) / 1000).toFixed(1)), clientStallMs: Math.round(worstGap), statuses, firstUnexpectedAnswers,
+        drainSeconds: Number(((performance.now() - drainStart) / 1000).toFixed(1)), clientStallMs: Math.round(worstGap), sentAgain: refusedStreams - refusedBefore, statuses, firstUnexpectedAnswers,
       };
     };
 
@@ -379,12 +401,12 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   console.log(`${mode}, ${values.seconds} s a step, text of ${values["text-bytes"]} bytes, to ${between === "self" ? "the sender's own agent" : "a contact"}, ${new URL(values.relay).origin}`);
-  console.log("rate/s  sent  ok  failed  ok/s  p50ms  p90ms  p99ms  maxms  drain_s  client_stall_ms  statuses");
+  console.log("rate/s  sent  ok  failed  ok/s  p50ms  p90ms  p99ms  maxms  drain_s  client_stall_ms  sent_again  statuses");
   const steps = await runLoad({
     relay: values.relay, mode, ratesPerSecond: values.rates.split(",").map(Number), seconds: Number(values.seconds), textBytes: Number(values["text-bytes"]),
     joinCode: values["join-code"], maxInflight: Number(values["max-inflight"]), relayWithPeople: values["relay-with-people"], between,
     report: (s) => {
-      console.log([s.rate, s.sent, s.ok, s.failed, s.okPerSecondWhileSending, s.p50, s.p90, s.p99, s.max, s.drainSeconds, s.clientStallMs, JSON.stringify(s.statuses)].join("  "));
+      console.log([s.rate, s.sent, s.ok, s.failed, s.okPerSecondWhileSending, s.p50, s.p90, s.p99, s.max, s.drainSeconds, s.clientStallMs, s.sentAgain, JSON.stringify(s.statuses)].join("  "));
       for (const [status, sample] of Object.entries(s.firstUnexpectedAnswers)) console.log(`    ${status}: ${sample}`);
     },
   });
