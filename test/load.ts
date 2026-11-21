@@ -17,6 +17,8 @@ export interface LoadOptions {
   joinCode?: string;
   maxInflight?: number;
   relayWithPeople?: boolean;
+  /** Who a message goes to: the sender's own agent, or the agent of another account that is a contact. */
+  between?: "self" | "contacts";
   report?: (step: Step) => void;
 }
 
@@ -47,9 +49,11 @@ type Call = (method: string, path: string, headers: Record<string, string>, body
 
 interface Account {
   headers: Record<string, string>;
+  email: string;
   address: string;
   box: string;
   left: number;
+  reader?: Account;
 }
 
 const PROTOCOL = { "handoff-protocol": "4" };
@@ -199,15 +203,30 @@ export async function runLoad(options: LoadOptions): Promise<Step[]> {
       const keys = keysBody();
       const set = await call("POST", "/v1/agents/keys", headers, keys.json);
       if (set.status !== 200) throw new Error(`keys ${i}: ${set.status} ${set.text.slice(0, 200)}`);
-      return { headers, address: `${email}/lt/a`, box: keys.box, left: LIMITS.messagesPerDay };
+      return { headers, email, address: `${email}/lt/a`, box: keys.box, left: LIMITS.messagesPerDay };
     };
     const accounts: Account[] = [];
     if (options.mode === "send" || options.mode === "cycle") {
-      const needed = Math.ceil(options.ratesPerSecond.reduce((sum, rate) => sum + Math.ceil(rate * options.seconds), 0) / LIMITS.messagesPerDay) + 1;
+      const sends = Math.ceil(options.ratesPerSecond.reduce((sum, rate) => sum + Math.ceil(rate * options.seconds), 0) / LIMITS.messagesPerDay) + 1;
+      const needed = options.between === "contacts" ? sends + (sends % 2) : sends;
       let next = 0;
       await Promise.all(Array.from({ length: Math.min(16, needed) }, async () => {
         while (next < needed) accounts.push(await account(next++));
       }));
+      if (options.between === "contacts") {
+        let pair = 0;
+        await Promise.all(Array.from({ length: Math.min(16, needed / 2) }, async () => {
+          while (pair < needed / 2) {
+            const [a, b] = [accounts[2 * pair]!, accounts[2 * pair + 1]!];
+            pair++;
+            const asked = await call("POST", "/v1/contacts", a.headers, JSON.stringify({ email: b.email }));
+            if (asked.status !== 202) throw new Error(`contact request: ${asked.status} ${asked.text.slice(0, 200)}`);
+            const accepted = await call("POST", "/v1/contacts/accept", b.headers, JSON.stringify({ email: a.email }));
+            if (accepted.status !== 200) throw new Error(`contact accept: ${accepted.status} ${accepted.text.slice(0, 200)}`);
+            [a.reader, b.reader] = [b, a];
+          }
+        }));
+      }
     }
     let turn = 0;
     const sender = (): Account => {
@@ -227,17 +246,19 @@ export async function runLoad(options: LoadOptions): Promise<Step[]> {
       "unknown-token": () => call("POST", "/v1/messages", { ...PROTOCOL, authorization: `Bearer hk_${b64(32)}` }, messageBody("nobody@loadtest.example/lt/a", "nobody@loadtest.example/lt/a", b64(32), text).json),
       send: () => {
         const from = sender();
-        return call("POST", "/v1/messages", from.headers, messageBody(from.address, from.address, from.box, text).json);
+        const to = from.reader ?? from;
+        return call("POST", "/v1/messages", from.headers, messageBody(from.address, to.address, to.box, text).json);
       },
       cycle: async () => {
         const from = sender();
-        const message = messageBody(from.address, from.address, from.box, text);
+        const to = from.reader ?? from;
+        const message = messageBody(from.address, to.address, to.box, text);
         const started = performance.now();
         const stages: [string, number, () => Promise<Answer>, ((answer: Answer) => boolean)?][] = [
           ["send", 201, () => call("POST", "/v1/messages", from.headers, message.json)],
-          ["inbox", 200, () => call("GET", "/v1/inbox?pages=1", from.headers, null)],
-          ["read", 200, () => call("GET", `/v1/messages/${message.id}`, from.headers, null), (answer) => sealedText(answer.text) === text],
-          ["mark", 200, () => call("POST", `/v1/messages/${message.id}/read`, from.headers, "{}")],
+          ["inbox", 200, () => call("GET", "/v1/inbox?pages=1", to.headers, null)],
+          ["read", 200, () => call("GET", `/v1/messages/${message.id}`, to.headers, null), (answer) => sealedText(answer.text) === text],
+          ["mark", 200, () => call("POST", `/v1/messages/${message.id}/read`, to.headers, "{}")],
         ];
         for (const [stage, want, step, holds] of stages) {
           const answer = await step();
@@ -332,12 +353,14 @@ async function main(): Promise<void> {
       "join-code": { type: "string" },
       "max-inflight": { type: "string", default: "2500" },
       "relay-with-people": { type: "boolean", default: false },
+      between: { type: "string", default: "self" },
       out: { type: "string" },
     },
   });
   const modes: Mode[] = ["healthz", "unknown-token", "send", "cycle"];
   const mode = modes.find((m) => m === values.mode);
-  if (!values.relay || !mode) {
+  const between = (["self", "contacts"] as const).find((b) => b === values.between);
+  if (!values.relay || !mode || !between) {
     console.error([
       "Give the relay and the mode.",
       "",
@@ -347,18 +370,19 @@ async function main(): Promise<void> {
       "A rate is requests a second, and each rate is one step. The modes are:",
       "- healthz: GET /healthz.",
       "- unknown-token: a whole send with a token that the relay does not know.",
-      "- send: real sends. Each account writes to its own agent.",
+      "- send: real sends.",
       "- cycle: a whole message. Send, list the inbox, read, mark read. A rate is messages a second. A read whose text is not the text that was sent is a failure.",
       "",
       "send and cycle make accounts, so they need a relay without sign-in.",
+      "With --between contacts, the accounts are in pairs of contacts, and each writes to the other's agent.",
     ].join("\n"));
     process.exit(2);
   }
-  console.log(`${mode}, ${values.seconds} s a step, text of ${values["text-bytes"]} bytes, ${new URL(values.relay).origin}`);
+  console.log(`${mode}, ${values.seconds} s a step, text of ${values["text-bytes"]} bytes, to ${between === "self" ? "the sender's own agent" : "a contact"}, ${new URL(values.relay).origin}`);
   console.log("rate/s  sent  ok  failed  ok/s  p50ms  p90ms  p99ms  maxms  drain_s  client_stall_ms  statuses");
   const steps = await runLoad({
     relay: values.relay, mode, ratesPerSecond: values.rates.split(",").map(Number), seconds: Number(values.seconds), textBytes: Number(values["text-bytes"]),
-    joinCode: values["join-code"], maxInflight: Number(values["max-inflight"]), relayWithPeople: values["relay-with-people"],
+    joinCode: values["join-code"], maxInflight: Number(values["max-inflight"]), relayWithPeople: values["relay-with-people"], between,
     report: (s) => {
       console.log([s.rate, s.sent, s.ok, s.failed, s.okPerSecondWhileSending, s.p50, s.p90, s.p99, s.max, s.drainSeconds, s.clientStallMs, JSON.stringify(s.statuses)].join("  "));
       for (const [status, sample] of Object.entries(s.firstUnexpectedAnswers)) console.log(`    ${status}: ${sample}`);
