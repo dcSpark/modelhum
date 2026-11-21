@@ -39,16 +39,16 @@ function setAccount(home: string, account: string | undefined): void {
 }
 
 test("each request with an agent's token, and the socket's upgrade, names the agent's account", { skip: process.env.HANDOFF_TEST_RELAY !== undefined && "the test reads the requests that reach the relay in Node" }, async () => {
-  const [ann, bo] = [machine("ann"), machine("bo")];
+  const [ann, bo] = [machine("hann"), machine("hbo")];
   let waited = "";
   const seen = await requestsDuring(async () => {
-    await ann.ok(["setup", "--email", "ann@acme.test"]);
-    await bo.ok(["setup", "--email", "bo@acme.test"]);
-    await ann.ok(["contacts", "add", "bo@acme.test"]);
-    await bo.ok(["contacts", "accept", "ann@acme.test"]);
+    await ann.ok(["setup", "--email", "hann@acme.test"]);
+    await bo.ok(["setup", "--email", "hbo@acme.test"]);
+    await ann.ok(["contacts", "add", "hbo@acme.test"]);
+    await bo.ok(["contacts", "accept", "hann@acme.test"]);
     const waiting = bo.start(["inbox", "--wait", "10"]);
     await until(() => relay.sockets() === 1, "the wait's socket");
-    await ann.ok(["send", "--to", "bo@acme.test", "--new-agent"], "hello");
+    await ann.ok(["send", "--to", "hbo@acme.test", "--new-agent"], "hello");
     waited = (await waiting.done).stdout;
     await bo.ok(["read", messageId(waited)]);
     await bo.ok(["watch", "--once"]);
@@ -67,8 +67,8 @@ test("each request with an agent's token, and the socket's upgrade, names the ag
 });
 
 test("a config.json from before the account id asks GET /v1/me for it once, keeps it, and names no account until then", { skip: process.env.HANDOFF_TEST_RELAY !== undefined && "the test reads the requests that reach the relay in Node" }, async () => {
-  const cy = machine("cy");
-  await cy.ok(["setup", "--email", "cy@acme.test"]);
+  const cy = machine("hcy");
+  await cy.ok(["setup", "--email", "hcy@acme.test"]);
   const id = cy.config().account!;
   assert.match(id, /^acc_/);
   setAccount(cy.home, undefined);
@@ -117,15 +117,15 @@ function strictRelay(real: string) {
   };
 }
 
-test("a relay that does not act on the account's id answers as before, and an id that a relay refuses is dropped, and the right one kept", async () => {
-  const dee = machine("dee");
-  await dee.ok(["setup", "--email", "dee@acme.test"]);
+test("a request that names a wrong account gets its answer: the relay asks its directory then, and from a relay that refuses it, the client asks again without it, drops the id and keeps the right one", async () => {
+  const dee = machine("hdee");
+  await dee.ok(["setup", "--email", "hdee@acme.test"]);
   setAccount(dee.home, WRONG);
   assert.equal(await dee.ok(["inbox"]), "No unread messages.\n");
 
   const strict = strictRelay(relay.url);
-  const eve = machine("eve");
-  await eve.ok(["setup", "--email", "eve@acme.test", "--relay", await strict.url()]);
+  const eve = machine("heve");
+  await eve.ok(["setup", "--email", "heve@acme.test", "--relay", await strict.url()]);
   const right = eve.config().account;
   assert.match(right ?? "", /^acc_/);
   setAccount(eve.home, WRONG);

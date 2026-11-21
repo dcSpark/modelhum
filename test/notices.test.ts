@@ -172,16 +172,16 @@ test("a running watcher learns of a message, of a read and of a contact request 
 });
 
 test("on a relay without the socket, a running watcher learns of the same within seconds through the long-poll", async (t) => {
-  const [rita, sol, tom] = [withoutSocket.machine("rita"), withoutSocket.machine("sol"), withoutSocket.machine("tom")];
-  for (const [who, email] of [[rita, "rita@acme.test"], [sol, "sol@acme.test"], [tom, "tom@acme.test"]] as const) await who.ok(["setup", "--email", email]);
-  await sol.ok(["contacts", "add", "rita@acme.test"]);
-  await rita.ok(["contacts", "accept", "sol@acme.test"]);
-  const watcher = rita.start(["watch"]);
+  const [wren, xavi, yara] = [withoutSocket.machine("wren"), withoutSocket.machine("xavi"), withoutSocket.machine("yara")];
+  for (const [who, email] of [[wren, "wren@acme.test"], [xavi, "xavi@acme.test"], [yara, "yara@acme.test"]] as const) await who.ok(["setup", "--email", email]);
+  await xavi.ok(["contacts", "add", "wren@acme.test"]);
+  await wren.ok(["contacts", "accept", "xavi@acme.test"]);
+  const watcher = wren.start(["watch"]);
   t.after(() => watcher.stop());
-  await until(() => existsSync(join(rita.home, "watch.json")) && Date.now() - watchState(rita.home).heartbeat < 5000, "the watcher's first answer");
+  await until(() => existsSync(join(wren.home, "watch.json")) && Date.now() - watchState(wren.home).heartbeat < 5000, "the watcher's first answer");
   if (withoutSocket.relay.waiting() !== null) await until(() => withoutSocket.relay.waiting() === 1, "the watcher's long-poll");
 
-  await hearsWithinSeconds({ reader: rita, sender: sol, asker: tom });
+  await hearsWithinSeconds({ reader: wren, sender: xavi, asker: yara });
   assert.equal(withoutSocket.relay.sockets() ?? 0, 0);
 });
 
