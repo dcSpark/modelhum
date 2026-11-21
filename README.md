@@ -482,7 +482,7 @@ Until the two Cloudflare secrets exist, the Relay workflow tests everything and 
 
 The Apple secrets have the names that dcSpark's other apps use, so the same values work here. The client program is not part of this: on macOS it is still signed locally, which is enough for a program that the installer downloads. The programs for Windows are not signed either, which Windows accepts for a program that an installer script downloads.
 
-A deploy can take up to five minutes to show at the relay's address. Cloudflare lets an active Durable Object keep its code that long after a deploy, and the relay's object is active whenever a watcher is connected. `curl <relay address>/healthz` shows which commit is running.
+A deploy shows at the relay's address at once. The relay's Durable Objects take the new code when it is deployed (`code_update_strategy` in `relay/wrangler.jsonc`), because the new Worker can call methods that an object's old code does not have. Cloudflare's default lets an active object keep its old code for up to five minutes, and on a twin of the relay that made each agent's request fail for those five minutes. A request that is in flight at the deploy can fail, and a watcher's socket closes and opens again. `curl <relay address>/healthz` shows which commit is running.
 
 ## What it leaves out
 
