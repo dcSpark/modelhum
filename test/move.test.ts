@@ -315,6 +315,18 @@ test("stage 3: a call that starts to wait in an outbox asks for the mailbox's cl
   dir.close();
 });
 
+test("stage 3: a record that arrives late asks for the cleanup when it expires", async () => {
+  const dir = copyOfStage2();
+  const { ana, carol } = people;
+  const dues: number[] = [];
+  const { mailboxes } = stage3(dir, { due: (owner, at) => void (owner === carol.id && dues.push(at)) });
+  const waiting = (JSON.parse(dir.all<{ call: string }>("SELECT call FROM outbox WHERE owner = ? AND target = ?", ana.id, carol.id)[0]!.call) as { deliver: Delivery }).deliver;
+  const late = { ...waiting, at: Date.now() - 10 * 24 * HOUR };
+  assert.equal(await mailboxes.of(carol.id).deliver(late), null);
+  assert.deepEqual(dues, [late.at + 30 * 24 * HOUR]);
+  dir.close();
+});
+
 /** A database that keeps each query that runs on it, with the values of its first run. */
 function recording() {
   const seen = new Map<string, { sql: Sql; params: SqlValue[] }>();

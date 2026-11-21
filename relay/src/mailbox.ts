@@ -385,6 +385,8 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
       "INSERT INTO messages (owner, id, thread, from_account, to_account, title, body, re, bytes, created_at, from_agent, to_agent, sealed, envelope) VALUES (?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?)",
       owner, envelope.id, envelope.thread, d.from.account, d.to.account, envelope.re, d.bytes, d.at, d.from.agent, d.to.agent, JSON.stringify(d.sealed), JSON.stringify(envelope),
     );
+    // A delivery that was tried again for days brings a record that expires before the ones that arrived meanwhile.
+    due(owner, d.at + LIMITS.keepDays * DAY);
   }
 
   /** Takes back the sender's record of a delivery that the reader's mailbox refused while the send waited, with the route that it made. */
