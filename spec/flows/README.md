@@ -365,9 +365,9 @@ stateDiagram-v2
 
 ## A message to another person: [message/](message/)
 
-Nico's AI session writes to Guille, another person who is a contact. On Nico's yes, the message goes out and opens a channel, which Nico's session holds. Guille is notified on the computer of the AI that the message went to, and Handoff shows him the line, with that computer and AI. No session of Guille's sees the message yet, not even in its inbox or a notice. Guille pastes the line into a session of that AI, which then holds his end and reads the message. A session of another AI says which AI to paste it into. The answer goes back on the channel on Guille's yes, and only Nico's sending session is told of it.
+Nico's AI session writes to Guille, another person who is a contact. On Nico's yes, the message goes out and opens a channel, which Nico's session holds. Guille is notified on the computer of the AI that the message went to, and Handoff shows him the line, with that computer and AI. No session of Guille's reads the message yet, and no notice tells of it. The inbox of a session of that AI names the channel, who it is from, and the same line. Guille pastes the line into a session of that AI, or tells such a session to take the channel and it runs the line. That session then holds his end and reads the message. A session of another AI says which AI to paste it into. The answer goes back on the channel on Guille's yes, and only Nico's sending session is told of it.
 
-Rules, all of which hold: nothing is sent without its person's yes; no session reads the message before Guille pastes the line; no other session of Guille's sees it; only the two ends hear of the messages.
+Rules, all of which hold: nothing is sent without its person's yes; no session reads the message before a session runs the line; no other session of Guille's sees it; only the two ends hear of the messages.
 
 ```mermaid
 ---
