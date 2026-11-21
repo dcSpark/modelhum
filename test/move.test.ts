@@ -7,7 +7,7 @@ import { FIRST_AGENT, type AccountId, type Delivery, type Mailboxes, type Sql, t
 import { createDirectory, prepareDirectory } from "../relay/src/directory.ts";
 import { createEdge } from "../relay/src/edge.ts";
 import { createMailboxes, type MailboxStore } from "../relay/src/mailbox.ts";
-import { moveMailbox, movedFirst, moveSome, storedMailboxes, type StoredMailboxes } from "../relay/src/move.ts";
+import { eachMovedOnce, moveMailbox, movedFirst, moveSome, storedMailboxes, type StoredMailboxes } from "../relay/src/move.ts";
 import { localRelay, sqliteSql } from "../relay/src/node.ts";
 import { socketWatchers } from "../relay/src/websocket.ts";
 import { b64, keysBody, messageBody } from "./load.ts";
@@ -31,9 +31,9 @@ const caller = (handle: Handle) => async (method: string, path: string, token: s
   return answer;
 };
 
-function stage3(
+function relayAsOnCloudflare(
   dir: Sql,
-  { record, stored = storedMailboxes(dir), due, between = (real) => real }: { record?: (sql: Sql) => Sql; stored?: StoredMailboxes; due?: (owner: AccountId, at: number) => void; between?: (mailboxes: Mailboxes) => Mailboxes } = {},
+  { record, stored = storedMailboxes(dir), wakeNoLaterThan, reachMailboxes = (real) => real }: { record?: (sql: Sql) => Sql; stored?: StoredMailboxes; wakeNoLaterThan?: (owner: AccountId, at: number) => void; reachMailboxes?: (mailboxes: Mailboxes) => Mailboxes } = {},
 ) {
   prepareDirectory(dir);
   const dbs = new Map<AccountId, Sql>();
@@ -43,19 +43,24 @@ function stage3(
     if (!store) {
       const sql = (record ?? ((plain: Sql) => plain))(sqliteSql(":memory:"));
       dbs.set(account, sql);
-      store = createMailboxes({ sql, now: Date.now, maxWaitMs: 1000, peers: () => between(mailboxes), watchers: socketWatchers(), due });
+      store = createMailboxes({ sql, now: Date.now, maxWaitMs: 1000, peers: () => reachMailboxes(mailboxes), watchers: socketWatchers(), wakeNoLaterThan });
       stores.set(account, store);
     }
     return store;
   };
-  const mailboxes: Mailboxes = movedFirst({ of: (account) => storeOf(account).mailboxes.of(account) }, (account) => moveMailbox(dbs.get(account)!, account, stored));
+  const dbOf = (account: AccountId) => {
+    storeOf(account);
+    return dbs.get(account)!;
+  };
+  const moved = eachMovedOnce((account) => moveMailbox(dbOf(account), account, stored));
+  const mailboxes: Mailboxes = movedFirst({ of: (account) => storeOf(account).mailboxes.of(account) }, moved);
   const directory = createDirectory({ sql: dir, now: Date.now }, mailboxes);
   const edge = createEdge(directory, mailboxes);
-  return { handle: (request: Request) => edge.handle(request), call: caller((request) => edge.handle(request)), dbs, stores, mailboxes };
+  return { watch: (request: Request) => edge.watch(request), call: caller((request) => edge.handle(request)), dbs, stores, mailboxes, moved };
 }
 
 const MOVED = {
-  identities: "SELECT owner, version, copy FROM identities WHERE owner = ?",
+  copies: "SELECT owner, version, copy FROM copies WHERE owner = ?",
   channel_routes: "SELECT * FROM channel_routes WHERE owner = ? ORDER BY thread",
   outbox: "SELECT * FROM outbox WHERE owner = ? ORDER BY seq",
   messages: "SELECT rowid, * FROM messages WHERE owner = ? ORDER BY id",
@@ -83,11 +88,11 @@ before(async () => {
   const down = new Set<string>();
   const relay = localRelay({
     sql,
-    between: (real) => ({
+    reachMailboxes: (real) => ({
       of: (account) => {
         const box = real.of(account);
         const lost = (method: string) => down.has(`${method} ${account}`) && Promise.reject(new Error("the mailbox cannot be reached"));
-        return { ...box, deliver: (d) => lost("deliver") || box.deliver(d), identity: (copy) => lost("identity") || box.identity(copy) };
+        return { ...box, deliver: (d) => lost("deliver") || box.deliver(d), copy: (copy) => lost("copy") || box.copy(copy) };
       },
     }),
   });
@@ -114,7 +119,7 @@ before(async () => {
   await call("POST", `/v1/messages/${first.id}/read`, ana.token, "{}");
   down.add(`deliver ${carol.id}`);
   await send(ana, carol);
-  down.add(`identity ${dan.id}`);
+  down.add(`copy ${dan.id}`);
   await call("POST", "/v1/contacts", ana.token, { email: dan.email });
 
   for (const name of ["ana", "bob", "carol"] as const) for (const path of AGENT_PATHS) await call("GET", path, people[name].token);
@@ -169,7 +174,7 @@ test("stage 3: each row of a mailbox arrives once, also when its move stops at a
     const stopped = await moveMailbox(haltingSql, ana.id, halting).then(() => false, (e: Error) => (assert.match(e.message, /^stopped /), true));
     if (stopped) {
       const deleted = heldBy(dir, ana.id) < Object.values(before).reduce((n, rows) => n + rows.length, 0);
-      const confirmed = mailbox.all<{ released: number }>("SELECT released FROM moves WHERE owner = ?", ana.id).length === 1;
+      const confirmed = mailbox.all("SELECT state FROM moves WHERE owner = ?", ana.id).length === 1;
       assert.ok(!deleted || confirmed, `the directory deleted rows before the copy was confirmed, at step ${stop}`);
       await moveMailbox(mailbox, ana.id, stored);
     }
@@ -186,7 +191,7 @@ test("stage 3: each row of a mailbox arrives once, also when its move stops at a
 
 test("stage 3: each agent lists the same after its mailbox moved, a call that waited in an outbox is still carried, and the directory keeps no row of a mailbox that was used", async () => {
   const dir = copyOfStage2();
-  const { call, stores } = stage3(dir);
+  const { call, stores } = relayAsOnCloudflare(dir);
   for (const name of ["ana", "bob", "carol"] as const) {
     assert.deepEqual(await Promise.all(AGENT_PATHS.map((path) => call("GET", path, people[name].token))), listed[name], name);
   }
@@ -199,9 +204,18 @@ test("stage 3: each agent lists the same after its mailbox moved, a call that wa
   dir.close();
 });
 
+test("stage 3: the inbox's revision is the same after the mailbox moved, since each record keeps its rowid", async () => {
+  const dir = copyOfStage2();
+  const { call } = relayAsOnCloudflare(dir);
+  const before = listed.ana![AGENT_PATHS.indexOf("/v1/inbox?pages=1")]!.revision as string;
+  assert.match(before, /^\d+:msg_/, "ana has unread mail, so the revision names its newest arrival");
+  assert.equal((await call("GET", "/v1/inbox?pages=1", people.ana.token)).revision, before);
+  dir.close();
+});
+
 test("stage 3: a delivery to a mailbox that has not moved moves it first", async () => {
   const dir = copyOfStage2();
-  const { call, dbs } = stage3(dir);
+  const { call, dbs } = relayAsOnCloudflare(dir);
   const { ana, bob } = people;
   const held = heldBy(dir, ana.id);
   const { id } = (await call("POST", "/v1/messages", bob.token, messageBody(bob.address, ana.address, ana.box, b64(64)).json)) as { id: string };
@@ -213,14 +227,14 @@ test("stage 3: a delivery to a mailbox that has not moved moves it first", async
 
 test("stage 3: after a deploy over a relay from before copies, an account's first request waits for its own mailbox's move and no other", async () => {
   const dir = copyOfStage2();
-  dir.run("DROP TABLE identity_versions");
-  dir.run("DELETE FROM identities");
+  dir.run("DROP TABLE copy_versions");
+  dir.run("DELETE FROM copies");
   const stored = storedMailboxes(dir);
   const { ana } = people;
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
   const holding: StoredMailboxes = { page: async (account, from) => (account !== ana.id && (await held), stored.page(account, from)), release: (account) => stored.release(account) };
-  const { call } = stage3(dir, { stored: holding });
+  const { call } = relayAsOnCloudflare(dir, { stored: holding });
   const answered = await Promise.race([call("GET", "/v1/me", ana.token), sleep(2000).then(() => null)]);
   assert.equal(answered?.email, ana.email, "the moves of the other accounts wait, and the request does not");
   release();
@@ -231,17 +245,17 @@ test("stage 3: after a deploy over a relay from before copies, an account's firs
 
 test("stage 3: each hourly cleanup moves a bounded number of the mailboxes whose rows the directory still holds", async () => {
   const dir = copyOfStage2();
-  const { mailboxes } = stage3(dir);
+  const { moved } = relayAsOnCloudflare(dir);
   const stored = storedMailboxes(dir);
   const { dan } = people;
   for (const deadline = Date.now() + 2000; heldBy(dir, dan.id) > 0 && Date.now() < deadline; ) await sleep(10);
   const holding = () => Object.values(people).filter((p) => heldBy(dir, p.id) > 0).length;
   assert.equal(holding(), 3, "the copy that waited for dan moved his mailbox");
   const started: string[] = [];
-  const counted: Mailboxes = { of: (account) => ({ ...mailboxes.of(account), cleanup: () => (started.push(account), mailboxes.of(account).cleanup()) }) };
-  await moveSome(stored, counted, 2);
-  assert.equal(started.length, 2, "a cleanup starts two moves, and a move can carry a call that moves another mailbox");
-  for (let runs = 0; holding() > 0 && runs < 3; runs++) await moveSome(stored, counted, 2);
+  const move = (account: AccountId) => (started.push(account), moved(account));
+  await moveSome(stored, move, 2);
+  assert.equal(started.length, 2, "a cleanup starts two moves");
+  for (let runs = 0; holding() > 0 && runs < 3; runs++) await moveSome(stored, move, 2);
   assert.equal(holding(), 0);
   assert.equal(dir.all("SELECT seq FROM outbox WHERE owner = 'directory'").length, 0, "and the directory's own calls are carried, not moved");
   dir.close();
@@ -256,7 +270,7 @@ test("S-2: to send, list, read and mark a message, a request touches the mailbox
     run: (query, ...params) => (watching && asked.push(query), dir.run(query, ...params)),
     tx: (fn) => dir.tx(fn),
   };
-  const { call } = stage3(watched);
+  const { call } = relayAsOnCloudflare(watched);
   const { ana, bob } = people;
   for (const person of [ana, bob]) await call("GET", "/v1/me", person.token);
 
@@ -273,7 +287,7 @@ test("S-2: to send, list, read and mark a message, a request touches the mailbox
 
 test("stage 3: a mailbox's cleanup is due within the hour while calls wait in its outbox, else when its oldest record expires", async () => {
   const dir = copyOfStage2();
-  const { call, dbs, stores } = stage3(dir);
+  const { call, dbs, stores } = relayAsOnCloudflare(dir);
   const { ana, carol } = people;
   await call("GET", "/v1/me", ana.token);
   const store = stores.get(ana.id)!;
@@ -294,9 +308,9 @@ test("stage 3: a call that starts to wait in an outbox asks for the mailbox's cl
   const dir = copyOfStage2();
   const { ana, bob } = people;
   const events: string[] = [];
-  const { call } = stage3(dir, {
-    due: (owner, at) => void (owner === ana.id && at <= Date.now() + HOUR && events.push("the cleanup of ana within the hour")),
-    between: (real) => ({ of: (account) => ({ ...real.of(account), deliver: (d) => (events.push(`a delivery to ${account === bob.id ? "bob" : "another"}`), account === bob.id ? new Promise(() => {}) : real.of(account).deliver(d)) }) }),
+  const { call } = relayAsOnCloudflare(dir, {
+    wakeNoLaterThan: (owner, at) => void (owner === ana.id && at <= Date.now() + HOUR && events.push("the cleanup of ana within the hour")),
+    reachMailboxes: (real) => ({ of: (account) => ({ ...real.of(account), deliver: (d) => (events.push(`a delivery to ${account === bob.id ? "bob" : "another"}`), account === bob.id ? new Promise(() => {}) : real.of(account).deliver(d)) }) }),
   });
   await call("GET", "/v1/me", ana.token);
   events.length = 0;
@@ -311,7 +325,7 @@ test("stage 3: a record that arrives late asks for the cleanup when it expires",
   const dir = copyOfStage2();
   const { ana, carol } = people;
   const dues: number[] = [];
-  const { mailboxes } = stage3(dir, { due: (owner, at) => void (owner === carol.id && dues.push(at)) });
+  const { mailboxes } = relayAsOnCloudflare(dir, { wakeNoLaterThan: (owner, at) => void (owner === carol.id && dues.push(at)) });
   const waiting = (JSON.parse(dir.all<{ call: string }>("SELECT call FROM outbox WHERE owner = ? AND target = ?", ana.id, carol.id)[0]!.call) as { deliver: Delivery }).deliver;
   const late = { ...waiting, at: Date.now() - 10 * 24 * HOUR };
   assert.equal(await mailboxes.of(carol.id).deliver(late), null);
@@ -333,12 +347,12 @@ test("S-9, S-11: each query of a mailbox object names its account, and none read
   const dir = copyOfStage2();
   const mailboxQueries = recording();
   const directoryQueries = recording();
-  const { handle, call, stores } = stage3(dir, { record: mailboxQueries.record, stored: storedMailboxes(directoryQueries.record(dir)) });
+  const { watch, call, stores } = relayAsOnCloudflare(dir, { record: mailboxQueries.record, stored: storedMailboxes(directoryQueries.record(dir)) });
   const { ana, bob } = people;
   const sent = (await call("POST", "/v1/messages", ana.token, messageBody(ana.address, bob.address, bob.box, b64(64)).json)) as { id: string; thread: string };
   for (const path of ["/v1/inbox?pages=1", `/v1/messages/${sent.id}`, "/v1/sent?all=1", "/v1/channels", "/v1/me", "/v1/contacts", `/v1/keys?address=${ana.address}`]) await call("GET", path, bob.token);
   await call("POST", `/v1/messages/${sent.id}/read`, bob.token, "{}");
-  const watched = await handle(new Request("https://relay.test/v1/inbox/socket", { headers: { ...PROTOCOL, upgrade: "websocket", authorization: `Bearer ${bob.token}` } }));
+  const watched = await watch(new Request("https://relay.test/v1/inbox/socket", { headers: { ...PROTOCOL, authorization: `Bearer ${bob.token}` } }));
   assert.equal(watched.status, 204, "the container's host took the socket");
   await call("POST", "/v1/messages", ana.token, messageBody(ana.address, bob.address, bob.box, b64(64)).json);
   for (const person of [ana, bob]) {
@@ -347,7 +361,7 @@ test("S-9, S-11: each query of a mailbox object names its account, and none read
     store.cleanupDue(person.id);
   }
 
-  const mailboxTables = /\b(?:messages|channel_routes|identities|outbox|moves)\b/;
+  const mailboxTables = /\b(?:messages|channel_routes|copies|outbox|moves)\b/;
   const queries = [...mailboxQueries.seen.keys()].filter((query) => mailboxTables.test(query) && !/^CREATE /.test(query));
   assert.ok(queries.length > 20);
   assert.deepEqual(queries.filter((query) => !(/^INSERT/.test(query) ? /\((?:seq, |rowid, )?owner, /.test(query) : /\bowner = \?/.test(query))), []);

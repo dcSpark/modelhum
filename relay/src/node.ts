@@ -3,7 +3,7 @@ import { stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import { CLEANUP_INTERVAL_MS, json, LIMITS, notAWebSocket, pathOf, replyOf, SOCKET_PATH, type RelayOptions, type Sql, type SqlValue } from "./core.ts";
+import { CLEANUP_INTERVAL_MS, LIMITS, pathOf, SOCKET_PATH, type RelayOptions, type Sql, type SqlValue } from "./core.ts";
 import { serveDownload, type FileStore } from "./downloads.ts";
 import { createEdge, type Edge } from "./edge.ts";
 import { createParts, type Parts } from "./parts.ts";
@@ -63,11 +63,6 @@ export function localRelay(options: RelayOptions): LocalRelay {
   return { ...createEdge(parts.directory, parts.mailboxes), cleanup: parts.cleanup, waiting: parts.waiting, watchers: parts.watchers };
 }
 
-function notWebSocket(): Response {
-  const reply = replyOf(notAWebSocket());
-  return json(reply.status, reply.body);
-}
-
 function requestOf(req: IncomingMessage, init: { body?: Uint8Array<ArrayBuffer>; signal?: AbortSignal } = {}): Request {
   const proto = req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
   const url = new URL(req.url ?? "/", `${proto}://${req.headers.host ?? "relay"}`);
@@ -104,11 +99,11 @@ export function serve(options: RelayOptions, files?: FileStore): { server: Serve
           return;
         }
       }
-      const request = requestOf(req, { body: hasBody ? Buffer.concat(chunks) : undefined, signal: gone.signal });
-      const response = pathOf(new URL(request.url)) === SOCKET_PATH
-        ? notWebSocket()
+      const response = await relay.handle(
+        requestOf(req, { body: hasBody ? Buffer.concat(chunks) : undefined, signal: gone.signal }),
         // Behind a proxy this is the proxy's address, and every caller shares its 5 places.
-        : await relay.handle(request, req.socket.remoteAddress);
+        req.socket.remoteAddress,
+      );
       res.writeHead(response.status, Object.fromEntries(response.headers));
       res.end(Buffer.from(await response.arrayBuffer()));
     } catch (e) {
@@ -126,7 +121,7 @@ export function serve(options: RelayOptions, files?: FileStore): { server: Serve
       return;
     }
     try {
-      await answerUpgrade(relay.watchers, await relay.handle(request, req.socket.remoteAddress), socket, head, key);
+      await answerUpgrade(relay.watchers, await relay.watch(request), socket, head, key);
     } catch (e) {
       console.error("relay: a socket request failed:", e instanceof Error ? e.message : e);
       socket.destroy();

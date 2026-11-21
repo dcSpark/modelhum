@@ -1,11 +1,12 @@
 import { createVerifier, TokenError, type Person } from "./clerk.ts";
 import {
   AT, agentHashOf, agentsView, agentView, base64urlBytes, bearerOf, checkProtocol, CLEANUP_INTERVAL_MS, contactsView, DAY, DIRECTORY, FIRST_AGENT, fullAddress,
-  HttpError, json, keysOf, LIMITS, OUTBOX_SCHEMA, outboxOn, parseAgent, parseDevice, parseEmail, parseWord, pathOf, personView, readJson, replyOf, runs, sha256Hex, signsIn,
-  updateRequired, type AccountFacts, type AccountId, type Agent, type Directory, type FormerAgent, type Identity, type Mailboxes, type OwnAgent, type PublicAgent,
+  HttpError, json, keysOf, LIMITS, OUTBOX_SCHEMA, outboxOn, parseAgent, parseDevice, parseEmail, parseWord, pathOf, personView, readJson, replyOf, olderRelayLeft, sha256Hex, signsIn,
+  updateRequired, type AccountFacts, type AccountId, type Agent, type Directory, type FormerAgent, type Copy, type Mailboxes, type OwnAgent, type PublicAgent,
   type PublicKeys, type RelayOptions, type Sql, type SqlValue, type Statement,
 } from "./core.ts";
 import { DOWNLOAD_PREFIX } from "./downloads.ts";
+import { giveRecordsOwners } from "./mailbox.ts";
 import { installPrompts, landingHtml, landingText, linkHtml, PROCESSOR_HINTS, visitorOf, type PageFacts } from "./page.ts";
 
 const AGENT_TABLES = [
@@ -43,7 +44,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS former_agents (
      id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, name TEXT NOT NULL, removed_at INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS former_agents_of ON former_agents (account)`,
-  `CREATE TABLE IF NOT EXISTS identity_versions (account TEXT PRIMARY KEY, version INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS copy_versions (account TEXT PRIMARY KEY, version INTEGER NOT NULL)`,
   INVITES_TABLE,
   JOINS_TABLE,
   `CREATE TABLE IF NOT EXISTS link_requests (
@@ -267,7 +268,7 @@ function settleDefaults(sql: Sql, account: string): void {
 }
 
 export function prepareDirectory(sql: Sql): void {
-  const has = (query: string) => runs(sql, query);
+  const has = (query: string) => olderRelayLeft(sql, query);
 
   const holdsMessages = has("SELECT id FROM messages LIMIT 1");
   if (has("SELECT name FROM agents LIMIT 1") && !has("SELECT device FROM agents LIMIT 1")) {
@@ -318,6 +319,7 @@ export function prepareDirectory(sql: Sql): void {
       }
     });
   }
+  giveRecordsOwners(sql);
 }
 
 export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Directory & { cleanup(): Promise<void> } {
@@ -340,12 +342,16 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
 
   const outbox = outboxOn<number>(sql, {
     async carry(_owner, { target, call }) {
-      const copy = identityOf(target);
-      if (copy !== null) await mailboxes.of(target).identity(copy);
-      return copy?.version ?? ("identity" in call ? call.identity : 0);
+      const copy = currentCopy(target);
+      if (copy !== null) await mailboxes.of(target).copy(copy);
+      return copy?.version ?? ("copyVersion" in call ? call.copyVersion : 0);
     },
-    settle: (owner, { target }, version) => sql.run("DELETE FROM outbox WHERE owner = ? AND target = ? AND json_extract(call, '$.identity') <= ?", owner, target, version),
+    settle: (_owner, { target }, version) => dropCopyCallsUpTo(target, version),
   });
+
+  /** A copy that was sent is as new as each copy call that waits for that mailbox up to its version, so it takes those calls out with it. */
+  const dropCopyCallsUpTo = (target: AccountId, version: number) =>
+    sql.run("DELETE FROM outbox WHERE owner = ? AND target = ? AND json_extract(call, '$.copyVersion') <= ?", DIRECTORY, target, version);
 
   const accountByEmail = (email: string) => sql.all<Account>("SELECT id, email, name, verified_at FROM accounts WHERE email = ?", email)[0];
   const accountById = (id: string) => sql.all<Account>("SELECT id, email, name, verified_at FROM accounts WHERE id = ?", id)[0];
@@ -357,7 +363,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   const formerOf = (account: string) => sql.all<FormerAgent>("SELECT id, device, name FROM former_agents WHERE account = ?", account);
   const factsOf = (account: Account): AccountFacts => ({ id: account.id as AccountId, email: account.email, name: account.name, verified_at: account.verified_at ?? null });
 
-  function identityOf(id: AccountId): Identity | null {
+  function currentCopy(id: AccountId): Copy | null {
     const account = accountById(id);
     if (!account) return null;
     const agentsWith = <A extends { statement: string | null }>(columns: string, of: string) =>
@@ -368,7 +374,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       account.email,
     );
     return {
-      version: sql.all<{ version: number }>("SELECT version FROM identity_versions WHERE account = ?", id)[0]?.version ?? 0,
+      version: sql.all<{ version: number }>("SELECT version FROM copy_versions WHERE account = ?", id)[0]?.version ?? 0,
       account: factsOf(account),
       agents: agentsWith<Omit<OwnAgent, "statement"> & { statement: string | null }>(`${PUBLIC_AGENT_COLUMNS}, token_hash, machine`, id),
       former: formerOf(id),
@@ -383,12 +389,12 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     };
   }
 
-  function changed(accounts: string[], { others = true } = {}): void {
+  function queueNewCopies(accounts: string[], { others = true } = {}): void {
     const all = new Set(accounts);
     if (others) for (const account of accounts) for (const { id } of showing(account)) all.add(id);
     for (const account of all) {
-      const [row] = sql.all<{ version: number }>("INSERT INTO identity_versions (account, version) VALUES (?, 1) ON CONFLICT (account) DO UPDATE SET version = version + 1 RETURNING version", account);
-      outbox.post(DIRECTORY, account as AccountId, { identity: row!.version });
+      const [row] = sql.all<{ version: number }>("INSERT INTO copy_versions (account, version) VALUES (?, 1) ON CONFLICT (account) DO UPDATE SET version = version + 1 RETURNING version", account);
+      outbox.post(DIRECTORY, account as AccountId, { copyVersion: row!.version });
     }
   }
 
@@ -405,10 +411,11 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     else await outbox.carryTo(DIRECTORY, only);
   }
 
+  const copyWaitsFor = (account: AccountId) => sql.all("SELECT seq FROM outbox WHERE owner = ? AND target = ? LIMIT 1", DIRECTORY, account).length > 0;
+
   async function publishOwn(account: AccountId): Promise<void> {
-    for (let tries = 0; tries < OWN_COPY_TRIES && (tries === 0 || sql.all("SELECT seq FROM outbox WHERE owner = ? AND target = ? LIMIT 1", DIRECTORY, account).length > 0); tries++) {
-      await publish(account);
-    }
+    await publish(account);
+    for (let tries = 1; tries < OWN_COPY_TRIES && copyWaitsFor(account); tries++) await publish(account);
   }
 
   async function whose(tokenHash: string): Promise<AccountId | null> {
@@ -519,7 +526,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
           for (const agent of agentsOf(existing.id)) retire(agent);
           dropInvites("account = ?", existing.id);
           sql.run("DELETE FROM join_requests WHERE account = ?", existing.id);
-          changed([existing.id]);
+          queueNewCopies([existing.id]);
         }
       });
       call.asker = existing.id as AccountId;
@@ -534,7 +541,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     const id = newId("acc", now());
     sql.tx(() => {
       sql.run("INSERT INTO accounts (id, email, name, token_hash, created_at, verified_at, clerk_sub) VALUES (?, ?, ?, ?, ?, ?, ?)", id, email, name, tokensOf(id), now(), now(), who.sub);
-      changed([id], { others: false });
+      queueNewCopies([id], { others: false });
     });
     call.asker = id as AccountId;
     return { id, email, name, verified_at: now(), agent: null };
@@ -623,13 +630,13 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     const made = sql.tx(() => {
       sql.run("INSERT INTO accounts (id, email, name, token_hash, created_at) VALUES (?, ?, ?, ?, ?)", id, email, name, tokensOf(id), now());
       const made = addAgent({ id, email, name }, device, agent, tokenHash, machine);
-      changed([id], { others: false });
+      queueNewCopies([id], { others: false });
       return made;
     });
     return json(201, { id, email, name, ...made, token });
   }
 
-  const copyOf = (account: Account) => identityOf(account.id as AccountId)!;
+  const copyOf = (account: Account) => currentCopy(account.id as AccountId)!;
 
   function listAgents(call: Call): Response {
     const me = authenticateEither(call);
@@ -645,7 +652,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     const { value: token, hash: tokenHash } = fresh(call).token;
     const made = sql.tx(() => {
       const made = addAgent(me, device, agent, tokenHash, machine);
-      changed([me.id]);
+      queueNewCopies([me.id]);
       return made;
     });
     return json(201, { email: me.email, name: me.name, ...made, token });
@@ -656,7 +663,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     sql.tx(() => {
       for (const agent of gone) retire(agent);
       settleDefaults(sql, me.id);
-      changed([me.id]);
+      queueNewCopies([me.id]);
     });
   }
 
@@ -674,7 +681,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     nameFree(me.id, agent.device, to, null);
     sql.tx(() => {
       sql.run("UPDATE agents SET name = ? WHERE id = ?", to, agent.id);
-      changed([me.id]);
+      queueNewCopies([me.id]);
     });
     return json(200, { state: "renamed", ...agentView(me.email, { ...agent, name: to }) });
   }
@@ -690,7 +697,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
         sql.run("UPDATE agents SET device_default = 0 WHERE account = ? AND device = ?", me.id, agent.device);
         sql.run("UPDATE agents SET device_default = 1 WHERE id = ?", agent.id);
       }
-      changed([me.id]);
+      queueNewCopies([me.id]);
     });
     return json(200, { state: "default", ...agentView(me.email, agentsOf(me.id).find((a) => a.id === agent.id)!) });
   }
@@ -707,7 +714,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     sql.tx(() => {
       sql.run("UPDATE agents SET machine = ?, old = 0, device_default = CASE WHEN device = ? THEN device_default ELSE 0 END, device = ? WHERE id = ?", machine, device, device, agent.id);
       settleDefaults(sql, me.id);
-      changed([me.id]);
+      queueNewCopies([me.id]);
     });
     return json(200, { state: "moved", ...agentView(me.email, agentsOf(me.id).find((a) => a.id === agent.id)!) });
   }
@@ -926,7 +933,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
         "UPDATE join_requests SET state = 'approved', statement = ?, signature = ?, signer = ?, token = ?, made = ? WHERE id = ?",
         statement, body.signature as string, JSON.stringify({ address: fullAddress(me.email, me.agent), sign: keys.sign, box: keys.box }), token, id, join.id,
       );
-      changed([me.id]);
+      queueNewCopies([me.id]);
       return made;
     });
     return json(200, { state: "approved", address: made.address });
@@ -1078,7 +1085,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
             sql.run("UPDATE agents SET token_hash = ?, sign_key = NULL, box_key = NULL, statement = NULL WHERE id = ?", tokens[i]!.hash, agent.id);
             return { ...agentView(account.email, agent), token: tokens[i]!.value };
           });
-          changed([account.id]);
+          queueNewCopies([account.id]);
           return given;
         }),
       );
@@ -1088,7 +1095,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
         const made = askedIn(link).map((a, i) => ({ ...addAgent(account, link.placed!, a.agent, tokens[i]!.hash, link.machine, link.code_hash), token: tokens[i]!.value }));
         const ids = made.map((m) => agentsOf(account.id).find((a) => a.device === m.device && a.name === m.agent)!.id);
         sql.run("UPDATE link_requests SET answer = 'collected', collected = ? WHERE code_hash = ?", JSON.stringify(ids), link.code_hash);
-        changed([account.id]);
+        queueNewCopies([account.id]);
         return made;
       });
       return approved(made);
@@ -1108,7 +1115,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     }
     sql.tx(() => {
       sql.run("UPDATE agents SET sign_key = ?, box_key = ?, statement = ? WHERE id = ?", keys.sign, keys.box, JSON.stringify(statement), me.agent.id);
-      changed([me.id]);
+      queueNewCopies([me.id]);
     });
     return json(200, { state: "set", keys });
   }
@@ -1129,7 +1136,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     sql.tx(() => {
       sql.run("UPDATE agents SET device = ? WHERE account = ? AND device = ?", to, me.id, device);
       sql.run("UPDATE link_requests SET placed = ? WHERE account = ? AND placed = ? AND answer = 'approved'", to, me.id, device);
-      changed([me.id]);
+      queueNewCopies([me.id]);
     });
     return json(200, { state: "renamed", device: to, agents: there.map((agent) => agentView(me.email, { ...agent, device: to })) });
   }
@@ -1156,7 +1163,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       sql.tx(() => {
         sql.run("UPDATE contact_requests SET state = 'accepted', closed_at = ? WHERE id = ?", now(), reverse.id);
         connect(me.id, peer.id);
-        changed([me.id, peer.id], { others: false });
+        queueNewCopies([me.id, peer.id], { others: false });
       });
       return json(200, { state: "connected" });
     }
@@ -1167,7 +1174,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (recent >= LIMITS.contactRequestsPerDay) throw new HttpError(429, "rate_limited", "too many contact requests today");
     sql.tx(() => {
       sql.run("INSERT INTO contact_requests (id, from_account, to_email, state, created_at) VALUES (?, ?, ?, 'pending', ?)", newId("req", now()), me.id, email, now());
-      changed(peer ? [me.id, peer.id] : [me.id], { others: false });
+      queueNewCopies(peer ? [me.id, peer.id] : [me.id], { others: false });
     });
     return json(202, { state: "pending" });
   }
@@ -1187,7 +1194,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     sql.tx(() => {
       sql.run("UPDATE contact_requests SET state = ?, closed_at = ? WHERE id = ?", accept ? "accepted" : "declined", now(), pending.id);
       if (accept) connect(me.id, peer.id);
-      changed([me.id, peer.id], { others: false });
+      queueNewCopies([me.id, peer.id], { others: false });
     });
     return json(200, { state: accept ? "connected" : "declined" });
   }
@@ -1199,7 +1206,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (!peer || contactSince(me.id, peer.id) === null) throw new HttpError(404, "not_a_contact", `${email} is not a contact`);
     sql.tx(() => {
       sql.run("DELETE FROM contacts WHERE (owner = ? AND peer = ?) OR (owner = ? AND peer = ?)", me.id, peer.id, peer.id, me.id);
-      changed([me.id, peer.id], { others: false });
+      queueNewCopies([me.id, peer.id], { others: false });
     });
     return json(200, { state: "removed" });
   }
@@ -1532,12 +1539,12 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     throw new HttpError(404, "not_found");
   }
 
-  const later = opts.later ?? ((work: Promise<unknown>) => void work.catch((e: unknown) => console.error("relay: the copies that go after an answer were not sent:", e instanceof Error ? e.message : e)));
+  const waitUntil = opts.waitUntil ?? ((work: Promise<unknown>) => void work.catch((e: unknown) => console.error("relay: the copies that go after an answer were not sent:", e instanceof Error ? e.message : e)));
 
   sql.tx(() => {
-    for (const { id } of sql.all<{ id: string }>("SELECT id FROM accounts WHERE id NOT IN (SELECT account FROM identity_versions)")) changed([id], { others: false });
+    for (const { id } of sql.all<{ id: string }>("SELECT id FROM accounts WHERE id NOT IN (SELECT account FROM copy_versions)")) queueNewCopies([id], { others: false });
   });
-  later(publish());
+  waitUntil(publish());
 
   return {
     whose,
@@ -1548,7 +1555,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
           return await route(call);
         } finally {
           if (call.asker !== null) await publishOwn(call.asker);
-          later(publish());
+          waitUntil(publish());
         }
       } catch (e) {
         const reply = replyOf(e);

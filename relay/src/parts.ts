@@ -1,6 +1,6 @@
 import { LIMITS, type Directory, type Mailboxes, type RelayOptions } from "./core.ts";
 import { createDirectory, prepareDirectory } from "./directory.ts";
-import { createMailboxes, giveRecordsOwners } from "./mailbox.ts";
+import { createMailboxes } from "./mailbox.ts";
 import { socketWatchers, type SocketWatchers } from "./websocket.ts";
 
 export interface Parts {
@@ -14,10 +14,9 @@ export interface Parts {
 export function createParts(options: RelayOptions): Parts {
   const { sql } = options;
   prepareDirectory(sql);
-  giveRecordsOwners(sql);
   const watchers = socketWatchers();
   const store = createMailboxes({ sql, now: options.now ?? Date.now, maxWaitMs: options.maxWaitMs ?? LIMITS.waitSeconds * 1000, peers: () => peers, watchers });
-  const peers = (options.between ?? ((mailboxes: Mailboxes) => mailboxes))(store.mailboxes);
+  const peers = (options.reachMailboxes ?? ((mailboxes: Mailboxes) => mailboxes))(store.mailboxes);
   const directory = createDirectory(options, peers);
   return {
     directory,

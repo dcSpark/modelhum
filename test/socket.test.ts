@@ -159,12 +159,12 @@ interface Raw {
   relaySide: Socket;
   frames(): { opcode: number; payload: Buffer }[];
   closed(): Promise<number>;
-  send(first: number, payload: Buffer): void;
+  send(finAndOpcode: number, payload: Buffer): void;
 }
 
-const masked = (first: number, payload: Buffer) => {
+const masked = (finAndOpcode: number, payload: Buffer) => {
   const mask = randomBytes(4);
-  return Buffer.concat([Buffer.from([first, 0x80 | payload.length]), mask, payload.map((byte, i) => byte ^ mask[i & 3]!)]);
+  return Buffer.concat([Buffer.from([finAndOpcode, 0x80 | payload.length]), mask, payload.map((byte, i) => byte ^ mask[i & 3]!)]);
 };
 
 async function raw(token: string | null, { halfOpen = false } = {}): Promise<Raw> {
@@ -198,7 +198,7 @@ async function raw(token: string | null, { halfOpen = false } = {}): Promise<Raw
     relaySide,
     frames,
     closed: async () => (await until(() => frames().find((f) => f.opcode === 0x8), "the relay's close frame")).payload.readUInt16BE(0),
-    send: (first, payload) => void client.write(masked(first, payload)),
+    send: (finAndOpcode, payload) => void client.write(masked(finAndOpcode, payload)),
   };
 }
 
@@ -239,9 +239,9 @@ test("S-12: the container refuses a fragmented frame and a reserved opcode, answ
   const ana = await account();
   const sent: [number, Buffer][] = [[0x01, Buffer.from("pi")], [0x83, Buffer.alloc(0)], [0x88, Buffer.from([3])], [0x88, closeFrame(1005)], [0x88, closeFrame(1000)], [0x88, closeFrame(4000)]];
   const closes: number[] = [];
-  for (const [first, payload] of sent) {
+  for (const [finAndOpcode, payload] of sent) {
     const socket = await raw(ana.token);
-    socket.send(first, payload);
+    socket.send(finAndOpcode, payload);
     closes.push(await socket.closed());
     socket.client.destroy();
   }

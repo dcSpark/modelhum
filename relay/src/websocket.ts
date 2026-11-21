@@ -34,33 +34,35 @@ export interface ServerSocket {
   close(code: number, reason: string): void;
 }
 
-type Frame = { opcode: number; payload: Buffer; size: number } | { refuse: number; reason: string } | null;
+type Frame = { kind: "whole"; opcode: number; payload: Buffer; size: number } | { kind: "refused"; code: number; reason: string } | { kind: "partial" };
+
+const PARTIAL: Frame = { kind: "partial" };
 
 function readFrame(data: Buffer): Frame {
-  if (data.length < 2) return null;
+  if (data.length < 2) return PARTIAL;
   const [first, second] = [data[0]!, data[1]!];
   const opcode = first & 0x0f;
-  if ((first & 0x70) !== 0) return { refuse: CLOSE.protocol, reason: "no extension is agreed" };
-  if ((second & 0x80) === 0) return { refuse: CLOSE.protocol, reason: "a client masks each frame" };
-  if ((first & 0x80) === 0 || opcode === OPCODE.continuation) return { refuse: CLOSE.unsupported, reason: "the relay takes no fragmented frames" };
+  if ((first & 0x70) !== 0) return { kind: "refused", code: CLOSE.protocol, reason: "no extension is agreed" };
+  if ((second & 0x80) === 0) return { kind: "refused", code: CLOSE.protocol, reason: "a client masks each frame" };
+  if ((first & 0x80) === 0 || opcode === OPCODE.continuation) return { kind: "refused", code: CLOSE.unsupported, reason: "the relay takes no fragmented frames" };
   let length = second & 0x7f;
   let offset = 2;
   if (length === 126) {
-    if (data.length < 4) return null;
+    if (data.length < 4) return PARTIAL;
     length = data.readUInt16BE(2);
     offset = 4;
   } else if (length === 127) {
-    if (data.length < 10) return null;
+    if (data.length < 10) return PARTIAL;
     length = data.readBigUInt64BE(2) > BigInt(LARGEST_FRAME) ? LARGEST_FRAME + 1 : Number(data.readBigUInt64BE(2));
     offset = 10;
   }
-  if (length > LARGEST_FRAME) return { refuse: CLOSE.tooLarge, reason: "a frame holds at most 4 KiB" };
-  if (opcode >= OPCODE.close && length > 125) return { refuse: CLOSE.protocol, reason: "a control frame holds at most 125 bytes" };
-  if (data.length < offset + 4 + length) return null;
+  if (length > LARGEST_FRAME) return { kind: "refused", code: CLOSE.tooLarge, reason: "a frame holds at most 4 KiB" };
+  if (opcode >= OPCODE.close && length > 125) return { kind: "refused", code: CLOSE.protocol, reason: "a control frame holds at most 125 bytes" };
+  if (data.length < offset + 4 + length) return PARTIAL;
   const mask = data.subarray(offset, offset + 4);
   const payload = Buffer.alloc(length);
   for (let i = 0; i < length; i++) payload[i] = data[offset + 4 + i]! ^ mask[i & 3]!;
-  return { opcode, payload, size: offset + 4 + length };
+  return { kind: "whole", opcode, payload, size: offset + 4 + length };
 }
 
 function frame(opcode: number, payload: Buffer): Buffer {
@@ -119,8 +121,8 @@ export function openSocket(socket: Duplex, head: Buffer, key: string, ended: () 
     pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
     while (!closing) {
       const read = readFrame(pending);
-      if (read === null) return;
-      if ("refuse" in read) return close(read.refuse, read.reason);
+      if (read.kind === "partial") return;
+      if (read.kind === "refused") return close(read.code, read.reason);
       pending = pending.subarray(read.size);
       if (read.opcode === OPCODE.text) {
         let said: string;
@@ -150,7 +152,8 @@ export function openSocket(socket: Duplex, head: Buffer, key: string, ended: () 
 }
 
 export interface SocketWatchers extends Watchers {
-  taken(response: Response): ((socket: Duplex, head: Buffer, key: string) => void) | undefined;
+  /** Gives the socket that a mailbox opened with this response its connection. false when the response opened none. */
+  connect(response: Response, connection: Duplex, head: Buffer, key: string): boolean;
 }
 
 export function socketWatchers(): SocketWatchers {
@@ -185,13 +188,16 @@ export function socketWatchers(): SocketWatchers {
       return { response, watcher };
     },
     of: (owner) => byOwner.get(owner) ?? [],
-    taken: (response) => waiting.get(response),
+    connect(response, connection, head, key) {
+      const waits = waiting.get(response);
+      waits?.(connection, head, key);
+      return waits !== undefined;
+    },
   };
 }
 
 export async function answerUpgrade(watchers: SocketWatchers, response: Response, socket: Duplex, head: Buffer, key: string): Promise<void> {
-  const taken = watchers.taken(response);
-  if (taken) return taken(socket, head, key);
+  if (watchers.connect(response, socket, head, key)) return;
   const { code, reason } = await socketRefusal(response);
   openSocket(socket, head, key, () => {}).close(code, reason);
 }

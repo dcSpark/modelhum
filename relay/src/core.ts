@@ -22,8 +22,8 @@ export interface RelayOptions {
   now?: () => number;
   maxWaitMs?: number;
   agentsPerAccount?: number;
-  between?: (mailboxes: Mailboxes) => Mailboxes;
-  later?: (work: Promise<unknown>) => void;
+  reachMailboxes?: (mailboxes: Mailboxes) => Mailboxes;
+  waitUntil?: (work: Promise<unknown>) => void;
 }
 
 export interface Reply {
@@ -50,7 +50,7 @@ export interface Delivery {
   at: number;
 }
 
-export type Receipt = { id: string; reader: AccountId } & ({ delivered: number; read: number | null } | { undelivered: true });
+export type Receipt = { id: string; reader: AccountId } & ({ delivered: number; read: number | null } | { agentRemoved: true });
 
 export type ChannelChange = { thread: string; by: AccountId } & ({ closesAt: number } | { gone: true });
 
@@ -94,7 +94,7 @@ export interface Contact {
   former: FormerAgent[];
 }
 
-export interface Identity {
+export interface Copy {
   version: number;
   account: AccountFacts;
   agents: OwnAgent[];
@@ -107,7 +107,7 @@ export interface Identity {
 /** Each call is plain data, and can be repeated with no other effect (rule S-6). */
 export interface Mailbox {
   /** A copy with a lower version than the one held changes nothing. */
-  identity(copy: Identity): Promise<void>;
+  copy(copy: Copy): Promise<void>;
   /** null when the message is stored, also when it was stored before. */
   deliver(delivery: Delivery): Promise<Refusal | null>;
   /** The refusal of the thread or of the address that deliver would give first, or null. It stores nothing. */
@@ -115,6 +115,8 @@ export interface Mailbox {
   receipts(batch: Receipt[]): Promise<void>;
   channel(change: ChannelChange): Promise<void>;
   handle(request: Request, tokenHash: string): Promise<Response>;
+  /** An agent's socket. Only a host's upgrade path asks for one (rule S-12). */
+  watch(request: Request, tokenHash: string): Promise<Response>;
   send(tokenHash: string, outgoing: Outgoing): Promise<Reply>;
   cleanup(): Promise<void>;
 }
@@ -191,7 +193,7 @@ export const OUTBOX_SCHEMA = [
 
 export const DIRECTORY = "directory";
 
-export function runs(sql: Sql, query: string): boolean {
+export function olderRelayLeft(sql: Sql, query: string): boolean {
   try {
     sql.all(query);
     return true;
@@ -269,7 +271,7 @@ export interface Statement {
   signature: string;
 }
 
-export type OutboxCall = { identity: number } | { deliver: Delivery } | { receipts: Receipt[] } | { channel: ChannelChange };
+export type OutboxCall = { copyVersion: number } | { deliver: Delivery } | { receipts: Receipt[] } | { channel: ChannelChange };
 
 export interface OutboxEntry {
   seq: number;
@@ -282,7 +284,16 @@ export interface Carrier<A> {
   settle(owner: string, entry: OutboxEntry, answer: A): void;
 }
 
-export function outboxOn<A>(sql: Sql, carrier: Carrier<A>) {
+/** Tells a host the time by which a part has work. A host that keeps an alarm keeps it at the earliest time it was told. */
+export type WakeNoLaterThan = (owner: AccountId, at: number) => void;
+
+/**
+ * The outbox of rule S-6, which the tests named S-6 check: the calls from one owner to one target
+ * are carried in the order they were written and one at a time, a call that fails stops the calls
+ * after it until the next attempt, and each write asks to wake its owner within the hour before
+ * the call is made.
+ */
+export function outboxOn<A>(sql: Sql, carrier: Carrier<A>, { now = Date.now, wakeNoLaterThan = () => {} }: { now?: () => number; wakeNoLaterThan?: WakeNoLaterThan } = {}) {
   const running = new Map<string, Promise<void>>();
   const awaited = new Map<number, { answer: A } | null>();
 
@@ -319,6 +330,7 @@ export function outboxOn<A>(sql: Sql, carrier: Carrier<A>) {
 
   return {
     post(owner: string, target: AccountId, call: OutboxCall): OutboxEntry {
+      wakeNoLaterThan(owner as AccountId, now() + CLEANUP_INTERVAL_MS);
       const [row] = sql.all<{ seq: number }>("INSERT INTO outbox (owner, target, call) VALUES (?, ?, ?) RETURNING seq", owner, target, JSON.stringify(call));
       return { seq: row!.seq, target, call };
     },
@@ -497,16 +509,16 @@ export function agentView(email: string, agent: Pick<Agent, "device" | "name" | 
   };
 }
 
-const agentViews = (copy: Identity) => copy.agents.map((agent) => agentView(copy.account.email, agent));
+const agentViews = (copy: Copy) => copy.agents.map((agent) => agentView(copy.account.email, agent));
 
-export const agentsView = (copy: Identity, you: Pick<Agent, "device" | "name" | "created_at" | "old" | "identity_default" | "device_default"> | null) => ({
+export const agentsView = (copy: Copy, you: Pick<Agent, "device" | "name" | "created_at" | "old" | "identity_default" | "device_default"> | null) => ({
   you: you ? agentView(copy.account.email, you) : null,
   agents: agentViews(copy),
 });
 
-export const personView = (copy: Identity) => ({ email: copy.account.email, name: copy.account.name, agents: agentViews(copy) });
+export const personView = (copy: Copy) => ({ email: copy.account.email, name: copy.account.name, agents: agentViews(copy) });
 
-export const contactsView = (copy: Identity) => ({
+export const contactsView = (copy: Copy) => ({
   contacts: copy.contacts.map(({ account, since, agents }) => ({
     email: account.email, name: account.name, since, verified: account.verified_at !== null, agents: agents.map((agent) => agentView(account.email, agent)),
   })),
@@ -514,7 +526,7 @@ export const contactsView = (copy: Identity) => ({
   outgoing: copy.outgoing,
 });
 
-export function meView(copy: Identity, agent: OwnAgent) {
+export function meView(copy: Copy, agent: OwnAgent) {
   const { id, email, name, verified_at } = copy.account;
   return { id, email, name, verified_at, ...agentView(email, agent), keys: keysOf(agent), statement: agent.statement, machine: agent.machine, agents: agentViews(copy) };
 }

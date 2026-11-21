@@ -39,8 +39,8 @@ async function recordedRelay() {
   await call("POST", "/v1/contacts/accept", bob.token, JSON.stringify({ email: "ana@acme.test" }), 200);
   await relay.cleanup();
   const watch = async (token: string) => {
-    const response = await relay.handle(new Request("https://relay.test/v1/inbox/socket", { headers: { upgrade: "websocket", "handoff-protocol": "4", authorization: `Bearer ${token}` } }));
-    assert.ok(relay.watchers.taken(response), "the mailbox took the socket");
+    const response = await relay.watch(new Request("https://relay.test/v1/inbox/socket", { headers: { "handoff-protocol": "4", authorization: `Bearer ${token}` } }));
+    assert.equal(response.status, 204, "the mailbox opened the socket");
   };
   const record = async (steps: () => Promise<void>) => {
     recording = true;
@@ -99,7 +99,7 @@ test("S-9: each query on a mailbox's rows names the account whose rows they are"
     await call("GET", "/v1/sent", ana.token, null, 200);
   });
 
-  const mailboxTables = /\b(?:messages|channel_routes|identities|outbox)\b/;
+  const mailboxTables = /\b(?:messages|channel_routes|copies|outbox)\b/;
   const unnamed = [...seen.keys()].filter((query) => mailboxTables.test(query) && !(/^INSERT/.test(query) ? /\(owner, /.test(query) : /\bowner = \?/.test(query)));
   assert.ok([...seen.keys()].filter((query) => mailboxTables.test(query)).length > 20);
   assert.deepEqual(unnamed, []);

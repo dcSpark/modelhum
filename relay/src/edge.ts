@@ -1,14 +1,19 @@
-import { agentHashOf, base64urlBytes, bearerOf, checkProtocol, HttpError, json, noToken, pathOf, readJson, replyOf, sendIn, unknownToken, type AccountId, type Directory, type Mailbox, type Reply } from "./core.ts";
+import {
+  agentHashOf, base64urlBytes, bearerOf, checkProtocol, HttpError, json, noToken, notAWebSocket, pathOf, readJson, replyOf, sendIn, SOCKET_PATH, unknownToken, type AccountId,
+  type Directory, type Mailbox, type Reply,
+} from "./core.ts";
 
 export interface Edge {
   handle(request: Request, from?: string): Promise<Response>;
+  /** A watcher's socket request. Only a host's upgrade path calls it, since only the host knows that the request is a WebSocket upgrade (rule S-12). */
+  watch(request: Request): Promise<Response>;
 }
 
 export interface AgentMailboxes {
-  of(account: AccountId): Pick<Mailbox, "handle" | "send">;
+  of(account: AccountId): Pick<Mailbox, "handle" | "send" | "watch">;
 }
 
-const MAILBOX_ROUTES = /^(?:GET \/v1\/(?:me|agents|contacts|keys|inbox|inbox\/socket|sent|channels|messages\/[A-Za-z0-9_]+)|POST \/v1\/(?:messages|channels\/close|messages\/[A-Za-z0-9_]+\/read))$/;
+const MAILBOX_ROUTES = /^(?:GET \/v1\/(?:me|agents|contacts|keys|inbox|sent|channels|messages\/[A-Za-z0-9_]+)|POST \/v1\/(?:messages|channels\/close|messages\/[A-Za-z0-9_]+\/read))$/;
 
 const askedBy = (method: string, path: string): "agent" | "agent or person" | null =>
   !MAILBOX_ROUTES.test(`${method} ${path}`) ? null : method === "GET" && (path === "/v1/agents" || path === "/v1/contacts") ? "agent or person" : "agent";
@@ -25,6 +30,11 @@ function namedAccount(request: Request): AccountId | null {
   return named !== null && ACCOUNT_ID.test(named) ? (named as AccountId) : null;
 }
 
+const unknownTokenResponse = () => {
+  const reply = replyOf(unknownToken());
+  return json(reply.status, reply.body);
+};
+
 export function createEdge(directory: Directory, mailboxes: AgentMailboxes): Edge {
   const accounts = new Map<string, AccountId>();
   const remember = (tokenHash: string, account: AccountId) => {
@@ -32,11 +42,22 @@ export function createEdge(directory: Directory, mailboxes: AgentMailboxes): Edg
     if (accounts.size >= REMEMBERED_TOKENS) accounts.delete(accounts.keys().next().value!);
     accounts.set(tokenHash, account);
   };
+  const fromMemory = (tokenHash: string): AccountId | null => accounts.get(tokenHash) ?? null;
 
-  async function inMailbox<T>(
-    tokenHash: string, named: AccountId | null, ask: (mailbox: Pick<Mailbox, "handle" | "send">, again: boolean) => Promise<T>, refused: (answer: T) => boolean, unknown: () => T,
-  ): Promise<T> {
-    const guessed = accounts.get(tokenHash) ?? named;
+  type Ask<T> = (mailbox: Pick<Mailbox, "handle" | "send" | "watch">, again: boolean) => Promise<T>;
+
+  /** The second ask, after the mailbox of a remembered or named account refused the token: the directory's account, asked once (rule S-5). */
+  async function askAgainAfterRefusal<T>(tokenHash: string, ask: Ask<T>, refused: (answer: T) => boolean, refusal: T): Promise<T> {
+    const account = await directory.whose(tokenHash);
+    if (account === null) return refusal;
+    const again = await ask(mailboxes.of(account), true);
+    if (!refused(again)) remember(tokenHash, account);
+    return again;
+  }
+
+  /** Asks the mailbox of a token's account: from memory, else the one that the client named, else the directory's. The mailbox's check of the token decides. */
+  async function inMailbox<T>(tokenHash: string, named: AccountId | null, ask: Ask<T>, refused: (answer: T) => boolean, unknown: () => T): Promise<T> {
+    const guessed = fromMemory(tokenHash) ?? named;
     const account = guessed ?? (await directory.whose(tokenHash));
     if (account === null) return unknown();
     const answer = await ask(mailboxes.of(account), false);
@@ -45,11 +66,12 @@ export function createEdge(directory: Directory, mailboxes: AgentMailboxes): Edg
       return answer;
     }
     accounts.delete(tokenHash);
-    const now = guessed === null ? null : await directory.whose(tokenHash);
-    if (now === null) return answer;
-    const again = await ask(mailboxes.of(now), true);
-    if (!refused(again)) remember(tokenHash, now);
-    return again;
+    return guessed === null ? answer : askAgainAfterRefusal(tokenHash, ask, refused, answer);
+  }
+
+  /** The answer to a send whose body is wrong. A token that the relay does not know is refused first, so the directory decides, as the edge's memory can hold a token that is gone. */
+  async function badSendReply(tokenHash: string, error: HttpError): Promise<Reply> {
+    return replyOf((await directory.whose(tokenHash)) === null ? unknownToken() : error);
   }
 
   async function send(request: Request, tokenHash: string): Promise<Reply> {
@@ -58,49 +80,54 @@ export function createEdge(directory: Directory, mailboxes: AgentMailboxes): Edg
       parsed = sendIn(await readJson(request));
     } catch (e) {
       if (!(e instanceof HttpError)) throw e;
-      return replyOf((await directory.whose(tokenHash)) === null ? unknownToken() : e);
+      return badSendReply(tokenHash, e);
     }
     const outgoing = { ...parsed, bytes: base64urlBytes(parsed.sealed.text) };
     return inMailbox(tokenHash, namedAccount(request), (mailbox) => mailbox.send(tokenHash, outgoing), (reply) => reply.status === 401, () => replyOf(unknownToken()));
   }
 
-  function toMailbox(request: Request, tokenHash: string): Promise<Response> {
+  function toMailbox(request: Request, tokenHash: string, call: (mailbox: Pick<Mailbox, "handle" | "watch">, request: Request) => Promise<Response>): Promise<Response> {
     const named = namedAccount(request);
     const spare = accounts.has(tokenHash) || named !== null ? request.clone() : null;
-    return inMailbox(
-      tokenHash,
-      named,
-      (mailbox, again) => mailbox.handle(again && spare ? spare : request, tokenHash),
-      (response) => response.status === 401,
-      () => {
-        const reply = replyOf(unknownToken());
-        return json(reply.status, reply.body);
-      },
-    );
+    return inMailbox(tokenHash, named, (mailbox, again) => call(mailbox, again && spare ? spare : request), (response) => response.status === 401, unknownTokenResponse);
   }
 
+  const answered = async (work: () => Promise<Response>): Promise<Response> => {
+    try {
+      return await work();
+    } catch (e) {
+      const reply = replyOf(e);
+      return json(reply.status, reply.body);
+    }
+  };
+
   return {
-    async handle(request, from) {
-      try {
+    handle: (request, from) =>
+      answered(async () => {
         const path = pathOf(new URL(request.url));
+        if (path === SOCKET_PATH) throw notAWebSocket();
         const by = askedBy(request.method, path);
-        if (by === null) return await directory.handle(request, from);
+        if (by === null) return directory.handle(request, from);
         const bearer = bearerOf(request);
         checkProtocol(request, bearer);
         const tokenHash = await agentHashOf(bearer);
         if (tokenHash === null) {
-          if (by === "agent or person") return await directory.handle(request, from);
+          if (by === "agent or person") return directory.handle(request, from);
           throw noToken();
         }
         if (request.method === "POST" && path === "/v1/messages") {
           const reply = await send(request, tokenHash);
           return json(reply.status, reply.body);
         }
-        return await toMailbox(request, tokenHash);
-      } catch (e) {
-        const reply = replyOf(e);
-        return json(reply.status, reply.body);
-      }
-    },
+        return toMailbox(request, tokenHash, (mailbox, asked) => mailbox.handle(asked, tokenHash));
+      }),
+    watch: (request) =>
+      answered(async () => {
+        const bearer = bearerOf(request);
+        checkProtocol(request, bearer);
+        const tokenHash = await agentHashOf(bearer);
+        if (tokenHash === null) throw noToken();
+        return toMailbox(request, tokenHash, (mailbox, asked) => mailbox.watch(asked, tokenHash));
+      }),
   };
 }

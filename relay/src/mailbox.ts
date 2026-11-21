@@ -1,8 +1,8 @@
 import {
   agentsView, CLEANUP_INTERVAL_MS, contactsView, DAY, fullAddress, fullAddressIn, HttpError, json, keysOf, LIMITS, meView, notAContact, notAWebSocket, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
-  reached, readJson, replyOf, runs, SOCKET_PATH, SOCKET_REFUSED, unknownToken, type AccountFacts, type AccountId, type Address, type Contact, type Delivery,
-  type Envelope, type FormerAgent, type Identity, type Mailbox, type Mailboxes, type OutboxCall, type OutboxEntry, type Outgoing, type OwnAgent, type PublicAgent, type PublicKeys,
-  type Receipt, type Refusal, type Reply, type Sealed, type Sql, type Watcher, type Watchers,
+  reached, readJson, replyOf, olderRelayLeft, SOCKET_PATH, SOCKET_REFUSED, unknownToken, type AccountFacts, type AccountId, type Address, type Contact, type Delivery,
+  type Envelope, type FormerAgent, type Copy, type Mailbox, type Mailboxes, type OutboxEntry, type Outgoing, type OwnAgent, type PublicAgent, type PublicKeys,
+  type Receipt, type Refusal, type Reply, type Sealed, type Sql, type WakeNoLaterThan, type Watcher, type Watchers,
 } from "./core.ts";
 
 const MESSAGES_TABLE = `CREATE TABLE IF NOT EXISTS messages (
@@ -22,7 +22,7 @@ const MAILBOX_SCHEMA = [
   `CREATE INDEX IF NOT EXISTS messages_inbox ON messages (owner, to_account, read_at, created_at)`,
   `CREATE INDEX IF NOT EXISTS messages_sent ON messages (owner, from_account, created_at)`,
   `CREATE INDEX IF NOT EXISTS messages_threads ON messages (owner, thread)`,
-  `CREATE TABLE IF NOT EXISTS identities (owner TEXT PRIMARY KEY, version INTEGER NOT NULL, copy TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS copies (owner TEXT PRIMARY KEY, version INTEGER NOT NULL, copy TEXT NOT NULL)`,
   ...OUTBOX_SCHEMA,
 ];
 
@@ -50,7 +50,7 @@ interface RouteRow {
   first_agent: string;
   second_agent: string;
   closes_at: number | null;
-  peer: string | null;
+  peer: AccountId | typeof NO_PEER;
 }
 
 type Participants = Pick<MessageRow, "from_account" | "from_agent" | "to_account" | "to_agent">;
@@ -67,17 +67,32 @@ function replyTarget(parent: Participants, account: string, agent: string): { ac
 
 const ID_RE = /^(?:acc|req|msg|thr)_[0-9A-HJKMNP-TV-Z]{26}$/;
 
-const AGENT_REMOVED = "agent_removed";
+/** Why a record's message reaches nobody, as its undelivered column holds it. */
+const UNDELIVERED = {
+  agentRemoved: "agent_removed",
+  /** The code with which the reader's mailbox refused a delivery that was tried again. */
+  refusedAs: (refusal: Refusal) => String(refusal.body.error ?? refusal.status),
+} as const;
+
+/** The owner of a row from before records had owners, until giveRecordsOwners gives it one. */
+const NO_OWNER = "NULL";
+
+/** The peer of a channel's route when both its agents are the owner's. */
+const NO_PEER = null;
+
+type Taken = { stored: true; reply: Reply; waiting: OutboxEntry | null } | { stored: false; lateRefusal: HttpError; delivery: Delivery };
+
+type Admission = { stored: false; me: AccountFacts; agent: PublicAgent } | { stored: true };
 
 interface Known {
-  copy: Identity;
+  copy: Copy;
   byToken: Map<string, OwnAgent>;
   contacts: Map<string, Contact>;
   byEmail: Map<string, Contact>;
   agents: Map<string, { account: AccountFacts } & ({ here: true; agent: PublicAgent } | { here: false; agent: FormerAgent })>;
 }
 
-function knowing(copy: Identity): Known {
+function knowing(copy: Copy): Known {
   const agents: Known["agents"] = new Map();
   const add = (account: AccountFacts, here: PublicAgent[], gone: FormerAgent[]) => {
     for (const agent of gone) agents.set(agent.id, { account, here: false, agent });
@@ -108,7 +123,7 @@ interface MailboxOptions {
   maxWaitMs: number;
   peers: () => Mailboxes;
   watchers: Watchers;
-  due?: (owner: AccountId, at: number) => void;
+  wakeNoLaterThan?: WakeNoLaterThan;
 }
 
 export interface MailboxStore {
@@ -119,7 +134,7 @@ export interface MailboxStore {
 }
 
 export function giveRecordsOwners(sql: Sql): void {
-  const has = (query: string) => runs(sql, query);
+  const has = (query: string) => olderRelayLeft(sql, query);
   const holdsMessages = has("SELECT id FROM messages LIMIT 1");
   const old = {
     messages: holdsMessages && !has("SELECT owner FROM messages LIMIT 1"),
@@ -129,13 +144,13 @@ export function giveRecordsOwners(sql: Sql): void {
     if (old.messages) {
       sql.run("ALTER TABLE messages RENAME TO messages_before_owners");
       sql.run(MESSAGES_TABLE);
-      sql.run(`INSERT INTO messages (owner, ${MESSAGE_COLUMNS}) SELECT NULL, ${MESSAGE_COLUMNS} FROM messages_before_owners`);
+      sql.run(`INSERT INTO messages (owner, ${MESSAGE_COLUMNS}) SELECT ${NO_OWNER}, ${MESSAGE_COLUMNS} FROM messages_before_owners`);
       sql.run("DROP TABLE messages_before_owners");
     }
     if (holdsMessages) {
-      sql.run(`INSERT OR IGNORE INTO messages (owner, ${MESSAGE_COLUMNS}) SELECT from_account, ${MESSAGE_COLUMNS} FROM messages WHERE owner IS NULL AND from_account != to_account`);
-      sql.run("UPDATE OR IGNORE messages SET owner = to_account WHERE owner IS NULL");
-      sql.run("DELETE FROM messages WHERE owner IS NULL");
+      sql.run(`INSERT OR IGNORE INTO messages (owner, ${MESSAGE_COLUMNS}) SELECT from_account, ${MESSAGE_COLUMNS} FROM messages WHERE owner IS ${NO_OWNER} AND from_account != to_account`);
+      sql.run(`UPDATE OR IGNORE messages SET owner = to_account WHERE owner IS ${NO_OWNER}`);
+      sql.run(`DELETE FROM messages WHERE owner IS ${NO_OWNER}`);
     }
     if (old.routes) {
       sql.run("ALTER TABLE channel_routes RENAME TO channel_routes_before_owners");
@@ -152,18 +167,23 @@ export function giveRecordsOwners(sql: Sql): void {
   });
 }
 
-export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = () => {} }: MailboxOptions): MailboxStore {
+export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLaterThan = () => {} }: MailboxOptions): MailboxStore {
   for (const statement of [MESSAGES_TABLE, ROUTES_TABLE, ...MAILBOX_SCHEMA]) sql.run(statement);
 
   const waiters = new Map<string, Set<() => void>>();
   function notify(account: AccountId): void {
     const set = waiters.get(account);
     if (set) for (const wake of [...set]) wake();
+    afterTransaction(() => push(account, watchers.of(account)));
+  }
+
+  /** Runs work once the caller's transaction is done, as a long-poll that wakes reads after it too. */
+  function afterTransaction(work: () => void): void {
     queueMicrotask(() => {
       try {
-        push(account, watchers.of(account));
+        work();
       } catch (e) {
-        console.error(`relay: the sockets of ${account} were not told of a change:`, e instanceof Error ? e.message : e);
+        console.error("relay: the sockets were not told of a change:", e instanceof Error ? e.message : e);
       }
     });
   }
@@ -213,22 +233,18 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
     settle(owner, { call }, answer) {
       if (answer !== null && "deliver" in call) refuse(owner as AccountId, call.deliver, answer);
     },
-  });
-  const post = (owner: AccountId, target: AccountId, call: OutboxCall): OutboxEntry => {
-    due(owner, now() + CLEANUP_INTERVAL_MS);
-    return outbox.post(owner, target, call);
-  };
+  }, { now, wakeNoLaterThan });
 
   const parsed = new Map<string, Known>();
   function knownOf(owner: AccountId): Known | null {
     const cached = parsed.get(owner);
     const row = sql.all<{ version: number; copy: string | null }>(
-      "SELECT version, CASE WHEN version = ? THEN NULL ELSE copy END AS copy FROM identities WHERE owner = ?",
+      "SELECT version, CASE WHEN version = ? THEN NULL ELSE copy END AS copy FROM copies WHERE owner = ?",
       cached?.copy.version ?? -1, owner,
     )[0];
     if (!row) return null;
     if (row.copy === null && cached) return cached;
-    const known = knowing(JSON.parse(row.copy!) as Identity);
+    const known = knowing(JSON.parse(row.copy!) as Copy);
     parsed.delete(owner);
     if (parsed.size >= KNOWN_COPIES) parsed.delete(parsed.keys().next().value!);
     parsed.set(owner, known);
@@ -345,14 +361,14 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
       const peer = d.from.account === owner ? d.to.account : d.from.account;
       sql.run(
         "INSERT INTO channel_routes (owner, thread, first_agent, second_agent, peer) VALUES (?, ?, ?, ?, ?)",
-        owner, envelope.thread, d.from.agent, d.to.agent, peer === owner ? null : peer,
+        owner, envelope.thread, d.from.agent, d.to.agent, peer === owner ? NO_PEER : peer,
       );
     }
     sql.run(
       "INSERT INTO messages (owner, id, thread, from_account, to_account, title, body, re, bytes, created_at, from_agent, to_agent, sealed, envelope) VALUES (?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?)",
       owner, envelope.id, envelope.thread, d.from.account, d.to.account, envelope.re, d.bytes, d.at, d.from.agent, d.to.agent, JSON.stringify(d.sealed), JSON.stringify(envelope),
     );
-    due(owner, d.at + LIMITS.keepDays * DAY);
+    wakeNoLaterThan(owner, d.at + LIMITS.keepDays * DAY);
   }
 
   function withdraw(owner: AccountId, d: Delivery): void {
@@ -361,7 +377,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
   }
 
   function refuse(owner: AccountId, d: Delivery, refusal: Refusal): void {
-    sql.run("UPDATE messages SET undelivered = ? WHERE owner = ? AND id = ?", String(refusal.body.error ?? refusal.status), owner, d.envelope.id);
+    sql.run("UPDATE messages SET undelivered = ? WHERE owner = ? AND id = ?", UNDELIVERED.refusedAs(refusal), owner, d.envelope.id);
     unroute(owner, d);
   }
 
@@ -370,7 +386,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
     sql.run("DELETE FROM channel_routes WHERE owner = ? AND thread = ? AND first_agent = ? AND second_agent = ?", owner, d.envelope.thread, d.from.agent, d.to.agent);
   }
 
-  function take(me: Self, { sealed, envelope, channel, bytes }: Outgoing): { reply: Reply; delivery: OutboxEntry | null } | { refused: HttpError; delivery: Delivery } {
+  function take(me: Self, { sealed, envelope, channel, bytes }: Outgoing): Taken {
     const owner = me.account.id;
     const from = fullAddress(me.account.email, me.agent);
     if (envelope.from !== from) throw new HttpError(409, "address_changed", `this agent's full address is ${from}, and a message is signed as from that address`);
@@ -399,15 +415,15 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
     const refused = lateRefusal(me, to, agent, envelope);
     if (refused) {
       if (to.id === owner) throw refused;
-      return { refused, delivery };
+      return { stored: false, lateRefusal: refused, delivery };
     }
     store(owner, delivery);
     const reply = { status: 201, body: { id: envelope.id, thread: envelope.thread, state: "queued", to: { email: to.email, device: agent.device, agent: agent.name, address: fullAddress(to.email, agent) } } };
     if (to.id === owner) {
       notify(owner);
-      return { reply, delivery: null };
+      return { stored: true, reply, waiting: null };
     }
-    return { reply, delivery: post(owner, to.id, { deliver: delivery }) };
+    return { stored: true, reply, waiting: outbox.post(owner, to.id, { deliver: delivery }) };
   }
 
   function lateRefusal(me: Self, to: AccountFacts, agent: PublicAgent, envelope: Envelope): HttpError | null {
@@ -419,10 +435,10 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
     return recent >= LIMITS.messagesPerDay ? new HttpError(429, "rate_limited", "too many messages today") : null;
   }
 
-  function admit(owner: AccountId, d: Delivery): { me: AccountFacts; agent: PublicAgent } | null {
+  function admit(owner: AccountId, d: Delivery): Admission {
     const held = sql.all<{ from_account: string }>("SELECT from_account FROM messages WHERE owner = ? AND id = ?", owner, d.envelope.id)[0];
     if (held) {
-      if (held.from_account === d.from.account) return null;
+      if (held.from_account === d.from.account) return { stored: true };
       throw duplicate(d.envelope.id);
     }
     const known = knownOf(owner);
@@ -440,12 +456,12 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
         throw threadTaken();
       }
     }
-    return { me, agent };
+    return { stored: false, me, agent };
   }
 
   function accept(owner: AccountId, d: Delivery): void {
     const admitted = admit(owner, d);
-    if (!admitted) return;
+    if (admitted.stored) return;
     const { me, agent } = admitted;
     if (agent.id !== d.to.agent || d.envelope.toBox !== keysToWriteTo(me, agent).box) throw keysChanged(d.envelope.to);
     store(owner, d);
@@ -454,43 +470,44 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
   function dropRoutesOf(owner: AccountId, agent: string): OutboxEntry[] {
     const routes = sql.all<{ thread: string; peer: AccountId | null }>("SELECT thread, peer FROM channel_routes WHERE owner = ? AND (first_agent = ? OR second_agent = ?)", owner, agent, agent);
     sql.run("DELETE FROM channel_routes WHERE owner = ? AND (first_agent = ? OR second_agent = ?)", owner, agent, agent);
-    return routes.flatMap(({ thread, peer }) => (peer === null ? [] : [post(owner, peer, { channel: { thread, by: owner, gone: true } })]));
+    return routes.flatMap(({ thread, peer }) => (peer === NO_PEER ? [] : [outbox.post(owner, peer, { channel: { thread, by: owner, gone: true } })]));
   }
 
   function reachesNobody(owner: AccountId, agent: string): OutboxEntry[] {
     const unread = sql.all<{ id: string; from_account: string }>(
       "SELECT id, from_account FROM messages WHERE owner = ? AND to_account = ? AND to_agent = ? AND read_at IS NULL", owner, owner, agent,
     );
-    sql.run("UPDATE messages SET undelivered = COALESCE(undelivered, ?) WHERE owner = ? AND to_account = ? AND to_agent = ? AND read_at IS NULL", AGENT_REMOVED, owner, owner, agent);
-    return owe(owner, unread.map((row) => ({ sender: row.from_account, receipt: { id: row.id, reader: owner, undelivered: true } })));
+    sql.run("UPDATE messages SET undelivered = COALESCE(undelivered, ?) WHERE owner = ? AND to_account = ? AND to_agent = ? AND read_at IS NULL", UNDELIVERED.agentRemoved, owner, owner, agent);
+    return owe(owner, unread.map((row) => ({ sender: row.from_account, receipt: { id: row.id, reader: owner, agentRemoved: true } })));
   }
 
   function owe(owner: AccountId, owed: { sender: string; receipt: Receipt }[]): OutboxEntry[] {
     const bySender = Map.groupBy(owed.filter((o) => o.sender !== owner), (o) => o.sender as AccountId);
-    return [...bySender].map(([sender, batch]) => post(owner, sender, { receipts: batch.map((o) => o.receipt) }));
+    return [...bySender].map(([sender, batch]) => outbox.post(owner, sender, { receipts: batch.map((o) => o.receipt) }));
+  }
+
+  /** The reader's refusal of the address or the thread, which comes before the sender's of the keys or the limit (rule S-8). null also when the reader's mailbox cannot be reached. */
+  async function readersRefusalFirst(delivery: Delivery): Promise<Refusal | null> {
+    try {
+      return await peers().of(delivery.to.account).wouldRefuse(delivery);
+    } catch {
+      return null;
+    }
   }
 
   async function send(owner: AccountId, tokenHash: string, outgoing: Outgoing): Promise<Reply> {
-    let taken: ReturnType<typeof take>;
+    let taken: Taken;
     try {
       taken = sql.tx(() => take(authenticate(owner, tokenHash), outgoing));
     } catch (e) {
       return replyOf(e);
     }
-    if ("refused" in taken) {
-      const { delivery, refused } = taken;
-      let first: Refusal | null = null;
-      try {
-        first = await peers().of(delivery.to.account).wouldRefuse(delivery);
-      } catch {
-      }
-      return first ?? replyOf(refused);
-    }
-    const { reply, delivery } = taken;
-    if (delivery === null) return reply;
-    const made = await outbox.answerTo(owner, delivery);
-    if (made === null || made.answer === null || !("deliver" in delivery.call)) return reply;
-    const { deliver } = delivery.call;
+    if (!taken.stored) return (await readersRefusalFirst(taken.delivery)) ?? replyOf(taken.lateRefusal);
+    const { reply, waiting } = taken;
+    if (waiting === null) return reply;
+    const made = await outbox.answerTo(owner, waiting);
+    if (made === null || made.answer === null || !("deliver" in waiting.call)) return reply;
+    const { deliver } = waiting.call;
     sql.tx(() => withdraw(owner, deliver));
     return made.answer;
   }
@@ -617,7 +634,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
       if (!route || (route.first_agent !== me.agent.id && route.second_agent !== me.agent.id)) throw new HttpError(404, "no_such_channel", `this agent is no end of a channel ${thread}`);
       if (route.closes_at !== null && route.closes_at <= now()) throw new HttpError(409, "channel_closed", `this channel was closed at ${new Date(route.closes_at).toISOString()}`);
       sql.run("UPDATE channel_routes SET closes_at = ? WHERE owner = ? AND thread = ?", closesAt, owner, thread);
-      return route.peer === null ? [] : [post(owner, route.peer as AccountId, { channel: { thread, by: owner, closesAt } })];
+      return route.peer === NO_PEER ? [] : [outbox.post(owner, route.peer, { channel: { thread, by: owner, closesAt } })];
     });
     await outbox.carry(owner, told);
     return json(200, { thread, closesAt });
@@ -643,12 +660,10 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
       return json(200, { ...describe(row, me), ...contentOf(row, me) });
     }
     if (method === "POST" && message && message[2]) return markRead(me, message[1]!);
-    if (method === "GET" && path === SOCKET_PATH) return watch(me, tokenHash, request);
     throw new HttpError(404, "not_found");
   }
 
-  function watch(me: Self, tokenHash: string, request: Request): Response {
-    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") throw notAWebSocket();
+  function openSocket(me: Self, tokenHash: string): Response {
     const { response, watcher } = watchers.open(me.account.id, me.agent.id, tokenHash);
     push(me.account.id, [watcher]);
     return response;
@@ -656,12 +671,12 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
 
   function mailboxOf(owner: AccountId): Mailbox {
     return {
-      async identity(copy) {
+      async copy(copy) {
         const before = knownOf(owner)?.copy;
         if (before && before.version >= copy.version) return;
         const removed = new Set(before?.former.map((agent) => agent.id));
         const told = sql.tx(() => {
-          sql.run("INSERT INTO identities (owner, version, copy) VALUES (?, ?, ?) ON CONFLICT (owner) DO UPDATE SET version = excluded.version, copy = excluded.copy", owner, copy.version, JSON.stringify(copy));
+          sql.run("INSERT INTO copies (owner, version, copy) VALUES (?, ?, ?) ON CONFLICT (owner) DO UPDATE SET version = excluded.version, copy = excluded.copy", owner, copy.version, JSON.stringify(copy));
           const routes = copy.former.flatMap((agent) => dropRoutesOf(owner, agent.id));
           return [...routes, ...copy.former.filter((agent) => !removed.has(agent.id)).flatMap((agent) => reachesNobody(owner, agent.id))];
         });
@@ -690,8 +705,8 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
       async receipts(batch) {
         sql.tx(() => {
           for (const r of batch) {
-            if ("undelivered" in r) {
-              sql.run("UPDATE messages SET undelivered = COALESCE(undelivered, ?) WHERE owner = ? AND id = ? AND to_account = ? AND read_at IS NULL", AGENT_REMOVED, owner, r.id, r.reader);
+            if ("agentRemoved" in r) {
+              sql.run("UPDATE messages SET undelivered = COALESCE(undelivered, ?) WHERE owner = ? AND id = ? AND to_account = ? AND read_at IS NULL", UNDELIVERED.agentRemoved, owner, r.id, r.reader);
             } else {
               sql.run(
                 "UPDATE messages SET delivered_at = COALESCE(delivered_at, ?), read_at = COALESCE(read_at, ?) WHERE owner = ? AND id = ? AND to_account = ?",
@@ -713,6 +728,14 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
           return json(reply.status, reply.body);
         }
       },
+      async watch(_request, tokenHash) {
+        try {
+          return openSocket(authenticate(owner, tokenHash), tokenHash);
+        } catch (e) {
+          const reply = replyOf(e);
+          return json(reply.status, reply.body);
+        }
+      },
       send: (tokenHash, outgoing) => send(owner, tokenHash, outgoing),
       async cleanup() {
         sql.run("DELETE FROM messages WHERE owner = ? AND created_at <= ?", owner, oldestKept());
@@ -726,7 +749,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, due = ()
   return {
     mailboxes: { of: mailboxOf },
     waiting: () => [...waiters.values()].reduce((n, set) => n + set.size, 0),
-    owners: () => sql.all<{ owner: AccountId }>("SELECT owner FROM identities").map((row) => row.owner),
+    owners: () => sql.all<{ owner: AccountId }>("SELECT owner FROM copies").map((row) => row.owner),
     cleanupDue(owner) {
       if (waits(owner)) return now() + CLEANUP_INTERVAL_MS;
       const oldest = sql.all<{ at: number | null }>("SELECT MIN(created_at) AS at FROM messages WHERE owner = ?", owner)[0]?.at ?? null;

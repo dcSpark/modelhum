@@ -3,14 +3,14 @@ import installScript from "../../install.sh";
 import windowsInstallScript from "../../install.ps1";
 import { clerkFromPublishableKey } from "./clerk.ts";
 import {
-  LIMITS, pathOf, SOCKET_PATH, socketRefusal, type AccountId, type ChannelChange, type Delivery, type Directory, type Identity, type Mailbox,
+  LIMITS, pathOf, SOCKET_PATH, socketRefusal, type AccountId, type ChannelChange, type Delivery, type Directory, type Copy, type Mailbox,
   type Mailboxes, type Outgoing, type Receipt, type Sql, type SqlValue, type Watcher, type Watchers,
 } from "./core.ts";
 import { createDirectory, prepareDirectory } from "./directory.ts";
 import { serveDownload, type FileStore } from "./downloads.ts";
 import { createEdge, type Edge } from "./edge.ts";
 import { createMailboxes, type MailboxStore } from "./mailbox.ts";
-import { moveMailbox, movedFirst, moveSome, storedMailboxes, type MoveCursor, type StoredMailboxes, type StoredRows } from "./move.ts";
+import { eachMovedOnce, moveMailbox, movedFirst, moveSome, storedMailboxes, type MoveCursor, type StoredMailboxes, type StoredRows } from "./move.ts";
 
 interface DirectoryCalls extends StoredMailboxes {
   fetch(request: Request): Promise<Response>;
@@ -18,8 +18,9 @@ interface DirectoryCalls extends StoredMailboxes {
   cleanup(): Promise<void>;
 }
 
-interface MailboxCalls extends Mailbox {
+interface MailboxCalls extends Omit<Mailbox, "watch"> {
   fetch(request: Request): Promise<Response>;
+  move(): Promise<void>;
 }
 
 interface Env {
@@ -53,18 +54,20 @@ function sqlOf({ storage }: DurableObjectState): Sql {
 
 const directoryOf = (env: Env) => env.RELAY.get(env.RELAY.idFromName("relay"));
 
+const mailboxObject = (env: Env, account: AccountId) => env.MAILBOX.get(env.MAILBOX.idFromName(account));
+
 function mailboxObjects(env: Env): Mailboxes {
   return {
     of(account) {
-      const stub = env.MAILBOX.get(env.MAILBOX.idFromName(account));
+      const stub = mailboxObject(env, account);
       return {
-        identity: (copy: Identity) => stub.identity(copy),
+        copy: (copy: Copy) => stub.copy(copy),
         deliver: (delivery: Delivery) => stub.deliver(delivery),
         wouldRefuse: (delivery: Delivery) => stub.wouldRefuse(delivery),
         receipts: (batch: Receipt[]) => stub.receipts(batch),
         channel: (change: ChannelChange) => stub.channel(change),
-        handle(request: Request, tokenHash: string) {
-          if (pathOf(new URL(request.url)) !== SOCKET_PATH) return stub.handle(request, tokenHash);
+        handle: (request: Request, tokenHash: string) => stub.handle(request, tokenHash),
+        watch(request: Request, tokenHash: string) {
           const headers = new Headers(request.headers);
           headers.set(TOKEN_HASH_HEADER, tokenHash);
           return stub.fetch(new Request(request, { headers }));
@@ -88,7 +91,7 @@ export class RelayObject extends DurableObject<Env> implements DirectoryCalls {
     this.directory = createDirectory(
       {
         sql,
-        later: (work) => ctx.waitUntil(work),
+        waitUntil: (work) => ctx.waitUntil(work),
         joinCode: set(env.HANDOFF_JOIN_CODE),
         publicUrl: set(env.HANDOFF_PUBLIC_URL),
         installCommand: set(env.HANDOFF_INSTALL_COMMAND),
@@ -113,7 +116,7 @@ export class RelayObject extends DurableObject<Env> implements DirectoryCalls {
 
   async cleanup() {
     await this.directory.cleanup();
-    await moveSome(this.stored, mailboxObjects(this.env));
+    await moveSome(this.stored, (account) => mailboxObject(this.env, account).move());
   }
 
   page(account: AccountId, from: MoveCursor | null) {
@@ -157,6 +160,7 @@ export class MailboxObject extends DurableObject<Env> implements MailboxCalls {
   private readonly account: AccountId;
   private readonly store: MailboxStore;
   private readonly mailbox: Mailbox;
+  private readonly moved: (account: AccountId) => Promise<void>;
   private alarmAt: number | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -165,32 +169,45 @@ export class MailboxObject extends DurableObject<Env> implements MailboxCalls {
     this.account = ctx.id.name as AccountId;
     const sql = sqlOf(ctx);
     this.store = createMailboxes({
-      sql, now: Date.now, maxWaitMs: LIMITS.waitSeconds * 1000, peers: () => mailboxObjects(env), watchers: hibernating(ctx), due: (_owner, at) => this.due(at),
+      sql, now: Date.now, maxWaitMs: LIMITS.waitSeconds * 1000, peers: () => mailboxObjects(env), watchers: hibernating(ctx), wakeNoLaterThan: (_owner, at) => this.wakeNoLaterThan(at),
     });
-    this.mailbox = movedFirst(this.store.mailboxes, async (account) => {
+    this.moved = eachMovedOnce(async (account) => {
       await moveMailbox(sql, account, directoryOf(env));
-      this.dueFromStore();
-    }).of(this.account);
+      this.wakeForWhatItHolds();
+    });
+    this.mailbox = movedFirst(this.store.mailboxes, this.moved).of(this.account);
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     void ctx.blockConcurrencyWhile(async () => {
       this.alarmAt = await ctx.storage.getAlarm();
-      this.dueFromStore();
+      this.wakeForWhatItHolds();
     });
   }
 
-  private due(at: number): void {
+  private wakeNoLaterThan(at: number): void {
     if (this.alarmAt !== null && this.alarmAt <= at) return;
     this.alarmAt = at;
+    this.setAlarmAfterTransaction(at);
+  }
+
+  /**
+   * The mailbox can learn a time inside transactionSync, where only synchronous storage calls may
+   * run, and setAlarm is not one: https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#transactionsync
+   */
+  private setAlarmAfterTransaction(at: number): void {
     queueMicrotask(() => void this.ctx.storage.setAlarm(at).catch((e: unknown) => console.error(`relay: the mailbox of ${this.account} set no alarm:`, e instanceof Error ? e.message : e)));
   }
 
-  private dueFromStore(): void {
-    const at = this.store.cleanupDue(this.account);
-    if (at !== null) this.due(at);
+  move() {
+    return this.moved(this.account);
   }
 
-  identity(copy: Identity) {
-    return this.mailbox.identity(copy);
+  private wakeForWhatItHolds(): void {
+    const at = this.store.cleanupDue(this.account);
+    if (at !== null) this.wakeNoLaterThan(at);
+  }
+
+  copy(copy: Copy) {
+    return this.mailbox.copy(copy);
   }
 
   deliver(delivery: Delivery) {
@@ -222,7 +239,7 @@ export class MailboxObject extends DurableObject<Env> implements MailboxCalls {
   }
 
   fetch(request: Request): Promise<Response> {
-    return this.mailbox.handle(request, request.headers.get(TOKEN_HASH_HEADER) ?? "");
+    return this.mailbox.watch(request, request.headers.get(TOKEN_HASH_HEADER) ?? "");
   }
 
   async alarm(): Promise<void> {
@@ -230,7 +247,7 @@ export class MailboxObject extends DurableObject<Env> implements MailboxCalls {
     try {
       await this.mailbox.cleanup();
     } finally {
-      this.dueFromStore();
+      this.wakeForWhatItHolds();
     }
   }
 
@@ -284,8 +301,9 @@ export default {
       const download = await serveDownload(request, bucketStore(env.DOWNLOADS));
       if (download) return download;
     }
-    const response = await edgeOf(env).handle(request);
-    const socket = request.headers.get("upgrade")?.toLowerCase() === "websocket" && pathOf(new URL(request.url)) === SOCKET_PATH;
-    return socket && response.status !== 101 ? refusedSocket(response) : response;
+    // The Workers runtime gives a Worker a WebSocket upgrade as a request with Upgrade: websocket.
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket" || pathOf(new URL(request.url)) !== SOCKET_PATH) return edgeOf(env).handle(request);
+    const response = await edgeOf(env).watch(request);
+    return response.status === 101 ? response : refusedSocket(response);
   },
 };
