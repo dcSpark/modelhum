@@ -1,6 +1,6 @@
 import { createVerifier, TokenError, type Person } from "./clerk.ts";
 import {
-  AT, attempt, agentHashOf, agentsView, agentView, base64urlBytes, bearerOf, checkProtocol, CLEANUP_INTERVAL_MS, contactsView, DAY, DIRECTORY, FIRST_AGENT, fullAddress,
+  AT, agentHashOf, agentsView, agentView, base64urlBytes, bearerOf, checkProtocol, CLEANUP_INTERVAL_MS, contactsView, DAY, DIRECTORY, FIRST_AGENT, fullAddress,
   HttpError, json, keysOf, LIMITS, OUTBOX_SCHEMA, outboxOn, parseAgent, parseDevice, parseEmail, parseWord, pathOf, personView, readJson, replyOf, runs, sha256Hex, signsIn,
   updateRequired, type AccountFacts, type AccountId, type Agent, type Directory, type FormerAgent, type Identity, type Mailboxes, type OwnAgent, type PublicAgent,
   type PublicKeys, type RelayOptions, type Sql, type SqlValue, type Statement,
@@ -338,7 +338,15 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     lastCleanup = t;
   }
 
-  const outbox = outboxOn(sql);
+  const outbox = outboxOn<number>(sql, {
+    async carry(_owner, { target, call }) {
+      const copy = identityOf(target);
+      if (copy !== null) await mailboxes.of(target).identity(copy);
+      return copy?.version ?? ("identity" in call ? call.identity : 0);
+    },
+    // The copy that was sent is as new as the change of each call before it.
+    settle: (owner, { target }, version) => sql.run("DELETE FROM outbox WHERE owner = ? AND target = ? AND json_extract(call, '$.identity') <= ?", owner, target, version),
+  });
 
   const accountByEmail = (email: string) => sql.all<Account>("SELECT id, email, name, verified_at FROM accounts WHERE email = ?", email)[0];
   const accountById = (id: string) => sql.all<Account>("SELECT id, email, name, verified_at FROM accounts WHERE id = ?", id)[0];
@@ -393,14 +401,8 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
 
   /** Sends the mailboxes whose copies changed the copies as they are now. The directory does this before it answers (rule S-4), and cleanup does it for what is left. */
   async function publish(only?: AccountId): Promise<void> {
-    const targets = only === undefined ? sql.all<{ target: AccountId }>("SELECT DISTINCT target FROM outbox WHERE owner = ?", DIRECTORY).map((row) => row.target) : [only];
-    for (const target of targets) {
-      const waits = sql.all<{ version: number | null }>("SELECT MAX(json_extract(call, '$.identity')) AS version FROM outbox WHERE owner = ? AND target = ?", DIRECTORY, target)[0]?.version ?? null;
-      if (waits === null) continue;
-      const copy = identityOf(target);
-      if (copy !== null && (await attempt(target, () => mailboxes.of(target).identity(copy))) === null) continue;
-      sql.run("DELETE FROM outbox WHERE owner = ? AND target = ? AND json_extract(call, '$.identity') <= ?", DIRECTORY, target, copy?.version ?? waits);
-    }
+    if (only === undefined) await outbox.carryAll(DIRECTORY);
+    else await outbox.carryTo(DIRECTORY, only);
   }
 
   /** Which account a token belongs to. It chooses a mailbox and checks nothing (rule S-5). A copy that waits for that mailbox goes first, so that it knows the token. */
