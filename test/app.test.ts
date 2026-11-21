@@ -601,6 +601,36 @@ test("P-23: each computer shows the version of Handoff that its newest message c
   );
 });
 
+test("after the client updated itself, an older app opens the installed app, once", async () => {
+  const base = standIn(environment(machine("una"), ""), { mode: "background", section: null, action: null });
+  let reopened = 0;
+  const backend: typeof base = {
+    ...base,
+    async client(args, options) {
+      const answer = await base.client(args, options);
+      if (args[0] !== "status" || answer.code !== 0) return answer;
+      return { ...answer, out: JSON.stringify({ ...JSON.parse(answer.out), version: "9.9.9" }) };
+    },
+    async reopen() {
+      reopened++;
+    },
+  };
+  const older = new AppModel(backend);
+  older.launch = { ...older.launch, version: "0.13.2", mode: "background" };
+  await older.refresh();
+  await older.refresh();
+  assert.equal(reopened, 1);
+  assert.deepEqual(older.state.update, { kind: "installed", latest: "9.9.9" });
+
+  const same = new AppModel(backend);
+  same.launch = { ...same.launch, version: "9.9.9", mode: "background" };
+  await same.refresh();
+  const action = new AppModel(backend);
+  action.launch = { ...action.launch, version: "0.13.2", mode: "do" };
+  await action.refresh();
+  assert.equal(reopened, 1, "an app as new as the client, and a run for one action, open nothing");
+});
+
 test("the tray's menu: each channel that is not closed has a row with its dot and a grey row, in the order of Channels, at most three, and each computer that asks to join has a row", () => {
   const now = Date.UTC(2026, 10, 20, 12);
   const [minute, hour, day] = [60_000, 3_600_000, 86_400_000];

@@ -4,6 +4,7 @@ import { arch, homedir, platform, release } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { appProgram, configPath, Exit, EXIT, flag, home, logsFolder, only, out, VERSION, type Args } from "./lib.ts";
 import { hooksState, selfCommand, watcherState } from "./notices.ts";
+import { updatesSaid } from "./update.ts";
 
 const AGENT_VARIABLE = /^(?:CLAUDECODE$|CLAUDE_CODE_|CODEX_|OPENCLAW_)/;
 const TAIL = 60;
@@ -100,6 +101,7 @@ function report(): string {
     `set up: ${existsSync(configPath()) ? "yes, config.json is there (it is not read)" : "no, there is no config.json"}`,
     `hooks: ${hooks.join("; ")}`,
     `watcher: ${watcher.running ? "running" : "not running"}, ${watcher.service ? "installed as a background service" : "not installed as a background service"}`,
+    `updates: ${updatesSaid()}`,
     "",
     "## Handoff app processes",
     ...appProcesses(),
@@ -112,6 +114,8 @@ function report(): string {
     ...tail(join(logsFolder(), "client.log")),
     "",
     ...tail(join(home(), "watch.log")),
+    "",
+    ...tail(join(logsFolder(), "update.log")),
     "",
   ].join("\n");
 }

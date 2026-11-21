@@ -23,7 +23,9 @@ const otherSession = (v) => {
 
 const otherAI = (v) => {
   if (v.other === "claude") return "A second Claude Code session";
-  return !v.outdated ? "Codex, up to date" : v.toldOld ? "Codex, told to run handoff update" : "Codex, its Handoff older than the relay";
+  if (!v.outdated) return "Codex, up to date";
+  if (!v.toldOld) return "Codex, its Handoff older than the relay";
+  return v.auto ? "Codex, its Handoff updating itself" : "Codex, told to run handoff update";
 };
 
 export const state = (v) => ({
@@ -36,8 +38,8 @@ export const state = (v) => ({
 export const step = (action, from) => {
   switch (action) {
     case "YouOpenAChannel": return "you type /create-channel-here";
-    case "YouPasteTheLine": return "you paste the line into the other session";
-    case "ItUpdates": return "it runs handoff update";
+    case "YouPasteTheLine": return from.outdated ? `you paste the line into the other session, and the relay refuses its Handoff [automatic updates ${from.auto ? "on" : "off"}]` : "you paste the line into the other session";
+    case "ItUpdates": return from.auto ? "its Handoff updates itself in the background" : "it runs handoff update";
     case "AThirdSessionPastesTheLine": return "you paste the line into a third Claude Code session";
     case "TheFirstAIWrites": return "your AI writes a message and shows it to you";
     case "YouSayNoToIt": return "you say no";

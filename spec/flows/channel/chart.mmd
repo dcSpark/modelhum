@@ -56,21 +56,24 @@ stateDiagram-v2
     --
     state "The other AI" as r2 {
       s16: A second Claude Code session
-      s17: Codex, up to date
-      s18: Codex, its Handoff older than the relay
+      s17: Codex, its Handoff older than the relay
+      s18: Codex, up to date
       s19: Codex, told to run handoff update
+      s20: Codex, its Handoff updating itself
       [*] --> s16
       [*] --> s17
       [*] --> s18
-      s18 --> s19: you paste the line into the other session [when The conversation is Channel open in your Claude Code session, waiting for the other session]
-      s19 --> s17: it runs handoff update
+      s17 --> s19: you paste the line into the other session, and the relay refuses its Handoff [automatic updates off]
+      s17 --> s20: you paste the line into the other session, and the relay refuses its Handoff [automatic updates on]
+      s19 --> s18: it runs handoff update
+      s20 --> s18: its Handoff updates itself in the background
     }
     --
     state "A third Claude Code session" as r3 {
-      s20: Not there
-      s21: Pasted the line, refused
-      [*] --> s20
-      s20 --> s21: you paste the line into a third Claude Code session [when The conversation is none of Channel open in your Claude Code session, waiting for the other session, No channel and The other session is not Not connected and The other AI is one of A second Claude Code session, Codex, up to date]
+      s21: Not there
+      s22: Pasted the line, refused
+      [*] --> s21
+      s21 --> s22: you paste the line into a third Claude Code session [when The conversation is none of Channel open in your Claude Code session, waiting for the other session, No channel and The other session is not Not connected and The other AI is one of A second Claude Code session, Codex, up to date]
     }
   }
   class s0 blue
@@ -85,5 +88,6 @@ stateDiagram-v2
   class s9 teal
   class s10 teal
   class s11 blue
-  class s18 blue
+  class s17 blue
   class s19 blue
+  class s20 blue

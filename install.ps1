@@ -315,12 +315,8 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
       Move-Item -LiteralPath $fresh -Destination $placed
       Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
     }
-    Set-Program (Join-Path $tmp $asset) (Join-Path $Dir "bin\handoff.exe")
-    # The skills as checked against the release. The client gives them to a program that gets an
-    # agent later, such as one installed after this ran, so that it knows Handoff (rule A-20).
-    foreach ($file in @("SKILL.md") + ($channelSkills | ForEach-Object { "$_.SKILL.md" })) {
-      Copy-Item -LiteralPath (Join-Path $tmp $file) -Destination (Join-Path $Dir $file) -Force
-    }
+    # The app goes in place before the client. An app that runs opens the installed app when it
+    # sees a newer client, so the new app has to be there by then (spec/flows/updating).
     $appFile = Join-Path $Dir "Handoff.exe"
     if ($app) {
       Set-Program (Join-Path $tmp "app\Handoff.exe") $appFile
@@ -328,6 +324,12 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
       # An app left from an earlier install would still be asked to set agents up, and updated.
       try { Remove-Item -LiteralPath $appFile -Force } catch { Rename-Item -LiteralPath $appFile -NewName ("Handoff.exe.old-" + [Guid]::NewGuid().ToString("N")) }
       $leftOut = "removed"
+    }
+    Set-Program (Join-Path $tmp $asset) (Join-Path $Dir "bin\handoff.exe")
+    # The skills as checked against the release. The client gives them to a program that gets an
+    # agent later, such as one installed after this ran, so that it knows Handoff (rule A-20).
+    foreach ($file in @("SKILL.md") + ($channelSkills | ForEach-Object { "$_.SKILL.md" })) {
+      Copy-Item -LiteralPath (Join-Path $tmp $file) -Destination (Join-Path $Dir $file) -Force
     }
 
     $skills = @()

@@ -9,6 +9,7 @@ import { listInbox } from "./inbox.ts";
 import { learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { watcherAtLogin } from "./startup.ts";
+import { updateItself, updateNews } from "./update.ts";
 
 const POLL_SECONDS = 25;
 const STALE_MS = 90_000;
@@ -293,6 +294,7 @@ async function runWatcher(once: boolean): Promise<void> {
   }
   const following = new Map<string, Promise<void>>();
   for (;;) {
+    void updateItself("due");
     for (const [agent, entry] of Object.entries(loadStored()?.agents ?? {})) {
       if (!following.has(agent) && revoked.get(agent) !== entry.token) following.set(agent, follow(agent, entry.token).finally(() => following.delete(agent)));
     }
@@ -574,6 +576,11 @@ export async function notice(args: Args): Promise<void> {
   try {
     const input = JSON.parse(await readStdin()) as HookInput;
     const session = typeof input.session_id === "string" && SESSION_ID.test(input.session_id) ? input.session_id : null;
+    if (mode === "hook") {
+      await updateItself("due");
+      const news = await updateNews();
+      if (news) out(`Handoff notice: ${news}\n${FROM_CLIENT}`);
+    }
     const config = await loadConfig();
     if (!session || !config) return;
     if (mode === "hook") await hookAnnounce(config, session, input);

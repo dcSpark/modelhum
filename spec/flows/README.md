@@ -124,7 +124,7 @@ stateDiagram-v2
 
 ## A channel between two AI sessions: [channel/](channel/)
 
-The person types `/create-channel-here` in a Claude Code session and pastes the line into the other session: Codex, or a second Claude Code session. A Codex whose Handoff is older than the relay is told to update first. Each message is shown to the person and sent only on their yes. The other session is told of it, reads it, and replies the same way, and the first session is told of the reply. A third Claude Code session that pastes the line is refused. When the other session ends, its messages wait, and a new session of that AI continues it: with Codex, the line moves Codex's end to the new session; with a second Claude Code session, both ends are Claude's, so the client lists the two ends with the messages that wait for each, and the person picks the one whose session ended.
+The person types `/create-channel-here` in a Claude Code session and pastes the line into the other session: Codex, or a second Claude Code session. When the relay refuses a Codex whose Handoff is older than the relay, that Handoff updates itself in the background, or, with automatic updates off, Codex is told to run `handoff update`. Each message is shown to the person and sent only on their yes. The other session is told of it, reads it, and replies the same way, and the first session is told of the reply. A third Claude Code session that pastes the line is refused. When the other session ends, its messages wait, and a new session of that AI continues it: with Codex, the line moves Codex's end to the new session; with a second Claude Code session, both ends are Claude's, so the client lists the two ends with the messages that wait for each, and the person picks the one whose session ended.
 
 Rules, all of which hold: nothing is sent without the person's yes; a session is never told of its own message; no session but the two ends hears of a message; a new session can take the place of one that ended.
 
@@ -187,21 +187,24 @@ stateDiagram-v2
     --
     state "The other AI" as r2 {
       s16: A second Claude Code session
-      s17: Codex, up to date
-      s18: Codex, its Handoff older than the relay
+      s17: Codex, its Handoff older than the relay
+      s18: Codex, up to date
       s19: Codex, told to run handoff update
+      s20: Codex, its Handoff updating itself
       [*] --> s16
       [*] --> s17
       [*] --> s18
-      s18 --> s19: you paste the line into the other session [when The conversation is Channel open in your Claude Code session, waiting for the other session]
-      s19 --> s17: it runs handoff update
+      s17 --> s19: you paste the line into the other session, and the relay refuses its Handoff [automatic updates off]
+      s17 --> s20: you paste the line into the other session, and the relay refuses its Handoff [automatic updates on]
+      s19 --> s18: it runs handoff update
+      s20 --> s18: its Handoff updates itself in the background
     }
     --
     state "A third Claude Code session" as r3 {
-      s20: Not there
-      s21: Pasted the line, refused
-      [*] --> s20
-      s20 --> s21: you paste the line into a third Claude Code session [when The conversation is none of Channel open in your Claude Code session, waiting for the other session, No channel and The other session is not Not connected and The other AI is one of A second Claude Code session, Codex, up to date]
+      s21: Not there
+      s22: Pasted the line, refused
+      [*] --> s21
+      s21 --> s22: you paste the line into a third Claude Code session [when The conversation is none of Channel open in your Claude Code session, waiting for the other session, No channel and The other session is not Not connected and The other AI is one of A second Claude Code session, Codex, up to date]
     }
   }
   class s0 blue
@@ -216,8 +219,9 @@ stateDiagram-v2
   class s9 teal
   class s10 teal
   class s11 blue
-  class s18 blue
+  class s17 blue
   class s19 blue
+  class s20 blue
 ```
 
 ## Joining a new computer: [joining/](joining/)
@@ -302,6 +306,63 @@ stateDiagram-v2
   class s13 orange
 ```
 
+## Updating Handoff on a computer: [updating/](updating/)
+
+A computer's Handoff is older than the latest release. When an AI session starts, the client looks for a new release, at most every 6 hours. When the relay refuses the client, because the release changed the protocol, it looks at once. A look that finds a release starts the installer in the background. The installer puts the new app in place before the new client, so an app that runs, and sees the new client, opens the new app. The next session start tells the AI of the update, once. With automatic updates off, nothing updates by itself: the AI is told to run `handoff update`, and the person can press Update in the app.
+
+Rules, all of which hold: nothing updates by itself while automatic updates are off; the person is asked to run `handoff update` only when automatic updates are off; an app that runs next to a newer client always has the new app installed to open; the AI hears of an update only after the new client is in place.
+
+```mermaid
+---
+title: "Updating Handoff on a computer"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: behind
+    lg1: updating
+    lg2: current
+  }
+  class lg0 yellow
+  class lg1 blue
+  class lg2 teal
+  s0: Older than the latest release
+  s1: Older than the relay accepts
+  s2: Updating itself in the background
+  s3: Updating, because you asked
+  s4: The relay refused it, and the AI was told to run handoff update
+  s5: Up to date, the AI hears of it when a session starts
+  s6: Up to date, the app still runs the old version
+  s7: Up to date
+  [*] --> s0
+  [*] --> s1
+  s0 --> s3: you run handoff update, or press Update in the app
+  s0 --> s2: an AI session starts, 6 hours or more after the last look
+  s1 --> s4: the relay refuses a handoff command [automatic updates off]
+  s1 --> s3: you run handoff update, or press Update in the app
+  s1 --> s2: the relay refuses a handoff command [automatic updates on] or an AI session starts, 6 hours or more after the last look
+  s2 --> s0: the installer fails, and puts the old version back
+  s3 --> s0: the installer fails, and puts the old version back
+  s4 --> s3: you run handoff update, or press Update in the app
+  s2 --> s1: the installer fails, and puts the old version back
+  s3 --> s1: the installer fails, and puts the old version back
+  s2 --> s5: the installer puts the new client in place
+  s2 --> s6: the installer puts the new client in place
+  s3 --> s5: the installer puts the new client in place
+  s3 --> s6: the installer puts the new client in place
+  s3 --> s4: the installer fails, and puts the old version back
+  s5 --> s7: an AI session starts
+  s6 --> s5: the app sees the new client, and opens the new app
+  s6 --> s7: the app sees the new client, and opens the new app
+  class s0 yellow
+  class s1 yellow
+  class s2 blue
+  class s3 blue
+  class s4 yellow
+  class s5 teal
+  class s6 teal
+  class s7 teal
+```
+
 ## Making them again
 
 The charts are made with the statechart command of the pstack plugin, which runs TLC:
@@ -310,10 +371,11 @@ The charts are made with the statechart command of the pstack plugin, which runs
 statechart onboarding/Onboarding.tla --config onboarding/Onboarding.cfg --view onboarding/view.mjs --out <folder>
 statechart channel/Channel.tla --config channel/Channel.cfg --view channel/view.mjs --out <folder>
 statechart joining/Joining.tla --config joining/Joining.cfg --view joining/view.mjs --out <folder>
+statechart updating/Updating.tla --config updating/Updating.cfg --view updating/view.mjs --out <folder>
 ```
 
 TLC alone checks the rules of a model: `java -jar tla2tools.jar -config Channel.cfg Channel.tla`.
 
 ## How they relate to the Quint models
 
-The flows describe what the person sees, and are checked against themselves. The rules of channels are also in [../channels.qnt](../channels.qnt), and `test/channels-replay.test.ts` holds the client to that model: each step of random histories has to come out the same in the real client. That model found a line that could move an end of a channel between two Claude Code sessions to the session that ran it, which the client now refuses. An earlier version of the channel chart showed that a new Claude Code session could not take over an end of a channel between two Claude Code sessions. `connect-to-channel --end` now does that, and both models check it. Setup and approval are in [../addresses.qnt](../addresses.qnt), rule A-18. What a relay can and cannot do while a computer joins is in [../joining.qnt](../joining.qnt), rules P-17 to P-22 of [../privacy.md](../privacy.md), checked in every history against a relay that is held to no rule.
+The flows describe what the person sees, and are checked against themselves. The rules of channels are also in [../channels.qnt](../channels.qnt), and `test/channels-replay.test.ts` holds the client to that model: each step of random histories has to come out the same in the real client. That model found a line that could move an end of a channel between two Claude Code sessions to the session that ran it, which the client now refuses. An earlier version of the channel chart showed that a new Claude Code session could not take over an end of a channel between two Claude Code sessions. `connect-to-channel --end` now does that, and both models check it. Setup and approval are in [../addresses.qnt](../addresses.qnt), rule A-18. What a relay can and cannot do while a computer joins is in [../joining.qnt](../joining.qnt), rules P-17 to P-22 of [../privacy.md](../privacy.md), checked in every history against a relay that is held to no rule. Updating has no Quint model, because no rule of the relay changes. `test/auto-update.test.ts` runs the flow's steps through the real client: a session start, a refusal from the relay, automatic updates off, and several session starts at once. `test/app.test.ts` checks that the app opens the installed app when it sees a newer client. The installers put the new app in place before the new client, which the rule that an app always has the new app to open needs.
