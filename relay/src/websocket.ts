@@ -17,6 +17,9 @@ const OPCODE = { continuation: 0x0, text: 0x1, binary: 0x2, close: 0x8, ping: 0x
 /** The close codes of RFC 6455, section 7.4.1, that the relay sends. */
 export const CLOSE = { normal: 1000, protocol: 1002, unsupported: 1003, notText: 1007, tooLarge: 1009 } as const;
 
+/** How much the relay holds for a client that does not read, beyond what the system buffers, before it closes the socket. */
+const LARGEST_UNSENT = 64 * 1024;
+
 /** How long the relay waits for the client's close frame after its own. */
 const CLOSE_WAIT_MS = 5000;
 
@@ -88,7 +91,10 @@ export function openSocket(socket: Duplex, head: Buffer, key: string, ended: () 
     ended();
   };
   const write = (opcode: number, payload: Buffer) => {
-    if (!socket.destroyed && socket.writable) socket.write(frame(opcode, payload));
+    if (socket.destroyed || !socket.writable) return;
+    // A client that reads nothing would get no close frame either.
+    if (socket.writableLength > LARGEST_UNSENT) return void socket.destroy();
+    socket.write(frame(opcode, payload));
   };
   // At most one frame that has not all arrived: a frame over LARGEST_FRAME is refused by its header.
   let pending: Buffer = Buffer.alloc(0);

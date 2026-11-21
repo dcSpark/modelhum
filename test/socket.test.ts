@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { connect, type AddressInfo, type Socket } from "node:net";
+import { Duplex } from "node:stream";
 import { after, test } from "node:test";
 import type { WebSocket as UndiciWebSocket } from "undici-types";
 import { FIRST_AGENT, type AccountId } from "../relay/src/core.ts";
 import { serve, sqliteSql } from "../relay/src/node.ts";
+import { openSocket } from "../relay/src/websocket.ts";
 import { b64, keysBody, messageBody } from "./load.ts";
 
 const PROTOCOL = { "handoff-protocol": "4" };
@@ -229,3 +231,17 @@ test("S-12: the container reads nothing more of a socket that it closed", async 
   socket.client.destroy();
 });
 
+test("S-12: the container closes a socket that reads nothing once what waits to be sent to it passes 64 KiB", async () => {
+  // A connection whose writes never complete, as one to a client that reads nothing once the system's buffers are full.
+  let largest = 0;
+  const connection = new Duplex({ read() {}, write() {} });
+  const socket = openSocket(connection, Buffer.alloc(0), randomBytes(16).toString("base64"), () => {});
+  for (let i = 0; i < 20_000 && !connection.destroyed; i++) {
+    connection.push(masked(0x81, Buffer.from("ping")));
+    await new Promise((resolve) => setImmediate(resolve));
+    largest = Math.max(largest, connection.writableLength);
+  }
+  assert.ok(connection.destroyed, "the relay closed the socket");
+  assert.ok(largest <= 64 * 1024 + 16, `${largest} bytes waited to be sent`);
+  socket.send("after the close");
+});
