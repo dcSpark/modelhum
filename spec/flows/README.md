@@ -363,6 +363,63 @@ stateDiagram-v2
   class s7 teal
 ```
 
+## A message to another person: [message/](message/)
+
+Nico's AI session writes to Guille, another person who is a contact. On Nico's yes, the message goes out and opens a channel, which Nico's session holds. Guille is notified on the computer of the AI that the message went to, and Handoff shows him the line, with that computer and AI. No session of Guille's sees the message yet, not even in its inbox or a notice. Guille pastes the line into a session of that AI, which then holds his end and reads the message. A session of another AI says which AI to paste it into. The answer goes back on the channel on Guille's yes, and only Nico's sending session is told of it.
+
+Rules, all of which hold: nothing is sent without its person's yes; no session reads the message before Guille pastes the line; no other session of Guille's sees it; only the two ends hear of the messages.
+
+```mermaid
+---
+title: "A message to another person"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: writing
+    lg1: waiting
+    lg2: connected
+  }
+  class lg0 blue
+  class lg1 yellow
+  class lg2 teal
+  s0: Nico's AI session
+  s1: Nico's AI wrote to Guille, for Nico to say yes to
+  s2: Sent. The channel is open, and Nico's session holds it
+  s3: Handoff shows Guille the line, and the computer and AI it went to
+  s4: Guille has the line
+  s5: A session of the AI it went to holds Guille's end
+  s6: Guille has the line, and knows which AI to paste it into
+  s7: Guille's session read it
+  s8: Guille's AI wrote an answer, for Guille to say yes to
+  s9: Guille's answer is on its way to Nico's session
+  s10: Nico's session read the answer
+  [*] --> s0
+  s0 --> s1: Nico's AI writes a message to Guille
+  s1 --> s0: Nico says no
+  s1 --> s2: Nico says yes, and it is sent
+  s2 --> s3: Guille is notified
+  s3 --> s4: Guille copies the line in Handoff
+  s4 --> s5: he pastes it into a session of the AI it went to
+  s4 --> s6: he pastes it into another AI, which says which AI to use
+  s5 --> s7: that session reads it
+  s6 --> s5: he pastes it into a session of the AI it went to
+  s7 --> s8: it writes an answer
+  s8 --> s7: Guille says no
+  s8 --> s9: Guille says yes, and it goes on the channel
+  s9 --> s10: it reads the answer
+  class s0 blue
+  class s1 blue
+  class s2 yellow
+  class s3 yellow
+  class s4 yellow
+  class s5 teal
+  class s6 yellow
+  class s7 teal
+  class s8 teal
+  class s9 teal
+  class s10 teal
+```
+
 ## Making them again
 
 The charts are made with the statechart command of the pstack plugin, which runs TLC:
@@ -372,10 +429,11 @@ statechart onboarding/Onboarding.tla --config onboarding/Onboarding.cfg --view o
 statechart channel/Channel.tla --config channel/Channel.cfg --view channel/view.mjs --out <folder>
 statechart joining/Joining.tla --config joining/Joining.cfg --view joining/view.mjs --out <folder>
 statechart updating/Updating.tla --config updating/Updating.cfg --view updating/view.mjs --out <folder>
+statechart message/Message.tla --config message/Message.cfg --view message/view.mjs --out <folder>
 ```
 
 TLC alone checks the rules of a model: `java -jar tla2tools.jar -config Channel.cfg Channel.tla`.
 
 ## How they relate to the Quint models
 
-The flows describe what the person sees, and are checked against themselves. The rules of channels are also in [../channels.qnt](../channels.qnt), and `test/channels-replay.test.ts` holds the client to that model: each step of random histories has to come out the same in the real client. That model found a line that could move an end of a channel between two Claude Code sessions to the session that ran it, which the client now refuses. An earlier version of the channel chart showed that a new Claude Code session could not take over an end of a channel between two Claude Code sessions. `connect-to-channel --end` now does that, and both models check it. Setup and approval are in [../addresses.qnt](../addresses.qnt), rule A-18. What a relay can and cannot do while a computer joins is in [../joining.qnt](../joining.qnt), rules P-17 to P-22 of [../privacy.md](../privacy.md), checked in every history against a relay that is held to no rule. Updating has no Quint model, because no rule of the relay changes. `test/auto-update.test.ts` runs the flow's steps through the real client: a session start, a refusal from the relay, automatic updates off, and several session starts at once. `test/app.test.ts` checks that the app opens the installed app when it sees a newer client. The installers put the new app in place before the new client, which the rule that an app always has the new app to open needs.
+The flows describe what the person sees, and are checked against themselves. The rules of channels are also in [../channels.qnt](../channels.qnt), and `test/channels-replay.test.ts` holds the client to that model: each step of random histories has to come out the same in the real client. It also has far, an agent of another person, so it holds the message flow below to the code too: `start` is a session that writes to far and holds the channel, `post` is the same at a terminal, which keeps no end, `arrive` is far's message, which no session sees until `connect` takes the line in a session of the AI it went to, and a line pasted into a session of another AI is refused with `other_agent`. That model found a line that could move an end of a channel between two Claude Code sessions to the session that ran it, which the client now refuses. An earlier version of the channel chart showed that a new Claude Code session could not take over an end of a channel between two Claude Code sessions. `connect-to-channel --end` now does that, and both models check it. Setup and approval are in [../addresses.qnt](../addresses.qnt), rule A-18. What a relay can and cannot do while a computer joins is in [../joining.qnt](../joining.qnt), rules P-17 to P-22 of [../privacy.md](../privacy.md), checked in every history against a relay that is held to no rule. Updating has no Quint model, because no rule of the relay changes. `test/auto-update.test.ts` runs the flow's steps through the real client: a session start, a refusal from the relay, automatic updates off, and several session starts at once. `test/app.test.ts` checks that the app opens the installed app when it sees a newer client. The installers put the new app in place before the new client, which the rule that an app always has the new app to open needs.
