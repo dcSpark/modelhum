@@ -281,3 +281,13 @@ test("S-12: a request to the socket's address that is no WebSocket handshake ope
   assert.match(answer, /"error":"websocket_required"/);
   assert.deepEqual([...relay.watchers.of(id as AccountId)], []);
 });
+
+test("S-12: the container drops a socket whose client went away without a close frame", async () => {
+  const ana = await account();
+  const { id } = (await call("GET", "/v1/me", ana.token)) as { id: string };
+  const socket = await raw(ana.token);
+  await until(() => [...relay.watchers.of(id as AccountId)].length === 1, "the agent's watcher");
+  socket.client.end();
+  await until(() => [...relay.watchers.of(id as AccountId)].length === 0, "the watcher to go once the client's side ended");
+  assert.ok(socket.relaySide.destroyed);
+});

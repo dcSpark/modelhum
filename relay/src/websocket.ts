@@ -151,6 +151,9 @@ export function openSocket(socket: Duplex, head: Buffer, key: string, ended: () 
       }
     }
   });
+  // Node's HTTP server keeps a connection half open after the client's FIN, so a client that
+  // went away without a close frame would hold its watcher until a write to it failed.
+  socket.on("end", () => socket.destroy());
   socket.on("close", end);
   socket.on("error", () => socket.destroy());
   if (socket.destroyed) end();
