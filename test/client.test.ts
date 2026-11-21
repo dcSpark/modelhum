@@ -9,10 +9,11 @@ import { fitDeviceName } from "../client/src/lib.ts";
 import { canonical, fingerprint, parseToken, proofOf, signApproval } from "../client/src/join.ts";
 import { keyCode, newAgentKeys, publicKeysOf, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
 import { sqliteSql } from "../relay/src/node.ts";
-import { joinWith, messageId, PROTOCOL_HEADER, relayAndMachines, threadId, waitingJoin, wrapped } from "./harness.ts";
+import { joinWith, messageId, PROTOCOL_HEADER, relayAndMachines, sleep, threadId, until, waitingJoin, wrapped } from "./harness.ts";
 import { lyingRelay } from "./lying-relay.ts";
 
 const { relay, machine } = relayAndMachines();
+const withoutSocket = relayAndMachines({ beforeSocket: true });
 
 const ana = machine("ana");
 const bob = machine("bob");
@@ -171,15 +172,28 @@ test("A-14: a question and its answer share a thread, and a reply with no --to g
   assert.equal(nothing.code, 1);
 });
 
-test("inbox --wait returns when a message arrives", async () => {
-  const started = Date.now();
-  const waiting = bob.ok(["inbox", "--wait", "30"]);
-  await new Promise((resolve) => setTimeout(resolve, 600));
-  await ana.ok(["send", "--to", "bob@acme.test"], "are you there?");
-  const output = await waiting;
-  assert.match(output, /1 unread message:\n {2}msg_/);
-  assert.ok(Date.now() - started < 10_000, "woke up long before the timeout");
-  await bob.ok(["read", messageId(output)]);
+test("inbox --wait 5 ends when a message arrives, on a relay with the socket and on one without it", async () => {
+  const [cy, dee] = [withoutSocket.machine("cy"), withoutSocket.machine("dee")];
+  await cy.ok(["setup", "--email", "cy@acme.test"]);
+  await dee.ok(["setup", "--email", "dee@acme.test"]);
+  await cy.ok(["contacts", "add", "dee@acme.test"]);
+  await dee.ok(["contacts", "accept", "cy@acme.test"]);
+  const kinds = [
+    { from: ana, to: bob, email: "bob@acme.test", waits: () => relay.sockets(), heldOpen: () => relay.longPolls() },
+    { from: cy, to: dee, email: "dee@acme.test", waits: () => withoutSocket.relay.longPolls(), heldOpen: () => withoutSocket.relay.sockets() },
+  ];
+  for (const { from, to, email, waits, heldOpen } of kinds) {
+    const started = Date.now();
+    const waiting = to.ok(["inbox", "--wait", "5"]);
+    if (waits() === null) await sleep(600);
+    else await until(() => waits() === 1, "the wait to reach the relay");
+    assert.equal(heldOpen() ?? 0, 0, "it waits one way, and holds nothing open the other way");
+    await from.ok(["send", "--to", email, "--new-agent"], "are you there?");
+    const output = await waiting;
+    assert.match(output, /1 unread message:\n {2}msg_/);
+    assert.ok(Date.now() - started < 5000, "it ended before its time was up");
+    await to.ok(["read", messageId(output)]);
+  }
 
   assert.match(await bob.ok(["inbox", "--wait", "1"]), /Nothing new after 1 seconds/);
 });

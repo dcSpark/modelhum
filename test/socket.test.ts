@@ -4,7 +4,7 @@ import { connect, type AddressInfo, type Socket } from "node:net";
 import { Duplex } from "node:stream";
 import { after, test } from "node:test";
 import type { WebSocket as UndiciWebSocket } from "undici-types";
-import { FIRST_AGENT, type AccountId } from "../relay/src/core.ts";
+import { DAY, FIRST_AGENT, LIMITS, type AccountId } from "../relay/src/core.ts";
 import { serve, sqliteSql } from "../relay/src/node.ts";
 import { openSocket } from "../relay/src/websocket.ts";
 import { b64, keysBody, messageBody } from "./load.ts";
@@ -14,7 +14,8 @@ const PROTOCOL = { "handoff-protocol": "4" };
 // TypeScript's DOM library types the browser's WebSocket, whose constructor takes no headers. Node's WebSocket is undici's, which takes them.
 const NodeWebSocket = WebSocket as unknown as typeof UndiciWebSocket;
 
-const { server, relay } = serve({ sql: sqliteSql(":memory:") });
+let later = 0;
+const { server, relay } = serve({ sql: sqliteSql(":memory:"), now: () => Date.now() + later });
 await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 const port = (server.address() as AddressInfo).port;
 const base = `http://127.0.0.1:${port}`;
@@ -126,6 +127,25 @@ test("S-12: a socket gets its agent's state at once, and again when a message ar
   assert.equal(main.states().length, 4);
   main.socket.close();
   other.socket.close();
+});
+
+test("S-12: a socket gets a frame when its agent's unread message expires", async () => {
+  const [ana, bob] = [await account(), await account()];
+  await contacts(ana, bob);
+  await send(bob, ana);
+  const watcher = watch(ana.token);
+  await watcher.settled();
+  const unread = watcher.states()[0]!.revision;
+  later = LIMITS.keepDays * DAY;
+  try {
+    await relay.cleanup();
+    await until(() => watcher.states().length === 2, "the frame of the expired message");
+    assert.deepEqual(watcher.states()[1], { revision: await revision(ana), requests: 0 });
+    assert.notEqual(watcher.states()[1]!.revision, unread);
+  } finally {
+    later = 0;
+    watcher.socket.close();
+  }
 });
 
 test("S-12: a socket with a token that the relay does not know, without one, without the protocol header, or of a removed agent closes with 4001", async () => {

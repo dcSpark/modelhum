@@ -41,7 +41,7 @@ test("the reader sees direct mail behind a whole page of another session's chann
   assert.match(notice, /1 new message from "pages@example.test\/pages\/codex"/);
   await m.ok(["read", direct], undefined, other);
   const waiting = m.start(["inbox", "--wait", "5"], undefined, other);
-  await until(() => relay.waiting() === 1, "the session to wait with a full hidden page");
+  await until(() => relay.sockets() === 1, "the session to wait with a full hidden page");
   const next = messageId(await m.ok(["send", "--to", "claude"], "New direct message", right));
   assert.match((await waiting.done).stdout, new RegExp(next));
 });
@@ -152,7 +152,7 @@ test("inbox --wait reports the first contact request that arrives while it is bl
   await a.ok(["setup", "--email", "writer@example.test"]);
   await b.ok(["setup", "--email", "reader@example.test"]);
   const pending = b.start(["inbox", "--wait", "2"]);
-  await until(() => relay.waiting() === 1, "the first blocking poll");
+  await until(() => relay.sockets() === 1, "the wait on the relay's socket");
   await a.ok(["contacts", "add", "reader@example.test"]);
   assert.match((await pending.done).stdout, /1 contact request waiting/);
 });
@@ -175,9 +175,9 @@ test("the watcher leaves a revoked token alone and keeps delivering for the othe
     const fresh = messageId(await m.ok(["send", "--to", "claude"], "A live message", left));
     const state = join(m.home, "watch.json");
     await until(() => existsSync(state) && readFileSync(state, "utf8").includes(fresh), "the other agent to receive its notice");
-    assert.equal(attempts, 1);
+    assert.equal(attempts, 2, "one try, and one again without the account's id, as for any 401");
   } finally {
     await watcher.stop();
-    await until(() => relay.waiting() === 0, "the final long poll to close");
+    await until(() => relay.sockets() === 0, "the watcher's sockets to close");
   }
 });

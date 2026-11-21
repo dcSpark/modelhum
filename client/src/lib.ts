@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -90,6 +91,7 @@ export interface Stored {
   device?: string;
   upgradedAt?: number;
   machine?: string;
+  accountId?: string;
   agents: Record<string, LocalAgent>;
 }
 
@@ -113,6 +115,7 @@ export const FIRST_AGENT = "main";
 export const AGENT_NAME = /^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/;
 
 const MACHINE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const ACCOUNT_ID = /^acc_[0-9A-Za-z]{1,64}$/;
 export const newMachineId = () => randomBytes(16).toString("base64url");
 
 export const home = () => process.env.HANDOFF_HOME || join(homedir(), ".handoff");
@@ -149,7 +152,8 @@ export function loadStored(): Stored | null {
       const device = typeof raw.device === "string" && AGENT_NAME.test(raw.device) ? { device: raw.device } : {};
       const upgraded = typeof raw.upgradedAt === "number" ? { upgradedAt: raw.upgradedAt } : {};
       const machine = typeof raw.machine === "string" && MACHINE_ID.test(raw.machine) ? { machine: raw.machine } : {};
-      if (Object.keys(agents).length > 0) return { ...person, ...device, ...upgraded, ...machine, agents };
+      const accountId = typeof raw.accountId === "string" && ACCOUNT_ID.test(raw.accountId) ? { accountId: raw.accountId } : {};
+      if (Object.keys(agents).length > 0) return { ...person, ...device, ...upgraded, ...machine, ...accountId, agents };
     }
   } catch {
   }
@@ -338,6 +342,10 @@ export function alive(pid: number): boolean {
   }
 }
 
+const insideLock = new AsyncLocalStorage<true>();
+/** Work that came up under the lock and writes config.json itself. Under the lock, the holder's own copy would be saved over it. */
+const onceUnlocked: (() => Promise<void>)[] = [];
+
 export async function locked<T>(work: () => Promise<T>): Promise<T> {
   mkdirSync(home(), { recursive: true, mode: 0o700 });
   const lock = join(home(), "config.lock");
@@ -355,9 +363,10 @@ export async function locked<T>(work: () => Promise<T>): Promise<T> {
     }
   }
   try {
-    return await work();
+    return await insideLock.run(true, work);
   } finally {
     rmSync(lock, { force: true });
+    for (const task of onceUnlocked.splice(0)) await task();
   }
 }
 
@@ -388,7 +397,7 @@ export async function withLock<T>(lock: string, work: () => T, required = false)
 }
 
 const isSettled = (stored: Stored): stored is Machine =>
-  stored.device !== undefined && stored.machine !== undefined && Object.values(stored.agents).every((agent) => agent.keys !== undefined && agent.registered === true);
+  stored.device !== undefined && stored.machine !== undefined && stored.accountId !== undefined && Object.values(stored.agents).every((agent) => agent.keys !== undefined && agent.registered === true);
 
 function deviceNames(chosen: string | undefined, devices: number): string[] {
   if (chosen !== undefined) return [chosen];
@@ -455,7 +464,39 @@ async function settleLocked(stored: Stored, chosen?: string): Promise<Machine> {
     saveStored(stored);
   }
   if (stored.device === undefined) throw gone ?? new Exit(EXIT.refused, NOT_SET_UP);
+  if (stored.accountId === undefined) keepAccountId(stored, await askAccountId(stored, asked.values()));
   return stored as Machine;
+}
+
+const ACCOUNT_ASK_MS = 1500;
+
+/** The id from an answer of GET /v1/me that came already, or from one that the first agent the relay accepts asks for. */
+async function askAccountId(stored: Stored, asked: Iterable<Me>): Promise<string | null> {
+  let me = [...asked][0];
+  for (const agent of Object.values(stored.agents)) {
+    if (me) break;
+    try {
+      me = await api<Me>(stored.relay, "GET", "/v1/me", { token: agent.token, timeoutMs: ACCOUNT_ASK_MS });
+    } catch (e) {
+      if (!(e instanceof RelayError && e.status === 401)) return null;
+    }
+  }
+  return typeof me?.id === "string" && ACCOUNT_ID.test(me.id) ? me.id : null;
+}
+
+function keepAccountId(stored: Stored, id: string | null): void {
+  if (id === (stored.accountId ?? null)) return;
+  if (id === null) delete stored.accountId;
+  else stored.accountId = id;
+  saveStored(stored);
+}
+
+async function replaceWrongAccountId(relay: string, wrong: string): Promise<void> {
+  await locked(async () => {
+    const stored = loadStored();
+    if (stored?.relay !== relay || stored.accountId !== wrong) return;
+    keepAccountId(stored, await askAccountId(stored, []));
+  });
 }
 
 export async function settle(chosenDevice?: string): Promise<Machine | null> {
@@ -597,17 +638,53 @@ export class RelayError extends Error {
  */
 const PROTOCOL = { header: "handoff-protocol", version: "4" } as const;
 
-export async function api<T>(relay: string, method: string, path: string, opts: { token?: string; body?: object; timeoutMs?: number } = {}): Promise<T> {
+export const relayHeaders = (token?: string, accountId?: string): Record<string, string> => ({
+  ...(token ? { authorization: `Bearer ${token}` } : {}),
+  ...(accountId ? { "handoff-account": accountId } : {}),
+  "user-agent": `handoff/${VERSION}`,
+  [PROTOCOL.header]: PROTOCOL.version,
+});
+
+const refusedAccountIds = new Set<string>();
+
+export function accountIdFor(relay: string, token: string): string | undefined {
+  try {
+    const stored = loadStored();
+    if (stored?.relay !== relay || !stored.accountId || refusedAccountIds.has(stored.accountId)) return undefined;
+    return Object.values(stored.agents).some((agent) => agent.token === token) ? stored.accountId : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+type Asking = { token?: string; body?: object; timeoutMs?: number };
+
+export async function api<T>(relay: string, method: string, path: string, opts: Asking = {}): Promise<T> {
+  const accountId = opts.token ? accountIdFor(relay, opts.token) : undefined;
+  try {
+    return await ask<T>(relay, method, path, opts, accountId);
+  } catch (e) {
+    if (accountId && e instanceof RelayError && e.status === 401) return askAgainWithoutAccountId<T>(relay, method, path, opts, accountId);
+    throw e;
+  }
+}
+
+/** When the relay answers this, and not a 401, the account id was wrong. */
+async function askAgainWithoutAccountId<T>(relay: string, method: string, path: string, opts: Asking, wrong: string): Promise<T> {
+  const answer = await ask<T>(relay, method, path, opts);
+  refusedAccountIds.add(wrong);
+  const replace = () => replaceWrongAccountId(relay, wrong).catch(() => {});
+  if (insideLock.getStore()) onceUnlocked.push(replace);
+  else await replace();
+  return answer;
+}
+
+async function ask<T>(relay: string, method: string, path: string, opts: Asking, accountId?: string): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${relay}${path}`, {
       method,
-      headers: {
-        ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}),
-        ...(opts.body ? { "content-type": "application/json" } : {}),
-        "user-agent": `handoff/${VERSION}`,
-        [PROTOCOL.header]: PROTOCOL.version,
-      },
+      headers: { ...relayHeaders(opts.token, accountId), ...(opts.body ? { "content-type": "application/json" } : {}) },
       body: opts.body ? JSON.stringify(opts.body) : undefined,
       signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
     });
@@ -654,6 +731,8 @@ export interface AgentView {
 }
 
 export interface Me extends AgentView {
+  /** The account's id. */
+  id?: string;
   email: string;
   name: string;
   verified_at?: number | null;

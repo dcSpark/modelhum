@@ -3,7 +3,7 @@
 import { randomBytes } from "node:crypto";
 import { connectLine, offerLine, endFor, finishJoin, reserveJoin, endsOf, heard, heldBy, learn, loadEnds, notePeer, noteSent, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
-import { listInbox, type InboxListing } from "./inbox.ts";
+import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { reset } from "./reset.ts";
 import { currentPins, decided, howToTrust, keysAt, keysOfKey, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage } from "./keys.ts";
 import { comparisonPin, decideCompared, decideSend, decideTrust, emailOf, pinAt, reaches, sameKeys, type SendRefusal } from "./trust.ts";
@@ -131,13 +131,13 @@ function reachedBy(email: string, agent: AgentView): string {
 }
 
 interface Identity extends AgentView {
+  /** The account's id, in the answer that makes the account. */
+  id?: string;
   email: string;
   name: string;
   token: string;
 }
 
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 function waitFlag(args: Args): number | undefined {
   const raw = flag(args, "wait");
@@ -203,7 +203,7 @@ async function setup(args: Args): Promise<void> {
   const machine = newMachineId();
   try {
     const made = await api<Identity>(relay, "POST", "/v1/accounts", { body: { email, name: flag(args, "name"), joinCode: flag(args, "join-code"), device: device ?? deviceName(), machine, agent } });
-    await enroll({ relay, email: made.email, name: made.name, device: made.device, machine, agents: {} }, { [made.agent]: { token: made.token, ...(program ? { for: program } : {}) } });
+    await enroll({ relay, email: made.email, name: made.name, device: made.device, machine, ...(made.id ? { accountId: made.id } : {}), agents: {} }, { [made.agent]: { token: made.token, ...(program ? { for: program } : {}) } });
     out(`Ready. You are ${who(made)} on ${relay}.\n`);
     out(NEXT);
   } catch (e) {
@@ -1017,19 +1017,21 @@ async function inbox(args: Args): Promise<void> {
   const seconds = Number(raw);
   if (!Number.isFinite(seconds) || seconds < 1 || seconds > 3600) throw new Exit(EXIT.usage, "--wait is a number of seconds between 1 and 3600");
   const deadline = Date.now() + seconds * 1000;
-  let previousRequests = result.requests;
-  for (;;) {
-    const seen = await seenHere(config, result.messages);
-    const mine = shown(result);
-    if (mine.messages.some((m) => seen(m) === "held" || seen(m) === "open") || (channel === undefined && result.requests > previousRequests)) return printInbox(mine, seen);
-    const left = Math.ceil((deadline - Date.now()) / 1000);
-    if (left <= 0) break;
-    const started = Date.now();
-    previousRequests = result.requests;
-    result = await listInbox(config.relay, config.token, {
-      wait: { seconds: Math.min(25, left), unread: result.messages.length, requests: result.requests, revision: result.revision },
-    });
-    if (result.revision === undefined && Date.now() - started < 500) await sleep(Math.min(500, Math.max(0, deadline - Date.now())));
+  const mail = watchInbox(config.relay, config.token);
+  try {
+    let previousRequests = result.requests;
+    for (;;) {
+      const seen = await seenHere(config, result.messages);
+      const mine = shown(result);
+      if (mine.messages.some((m) => seen(m) === "held" || seen(m) === "open") || (channel === undefined && result.requests > previousRequests)) return printInbox(mine, seen);
+      if (Date.now() >= deadline) break;
+      const waited = await mail.next({ unread: result.messages.length, requests: result.requests, revision: result.revision }, deadline);
+      if (waited.kind === "quiet") break;
+      previousRequests = result.requests;
+      result = waited.listing;
+    }
+  } finally {
+    mail.close();
   }
   out(`Nothing new after ${seconds} seconds.`);
 }
