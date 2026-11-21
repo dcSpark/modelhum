@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import { after, beforeEach, test } from "node:test";
 import { changedSince, watchInbox, type InboxListing, type InboxSeen, type InboxWaited } from "../client/src/inbox.ts";
@@ -8,6 +11,10 @@ import { SOCKET_REFUSED } from "../relay/src/core.ts";
 import { nothingNewFor } from "../relay/src/mailbox.ts";
 import { handshakeKey, openSocket, type ServerSocket } from "../relay/src/websocket.ts";
 import { PROTOCOL_HEADER, until } from "./harness.ts";
+
+// The client in this process reads config.json to name its account. The harness sets a home only for the processes it starts.
+const root = mkdtempSync(join(tmpdir(), "handoff-inbox-watch-"));
+Object.assign(process.env, { HOME: join(root, "home"), USERPROFILE: join(root, "home"), HANDOFF_HOME: join(root, "handoff") });
 
 const relay = { revision: "0:", requests: 0, listings: 0, failListing: false, sockets: [] as ServerSocket[], connections: [] as Duplex[] };
 const server = createServer((req, res) => {
@@ -30,6 +37,7 @@ const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 after(() => {
   server.closeAllConnections();
   server.close();
+  rmSync(root, { recursive: true, force: true });
 });
 
 beforeEach(() => Object.assign(relay, { revision: "0:", requests: 0, listings: 0, failListing: false, sockets: [], connections: [] }));
