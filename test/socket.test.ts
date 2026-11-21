@@ -265,3 +265,19 @@ test("S-12: the container refuses a fragmented frame and a reserved opcode, answ
   assert.ok(!socket.frames().some((f) => f.opcode === 0x8));
   socket.client.destroy();
 });
+
+test("S-12: a request to the socket's address that is no WebSocket handshake opens no socket", async () => {
+  const ana = await account();
+  const { id } = (await call("GET", "/v1/me", ana.token)) as { id: string };
+  const answer = await new Promise<string>((resolve) => {
+    const client = connect(port, "127.0.0.1", () =>
+      client.write(`GET /v1/inbox/socket HTTP/1.1\r\nHost: relay\r\nConnection: close\r\nUpgrade: websocket\r\nhandoff-protocol: 4\r\nAuthorization: Bearer ${ana.token}\r\n\r\n`),
+    );
+    let got = "";
+    client.on("data", (chunk) => (got += chunk));
+    client.on("close", () => resolve(got));
+  });
+  assert.match(answer, /^HTTP\/1\.1 400 /);
+  assert.match(answer, /"error":"websocket_required"/);
+  assert.deepEqual([...relay.watchers.of(id as AccountId)], []);
+});

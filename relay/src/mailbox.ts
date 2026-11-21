@@ -1,5 +1,5 @@
 import {
-  agentsView, CLEANUP_INTERVAL_MS, contactsView, DAY, fullAddress, fullAddressIn, HttpError, json, keysOf, LIMITS, meView, notAContact, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
+  agentsView, CLEANUP_INTERVAL_MS, contactsView, DAY, fullAddress, fullAddressIn, HttpError, json, keysOf, LIMITS, meView, notAContact, notAWebSocket, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
   reached, readJson, replyOf, runs, SOCKET_PATH, SOCKET_REFUSED, unknownToken, type AccountFacts, type AccountId, type Address, type Contact, type Delivery,
   type Envelope, type FormerAgent, type Identity, type Mailbox, type Mailboxes, type OutboxEntry, type Outgoing, type OwnAgent, type PublicAgent, type PublicKeys,
   type Receipt, type Refusal, type Reply, type Sealed, type Sql, type Watcher, type Watchers,
@@ -704,7 +704,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers }: Mailbo
 
   /** Takes an agent's socket, and sends it the agent's state at once (rule S-12). */
   function watch(me: Self, tokenHash: string, request: Request): Response {
-    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") throw new HttpError(400, "websocket_required", `${SOCKET_PATH} is a WebSocket`);
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") throw notAWebSocket();
     const { response, watcher } = watchers.open(me.account.id, me.agent.id, tokenHash);
     push(me.account.id, [watcher]);
     return response;

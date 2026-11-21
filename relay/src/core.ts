@@ -168,6 +168,8 @@ export const SOCKET_REFUSED = 4001;
 
 export const SOCKET_PATH = "/v1/inbox/socket";
 
+export const notAWebSocket = () => new HttpError(400, "websocket_required", `${SOCKET_PATH} is a WebSocket`);
+
 /** How a host closes a socket request that the relay answered with a refusal. */
 export async function socketRefusal(response: Response): Promise<{ code: number; reason: string }> {
   const body = (await response.json().catch(() => ({}))) as { error?: unknown };
