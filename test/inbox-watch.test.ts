@@ -78,7 +78,7 @@ test("S-12: a frame lists the inbox once, also when the inbox is past it already
   await opened();
   relay.revision = firstExpired;
   frame(secondArrived);
-  assert.equal(listingOf(await waiting)?.revision, firstExpired, "the relay sends no frame when a message expires");
+  assert.equal(listingOf(await waiting)?.revision, firstExpired, "the first message expired between the frame and the listing");
   assert.deepEqual(await mail.next({ unread: 1, requests: 0, revision: firstExpired }, soon(600)), { kind: "quiet" });
   assert.equal(relay.listings, 1);
   mail.close();

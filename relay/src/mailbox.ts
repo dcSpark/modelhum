@@ -752,6 +752,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
       send: (tokenHash, outgoing) => send(owner, tokenHash, outgoing),
       async cleanup() {
         sql.run("DELETE FROM messages WHERE owner = ? AND created_at <= ?", owner, oldestKept());
+        notify(owner);
         await outbox.carryAll(owner);
       },
     };
