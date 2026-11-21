@@ -90,6 +90,8 @@ export interface Stored {
   device?: string;
   upgradedAt?: number;
   machine?: string;
+  /** The relay's id of the account that the agents are of. Each request with an agent's token names it, so that the relay finds the account's mailbox without asking its directory. */
+  account?: string;
   agents: Record<string, LocalAgent>;
 }
 
@@ -113,6 +115,7 @@ export const FIRST_AGENT = "main";
 export const AGENT_NAME = /^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/;
 
 const MACHINE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const ACCOUNT_ID = /^acc_[0-9A-Za-z]{1,64}$/;
 export const newMachineId = () => randomBytes(16).toString("base64url");
 
 export const home = () => process.env.HANDOFF_HOME || join(homedir(), ".handoff");
@@ -149,7 +152,8 @@ export function loadStored(): Stored | null {
       const device = typeof raw.device === "string" && AGENT_NAME.test(raw.device) ? { device: raw.device } : {};
       const upgraded = typeof raw.upgradedAt === "number" ? { upgradedAt: raw.upgradedAt } : {};
       const machine = typeof raw.machine === "string" && MACHINE_ID.test(raw.machine) ? { machine: raw.machine } : {};
-      if (Object.keys(agents).length > 0) return { ...person, ...device, ...upgraded, ...machine, agents };
+      const account = typeof raw.account === "string" && ACCOUNT_ID.test(raw.account) ? { account: raw.account } : {};
+      if (Object.keys(agents).length > 0) return { ...person, ...device, ...upgraded, ...machine, ...account, agents };
     }
   } catch {
   }
@@ -338,6 +342,9 @@ export function alive(pid: number): boolean {
   }
 }
 
+/** Whether this process holds the lock of config.json now. */
+let holdingLock = false;
+
 export async function locked<T>(work: () => Promise<T>): Promise<T> {
   mkdirSync(home(), { recursive: true, mode: 0o700 });
   const lock = join(home(), "config.lock");
@@ -354,9 +361,11 @@ export async function locked<T>(work: () => Promise<T>): Promise<T> {
       await sleep(50);
     }
   }
+  holdingLock = true;
   try {
     return await work();
   } finally {
+    holdingLock = false;
     rmSync(lock, { force: true });
   }
 }
@@ -388,7 +397,7 @@ export async function withLock<T>(lock: string, work: () => T, required = false)
 }
 
 const isSettled = (stored: Stored): stored is Machine =>
-  stored.device !== undefined && stored.machine !== undefined && Object.values(stored.agents).every((agent) => agent.keys !== undefined && agent.registered === true);
+  stored.device !== undefined && stored.machine !== undefined && stored.account !== undefined && Object.values(stored.agents).every((agent) => agent.keys !== undefined && agent.registered === true);
 
 function deviceNames(chosen: string | undefined, devices: number): string[] {
   if (chosen !== undefined) return [chosen];
@@ -455,7 +464,38 @@ async function settleLocked(stored: Stored, chosen?: string): Promise<Machine> {
     saveStored(stored);
   }
   if (stored.device === undefined) throw gone ?? new Exit(EXIT.refused, NOT_SET_UP);
+  if (stored.account === undefined && (await learnAccount(stored, asked.values()))) saveStored(stored);
   return stored as Machine;
+}
+
+/** How long a command waits for the account's id. Without it, requests go without the header. */
+const ACCOUNT_ASK_MS = 1500;
+
+/** Takes the account's id from an answer of GET /v1/me, or asks for one. Whether it learned the id. */
+async function learnAccount(stored: Stored, asked: Iterable<Me>): Promise<boolean> {
+  let me = [...asked][0];
+  for (const agent of Object.values(stored.agents)) {
+    if (me) break;
+    try {
+      me = await api<Me>(stored.relay, "GET", "/v1/me", { token: agent.token, timeoutMs: ACCOUNT_ASK_MS });
+    } catch (e) {
+      if (!(e instanceof RelayError && e.status === 401)) return false;
+    }
+  }
+  if (typeof me?.id !== "string" || !ACCOUNT_ID.test(me.id)) return false;
+  stored.account = me.id;
+  return true;
+}
+
+/** Forgets an account id that the relay refused, and asks for the right one. */
+async function relearnAccount(relay: string, wrong: string): Promise<void> {
+  await locked(async () => {
+    const stored = loadStored();
+    if (stored?.relay !== relay || stored.account !== wrong) return;
+    delete stored.account;
+    await learnAccount(stored, []);
+    saveStored(stored);
+  });
 }
 
 export async function settle(chosenDevice?: string): Promise<Machine | null> {
@@ -598,18 +638,52 @@ export class RelayError extends Error {
 const PROTOCOL = { header: "handoff-protocol", version: "4" } as const;
 
 /** The headers of each request to the relay, also of a WebSocket's upgrade. */
-export const relayHeaders = (token?: string): Record<string, string> => ({
+export const relayHeaders = (token?: string, account?: string): Record<string, string> => ({
   ...(token ? { authorization: `Bearer ${token}` } : {}),
+  ...(account ? { "handoff-account": account } : {}),
   "user-agent": `handoff/${VERSION}`,
   [PROTOCOL.header]: PROTOCOL.version,
 });
 
+/** Account ids that the relay refused in this process. */
+const refusedAccounts = new Set<string>();
+
+/** The account id to send with a token: the stored one, when the token is one of this machine's agents on that relay. */
+export function accountOf(relay: string, token: string): string | undefined {
+  try {
+    const stored = loadStored();
+    if (stored?.relay !== relay || !stored.account || refusedAccounts.has(stored.account)) return undefined;
+    return Object.values(stored.agents).some((agent) => agent.token === token) ? stored.account : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A request to the relay. With an agent's token it names the agent's account, and a 401 that comes
+ * only with the account named is asked again without it. That account id is then forgotten, and
+ * the right one asked for, unless this process holds the lock of config.json, which a later
+ * command then does.
+ */
 export async function api<T>(relay: string, method: string, path: string, opts: { token?: string; body?: object; timeoutMs?: number } = {}): Promise<T> {
+  const account = opts.token ? accountOf(relay, opts.token) : undefined;
+  try {
+    return await ask<T>(relay, method, path, opts, account);
+  } catch (e) {
+    if (!(account && e instanceof RelayError && e.status === 401)) throw e;
+    const answer = await ask<T>(relay, method, path, opts);
+    refusedAccounts.add(account);
+    if (!holdingLock) await relearnAccount(relay, account).catch(() => {});
+    return answer;
+  }
+}
+
+async function ask<T>(relay: string, method: string, path: string, opts: { token?: string; body?: object; timeoutMs?: number }, account?: string): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${relay}${path}`, {
       method,
-      headers: { ...relayHeaders(opts.token), ...(opts.body ? { "content-type": "application/json" } : {}) },
+      headers: { ...relayHeaders(opts.token, account), ...(opts.body ? { "content-type": "application/json" } : {}) },
       body: opts.body ? JSON.stringify(opts.body) : undefined,
       signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
     });
@@ -656,6 +730,8 @@ export interface AgentView {
 }
 
 export interface Me extends AgentView {
+  /** The account's id. */
+  id?: string;
   email: string;
   name: string;
   verified_at?: number | null;

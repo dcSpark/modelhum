@@ -175,7 +175,7 @@ test("the watcher leaves a revoked token alone and keeps delivering for the othe
     const fresh = messageId(await m.ok(["send", "--to", "claude"], "A live message", left));
     const state = join(m.home, "watch.json");
     await until(() => existsSync(state) && readFileSync(state, "utf8").includes(fresh), "the other agent to receive its notice");
-    assert.equal(attempts, 1);
+    assert.equal(attempts, 2, "one try, and one again without the account's id, as for any 401");
   } finally {
     await watcher.stop();
     await until(() => relay.sockets() === 0, "the watcher's sockets to close");

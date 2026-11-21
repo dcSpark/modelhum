@@ -118,6 +118,8 @@ function reachedBy(email: string, agent: AgentView): string {
 }
 
 interface Identity extends AgentView {
+  /** The account's id, in the answer that makes the account. */
+  id?: string;
   email: string;
   name: string;
   token: string;
@@ -188,7 +190,7 @@ async function setup(args: Args): Promise<void> {
   const machine = newMachineId();
   try {
     const made = await api<Identity>(relay, "POST", "/v1/accounts", { body: { email, name: flag(args, "name"), joinCode: flag(args, "join-code"), device: device ?? deviceName(), machine, agent } });
-    await enroll({ relay, email: made.email, name: made.name, device: made.device, machine, agents: {} }, { [made.agent]: { token: made.token, ...(program ? { for: program } : {}) } });
+    await enroll({ relay, email: made.email, name: made.name, device: made.device, machine, ...(made.id ? { account: made.id } : {}), agents: {} }, { [made.agent]: { token: made.token, ...(program ? { for: program } : {}) } });
     out(`Ready. You are ${who(made)} on ${relay}.\n`);
     out(NEXT);
   } catch (e) {

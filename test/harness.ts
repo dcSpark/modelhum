@@ -232,6 +232,7 @@ export interface StoredConfig {
   name: string;
   device?: string;
   machine?: string;
+  account?: string;
   agents: Record<string, { token: string; for?: string; keys: AgentKeys; registered?: boolean }>;
 }
 

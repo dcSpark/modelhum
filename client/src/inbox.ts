@@ -1,5 +1,5 @@
 import type { WebSocket as UndiciWebSocket } from "undici-types";
-import { api, Exit, EXIT, relayHeaders, RelayError, type MessageInfo } from "./lib.ts";
+import { accountOf, api, Exit, EXIT, relayHeaders, RelayError, type MessageInfo } from "./lib.ts";
 
 export interface InboxListing {
   messages: MessageInfo[];
@@ -106,7 +106,7 @@ interface InboxSocket {
 
 function openSocket(relay: string, token: string): InboxSocket {
   // TypeScript's DOM library types the browser's WebSocket, whose constructor takes no headers. Node's is undici's, and Bun's takes them too.
-  const ws = new (WebSocket as unknown as typeof UndiciWebSocket)(`${relay.replace(/^http/, "ws")}/v1/inbox/socket`, { headers: relayHeaders(token) });
+  const ws = new (WebSocket as unknown as typeof UndiciWebSocket)(`${relay.replace(/^http/, "ws")}/v1/inbox/socket`, { headers: relayHeaders(token, accountOf(relay, token)) });
   let wake = () => {};
   let silence: ReturnType<typeof setTimeout> | undefined;
   const socket = {
