@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { platform } from "node:os";
 import { join } from "node:path";
-import { api, enrollLocked, Exit, EXIT, giveSkill, home, loadStored, locked, newMachineId, NEXT, out, PROGRAMS, RelayError, tellSkill, unmarked, who, writeAtomic, type NewAgents, type Stored } from "./lib.ts";
+import { api, enrollLocked, Exit, EXIT, giveSkill, home, loadStored, locked, newMachineId, NEXT, out, PROGRAMS, RelayError, tellSkill, throughOutages, unmarked, who, writeAtomic, type NewAgents, type Stored } from "./lib.ts";
 
 export interface AskedAgent {
   agent: string;
@@ -82,8 +82,8 @@ async function poll(link: Link): Promise<Answer | null> {
   }
 }
 
-async function settleLink(link: Link, machine: string): Promise<Outcome | null> {
-  const answer = await poll(link);
+async function settleLink(link: Link, machine: string, ask: (link: Link) => Promise<Answer | null> = poll): Promise<Outcome | null> {
+  const answer = await ask(link);
   if (!answer) {
     drop(link);
     return null;
@@ -220,6 +220,7 @@ async function approval(link: Link, machine: string, expires: number, fresh: boo
   out("Waiting for the person to approve...");
   const seconds = wait ?? (process.stdin.isTTY ? Infinity : 60);
   const until = Date.now() + seconds * 1000;
+  const keepWaiting = throughOutages<Answer | null>({ state: "waiting", expires });
   for (;;) {
     if (Date.now() >= until) {
       throw new Exit(
@@ -228,7 +229,7 @@ async function approval(link: Link, machine: string, expires: number, fresh: boo
       );
     }
     await sleep(Math.min(POLL_MS, until - Date.now()));
-    const outcome = await locked(async () => (isKept(link) ? ((await settleLink(link, machine)) ?? "expired") : ({ state: "elsewhere" } as const)));
+    const outcome = await locked(async () => (isKept(link) ? ((await settleLink(link, machine, (kept) => keepWaiting(() => poll(kept)))) ?? "expired") : ({ state: "elsewhere" } as const)));
     if (outcome === "expired") throw new Exit(EXIT.refused, `the code ${link.code} expired before anyone approved it.\n\nTo get a new code, run:\n  handoff setup`);
     if (outcome.state !== "waiting") return outcome;
   }
