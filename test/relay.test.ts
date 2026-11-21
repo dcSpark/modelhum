@@ -1131,7 +1131,7 @@ test("upgrade: a relay from protocol 2 drops the messages that were signed with 
 test("sign-in: a person who signs in gets an account with a verified email, and adds their agents", async () => {
   const { call, now } = start({ clerk });
   const { install: _install, ...config } = (await call("GET", "/v1/config")).body;
-  assert.deepEqual(config, { version: "dev", signUp: "sign-in", clerk: { publishableKey: "pk_test_example", issuer: ISSUER }, downloads: null });
+  assert.deepEqual(config, { version: "dev", signUp: "sign-in", clerk: { publishableKey: "pk_test_example", issuer: ISSUER }, downloads: null, inboxSocket: true });
   assert.equal((await call("POST", "/v1/accounts", { body: { email: "ana@acme.test" } })).body.error, "sign_in_required");
 
   const ana = signedIn(now, "Ana@Acme.test");

@@ -9,7 +9,7 @@ export interface AgentMailboxes {
   of(account: AccountId): Pick<Mailbox, "handle" | "send">;
 }
 
-const MAILBOX_ROUTES = /^(?:GET \/v1\/(?:me|agents|contacts|keys|inbox|sent|channels|messages\/[A-Za-z0-9_]+)|POST \/v1\/(?:messages|channels\/close|messages\/[A-Za-z0-9_]+\/read))$/;
+const MAILBOX_ROUTES = /^(?:GET \/v1\/(?:me|agents|contacts|keys|inbox|inbox\/socket|sent|channels|messages\/[A-Za-z0-9_]+)|POST \/v1\/(?:messages|channels\/close|messages\/[A-Za-z0-9_]+\/read))$/;
 
 /**
  * The routing rule. What an agent asks of its own messages, channels, agents, contacts and keys

@@ -39,6 +39,11 @@ async function recordedRelay() {
   await call("POST", "/v1/contacts", ana.token, JSON.stringify({ email: "bob@acme.test" }), 202);
   await call("POST", "/v1/contacts/accept", bob.token, JSON.stringify({ email: "ana@acme.test" }), 200);
   await relay.cleanup();
+  /** Opens a socket for the agent, as the host's watcher would, so that each change runs the queries that tell it (rule S-12). */
+  const watch = async (token: string) => {
+    const response = await relay.handle(new Request("https://relay.test/v1/inbox/socket", { headers: { upgrade: "websocket", "handoff-protocol": "4", authorization: `Bearer ${token}` } }));
+    assert.ok(relay.watchers.taken(response), "the mailbox took the socket");
+  };
   const record = async (steps: () => Promise<void>) => {
     recording = true;
     await steps();
@@ -46,12 +51,14 @@ async function recordedRelay() {
     assert.ok(seen.size > 10, "the relay ran its queries through the recorded database");
     return seen;
   };
-  return { sql, call, ana, bob, record };
+  return { sql, call, ana, bob, record, watch };
 }
 
 test("S-11: no request on a message's way reads a whole table", async () => {
-  const { sql, call, ana, bob, record } = await recordedRelay();
+  const { sql, call, ana, bob, record, watch } = await recordedRelay();
   const text = b64(1024);
+  await watch(bob.token);
+  await watch(ana.token);
   const seen = await record(async () => {
     const first = messageBody(ana.address, bob.address, bob.box, text);
     await call("POST", "/v1/messages", ana.token, first.json, 201);
@@ -78,10 +85,11 @@ test("S-11: no request on a message's way reads a whole table", async () => {
 });
 
 test("S-9: each query on a mailbox's rows names the account whose rows they are", async () => {
-  const { call, ana, bob, record } = await recordedRelay();
+  const { call, ana, bob, record, watch } = await recordedRelay();
   const text = b64(1024);
   const thread = `thr_${"1".repeat(26)}`;
   const seen = await record(async () => {
+    await watch(bob.token);
     const first = messageBody(ana.address, bob.address, bob.box, text);
     await call("POST", "/v1/messages", ana.token, first.json, 201);
     await call("POST", "/v1/messages", ana.token, messageBody(ana.address, ana.address, ana.box, text).json, 201);

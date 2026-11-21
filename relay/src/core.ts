@@ -146,6 +146,34 @@ export interface Mailboxes {
   of(account: AccountId): Mailbox;
 }
 
+/** An agent's open WebSocket to its mailbox (rule S-12), as the host holds it. */
+export interface Watcher {
+  /** The hash of the token that opened it. The mailbox checks it again at each change. */
+  readonly tokenHash: string;
+  /** The last state sent. The host keeps it with the socket, also while its object sleeps. */
+  sent: string | null;
+  send(text: string): void;
+  close(code: number, reason: string): void;
+}
+
+/** The sockets that a host holds for its mailboxes. */
+export interface Watchers {
+  /** Takes an agent's socket request, which its mailbox checked. The response is the host's answer to the request. */
+  open(owner: AccountId, agent: string, tokenHash: string): { response: Response; watcher: Watcher };
+  of(owner: AccountId): Iterable<Watcher>;
+}
+
+/** The close code of a socket whose caller the relay refuses: a token that it does not know, a removed agent, or a request without the protocol header. */
+export const SOCKET_REFUSED = 4001;
+
+export const SOCKET_PATH = "/v1/inbox/socket";
+
+/** How a host closes a socket request that the relay answered with a refusal. */
+export async function socketRefusal(response: Response): Promise<{ code: number; reason: string }> {
+  const body = (await response.json().catch(() => ({}))) as { error?: unknown };
+  return { code: response.status >= 500 ? 1011 : SOCKET_REFUSED, reason: typeof body.error === "string" ? body.error : String(response.status) };
+}
+
 /** Who exists. One for the whole relay. */
 export interface Directory {
   /** Which account a token belongs to. It chooses a mailbox and checks nothing (rule S-5). */

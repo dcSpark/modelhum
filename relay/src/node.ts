@@ -1,12 +1,13 @@
 import { openAsBlob } from "node:fs";
 import { stat } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { CLEANUP_INTERVAL_MS, LIMITS, type RelayOptions, type Sql, type SqlValue } from "./core.ts";
 import { serveDownload, type FileStore } from "./downloads.ts";
 import { createEdge, type Edge } from "./edge.ts";
 import { createParts, type Parts } from "./parts.ts";
+import { answerUpgrade, handshakeKey } from "./websocket.ts";
 
 export function sqliteSql(path: string): Sql & { close(): void } {
   const db = new DatabaseSync(path);
@@ -55,11 +56,21 @@ export function folderStore(folder: string): FileStore {
   };
 }
 
-export type LocalRelay = Edge & Pick<Parts, "cleanup" | "waiting">;
+export type LocalRelay = Edge & Pick<Parts, "cleanup" | "waiting" | "watchers">;
 
 export function localRelay(options: RelayOptions): LocalRelay {
   const parts = createParts(options);
-  return { ...createEdge(parts.directory, parts.mailboxes), cleanup: parts.cleanup, waiting: parts.waiting };
+  return { ...createEdge(parts.directory, parts.mailboxes), cleanup: parts.cleanup, waiting: parts.waiting, watchers: parts.watchers };
+}
+
+function requestOf(req: IncomingMessage, init: { body?: Uint8Array<ArrayBuffer>; signal?: AbortSignal } = {}): Request {
+  const proto = req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
+  const url = new URL(req.url ?? "/", `${proto}://${req.headers.host ?? "relay"}`);
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(req.headers)) {
+    if (typeof value === "string") headers.set(name, value);
+  }
+  return new Request(url, { method: req.method, headers, ...init });
 }
 
 export function serve(options: RelayOptions, files?: FileStore): { server: Server; relay: LocalRelay } {
@@ -78,15 +89,9 @@ export function serve(options: RelayOptions, files?: FileStore): { server: Serve
         }
         chunks.push(chunk as Buffer);
       }
-      const proto = req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
-      const url = new URL(req.url ?? "/", `${proto}://${req.headers.host ?? "relay"}`);
-      const headers = new Headers();
-      for (const [name, value] of Object.entries(req.headers)) {
-        if (typeof value === "string") headers.set(name, value);
-      }
       const hasBody = req.method !== "GET" && req.method !== "HEAD";
       if (files) {
-        const download = await serveDownload(new Request(url, { method: req.method, headers }), files);
+        const download = await serveDownload(requestOf(req), files);
         if (download) {
           res.writeHead(download.status, Object.fromEntries(download.headers));
           if (download.body) for await (const piece of download.body) res.write(piece);
@@ -95,7 +100,7 @@ export function serve(options: RelayOptions, files?: FileStore): { server: Serve
         }
       }
       const response = await relay.handle(
-        new Request(url, { method: req.method, headers, body: hasBody ? Buffer.concat(chunks) : undefined, signal: gone.signal }),
+        requestOf(req, { body: hasBody ? Buffer.concat(chunks) : undefined, signal: gone.signal }),
         // Behind a proxy this is the proxy's address, and every caller shares its 5 places.
         req.socket.remoteAddress,
       );
@@ -105,6 +110,20 @@ export function serve(options: RelayOptions, files?: FileStore): { server: Serve
       console.error("relay: request failed:", e instanceof Error ? e.message : e);
       if (!res.headersSent) res.writeHead(500, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: "internal" }));
+    }
+  });
+  server.on("upgrade", async (req, socket, head) => {
+    socket.on("error", () => socket.destroy());
+    const key = handshakeKey(req);
+    if (!key) {
+      socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+      return;
+    }
+    try {
+      await answerUpgrade(relay.watchers, await relay.handle(requestOf(req), req.socket.remoteAddress), socket, head, key);
+    } catch (e) {
+      console.error("relay: a socket request failed:", e instanceof Error ? e.message : e);
+      socket.destroy();
     }
   });
   server.on("listening", () => {

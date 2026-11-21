@@ -1226,6 +1226,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       // `windows` is the command for PowerShell, or null on a relay that has none.
       install: { command: install, windows: installWindows, prompts: installPrompts(install, installWindows) },
       downloads: opts.downloads ? `${base}${DOWNLOAD_PREFIX}` : null,
+      inboxSocket: true,
     });
   }
 
@@ -1351,7 +1352,8 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   // device names it, and is answered 409 device_taken when that device is another machine, or
   // is the device of an agent from before devices other than the one that moves (rule A-9).
   //
-  //   GET  /v1/config            anyone  -> { version, signUp, clerk, install: { command, windows, prompts }, downloads }
+  //   GET  /v1/config            anyone  -> { version, signUp, clerk, install: { command, windows, prompts }, downloads, inboxSocket: true }
+  //                              inboxSocket says that GET /v1/inbox/socket takes a watcher's WebSocket.
   //   POST /v1/accounts          anyone  { email, name?, device, machine: MACHINE, agent?, joinCode? } -> 201 { id, email, name, ...AGENT, token }
   //   GET  /v1/me                agent   -> { id, email, name, verified_at, ...AGENT, keys: KEYS | null, statement: STATEMENT | null, machine: MACHINE | null, agents: AGENT[] }
   //                              keys and statement are what the relay holds for the calling
@@ -1414,7 +1416,12 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //   GET  /v1/inbox             agent   ?all=1 ?wait=<seconds> ?unread=<n> ?requests=<n> -> { messages: MESSAGE[], requests }
   //   With pages=1 an answer can include next, passed as before to read older mail. The first unread
   //   page includes revision. Pass it back with wait and requests to wake on a changed mailbox.
-  //   GET  /v1/sent              agent   ?all=1 -> { messages: (MESSAGE & (CONTENT | { sealed: null, title }))[] }
+  //   GET  /v1/inbox/socket      agent   Upgrade: websocket -> text frames { revision, requests }   (rule S-12)
+  //                              The token is in the Authorization header, never in the URL. The
+  //                              first frame comes at once, and another each time either value
+  //                              changes. "ping" is answered "pong". An unknown token, a request
+  //                              without the protocol header, and a removed agent close it with 4001.
+  //   GET  /v1/sent             agent   ?all=1 -> { messages: (MESSAGE & (CONTENT | { sealed: null, title }))[] }
   //   GET  /v1/channels          agent   -> { channels: { thread, closesAt: number | null }[] }
   //                              The channels this agent is one end of, and when each closes.
   //   POST /v1/channels/close    agent   { thread, at? } -> { thread, closesAt }

@@ -1,8 +1,8 @@
 import {
-  agentsView, contactsView, DAY, fullAddress, fullAddressIn, HttpError, json, keysOf, LIMITS, meView, notAContact, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
-  reached, readJson, replyOf, runs, unknownToken, type AccountFacts, type AccountId, type Address, type Contact, type Delivery, type Envelope, type FormerAgent,
-  type Identity, type Mailbox, type Mailboxes, type OutboxEntry, type Outgoing, type OwnAgent, type PublicAgent, type PublicKeys, type Receipt, type Refusal,
-  type Reply, type Sealed, type Sql,
+  agentsView, CLEANUP_INTERVAL_MS, contactsView, DAY, fullAddress, fullAddressIn, HttpError, json, keysOf, LIMITS, meView, notAContact, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
+  reached, readJson, replyOf, runs, SOCKET_PATH, SOCKET_REFUSED, unknownToken, type AccountFacts, type AccountId, type Address, type Contact, type Delivery,
+  type Envelope, type FormerAgent, type Identity, type Mailbox, type Mailboxes, type OutboxEntry, type Outgoing, type OwnAgent, type PublicAgent, type PublicKeys,
+  type Receipt, type Refusal, type Reply, type Sealed, type Sql, type Watcher, type Watchers,
 } from "./core.ts";
 
 // A message between two accounts has two records, the sender's and the reader's, and one
@@ -121,17 +121,23 @@ interface MailboxOptions {
   maxWaitMs: number;
   /** How a mailbox reaches another: the mailboxes themselves, or a way that a test makes fail (rule S-6). */
   peers: () => Mailboxes;
+  watchers: Watchers;
 }
 
-/** Every account's mailbox on one database, as stage 2 runs them (rule S-9). */
+/** The mailboxes on one database: every account's in the container (rule S-9), and one account's in its object on Cloudflare. */
 export interface MailboxStore {
   mailboxes: Mailboxes;
   waiting(): number;
   /** The accounts that have a mailbox here. */
   owners(): AccountId[];
+  /** Whether calls of the account wait in its outbox. */
+  waits(owner: AccountId): boolean;
+  /** When the account's cleanup has work: soon while calls wait in its outbox, else when its oldest record expires. null when it holds neither. */
+  cleanupDue(owner: AccountId): number | null;
 }
 
-export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions): MailboxStore {
+/** Makes a mailbox's tables, and gives owners to what the relay stored before records had them. */
+export function prepareMailboxes(sql: Sql): void {
   const has = (query: string) => runs(sql, query);
   giveRecordsOwners();
   for (const statement of MAILBOX_SCHEMA) sql.run(statement);
@@ -166,11 +172,40 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
       }
     });
   }
+}
+
+export function createMailboxes({ sql, now, maxWaitMs, peers, watchers }: MailboxOptions): MailboxStore {
+  prepareMailboxes(sql);
 
   const waiters = new Map<string, Set<() => void>>();
-  function notify(account: string): void {
+  /** Wakes the account's long-polls, and sends its sockets what changed once the change is stored (rule S-12). */
+  function notify(account: AccountId): void {
     const set = waiters.get(account);
     if (set) for (const wake of [...set]) wake();
+    queueMicrotask(() => {
+      try {
+        push(account, watchers.of(account));
+      } catch (e) {
+        console.error(`relay: the sockets of ${account} were not told of a change:`, e instanceof Error ? e.message : e);
+      }
+    });
+  }
+
+  /** Sends each socket its agent's state when it differs from what it has, and closes the socket of a token that the account's copy no longer holds. */
+  function push(owner: AccountId, to: Iterable<Watcher>): void {
+    let known: Known | null | undefined;
+    for (const watcher of to) {
+      known ??= knownOf(owner);
+      const agent = known?.byToken.get(watcher.tokenHash);
+      if (!known || !agent) {
+        watcher.close(SOCKET_REFUSED, "unauthorized");
+        continue;
+      }
+      const state = JSON.stringify({ revision: revisionOf(owner, agent.id), requests: known.copy.incoming.length });
+      if (state === watcher.sent) continue;
+      watcher.sent = state;
+      watcher.send(state);
+    }
   }
   function waitFor(account: string, ms: number, signal: AbortSignal): Promise<void> {
     return new Promise((resolve) => {
@@ -507,29 +542,32 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
     return made.answer;
   }
 
+  const MINE = "owner = ? AND to_account = ? AND (to_agent = ? OR to_agent IS NULL)";
+
+  /** What an agent's first inbox page and its socket give as the state of its unread mail: how many, and the newest arrival. */
+  function revisionOf(owner: AccountId, agent: string): string {
+    // SQLite returns the id of the row with MAX(rowid): the newest arrival, even when several share one timestamp.
+    const state = sql.all<{ n: number; id: string | null }>(
+      `SELECT COUNT(*) AS n, MAX(rowid), id FROM messages WHERE ${MINE} AND created_at > ? AND read_at IS NULL`, owner, owner, agent, oldestKept(),
+    )[0]!;
+    return `${state.n}:${state.id ?? ""}`;
+  }
+
   async function inbox(owner: AccountId, tokenHash: string, url: URL, signal: AbortSignal): Promise<Response> {
     let me = authenticate(owner, tokenHash);
     const all = url.searchParams.get("all") === "1";
     const wait = Math.min(Math.max(Number(url.searchParams.get("wait") ?? 0) || 0, 0), LIMITS.waitSeconds) * 1000;
     legacyMail(me);
-    const mine = "owner = ? AND to_account = ? AND (to_agent = ? OR to_agent IS NULL)";
     const paged = url.searchParams.get("pages") === "1";
     const before = url.searchParams.get("before");
     const cursor = before === null ? null : /^(\d{1,16}):(msg_[0-9A-HJKMNP-TV-Z]{26})$/.exec(before);
     if (before !== null && (!paged || !cursor || !Number.isSafeInteger(Number(cursor[1])))) throw new HttpError(400, "bad_cursor", "before must name an inbox page");
     const list = () =>
       sql.all<MessageRow>(
-        `SELECT * FROM messages WHERE ${mine} AND created_at > ? ${all ? "" : "AND read_at IS NULL"} ${cursor ? "AND (created_at, id) < (?, ?)" : ""} ORDER BY created_at DESC, id DESC LIMIT ${LIMITS.listed + (paged ? 1 : 0)}`,
+        `SELECT * FROM messages WHERE ${MINE} AND created_at > ? ${all ? "" : "AND read_at IS NULL"} ${cursor ? "AND (created_at, id) < (?, ?)" : ""} ORDER BY created_at DESC, id DESC LIMIT ${LIMITS.listed + (paged ? 1 : 0)}`,
         owner, owner, me.agent.id, oldestKept(), ...(cursor ? [Number(cursor[1]), cursor[2]!] : []),
       );
-    // SQLite returns the id of the row with MAX(rowid): the newest arrival, even when several share one timestamp.
-    const revision = () => {
-      if (!paged || all || cursor) return undefined;
-      const state = sql.all<{ n: number; id: string | null }>(
-        `SELECT COUNT(*) AS n, MAX(rowid), id FROM messages WHERE ${mine} AND created_at > ? AND read_at IS NULL`, owner, owner, me.agent.id, oldestKept(),
-      )[0]!;
-      return `${state.n}:${state.id ?? ""}`;
-    };
+    const revision = () => (!paged || all || cursor ? undefined : revisionOf(owner, me.agent.id));
     let rows = list();
     let requests = me.known.copy.incoming.length;
     let current = revision();
@@ -658,7 +696,16 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
       return json(200, { ...describe(row, me), ...contentOf(row, me) });
     }
     if (method === "POST" && message && message[2]) return markRead(me, message[1]!);
+    if (method === "GET" && path === SOCKET_PATH) return watch(me, tokenHash, request);
     throw new HttpError(404, "not_found");
+  }
+
+  /** Takes an agent's socket, and sends it the agent's state at once (rule S-12). */
+  function watch(me: Self, tokenHash: string, request: Request): Response {
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") throw new HttpError(400, "websocket_required", `${SOCKET_PATH} is a WebSocket`);
+    const { response, watcher } = watchers.open(me.account.id, me.agent.id, tokenHash);
+    push(me.account.id, [watcher]);
+    return response;
   }
 
   function mailboxOf(owner: AccountId): Mailbox {
@@ -728,10 +775,18 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
     };
   }
 
+  const waits = (owner: AccountId) => sql.all("SELECT seq FROM outbox WHERE owner = ? LIMIT 1", owner).length > 0;
+
   return {
     mailboxes: { of: mailboxOf },
     waiting: () => [...waiters.values()].reduce((n, set) => n + set.size, 0),
     owners: () => sql.all<{ owner: AccountId }>("SELECT owner FROM identities").map((row) => row.owner),
+    waits,
+    cleanupDue(owner) {
+      if (waits(owner)) return now() + CLEANUP_INTERVAL_MS;
+      const oldest = sql.all<{ at: number | null }>("SELECT MIN(created_at) AS at FROM messages WHERE owner = ?", owner)[0]?.at ?? null;
+      return oldest === null ? null : oldest + LIMITS.keepDays * DAY;
+    },
   };
 }
 
