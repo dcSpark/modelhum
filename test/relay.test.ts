@@ -2810,3 +2810,18 @@ test("S-6: a call that one attempt holds is not tried by another, so a send and 
   assert.deepEqual([sent.status, sent.body.error, calls], [403, "not_a_contact", 1]);
   assert.deepEqual([await inboxIds(call, bob), (await call("GET", "/v1/sent?all=1", { token: ana })).body.messages], [[], []], "neither account keeps the message");
 });
+
+test("P-11: what a removed agent had not read stays undelivered to its sender, also once the two are no longer contacts", async () => {
+  const { call, pair } = start();
+  const { ana, bob } = await pair();
+  const codex = await addAgent(call, bob, "codex", "laptop");
+  const read = textField((await sendSealed(call, ana, { to: "bob@acme.test", body: "read before" })).body.id);
+  const unread = textField((await sendSealed(call, ana, { to: "bob@acme.test", body: "never read" })).body.id);
+  assert.equal((await call("POST", `/v1/messages/${read}/read`, { token: bob })).status, 200);
+  const states = async () => ((await call("GET", "/v1/sent", { token: ana })).body.messages as { id: string; state: string }[]).map((m) => [m.id, m.state]);
+
+  assert.equal((await call("POST", "/v1/agents/remove", { token: codex, body: { device: "studio", agent: "main" } })).status, 200);
+  assert.deepEqual(await states(), [[read, "read"], [unread, "undelivered"]]);
+  assert.equal((await call("POST", "/v1/contacts/remove", { token: ana, body: { email: "bob@acme.test" } })).status, 200);
+  assert.deepEqual(await states(), [[read, "read"], [unread, "undelivered"]], "the sender's record holds it, whatever its copy says of the reader");
+});
