@@ -24,6 +24,8 @@ export interface RelayOptions {
   agentsPerAccount?: number;
   reachMailboxes?: (mailboxes: Mailboxes) => Mailboxes;
   waitUntil?: (work: Promise<unknown>) => void;
+  /** false makes the relay in Node one from before the socket (rule S-12): its config does not offer it, and it refuses the upgrade. */
+  inboxSocket?: boolean;
 }
 
 export interface Reply {

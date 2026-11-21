@@ -116,7 +116,7 @@ export function serve(options: RelayOptions, files?: FileStore): { server: Serve
     socket.on("error", () => socket.destroy());
     const request = requestOf(req);
     const key = handshakeKey(req);
-    if (!key || pathOf(new URL(request.url)) !== SOCKET_PATH) {
+    if (!key || pathOf(new URL(request.url)) !== SOCKET_PATH || options.inboxSocket === false) {
       socket.end(`HTTP/1.1 ${key ? "404 Not Found" : "400 Bad Request"}\r\nConnection: close\r\n\r\n`);
       return;
     }

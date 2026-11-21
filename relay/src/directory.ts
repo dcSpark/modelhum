@@ -1232,7 +1232,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       // `windows` is the command for PowerShell, or null on a relay that has none.
       install: { command: install, windows: installWindows, prompts: installPrompts(install, installWindows) },
       downloads: opts.downloads ? `${base}${DOWNLOAD_PREFIX}` : null,
-      inboxSocket: true,
+      ...(opts.inboxSocket === false ? {} : { inboxSocket: true }),
     });
   }
 
