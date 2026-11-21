@@ -55,13 +55,11 @@ export interface Delivery {
   at: number;
 }
 
-/** A reader's mailbox's word to the sender's that a message was delivered, and read when read is set. */
-export interface Receipt {
-  id: string;
-  reader: AccountId;
-  delivered: number;
-  read: number | null;
-}
+/**
+ * A reader's mailbox's word to the sender's about a message: that it was delivered, and read when
+ * read is set, or that its agent was removed before it read it, so that it reaches nobody (rule P-11).
+ */
+export type Receipt = { id: string; reader: AccountId } & ({ delivered: number; read: number | null } | { undelivered: true });
 
 /** One end of a channel tells the other end's mailbox when the channel closes (rule A-21). */
 export interface Closing {

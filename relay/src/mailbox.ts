@@ -8,14 +8,14 @@ import {
 // A message between two accounts has two records, the sender's and the reader's, and one
 // between two agents of one account has one. owner is the account whose record it is. The
 // reader's record holds when the message was delivered and read, and the sender's learns it
-// from receipts. refused is the error with which the reader's mailbox refused a delivery that
-// was tried again. A row without an owner is from before records had one, and is given its
+// from receipts. undelivered says why a message reaches nobody: the error with which the reader's
+// mailbox refused a delivery that was tried again, or that its agent was removed before it read it. A row without an owner is from before records had one, and is given its
 // owners when the relay starts.
 const MESSAGES_TABLE = `CREATE TABLE IF NOT EXISTS messages (
      owner TEXT, id TEXT NOT NULL, thread TEXT NOT NULL, from_account TEXT NOT NULL, to_account TEXT NOT NULL,
      title TEXT NOT NULL, body TEXT NOT NULL, re TEXT, bytes INTEGER NOT NULL,
      created_at INTEGER NOT NULL, delivered_at INTEGER, read_at INTEGER,
-     from_agent TEXT, to_agent TEXT, sealed TEXT, envelope TEXT, refused TEXT,
+     from_agent TEXT, to_agent TEXT, sealed TEXT, envelope TEXT, undelivered TEXT,
      PRIMARY KEY (owner, id))`;
 
 const MESSAGE_COLUMNS = "id, thread, from_account, to_account, title, body, re, bytes, created_at, delivered_at, read_at, from_agent, to_agent, sealed, envelope";
@@ -52,7 +52,7 @@ interface MessageRow {
   created_at: number;
   delivered_at: number | null;
   read_at: number | null;
-  refused: string | null;
+  undelivered: string | null;
 }
 
 interface RouteRow {
@@ -75,6 +75,8 @@ function replyTarget(parent: Participants, account: string, agent: string): { ac
 }
 
 const ID_RE = /^(?:acc|req|msg|thr)_[0-9A-HJKMNP-TV-Z]{26}$/;
+
+const AGENT_REMOVED = "agent_removed";
 
 /** A copy indexed for the questions that a mailbox asks it. */
 interface Known {
@@ -253,8 +255,6 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
     };
     const from = side(row.from_account, row.from_agent, envelope?.from);
     const fromAccount = accountIn(known, row.from_account);
-    const reader = row.to_agent === null ? undefined : known.agents.get(row.to_agent);
-    const gone = row.to_agent !== null && (reader ? !reader.here : accountIn(known, row.to_account) !== undefined);
     const own = row.from_account === row.to_account;
     return {
       id: row.id,
@@ -264,7 +264,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
       at: row.created_at,
       from: { ...from, verified: from.verified && row.created_at >= fromAccount!.verified_at! },
       to: side(row.to_account, row.to_agent, envelope?.to),
-      state: row.read_at !== null ? "read" : row.refused !== null || gone ? "undelivered" : row.delivered_at !== null ? "delivered" : "queued",
+      state: row.read_at !== null ? "read" : row.undelivered !== null ? "undelivered" : row.delivered_at !== null ? "delivered" : "queued",
       toYou: receives(row, me),
       contactSince: own ? null : (known.contacts.get(row.from_account === me.account.id ? row.to_account : row.from_account)?.since ?? null),
       channel: routeOf(me.account.id, row.thread) !== undefined,
@@ -350,7 +350,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
 
   /** Marks the sender's record of a delivery that the reader's mailbox refused. A send that waits for that answer then takes its record back (rule S-8). */
   function refuse(owner: AccountId, d: Delivery, refusal: Refusal): void {
-    sql.run("UPDATE messages SET refused = ? WHERE owner = ? AND id = ?", String(refusal.body.error ?? refusal.status), owner, d.envelope.id);
+    sql.run("UPDATE messages SET undelivered = ? WHERE owner = ? AND id = ?", String(refusal.body.error ?? refusal.status), owner, d.envelope.id);
     unroute(owner, d);
   }
 
@@ -426,6 +426,18 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
       }
     }
     store(owner, d);
+  }
+
+  /**
+   * What an agent that its account removed had not read reaches nobody (rule P-11). The account's
+   * mailbox learns the removal from its copy, marks its records, and tells each sender's mailbox.
+   */
+  function reachesNobody(owner: AccountId, agent: string): OutboxEntry[] {
+    const unread = sql.all<{ id: string; from_account: string }>(
+      "SELECT id, from_account FROM messages WHERE owner = ? AND to_account = ? AND to_agent = ? AND read_at IS NULL", owner, owner, agent,
+    );
+    sql.run("UPDATE messages SET undelivered = COALESCE(undelivered, ?) WHERE owner = ? AND to_account = ? AND to_agent = ? AND read_at IS NULL", AGENT_REMOVED, owner, owner, agent);
+    return owe(owner, unread.map((row) => ({ sender: row.from_account, receipt: { id: row.id, reader: owner, undelivered: true } })));
   }
 
   /** The receipts that a reader's mailbox owes the senders of messages it delivered or read, one call for each sender. */
@@ -607,15 +619,17 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
   function mailboxOf(owner: AccountId): Mailbox {
     return {
       async identity(copy) {
-        const held = sql.all<{ version: number }>("SELECT version FROM identities WHERE owner = ?", owner)[0];
-        if (held && held.version >= copy.version) return;
-        // A route goes with either of its agents (rule A-21).
-        const gone = [...copy.former, ...copy.contacts.flatMap((contact) => contact.former)];
-        sql.tx(() => {
+        const before = knownOf(owner)?.copy;
+        if (before && before.version >= copy.version) return;
+        const removed = new Set(before?.former.map((agent) => agent.id));
+        const told = sql.tx(() => {
           sql.run("INSERT INTO identities (owner, version, copy) VALUES (?, ?, ?) ON CONFLICT (owner) DO UPDATE SET version = excluded.version, copy = excluded.copy", owner, copy.version, JSON.stringify(copy));
-          for (const { id } of gone) sql.run("DELETE FROM channel_routes WHERE owner = ? AND (first_agent = ? OR second_agent = ?)", owner, id, id);
+          // A route goes with either of its agents (rule A-21).
+          for (const { id } of [...copy.former, ...copy.contacts.flatMap((contact) => contact.former)]) sql.run("DELETE FROM channel_routes WHERE owner = ? AND (first_agent = ? OR second_agent = ?)", owner, id, id);
+          return copy.former.filter((agent) => !removed.has(agent.id)).flatMap((agent) => reachesNobody(owner, agent.id));
         });
         notify(owner);
+        await outbox.carry(owner, told);
       },
       async deliver(delivery) {
         try {
@@ -630,10 +644,14 @@ export function createMailboxes({ sql, now, maxWaitMs, peers }: MailboxOptions):
       async receipts(batch) {
         sql.tx(() => {
           for (const r of batch) {
-            sql.run(
-              "UPDATE messages SET delivered_at = COALESCE(delivered_at, ?), read_at = COALESCE(read_at, ?) WHERE owner = ? AND id = ? AND to_account = ?",
-              r.delivered, r.read, owner, r.id, r.reader,
-            );
+            if ("undelivered" in r) {
+              sql.run("UPDATE messages SET undelivered = COALESCE(undelivered, ?) WHERE owner = ? AND id = ? AND to_account = ? AND read_at IS NULL", AGENT_REMOVED, owner, r.id, r.reader);
+            } else {
+              sql.run(
+                "UPDATE messages SET delivered_at = COALESCE(delivered_at, ?), read_at = COALESCE(read_at, ?) WHERE owner = ? AND id = ? AND to_account = ?",
+                r.delivered, r.read, owner, r.id, r.reader,
+              );
+            }
           }
         });
       },
