@@ -2876,6 +2876,22 @@ test("P-11: what a removed agent had not read stays undelivered to its sender, a
   assert.deepEqual(await states(), [[read, "read"], [unread, "undelivered"]], "the sender's record holds it, whatever its copy says of the reader");
 });
 
+test("S-4: a removed agent's token stops working when the removal is answered, also when the first copies to its account's mailbox are lost", async (t) => {
+  t.mock.method(console, "error", () => {});
+  let target = "";
+  let lose = 0;
+  const between = (real: Mailboxes): Mailboxes => ({
+    of: (account) => ({ ...real.of(account), identity: (copy) => (account === target && lose > 0 ? (lose--, Promise.reject(new Error("the mailbox cannot be reached"))) : real.of(account).identity(copy)) }),
+  });
+  const { call, join } = start({ between });
+  const ana = await join(ANA);
+  const codex = await addAgent(call, ana, "codex");
+  assert.equal((await call("GET", "/v1/me", { token: codex })).status, 200);
+  [target, lose] = [await accountOf(call, ana), 2];
+  assert.equal((await call("POST", "/v1/agents/remove", { token: ana, body: { device: "studio", agent: "codex" } })).status, 200);
+  assert.equal((await call("GET", "/v1/me", { token: codex })).status, 401);
+});
+
 test("S-4: a request to the directory waits for its own account's copy, and its contacts' copies go after the answer", async () => {
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));

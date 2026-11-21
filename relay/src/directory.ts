@@ -61,6 +61,9 @@ const SCHEMA = [
      owner TEXT NOT NULL, peer TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (owner, peer))`,
 ];
 
+/** How often a request tries to send its own account's copy before it answers. A call that still fails waits in the outbox for the next request or cleanup. */
+const OWN_COPY_TRIES = 3;
+
 export const INSTALLER_DOWNLOADS_LINE = 'DOWNLOADS="${HANDOFF_DOWNLOADS:-}"';
 
 export const INSTALLER_RELAY_LINE = 'RELAY="${HANDOFF_RELAY:-}"';
@@ -410,16 +413,26 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       account, account, account,
     );
 
-  /** Sends the mailboxes whose copies changed the copies as they are now. The directory does this before it answers (rule S-4), and cleanup does it for what is left. */
+  /** Sends the mailboxes whose copies changed the copies as they are now. After a request, and in cleanup for what is left. */
   async function publish(only?: AccountId): Promise<void> {
     if (only === undefined) await outbox.carryAll(DIRECTORY);
     else await outbox.carryTo(DIRECTORY, only);
   }
 
+  /**
+   * Sends an account's own mailbox its copy before the directory answers (rule S-4), and tries
+   * again when the call fails, so that a token that the change removed stops working at the answer.
+   */
+  async function publishOwn(account: AccountId): Promise<void> {
+    for (let tries = 0; tries < OWN_COPY_TRIES && (tries === 0 || sql.all("SELECT seq FROM outbox WHERE owner = ? AND target = ? LIMIT 1", DIRECTORY, account).length > 0); tries++) {
+      await publish(account);
+    }
+  }
+
   /** Which account a token belongs to. It chooses a mailbox and checks nothing (rule S-5). A copy that waits for that mailbox goes first, so that it knows the token. */
   async function whose(tokenHash: string): Promise<AccountId | null> {
     const account = sql.all<{ account: AccountId }>("SELECT account FROM agents WHERE token_hash = ?", tokenHash)[0]?.account ?? null;
-    if (account !== null) await publish(account);
+    if (account !== null) await publishOwn(account);
     return account;
   }
 
@@ -1555,7 +1568,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
         try {
           return await route(call);
         } finally {
-          if (call.asker !== null) await publish(call.asker);
+          if (call.asker !== null) await publishOwn(call.asker);
           later(publish());
         }
       } catch (e) {
