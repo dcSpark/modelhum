@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { BIN, messageId, relayAndMachines, sleep, until } from "./harness.ts";
+import { BIN, messageId, PROTOCOL_HEADER, relayAndMachines, sleep, until } from "./harness.ts";
 
-const { relay, machine } = relayAndMachines();
+const { relay, machine, server } = relayAndMachines();
+/** A relay from before the socket of rule S-12, on which a watcher long-polls. */
+const withoutSocket = relayAndMachines({ inboxSocket: false });
 const nora = machine("nora");
 const omar = machine("omar");
 
@@ -19,11 +22,12 @@ interface Seen {
 const definitionOf = (userHome: string) =>
   process.platform === "darwin" ? join(userHome, "Library", "LaunchAgents", "io.dcspark.handoff.watch.plist") : join(userHome, ".config", "systemd", "user", "handoff-watch.service");
 const watchFile = (home: string) => JSON.parse(readFileSync(join(home, "watch.json"), "utf8")) as { pid: number; version?: string; heartbeat: number; agents: Record<string, Seen & { heartbeat: number }> };
-const watchState = () => {
-  const state = watchFile(nora.home);
+const watchState = (home = nora.home) => {
+  const state = watchFile(home);
   return { pid: state.pid, heartbeat: state.heartbeat, unread: state.agents.main?.unread ?? [], requests: state.agents.main?.requests ?? 0 };
 };
-const notifications = () => (existsSync(nora.notifications) ? readFileSync(nora.notifications, "utf8") : "");
+const notificationsOf = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
+const notifications = () => notificationsOf(nora.notifications);
 const send = async (body: string, title?: string) =>
   messageId(await omar.ok(["send", "--to", "nora@acme.test", "--new-agent", ...(title ? ["--title", title] : [])], body));
 // A message from another person opens a channel, which no session sees until the person connects
@@ -103,28 +107,103 @@ test("without a watcher, a hook asks the relay itself, at most once a minute", a
   assert.match(await hook("session-4", "UserPromptSubmit"), /^Handoff notice: 1 new message from "nora@acme\.test\/nora\/main"/);
 });
 
-test("a running watcher learns of a message within seconds, and of a read too", async () => {
-  const watcher = nora.start(["watch"]);
-  await until(() => existsSync(join(nora.home, "watch.json")) && Date.now() - watchState().heartbeat < 5000 && watchState().unread.length === 2, "the watcher's first answer");
-  if (relay.waiting() !== null) await until(() => relay.waiting() === 1, "the watcher's open request");
+type Machine = ReturnType<typeof machine>;
 
-  const second = await nora.run(["watch"]);
-  assert.deepEqual([second.code, /already running/.test(second.stdout)], [0, true]);
-  // It says which version of the client runs it, so that notices on can start an old one again.
-  assert.equal(watchFile(nora.home).version, (await nora.ok(["--version"])).trim());
+/** How many requests that wait for mail reached the relay in Node while `during` ran. */
+async function longPollsDuring(during: () => Promise<void>): Promise<number> {
+  let polls = 0;
+  const count = (req: IncomingMessage) => void (/[?&]wait=/.test(req.url ?? "") && polls++);
+  server.on("request", count);
+  try {
+    await during();
+  } finally {
+    server.off("request", count);
+  }
+  return polls;
+}
 
-  const before = notifications();
+/**
+ * With the reader's watcher running, a message, its read, and a contact request each reach the
+ * watcher's state within seconds, and the desktop is told of the message and of the request. The
+ * reader declines the request after, so that later tests count none.
+ */
+async function hearsWithinSeconds({ reader, sender, asker }: Record<"reader" | "sender" | "asker", Machine>): Promise<void> {
+  const readerEmail = reader.config().email;
+  const before = notificationsOf(reader.notifications);
   const started = Date.now();
-  const id = await send("it is done");
-  await until(() => watchState().unread.some((i) => i.id === id), "the new message in the watcher's state");
+  const id = messageId(await sender.ok(["send", "--to", readerEmail, "--new-agent"], "it is done"));
+  await until(() => watchState(reader.home).unread.some((i) => i.id === id), "the new message in the watcher's state");
   assert.ok(Date.now() - started < 5000, "long before the next poll would have found it");
-  assert.equal(notifications().slice(before.length), `${OMAR}\n`);
 
-  await nora.ok(["read", id]);
-  await until(() => !watchState().unread.some((i) => i.id === id), "the read message to leave the watcher's state", 4000);
+  await reader.ok(["read", id]);
+  await until(() => !watchState(reader.home).unread.some((i) => i.id === id), "the read message to leave the watcher's state", 4000);
+
+  const asked = Date.now();
+  await asker.ok(["contacts", "add", readerEmail]);
+  await until(() => watchState(reader.home).requests === 1, "the contact request in the watcher's state", 4000);
+  assert.ok(Date.now() - asked < 4000);
+  const from = `${sender.config().email}/${sender.config().device}/main`;
+  assert.equal(notificationsOf(reader.notifications).slice(before.length), `1 new message from "${from}". Connect an AI session to it in Handoff\n1 new contact request\n`);
+  await reader.ok(["contacts", "decline", asker.config().email]);
+  await until(() => watchState(reader.home).requests === 0, "the declined request to leave the watcher's state", 4000);
+}
+
+test("a running watcher learns of a message, of a read and of a contact request within seconds on the relay's socket, and the relay holds no request open for it", async (t) => {
+  const quinn = machine("quinn");
+  await quinn.ok(["setup", "--email", "quinn@acme.test", "--name", "Quinn"]);
+  const watcher = nora.start(["watch"]);
+  t.after(() => watcher.stop());
+  const polls = await longPollsDuring(async () => {
+    await until(() => existsSync(join(nora.home, "watch.json")) && Date.now() - watchState().heartbeat < 5000 && watchState().unread.length === 2, "the watcher's first answer");
+    if (relay.sockets() !== null) await until(() => relay.sockets() === 1, "the watcher's socket");
+
+    const second = await nora.run(["watch"]);
+    assert.deepEqual([second.code, /already running/.test(second.stdout)], [0, true]);
+    // It says which version of the client runs it, so that notices on can start an old one again.
+    assert.equal(watchFile(nora.home).version, (await nora.ok(["--version"])).trim());
+
+    await hearsWithinSeconds({ reader: nora, sender: omar, asker: quinn });
+    assert.equal(relay.waiting() ?? 0, 0);
+  });
+  assert.equal(polls, 0, "the watcher sent no long-poll");
 
   await watcher.stop();
   assert.equal(watchState().heartbeat, 0, "a stopped watcher marks its state as stale");
+});
+
+test("on a relay without the socket, a running watcher learns of the same within seconds through the long-poll", async (t) => {
+  const [rita, sol, tom] = [withoutSocket.machine("rita"), withoutSocket.machine("sol"), withoutSocket.machine("tom")];
+  for (const [who, email] of [[rita, "rita@acme.test"], [sol, "sol@acme.test"], [tom, "tom@acme.test"]] as const) await who.ok(["setup", "--email", email]);
+  await sol.ok(["contacts", "add", "rita@acme.test"]);
+  await rita.ok(["contacts", "accept", "sol@acme.test"]);
+  const watcher = rita.start(["watch"]);
+  t.after(() => watcher.stop());
+  await until(() => existsSync(join(rita.home, "watch.json")) && Date.now() - watchState(rita.home).heartbeat < 5000, "the watcher's first answer");
+  if (withoutSocket.relay.waiting() !== null) await until(() => withoutSocket.relay.waiting() === 1, "the watcher's long-poll");
+
+  await hearsWithinSeconds({ reader: rita, sender: sol, asker: tom });
+  assert.equal(withoutSocket.relay.sockets() ?? 0, 0);
+});
+
+test("a socket that the relay drops is opened again, and a message that arrived while it was down is heard", { skip: process.env.HANDOFF_TEST_RELAY !== undefined && "the test drops the sockets of the relay in Node" }, async (t) => {
+  const watcher = nora.start(["watch"]);
+  t.after(() => watcher.stop());
+  await until(() => existsSync(join(nora.home, "watch.json")) && Date.now() - watchState().heartbeat < 5000, "the watcher's first answer");
+  await until(() => relay.sockets() === 1, "the watcher's socket");
+  let upgrades = 0;
+  const count = () => void upgrades++;
+  server.on("upgrade", count);
+  t.after(() => server.off("upgrade", count));
+  const polls = await longPollsDuring(async () => {
+    relay.dropSockets();
+    await until(() => relay.sockets() === 0, "the socket to drop");
+    const id = await nora.sendRaw("main", "nora@acme.test/nora/main", { body: "while the socket was down" });
+    assert.equal(upgrades, 0, "the message arrived before the watcher opened its socket again");
+    await until(() => watchState().unread.some((i) => i.id === id), "the message in the watcher's state");
+    assert.deepEqual([upgrades, relay.sockets()], [1, 1], "the watcher heard it on its new socket");
+    await nora.ok(["read", id]);
+  });
+  assert.equal(polls, 0, "the watcher sent no long-poll while its socket was down");
 });
 
 test("wake: a waiter ends with code 2 when a message arrives, and reading is held until the person types", async () => {
@@ -427,6 +506,35 @@ test("two agents on one machine: each program's sessions hear what is for its ag
   assert.equal(await pia.ok(["notices", "status"]), "Watcher: running.\n");
   assert.match(await pia.ok(["status"]), /\nAgents: claude \(1 unread\), codex \(1 unread\), grok \(0 unread\)\n/);
   await watcher.stop();
+});
+
+test("an agent's socket that the relay closes with 4001 ends the watch of that agent, as a 401 does, and the watcher goes on with the others", async (t) => {
+  const uri = machine("uri");
+  const inClaude = { CLAUDECODE: "1" };
+  await uri.ok(["setup", "--email", "uri@acme.test", "--name", "Uri"], undefined, inClaude);
+  await uri.ok(["agents", "add"], undefined, { CODEX_THREAD_ID: "thread-1" });
+  const followed = () => (existsSync(join(uri.home, "watch.json")) ? Object.keys(watchFile(uri.home).agents).sort().join(" ") : "");
+  const watcher = uri.start(["watch"]);
+  t.after(() => watcher.stop());
+  await until(() => followed() === "claude codex", "the watcher to follow both agents");
+  if (relay.sockets() !== null) await until(() => relay.sockets() === 2, "a socket for each agent");
+
+  const polls = await longPollsDuring(async () => {
+    // Another machine of the account removes the agent, so this machine still holds its token.
+    const removed = await fetch(`${relay.url}/v1/agents/remove`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${uri.config().agents.claude!.token}`, "content-type": "application/json", ...PROTOCOL_HEADER },
+      body: JSON.stringify({ device: "uri", agent: "codex" }),
+    });
+    assert.equal(removed.status, 200);
+    await until(() => followed() === "claude", "the watcher to stop following the removed agent", 4000);
+    if (relay.sockets() !== null) await until(() => relay.sockets() === 1, "the removed agent's socket to close");
+  });
+  assert.equal(polls, 0, "the watcher heard the 401 from a listing");
+
+  const note = messageId(await uri.ok(["send", "--to", "claude", "--new-agent"], "still here", inClaude));
+  await until(() => watchFile(uri.home).agents.claude?.unread.some((i) => i.id === note), "the message to the agent that is left");
+  assert.equal(watcher.ended(), false);
 });
 
 test("with the Handoff app, the app shows the notification, and the watcher does when the app cannot", { skip: process.platform === "win32" ? "the stand-in for the app is a shell script" : false }, async () => {

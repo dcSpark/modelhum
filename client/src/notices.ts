@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { appProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, logFailure, only, out, plural, PROGRAMS, readStdin, readyAsMachine, RelayError, VERSION, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 import { codexPluginOn } from "./codex.ts";
 import { claudePluginOn, tidyClaudeSkills } from "./claude.ts";
-import { listInbox } from "./inbox.ts";
+import { listInbox, watchInbox } from "./inbox.ts";
 import { learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { watcherAtLogin } from "./startup.ts";
@@ -232,8 +232,7 @@ async function runWatcher(once: boolean): Promise<void> {
   process.on("SIGINT", stop);
   if (!once) out(`Watching ${stored.relay} for ${stored.email}.\nTo stop, press Ctrl+C.`);
 
-  function record(agent: string, now: Snapshot): boolean {
-    const before = known.get(agent);
+  function record(agent: string, now: Snapshot): void {
     const seen = [...known.values()];
     const seenIds = new Set(seen.flatMap((snap) => snap.unread.map((i) => i.id)));
     const fresh = now.unread.filter((i) => !seenIds.has(i.id));
@@ -248,29 +247,27 @@ async function runWatcher(once: boolean): Promise<void> {
       const shown = desktopNotify(`${describe(fresh, freshRequests)}${offered > 0 ? `. Connect an AI session to ${offered === 1 ? "it" : "them"} in Handoff` : ""}`);
       if (once) notifying.push(shown);
     }
-    return !before || fresh.length > 0 || now.requests > before.requests;
   }
 
   const revoked = new Map<string, string>();
 
   async function follow(agent: string, token: string): Promise<void> {
+    const mail = watchInbox(stored.relay, token);
     let revision: string | undefined;
     let first = true;
     let backoff = 1000;
     for (;;) {
-      const started = Date.now();
       try {
         const before = known.get(agent);
-        const waitSeconds = first ? 0 : POLL_SECONDS;
-        const result = await listInbox(stored.relay, token, {
-          wait: !first && before ? { seconds: waitSeconds, unread: before.unread.length, requests: before.requests, revision } : undefined,
-        });
-        revision = result.revision;
+        const result = first || !before
+          ? await listInbox(stored.relay, token)
+          : await mail.next({ unread: before.unread.length, requests: before.requests, revision }, Date.now() + POLL_SECONDS * 1000);
+        if (result) revision = result.revision;
         backoff = 1000;
         if (!once && loadStored()?.agents[agent]?.token !== token) break;
-        const news = record(agent, cleanSnapshot({ unread: toItems(result.messages), requests: result.requests }));
+        // No listing means that the relay said nothing changed, so the state is the same, and heard now.
+        record(agent, result ? cleanSnapshot({ unread: toItems(result.messages), requests: result.requests }) : before!);
         if (once) return;
-        if (!first && !news && Date.now() - started < 1000) await sleep(5000);
         first = false;
       } catch (e) {
         if (e instanceof RelayError && e.status === 401) {
@@ -286,6 +283,7 @@ async function runWatcher(once: boolean): Promise<void> {
         backoff = Math.min(backoff * 2, 60_000);
       }
     }
+    mail.close();
     known.delete(agent);
     delete state.agents[agent];
     writeAtomic(watchFile(), JSON.stringify(state));

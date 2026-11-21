@@ -421,7 +421,7 @@ test("A-21: inbox --wait returns a channel message to the session that holds it,
 
   const holder = uma.start(["inbox", "--wait", "20"], undefined, claude("claude-a"));
   const other = uma.start(["inbox", "--wait", "6"], undefined, claude("claude-b"));
-  if (relay.waiting() !== null) await until(() => relay.waiting() === 2, "both waits to wait");
+  if (relay.sockets() !== null) await until(() => relay.sockets() === 2, "both waits to wait");
   const sent = messageId(await uma.ok(["send"], "Your turn", codex("codex-a")));
 
   const got = await holder.done;
