@@ -49,7 +49,7 @@ export function WorksWith() {
 }
 
 // The marks below are not in the design system's icon file. They are drawn here.
-const DRAWN = {
+export const DRAWN = {
   /** Two arrows that pass each other: Handoff's own mark. */
   arrows: <path d="M6 9h12m-3.5-3.5L18 9l-3.5 3.5M18 15H6m3.5-3.5L6 15l3.5 3.5" />,
   laptop: <path d="M5.5 5h13A1.5 1.5 0 0 1 20 6.5V15H4V6.5A1.5 1.5 0 0 1 5.5 5ZM2 18.5h20" />,

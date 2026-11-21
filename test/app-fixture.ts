@@ -162,7 +162,7 @@ if (folder === undefined) {
     await page.close();
     console.log(join(folder, `${name}.png`));
   };
-  for (const section of ["channels", "devices", "people", "settings"]) {
+  for (const section of ["how", "channels", "devices", "people", "settings"]) {
     const page = await browser.open(served.page(asAna, section, ["show"]), size);
     await ready(page);
     await save(page, section);

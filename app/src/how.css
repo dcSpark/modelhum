@@ -1,0 +1,1106 @@
+.how-steps {
+  --how-past-fade-in: -0.2s;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.how-step {
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  padding: 9px 14px;
+  background: var(--raised);
+  border: 1px solid var(--divider);
+  border-radius: calc(var(--radius) * 1.5);
+}
+
+.how-step h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.how-typed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 9px 0 0 33px;
+}
+
+.how-typed code {
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--sunken);
+  color: var(--text-secondary);
+  font: 11px/1.4 var(--mono);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 900px) {
+  .how-step {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .how-typed {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}
+
+.how-picture {
+  display: block;
+  width: 100%;
+  height: auto;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--text-secondary);
+}
+
+.how-label {
+  fill: var(--text-secondary);
+  font: 11px var(--sans);
+  text-anchor: middle;
+}
+
+.how-way {
+  stroke: var(--border);
+  stroke-width: 2;
+  stroke-dasharray: 0.1 7;
+}
+
+.how-from {
+  stroke: var(--border);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 4;
+}
+
+.how-ai {
+  color: var(--text);
+}
+
+.how-ai > rect,
+.how-person > circle,
+.how-window,
+.how-toast > rect {
+  fill: var(--sunken);
+  stroke: var(--border);
+  stroke-width: 1.5;
+}
+
+.how-words {
+  color: var(--accent);
+}
+
+.how-words > rect,
+.how-ask > circle {
+  fill: var(--sunken);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.how-words > path,
+.how-typed,
+.how-bubble > path {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+
+.how-brand > rect {
+  fill: var(--brand);
+}
+
+.how-brand > g {
+  stroke: var(--brand-text);
+  stroke-width: 2.6;
+}
+
+.how-tick > circle,
+.how-ok {
+  fill: var(--success);
+}
+
+.how-tick > svg {
+  stroke: var(--sunken);
+  stroke-width: 3.5;
+}
+
+.how-dot {
+  fill: var(--success);
+  stroke: var(--sunken);
+  stroke-width: 2;
+}
+
+.how-screen {
+  fill: var(--sunken);
+  stroke: var(--text-tertiary);
+  stroke-width: 1.8;
+}
+
+.how-base {
+  stroke: var(--text-tertiary);
+  stroke-width: 2.4;
+}
+
+.how-prompt {
+  fill: var(--raised);
+  stroke: var(--border);
+  stroke-width: 1.2;
+}
+
+.how-rule {
+  stroke: var(--border);
+  stroke-width: 1.5;
+}
+
+.how-button .how-tick > circle {
+  fill: var(--raised);
+  stroke: var(--border);
+  stroke-width: 1.5;
+}
+
+.how-button .how-tick > svg {
+  stroke: var(--text-tertiary);
+}
+
+.how-pointer {
+  fill: var(--text);
+  stroke: var(--sunken);
+  stroke-width: 1.2;
+}
+
+.how-paste-on > path {
+  fill: none;
+  stroke: var(--success);
+}
+
+.how-said {
+  stroke: var(--border);
+  stroke-width: 4;
+}
+
+.how-cover {
+  fill: var(--raised);
+}
+
+.how-link-line,
+.how-reach-bond {
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linecap: butt;
+  stroke-dasharray: 1;
+}
+
+.how-reach-bond {
+  stroke: var(--success);
+}
+
+.how-link-joined > rect {
+  fill: none;
+  stroke: var(--accent);
+}
+
+.how-plug {
+  fill: var(--accent);
+  stroke: var(--sunken);
+  stroke-width: 1.5;
+}
+
+.how-sent {
+  fill: var(--accent);
+}
+
+.how-bubble > rect {
+  fill: var(--accent);
+  fill-opacity: 0.16;
+  stroke: var(--accent);
+  stroke-width: 1.2;
+}
+
+.how-ask {
+  color: var(--accent);
+}
+
+.how-ask > path {
+  stroke: var(--accent);
+  stroke-width: 1.6;
+}
+
+.how-ring {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.how-toast > path {
+  stroke: var(--text-secondary);
+  stroke-width: 2.5;
+}
+
+.how-cloud {
+  fill: var(--sunken);
+  stroke: var(--text-tertiary);
+  stroke-width: 1.5;
+}
+
+.how-eye > * {
+  stroke: var(--text-secondary);
+  stroke-width: 1.5;
+}
+
+.how-eye > .how-no {
+  stroke: var(--brand);
+  stroke-width: 2.4;
+}
+
+.how-lock-hidden > circle {
+  fill: var(--text-tertiary);
+}
+
+.how-padlock > path {
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.how-padlock > rect {
+  fill: currentColor;
+}
+
+.how-lock-shut {
+  color: var(--text);
+}
+
+.how-lock-open {
+  color: var(--success);
+}
+
+.how-paste-prompt,
+.how-paste-pointer,
+.how-paste-back,
+.how-link-go,
+.how-link-back,
+.how-reach-ask,
+.how-lock-plain,
+.how-lock-open {
+  opacity: 0;
+}
+
+.how-link-cover {
+  transform: scaleX(0);
+}
+
+.how-link-ticket {
+  transform: translateX(166px);
+}
+
+.how-reach-note {
+  transform: translateX(128px);
+}
+
+.how-lock-message {
+  transform: translateX(164px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .how-live,
+  .how-live *,
+  .how-typed code {
+    animation: 6s ease-in-out var(--how-past-fade-in) infinite;
+  }
+
+  .how-live {
+    animation-name: how-fade-at-seam;
+    animation-timing-function: linear;
+  }
+
+  .how-step:nth-child(2) code:first-child {
+    animation-name: how-link-type-1;
+  }
+
+  .how-step:nth-child(2) code:last-child {
+    animation-name: how-link-type-2;
+  }
+
+  .how-step:nth-child(3) code:first-child {
+    animation-name: how-reach-type-1;
+  }
+
+  .how-step:nth-child(3) code:last-child {
+    animation-name: how-reach-type-2;
+  }
+
+  .how-paste-prompt {
+    animation-name: how-paste-prompt;
+  }
+
+  .how-paste-line {
+    animation-name: how-paste-line;
+  }
+
+  .how-paste-brand {
+    animation-name: how-paste-brand;
+  }
+
+  .how-paste-page {
+    animation-name: how-paste-page;
+  }
+
+  .how-paste-pointer {
+    animation-name: how-paste-pointer;
+  }
+
+  .how-paste-yes {
+    animation-name: how-paste-yes;
+  }
+
+  .how-paste-back {
+    animation-name: how-paste-back;
+  }
+
+  .how-paste-on {
+    animation-name: how-paste-on;
+  }
+
+  .how-paste-dot-1 {
+    animation-name: how-paste-dot-1;
+  }
+
+  .how-paste-dot-2 {
+    animation-name: how-paste-dot-2;
+  }
+
+  .how-paste-dot-3 {
+    animation-name: how-paste-dot-3;
+  }
+
+  .how-link-cover {
+    animation-name: how-link-cover;
+    animation-timing-function: steps(4, end);
+  }
+
+  .how-link-ticket {
+    animation-name: how-link-ticket;
+  }
+
+  .how-link-pasted {
+    animation-name: how-link-pasted;
+  }
+
+  .how-link-line {
+    animation-name: how-link-line;
+  }
+
+  .how-link-plug-1 {
+    animation-name: how-link-plug-1;
+  }
+
+  .how-link-plug-2 {
+    animation-name: how-link-plug-2;
+  }
+
+  .how-link-joined {
+    animation-name: how-link-joined;
+  }
+
+  .how-link-go {
+    animation-name: how-link-go;
+  }
+
+  .how-link-got-2 {
+    animation-name: how-link-got-2;
+  }
+
+  .how-link-back {
+    animation-name: how-link-back;
+  }
+
+  .how-link-got-1 {
+    animation-name: how-link-got-1;
+  }
+
+  .how-reach-ask {
+    animation-name: how-reach-ask;
+  }
+
+  .how-reach-yes-ana {
+    animation-name: how-reach-yes-ana;
+  }
+
+  .how-reach-bond {
+    animation-name: how-reach-bond;
+  }
+
+  .how-reach-yes-you {
+    animation-name: how-reach-yes-you;
+  }
+
+  .how-reach-note {
+    animation-name: how-reach-note;
+  }
+
+  .how-reach-ring {
+    animation-name: how-reach-ring;
+  }
+
+  .how-reach-toast {
+    animation-name: how-reach-toast;
+  }
+
+  .how-lock-message {
+    animation-name: how-lock-message;
+  }
+
+  .how-lock-plain {
+    animation-name: how-lock-plain;
+  }
+
+  .how-lock-hidden {
+    animation-name: how-lock-hidden;
+  }
+
+  .how-lock-shut {
+    animation-name: how-lock-shut;
+  }
+
+  .how-lock-open {
+    animation-name: how-lock-open;
+  }
+
+  .how-lock-eye {
+    animation-name: how-lock-eye;
+  }
+
+  .how-lock-read {
+    animation-name: how-lock-read;
+  }
+}
+
+@keyframes how-fade-at-seam {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  3%,
+  95% {
+    opacity: 1;
+  }
+}
+
+@keyframes how-paste-prompt {
+  0%,
+  30% {
+    opacity: 1;
+  }
+  35%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes how-paste-line {
+  0%,
+  8% {
+    opacity: 1;
+    transform: none;
+  }
+  26%,
+  30% {
+    opacity: 1;
+    transform: translateX(197px);
+  }
+  35%,
+  100% {
+    opacity: 0;
+    transform: translateX(197px) scale(0.6);
+  }
+}
+
+@keyframes how-paste-brand {
+  0%,
+  32% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  38% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+  42%,
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes how-paste-page {
+  0%,
+  42% {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  48%,
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes how-paste-pointer {
+  0%,
+  48% {
+    opacity: 0;
+    transform: translate(36px, 34px);
+  }
+  52% {
+    opacity: 1;
+  }
+  60% {
+    opacity: 1;
+    transform: translate(7px, 9px);
+  }
+  62.5% {
+    transform: translate(7px, 9px) scale(0.85);
+  }
+  65%,
+  72% {
+    opacity: 1;
+    transform: translate(7px, 9px);
+  }
+  78%,
+  100% {
+    opacity: 0;
+    transform: translate(7px, 9px);
+  }
+}
+
+@keyframes how-paste-yes {
+  0%,
+  62% {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  66% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+  69%,
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes how-paste-back {
+  0%,
+  69% {
+    opacity: 0;
+    transform: none;
+  }
+  71% {
+    opacity: 1;
+    transform: none;
+  }
+  77% {
+    opacity: 1;
+    transform: translateX(-54px);
+  }
+  79%,
+  100% {
+    opacity: 0;
+    transform: translateX(-54px);
+  }
+}
+
+@keyframes how-paste-on {
+  0%,
+  76% {
+    opacity: 0;
+  }
+  81%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes how-paste-dot-1 {
+  0%,
+  79% {
+    transform: scale(0);
+  }
+  82% {
+    transform: scale(1.3);
+  }
+  84%,
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes how-paste-dot-2 {
+  0%,
+  82% {
+    transform: scale(0);
+  }
+  85% {
+    transform: scale(1.3);
+  }
+  87%,
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes how-paste-dot-3 {
+  0%,
+  85% {
+    transform: scale(0);
+  }
+  88% {
+    transform: scale(1.3);
+  }
+  90%,
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes how-link-type-1 {
+  0%,
+  2%,
+  21%,
+  100% {
+    border-color: var(--border);
+    color: var(--text-secondary);
+  }
+  4%,
+  18% {
+    border-color: var(--accent);
+    color: var(--text);
+  }
+}
+
+@keyframes how-link-type-2 {
+  0%,
+  22%,
+  48%,
+  100% {
+    border-color: var(--border);
+    color: var(--text-secondary);
+  }
+  25%,
+  45% {
+    border-color: var(--accent);
+    color: var(--text);
+  }
+}
+
+@keyframes how-link-cover {
+  0%,
+  3% {
+    transform: none;
+  }
+  15%,
+  100% {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes how-link-ticket {
+  0%,
+  16% {
+    opacity: 0;
+    transform: translateY(26px) scale(0.5);
+  }
+  21%,
+  24% {
+    opacity: 1;
+    transform: none;
+  }
+  37% {
+    opacity: 1;
+    transform: translateX(332px);
+  }
+  42% {
+    opacity: 1;
+    transform: translate(332px, 28px) scale(0.85);
+  }
+  45%,
+  100% {
+    opacity: 0;
+    transform: translate(332px, 28px) scale(0.85);
+  }
+}
+
+@keyframes how-link-pasted {
+  0%,
+  42% {
+    opacity: 0;
+  }
+  45%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes how-link-plug-1 {
+  0%,
+  45% {
+    transform: scale(0);
+  }
+  48% {
+    transform: scale(1.3);
+  }
+  50%,
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes how-link-line {
+  0%,
+  47% {
+    stroke-dashoffset: 1;
+  }
+  55%,
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes how-link-plug-2 {
+  0%,
+  53% {
+    transform: scale(0);
+  }
+  56% {
+    transform: scale(1.3);
+  }
+  58%,
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes how-link-joined {
+  0%,
+  55% {
+    opacity: 0;
+  }
+  60%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes how-link-go {
+  0%,
+  60% {
+    opacity: 0;
+    transform: none;
+  }
+  62% {
+    opacity: 1;
+    transform: none;
+  }
+  70% {
+    opacity: 1;
+    transform: translateX(140px);
+  }
+  72%,
+  100% {
+    opacity: 0;
+    transform: translateX(140px);
+  }
+}
+
+@keyframes how-link-got-2 {
+  0%,
+  70% {
+    transform: scale(0);
+  }
+  74% {
+    transform: scale(1.08);
+  }
+  76%,
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes how-link-back {
+  0%,
+  75% {
+    opacity: 0;
+    transform: none;
+  }
+  77% {
+    opacity: 1;
+    transform: none;
+  }
+  85% {
+    opacity: 1;
+    transform: translateX(-140px);
+  }
+  87%,
+  100% {
+    opacity: 0;
+    transform: translateX(-140px);
+  }
+}
+
+@keyframes how-link-got-1 {
+  0%,
+  85% {
+    transform: scale(0);
+  }
+  89% {
+    transform: scale(1.08);
+  }
+  91%,
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes how-reach-type-1 {
+  0%,
+  2%,
+  44%,
+  100% {
+    border-color: var(--border);
+    color: var(--text-secondary);
+  }
+  5%,
+  41% {
+    border-color: var(--accent);
+    color: var(--text);
+  }
+}
+
+@keyframes how-reach-type-2 {
+  0%,
+  46%,
+  76%,
+  100% {
+    border-color: var(--border);
+    color: var(--text-secondary);
+  }
+  49%,
+  73% {
+    border-color: var(--accent);
+    color: var(--text);
+  }
+}
+
+@keyframes how-reach-ask {
+  0%,
+  3% {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  7% {
+    opacity: 1;
+    transform: none;
+  }
+  23% {
+    opacity: 1;
+    transform: translateX(284px);
+  }
+  26%,
+  100% {
+    opacity: 0;
+    transform: translateX(284px) scale(0.6);
+  }
+}
+
+@keyframes how-reach-yes-ana {
+  0%,
+  25% {
+    transform: scale(0);
+  }
+  29% {
+    transform: scale(1.25);
+  }
+  31%,
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes how-reach-bond {
+  0%,
+  31% {
+    stroke-dashoffset: 1;
+  }
+  41%,
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes how-reach-yes-you {
+  0%,
+  40% {
+    transform: scale(0);
+  }
+  44% {
+    transform: scale(1.25);
+  }
+  46%,
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes how-reach-note {
+  0%,
+  48% {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  52% {
+    opacity: 1;
+    transform: none;
+  }
+  68% {
+    opacity: 1;
+    transform: translateX(262px);
+  }
+  72%,
+  100% {
+    opacity: 0;
+    transform: translateX(300px) scale(0.5);
+  }
+}
+
+@keyframes how-reach-ring {
+  0%,
+  70% {
+    opacity: 0;
+  }
+  74%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes how-reach-toast {
+  0%,
+  74% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  80%,
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes how-lock-message {
+  0%,
+  20% {
+    transform: none;
+  }
+  38%,
+  58% {
+    transform: translateX(164px);
+  }
+  74%,
+  100% {
+    transform: translateX(322px);
+  }
+}
+
+@keyframes how-lock-plain {
+  0%,
+  11%,
+  83%,
+  100% {
+    opacity: 1;
+  }
+  16%,
+  78% {
+    opacity: 0;
+  }
+}
+
+@keyframes how-lock-hidden {
+  0%,
+  11%,
+  83%,
+  100% {
+    opacity: 0;
+  }
+  16%,
+  78% {
+    opacity: 1;
+  }
+}
+
+@keyframes how-lock-shut {
+  0%,
+  7% {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+  13%,
+  76% {
+    opacity: 1;
+    transform: none;
+  }
+  79%,
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+@keyframes how-lock-open {
+  0%,
+  76% {
+    opacity: 0;
+  }
+  79%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes how-lock-eye {
+  0%,
+  32%,
+  66%,
+  100% {
+    opacity: 0.45;
+  }
+  38%,
+  60% {
+    opacity: 1;
+  }
+}
+
+@keyframes how-lock-read {
+  0%,
+  82% {
+    transform: scale(0);
+  }
+  86% {
+    transform: scale(1.25);
+  }
+  88%,
+  100% {
+    transform: none;
+  }
+}

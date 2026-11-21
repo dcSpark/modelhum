@@ -175,7 +175,7 @@ after(async () => {
  * Draws the window in headless Chrome after one action, on a section, and saves the picture
  * under `name` when SHOTS is set. Gives what the action ended with, and the picture.
  */
-async function drawn(who: Machine, token: string, name: string, section: string, action: string[], extra: Record<string, string> = {}): Promise<{ code: number; err: string; seen: Seen; picture: Buffer; text: string }> {
+async function drawn(who: Machine, token: string, name: string, section: string, action: string[], extra: Record<string, string> = {}): Promise<{ code: number; err: string; seen: Seen; picture: Buffer; text: string; nav: string[]; moving: number }> {
   browser ??= launch(chrome!);
   served ??= windowServer();
   const page = await (await browser).open((await served).page(environment(who, token, extra), section, action), { width: 1040, height: 680 });
@@ -185,13 +185,15 @@ async function drawn(who: Machine, token: string, name: string, section: string,
   const ended = await page.run<{ code: number; err: string; seen: Seen }>("window.__handoff");
   const picture = await page.shot();
   const text = await page.run<string>("document.body.innerText");
+  const nav = await page.run<string[]>(`[...document.querySelectorAll(".sidebar .nav")].map((button) => button.textContent)`);
+  const moving = await page.run<number>(`document.getAnimations().filter((animation) => animation.playState === "running").length`);
   assert.deepEqual(page.problems, [], `${name}: the window reported a problem`);
   await page.close();
   if (SHOTS) {
     mkdirSync(SHOTS, { recursive: true });
     writeFileSync(join(SHOTS, `${name}.png`), picture);
   }
-  return { ...ended, picture, text };
+  return { ...ended, picture, text, nav, moving };
 }
 
 async function step(who: Machine, token: string, name: string, action: string, ...values: string[]): Promise<Seen> {
@@ -765,12 +767,17 @@ test("after an update, the app shows what the Handoff plugin asks of the person 
 });
 
 test("the window draws each section, and the sign-in screen", { skip: onlyWithPictures }, async () => {
-  for (const section of ["channels", "devices", "people", "settings"]) {
-    const { code, err, picture, seen, text } = await drawn(ana, anaToken(), `section-${section}`, section, ["show"]);
+  for (const section of ["how", "channels", "devices", "people", "settings"]) {
+    const { code, err, picture, seen, text, nav, moving } = await drawn(ana, anaToken(), `section-${section}`, section, ["show"]);
     assert.equal(code, 0, `${section}: ${err}`);
     assert.equal(seen.section, section);
     assert.ok(picture.length > 20_000, `${section} is more than an empty window`);
+    assert.equal(nav[0], "How To Use It");
     if (section === "devices") assert.match(text, /Handoff dev/);
+    if (section === "how") {
+      for (const typed of ["/create-channel-here", "/connect-to-channel"]) assert.ok(text.includes(typed), `How To Use It shows what to type: ${typed}`);
+      assert.ok(moving > 0, "How To Use It moves");
+    }
   }
   // A run for a picture uses nobody's sign-in, and its sign-in screen says so.
   const refused = await drawn(machine("sol"), "", "sign-in-refused", "channels", ["sign-in"]);
