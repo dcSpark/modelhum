@@ -343,10 +343,10 @@ export function alive(pid: number): boolean {
 }
 
 const insideLock = new AsyncLocalStorage<true>();
+/** Work that came up under the lock and writes config.json itself. Under the lock, the holder's own copy would be saved over it. */
+const onceUnlocked: (() => Promise<void>)[] = [];
 
-/** Runs work while this process holds the lock of config.json. Work that already runs under the lock takes it again at once. */
 export async function locked<T>(work: () => Promise<T>): Promise<T> {
-  if (insideLock.getStore()) return work();
   mkdirSync(home(), { recursive: true, mode: 0o700 });
   const lock = join(home(), "config.lock");
   for (const deadline = Date.now() + 30_000; ; ) {
@@ -366,6 +366,7 @@ export async function locked<T>(work: () => Promise<T>): Promise<T> {
     return await insideLock.run(true, work);
   } finally {
     rmSync(lock, { force: true });
+    for (const task of onceUnlocked.splice(0)) await task();
   }
 }
 
@@ -672,7 +673,9 @@ export async function api<T>(relay: string, method: string, path: string, opts: 
 async function askAgainWithoutAccountId<T>(relay: string, method: string, path: string, opts: Asking, wrong: string): Promise<T> {
   const answer = await ask<T>(relay, method, path, opts);
   refusedAccountIds.add(wrong);
-  await replaceWrongAccountId(relay, wrong).catch(() => {});
+  const replace = () => replaceWrongAccountId(relay, wrong).catch(() => {});
+  if (insideLock.getStore()) onceUnlocked.push(replace);
+  else await replace();
   return answer;
 }
 

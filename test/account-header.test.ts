@@ -133,3 +133,22 @@ test("a request that names a wrong account gets its answer: the relay asks its d
   assert.equal(await eve.ok(["inbox"]), "No unread messages.\n");
   assert.equal(strict.refused(), 1, "the right id is not refused");
 });
+
+test("an id that a relay refuses while settle() holds the lock of config.json is replaced once the lock is free, and settle() does not write it back", async () => {
+  const strict = relayRefusingWrongAccount(relay.url);
+  const fay = machine("hfay");
+  await fay.ok(["setup", "--email", "hfay@acme.test", "--relay", await strict.url()]);
+  const right = fay.config().accountId;
+  assert.match(right ?? "", /^acc_/);
+  setAccountId(fay.home, WRONG);
+  // An agent whose keys the relay has not confirmed makes settle() ask the relay under the lock.
+  const file = join(fay.home, "config.json");
+  const stored = JSON.parse(readFileSync(file, "utf8")) as { agents: Record<string, { registered?: boolean }> };
+  stored.agents.main!.registered = false;
+  writeFileSync(file, JSON.stringify(stored));
+
+  assert.equal(await fay.ok(["inbox"]), "No unread messages.\n");
+  assert.equal(strict.refused(), 1);
+  assert.equal(fay.config().accountId, right);
+  assert.equal(fay.config().agents.main!.registered, true);
+});
