@@ -245,3 +245,23 @@ test("S-12: the container closes a socket that reads nothing once what waits to 
   assert.ok(largest <= 64 * 1024 + 16, `${largest} bytes waited to be sent`);
   socket.send("after the close");
 });
+
+test("S-12: the container refuses a fragmented frame and a reserved opcode, answers a close frame as RFC 6455 says, and ignores a binary frame as Cloudflare does", async () => {
+  const ana = await account();
+  const sent: [number, Buffer][] = [[0x01, Buffer.from("pi")], [0x83, Buffer.alloc(0)], [0x88, Buffer.from([3])], [0x88, closeFrame(1005)], [0x88, closeFrame(1000)], [0x88, closeFrame(4000)]];
+  const closes: number[] = [];
+  for (const [first, payload] of sent) {
+    const socket = await raw(ana.token);
+    socket.send(first, payload);
+    closes.push(await socket.closed());
+    socket.client.destroy();
+  }
+  assert.deepEqual(closes, [1003, 1002, 1002, 1002, 1000, 4000]);
+
+  const socket = await raw(ana.token);
+  socket.send(0x82, Buffer.from("binary"));
+  socket.send(0x81, Buffer.from("ping"));
+  await until(() => socket.frames().some((f) => f.opcode === 0x1 && f.payload.toString() === "pong"), "pong after a binary frame");
+  assert.ok(!socket.frames().some((f) => f.opcode === 0x8));
+  socket.client.destroy();
+});

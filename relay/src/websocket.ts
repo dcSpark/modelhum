@@ -17,6 +17,9 @@ const OPCODE = { continuation: 0x0, text: 0x1, binary: 0x2, close: 0x8, ping: 0x
 /** The close codes of RFC 6455, section 7.4.1, that the relay sends. */
 export const CLOSE = { normal: 1000, protocol: 1002, unsupported: 1003, notText: 1007, tooLarge: 1009 } as const;
 
+/** The codes that a close frame may hold (RFC 6455, section 7.4, and IANA's registry). 1004 is reserved, and 1005, 1006 and 1015 are never sent. */
+const SENDABLE_CODE = (code: number) => (code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1014) || (code >= 3000 && code <= 4999);
+
 /** How much the relay holds for a client that does not read, beyond what the system buffers, before it closes the socket. */
 const LARGEST_UNSENT = 64 * 1024;
 
@@ -78,7 +81,8 @@ function frame(opcode: number, payload: Buffer): Buffer {
 
 /**
  * Answers a handshake with 101 and runs the socket. A text frame "ping" is answered "pong", as
- * Cloudflare's auto response does. ended runs once, when the socket is gone.
+ * Cloudflare's auto response does, and any other text or binary frame is let go, as the mailbox
+ * object does. ended runs once, when the socket is gone.
  */
 export function openSocket(socket: Duplex, head: Buffer, key: string, ended: () => void): ServerSocket {
   const accept = createHash("sha1").update(key + ACCEPT_GUID).digest("base64");
@@ -110,6 +114,17 @@ export function openSocket(socket: Duplex, head: Buffer, key: string, ended: () 
     end();
   };
   const text = new TextDecoder("utf-8", { fatal: true });
+  /** Answers the client's close frame with its code, or refuses a frame that RFC 6455, section 5.5.1, does not allow. */
+  const answerClose = (payload: Buffer) => {
+    if (payload.length === 0) return close(CLOSE.normal, "", payload);
+    if (payload.length < 2 || !SENDABLE_CODE(payload.readUInt16BE(0))) return close(CLOSE.protocol, "a close frame starts with a code that may be sent");
+    try {
+      text.decode(payload.subarray(2));
+    } catch {
+      return close(CLOSE.notText, "a close reason is UTF-8");
+    }
+    close(CLOSE.normal, "", payload.subarray(0, 2));
+  };
 
   socket.on("data", (chunk: Buffer) => {
     if (closing) return;
@@ -130,9 +145,9 @@ export function openSocket(socket: Duplex, head: Buffer, key: string, ended: () 
       } else if (read.opcode === OPCODE.ping) {
         write(OPCODE.pong, read.payload);
       } else if (read.opcode === OPCODE.close) {
-        close(CLOSE.normal, "", read.payload.subarray(0, 2));
-      } else if (read.opcode !== OPCODE.pong) {
-        return close(CLOSE.unsupported, "the relay takes text frames");
+        return answerClose(read.payload);
+      } else if (read.opcode !== OPCODE.pong && read.opcode !== OPCODE.binary) {
+        return close(CLOSE.protocol, "the relay knows no such opcode");
       }
     }
   });
