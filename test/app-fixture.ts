@@ -163,6 +163,12 @@ if (folder === undefined) {
     await ready(page);
     await save(page, section);
   }
+  // The channel that Bob's briefing opened, which waits for Ana to connect a session of the AI it went to.
+  const offered = (JSON.parse(await studio.run(null, ["channels", "--json"])) as { channels: { id: string; role: string }[] }).channels.find((c) => c.role === "offered");
+  if (!offered) throw new Error("the briefing opened no channel that waits for a session");
+  const waits = await browser.open(served.page(asAna, "channels", ["thread", offered.id]), size);
+  await ready(waits);
+  await save(waits, "channel-from-another-person");
   // Add an AI, with the line and its invite code, which the sheet makes when it opens.
   const addAI = await browser.open(served.page(asAna, "devices", ["open-add-ai"]), size);
   await ready(addAI);

@@ -200,7 +200,9 @@ function ChannelRow({ channel, selected, close, remove }: { channel: ChannelItem
       ? channel.conversation !== null
         ? [{ title: `Remove from ${here(model.platform)}…`, danger: true, run: remove }]
         : []
-      : [{ title: `${closeVerb(channel)} channel…`, danger: true, run: close }]),
+      : channel.offered
+        ? []
+        : [{ title: `${closeVerb(channel)} channel…`, danger: true, run: close }]),
   ]);
   const conversation = channel.conversation;
   return (
@@ -216,7 +218,7 @@ function ChannelRow({ channel, selected, close, remove }: { channel: ChannelItem
             <>
               <span className="row status-line">
                 <span className="waiting-mark" />
-                Waiting for peer
+                {channel.offered ? "Waiting for a session" : "Waiting for peer"}
               </span>
               <span className="row status-line">
                 <Icon name="history" size={10} />
@@ -475,7 +477,11 @@ function ChannelDetail({ channel, messages, close, remove }: { channel: ChannelI
   const conversation = channel.conversation;
   const word = channel.openedHere ? "Closed" : "Left";
   const facts: Fact[] = [{ label: "Opened", value: ago(channel.opened, now), at: channel.opened }];
-  if (conversation) {
+  const waitsHere = channel.offered && channel.state === "waiting" ? channel.joiner : null;
+  if (waitsHere !== null) {
+    facts.push({ label: "Sent to", value: `${sideAI(waitsHere)} on ${waitsHere.device}` });
+    facts.push({ label: "Connected", value: "Not yet", tone: "secondary" });
+  } else if (conversation) {
     facts.push({ label: "Connected", value: ago(conversation.started, now), at: conversation.started });
     facts.push({ label: "Last activity", value: ago(conversation.last.at, now), at: conversation.last.at });
   } else {
@@ -486,7 +492,7 @@ function ChannelDetail({ channel, messages, close, remove }: { channel: ChannelI
 
   // What happened on it, oldest first: its opening, its connection, each message, and its end.
   const moments: Moment[] = [{ kind: "start", id: "opened", title: "Channel opened", at: channel.opened }];
-  if (conversation) moments.push({ kind: "start", id: "connected", title: "Connected", at: conversation.started });
+  if (conversation && !channel.offered) moments.push({ kind: "start", id: "connected", title: "Connected", at: conversation.started });
   moments.push(...messages.map((message) => ({ kind: "message" as const, id: message.id, message })));
   if (channel.closesAt !== null) {
     moments.push(channel.state === "closed" ? { kind: "end", id: "closed", title: word, at: channel.closesAt } : { kind: "later", id: "closes", title: channel.openedHere ? "Closes" : "Leaves", at: channel.closesAt });
@@ -513,6 +519,11 @@ function ChannelDetail({ channel, messages, close, remove }: { channel: ChannelI
         }
       />
       <Facts facts={facts} />
+      {waitsHere !== null && (
+        <p className="secondary" style={{ fontSize: 13 }}>
+          Paste the line into a {sideAI(waitsHere)} session on {waitsHere.device}. That session reads the message, and its answers go back on this channel.
+        </p>
+      )}
       <div className="row actions">
         {channel.state === "waiting" && channel.line !== null && <CopyLine line={channel.line} />}
         {unreadOf(channel) > 0 && (
@@ -529,9 +540,11 @@ function ChannelDetail({ channel, messages, close, remove }: { channel: ChannelI
             </button>
           )
         ) : (
-          <button type="button" className="button" style={{ background: "var(--danger)" }} onClick={close} title={channel.openedHere ? "Close this channel, now or later" : "Leave this channel, now or later"}>
-            {closeVerb(channel)} channel
-          </button>
+          !channel.offered && (
+            <button type="button" className="button" style={{ background: "var(--danger)" }} onClick={close} title={channel.openedHere ? "Close this channel, now or later" : "Leave this channel, now or later"}>
+              {closeVerb(channel)} channel
+            </button>
+          )
         )}
       </div>
       <div className="divider" />

@@ -380,15 +380,19 @@ export function menuLines(list: MenuList): string[] {
  *     Idle · What Handoff is · 2d ago
  *   ◌ Claude Code
  *     Waits for the other AI to connect
+ *   ◌ Claude Code ↔ Codex · laptop · Bob Lee ↔ studio
+ *     Connect a Codex session to read it
  */
 function menuChannel(channel: ChannelItem & { state: TrayDot }, now: number): MenuChannel {
   const { opener, joiner } = channel;
   const apart = joiner !== null && (joiner.device !== opener.device || !joiner.own || !opener.own);
   const last = channel.conversation?.last ?? null;
   const detail =
-    channel.state === "waiting"
-      ? "Waits for the other AI to connect"
-      : last === null
+    channel.state === "waiting" && channel.offered && joiner !== null
+      ? `Connect a ${sideAI(joiner)} session to read it`
+      : channel.state === "waiting"
+        ? "Waits for the other AI to connect"
+        : last === null
         ? "No message yet"
         : `${channel.state === "active" ? `Waits for ${answering(channel, last)}` : "Idle"} · ${clipped(headline(last), 32)} · ${ago(last.at, now)}`;
   const sessions = channelSessions(channel);
@@ -491,6 +495,8 @@ export interface ChannelItem {
   joiner: ChannelSide | null;
   /** Whether an end on this computer opened it. Such an end closes the channel, and one that joined leaves it. */
   openedHere: boolean;
+  /** Whether it waits for the person to connect a session here: a message from another agent opened it, and no session here holds it. */
+  offered: boolean;
   /** When this computer's end was made. */
   opened: number;
   /** When the relay closes it: past once it is closed, null while no close is set. */
@@ -518,12 +524,14 @@ function channelItem(ends: ChannelEnd[], conversation: Conversation | null, prog
   const openedHere = mine.role === "opened";
   const [opener, joiner] = openedHere || other === null ? [here, other] : [other, here];
   const closes = ends.map((end) => end.closesAt).filter((at): at is number => at !== null);
-  const state: ChannelState = ends.some((end) => end.closed) ? "closed" : joiner === null ? "waiting" : conversation !== null && now - conversation.last.at < DAY ? "active" : "idle";
+  const offered = ends.every((end) => end.role === "offered");
+  const state: ChannelState = ends.some((end) => end.closed) ? "closed" : joiner === null || offered ? "waiting" : conversation !== null && now - conversation.last.at < DAY ? "active" : "idle";
   return {
     id: mine.id,
     opener,
     joiner,
     openedHere,
+    offered,
     opened: Math.min(...ends.map((end) => end.opened)),
     closesAt: closes.length > 0 ? Math.min(...closes) : null,
     state,

@@ -272,7 +272,11 @@ export interface ChannelEnd {
   address: string;
   /** The other end's full address. Null while it waits for the other side to connect. */
   peer: string | null;
-  /** "opened" when this end opened the channel (create-channel-here), "joined" when it connected to one (connect-to-channel). */
+  /**
+   * "opened" when this end opened the channel (create-channel-here, or a message to another person),
+   * "joined" when it connected to one (connect-to-channel), and "offered" when a message from
+   * another agent opened it and no session here holds it yet.
+   */
   role: string;
   /** When this end was made, in milliseconds. */
   opened: number;
