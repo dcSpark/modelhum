@@ -57,6 +57,7 @@ const CLOSING_MS = 2000;
 const TICK_MS = 1000;
 const FIRST_BACKOFF_MS = 1000;
 const LAST_BACKOFF_MS = 60_000;
+const ASK_CONFIG_AGAIN_MS = 10 * 60_000;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
 
@@ -98,10 +99,24 @@ function stateOf(frame: unknown): InboxState | null {
 
 const SOCKET_REFUSED = 4001;
 
-/** How a socket ended. `unfinished`: the relay's close frame came, and its connection did not end. */
-type SocketEnd = { kind: "dropped" } | { kind: "closed"; code: number } | { kind: "unfinished" };
+/** RFC 6455, section 7.1.5: 1005 is a close frame with no code, and 1006 is a connection that ended with no close frame. */
+const NO_CLOSE_CODE = [1005, 1006];
 
-const mayBeRefused = (end: SocketEnd) => end.kind === "unfinished" || (end.kind === "closed" && end.code === SOCKET_REFUSED);
+/**
+ * How a socket ended. `dropped`: the watch closed it. `silent`: no frame came for SILENT_MS.
+ * `unfinished`: the relay's close frame came, and its connection did not end.
+ */
+type SocketEnd = { kind: "dropped" } | { kind: "silent" } | { kind: "closed"; code: number } | { kind: "unfinished" };
+
+/**
+ * A close with 4001, or a close whose connection did not end, may carry the relay's refusal, such as a 401 for a
+ * removed agent. A socket that had a state and ended with no close code may have missed a change whose frame did
+ * not arrive (rule S-12). Each gets one listing. A socket that ended before its first frame is followed by a long-poll.
+ */
+const listsOnce = (end: SocketEnd, gotState: boolean) =>
+  end.kind === "unfinished" ||
+  (end.kind === "closed" && end.code === SOCKET_REFUSED) ||
+  (gotState && (end.kind === "silent" || (end.kind === "closed" && NO_CLOSE_CODE.includes(end.code))));
 
 interface InboxSocket {
   readonly latest: InboxState | null;
@@ -147,7 +162,7 @@ function openSocket(relay: string, token: string): InboxSocket {
     const now = Date.now();
     if (ws.readyState === ws.CLOSING) closingSince ??= now;
     if (closingSince !== null && now - closingSince >= CLOSING_MS) return end({ kind: "unfinished" });
-    if (now - heardAt >= SILENT_MS) return end({ kind: "dropped" });
+    if (now - heardAt >= SILENT_MS) return end({ kind: "silent" });
     if (ws.readyState === ws.OPEN && now - pingedAt >= PING_EVERY_MS) {
       pingedAt = now;
       ws.send("ping");
@@ -186,16 +201,31 @@ export type InboxWaited = { kind: "listed"; listing: InboxListing } | { kind: "q
 const listed = (listing: InboxListing): InboxWaited => ({ kind: "listed", listing });
 const QUIET: InboxWaited = { kind: "quiet" };
 
-/** A listing gets the relay's whole answer for a socket that it may have refused, such as a 401 for a removed agent. */
-const askWhyItClosed = (relay: string, token: string) => listInbox(relay, token);
-
 export interface InboxWatch {
   next(seen: InboxSeen, until: number): Promise<InboxWaited>;
   close(): void;
 }
 
-export function watchInbox(relay: string, token: string): InboxWatch {
+/**
+ * Whether the relay's config offers the socket. A relay gets the socket at a deploy, so an answer of
+ * no is asked again after ASK_CONFIG_AGAIN_MS. null: the relay did not answer, and the next wait asks again.
+ */
+function socketOffer(relay: string): () => Promise<boolean | null> {
   let offered: boolean | null = null;
+  let askedAt = 0;
+  return async () => {
+    if (offered === true || (offered === false && Date.now() - askedAt < ASK_CONFIG_AGAIN_MS)) return offered;
+    askedAt = Date.now();
+    offered = await api<{ inboxSocket?: unknown }>(relay, "GET", "/v1/config").then(
+      (config) => config.inboxSocket === true,
+      (e: unknown) => (e instanceof RelayError && e.status < 500 ? false : null),
+    );
+    return offered;
+  };
+}
+
+export function watchInbox(relay: string, token: string): InboxWatch {
+  const offersSocket = socketOffer(relay);
   let socket: InboxSocket | null = null;
   let endedWithoutState = false;
   const reopen = reopenSchedule();
@@ -213,12 +243,8 @@ export function watchInbox(relay: string, token: string): InboxWatch {
 
   return {
     async next(seen, until) {
-      offered ??= await api<{ inboxSocket?: unknown }>(relay, "GET", "/v1/config").then(
-        (config) => config.inboxSocket === true,
-        (e: unknown) => (e instanceof RelayError && e.status < 500 ? false : null),
-      );
+      if (!(await offersSocket())) return listed(await longPoll(relay, token, seen, until));
       for (;;) {
-        if (!offered) return listed(await longPoll(relay, token, seen, until));
         if (Date.now() < reopen.at) {
           if (endedWithoutState) return listed(await longPoll(relay, token, seen, Math.min(until, reopen.at)));
           await sleep(Math.min(until, reopen.at) - Date.now());
@@ -233,7 +259,7 @@ export function watchInbox(relay: string, token: string): InboxWatch {
         socket = null;
         endedWithoutState = open.latest === null;
         reopen.ended(!endedWithoutState);
-        if (mayBeRefused(end)) return listed(await askWhyItClosed(relay, token));
+        if (listsOnce(end, !endedWithoutState)) return listed(await listInbox(relay, token));
       }
     },
     close: () => socket?.close(),

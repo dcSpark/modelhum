@@ -9,8 +9,10 @@ export interface Edge {
   watch(request: Request): Promise<Response>;
 }
 
+type AgentMailbox = Pick<Mailbox, "handle" | "knows" | "send" | "watch">;
+
 export interface AgentMailboxes {
-  of(account: AccountId): Pick<Mailbox, "handle" | "send" | "watch">;
+  of(account: AccountId): AgentMailbox;
 }
 
 const MAILBOX_ROUTES = /^(?:GET \/v1\/(?:me|agents|contacts|keys|inbox|sent|channels|messages\/[A-Za-z0-9_]+)|POST \/v1\/(?:messages|channels\/close|messages\/[A-Za-z0-9_]+\/read))$/;
@@ -44,7 +46,7 @@ export function createEdge(directory: Directory, mailboxes: AgentMailboxes): Edg
   };
   const fromMemory = (tokenHash: string): AccountId | null => accounts.get(tokenHash) ?? null;
 
-  type Ask<T> = (mailbox: Pick<Mailbox, "handle" | "send" | "watch">, again: boolean) => Promise<T>;
+  type Ask<T> = (mailbox: AgentMailbox, again: boolean) => Promise<T>;
 
   /** The second ask, after the mailbox of a remembered or named account refused the token: the directory's account, asked once (rule S-5). */
   async function askAgainAfterRefusal<T>(tokenHash: string, ask: Ask<T>, refused: (answer: T) => boolean, refusal: T): Promise<T> {
@@ -69,21 +71,25 @@ export function createEdge(directory: Directory, mailboxes: AgentMailboxes): Edg
     return guessed === null ? answer : askAgainAfterRefusal(tokenHash, ask, refused, answer);
   }
 
-  /** The answer to a send whose body is wrong. A token that the relay does not know is refused first, so the directory decides, as the edge's memory can hold a token that is gone. */
-  async function badSendReply(tokenHash: string, error: HttpError): Promise<Reply> {
-    return replyOf((await directory.whose(tokenHash)) === null ? unknownToken() : error);
+  const tokenRefused = (reply: Reply) => reply.status === 401;
+  const unknownTokenReply = () => replyOf(unknownToken());
+
+  /** The answer to a send whose body is wrong. A token that the relay does not know is refused first, and the mailbox decides that as for any send. */
+  function badSendReply(tokenHash: string, named: AccountId | null, error: HttpError): Promise<Reply> {
+    return inMailbox(tokenHash, named, async (mailbox) => ((await mailbox.knows(tokenHash)) ? replyOf(error) : unknownTokenReply()), tokenRefused, unknownTokenReply);
   }
 
   async function send(request: Request, tokenHash: string): Promise<Reply> {
+    const named = namedAccount(request);
     let parsed: ReturnType<typeof sendIn>;
     try {
       parsed = sendIn(await readJson(request));
     } catch (e) {
       if (!(e instanceof HttpError)) throw e;
-      return badSendReply(tokenHash, e);
+      return badSendReply(tokenHash, named, e);
     }
     const outgoing = { ...parsed, bytes: base64urlBytes(parsed.sealed.text) };
-    return inMailbox(tokenHash, namedAccount(request), (mailbox) => mailbox.send(tokenHash, outgoing), (reply) => reply.status === 401, () => replyOf(unknownToken()));
+    return inMailbox(tokenHash, named, (mailbox) => mailbox.send(tokenHash, outgoing), tokenRefused, unknownTokenReply);
   }
 
   function toMailbox(request: Request, tokenHash: string, call: (mailbox: Pick<Mailbox, "handle" | "watch">, request: Request) => Promise<Response>): Promise<Response> {

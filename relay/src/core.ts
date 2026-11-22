@@ -49,6 +49,8 @@ export interface Delivery {
   channel: Outgoing["channel"];
   bytes: number;
   at: number;
+  /** When the two accounts became contacts, in the sender's copy. The reader's mailbox uses it while its own copy of that contact is not there yet (rule S-4). */
+  contactSince?: number;
 }
 
 export type Receipt = { id: string; reader: AccountId } & ({ delivered: number; read: number | null } | { agentRemoved: true });
@@ -116,6 +118,8 @@ export interface Mailbox {
   receipts(batch: Receipt[]): Promise<void>;
   channel(change: ChannelChange): Promise<void>;
   handle(request: Request, tokenHash: string): Promise<Response>;
+  /** Whether the token is one of this account's agents in its copy, which decides for the edge (rule S-5). */
+  knows(tokenHash: string): Promise<boolean>;
   /** An agent's socket. Only a host's upgrade path asks for one (rule S-12). */
   watch(request: Request, tokenHash: string): Promise<Response>;
   send(tokenHash: string, outgoing: Outgoing): Promise<Reply>;
@@ -308,19 +312,20 @@ export function answerWithin<T>(call: Promise<T>, ms: number): Promise<T> {
 
 /**
  * The outbox of rule S-6, which the tests named S-6 check: the calls from one owner to one target
- * are carried in the order they were written and one at a time, an attempt that fails or gets no
- * answer by its deadline stops the calls after it until the next attempt that starts after it, each
- * turn that waited for that attempt ends with it, and each write asks to wake its owner within the
- * hour before the call is made.
+ * are carried in the order they were written and one at a time, a request's turn carries them up to
+ * its own last call, and a request that waits for a call's answer gets it when that call returns,
+ * whichever turn carried it. An attempt that fails or gets no answer by its deadline stops the calls
+ * after it until the next attempt that starts after it, each turn that waited for that attempt ends
+ * with it, and each write asks to wake its owner within the hour before the call is made.
  */
 export function outboxOn<A>(sql: Sql, carrier: Carrier<A>, { now = Date.now, wakeNoLaterThan = () => {} }: { now?: () => number; wakeNoLaterThan?: WakeNoLaterThan } = {}) {
   const running = new Map<string, Promise<void>>();
   const unanswered = new Map<string, number>();
-  const awaited = new Map<number, { answer: A } | null>();
+  const awaited = new Map<number, Set<{ call: string; answered(made: { answer: A }): void }>>();
 
-  async function drained(owner: string, target: AccountId): Promise<boolean> {
+  async function drained(owner: string, target: AccountId, upTo: number): Promise<boolean> {
     for (;;) {
-      const row = sql.all<{ seq: number; call: string }>("SELECT seq, call FROM outbox WHERE owner = ? AND target = ? ORDER BY seq LIMIT 1", owner, target)[0];
+      const row = sql.all<{ seq: number; call: string }>("SELECT seq, call FROM outbox WHERE owner = ? AND target = ? AND seq <= ? ORDER BY seq LIMIT 1", owner, target, upTo)[0];
       if (!row) return true;
       const entry: OutboxEntry = { seq: row.seq, target, call: JSON.parse(row.call) as OutboxCall };
       let answer: A;
@@ -338,16 +343,16 @@ export function outboxOn<A>(sql: Sql, carrier: Carrier<A>, { now = Date.now, wak
         sql.run("DELETE FROM outbox WHERE owner = ? AND seq = ?", owner, entry.seq);
         return true;
       });
-      if (stillQueued && awaited.has(entry.seq)) awaited.set(entry.seq, { answer });
+      if (stillQueued) for (const caller of awaited.get(entry.seq) ?? []) if (caller.call === row.call) caller.answered({ answer });
     }
   }
 
-  function carryTo(owner: string, target: AccountId): Promise<void> {
+  function carryTo(owner: string, target: AccountId, upTo = Number.MAX_SAFE_INTEGER): Promise<void> {
     const key = `${owner} ${target}`;
     const unansweredBefore = unanswered.get(key) ?? 0;
     const turn = (running.get(key) ?? Promise.resolve()).then(async () => {
       if ((unanswered.get(key) ?? 0) !== unansweredBefore) return;
-      if (!(await drained(owner, target))) unanswered.set(key, unansweredBefore + 1);
+      if (!(await drained(owner, target, upTo))) unanswered.set(key, unansweredBefore + 1);
     });
     const done = turn.then(() => {}, () => {});
     running.set(key, done);
@@ -367,18 +372,25 @@ export function outboxOn<A>(sql: Sql, carrier: Carrier<A>, { now = Date.now, wak
     },
     carryTo,
     async carry(owner: string, entries: OutboxEntry[]): Promise<void> {
-      for (const target of new Set(entries.map((entry) => entry.target))) await carryTo(owner, target);
+      const last = new Map<AccountId, number>();
+      for (const { target, seq } of entries) last.set(target, Math.max(seq, last.get(target) ?? seq));
+      for (const [target, seq] of last) await carryTo(owner, target, seq);
     },
     async carryAll(owner: string): Promise<void> {
       for (const { target } of sql.all<{ target: AccountId }>("SELECT DISTINCT target FROM outbox WHERE owner = ?", owner)) await carryTo(owner, target);
     },
     async answerTo(owner: string, entry: OutboxEntry): Promise<{ answer: A } | null> {
-      awaited.set(entry.seq, null);
+      let made: { answer: A } | null = null;
+      const returned = Promise.withResolvers<void>();
+      const caller = { call: JSON.stringify(entry.call), answered: (answer: { answer: A }) => ((made = answer), returned.resolve()) };
+      const callers = awaited.get(entry.seq) ?? new Set();
+      awaited.set(entry.seq, callers.add(caller));
       try {
-        await carryTo(owner, entry.target);
-        return awaited.get(entry.seq) ?? null;
+        await Promise.race([returned.promise, carryTo(owner, entry.target, entry.seq)]);
+        return made;
       } finally {
-        awaited.delete(entry.seq);
+        callers.delete(caller);
+        if (callers.size === 0) awaited.delete(entry.seq);
       }
     },
   };

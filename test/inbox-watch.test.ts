@@ -16,13 +16,18 @@ import { PROTOCOL_HEADER, until } from "./harness.ts";
 const root = mkdtempSync(join(tmpdir(), "handoff-inbox-watch-"));
 Object.assign(process.env, { HOME: join(root, "home"), USERPROFILE: join(root, "home"), HANDOFF_HOME: join(root, "handoff") });
 
-const relay = { revision: "0:", requests: 0, listings: 0, failListing: false, sockets: [] as ServerSocket[], connections: [] as Duplex[] };
+const fresh = () => ({ offersSocket: true, stateAtOnce: false, configs: 0, revision: "0:", requests: 0, listings: 0, longPolls: 0, failListing: false, sockets: [] as ServerSocket[], connections: [] as Duplex[] });
+const relay = fresh();
 const server = createServer((req, res) => {
-  const path = new URL(req.url ?? "/", "http://relay").pathname;
+  const { pathname, searchParams } = new URL(req.url ?? "/", "http://relay");
   const answer = (status: number, body: object) => res.writeHead(status, { "content-type": "application/json", ...PROTOCOL_HEADER }).end(JSON.stringify(body));
-  if (path === "/v1/config") return answer(200, { inboxSocket: true });
-  if (path !== "/v1/inbox") return answer(404, { error: "not_found" });
-  relay.listings++;
+  if (pathname === "/v1/config") {
+    relay.configs++;
+    return answer(200, relay.offersSocket ? { inboxSocket: true } : {});
+  }
+  if (pathname !== "/v1/inbox") return answer(404, { error: "not_found" });
+  if (searchParams.has("wait")) relay.longPolls++;
+  else relay.listings++;
   if (relay.failListing) return answer(500, { error: "internal" });
   answer(200, { messages: [], requests: relay.requests, revision: relay.revision });
 });
@@ -30,7 +35,9 @@ server.on("upgrade", (req, socket, head) => {
   const key = handshakeKey(req);
   if (!key) return socket.destroy();
   relay.connections.push(socket);
-  relay.sockets.push(openSocket(socket, head, key, () => {}));
+  const served = openSocket(socket, head, key, () => {});
+  relay.sockets.push(served);
+  if (relay.stateAtOnce) served.send(JSON.stringify({ revision: relay.revision, requests: relay.requests }));
 });
 await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -40,7 +47,7 @@ after(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-beforeEach(() => Object.assign(relay, { revision: "0:", requests: 0, listings: 0, failListing: false, sockets: [], connections: [] }));
+beforeEach(() => Object.assign(relay, fresh()));
 
 const frame = (revision: string, requests = 0) => relay.sockets.at(-1)!.send(JSON.stringify({ revision, requests }));
 const opened = () => until(() => relay.sockets.length > 0, "the socket");
@@ -115,6 +122,47 @@ test("a socket whose close frame comes without the end of its connection is clos
   assert.equal(relay.listings, 1);
   mail.close();
   connection.destroy();
+});
+
+test("stage 4: a socket that ends with no close code, 1005 or 1006, is answered with one listing, so a change whose frame did not arrive is heard", async () => {
+  const lost = { 1005: (connection: Duplex) => connection.write(Buffer.from([0x88, 0x00])), 1006: (connection: Duplex) => connection.destroy() };
+  for (const [code, end] of Object.entries(lost)) {
+    relay.listings = 0;
+    relay.revision = "0:";
+    const mail = watchInbox(url, "hk_test");
+    const known = { unread: 0, requests: 0, revision: "0:" };
+    const quiet = mail.next(known, soon(600));
+    await opened();
+    frame("0:");
+    assert.deepEqual(await quiet, { kind: "quiet" });
+
+    const waiting = mail.next(known, soon(500));
+    relay.revision = "1:msg_1";
+    end(relay.connections.at(-1)!);
+    assert.equal(listingOf(await waiting)?.revision, "1:msg_1", `close code ${code}`);
+    assert.equal(relay.listings, 1, `close code ${code}`);
+    mail.close();
+    relay.sockets = [];
+  }
+});
+
+test("stage 4: a watch that began on a relay without the socket asks for its config again after 10 minutes, and waits on the socket once the relay offers it", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  relay.offersSocket = false;
+  relay.stateAtOnce = true;
+  const mail = watchInbox(url, "hk_test");
+  const known = { unread: 0, requests: 0, revision: "0:" };
+  assert.equal(listingOf(await mail.next(known, soon(100)))?.revision, "0:");
+  relay.offersSocket = true;
+  t.mock.timers.tick(10 * 60_000 - 1);
+  assert.equal(listingOf(await mail.next(known, soon(100)))?.revision, "0:");
+  assert.deepEqual([relay.configs, relay.longPolls, relay.sockets.length], [1, 2, 0]);
+
+  t.mock.timers.tick(1);
+  relay.revision = "1:msg_1";
+  assert.equal(listingOf(await mail.next(known, soon(5000)))?.revision, "1:msg_1");
+  assert.deepEqual([relay.configs, relay.longPolls, relay.sockets.length, relay.listings], [2, 2, 1, 1]);
+  mail.close();
 });
 
 test("the client's long-poll counts a change as the relay's long-poll does", () => {

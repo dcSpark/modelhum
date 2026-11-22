@@ -22,6 +22,9 @@ const MAILBOX_SCHEMA = [
   `CREATE INDEX IF NOT EXISTS messages_inbox ON messages (owner, to_account, read_at, created_at)`,
   `CREATE INDEX IF NOT EXISTS messages_sent ON messages (owner, from_account, created_at)`,
   `CREATE INDEX IF NOT EXISTS messages_threads ON messages (owner, thread)`,
+  // The mail that legacyMail gives to the default agent. With (owner, to_account) as its only columns, SQLite's planner
+  // chose messages_inbox for that update, which reads each unread message of the account. The test of rule S-11 measures it.
+  `CREATE INDEX IF NOT EXISTS messages_unassigned ON messages (owner, to_account, to_agent, read_at) WHERE to_agent IS NULL AND read_at IS NULL`,
   `CREATE TABLE IF NOT EXISTS copies (owner TEXT PRIMARY KEY, version INTEGER NOT NULL, copy TEXT NOT NULL)`,
   ...OUTBOX_SCHEMA,
 ];
@@ -482,7 +485,9 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
       throw threadTaken();
     }
 
-    const delivery: Delivery = { from: { account: owner, agent: me.agent.id }, to: { account: to.id, agent: agent.id }, sealed, envelope, channel, bytes, at: now() };
+    const delivery: Delivery = {
+      from: { account: owner, agent: me.agent.id }, to: { account: to.id, agent: agent.id }, sealed, envelope, channel, bytes, at: now(), contactSince: me.known.contacts.get(to.id)?.since,
+    };
     const refused = lateRefusal(me, to, agent, envelope);
     if (refused) {
       if (to.id === owner) throw refused;
@@ -506,6 +511,18 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     return recent >= LIMITS.messagesPerDay ? new HttpError(429, "rate_limited", "too many messages today") : null;
   }
 
+  /**
+   * The reader's request for contact to the sender is older than the contact in the sender's copy, so that contact
+   * came from this request, and the reader's copy of it is not here yet (rule S-4). A request that the reader made
+   * again after a removal is newer than the contact that the sender's copy still holds.
+   */
+  function acceptanceOnItsWay(known: Known, d: Delivery): boolean {
+    const { contactSince } = d;
+    if (contactSince === undefined) return false;
+    const sender = parseAddress(d.envelope.from).email;
+    return known.copy.outgoing.some((request) => request.email === sender && request.at <= contactSince);
+  }
+
   function admit(owner: AccountId, d: Delivery): Admission {
     const held = sql.all<{ from_account: string }>("SELECT from_account FROM messages WHERE owner = ? AND id = ?", owner, d.envelope.id)[0];
     if (held) {
@@ -515,7 +532,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     if (d.at <= oldestKept()) throw expired();
     const known = knownOf(owner);
     if (!known) throw new Error(`the mailbox of ${owner} has no copy of the directory yet`);
-    if (!known.contacts.has(d.from.account)) throw notAContact();
+    if (!known.contacts.has(d.from.account) && !acceptanceOnItsWay(known, d)) throw notAContact();
     const me = known.copy.account;
     const address = fullAddressIn(d.envelope.to);
     const agent = reached(me, address.email === me.email ? known.copy.agents : [], address);
@@ -796,6 +813,9 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
           return json(reply.status, reply.body);
         }
       },
+      async knows(tokenHash) {
+        return knownOf(owner)?.byToken.has(tokenHash) ?? false;
+      },
       async watch(_request, tokenHash) {
         try {
           return openSocket(authenticate(owner, tokenHash), tokenHash);
@@ -826,9 +846,10 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     waiting: () => [...waiters.values()].reduce((n, set) => n + set.size, 0),
     owners: () => sql.all<{ owner: AccountId }>("SELECT owner FROM copies").map((row) => row.owner),
     cleanupDue(owner) {
-      if (waits(owner)) return now() + CLEANUP_INTERVAL_MS;
       const oldest = sql.all<{ at: number | null }>("SELECT MIN(created_at) AS at FROM messages WHERE owner = ?", owner)[0]?.at ?? null;
-      return oldest === null ? null : oldest + LIMITS.keepDays * DAY;
+      const expires = oldest === null ? Infinity : oldest + LIMITS.keepDays * DAY;
+      const due = Math.min(expires, waits(owner) ? now() + CLEANUP_INTERVAL_MS : Infinity);
+      return due === Infinity ? null : due;
     },
   };
 }
