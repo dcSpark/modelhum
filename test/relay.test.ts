@@ -2976,6 +2976,7 @@ test("S-6, S-8: a call that does not return is given up at its deadline, so its 
   const sending = call("POST", "/v1/messages", { token: ana, body: joining });
   while (attempts === 0) await loopTurn();
   const closing = call("POST", "/v1/channels/close", { token: ana, body: { thread } });
+  while (sql.all("SELECT seq FROM outbox WHERE json_extract(call, '$.channel') IS NOT NULL").length === 0) await loopTurn();
   const sweeping = relay.cleanup().then(() => "ended");
   await loopTurn();
   t.mock.timers.tick(CALL_DEADLINE_MS);
