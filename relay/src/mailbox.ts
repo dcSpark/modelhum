@@ -826,9 +826,10 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     waiting: () => [...waiters.values()].reduce((n, set) => n + set.size, 0),
     owners: () => sql.all<{ owner: AccountId }>("SELECT owner FROM copies").map((row) => row.owner),
     cleanupDue(owner) {
-      if (waits(owner)) return now() + CLEANUP_INTERVAL_MS;
       const oldest = sql.all<{ at: number | null }>("SELECT MIN(created_at) AS at FROM messages WHERE owner = ?", owner)[0]?.at ?? null;
-      return oldest === null ? null : oldest + LIMITS.keepDays * DAY;
+      const expires = oldest === null ? Infinity : oldest + LIMITS.keepDays * DAY;
+      const due = Math.min(expires, waits(owner) ? now() + CLEANUP_INTERVAL_MS : Infinity);
+      return due === Infinity ? null : due;
     },
   };
 }

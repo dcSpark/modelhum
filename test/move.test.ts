@@ -387,6 +387,28 @@ test("stage 3: a record that arrives late asks for the cleanup when it expires",
   dir.close();
 });
 
+test("S-10, S-12: after a cleanup, a mailbox's next cleanup is due no later than its oldest record expires, also while a call waits in its outbox", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const dir = copyOfStage2();
+  const { ana, carol } = people;
+  const { call, mailboxes, stores, dbs } = relayAsOnCloudflare(dir, {
+    reachMailboxes: (real) => ({
+      of: (account) => ({ ...real.of(account), receipts: (batch) => (account === ana.id ? Promise.reject(new Error("the mailbox cannot be reached")) : real.of(account).receipts(batch)) }),
+    }),
+  });
+  const waiting = (JSON.parse(dir.all<{ call: string }>("SELECT call FROM outbox WHERE owner = ? AND target = ?", ana.id, carol.id)[0]!.call) as { deliver: Delivery }).deliver;
+  const expires = Date.now() + 60_000;
+  assert.equal(await mailboxes.of(carol.id).deliver({ ...waiting, at: expires - 30 * 24 * HOUR }), null);
+  assert.equal(((await call("GET", "/v1/inbox", carol.token)).messages as unknown[]).length, 1, "carol has an unread message that expires in a minute");
+  assert.equal(dbs.get(carol.id)!.all("SELECT seq FROM outbox WHERE owner = ?", carol.id).length, 1, "and its receipt to ana waits");
+
+  const store = stores.get(carol.id)!;
+  await store.mailboxes.of(carol.id).cleanup();
+  const due = store.cleanupDue(carol.id)!;
+  assert.ok(due <= expires, `the cleanup is due ${Math.round((due - expires) / 1000)} seconds after the message expires`);
+  dir.close();
+});
+
 function recording() {
   const seen = new Map<string, { sql: Sql; params: SqlValue[] }>();
   const record = (sql: Sql): Sql => ({
