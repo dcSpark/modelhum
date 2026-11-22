@@ -109,6 +109,8 @@ interface Call {
   asker: AccountId | null;
   /** Takes the call's change back when the asker's own mailbox does not hold it, and gives the refusal to answer. Only a change whose answer is the one place of a new token has one (rule S-4). */
   undo: (() => HttpError) | null;
+  /** The token hash of the agent that the call adds, while its undo can still take it back. */
+  adding: string | null;
 }
 
 interface Me extends Account {
@@ -589,7 +591,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
         person = e;
       }
     }
-    const call: Call = { request, from, url: new URL(request.url), bearer, agentHash, person, body: {}, fresh: null, signedBy: null, linkHash: null, pollHash: null, asker: null, undo: null };
+    const call: Call = { request, from, url: new URL(request.url), bearer, agentHash, person, body: {}, fresh: null, signedBy: null, linkHash: null, pollHash: null, asker: null, undo: null, adding: null };
     if (request.method !== "POST") return call;
     try {
       call.body = await readJson(request);
@@ -682,11 +684,18 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       });
       return new HttpError(503, "unavailable", "the relay could not add the agent now, and nothing changed. Try again in a few minutes.");
     };
+    call.adding = tokenHash;
+    addingNow.add(tokenHash);
     return json(201, { email: me.email, name: me.name, ...made, token });
   }
 
+  /** Agents that a request added and whose answer waits for the account's own mailbox, which the undo of rule S-4 can still take back. */
+  const addingNow = new Set<string>();
+
   function removeAgents(me: Caller, gone: Agent[]): void {
-    if (me.agent !== null && gone.length === agentsOf(me.id).length) throw new HttpError(400, "last_agent", "an account keeps at least one agent");
+    const goneIds = new Set(gone.map((agent) => agent.id));
+    const kept = sql.all<{ id: string; token_hash: string }>("SELECT id, token_hash FROM agents WHERE account = ?", me.id).filter((agent) => !goneIds.has(agent.id) && !addingNow.has(agent.token_hash));
+    if (me.agent !== null && kept.length === 0) throw new HttpError(400, "last_agent", "an account keeps at least one agent");
     sql.tx(() => {
       for (const agent of gone) retire(agent);
       settleDefaults(sql, me.id);
@@ -1621,6 +1630,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
         try {
           return await settled(call, response, queued);
         } finally {
+          if (call.adding !== null) addingNow.delete(call.adding);
           waitUntil(publish());
         }
       } catch (e) {

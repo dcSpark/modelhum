@@ -3189,6 +3189,35 @@ test("S-4: the relay answers that an agent or a device is removed only once its 
   assert.deepEqual([await works(codex), await works(laptop)], [false, false]);
 });
 
+test("S-4: a new agent that waits to be taken back does not count as the account's last agent", async (t) => {
+  t.mock.method(console, "error", () => {});
+  let [holding, failing] = ["", false];
+  const held: (() => void)[] = [];
+  const reachMailboxes = (real: Mailboxes): Mailboxes => ({
+    of: (account) => ({
+      ...real.of(account),
+      copy: (copy) =>
+        account !== holding ? real.of(account).copy(copy)
+        : failing ? Promise.reject(new Error("the mailbox cannot be reached"))
+        : new Promise<never>((_, reject) => held.push(() => reject(new Error("the mailbox cannot be reached")))),
+    }),
+  });
+  const sql = sqliteSql(":memory:");
+  const { call, join } = start({ sql, reachMailboxes });
+  const ana = await join(ANA);
+  holding = await accountOf(call, ana);
+  const adding = call("POST", "/v1/agents", { token: ana, body: { device: "studio", agent: "codex", machine: machineOf("studio") } });
+  while (held.length === 0) await loopTurn();
+  const removing = call("POST", "/v1/agents/remove", { token: ana, body: { device: "studio", agent: "main" } });
+  for (let turns = 0; turns < 5; turns++) await loopTurn();
+  failing = true;
+  for (const fail of held.splice(0)) fail();
+  const [added, removed] = [await adding, await removing];
+  assert.deepEqual([added.status, added.body.error], [503, "unavailable"]);
+  assert.deepEqual([removed.status, removed.body.error], [400, "last_agent"]);
+  assert.equal(sql.all("SELECT id FROM agents WHERE account = ?", holding).length, 1, "the account keeps an agent");
+});
+
 test("S-4: a new agent that its account's mailbox does not hold after three tries is taken back, and the same request works once the mailbox can be reached", async (t) => {
   t.mock.method(console, "error", () => {});
   const lost = unreachable();
