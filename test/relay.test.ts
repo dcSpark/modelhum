@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { MessageInfo, Party } from "../client/src/lib.ts";
 import { atOf, newAgentKeys, newId, openMessage, publicKeysOf, registration, sealMessage, SealError, signStatement, statementHolds, type AgentKeys, type Content, type Envelope, type PublicKeys, type Sealed, type Statement } from "../client/src/seal.ts";
 import { statementFor, checkApproval, fingerprint, inviteId, checkProof, proofOf, signApproval, type JoinRequest, type KnownAgent, type WaitingJoin } from "../client/src/join.ts";
-import { CLEANUP_INTERVAL_MS, LIMITS, type Copy, type Mailboxes, type RelayOptions } from "../relay/src/core.ts";
+import { CALL_DEADLINE_MS, CLEANUP_INTERVAL_MS, LIMITS, type Copy, type Mailboxes, type RelayOptions } from "../relay/src/core.ts";
 import { createEdge } from "../relay/src/edge.ts";
 import { localRelay, serve, sqliteSql } from "../relay/src/node.ts";
 import { createParts } from "../relay/src/parts.ts";
@@ -2766,10 +2766,12 @@ test("S-3, S-6: one call carries the newest copy, and with it each copy that wai
   const reachMailboxes = (real: Mailboxes): Mailboxes => ({
     of: (account) => ({ ...real.of(account), copy: (copy) => (account === down ? Promise.reject(new Error("the mailbox cannot be reached")) : (calls++, real.of(account).copy(copy))) }),
   });
-  const { relay, call, join } = start({ reachMailboxes });
+  const afterAnswers: Promise<unknown>[] = [];
+  const { relay, call, join } = start({ reachMailboxes, waitUntil: (work) => void afterAnswers.push(work) });
   const ana = await join(ANA);
   down = await accountOf(call, ana);
   for (const to of ["claude", "codex"]) assert.equal((await call("POST", "/v1/agents/rename", { token: ana, body: { device: "studio", agent: to === "claude" ? "main" : "claude", to } })).status, 200);
+  await Promise.all(afterAnswers);
   [down, calls] = ["", 0];
   await relay.cleanup();
   assert.equal(calls, 1, "the copies that waited are sent as one");
@@ -2871,6 +2873,93 @@ test("S-6: a call that one attempt holds is not tried by another, so a send and 
   await sweeping;
   assert.deepEqual([sent.status, sent.body.error, calls], [403, "not_a_contact", 1]);
   assert.deepEqual([await inboxIds(call, bob), (await call("GET", "/v1/sent?all=1", { token: ana })).body.messages], [[], []], "neither account keeps the message");
+});
+
+const loopTurn = () => new Promise((resolve) => setImmediate(resolve));
+
+async function whenSettled<T>(promise: Promise<T>): Promise<T | "waits"> {
+  let settled: { value: T } | undefined;
+  promise.then((value) => (settled = { value }), (e: unknown) => (settled = { value: e as T }));
+  for (let turns = 0; turns < 100 && !settled; turns++) await loopTurn();
+  return settled ? settled.value : "waits";
+}
+
+test("S-6, S-8: a call that does not return is given up at its deadline, so its send is answered as queued and cleanup ends, and its mailbox later takes it once and in order", async (t) => {
+  t.mock.method(console, "error", () => {});
+  let [holding, attempts, landed] = [true, 0, 0];
+  const late: (() => void)[] = [];
+  const between = (real: Mailboxes): Mailboxes => ({
+    of: (account) => ({
+      ...real.of(account),
+      deliver: async (delivery) => {
+        attempts++;
+        if (holding) await new Promise<void>((resolve) => late.push(resolve));
+        const answer = await real.of(account).deliver(delivery);
+        landed++;
+        return answer;
+      },
+    }),
+  });
+  const sql = sqliteSql(":memory:");
+  const { relay, call, pair } = start({ sql, reachMailboxes: between });
+  const { ana, bob } = await pair();
+  const thread = newId("thr");
+  const joining = { channel: "join", ...(await draft(call, ana, "bob@acme.test", { title: "", body: "joins" }, { thread })) };
+  const channels = async (token: string) => (await call("GET", "/v1/channels", { token })).body.channels;
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sending = call("POST", "/v1/messages", { token: ana, body: joining });
+  while (attempts === 0) await loopTurn();
+  const closing = call("POST", "/v1/channels/close", { token: ana, body: { thread } });
+  const sweeping = relay.cleanup().then(() => "ended");
+  await loopTurn();
+  t.mock.timers.tick(CALL_DEADLINE_MS);
+  const [sent, closed, swept] = [await whenSettled(sending), await whenSettled(closing), await whenSettled(sweeping)];
+  const answered = (reply: unknown) => (reply === "waits" ? "waits" : "answered");
+  assert.deepEqual(
+    { send: answered(sent), close: answered(closed), cleanup: swept, attempts },
+    { send: "answered", close: "answered", cleanup: "ended", attempts: 1 },
+    "at the deadline the send is answered, and the close and cleanup, which waited for that attempt, end with it",
+  );
+  assert.ok(sent !== "waits" && closed !== "waits");
+  assert.deepEqual([sent.status, sent.body.state, closed.status], [201, "queued", 200]);
+  assert.deepEqual(await channels(bob), []);
+
+  holding = false;
+  await relay.cleanup();
+  assert.deepEqual([attempts, await channels(bob)], [2, [{ thread, closesAt: closed.body.closesAt }]], "the join, then the close");
+  for (const land of late) land();
+  while (landed < 2) await loopTurn();
+  assert.equal(sql.all("SELECT owner FROM messages WHERE id = ?", joining.envelope.id).length, 2, "it arrived once");
+  assert.deepEqual(await channels(bob), [{ thread, closesAt: closed.body.closesAt }], "the first attempt, which came late, changed nothing");
+  assert.deepEqual(await inboxIds(call, bob), [joining.envelope.id]);
+});
+
+test("S-6, S-8: a send that waits for an attempt that fails ends with it, as queued and with no attempt of its own, and cleanup tries the calls again", async (t) => {
+  t.mock.method(console, "error", () => {});
+  let attempts = 0;
+  let fail!: () => void;
+  const between = (real: Mailboxes): Mailboxes => ({
+    of: (account) => ({
+      ...real.of(account),
+      deliver: async (delivery) => {
+        if (++attempts > 1) return real.of(account).deliver(delivery);
+        await new Promise<void>((resolve) => (fail = resolve));
+        throw new Error("the mailbox cannot be reached");
+      },
+    }),
+  });
+  const { relay, call, pair } = start({ reachMailboxes: between });
+  const { ana, bob } = await pair();
+  const first = sendSealed(call, ana, { to: "bob@acme.test", body: "its attempt fails" });
+  while (attempts === 0) await sleep(5);
+  const second = sendSealed(call, ana, { to: "bob@acme.test", body: "waits for that attempt" });
+  await sleep(30);
+  fail();
+  const sent = [await first, await second];
+  assert.deepEqual([...sent.map((answer) => [answer.status, answer.body.state]), attempts], [[201, "queued"], [201, "queued"], 1], "the second send did not try the calls again");
+  await relay.cleanup();
+  assert.deepEqual([attempts, (await inboxIds(call, bob)).sort()], [3, sent.map((answer) => answer.body.id).sort()]);
 });
 
 test("A-21: a channel goes with either of its agents, also when its two accounts are no longer contacts", async () => {
