@@ -57,6 +57,7 @@ const CLOSING_MS = 2000;
 const TICK_MS = 1000;
 const FIRST_BACKOFF_MS = 1000;
 const LAST_BACKOFF_MS = 60_000;
+const ASK_CONFIG_AGAIN_MS = 10 * 60_000;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
 
@@ -205,8 +206,26 @@ export interface InboxWatch {
   close(): void;
 }
 
-export function watchInbox(relay: string, token: string): InboxWatch {
+/**
+ * Whether the relay's config offers the socket. A relay gets the socket at a deploy, so an answer of
+ * no is asked again after ASK_CONFIG_AGAIN_MS. null: the relay did not answer, and the next wait asks again.
+ */
+function socketOffer(relay: string): () => Promise<boolean | null> {
   let offered: boolean | null = null;
+  let askedAt = 0;
+  return async () => {
+    if (offered === true || (offered === false && Date.now() - askedAt < ASK_CONFIG_AGAIN_MS)) return offered;
+    askedAt = Date.now();
+    offered = await api<{ inboxSocket?: unknown }>(relay, "GET", "/v1/config").then(
+      (config) => config.inboxSocket === true,
+      (e: unknown) => (e instanceof RelayError && e.status < 500 ? false : null),
+    );
+    return offered;
+  };
+}
+
+export function watchInbox(relay: string, token: string): InboxWatch {
+  const offersSocket = socketOffer(relay);
   let socket: InboxSocket | null = null;
   let endedWithoutState = false;
   const reopen = reopenSchedule();
@@ -224,12 +243,8 @@ export function watchInbox(relay: string, token: string): InboxWatch {
 
   return {
     async next(seen, until) {
-      offered ??= await api<{ inboxSocket?: unknown }>(relay, "GET", "/v1/config").then(
-        (config) => config.inboxSocket === true,
-        (e: unknown) => (e instanceof RelayError && e.status < 500 ? false : null),
-      );
+      if (!(await offersSocket())) return listed(await longPoll(relay, token, seen, until));
       for (;;) {
-        if (!offered) return listed(await longPoll(relay, token, seen, until));
         if (Date.now() < reopen.at) {
           if (endedWithoutState) return listed(await longPoll(relay, token, seen, Math.min(until, reopen.at)));
           await sleep(Math.min(until, reopen.at) - Date.now());
