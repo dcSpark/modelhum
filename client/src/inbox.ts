@@ -98,10 +98,24 @@ function stateOf(frame: unknown): InboxState | null {
 
 const SOCKET_REFUSED = 4001;
 
-/** How a socket ended. `unfinished`: the relay's close frame came, and its connection did not end. */
-type SocketEnd = { kind: "dropped" } | { kind: "closed"; code: number } | { kind: "unfinished" };
+/** RFC 6455, section 7.1.5: 1005 is a close frame with no code, and 1006 is a connection that ended with no close frame. */
+const NO_CLOSE_CODE = [1005, 1006];
 
-const mayBeRefused = (end: SocketEnd) => end.kind === "unfinished" || (end.kind === "closed" && end.code === SOCKET_REFUSED);
+/**
+ * How a socket ended. `dropped`: the watch closed it. `silent`: no frame came for SILENT_MS.
+ * `unfinished`: the relay's close frame came, and its connection did not end.
+ */
+type SocketEnd = { kind: "dropped" } | { kind: "silent" } | { kind: "closed"; code: number } | { kind: "unfinished" };
+
+/**
+ * A close with 4001, or a close whose connection did not end, may carry the relay's refusal, such as a 401 for a
+ * removed agent. A socket that had a state and ended with no close code may have missed a change whose frame did
+ * not arrive (rule S-12). Each gets one listing. A socket that ended before its first frame is followed by a long-poll.
+ */
+const listsOnce = (end: SocketEnd, gotState: boolean) =>
+  end.kind === "unfinished" ||
+  (end.kind === "closed" && end.code === SOCKET_REFUSED) ||
+  (gotState && (end.kind === "silent" || (end.kind === "closed" && NO_CLOSE_CODE.includes(end.code))));
 
 interface InboxSocket {
   readonly latest: InboxState | null;
@@ -147,7 +161,7 @@ function openSocket(relay: string, token: string): InboxSocket {
     const now = Date.now();
     if (ws.readyState === ws.CLOSING) closingSince ??= now;
     if (closingSince !== null && now - closingSince >= CLOSING_MS) return end({ kind: "unfinished" });
-    if (now - heardAt >= SILENT_MS) return end({ kind: "dropped" });
+    if (now - heardAt >= SILENT_MS) return end({ kind: "silent" });
     if (ws.readyState === ws.OPEN && now - pingedAt >= PING_EVERY_MS) {
       pingedAt = now;
       ws.send("ping");
@@ -185,9 +199,6 @@ export type InboxWaited = { kind: "listed"; listing: InboxListing } | { kind: "q
 
 const listed = (listing: InboxListing): InboxWaited => ({ kind: "listed", listing });
 const QUIET: InboxWaited = { kind: "quiet" };
-
-/** A listing gets the relay's whole answer for a socket that it may have refused, such as a 401 for a removed agent. */
-const askWhyItClosed = (relay: string, token: string) => listInbox(relay, token);
 
 export interface InboxWatch {
   next(seen: InboxSeen, until: number): Promise<InboxWaited>;
@@ -233,7 +244,7 @@ export function watchInbox(relay: string, token: string): InboxWatch {
         socket = null;
         endedWithoutState = open.latest === null;
         reopen.ended(!endedWithoutState);
-        if (mayBeRefused(end)) return listed(await askWhyItClosed(relay, token));
+        if (listsOnce(end, !endedWithoutState)) return listed(await listInbox(relay, token));
       }
     },
     close: () => socket?.close(),

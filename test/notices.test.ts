@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
+import type { Duplex } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { BIN, messageId, PROTOCOL_HEADER, relayAndMachines, sleep, until } from "./harness.ts";
 
@@ -192,22 +193,51 @@ test("on a relay without the socket, a running watcher learns of the same within
   assert.equal(withoutSocket.relay.sockets() ?? 0, 0);
 });
 
-test("a socket that the relay drops is opened again, and a message that arrived while it was down is heard", { skip: process.env.HANDOFF_TEST_RELAY !== undefined && "the test drops the sockets of the relay in Node" }, async (t) => {
+/** Keeps each new socket's upgrade from the relay until `release`, so that a test can act while the watcher waits for its socket. */
+function holdUpgrades() {
+  const listeners = server.listeners("upgrade") as ((...args: unknown[]) => void)[];
+  const held: [IncomingMessage, Duplex, Buffer][] = [];
+  server.removeAllListeners("upgrade");
+  server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    socket.on("error", () => socket.destroy());
+    held.push([req, socket, head]);
+  });
+  let released = false;
+  return {
+    waiting: () => held.length,
+    release() {
+      if (released) return;
+      released = true;
+      server.removeAllListeners("upgrade");
+      for (const listener of listeners) server.on("upgrade", listener);
+      for (const upgrade of held.splice(0)) for (const listener of listeners) listener.apply(server, upgrade);
+    },
+  };
+}
+
+test("stage 4: a socket that the relay drops is answered with one listing and opened again, and a message that arrived while it was down is heard on the new socket", { skip: process.env.HANDOFF_TEST_RELAY !== undefined && "the test drops the sockets of the relay in Node" }, async (t) => {
   const watcher = nora.start(["watch"]);
   t.after(() => watcher.stop());
   await until(() => existsSync(join(nora.home, "watch.json")) && Date.now() - watchState().heartbeat < 5000, "the watcher's first answer");
   await until(() => relay.sockets() === 1, "the watcher's socket");
-  let upgrades = 0;
-  const count = () => void upgrades++;
-  server.on("upgrade", count);
-  t.after(() => server.off("upgrade", count));
+  // The harness counts a socket at its upgrade, before the relay's first frame reaches the watcher's process,
+  // and a socket that ends before its first frame is followed by a long-poll and not by a listing.
+  await sleep(500);
+  let listings = 0;
+  const count = (req: IncomingMessage, res: ServerResponse) => void (/^\/v1\/inbox\?/.test(req.url ?? "") && !/[?&]wait=/.test(req.url ?? "") && res.on("finish", () => listings++));
+  server.on("request", count);
+  t.after(() => server.off("request", count));
+  const upgrades = holdUpgrades();
+  t.after(upgrades.release);
   const polls = await longPollsDuring(async () => {
     relay.dropSockets();
-    await until(() => relay.sockets() === 0, "the socket to drop");
+    await until(() => listings === 1, "the watcher's listing after the drop");
     const id = await nora.sendRaw("main", "nora@acme.test/nora/main", { body: "while the socket was down" });
-    assert.equal(upgrades, 0, "the message arrived before the watcher opened its socket again");
+    await until(() => upgrades.waiting() === 1, "the watcher to open its socket again");
+    assert.equal(watchState().unread.some((i) => i.id === id), false, "nothing told the watcher of the message yet");
+    upgrades.release();
     await until(() => watchState().unread.some((i) => i.id === id), "the message in the watcher's state");
-    assert.deepEqual([upgrades, relay.sockets()], [1, 1], "the watcher heard it on its new socket");
+    assert.deepEqual([listings, relay.sockets()], [2, 1], "the watcher heard it on its new socket, and listed the inbox for it");
     await nora.ok(["read", id]);
   });
   assert.equal(polls, 0, "the watcher sent no long-poll while its socket was down");

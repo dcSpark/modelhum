@@ -117,6 +117,28 @@ test("a socket whose close frame comes without the end of its connection is clos
   connection.destroy();
 });
 
+test("stage 4: a socket that ends with no close code, 1005 or 1006, is answered with one listing, so a change whose frame did not arrive is heard", async () => {
+  const lost = { 1005: (connection: Duplex) => connection.write(Buffer.from([0x88, 0x00])), 1006: (connection: Duplex) => connection.destroy() };
+  for (const [code, end] of Object.entries(lost)) {
+    relay.listings = 0;
+    relay.revision = "0:";
+    const mail = watchInbox(url, "hk_test");
+    const known = { unread: 0, requests: 0, revision: "0:" };
+    const quiet = mail.next(known, soon(600));
+    await opened();
+    frame("0:");
+    assert.deepEqual(await quiet, { kind: "quiet" });
+
+    const waiting = mail.next(known, soon(500));
+    relay.revision = "1:msg_1";
+    end(relay.connections.at(-1)!);
+    assert.equal(listingOf(await waiting)?.revision, "1:msg_1", `close code ${code}`);
+    assert.equal(relay.listings, 1, `close code ${code}`);
+    mail.close();
+    relay.sockets = [];
+  }
+});
+
 test("the client's long-poll counts a change as the relay's long-poll does", () => {
   const listing = (unread: number, requests: number, revision?: string): InboxListing => ({ messages: Array.from({ length: unread }, () => ({}) as InboxListing["messages"][number]), requests, revision });
   const cases: [InboxListing, InboxSeen][] = [];
