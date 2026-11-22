@@ -1,147 +1,234 @@
-.how-ask {
-  margin: 0 0 -8px;
-}
-
-.how-actions {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
-  gap: 8px;
-}
-
-.how-action {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  padding: 10px 11px 11px;
-  text-align: left;
-  background: var(--sunken);
-  border: 1px solid var(--divider);
-  border-radius: calc(var(--radius) * 1.25);
-}
-
-.how-action:hover {
-  border-color: var(--border);
-}
-
-.how-action .icon {
-  margin-bottom: 4px;
-  color: var(--text-tertiary);
-}
-
-.how-action b {
-  font-weight: 600;
-  color: var(--text-secondary);
-}
-
-.how-about {
-  font-size: 11.5px;
-  line-height: 1.38;
-  color: var(--text-tertiary);
-}
-
-.how-action.on {
-  background: var(--raised);
-  border-color: var(--accent);
-}
-
-.how-action.on .icon {
-  color: var(--accent);
-}
-
-.how-action.on b {
-  color: var(--text);
-}
-
-.how-action.on .how-about {
-  color: var(--text-secondary);
-}
-
-.how-steps {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-}
-
-.how-step {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px 3px 3px;
-  border: 1px solid transparent;
-  border-radius: 99px;
-  color: var(--text-tertiary);
-  font-size: 12.5px;
+.how-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
   white-space: nowrap;
 }
 
-.how-step .number {
-  width: 20px;
-  height: 20px;
-  font-size: 11px;
+/* ---- the list of guides ---- */
+
+.how-list-page {
+  max-width: 560px;
 }
 
-.how-step.done {
+.how-lead {
+  margin: 0 0 18px;
+  font-size: 13.5px;
+}
+
+.how-guides {
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) * 1.25);
+  overflow: hidden;
+}
+
+.how-guide {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 13px 16px;
+  text-align: left;
+  border-top: 1px solid var(--divider);
+}
+
+.how-guide:first-child {
+  border-top: 0;
+}
+
+.how-guide:hover {
+  background: var(--raised);
+}
+
+.how-guide-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: var(--raised);
+  border: 1px solid var(--border);
   color: var(--text-secondary);
 }
 
-.how-step.on {
-  border-color: var(--border);
+.how-guide-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.how-guide-text b {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.how-guide-text span {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.how-guide-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.how-guide-meta.done {
+  color: var(--success);
+}
+
+/* ---- one guide, one step at a time ---- */
+
+.how-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 52px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.how-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 2px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.how-all:hover {
   color: var(--text);
 }
 
-.how-move {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 26px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
+.how-count {
+  font-size: 12.5px;
   color: var(--text-secondary);
+  white-space: nowrap;
 }
 
-.how-move.back .icon {
-  transform: rotate(180deg);
-}
-
-.how-move:disabled {
-  opacity: 0.35;
-}
-
-.how-screens {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
-  height: 340px;
-}
-
-.how-screen {
+.how-bars {
   display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
+  gap: 2px;
 }
 
-.how-place {
+.how-bar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin: 0 0 5px 2px;
-  font-size: 11.5px;
-  color: var(--text-tertiary);
+  width: 22px;
+  height: 24px;
+  padding: 0 2px;
 }
 
-.how-place b {
-  font-weight: 600;
+.how-bar::before {
+  content: "";
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: hsl(0 0% 44%);
+}
+
+.how-bar.past::before {
+  background: var(--text-secondary);
+}
+
+.how-bar.now::before {
+  height: 4px;
+  background: var(--accent);
+}
+
+.how-column {
+  max-width: 552px;
+  margin: 0 auto;
+  padding-top: 30px;
+}
+
+.how-title {
+  font-size: 24px;
+  letter-spacing: -0.02em;
+}
+
+.how-rule {
+  height: 1px;
+  margin: 16px 0 20px;
+  background: var(--divider);
+}
+
+.how-step-name {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.how-say {
+  margin: 8px 0 14px;
+  font-size: 13.5px;
+  line-height: 1.5;
   color: var(--text-secondary);
 }
 
-.how-frame {
-  flex: 1;
-  min-height: 0;
+.how-pick {
+  appearance: none;
+  padding: 1px 22px 2px 8px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--raised) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23aaa' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 7px center / 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.how-email {
   display: flex;
   flex-direction: column;
+  gap: 8px;
+}
+
+.how-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--warning);
+}
+
+.how-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 20px 0 8px;
+}
+
+.how-result {
+  flex: 1;
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.how-next {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: hsl(187 100% 10%);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.how-next:hover {
+  background: hsl(187 100% 55%);
+}
+
+/* ---- the example: a picture of the screen where the person does the step ---- */
+
+.how-example {
+  margin: 16px 0 0;
   overflow: hidden;
   background: var(--sunken);
   border: 1px solid var(--border);
@@ -149,19 +236,34 @@
 }
 
 .how-head {
-  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 10px;
+  padding: 8px 11px;
+  background: var(--raised);
   border-bottom: 1px solid var(--divider);
   font-size: 12px;
-  color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 .how-head b {
   font-weight: 600;
-  color: var(--text);
+}
+
+.how-head svg {
+  color: var(--text-secondary);
+}
+
+.how-place {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-tertiary);
+}
+
+.how-label {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-tertiary);
 }
 
 .how-ai {
@@ -180,27 +282,14 @@
   height: 12px;
 }
 
-.how-idle {
-  flex: 1;
-  display: grid;
-  place-items: center;
-  font-size: 12px;
-  color: var(--text-tertiary);
-}
-
 .how-chat {
-  flex: 1;
-  min-height: 0;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
   gap: 9px;
-  padding: 10px 12px;
-  overflow: hidden;
+  padding: 12px 14px 14px;
 }
 
 .how-line {
-  flex: none;
   font-size: 12.5px;
   line-height: 1.45;
   overflow-wrap: anywhere;
@@ -208,7 +297,7 @@
 
 .how-line.you {
   align-self: flex-end;
-  max-width: 88%;
+  max-width: 86%;
   padding: 6px 10px;
   background: var(--raised);
   border: 1px solid var(--divider);
@@ -230,12 +319,6 @@
   border-radius: 5px;
 }
 
-.how-line.note {
-  padding-left: 28px;
-  font-size: 11.5px;
-  color: var(--text-tertiary);
-}
-
 .how-line.notice {
   display: flex;
   align-items: center;
@@ -247,128 +330,111 @@
   font-size: 12px;
 }
 
-.how-line.new.you,
-.how-line.new.notice,
-.how-line.new.ai .how-ai {
-  border-color: var(--accent);
+.how-typed {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 11px;
+  font: 12px var(--mono);
+  background: var(--background);
+  border: 1px solid hsl(187 55% 30%);
+  border-radius: 8px;
 }
 
-.how-line.new.note {
+.how-prompt {
   color: var(--accent);
+  font-weight: 700;
 }
 
-.how-code {
-  margin-top: 5px;
-  padding: 6px 8px;
-  font: 11px/1.45 var(--mono);
-  background: var(--background);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  overflow-wrap: anywhere;
-}
-
-.how-draft {
-  margin-top: 5px;
-  padding: 7px 9px;
-  font-size: 11.5px;
-  background: var(--background);
-  border: 1px solid var(--border);
-  border-radius: 7px;
-}
-
-.how-draft b {
-  display: block;
-  margin-bottom: 2px;
-  font-size: 12px;
-}
-
-.how-draft-label {
-  margin-top: 3px;
-  font-size: 10.5px;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--text-tertiary);
-}
-
-.how-url {
+.how-typed-text {
   flex: 1;
   min-width: 0;
-  padding: 2px 8px;
-  font: 11px var(--mono);
-  color: var(--text-tertiary);
-  background: var(--background);
-  border: 1px solid var(--divider);
-  border-radius: 6px;
-  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.how-enter {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 20px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text-secondary);
 }
 
 .how-page {
-  flex: 1;
-  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   padding: 16px 18px;
-  overflow: hidden;
+  background: hsl(0 0% 10%);
 }
 
 .how-page.center {
   align-items: center;
-  justify-content: center;
   text-align: center;
+}
+
+.how-page.plain {
+  background: none;
 }
 
 .how-page h3 {
   margin: 0;
-  font-size: 15px;
+  font-size: 14px;
 }
 
-.how-button,
-.how-small-button {
+.how-page-button,
+.how-small {
   border: 1px solid var(--border);
   background: var(--raised);
   font-size: 12px;
+  text-align: center;
 }
 
-.how-button {
+.how-page-button {
   min-width: 180px;
-  padding: 6px 12px;
+  padding: 5px 12px;
   border-radius: 7px;
 }
 
-.how-small-button {
+.how-small {
   padding: 3px 10px;
   border-radius: 6px;
 }
 
-.how-button.primary,
-.how-small-button.primary {
-  background: var(--brand);
+/* The page's own main button, drawn as an outline, so that Next is the only filled button on the screen. */
+.how-page-button.primary,
+.how-small.primary {
+  background: transparent;
   border-color: var(--brand);
-  color: var(--brand-text);
+  color: hsl(0 90% 72%);
+  font-weight: 600;
 }
 
-.how-press {
-  box-shadow: 0 0 0 2px var(--accent);
+.how-click {
+  outline: 1.5px dashed var(--accent);
+  outline-offset: 3px;
 }
 
 .how-check {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 7px 10px;
+  padding: 6px 10px;
   text-align: left;
   background: var(--raised);
   border: 1px solid var(--divider);
   border-radius: 8px;
 }
 
-.how-tick {
-  flex: none;
+.how-box {
   display: grid;
   place-items: center;
+  flex: none;
   width: 16px;
   height: 16px;
   border-radius: 4px;
@@ -381,16 +447,6 @@
   color: var(--text-tertiary);
 }
 
-.how-done {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  background: var(--success);
-  color: var(--background);
-}
-
 .how-card {
   display: flex;
   flex-direction: column;
@@ -399,40 +455,4 @@
   background: var(--raised);
   border: 1px solid var(--divider);
   border-radius: 10px;
-}
-
-.how-caption {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-}
-
-.how-say {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.how-say p {
-  margin: 2px 0 0;
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.how-email {
-  flex: none;
-  max-width: 280px;
-}
-
-@media (max-width: 720px) {
-  .how-screens {
-    grid-template-columns: 1fr;
-    height: auto;
-  }
-
-  .how-screen {
-    height: 320px;
-  }
 }

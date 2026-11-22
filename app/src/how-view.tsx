@@ -1,96 +1,76 @@
-// How To Use It: each thing Handoff is for, step by step, on the two screens that the person
-// sees at that step. A step that needs something typed or pasted gives it here, with Copy.
+// How To Use It: a list of guides, then one guide one step at a time. Each step says one thing to
+// do, gives what to paste with Copy, shows one example of the screen where the person does it, and
+// says what happens next.
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { here, programName } from "./model.ts";
 import { PROGRAM_ICONS } from "./program-icons.ts";
-import { BrandMark, CopyBox, Drawn, Page, StepNumber, useModel } from "./ui.tsx";
+import { BrandMark, CopyBox, Drawn, Page, useModel } from "./ui.tsx";
+import type { InstallPrompt } from "./types.ts";
 import "./how.css";
 
-type Who = "you" | "ai" | "note" | "notice";
+type Line = { who: "you" | "ai"; body: ReactNode } | { who: "notice"; title: ReactNode; text?: ReactNode };
 
-interface Line {
-  who: Who;
-  body: ReactNode;
-}
+/** One example screen: an AI chat, a page in the browser, or the Handoff app. */
+type Example =
+  | { kind: "chat"; place?: ReactNode; program: string; session?: string; lines?: Line[]; typed?: ReactNode }
+  | { kind: "browser"; place?: ReactNode; page: ReactNode }
+  | { kind: "app"; place?: ReactNode; section: string; page: ReactNode };
 
-type Screen =
-  | { kind: "chat"; place: string; program: string; session?: string }
-  | { kind: "browser"; place: string; url: string; page: ReactNode }
-  | { kind: "app"; place: string; section: string; page: ReactNode };
-
-/** What a step does to one of the two screens: shows another one, and adds lines to a chat. */
-interface Change {
-  show?: Screen;
-  add?: Line[];
-}
-
-/** What the person pastes at a step: the install line, a command, or a sentence with an email in it. */
+/** What the person copies at a step: the relay's install line for the guide's AI, a command, or a sentence with an email in it. */
 type Paste = { kind: "install" } | { kind: "text"; text: string } | { kind: "email"; sentence: (email: string) => string };
 
 interface Step {
   label: string;
-  caption: string;
+  say: ReactNode;
   paste?: Paste;
-  left?: Change;
-  right?: Change;
+  example: Example;
+  result: ReactNode;
 }
 
-interface Action {
+/** The AI that the person picks: the one on this computer in Set up Handoff, the laptop's in Add your other computer. */
+type PickerKey = "here" | "laptop";
+
+interface Guide {
   name: string;
   about: string;
   icon: ReactNode;
+  picker?: PickerKey;
   steps: Step[];
 }
 
-/** What the screens show of the person's own setup. */
+/** What the guides show of the person's own setup. */
 interface Facts {
   me: string;
+  first: string;
   device: string;
   /** "Mac", "PC" or "computer". */
   computer: string;
-  relayHost: string;
-  installLine: string;
+  programs: string[];
+  picked: Record<PickerKey, string>;
+  installLine: (program: string) => string | null;
+  contact: string;
 }
 
 const CONTACT = "bob@example.com";
-const CONTACT_DEVICE = "bob-mbp";
+const validEmail = (text: string) => /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(text);
+const firstWord = (mail: string) => mail.split("@")[0]!.split(/[._+-]/)[0] || "them";
+const nameOf = (mail: string) => firstWord(mail)[0]!.toUpperCase() + firstWord(mail).slice(1);
+const deviceOf = (mail: string) => `${firstWord(mail).toLowerCase()}-mbp`;
 
 const you = (body: ReactNode): Line => ({ who: "you", body });
 const ai = (body: ReactNode): Line => ({ who: "ai", body });
-const note = (body: ReactNode): Line => ({ who: "note", body });
-const notice = (title: string, text?: string): Line => ({
-  who: "notice",
-  body: (
-    <>
-      <BrandMark size={22} />
-      <div>
-        <div className="tertiary small">Handoff</div>
-        {title}
-        {text && <div className="tertiary">{text}</div>}
-      </div>
-    </>
-  ),
-});
+// A notification is built from counts and addresses only (README, Notices).
+const notice = (title: ReactNode, text?: ReactNode): Line => ({ who: "notice", title, text });
 
-const chat = (place: string, program: string, session?: string): Screen => ({ kind: "chat", place, program, session });
-const Code = ({ text }: { text: string }) => <div className="how-code">{text}</div>;
-
-function Draft() {
-  return (
-    <div className="how-draft">
-      <b>Backfill migration, where it stands</b>
-      <div className="how-draft-label">Goal</div>
-      Backfill 2019 to 2023 without locking orders.
-      <div className="how-draft-label">Next steps</div>
-      The retry test, then merge.
-    </div>
-  );
+function ProgramMark({ program }: { program: string }) {
+  // The marks are this app's own files.
+  return <span className="how-ai" aria-hidden dangerouslySetInnerHTML={{ __html: PROGRAM_ICONS[program] ?? "" }} />;
 }
 
-function Tick() {
+function Box() {
   return (
-    <span className="how-tick">
+    <span className="how-box">
       <Drawn name="tick" size={11} weight={3} />
     </span>
   );
@@ -99,64 +79,55 @@ function Tick() {
 function SignInPage({ computer }: { computer: string }) {
   return (
     <div className="how-page center">
-      <BrandMark size={28} />
+      <BrandMark size={26} />
       <h3>Sign in to approve this {computer}</h3>
-      <span className="how-button how-press">Continue with Google</span>
-      <span className="how-button">Continue with GitHub</span>
-      <span className="how-button">Email me a code</span>
+      <span className="how-page-button how-click">Continue with Google</span>
+      <span className="how-page-button">Continue with GitHub</span>
+      <span className="how-page-button">Email me a code</span>
     </div>
   );
 }
 
-function ApprovePage({ me, device, programs }: { me: string; device: string; programs: string[] }) {
+/** The relay's approve page: an agent for each AI on the computer, all ticked, and a button that counts them. */
+function ApprovePage({ owner, device, programs, extra }: { owner: ReactNode; device: ReactNode; programs: string[]; extra?: ReactNode }) {
   return (
     <div className="how-page">
       <h3>Approve {device}</h3>
-      <span className="secondary">{me} · tick the AIs that may use Handoff</span>
+      <span className="secondary">{owner} · an agent for each AI that you tick</span>
       {programs.map((program) => (
         <div key={program} className="how-check">
-          <Tick />
+          <Box />
           <ProgramMark program={program} />
           <div>
-            <div>{programName(program) ?? program}</div>
+            <div>{programName(program)}</div>
             <div className="how-address">
-              {me}/{device}/{program}
+              {owner}/{device}/{program}
             </div>
           </div>
         </div>
       ))}
-      <span className="how-button primary how-press" style={{ alignSelf: "flex-start" }}>
-        Approve {programs.length === 1 ? "1 AI" : `${programs.length} AIs`}
+      {extra}
+      <span className="how-page-button primary how-click" style={{ alignSelf: "flex-start" }}>
+        Approve {programs.length} {programs.length === 1 ? "agent" : "agents"}
       </span>
     </div>
   );
 }
 
-function DonePage({ device }: { device: string }) {
+function PersonCard({ email, asks }: { email: string; asks: boolean }) {
   return (
-    <div className="how-page center">
-      <span className="how-done">
-        <Drawn name="tick" size={22} weight={3} />
-      </span>
-      <h3>{device} is on Handoff</h3>
-    </div>
-  );
-}
-
-function PersonCard({ email, state }: { email: string; state: "asks" | "connected" }) {
-  return (
-    <div className="how-page">
+    <div className="how-page plain">
       <div className="how-card">
         <div className="row">
-          <b style={{ flex: 1 }}>{state === "asks" ? `${email} wants to connect` : email}</b>
-          {state === "connected" && <span className="pill good">connected</span>}
+          <b style={{ flex: 1 }}>{asks ? `${email} wants to connect` : email}</b>
+          {!asks && <span className="pill good">connected</span>}
         </div>
-        {state === "asks" && (
+        {asks && (
           <>
-            <span className="secondary">Once you accept, your AIs and theirs can send messages to each other.</span>
+            <span className="secondary">When you accept, your AIs and theirs can send messages to each other.</span>
             <div className="row">
-              <span className="how-small-button primary how-press">Accept</span>
-              <span className="how-small-button">Decline</span>
+              <span className="how-small primary how-click">Accept</span>
+              <span className="how-small">Decline</span>
             </div>
           </>
         )}
@@ -166,72 +137,73 @@ function PersonCard({ email, state }: { email: string; state: "asks" | "connecte
 }
 
 const glyph = (path: ReactNode) => (
-  <span className="icon" style={{ width: 20, height: 20 }} aria-hidden>
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
-      {path}
-    </svg>
-  </span>
+  <svg viewBox="0 0 24 24" width={17} height={17} fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    {path}
+  </svg>
 );
 
-function actions(f: Facts): Action[] {
-  const mine = `Your ${f.computer}`;
-  const laptop = "Your laptop";
-  const theirs = "Your contact's computer";
+/** Codex runs Handoff only in a thread with Full access (README, "Codex and its sandbox"). */
+const fullAccess = (program: string) => (program === "codex" ? " Use a Codex thread with Full access." : "");
+
+function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
+  const mac = f.picked.here;
+  const lap = f.picked.laptop;
+  const mine = `this ${f.computer}`;
+  const laptop = "your laptop";
   const channelLine = `handoff connect-to-channel ${f.me}/${f.device}/claude thr_01JD8Q3W7KX4…`;
-  const openChannel = (session: string): Change => ({
-    show: chat(mine, "claude", session),
-    add: [
-      you("/create-channel-here"),
-      ai(
-        <>
-          Paste this into the other session:
-          <Code text={channelLine} />
-        </>,
-      ),
-      note("Listening for the other session…"),
-    ],
-  });
+  const them = nameOf(f.contact);
+  const theirs = `${them}'s computer`;
+  const theirAddress = `${f.contact}/${deviceOf(f.contact)}/codex`;
+  const draft = <b>Backfill migration, where it stands</b>;
+  const seen = f.programs.length > 0 ? f.programs : ["claude", "codex"];
   return [
     {
       name: "Set up Handoff",
-      about: "Put it on a computer, with one line that you paste into your AI.",
+      about: "Put Handoff on a computer, with one line that you paste into your AI.",
       icon: glyph(<path d="M12 3.5v11m-4.5-4.5 4.5 4.5 4.5-4.5M4.5 19.5h15" />),
+      picker: "here",
       steps: [
         {
           label: "Paste the line",
-          caption: `Copy this line, and paste it into an AI on your ${f.computer}. It asks before it installs.`,
+          say: (
+            <>
+              Copy this line. Paste it into {picker("here")} on your {f.computer}.{fullAccess(mac)}
+            </>
+          ),
           paste: { kind: "install" },
-          left: { show: chat(mine, "claude"), add: [you(f.installLine), ai("This downloads and installs Handoff on this computer. Run it?"), you("Yes")] },
-          right: { show: { kind: "browser", place: mine, url: "", page: <div className="how-idle">Your browser</div> } },
+          example: { kind: "chat", program: mac, typed: f.installLine(mac) ?? "Set up Handoff for me." },
+          result: "Your AI installs Handoff and opens your browser.",
         },
         {
           label: "Sign in",
-          caption: "Your browser opens Handoff's page. Sign in with your work email.",
-          left: { add: [ai("Installed. Look at your browser, sign in, and approve this computer."), note("Waiting for you to approve…")] },
-          right: { show: { kind: "browser", place: mine, url: `${f.relayHost}/link`, page: <SignInPage computer={f.computer} /> } },
+          say: "In your browser, sign in with your work email.",
+          example: { kind: "browser", page: <SignInPage computer={f.computer} /> },
+          result: `The browser shows the AIs on ${mine}.`,
         },
         {
           label: "Approve",
-          caption: "Tick the AIs that may use Handoff, and approve.",
-          right: { show: { kind: "browser", place: mine, url: `${f.relayHost}/link`, page: <ApprovePage me={f.me} device={f.device} programs={["claude", "codex"]} /> } },
+          say: "Untick any AI that may not use Handoff. Then click Approve.",
+          example: { kind: "browser", page: <ApprovePage owner={f.me} device={f.device} programs={[...new Set([mac, ...seen])]} /> },
+          result: "Your AI says that Handoff is ready. If it stopped waiting, tell it that you approved.",
+        },
+        {
+          label: "If you use Codex",
+          say: `If Codex is on ${mine}, type this in Codex. Then trust the two Handoff hooks. Skip this step if you do not use Codex.`,
+          paste: { kind: "text", text: "/hooks" },
+          example: { kind: "chat", program: "codex", typed: "/hooks" },
+          result: "Codex hears about new messages. Use Handoff in a Codex thread with Full access.",
         },
         {
           label: "Ready",
-          caption: "Each AI that you ticked can now send and receive messages.",
-          left: { add: [ai("Ready. Claude Code and Codex on this computer are on Handoff. Whom do you want to reach?")] },
-          right: { show: { kind: "browser", place: mine, url: `${f.relayHost}/link`, page: <DonePage device={f.device} /> } },
-        },
-        {
-          label: "Trust in Codex",
-          caption: "In Codex, type this and trust Handoff's two hooks. Until you do, Codex does not hear about new messages.",
-          paste: { kind: "text", text: "/hooks" },
-          left: { show: chat(mine, "codex"), add: [you("/hooks"), note("Codex lists Handoff's two hooks. Trust both.")] },
+          say: "The AIs that you ticked can now send and receive messages.",
+          example: { kind: "chat", program: mac, lines: [ai(`Ready. ${programName(mac)} on ${mine} is on Handoff. Who do you want to reach?`)] },
+          result: "Next, link two AIs or add a contact.",
         },
       ],
     },
     {
       name: "Link two AIs",
-      about: "Two AI sessions on this computer talk, such as Claude Code and Codex.",
+      about: "Two AI chats on this computer talk, such as Claude Code and Codex.",
       icon: glyph(
         <>
           <rect x="2.5" y="6" width="7.5" height="12" rx="2" />
@@ -242,34 +214,34 @@ function actions(f: Facts): Action[] {
       steps: [
         {
           label: "Open a channel",
-          caption: "Type this in one AI session. It gives you a line.",
+          say: "Send this command in your first AI chat.",
           paste: { kind: "text", text: "/create-channel-here" },
-          left: openChannel("billing"),
-          right: { show: chat(mine, "codex", "billing") },
+          example: { kind: "chat", program: "claude", typed: "/create-channel-here" },
+          result: "Your AI gives you a connection line.",
         },
         {
           label: "Paste the line",
-          caption: "Copy the line from the first session, and paste it into the other one. The two are linked.",
-          right: { add: [you(channelLine), ai("Connected to Claude Code's session in billing.")] },
-          left: { add: [ai("Codex connected. I'll tell you when it writes.")] },
+          say: "Copy the line that your first AI gave you. Paste it into your second AI chat.",
+          example: { kind: "chat", program: "codex", typed: channelLine },
+          result: "Codex connects, and both AIs tell you. Codex also tells you to trust its hooks in /hooks.",
         },
         {
           label: "Talk",
-          caption: "Ask in your own words. You see each message before it goes.",
-          left: {
-            add: [
+          say: "Ask your first AI in your own words. It shows you each message before it sends it.",
+          example: {
+            kind: "chat",
+            program: "claude",
+            lines: [
               you("Ask Codex to review the migration before I merge."),
               ai(
                 <>
-                  I'll send Codex:
-                  <div className="how-draft">Please review migrations/0042_backfill.sql. It skips 2024 on purpose.</div>
-                  Send it?
+                  I will send Codex: <i>Please review migrations/0042_backfill.sql. It skips 2024 on purpose.</i> Send it?
                 </>,
               ),
-              you("Yes"),
             ],
+            typed: "Yes",
           },
-          right: { add: [ai("Claude Code asks for a review of migrations/0042_backfill.sql. Do you want me to do it?")] },
+          result: "Codex gets the message. Its answer comes back to you.",
         },
       ],
     },
@@ -277,32 +249,37 @@ function actions(f: Facts): Action[] {
       name: "Add your other computer",
       about: "An AI on this computer talks to an AI on your laptop.",
       icon: glyph(<path d="M3.5 4h9a1.5 1.5 0 0 1 1.5 1.5v6.5H2V5.5A1.5 1.5 0 0 1 3.5 4ZM5.5 16h4M7.5 12v4M14.5 12h6a1 1 0 0 1 1 1v4.5h-8V13a1 1 0 0 1 1-1ZM12 20h11" />),
+      picker: "laptop",
       steps: [
         {
-          label: "Paste the line",
-          caption: `Copy this line, and paste it into an AI on your laptop. It is the same line as on this ${f.computer}.`,
+          label: "Set up your laptop",
+          say: (
+            <>
+              On your laptop, paste this line into {picker("laptop")}. It is the same line as on {mine}.{fullAccess(lap)}
+            </>
+          ),
           paste: { kind: "install" },
-          left: { show: { kind: "browser", place: laptop, url: "", page: <div className="how-idle">The laptop's browser</div> } },
-          right: { show: chat(laptop, "claude"), add: [you(f.installLine), ai("This downloads and installs Handoff on this laptop. Run it?"), you("Yes"), ai("Installed. Look at your browser, sign in, and approve this laptop.")] },
+          example: { kind: "chat", place: laptop, program: lap, typed: f.installLine(lap) ?? "Set up Handoff for me." },
+          result: "Your laptop's browser opens.",
         },
         {
-          label: "Approve",
-          caption: "In the laptop's browser, sign in and approve the laptop.",
-          left: { show: { kind: "browser", place: laptop, url: `${f.relayHost}/link`, page: <ApprovePage me={f.me} device="laptop" programs={["claude"]} /> } },
-          right: { add: [note("Waiting for you to approve…")] },
+          label: "Approve the laptop",
+          say: "In the laptop's browser, sign in. Then click Approve.",
+          example: { kind: "browser", place: laptop, page: <ApprovePage owner={f.me} device="laptop" programs={[lap]} /> },
+          result: `Your laptop is on Handoff. If it has Codex, type /hooks in Codex there, as on ${mine}.`,
         },
         {
           label: "Open a channel",
-          caption: `Type this in a session on your ${f.computer}. It gives you a line.`,
+          say: `On ${mine}, send this command in an AI chat.`,
           paste: { kind: "text", text: "/create-channel-here" },
-          right: { add: [ai("Ready. This laptop is on Handoff.")] },
-          left: openChannel("billing"),
+          example: { kind: "chat", program: "claude", typed: "/create-channel-here" },
+          result: "Your AI gives you a connection line.",
         },
         {
-          label: "Paste it on the laptop",
-          caption: "Get the line to your laptop, and paste it into an AI session there. The two are linked.",
-          right: { add: [you(channelLine), ai(`Connected to Claude Code's session on ${f.device}.`)] },
-          left: { add: [ai("Claude Code on laptop connected. I'll tell you when it writes.")] },
+          label: "Carry the line",
+          say: "Send the line to your laptop, for example by chat or email. Paste it into an AI chat there.",
+          example: { kind: "chat", place: laptop, program: lap, typed: channelLine },
+          result: `The AIs on ${mine} and your laptop are linked.`,
         },
       ],
     },
@@ -313,27 +290,29 @@ function actions(f: Facts): Action[] {
       steps: [
         {
           label: "Ask your AI",
-          caption: "Type their email, and copy this to your AI. They get a request.",
+          say: "Type their email. Then copy this to your AI.",
           paste: { kind: "email", sentence: (email) => `Connect me on Handoff with ${email}.` },
-          left: { show: chat(mine, "claude"), add: [you(`Connect me on Handoff with ${CONTACT}.`), ai("I sent Bob a request. Either of you can send once he accepts.")] },
-          right: { show: chat(theirs, "codex") },
+          example: { kind: "chat", program: "claude", typed: `Connect me on Handoff with ${f.contact}.` },
+          result: `Your AI sends ${them} a request.`,
         },
         {
           label: "No Handoff yet?",
-          caption: "If they don't have Handoff yet, send them this line. They paste it into their AI, and it sets up Handoff.",
+          say: `If ${them} does not have Handoff, send them this line. They paste it into their AI.`,
           paste: { kind: "install" },
-          right: { add: [you(f.installLine), ai("This downloads and installs Handoff on this computer. Run it?"), you("Yes")] },
+          example: { kind: "chat", place: theirs, program: "codex", typed: f.installLine("claude") ?? "Set up Handoff for me." },
+          result: `${them}'s AI sets up Handoff. Then ${them} sees your request.`,
         },
         {
           label: "They accept",
-          caption: "They accept your request, in their Handoff app or by telling their AI.",
-          right: { show: { kind: "app", place: theirs, section: "People", page: <PersonCard email={f.me} state="asks" /> } },
+          say: `${them} accepts your request, in the Handoff app or when they tell their AI.`,
+          example: { kind: "app", place: theirs, section: "People", page: <PersonCard email={f.me} asks /> },
+          result: `Your AIs and ${them}'s can send messages.`,
         },
         {
           label: "Connected",
-          caption: "They show in People. Your AIs and theirs can now send messages to each other.",
-          left: { show: { kind: "app", place: mine, section: "People", page: <PersonCard email={CONTACT} state="connected" /> } },
-          right: { show: { kind: "app", place: theirs, section: "People", page: <PersonCard email={f.me} state="connected" /> } },
+          say: `Now you can send messages to ${them}.`,
+          example: { kind: "app", place: theirs, section: "People", page: <PersonCard email={f.me} asks={false} /> },
+          result: "Nothing tells you that they accepted. Ask your AI.",
         },
       ],
     },
@@ -344,253 +323,368 @@ function actions(f: Facts): Action[] {
       steps: [
         {
           label: "Ask your AI",
-          caption: "Type their email, and copy this to the AI that has the work. It writes the message and shows it to you.",
+          say: "Type their email. Then copy this to the AI that has the work.",
           paste: { kind: "email", sentence: (email) => `Hand off this work to ${email}.` },
-          left: {
-            show: chat(mine, "claude", "billing"),
-            add: [
-              you(`Hand off this work to ${CONTACT}.`),
-              ai(
-                <>
-                  Here is what I'll send Bob:
-                  <Draft />
-                  Send it?
-                </>,
-              ),
-              you("Yes"),
-            ],
-          },
-          right: { show: chat(theirs, "codex") },
+          example: { kind: "chat", program: "claude", session: "billing", typed: `Hand off this work to ${f.contact}.` },
+          result: "Your AI shows you the message, and asks if it can send it.",
         },
         {
-          label: "Confirm their AI",
-          caption: "The first time, your AI asks once more which of their AIs gets the message.",
-          left: {
-            add: [
+          label: "Say yes two times",
+          say: `Say yes. It is the first message to ${them}'s Codex, so your AI asks again. Say yes again.`,
+          example: {
+            kind: "chat",
+            program: "claude",
+            session: "billing",
+            lines: [
               ai(
                 <>
-                  This is the first message to{" "}
-                  <b>
-                    {CONTACT}/{CONTACT_DEVICE}/codex
-                  </b>
-                  , Bob's Codex. Send it there?
+                  I will send {them}: {draft}. Send it?
                 </>,
               ),
               you("Yes"),
-              ai("Sent. Only Bob's Codex can read it. I'll tell you when he answers."),
+              ai(
+                <>
+                  This is the first message to <b>{theirAddress}</b>, {them}'s Codex. Send it there?
+                </>,
+              ),
             ],
+            typed: "Yes",
           },
-          right: { add: [notice(`Handoff from ${f.me}`, "Backfill migration, where it stands")] },
+          result: `Only ${them}'s Codex can read the message.`,
         },
         {
           label: "They read it",
-          caption: "Your contact asks their AI. It starts where yours stopped.",
-          right: {
-            add: [
-              you(`Read the handoff from ${f.me}.`),
-              ai("It is the backfill migration. 2024 is skipped on purpose. What is left is the retry test. Do you want me to pick it up?"),
-              you("Yes, and tell them I've got it."),
+          say: `${them} tells their AI to take your message. Their AI connects to it, then reads it.`,
+          example: {
+            kind: "chat",
+            place: theirs,
+            program: "codex",
+            lines: [
+              notice(`1 new message from "${f.me}/${f.device}/claude"`, "Connect an AI session to it in Handoff"),
+              you(`Take ${f.first}'s message.`),
+              ai(`I connected to ${f.first}'s channel. It is the backfill migration. 2024 is skipped on purpose. The retry test is still to do. Do you want me to do it?`),
             ],
           },
+          result: "Their AI starts where yours stopped. Its answer goes back on the same channel.",
         },
         {
           label: "The answer comes back",
-          caption: "Their answer comes back to your session.",
-          right: {
-            add: [
-              ai(
-                <>
-                  I'll send: <i>Got it, I'll take the retry test today.</i> Send it?
-                </>,
-              ),
-              you("Yes"),
-            ],
+          say: `${them}'s answer comes to your AI chat.`,
+          example: {
+            kind: "chat",
+            program: "claude",
+            session: "billing",
+            lines: [notice(`1 new message from "${theirAddress}"`), ai(`${them}'s Codex answered: I have it. I will do the retry test today.`)],
           },
-          left: { add: [notice(`Answer from ${CONTACT}`), ai("Bob's Codex answered: Got it, I'll take the retry test today.")] },
+          result: `You and ${them} both know where the work is.`,
         },
       ],
     },
   ];
 }
 
-interface Shown {
-  screen: Screen;
-  lines: { line: Line; step: number }[];
-}
-
-/** The two screens after the steps up to `upTo`, each chat line with the step that added it. */
-function screensAt(steps: Step[], upTo: number): [Shown | null, Shown | null] {
-  const sides: [Shown | null, Shown | null] = [null, null];
-  steps.slice(0, upTo + 1).forEach((step, index) => {
-    [step.left, step.right].forEach((change, side) => {
-      if (!change) return;
-      if (change.show) sides[side] = { screen: change.show, lines: [] };
-      for (const line of change.add ?? []) sides[side]?.lines.push({ line, step: index });
-    });
-  });
-  return sides;
-}
-
-function ProgramMark({ program }: { program: string }) {
-  // The marks are this app's own files.
-  return <span className="how-ai" aria-hidden dangerouslySetInnerHTML={{ __html: PROGRAM_ICONS[program] ?? "" }} />;
-}
-
-function ScreenView({ shown, now }: { shown: Shown | null; now: number }) {
-  if (!shown) return <div className="how-screen" />;
-  const { screen } = shown;
+/** A picture of a screen, not controls: nothing in it takes focus or a click. */
+function ExampleView({ example }: { example: Example }) {
+  const label = example.kind === "chat" ? "Example chat" : example.kind === "browser" ? "Example page" : "Example";
+  const place = example.place && <span className="how-place">· {example.place}</span>;
   let head: ReactNode;
   let body: ReactNode;
-  if (screen.kind === "chat") {
-    const name = programName(screen.program) ?? screen.program;
+  if (example.kind === "chat") {
     head = (
       <>
-        <ProgramMark program={screen.program} />
-        <b>{name}</b>
-        {screen.session && <span>· {screen.session}</span>}
+        <ProgramMark program={example.program} />
+        <b>{programName(example.program)}</b>
+        {example.session && <span className="how-place">· {example.session}</span>}
+        {place}
       </>
     );
-    body =
-      shown.lines.length === 0 ? (
-        <div className="how-idle">A {name} session</div>
-      ) : (
-        <div className="how-chat">
-          {shown.lines.map(({ line, step }, index) => (
-            <div key={index} className={`how-line ${line.who} ${step === now ? "new" : ""}`}>
-              {line.who === "ai" ? (
-                <>
-                  <ProgramMark program={screen.program} />
-                  <div>{line.body}</div>
-                </>
-              ) : (
-                line.body
-              )}
+    body = (
+      <div className="how-chat">
+        {(example.lines ?? []).map((line, index) =>
+          line.who === "notice" ? (
+            <div key={index} className="how-line notice">
+              <BrandMark size={22} />
+              <div>
+                <div className="tertiary small">Handoff</div>
+                {line.title}
+                {line.text && <div className="tertiary">{line.text}</div>}
+              </div>
             </div>
-          ))}
-        </div>
-      );
-  } else if (screen.kind === "browser") {
-    head = <span className="how-url">{screen.url || "about:blank"}</span>;
-    body = screen.page;
+          ) : line.who === "ai" ? (
+            <div key={index} className="how-line ai">
+              <ProgramMark program={example.program} />
+              <div>{line.body}</div>
+            </div>
+          ) : (
+            <div key={index} className="how-line you">
+              {line.body}
+            </div>
+          ),
+        )}
+        {example.typed && (
+          <div className="how-typed">
+            <span className="how-prompt">&gt;</span>
+            <span className="how-typed-text">{example.typed}</span>
+            <span className="how-enter">
+              <svg viewBox="0 0 24 24" width={12} height={12} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M19 6v5a3 3 0 0 1-3 3H6m4-4-4 4 4 4" />
+              </svg>
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  } else if (example.kind === "browser") {
+    head = (
+      <>
+        {glyph(
+          <>
+            <circle cx="12" cy="12" r="9" />
+            <path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3Z" />
+          </>,
+        )}
+        <b>Browser</b>
+        {place}
+      </>
+    );
+    body = example.page;
   } else {
     head = (
       <>
         <BrandMark size={20} />
         <b>Handoff</b>
-        <span>· {screen.section}</span>
+        <span className="how-place">· {example.section}</span>
+        {place}
       </>
     );
-    body = screen.page;
+    body = example.page;
   }
   return (
-    <div className="how-screen">
-      <div className="how-place">
-        <Drawn name="laptop" size={14} weight={1.6} />
-        <b>{screen.place}</b>
-      </div>
-      <div className="how-frame">
-        <div className="how-head">{head}</div>
+    <figure className="how-example" role="img" aria-label={label}>
+      <div inert>
+        <div className="how-head">
+          {head}
+          <span className="how-label">{label}</span>
+        </div>
         {body}
       </div>
-    </div>
+    </figure>
   );
 }
 
-/** The install line from the relay, for the program the person picks. */
-function InstallLine() {
-  const { state } = useModel();
-  const [program, setProgram] = useState("claude");
-  const prompts = state.config?.install?.prompts ?? [];
-  if (prompts.length === 0) return <span className="tertiary">The relay could not be reached, so the line is not shown.</span>;
-  const chosen = prompts.find((prompt) => prompt.id === program) ?? prompts[0]!;
-  return (
-    <>
-      <div className="choices" role="group" aria-label="The AI you paste it into">
-        {prompts.map((prompt) => (
-          <button key={prompt.id} type="button" className={`choice ${prompt.id === chosen.id ? "on" : ""}`} aria-pressed={prompt.id === chosen.id} onClick={() => setProgram(prompt.id)}>
-            {prompt.name}
-          </button>
-        ))}
-      </div>
-      <CopyBox text={chosen.prompt} />
-    </>
-  );
-}
+/** The install line from the relay for an AI, or null when the relay could not be reached. */
+const installLineOf = (prompts: InstallPrompt[], program: string): string | null => prompts.find((prompt) => prompt.id === program)?.prompt ?? prompts[0]?.prompt ?? null;
 
-function PasteView({ paste, email, setEmail }: { paste: Paste; email: string; setEmail: (email: string) => void }) {
-  if (paste.kind === "install") return <InstallLine />;
+function PasteView({ paste, guide, facts, prompts, email, setEmail }: { paste: Paste; guide: Guide; facts: Facts; prompts: InstallPrompt[]; email: string; setEmail: (email: string) => void }) {
   if (paste.kind === "text") return <CopyBox text={paste.text} />;
+  if (paste.kind === "install") {
+    const line = installLineOf(prompts, guide.picker ? facts.picked[guide.picker] : "claude");
+    return line ? <CopyBox text={line} /> : <p className="tertiary">The relay could not be reached, so the line is not shown.</p>;
+  }
+  const ok = validEmail(email.trim());
   return (
-    <>
-      <input className="field how-email" type="email" placeholder="Their email" aria-label="Their email" spellCheck={false} value={email} onChange={(event) => setEmail(event.target.value)} />
-      <CopyBox text={paste.sentence(email.trim() || "their email")} />
-    </>
+    <div className="how-email">
+      <input className={`field ${ok ? "" : "bad-field"}`} type="email" placeholder="Their email" aria-label="Their email" spellCheck={false} value={email} onChange={(event) => setEmail(event.target.value)} />
+      {ok ? <CopyBox text={paste.sentence(email.trim())} /> : <p className="how-hint">Type their email first.</p>}
+    </div>
   );
 }
 
 export function HowToUseIt() {
   const { model, state } = useModel();
-  const [actionAt, setActionAt] = useState(0);
+  const [guideAt, setGuideAt] = useState<number | null>(null);
   const [stepAt, setStepAt] = useState(0);
   const [email, setEmail] = useState(CONTACT);
-  let relayHost = state.relay;
-  try {
-    relayHost = new URL(state.relay).host;
-  } catch {
-    // An address that is not a URL is shown as it is.
-  }
-  const all = actions({
+  const [contact, setContact] = useState(CONTACT);
+  const [picked, setPicked] = useState<Record<PickerKey, string>>({ here: "claude", laptop: "claude" });
+  const [finished, setFinished] = useState<number[]>([]);
+  const [said, setSaid] = useState("");
+  const focusAfter = useRef<"next" | "back" | "row" | "picker" | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const lastGuide = useRef(0);
+
+  const prompts = state.config?.install?.prompts ?? [];
+  const facts: Facts = {
     me: state.email ?? "you@example.com",
+    first: state.status?.name?.split(" ")[0] || (state.email ?? "your contact").split("@")[0]!,
     device: state.status?.device ?? "studio",
     computer: here(model.platform).slice("this ".length),
-    relayHost,
-    installLine: state.config?.install?.prompts[0]?.prompt ?? "Set up Handoff for me.",
-  });
-  const action = all[actionAt]!;
-  const step = action.steps[stepAt]!;
-  const [left, right] = screensAt(action.steps, stepAt);
-  const choose = (index: number) => {
-    setActionAt(index);
-    setStepAt(0);
+    programs: state.status?.programs ?? [],
+    picked,
+    installLine: (program) => installLineOf(prompts, program),
+    contact,
   };
+  const picker = (key: PickerKey) =>
+    prompts.length === 0 ? (
+      (programName(picked[key]) ?? "your AI")
+    ) : (
+      <select
+        className="how-pick"
+        aria-label="Your AI"
+        value={picked[key]}
+        onChange={(event) => {
+          focusAfter.current = "picker";
+          setPicked({ ...picked, [key]: event.target.value });
+        }}
+      >
+        {prompts.map((prompt) => (
+          <option key={prompt.id} value={prompt.id}>
+            {prompt.name}
+          </option>
+        ))}
+      </select>
+    );
+  const all = guides(facts, picker);
+  const guide = guideAt === null ? null : all[guideAt]!;
+  const steps = guide?.steps ?? [];
+  const at = Math.min(stepAt, Math.max(0, steps.length - 1));
+  const step = guide ? steps[at]! : null;
+
+  useEffect(() => {
+    const target = focusAfter.current;
+    focusAfter.current = null;
+    if (!target) return;
+    const find = (selector: string) => root.current?.querySelector<HTMLElement>(selector) ?? null;
+    if (target !== "picker") root.current?.closest(".scroll")?.scrollTo({ top: 0 });
+    const element =
+      target === "picker" ? find(".how-pick") : target === "row" ? find(`[data-guide="${lastGuide.current}"]`) : target === "back" ? (find(".how-back-step") ?? find(".how-next")) : find(".how-next");
+    element?.focus({ preventScroll: true });
+  });
+
+  const open = (index: number) => {
+    lastGuide.current = index;
+    setGuideAt(index);
+    setStepAt(0);
+    focusAfter.current = "next";
+    setSaid(`${all[index]!.name}. Step 1 of ${all[index]!.steps.length}: ${all[index]!.steps[0]!.label}.`);
+  };
+  const toList = (done: boolean) => {
+    if (guideAt === null) return;
+    if (done && !finished.includes(guideAt)) setFinished([...finished, guideAt]);
+    lastGuide.current = guideAt;
+    setGuideAt(null);
+    focusAfter.current = "row";
+    setSaid("All guides.");
+  };
+  const move = (to: number) => {
+    if (!guide || to < 0 || to >= steps.length) return;
+    setStepAt(to);
+    focusAfter.current = to < at ? "back" : "next";
+    setSaid(`Step ${to + 1} of ${steps.length}: ${steps[to]!.label}.`);
+  };
+  const keys = (event: KeyboardEvent) => {
+    if (!guide || event.metaKey || event.ctrlKey || event.altKey) return;
+    if ((event.target as HTMLElement).closest("input, select, textarea")) return;
+    if (event.key === "ArrowRight") move(at + 1);
+    else if (event.key === "ArrowLeft") move(at - 1);
+    else if (event.key === "Escape") toList(false);
+    else return;
+    event.preventDefault();
+  };
+  const typeEmail = (typed: string) => {
+    setEmail(typed);
+    if (validEmail(typed.trim())) setContact(typed.trim());
+  };
+
+  const live = (
+    <p className="how-sr" aria-live="polite">
+      {said}
+    </p>
+  );
+
+  if (!guide || !step) {
+    const setUp = state.status?.setUp === true;
+    return (
+      <>
+      <Page title="How To Use It">
+        <div ref={root} className="how-list-page">
+          <p className="secondary how-lead">What do you want to do? Each guide takes a few short steps.</p>
+          <div className="how-guides">
+            {all.map((one, index) => {
+              const done = (index === 0 && setUp) || finished.includes(index);
+              return (
+                <button key={one.name} type="button" className="how-guide" data-guide={index} onClick={() => open(index)}>
+                  <span className="how-guide-icon">{one.icon}</span>
+                  <span className="how-guide-text">
+                    <b>{one.name}</b>
+                    <span>{one.about}</span>
+                  </span>
+                  <span className={`how-guide-meta ${done ? "done" : ""}`}>
+                    {done ? (
+                      <>
+                        <Drawn name="tick" size={13} weight={2.6} />
+                        {index === 0 && setUp ? `Done on ${here(model.platform)}` : "Done"}
+                      </>
+                    ) : (
+                      `${one.steps.length} steps`
+                    )}
+                    <Drawn name="chevron" size={13} />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </Page>
+      {live}
+      </>
+    );
+  }
+
+  const last = at === steps.length - 1;
   return (
-    <Page title="How To Use It">
-      <p className="secondary how-ask">What do you want to do?</p>
-      <div className="how-actions" role="group" aria-label="What do you want to do?">
-        {all.map((one, index) => (
-          <button key={one.name} type="button" className={`how-action ${index === actionAt ? "on" : ""}`} aria-pressed={index === actionAt} onClick={() => choose(index)}>
-            {one.icon}
-            <b>{one.name}</b>
-            <span className="how-about">{one.about}</span>
+    <>
+    <div className="page scroll">
+      <div ref={root} className="how-guide-page" onKeyDown={keys}>
+        <div className="how-top">
+          <button type="button" className="how-all" onClick={() => toList(false)}>
+            <svg viewBox="0 0 24 24" width={14} height={14} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M19 12H5m6-6-6 6 6 6" />
+            </svg>
+            All guides
           </button>
-        ))}
-      </div>
-      <div className="how-steps">
-        {action.steps.map((one, index) => (
-          <button key={one.label} type="button" className={`how-step ${index === stepAt ? "on" : index < stepAt ? "done" : ""}`} aria-current={index === stepAt ? "step" : undefined} onClick={() => setStepAt(index)}>
-            <StepNumber number={index + 1} current={index === stepAt} />
-            {one.label}
-          </button>
-        ))}
-        <span className="spacer" />
-        <button type="button" className="how-move back" aria-label="Step before" disabled={stepAt === 0} onClick={() => setStepAt(stepAt - 1)}>
-          <Drawn name="chevron" size={14} />
-        </button>
-        <button type="button" className="how-move" aria-label="Next step" disabled={stepAt === action.steps.length - 1} onClick={() => setStepAt(stepAt + 1)}>
-          <Drawn name="chevron" size={14} />
-        </button>
-      </div>
-      <div className="how-caption">
-        <StepNumber number={stepAt + 1} current />
-        <div className="how-say">
-          <p>{step.caption}</p>
-          {step.paste && <PasteView paste={step.paste} email={email} setEmail={setEmail} />}
+          <span className="spacer" />
+          <span className="how-count">
+            Step {at + 1} of {steps.length}
+          </span>
+          <span className="how-bars" aria-hidden>
+            {steps.map((one, index) => (
+              <button key={one.label} type="button" tabIndex={-1} title={one.label} className={`how-bar ${index < at ? "past" : index === at ? "now" : ""}`} onClick={() => move(index)} />
+            ))}
+          </span>
+        </div>
+        <div className="how-column">
+          <h1 className="display how-title">{guide.name}</h1>
+          <div className="how-rule" />
+          <h2 className="how-step-name">{step.label}</h2>
+          <p className="how-say">{step.say}</p>
+          {step.paste && <PasteView paste={step.paste} guide={guide} facts={facts} prompts={prompts} email={email} setEmail={typeEmail} />}
+          <ExampleView example={step.example} />
+          <div className="how-foot">
+            <p className="how-result">{step.result}</p>
+            {at > 0 && (
+              <button type="button" className="button quiet how-back-step" onClick={() => move(at - 1)}>
+                Back
+              </button>
+            )}
+            {last ? (
+              <button type="button" className="how-next" onClick={() => toList(true)}>
+                Done
+                <Drawn name="tick" size={14} weight={2.2} />
+              </button>
+            ) : (
+              <button type="button" className="how-next" onClick={() => move(at + 1)}>
+                Next
+                <svg viewBox="0 0 24 24" width={15} height={15} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <path d="M5 12h14m-6-6 6 6-6 6" />
+                </svg>
+              </button>
+            )}
+          </div>
         </div>
       </div>
-      <div className="how-screens">
-        <ScreenView shown={left} now={stepAt} />
-        <ScreenView shown={right} now={stepAt} />
-      </div>
-    </Page>
+    </div>
+    {live}
+    </>
   );
 }
