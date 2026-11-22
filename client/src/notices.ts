@@ -21,6 +21,8 @@ const CHANNEL_WAKE_EVERY_MS = 5_000;
 /** Without a watcher, a waiter asks the relay itself, at most this often for each agent. */
 const WAITER_RELAY_EVERY_MS = Number(process.env.HANDOFF_WAITER_RELAY_MS ?? 5_000);
 const WAKE_GRACE_MS = Number(process.env.HANDOFF_WAKE_GRACE_MS ?? 5000);
+/** How long a waiter holds a wake, so that a session that lists or reads the message itself in that time is not told of it again. */
+const HEARD_GRACE_MS = Number(process.env.HANDOFF_HEARD_GRACE_MS ?? 3000);
 const WAITER_POLL_MS = Number(process.env.HANDOFF_WAITER_POLL_MS ?? 1500);
 const WAITER_SECONDS = 3500;
 const WAITER_HOOK_TIMEOUT = 3600;
@@ -446,6 +448,15 @@ function updateSession<T>(id: string, change: (state: SessionState) => T): Promi
   });
 }
 
+/** The session listed or read these messages itself, with handoff inbox or handoff read, so no notice tells it of them again. */
+export async function heardHere(session: string, ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
+  await updateSession(session, (state) => {
+    state.heard = [...new Set([...state.heard, ...ids])];
+  });
+}
+
 function takeUnheard(state: SessionState, snap: Snapshot): { items: Item[]; requests: number } {
   const heard = new Set(state.heard);
   const items = snap.unread.filter((i) => !heard.has(i.id));
@@ -520,6 +531,7 @@ async function hookWaiter(config: Config, session: string): Promise<void> {
   mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
   writeAtomic(waiterFile(session), String(process.pid));
   const deadline = Date.now() + WAITER_SECONDS * 1000;
+  let freshSince = 0;
   while (Date.now() < deadline) {
     await sleep(WAITER_POLL_MS);
     if (readText(waiterFile(session)) !== String(process.pid)) return;
@@ -536,7 +548,12 @@ async function hookWaiter(config: Config, session: string): Promise<void> {
       // The person connected this session to the other end of its channels, so a message there is
       // this session's to read. Anything else waits until the person types.
       const onChannels = !requests && fresh.length > 0 && fresh.every((i) => seen.held.has(i.thread));
-      if ((fresh.length === 0 && !requests) || Date.now() - state.lastWake < (onChannels ? CHANNEL_WAKE_EVERY_MS : WAKE_EVERY_MS)) return null;
+      if (fresh.length === 0 && !requests) {
+        freshSince = 0;
+        return null;
+      }
+      freshSince ||= Date.now();
+      if (Date.now() - freshSince < HEARD_GRACE_MS || Date.now() - state.lastWake < (onChannels ? CHANNEL_WAKE_EVERY_MS : WAKE_EVERY_MS)) return null;
       const unheard = takeUnheard(state, mine);
       if (!onChannels) {
         state.woken = true;
