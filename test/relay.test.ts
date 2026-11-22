@@ -2759,6 +2759,25 @@ test("S-4: after an agent changes something in the directory, its next request s
   assert.deepEqual(await theirs(), [`${ANA}/studio/main`]);
 });
 
+test("S-4: a change whose own mailbox does not answer is answered within one call deadline, before the client stops waiting, as not in effect", async (t) => {
+  t.mock.method(console, "error", () => {});
+  let holding = "";
+  let held = 0;
+  const reachMailboxes = (real: Mailboxes): Mailboxes => ({
+    of: (account) => ({ ...real.of(account), copy: (copy) => (account === holding ? (held++, new Promise<never>(() => {})) : real.of(account).copy(copy)) }),
+  });
+  const { call, join } = start({ reachMailboxes });
+  const ana = await join(ANA);
+  holding = await accountOf(call, ana);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const renaming = call("POST", "/v1/agents/rename", { token: ana, body: { device: "studio", agent: "main", to: "claude" } });
+  while (held === 0) await loopTurn();
+  t.mock.timers.tick(CALL_DEADLINE_MS);
+  const renamed = await whenSettled(renaming);
+  assert.ok(renamed !== "waits", "the answer comes after one deadline, and not after one for each of the three tries");
+  assert.deepEqual([renamed.status, renamed.body.error], [503, "change_waits"]);
+});
+
 test("S-3, S-6: one call carries the newest copy, and with it each copy that waited for that mailbox", async (t) => {
   t.mock.method(console, "error", () => {});
   let down = "";

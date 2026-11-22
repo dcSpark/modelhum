@@ -296,10 +296,12 @@ export type WakeNoLaterThan = (owner: AccountId, at: number) => void;
  */
 export const CALL_DEADLINE_MS = 15_000;
 
-function answerWithin<T>(call: Promise<T>, ms: number): Promise<T> {
+export class NoAnswer extends Error {}
+
+export function answerWithin<T>(call: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`no answer in ${ms / 1000} seconds`)), ms);
+    timer = setTimeout(() => reject(new NoAnswer(`no answer in ${ms / 1000} seconds`)), ms);
   });
   return Promise.race([call, deadline]).finally(() => clearTimeout(timer));
 }

@@ -1,7 +1,7 @@
 import { createVerifier, TokenError, type Person } from "./clerk.ts";
 import {
-  AT, agentHashOf, agentsView, agentView, base64urlBytes, bearerOf, checkProtocol, CLEANUP_INTERVAL_MS, contactsView, DAY, DIRECTORY, FIRST_AGENT, fullAddress,
-  HttpError, json, keysOf, LIMITS, OUTBOX_SCHEMA, outboxOn, parseAgent, parseDevice, parseEmail, parseWord, pathOf, personView, readJson, replyOf, olderRelayLeft, sha256Hex, signsIn,
+  answerWithin, AT, agentHashOf, agentsView, agentView, base64urlBytes, bearerOf, CALL_DEADLINE_MS, checkProtocol, CLEANUP_INTERVAL_MS, contactsView, DAY, DIRECTORY, FIRST_AGENT, fullAddress,
+  HttpError, json, keysOf, LIMITS, NoAnswer, OUTBOX_SCHEMA, outboxOn, parseAgent, parseDevice, parseEmail, parseWord, pathOf, personView, readJson, replyOf, olderRelayLeft, sha256Hex, signsIn,
   updateRequired, type AccountFacts, type AccountId, type Agent, type Directory, type FormerAgent, type Copy, type Mailboxes, type OwnAgent, type PublicAgent,
   type PublicKeys, type RelayOptions, type Sql, type SqlValue, type Statement,
 } from "./core.ts";
@@ -419,9 +419,17 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
 
   const copyWaitsFor = (account: AccountId) => sql.all("SELECT seq FROM outbox WHERE owner = ? AND target = ? LIMIT 1", DIRECTORY, account).length > 0;
 
+  /** The tries share one deadline, so a mailbox that does not answer delays the request by one deadline and not by one for each try. */
   async function publishOwn(account: AccountId): Promise<void> {
-    await publish(account);
-    for (let tries = 1; tries < OWN_COPY_TRIES && copyWaitsFor(account); tries++) await publish(account);
+    const trying = (async () => {
+      await publish(account);
+      for (let tries = 1; tries < OWN_COPY_TRIES && copyWaitsFor(account); tries++) await publish(account);
+    })();
+    try {
+      await answerWithin(trying, CALL_DEADLINE_MS);
+    } catch (e) {
+      if (!(e instanceof NoAnswer)) throw e;
+    }
   }
 
   /** A copy that a mailbox stored takes out each copy call to it up to its version, so a call that still waits names a version that the mailbox may lack. */
