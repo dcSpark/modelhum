@@ -2770,7 +2770,7 @@ test("S-3, S-6: one call carries the newest copy, and with it each copy that wai
   const { relay, call, join } = start({ reachMailboxes, waitUntil: (work) => void afterAnswers.push(work) });
   const ana = await join(ANA);
   down = await accountOf(call, ana);
-  for (const to of ["claude", "codex"]) assert.equal((await call("POST", "/v1/agents/rename", { token: ana, body: { device: "studio", agent: to === "claude" ? "main" : "claude", to } })).status, 200);
+  for (const to of ["claude", "codex"]) assert.equal((await call("POST", "/v1/agents/rename", { token: ana, body: { device: "studio", agent: to === "claude" ? "main" : "claude", to } })).body.error, "change_waits");
   await Promise.all(afterAnswers);
   [down, calls] = ["", 0];
   await relay.cleanup();
@@ -2800,31 +2800,38 @@ test("S-3: a copy of the directory with a lower version than the one a mailbox h
 
 test("S-5: the edge asks the directory once whose a token is, and asks again when the mailbox does not know the token", async (t) => {
   t.mock.method(console, "error", () => {});
-  const lost = unreachable();
-  const parts = createParts({ sql: sqliteSql(":memory:"), reachMailboxes: lost.between });
+  let copiesLost = false;
+  const reachMailboxes = (real: Mailboxes): Mailboxes => ({
+    of: (account) => ({ ...real.of(account), copy: (copy) => (copiesLost ? Promise.reject(new Error("the mailbox cannot be reached")) : real.of(account).copy(copy)) }),
+  });
+  const parts = createParts({ sql: sqliteSql(":memory:"), reachMailboxes });
   let asked = 0;
   const edge = createEdge({ whose: (tokenHash) => (asked++, parts.directory.whose(tokenHash)), handle: (request, from) => parts.directory.handle(request, from) }, parts.mailboxes);
   const call = async (method: string, path: string, token: string, body?: object) => {
     const response = await edge.handle(new Request(`https://relay.test${path}`, { method, headers: { authorization: `Bearer ${token}`, ...PROTOCOL_HEADER }, body: body ? JSON.stringify(body) : undefined }));
     return { status: response.status, body: (await response.json()) as Fields };
   };
-  const made = await edge.handle(new Request("https://relay.test/v1/accounts", { method: "POST", headers: PROTOCOL_HEADER, body: JSON.stringify({ email: ANA, device: "studio", machine: machineOf("studio") }) }));
-  const ana = ((await made.json()) as { token: string }).token;
+  const signUp = async (email: string) =>
+    ((await (await edge.handle(new Request("https://relay.test/v1/accounts", { method: "POST", headers: PROTOCOL_HEADER, body: JSON.stringify({ email, device: "studio", machine: machineOf("studio") }) }))).json()) as { token: string }).token;
+  const ana = await signUp(ANA);
   for (let i = 0; i < 3; i++) assert.equal((await call("GET", "/v1/me", ana)).status, 200);
   assert.equal(asked, 1, "the edge remembers whose the token is");
 
-  lost.down.add(`copy ${textField((await call("GET", "/v1/me", ana)).body.id)}`);
-  const codex = (await call("POST", "/v1/agents", ana, { device: "studio", agent: "codex", machine: machineOf("studio") })).body.token as string;
-  assert.equal((await call("GET", "/v1/me", codex)).status, 401, "the mailbox does not know the new token while its copy waits");
-  lost.down.clear();
-  assert.equal((await call("GET", "/v1/me", codex)).body.address, `${ANA}/studio/codex`, "asked again, the directory sends the copy that waited first");
+  copiesLost = true;
+  const bob = await signUp("bob@acme.test");
+  assert.equal((await call("GET", "/v1/me", bob)).status, 401, "the mailbox does not know the new token while its copy waits");
+  copiesLost = false;
+  assert.equal((await call("GET", "/v1/me", bob)).body.address, "bob@acme.test/studio/main", "asked again, the directory sends the copy that waited first");
   assert.equal(asked, 3);
 
+  const codex = (await call("POST", "/v1/agents", ana, { device: "studio", agent: "codex", machine: machineOf("studio") })).body.token as string;
+  assert.equal((await call("GET", "/v1/me", codex)).status, 200);
+  assert.equal(asked, 4);
   assert.equal((await call("POST", "/v1/agents/remove", ana, { device: "studio", agent: "codex" })).status, 200);
   assert.equal((await call("GET", "/v1/me", codex)).status, 401);
-  assert.equal(asked, 4, "a mailbox that does not know a remembered token makes the edge ask again");
+  assert.equal(asked, 5, "a mailbox that does not know a remembered token makes the edge ask again");
   assert.equal((await call("GET", "/v1/inbox", codex)).status, 401);
-  assert.equal(asked, 5, "and the edge does not remember a token that the directory does not know");
+  assert.equal(asked, 6, "and the edge does not remember a token that the directory does not know");
 });
 
 test("S-6: the calls from one mailbox to another go in order, so a close that follows a join waits for it", async (t) => {
@@ -3079,4 +3086,62 @@ test("S-4: a request to the directory waits for its own account's copy, and its 
   release();
   for (const deadline = Date.now() + 2000; (await theirs())[0] !== `${ANA}/studio/claude` && Date.now() < deadline; ) await sleep(10);
   assert.deepEqual(await theirs(), [`${ANA}/studio/claude`]);
+});
+
+test("S-4: a change that the account's own mailbox does not hold after three tries is answered as not in effect, and takes effect once the mailbox has it", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const lost = unreachable();
+  const { relay, call, join } = start({ reachMailboxes: lost.between });
+  const ana = await join(ANA);
+  const codex = await addAgent(call, ana, "codex");
+  lost.down.add(`copy ${await accountOf(call, ana)}`);
+  const renamed = await call("POST", "/v1/agents/rename", { token: ana, body: { device: "studio", agent: "codex", to: "opus" } });
+  const address = async () => (await call("GET", "/v1/me", { token: codex })).body.address;
+  assert.ok(renamed.status !== 200 || (await address()) === `${ANA}/studio/opus`, "the answer says renamed, and the next request does not see it");
+  assert.deepEqual([renamed.status, renamed.body.error], [503, "change_waits"]);
+  assert.equal(await address(), `${ANA}/studio/codex`, "the mailbox answers as before the change, as the answer said");
+
+  lost.down.clear();
+  await relay.cleanup();
+  assert.equal(await address(), `${ANA}/studio/opus`);
+});
+
+test("S-4: the relay answers that an agent or a device is removed only once its account's mailbox refuses their tokens", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const lost = unreachable();
+  const { relay, call, join } = start({ reachMailboxes: lost.between });
+  const ana = await join(ANA);
+  const codex = await addAgent(call, ana, "codex");
+  const laptop = await addAgent(call, ana, "main", "laptop");
+  const account = await accountOf(call, ana);
+  const works = async (token: string) =>
+    (await relay.handle(new Request("https://relay.test/v1/inbox", { headers: { authorization: `Bearer ${token}`, "handoff-account": account, ...PROTOCOL_HEADER } }))).status === 200;
+  assert.deepEqual([await works(codex), await works(laptop)], [true, true]);
+
+  lost.down.add(`copy ${account}`);
+  for (const [path, body, token] of [["/v1/agents/remove", { device: "studio", agent: "codex" }, codex], ["/v1/devices/remove", { device: "laptop" }, laptop]] as const) {
+    const removed = await call("POST", path, { token: ana, body });
+    assert.ok(removed.status !== 200 || !(await works(token)), `${path}: the answer says removed, and the token still works at the mailbox`);
+    assert.deepEqual([removed.status, removed.body.error], [503, "change_waits"], path);
+  }
+  lost.down.clear();
+  await relay.cleanup();
+  assert.deepEqual([await works(codex), await works(laptop)], [false, false]);
+});
+
+test("S-4: a new agent that its account's mailbox does not hold after three tries is taken back, and the same request works once the mailbox can be reached", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const lost = unreachable();
+  const { call, join } = start({ reachMailboxes: lost.between });
+  const ana = await join(ANA);
+  lost.down.add(`copy ${await accountOf(call, ana)}`);
+  const add = () => call("POST", "/v1/agents", { token: ana, body: { device: "studio", agent: "codex", machine: machineOf("studio") } });
+  const refused = await add();
+  assert.deepEqual([refused.status, refused.body.error, refused.body.token], [503, "unavailable", undefined]);
+
+  lost.down.clear();
+  const added = await add();
+  assert.equal(added.status, 201, JSON.stringify(added.body));
+  assert.equal((await call("GET", "/v1/me", { token: added.body.token })).body.address, `${ANA}/studio/codex`);
+  assert.deepEqual((await agentsOf(call, ana)).map((a) => a.agent), ["main", "codex"]);
 });
