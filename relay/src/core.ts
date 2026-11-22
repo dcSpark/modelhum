@@ -330,11 +330,15 @@ export function outboxOn<A>(sql: Sql, carrier: Carrier<A>, { now = Date.now, wak
         console.error(`relay: a call to the mailbox of ${target} failed, and it waits for the next attempt with the calls after it:`, e instanceof Error ? e.message : e);
         return false;
       }
-      sql.tx(() => {
+      // Cleanup can remove an entry while an attempt carries it, and SQLite then gives its seq to the next
+      // entry, as seq has no AUTOINCREMENT (https://www.sqlite.org/autoinc.html). The answer is for this call only.
+      const stillQueued = sql.tx(() => {
+        if (sql.all<{ call: string }>("SELECT call FROM outbox WHERE owner = ? AND seq = ?", owner, entry.seq)[0]?.call !== row.call) return false;
         carrier.settle(owner, entry, answer);
         sql.run("DELETE FROM outbox WHERE owner = ? AND seq = ?", owner, entry.seq);
+        return true;
       });
-      if (awaited.has(entry.seq)) awaited.set(entry.seq, { answer });
+      if (stillQueued && awaited.has(entry.seq)) awaited.set(entry.seq, { answer });
     }
   }
 

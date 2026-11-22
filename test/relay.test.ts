@@ -2672,6 +2672,45 @@ test("S-1, retention: a reader's mailbox does not store a delivery that arrives 
   assert.deepEqual((await call("GET", "/v1/sent?all=1", { token: ana })).body.messages.map((m) => [m.id, m.state]), [[next, "delivered"]]);
 });
 
+test("S-6, retention: the late answer to a call that cleanup removed goes to no later call that has its number", async (t) => {
+  t.mock.method(console, "error", () => {});
+  let holding = "";
+  const release: (() => void)[] = [];
+  const between = (real: Mailboxes): Mailboxes => ({
+    of: (account) => ({
+      ...real.of(account),
+      deliver: async (delivery) => {
+        if (account === holding) {
+          holding = "";
+          await new Promise<void>((resolve) => release.push(resolve));
+        }
+        return real.of(account).deliver(delivery);
+      },
+    }),
+  });
+  const sql = sqliteSql(":memory:");
+  const { relay, call, pair, tick } = start({ sql, reachMailboxes: between });
+  const { ana, bob } = await pair();
+  while (sql.all("SELECT seq FROM outbox").length > 0) await loopTurn();
+  const deliveries = () => sql.all<{ seq: number }>("SELECT seq FROM outbox WHERE json_extract(call, '$.deliver') IS NOT NULL").map((row) => row.seq);
+  holding = await accountOf(call, bob);
+  const sending = call("POST", "/v1/messages", { token: ana, body: await draft(call, ana, "bob@acme.test", { title: "", body: "carried across its 30 days" }) });
+  while (release.length === 0) await loopTurn();
+  const [first] = deliveries();
+
+  tick(LIMITS.keepDays * 86_400_000);
+  const sweeping = relay.cleanup();
+  while (deliveries().length > 0) await loopTurn();
+  const sendingNext = call("POST", "/v1/messages", { token: ana, body: await draft(call, ana, "bob@acme.test", { title: "", body: "sent after the expiry" }) });
+  while (deliveries().length === 0) await loopTurn();
+  assert.deepEqual(deliveries(), [first], "the outbox gives the new call the number of the one that cleanup removed");
+  release[0]!();
+  const [, next] = [await sending, await sendingNext];
+  await sweeping;
+  assert.deepEqual(await inboxIds(call, bob), [textField(next.body.id)]);
+  assert.deepEqual(sql.all("SELECT seq FROM outbox"), []);
+});
+
 test("A-21: a channel that one end closes closes in the other account's mailbox too, also when that call is carried later", async (t) => {
   t.mock.method(console, "error", () => {});
   const lost = unreachable();
