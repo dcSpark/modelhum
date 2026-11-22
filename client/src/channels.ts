@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { idTime, isKey, isPublicKeys, newId, type PublicKeys } from "./seal.ts";
-import { Exit, EXIT, FULL_ADDRESS, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
+import { Exit, EXIT, FULL_ADDRESS, fullAddress, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
 import { folderHere } from "./sessions.ts";
 import { sameKeys } from "./trust.ts";
 
@@ -128,7 +128,10 @@ export function sight(ends: ChannelEnd[], config: Config, message: { id: string;
   if (of.length === 0) return message.channel && session !== null ? "offered" : "open";
   if (of.length === 1) {
     const end = of[0]!;
-    if (end.session === null || end.session === session) return "held";
+    const holder = end.session === null || end.session === session;
+    const toItself = end.peer?.toLowerCase() === fullAddress(config).toLowerCase();
+    if (toItself && end.sent.includes(message.id)) return holder ? "mine" : session === null ? "open" : "offered";
+    if (holder) return "held";
     return session === null ? "open" : "hidden";
   }
   const here = of.find((end) => end.session !== null && end.session === session);

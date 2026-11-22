@@ -32,7 +32,7 @@ const sha256 = (data: string | Buffer) => createHash("sha256").update(data).dige
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
 // Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
-const RELEASED = { version: "0.17.0", files: "62a47aaa0b5ceca2597e177e6e9de495b5bfcf655368ee52ca0909fbb2fb3bde" };
+const RELEASED = { version: "0.19.0", files: "ff35eff27c95f4ace72124e2d7dad277fb38060d0063994c9ee1f5e9e3ebf618" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -558,10 +558,11 @@ test("in Codex's sandbox without network, the client says that the sandbox block
 });
 
 test("the plugin's hook, with the real client, tells a Codex session about a new message", { skip: onWindows }, async () => {
-  // A message to one's own agent reaches every session of it. One from another person waits for the person to connect a session (rule A-21).
+  // Each new message opens a channel, which no session hears of until the person connects one (rule A-21).
+  // A message from an older client, in a conversation that is no channel, reaches every session of the agent.
   const mia = machine("mia");
   await mia.ok(["setup", "--email", "mia@acme.test", "--name", "Mia"]);
-  messageId(await mia.ok(["send", "--to", "main", "--new-agent"], "hello"));
+  await mia.sendRaw("main", "mia@acme.test/mia/main", { body: "hello" });
   mkdirSync(join(mia.home, "bin"), { recursive: true });
   const quoted = [BIN, ...BIN_ARGS].map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ");
   writeFileSync(join(mia.home, "bin", "handoff"), `#!/bin/sh\nexec ${quoted} "$@"\n`, { mode: 0o755 });

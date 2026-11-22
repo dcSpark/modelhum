@@ -29,7 +29,7 @@ interface State {
   nextId: number;
   answer: string;
   "mbt::actionTaken": string;
-  "mbt::nondetPicks": { s?: string; x?: string; i?: number; pick?: string; m?: Msg };
+  "mbt::nondetPicks": { s?: string; x?: string; y?: string; i?: number; pick?: string; m?: Msg };
 }
 
 const SPEC = join(import.meta.dirname, "../spec/channels.qnt");
@@ -66,7 +66,11 @@ function endingIn(answer: string): State[] {
 function sight(ends: End[], m: Msg, s: string): string {
   const of = ends.filter((e) => e.channel === m.thread && e.agent === SESSIONS[s]);
   if (of.length === 0) return "offered";
-  if (of.length === 1) return of[0]!.session === s ? "held" : "hidden";
+  if (of.length === 1) {
+    const holder = of[0]!.session === s;
+    if (of[0]!.sent.includes(m.id)) return holder ? "mine" : "offered";
+    return holder ? "held" : "hidden";
+  }
   const mine = of.filter((e) => e.session === s).sort((a, b) => a.n - b.n)[0];
   if (!mine) return "hidden";
   return mine.sent.includes(m.id) ? "mine" : "held";
@@ -131,8 +135,8 @@ async function replay(history: State[], n: number): Promise<void> {
     let args: string[];
     let stdin: string | undefined;
     if (action === "create") args = ["create-channel-here"];
-    else if (action === "start") [args, stdin] = [["send", "--to", address("far"), "--new-agent"], `step ${k}`];
-    else if (action === "post") [args, stdin] = [["--as", picks.x!, "send", "--to", address("far"), "--new-agent"], `step ${k}`];
+    else if (action === "start") [args, stdin] = [["send", "--to", address(picks.x!), "--new-agent"], `step ${k}`];
+    else if (action === "post") [args, stdin] = [["--as", picks.x!, "send", "--to", address(picks.y!), "--new-agent"], `step ${k}`];
     else if (action === "arrive") [args, stdin] = [["--as", "main", "send", "--to", address(picks.x!), "--new-agent"], `step ${k}`];
     else if (action === "connect") args = ["connect-to-channel", address(picks.x!), channels.get(`T${picks.i! + 1}`)!, ...(picks.pick ? ["--end", picks.pick] : [])];
     else if (action === "send") [args, stdin] = [["send"], `step ${k}`];
@@ -147,7 +151,7 @@ async function replay(history: State[], n: number): Promise<void> {
     if (state.made > before.made) channels.set(`T${state.made}`, /thr_[0-9A-Z]{26}/.exec(out)![0]);
     if (state.messages.length > before.messages.length) {
       const fresh = (await m.ok(s === undefined ? ["--as", "claude", "inbox", "--sent"] : ["inbox", "--sent"], undefined, env(s))).match(/msg_[0-9A-Z]{26}/g)?.filter((id) => !real.has(id)) ?? [];
-      const id = state.answer === "sent" ? messageId(out) : fresh.length === 1 ? fresh[0]! : assert.fail(`${where}: sent lists ${fresh.length} new messages`);
+      const id = /msg_[0-9A-Z]{26}/.test(out.split("\n")[0]!) ? messageId(out) : fresh.length === 1 ? fresh[0]! : assert.fail(`${where}: sent lists ${fresh.length} new messages`);
       ids.set(before.nextId, id);
       real.set(id, before.nextId);
     }

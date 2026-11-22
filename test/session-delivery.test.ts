@@ -28,7 +28,8 @@ async function programs(name: string, url = relay.url) {
 
 test("the reader sees direct mail behind a whole page of another session's channel mail", async () => {
   const m = await programs("pages");
-  const direct = messageId(await m.ok(["send", "--to", "claude", "--new-agent"], "For any session", right));
+  // An older client's message, in a conversation that is no channel, is for any session (rule A-21).
+  const direct = await m.sendRaw("codex", "pages@example.test/pages/claude", { body: "For any session" });
   const [address, channel] = line(await m.ok(["create-channel-here"], undefined, left));
   await m.ok(["connect-to-channel", address, channel], undefined, right);
   for (let i = 1; i < 50; i++) await m.ok(["send"], "Channel message " + i, right);
@@ -42,7 +43,7 @@ test("the reader sees direct mail behind a whole page of another session's chann
   await m.ok(["read", direct], undefined, other);
   const waiting = m.start(["inbox", "--wait", "5"], undefined, other);
   await until(() => relay.sockets() === 1, "the session to wait with a full hidden page");
-  const next = messageId(await m.ok(["send", "--to", "claude"], "New direct message", right));
+  const next = await m.sendRaw("codex", "pages@example.test/pages/claude", { body: "New direct message" });
   assert.match((await waiting.done).stdout, new RegExp(next));
 });
 

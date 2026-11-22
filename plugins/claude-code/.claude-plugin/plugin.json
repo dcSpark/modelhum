@@ -1,7 +1,7 @@
 {
   "name": "handoff",
   "displayName": "Handoff",
-  "version": "0.17.0",
+  "version": "0.19.0",
   "description": "Send messages between AI agents: your own, such as Claude Code and Codex, and the agents of people you know. Each message is encrypted for the one agent it is for.",
   "author": {
     "name": "dcSpark",

@@ -30,14 +30,10 @@ const notificationsOf = (file: string) => (existsSync(file) ? readFileSync(file,
 const notifications = () => notificationsOf(nora.notifications);
 const send = async (body: string, title?: string) =>
   messageId(await omar.ok(["send", "--to", "nora@acme.test", "--new-agent", ...(title ? ["--title", title] : [])], body));
-// A message from another person opens a channel, which no session sees until the person connects
-// one (rule A-21). A message to one's own agent opens none, so every session of it hears.
-// A send also writes the watcher's definition, which the tests of notices on and watch install start without.
-const fromOwn = async (body: string) => {
-  const id = messageId(await nora.ok(["send", "--to", "main", "--new-agent"], body));
-  rmSync(definitionOf(nora.userHome), { force: true });
-  return id;
-};
+// Each new message opens a channel, which no session sees until the person connects one (rule
+// A-21). A message from an older client, in a conversation that is no channel, reaches every
+// session of the agent, so these tests send such a message to hear of it.
+const fromOwn = (body: string) => nora.sendRaw("main", "nora@acme.test/nora/main", { body });
 const OMAR = '1 new message from "omar@acme.test/omar/main". Connect an AI session to it in Handoff';
 
 test("watch --once records what is unread and notifies, with nothing a sender wrote", async () => {
@@ -508,7 +504,7 @@ test("on a Mac, a watcher that launchd does not start says why, and outside the 
   await nora.ok(["notices", "off"], undefined, { HANDOFF_SERVICE_DRY_RUN: "1" });
 });
 
-test("two agents on one machine: each program's sessions hear what is for its agent, and the desktop hears each message once", async () => {
+test("two agents on one machine: a message between them opens a channel that no session hears of, and the desktop hears each message once", async () => {
   const pia = machine("pia");
   const inClaude = { CLAUDECODE: "1" };
   const inCodex = { CODEX_THREAD_ID: "thread-1" };
@@ -523,19 +519,20 @@ test("two agents on one machine: each program's sessions hear what is for its ag
   const watcher = pia.start(["watch"]);
   await until(() => unread("claude") && unread("codex"), "the watcher to follow both agents");
 
-  const question = messageId(await pia.ok(["send", "--to", "codex"], "Which queue?", inClaude));
+  // Each new message opens a channel, also between the person's own agents, so no session of Codex hears of it until Pia connects one.
+  const question = messageId(await pia.ok(["send", "--to", "codex"], "Which queue?", { ...inClaude, CLAUDE_CODE_SESSION_ID: "claude-session" }));
   await until(() => unread("codex")!.some((i) => i.id === question), "the question in Codex's list");
   assert.deepEqual(unread("claude"), []);
-  assert.match(await heard("codex-session", "codex"), /^Handoff notice: 1 new message from "pia@acme\.test\/pia\/claude"\./);
+  assert.equal(await heard("codex-session", "codex"), "", "no session of the agent it went to hears of it yet");
   assert.equal(await heard("claude-session", "claude"), "", "the agent that sent it hears nothing");
 
-  // Omar's message opens a channel, so no session hears of it until Pia connects one. The desktop tells her.
+  // Omar's message opens a channel too. The desktop tells Pia of each.
   const forPia = messageId(await omar.ok(["send", "--to", "pia@acme.test", "--new-agent"], "for Pia"));
   await until(() => unread("claude")!.some((i) => i.id === forPia), "the message in the default agent's list");
   assert.equal(await heard("claude-session", "claude"), "", "no session of the agent it went to hears of it yet");
   assert.equal(await heard("codex-session", "codex"), "", "the other agent's sessions hear nothing of it");
   assert.deepEqual(unread("codex")!.map((i) => i.id), [question]);
-  assert.deepEqual(desktop(), ['1 new message from "pia@acme.test/pia/claude"', OMAR]);
+  assert.deepEqual(desktop(), ['1 new message from "pia@acme.test/pia/claude". Connect an AI session to it in Handoff', OMAR]);
 
   await pia.ok(["agents", "add", "grok"]);
   await until(() => unread("grok"), "the watcher to pick up the new agent", 20_000);
@@ -563,7 +560,7 @@ test("an agent's socket that the relay closes with 4001 ends the watch of that a
   });
   assert.equal(polls, 0, "the watcher heard the 401 from a listing");
 
-  const note = messageId(await uri.ok(["send", "--to", "claude", "--new-agent"], "still here", inClaude));
+  const note = messageId(await uri.ok(["--as", "claude", "send", "--to", "claude", "--new-agent"], "still here"));
   await until(() => watchFile(uri.home).agents.claude?.unread.some((i) => i.id === note), "the message to the agent that is left");
   assert.equal(watcher.ended(), false);
 });

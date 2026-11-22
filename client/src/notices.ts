@@ -244,7 +244,8 @@ async function runWatcher(once: boolean): Promise<void> {
     state.heartbeat = Date.now();
     writeAtomic(watchFile(), JSON.stringify(state));
     if (fresh.length > 0 || freshRequests > 0) {
-      const ends = loadEnds();
+      const owner = stored.agents[agent]?.keys?.sign.public;
+      const ends = loadEnds().filter((end) => end.owner === owner);
       const offered = fresh.filter((i) => i.channel && !ends.some((end) => end.channel === i.thread)).length;
       const shown = desktopNotify(`${describe(fresh, freshRequests)}${offered > 0 ? `. Connect an AI session to ${offered === 1 ? "it" : "them"} in Handoff` : ""}`);
       if (once) notifying.push(shown);

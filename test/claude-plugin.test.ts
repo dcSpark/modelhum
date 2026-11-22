@@ -103,7 +103,7 @@ test("the plugin's hooks are the hooks that notices on writes into settings.json
 
 // The version that a release of the plugin has, and a hash of all of its files then. Claude Code takes
 // a plugin's new files only with a new version (https://code.claude.com/docs/en/plugins/loading.md).
-const RELEASED = { version: "0.17.0", files: "ba4d2f6e34196f485d8a9742fe4a9e78e9f775088a3dbc28fbab033237af238c" };
+const RELEASED = { version: "0.19.0", files: "16d1584f49fa0ddbcb7246ea5530ce1616854b1a2762250d41213d5aeaa29cb7" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -202,7 +202,8 @@ test("the plugin's hook script gives the event to the client, passes on the wait
 });
 
 test("with the real client, the plugin's hooks tell a Claude Code session about a message, wake an idle one, and hold handoff read after the wake", { skip: onWindows }, async () => {
-  // A message to one's own agent reaches every session of it. One from another person waits for the person to connect a session (rule A-21).
+  // Each new message opens a channel, which no session hears of until the person connects one (rule A-21).
+  // A message from an older client, in a conversation that is no channel, reaches every session of the agent.
   const kim = machine("kim");
   await kim.ok(["setup", "--email", "kim@acme.test", "--name", "Kim"]);
   mkdirSync(join(kim.home, "bin"), { recursive: true });
@@ -212,7 +213,7 @@ test("with the real client, the plugin's hooks tell a Claude Code session about 
   const event = (name: string, extra: Json = {}) => JSON.stringify({ session_id: "claude-session", hook_event_name: name, cwd: "/tmp", ...extra });
 
   assert.deepEqual(await runHook("SessionStart", 0, env, event("SessionStart")), { code: 0, stdout: "", stderr: "" });
-  const id = messageId(await kim.ok(["send", "--to", "main", "--new-agent"], "hello"));
+  const id = await kim.sendRaw("main", "kim@acme.test/kim/main", { body: "hello" });
 
   const woken = await runHook("Stop", 0, env, event("Stop"));
   assert.equal(woken.code, 2, woken.stderr);

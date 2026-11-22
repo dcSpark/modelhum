@@ -460,7 +460,8 @@ test("conversations: the app shows what this computer's agents exchanged, decryp
   const question = messageId(await ana.ok(["send", "--to", "bob@acme.test", "--title", "Backfill", "--new-agent"], text, { CLAUDECODE: "1" }));
   assert.equal(wrapped(await bob.ok(["read", question])), `title: Backfill\n\n${text}`);
   await bob.ok(["send", "--re", question], "They were migrated by hand.");
-  await ana.ok(["send", "--to", "codex"], "between Ana's own agents", { CLAUDECODE: "1" });
+  // A message between the person's own agents opens a channel, which waits for a session of Codex (rule A-21).
+  await ana.ok(["--as", "claude", "send", "--to", "codex"], "between Ana's own agents");
   const forged = await bob.sendRaw("main", "ana@acme.test/ana/claude", { title: "FORGED-TITLE", body: "FORGED-CANARY" }, newAgentKeys());
 
   const seen = await press(ana, "", "show");
@@ -472,14 +473,16 @@ test("conversations: the app shows what this computer's agents exchanged, decryp
   ]);
   assert.equal(seen.unread, 3);
   // Ana's message to Bob opened a channel, which Claude Code holds, so the menu lists it with the channels.
-  // It lists each other unread conversation in one short line: who, the first line of the newest
-  // message, and how long ago. Nothing a held message's sender wrote shows.
-  assert.deepEqual(seen.menu.slice(0, 5).map((line) => line.replace(/ · (now|just now|\d+[mhd]|\d+[mhd] ago)$/, " · <age>")), [
+  // Her message to Codex opened one too, which waits for a session of Codex. The menu lists each
+  // other unread conversation in one short line: who, the first line of the newest message, and how
+  // long ago. Nothing a held message's sender wrote shows.
+  assert.deepEqual(seen.menu.slice(0, 6).map((line) => line.replace(/ · (now|just now|\d+[mhd]|\d+[mhd] ago)$/, " · <age>")), [
     "[active] Claude Code ↔ main · ana ↔ bob · Bob Lee",
     "Waits for Claude Code · They were migrated by hand. · <age>",
+    "[waiting] Claude Code ↔ Codex",
+    "Connect a Codex session to read it",
     "Unread",
     "Bob Lee: Can't be shown · <age>",
-    "Claude Code ↔ Codex: between Ana's own agents · <age>",
   ]);
   const thread = await press(ana, "", "thread", seen.conversations[2]!.id);
   assert.deepEqual(thread.messages.map((m) => [m.from, m.to, m.title, m.text, m.incoming, m.encrypted, m.held]), [
