@@ -1,14 +1,9 @@
-// The window: a sidebar and four sections. Channels, in channels-view.tsx, has the channels that
-// the AIs on this computer hold, and the conversations outside them. Devices lists the person's computers beside the AIs on the
-// one selected, which it adds, renames and removes. People has those they exchange it with.
-// Settings changes this computer. A computer that is not set up opens on a setup screen instead,
-// with the steps of the relay's page.
-//
 // Everything a sender wrote is drawn as plain text. Nothing in a message is a link, a command,
 // or markup to this app.
 
 import { useEffect, useState, type ReactNode } from "react";
 import { Channels } from "./channels-view.tsx";
+import { HowToUseIt } from "./how-view.tsx";
 import {
   ago,
   ais,
@@ -65,6 +60,8 @@ export function Root() {
 
 function SectionView({ section }: { section: Section }) {
   switch (section) {
+    case "how":
+      return <HowToUseIt />;
     case "channels":
       return <Channels />;
     case "devices":
@@ -79,6 +76,7 @@ function SectionView({ section }: { section: Section }) {
 // ---- sidebar ----------------------------------------------------------------------------------
 
 const SECTION_ICONS: Record<Section, ReactNode> = {
+  how: <Icon name="info" />,
   channels: <Icon name="conversations" />,
   devices: <Drawn name="laptop" weight={1.65} />,
   people: <Icon name="person" />,

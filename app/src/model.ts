@@ -147,8 +147,9 @@ export function complaint(result: Output, platform: Platform): string {
 
 // ---- what the window shows --------------------------------------------------------------------
 
-export type Section = "channels" | "devices" | "people" | "settings";
+export type Section = "how" | "channels" | "devices" | "people" | "settings";
 export const SECTIONS: { id: Section; title: string }[] = [
+  { id: "how", title: "How To Use It" },
   { id: "channels", title: "Channels" },
   { id: "devices", title: "Devices" },
   { id: "people", title: "People" },
