@@ -1,0 +1,438 @@
+.how-ask {
+  margin: 0 0 -8px;
+}
+
+.how-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 8px;
+}
+
+.how-action {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px 11px 11px;
+  text-align: left;
+  background: var(--sunken);
+  border: 1px solid var(--divider);
+  border-radius: calc(var(--radius) * 1.25);
+}
+
+.how-action:hover {
+  border-color: var(--border);
+}
+
+.how-action .icon {
+  margin-bottom: 4px;
+  color: var(--text-tertiary);
+}
+
+.how-action b {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.how-about {
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: var(--text-tertiary);
+}
+
+.how-action.on {
+  background: var(--raised);
+  border-color: var(--accent);
+}
+
+.how-action.on .icon {
+  color: var(--accent);
+}
+
+.how-action.on b {
+  color: var(--text);
+}
+
+.how-action.on .how-about {
+  color: var(--text-secondary);
+}
+
+.how-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.how-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px 3px 3px;
+  border: 1px solid transparent;
+  border-radius: 99px;
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.how-step .number {
+  width: 20px;
+  height: 20px;
+  font-size: 11px;
+}
+
+.how-step.done {
+  color: var(--text-secondary);
+}
+
+.how-step.on {
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.how-move {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--text-secondary);
+}
+
+.how-move.back .icon {
+  transform: rotate(180deg);
+}
+
+.how-move:disabled {
+  opacity: 0.35;
+}
+
+.how-screens {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  height: 340px;
+}
+
+.how-screen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.how-place {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 5px 2px;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.how-place b {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.how-frame {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--sunken);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.how-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--divider);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.how-head b {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.how-ai {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--background);
+  border: 1px solid var(--border);
+}
+
+.how-ai svg {
+  width: 12px;
+  height: 12px;
+}
+
+.how-idle {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.how-chat {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 9px;
+  padding: 10px 12px;
+  overflow: hidden;
+}
+
+.how-line {
+  flex: none;
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.how-line.you {
+  align-self: flex-end;
+  max-width: 88%;
+  padding: 6px 10px;
+  background: var(--raised);
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+}
+
+.how-line.ai {
+  display: flex;
+  gap: 8px;
+}
+
+.how-line.ai > div {
+  min-width: 0;
+}
+
+.how-line.ai .how-ai {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+}
+
+.how-line.note {
+  padding-left: 28px;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.how-line.notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 12px;
+}
+
+.how-line.new.you,
+.how-line.new.notice,
+.how-line.new.ai .how-ai {
+  border-color: var(--accent);
+}
+
+.how-line.new.note {
+  color: var(--accent);
+}
+
+.how-code {
+  margin-top: 5px;
+  padding: 6px 8px;
+  font: 11px/1.45 var(--mono);
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+
+.how-draft {
+  margin-top: 5px;
+  padding: 7px 9px;
+  font-size: 11.5px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+
+.how-draft b {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 12px;
+}
+
+.how-draft-label {
+  margin-top: 3px;
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.how-url {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 8px;
+  font: 11px var(--mono);
+  color: var(--text-tertiary);
+  background: var(--background);
+  border: 1px solid var(--divider);
+  border-radius: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.how-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  overflow: hidden;
+}
+
+.how-page.center {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.how-page h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.how-button,
+.how-small-button {
+  border: 1px solid var(--border);
+  background: var(--raised);
+  font-size: 12px;
+}
+
+.how-button {
+  min-width: 180px;
+  padding: 6px 12px;
+  border-radius: 7px;
+}
+
+.how-small-button {
+  padding: 3px 10px;
+  border-radius: 6px;
+}
+
+.how-button.primary,
+.how-small-button.primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--brand-text);
+}
+
+.how-press {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.how-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  text-align: left;
+  background: var(--raised);
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+}
+
+.how-tick {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: var(--background);
+}
+
+.how-address {
+  font: 10.5px var(--mono);
+  color: var(--text-tertiary);
+}
+
+.how-done {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--success);
+  color: var(--background);
+}
+
+.how-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--raised);
+  border: 1px solid var(--divider);
+  border-radius: 10px;
+}
+
+.how-caption {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.how-say {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.how-say p {
+  margin: 2px 0 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.how-email {
+  flex: none;
+  max-width: 280px;
+}
+
+@media (max-width: 720px) {
+  .how-screens {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+
+  .how-screen {
+    height: 320px;
+  }
+}

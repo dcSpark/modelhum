@@ -175,7 +175,15 @@ after(async () => {
  * Draws the window in headless Chrome after one action, on a section, and saves the picture
  * under `name` when SHOTS is set. Gives what the action ended with, and the picture.
  */
-async function drawn(who: Machine, token: string, name: string, section: string, action: string[], extra: Record<string, string> = {}): Promise<{ code: number; err: string; seen: Seen; picture: Buffer; text: string }> {
+async function drawn(
+  who: Machine,
+  token: string,
+  name: string,
+  section: string,
+  action: string[],
+  extra: Record<string, string> = {},
+  presses: string[] = [],
+): Promise<{ code: number; err: string; seen: Seen; picture: Buffer; text: string; nav: string[] }> {
   browser ??= launch(chrome!);
   served ??= windowServer();
   const page = await (await browser).open((await served).page(environment(who, token, extra), section, action), { width: 1040, height: 680 });
@@ -183,15 +191,23 @@ async function drawn(who: Machine, token: string, name: string, section: string,
   // The views draw what the model just told them.
   await new Promise((resolve) => setTimeout(resolve, 150));
   const ended = await page.run<{ code: number; err: string; seen: Seen }>("window.__handoff");
+  for (const label of presses) {
+    const pressed = await page.run<boolean>(
+      `(() => { const button = [...document.querySelectorAll("button")].find((one) => one.getAttribute("aria-label") === ${JSON.stringify(label)} || one.textContent.includes(${JSON.stringify(label)})); button?.click(); return button !== undefined; })()`,
+    );
+    assert.ok(pressed, `${name}: a button says ${label}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
   const picture = await page.shot();
   const text = await page.run<string>("document.body.innerText");
+  const nav = await page.run<string[]>(`[...document.querySelectorAll(".sidebar .nav")].map((button) => button.textContent)`);
   assert.deepEqual(page.problems, [], `${name}: the window reported a problem`);
   await page.close();
   if (SHOTS) {
     mkdirSync(SHOTS, { recursive: true });
     writeFileSync(join(SHOTS, `${name}.png`), picture);
   }
-  return { ...ended, picture, text };
+  return { ...ended, picture, text, nav };
 }
 
 async function step(who: Machine, token: string, name: string, action: string, ...values: string[]): Promise<Seen> {
@@ -764,12 +780,29 @@ test("after an update, the app shows what the Handoff plugin asks of the person 
   assert.equal((await press(ana, anaToken(), "show")).notice, "");
 });
 
+test("How To Use It names what each action does, and gives what to paste at its steps", { skip: onlyWithPictures }, async () => {
+  const first = await drawn(ana, anaToken(), "how-set-up", "how", ["show"]);
+  assert.equal(first.code, 0, first.err);
+  for (const name of ["Set up Handoff", "Link two AIs", "Add your other computer", "Add an external contact", "Message a contact"]) assert.ok(first.text.includes(name), `How To Use It offers: ${name}`);
+  assert.match(first.text, /Set up Handoff for me\. Run `curl -fsSL \S+\/install\.sh \| sh`/, "the first step gives the relay's install line");
+
+  const linked = await drawn(ana, anaToken(), "how-link", "how", ["show"], {}, ["Link two AIs"]);
+  assert.ok(linked.text.includes("/create-channel-here"), "linking two AIs starts with /create-channel-here");
+
+  const contact = await drawn(ana, anaToken(), "how-contact", "how", ["show"], {}, ["Add an external contact"]);
+  assert.ok(contact.text.includes("Connect me on Handoff with bob@example.com."), "adding a contact gives the sentence for the AI");
+
+  const answered = await drawn(ana, anaToken(), "how-message", "how", ["show"], {}, ["Message a contact", "Next step", "Next step", "Next step"]);
+  assert.ok(answered.text.includes("Their answer comes back to your session."), "the last step of messaging a contact is the answer");
+});
+
 test("the window draws each section, and the sign-in screen", { skip: onlyWithPictures }, async () => {
-  for (const section of ["channels", "devices", "people", "settings"]) {
-    const { code, err, picture, seen, text } = await drawn(ana, anaToken(), `section-${section}`, section, ["show"]);
+  for (const section of ["how", "channels", "devices", "people", "settings"]) {
+    const { code, err, picture, seen, text, nav } = await drawn(ana, anaToken(), `section-${section}`, section, ["show"]);
     assert.equal(code, 0, `${section}: ${err}`);
     assert.equal(seen.section, section);
     assert.ok(picture.length > 20_000, `${section} is more than an empty window`);
+    assert.equal(nav[0], "How To Use It");
     if (section === "devices") assert.match(text, /Handoff dev/);
   }
   // A run for a picture uses nobody's sign-in, and its sign-in screen says so.
