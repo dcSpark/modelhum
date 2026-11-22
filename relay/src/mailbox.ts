@@ -358,6 +358,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
   const keysChanged = (to: string) => new HttpError(409, "keys_changed", `${to} has other keys than the message was encrypted for; look its keys up again`);
   const channelExpired = () => new HttpError(409, "channel_expired", "the relay has no record of these channel endpoints. Open a new channel with handoff create-channel-here and connect its other session.");
   const threadTaken = () => new HttpError(409, "thread_taken", "a new conversation has a thread id of its own");
+  const expired = () => new HttpError(410, "expired", `the relay keeps a message for ${LIMITS.keepDays} days, and this message is older`);
 
   const routeOf = (owner: AccountId, thread: string): RouteRow | undefined =>
     sql.all<RouteRow>("SELECT first_agent, second_agent, closes_at, peer FROM channel_routes WHERE owner = ? AND thread = ?", owner, thread)[0];
@@ -458,6 +459,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
       if (held.from_account === d.from.account) return { stored: true };
       throw duplicate(d.envelope.id);
     }
+    if (d.at <= oldestKept()) throw expired();
     const known = knownOf(owner);
     if (!known) throw new Error(`the mailbox of ${owner} has no copy of the directory yet`);
     if (!known.contacts.has(d.from.account)) throw notAContact();
@@ -751,7 +753,13 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
       },
       send: (tokenHash, outgoing) => send(owner, tokenHash, outgoing),
       async cleanup() {
-        sql.run("DELETE FROM messages WHERE owner = ? AND created_at <= ?", owner, oldestKept());
+        const before = oldestKept();
+        sql.tx(() => {
+          const late = sql.all<{ call: string }>("SELECT call FROM outbox WHERE owner = ? AND json_extract(call, '$.deliver.at') <= ?", owner, before);
+          for (const { call } of late) refuse(owner, (JSON.parse(call) as { deliver: Delivery }).deliver, replyOf(expired()));
+          sql.run("DELETE FROM outbox WHERE owner = ? AND json_extract(call, '$.deliver.at') <= ?", owner, before);
+          sql.run("DELETE FROM messages WHERE owner = ? AND created_at <= ?", owner, before);
+        });
         notify(owner);
         await outbox.carryAll(owner);
       },

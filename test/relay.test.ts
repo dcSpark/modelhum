@@ -2627,6 +2627,51 @@ test("S-6, S-8: a delivery that cannot be made is tried again by cleanup and arr
   assert.deepEqual(((await call("GET", "/v1/inbox?all=1", { token: bob })).body.messages as { id: string }[]).map((m) => m.id), [id]);
 });
 
+test("S-1, retention: a delivery that waits longer than its message is kept leaves the outbox with the message, and the channel it would join goes as when it is refused", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const lost = unreachable();
+  const sql = sqliteSql(":memory:");
+  const { relay, call, pair, tick } = start({ sql, reachMailboxes: lost.between });
+  const { ana, bob } = await pair();
+  const thread = newId("thr");
+  const joining = { channel: "join", ...(await draft(call, ana, "bob@acme.test", { title: "", body: "waits for 30 days" }, { thread })) };
+  const holding = () => ({
+    records: sql.all("SELECT owner FROM messages WHERE instr(sealed, ?) > 0", joining.sealed.text).length,
+    calls: sql.all("SELECT seq FROM outbox WHERE instr(call, ?) > 0", joining.sealed.text).length,
+  });
+  const channels = async (token: string) => (await call("GET", "/v1/channels", { token })).body.channels;
+  lost.down.add(`deliver ${await accountOf(call, bob)}`);
+  assert.equal((await call("POST", "/v1/messages", { token: ana, body: joining })).body.state, "queued");
+  assert.deepEqual(holding(), { records: 1, calls: 1 });
+
+  tick(LIMITS.keepDays * 86_400_000);
+  await relay.cleanup();
+  assert.deepEqual(holding(), { records: 0, calls: 0 }, "no text of the message is left on the relay");
+  assert.deepEqual(await channels(ana), [], "the delivery that would join the channel did not arrive");
+  lost.down.clear();
+  await relay.cleanup();
+  assert.deepEqual([holding(), await channels(bob)], [{ records: 0, calls: 0 }, []]);
+});
+
+test("S-1, retention: a reader's mailbox does not store a delivery that arrives after its message expired, and what the sender sends next arrives", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const lost = unreachable();
+  const sql = sqliteSql(":memory:");
+  const { call, pair, tick } = start({ sql, reachMailboxes: lost.between });
+  const { ana, bob } = await pair();
+  const expired = await draft(call, ana, "bob@acme.test", { title: "", body: "carried after its 30 days" });
+  lost.down.add(`deliver ${await accountOf(call, bob)}`);
+  assert.equal((await call("POST", "/v1/messages", { token: ana, body: expired })).body.state, "queued");
+
+  tick(LIMITS.keepDays * 86_400_000);
+  lost.down.clear();
+  const next = textField((await sendSealed(call, ana, { to: "bob@acme.test", body: "carried after the one before it" })).body.id);
+  assert.deepEqual(await inboxIds(call, bob), [next]);
+  assert.deepEqual(sql.all<{ owner: string }>("SELECT owner FROM messages WHERE id = ?", expired.envelope.id).map((row) => row.owner), [await accountOf(call, ana)], "only the sender's record, until its cleanup");
+  assert.deepEqual(sql.all("SELECT seq FROM outbox"), []);
+  assert.deepEqual((await call("GET", "/v1/sent?all=1", { token: ana })).body.messages.map((m) => [m.id, m.state]), [[next, "delivered"]]);
+});
+
 test("A-21: a channel that one end closes closes in the other account's mailbox too, also when that call is carried later", async (t) => {
   t.mock.method(console, "error", () => {});
   const lost = unreachable();
