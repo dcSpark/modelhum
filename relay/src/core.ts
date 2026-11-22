@@ -49,6 +49,8 @@ export interface Delivery {
   channel: Outgoing["channel"];
   bytes: number;
   at: number;
+  /** When the two accounts became contacts, in the sender's copy. The reader's mailbox uses it while its own copy of that contact is not there yet (rule S-4). */
+  contactSince?: number;
 }
 
 export type Receipt = { id: string; reader: AccountId } & ({ delivered: number; read: number | null } | { agentRemoved: true });

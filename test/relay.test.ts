@@ -3374,3 +3374,49 @@ test("S-4: a new agent that its account's mailbox does not hold after three trie
   assert.equal((await call("GET", "/v1/me", { token: added.body.token })).body.address, `${ANA}/studio/codex`);
   assert.deepEqual((await agentsOf(call, ana)).map((a) => a.agent), ["main", "codex"]);
 });
+
+test("S-4, S-8: a send from a person who accepted the reader's request for contact arrives while the reader's mailbox waits for its copy of the acceptance", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const lost = unreachable();
+  const afterAnswers: Promise<unknown>[] = [];
+  const { relay, call, join } = start({ reachMailboxes: lost.between, waitUntil: (work) => void afterAnswers.push(work) });
+  const ana = await join(ANA);
+  const bob = await join("bob@acme.test");
+  assert.equal((await call("POST", "/v1/contacts", { token: ana, body: { email: "bob@acme.test" } })).status, 202);
+  await Promise.all(afterAnswers.splice(0));
+  lost.down.add(`copy ${await accountOf(call, ana)}`);
+  assert.equal((await call("POST", "/v1/contacts/accept", { token: bob, body: { email: ANA } })).body.state, "connected");
+
+  const sent = await sendSealed(call, bob, { to: ANA, body: "the first message after the acceptance" });
+  assert.deepEqual([sent.status, sent.body.state, sent.body.error], [201, "queued", undefined]);
+  const id = textField(sent.body.id);
+  assert.deepEqual(await inboxIds(call, ana), [id]);
+  assert.equal((await call("GET", `/v1/messages/${id}`, { token: bob })).body.state, "delivered");
+  assert.equal((await call("GET", `/v1/messages/${id}`, { token: ana })).body.fromAnswer, null, "the reader's mailbox gives the sender's keys once it has the copy");
+
+  await Promise.all(afterAnswers.splice(0));
+  lost.down.clear();
+  await relay.cleanup();
+  assert.equal((await open(call, ana, id)).body, "the first message after the acceptance");
+});
+
+test("S-4, S-8: the reader's mailbox refuses a sender that it has as no contact, also when the reader asked them again after it removed them", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const lost = unreachable();
+  const afterAnswers: Promise<unknown>[] = [];
+  const { call, pair, tick } = start({ reachMailboxes: lost.between, waitUntil: (work) => void afterAnswers.push(work) });
+  const { ana, bob } = await pair();
+  await Promise.all(afterAnswers.splice(0));
+  lost.down.add(`copy ${await accountOf(call, bob)}`);
+  assert.equal((await call("POST", "/v1/contacts/remove", { token: ana, body: { email: "bob@acme.test" } })).status, 200);
+  const send = async () => {
+    const sent = await sendSealed(call, bob, { to: ANA, body: "from a mailbox that still has the reader as a contact" });
+    return [sent.status, sent.body.error];
+  };
+  assert.deepEqual(await send(), [403, "not_a_contact"], "removed");
+
+  tick(60_000);
+  assert.equal((await call("POST", "/v1/contacts", { token: ana, body: { email: "bob@acme.test" } })).status, 202);
+  assert.deepEqual(await send(), [403, "not_a_contact"], "asked again after the removal, and not accepted");
+  assert.deepEqual(await inboxIds(call, ana), []);
+});

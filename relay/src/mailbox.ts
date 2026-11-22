@@ -485,7 +485,9 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
       throw threadTaken();
     }
 
-    const delivery: Delivery = { from: { account: owner, agent: me.agent.id }, to: { account: to.id, agent: agent.id }, sealed, envelope, channel, bytes, at: now() };
+    const delivery: Delivery = {
+      from: { account: owner, agent: me.agent.id }, to: { account: to.id, agent: agent.id }, sealed, envelope, channel, bytes, at: now(), contactSince: me.known.contacts.get(to.id)?.since,
+    };
     const refused = lateRefusal(me, to, agent, envelope);
     if (refused) {
       if (to.id === owner) throw refused;
@@ -509,6 +511,18 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     return recent >= LIMITS.messagesPerDay ? new HttpError(429, "rate_limited", "too many messages today") : null;
   }
 
+  /**
+   * The reader's request for contact to the sender is older than the contact in the sender's copy, so that contact
+   * came from this request, and the reader's copy of it is not here yet (rule S-4). A request that the reader made
+   * again after a removal is newer than the contact that the sender's copy still holds.
+   */
+  function acceptanceOnItsWay(known: Known, d: Delivery): boolean {
+    const { contactSince } = d;
+    if (contactSince === undefined) return false;
+    const sender = parseAddress(d.envelope.from).email;
+    return known.copy.outgoing.some((request) => request.email === sender && request.at <= contactSince);
+  }
+
   function admit(owner: AccountId, d: Delivery): Admission {
     const held = sql.all<{ from_account: string }>("SELECT from_account FROM messages WHERE owner = ? AND id = ?", owner, d.envelope.id)[0];
     if (held) {
@@ -518,7 +532,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     if (d.at <= oldestKept()) throw expired();
     const known = knownOf(owner);
     if (!known) throw new Error(`the mailbox of ${owner} has no copy of the directory yet`);
-    if (!known.contacts.has(d.from.account)) throw notAContact();
+    if (!known.contacts.has(d.from.account) && !acceptanceOnItsWay(known, d)) throw notAContact();
     const me = known.copy.account;
     const address = fullAddressIn(d.envelope.to);
     const agent = reached(me, address.email === me.email ? known.copy.agents : [], address);
