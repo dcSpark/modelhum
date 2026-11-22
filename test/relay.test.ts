@@ -3109,7 +3109,8 @@ test("S-4: a change that the account's own mailbox does not hold after three tri
 test("S-4: the relay answers that an agent or a device is removed only once its account's mailbox refuses their tokens", async (t) => {
   t.mock.method(console, "error", () => {});
   const lost = unreachable();
-  const { relay, call, join } = start({ reachMailboxes: lost.between });
+  const afterAnswers: Promise<unknown>[] = [];
+  const { relay, call, join } = start({ reachMailboxes: lost.between, waitUntil: (work) => void afterAnswers.push(work) });
   const ana = await join(ANA);
   const codex = await addAgent(call, ana, "codex");
   const laptop = await addAgent(call, ana, "main", "laptop");
@@ -3124,6 +3125,7 @@ test("S-4: the relay answers that an agent or a device is removed only once its 
     assert.ok(removed.status !== 200 || !(await works(token)), `${path}: the answer says removed, and the token still works at the mailbox`);
     assert.deepEqual([removed.status, removed.body.error], [503, "change_waits"], path);
   }
+  await Promise.all(afterAnswers);
   lost.down.clear();
   await relay.cleanup();
   assert.deepEqual([await works(codex), await works(laptop)], [false, false]);
