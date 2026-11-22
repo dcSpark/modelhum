@@ -2534,6 +2534,41 @@ test("S-7: a send through the edge is refused in the order it always was: the pr
   assert.deepEqual(await send(ana, "{}"), [400, "bad_sealed"]);
 });
 
+test("S-5, S-7: a send with a bad body to a mailbox that the edge knows gets its body error while the directory cannot be reached, and a token that the mailbox does not know is asked of the directory", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const parts = createParts({ sql: sqliteSql(":memory:") });
+  let directoryDown = false;
+  const directory = {
+    whose: (tokenHash: string) => (directoryDown ? Promise.reject(new Error("the directory cannot be reached")) : parts.directory.whose(tokenHash)),
+    handle: (request: Request) => (directoryDown ? Promise.reject(new Error("the directory cannot be reached")) : parts.directory.handle(request)),
+  };
+  const [edge, fresh] = [createEdge(directory, parts.mailboxes), createEdge(directory, parts.mailboxes)];
+  const call = async (method: string, path: string, token: string, body?: string, { account = undefined as string | undefined, through = edge } = {}) => {
+    const headers = { ...PROTOCOL_HEADER, authorization: `Bearer ${token}`, ...(account === undefined ? {} : { "handoff-account": account }) };
+    const response = await through.handle(new Request(`https://relay.test${path}`, { method, headers, body }));
+    return { status: response.status, body: (await response.json()) as Fields };
+  };
+  const send = async (token: string, body: string, options: Parameters<typeof call>[4] = {}) => {
+    const answer = await call("POST", "/v1/messages", token, body, options);
+    return [answer.status, answer.body.error];
+  };
+  const made = (await (await edge.handle(new Request("https://relay.test/v1/accounts", { method: "POST", headers: PROTOCOL_HEADER, body: JSON.stringify({ email: ANA, device: "studio", machine: machineOf("studio") }) }))).json()) as { id: string; token: string };
+  const tooLarge = JSON.stringify({ sealed: { text: "x".repeat(LIMITS.requestBytes) } });
+  assert.equal((await call("GET", "/v1/me", made.token)).status, 200);
+
+  directoryDown = true;
+  assert.deepEqual(await send(made.token, "not JSON"), [400, "bad_json"], "a token that the edge remembers");
+  assert.deepEqual(await send(made.token, tooLarge), [413, "too_large"]);
+  assert.deepEqual(await send(made.token, "{}", { account: made.id, through: fresh }), [400, "bad_sealed"], "a token whose account the client names");
+
+  directoryDown = false;
+  const codex = textField((await call("POST", "/v1/agents", made.token, JSON.stringify({ device: "studio", agent: "codex", machine: machineOf("studio") }))).body.token);
+  assert.equal((await call("GET", "/v1/me", codex)).status, 200);
+  assert.equal((await call("POST", "/v1/agents/remove", made.token, JSON.stringify({ device: "studio", agent: "codex" }))).status, 200);
+  assert.deepEqual(await send(codex, "not JSON"), [401, "unauthorized"], "a removed token that the edge remembers");
+  assert.deepEqual(await send(`hk_${"A".repeat(43)}`, "not JSON", { account: made.id }), [401, "unauthorized"], "a token that no mailbox knows, in a named account");
+});
+
 function unreachable() {
   const down = new Set<string>();
   const between = (mailboxes: Mailboxes): Mailboxes => ({

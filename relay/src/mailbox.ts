@@ -799,6 +799,9 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
           return json(reply.status, reply.body);
         }
       },
+      async knows(tokenHash) {
+        return knownOf(owner)?.byToken.has(tokenHash) ?? false;
+      },
       async watch(_request, tokenHash) {
         try {
           return openSocket(authenticate(owner, tokenHash), tokenHash);

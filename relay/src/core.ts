@@ -116,6 +116,8 @@ export interface Mailbox {
   receipts(batch: Receipt[]): Promise<void>;
   channel(change: ChannelChange): Promise<void>;
   handle(request: Request, tokenHash: string): Promise<Response>;
+  /** Whether the token is one of this account's agents in its copy, which decides for the edge (rule S-5). */
+  knows(tokenHash: string): Promise<boolean>;
   /** An agent's socket. Only a host's upgrade path asks for one (rule S-12). */
   watch(request: Request, tokenHash: string): Promise<Response>;
   send(tokenHash: string, outgoing: Outgoing): Promise<Reply>;

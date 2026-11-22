@@ -67,6 +67,7 @@ function mailboxObjects(env: Env): Mailboxes {
         receipts: (batch: Receipt[]) => stub.receipts(batch),
         channel: (change: ChannelChange) => stub.channel(change),
         handle: (request: Request, tokenHash: string) => stub.handle(request, tokenHash),
+        knows: (tokenHash: string) => stub.knows(tokenHash),
         watch(request: Request, tokenHash: string) {
           const headers = new Headers(request.headers);
           headers.set(TOKEN_HASH_HEADER, tokenHash);
@@ -232,6 +233,10 @@ export class MailboxObject extends DurableObject<Env> implements MailboxCalls {
 
   handle(request: Request, tokenHash: string) {
     return this.mailbox.handle(request, tokenHash);
+  }
+
+  knows(tokenHash: string) {
+    return this.mailbox.knows(tokenHash);
   }
 
   send(tokenHash: string, outgoing: Outgoing) {
