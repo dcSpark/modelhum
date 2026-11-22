@@ -80,29 +80,33 @@ function mailboxObjects(env: Env): Mailboxes {
 }
 
 export class RelayObject extends DurableObject<Env> implements DirectoryCalls {
-  private readonly directory: ReturnType<typeof createDirectory>;
-  private readonly stored: StoredRows;
+  private directory!: ReturnType<typeof createDirectory>;
+  private stored!: StoredRows;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     const sql = sqlOf(ctx);
-    prepareDirectory(sql);
-    this.stored = storedMailboxes(sql);
-    this.directory = createDirectory(
-      {
-        sql,
-        waitUntil: (work) => ctx.waitUntil(work),
-        joinCode: set(env.HANDOFF_JOIN_CODE),
-        publicUrl: set(env.HANDOFF_PUBLIC_URL),
-        installCommand: set(env.HANDOFF_INSTALL_COMMAND),
-        installScript,
-        windowsInstallScript,
-        downloads: env.DOWNLOADS !== undefined,
-        version: set(env.HANDOFF_RELAY_VERSION),
-        clerk: set(env.HANDOFF_CLERK_PUBLISHABLE_KEY) ? clerkFromPublishableKey(env.HANDOFF_CLERK_PUBLISHABLE_KEY!, set(env.HANDOFF_CLERK_AUDIENCE)) : undefined,
-      },
-      mailboxObjects(env),
-    );
+    void ctx.blockConcurrencyWhile(async () => {
+      // Writes with no await between them are one transaction: https://developers.cloudflare.com/durable-objects/best-practices/rules-of-durable-objects/
+      // So each step is stored before the next, and a reset of the object, for its CPU time or for the 30 seconds of blockConcurrencyWhile, keeps the steps done.
+      while (!prepareDirectory(sql, 1)) await ctx.storage.sync();
+      this.stored = storedMailboxes(sql);
+      this.directory = createDirectory(
+        {
+          sql,
+          waitUntil: (work) => ctx.waitUntil(work),
+          joinCode: set(env.HANDOFF_JOIN_CODE),
+          publicUrl: set(env.HANDOFF_PUBLIC_URL),
+          installCommand: set(env.HANDOFF_INSTALL_COMMAND),
+          installScript,
+          windowsInstallScript,
+          downloads: env.DOWNLOADS !== undefined,
+          version: set(env.HANDOFF_RELAY_VERSION),
+          clerk: set(env.HANDOFF_CLERK_PUBLISHABLE_KEY) ? clerkFromPublishableKey(env.HANDOFF_CLERK_PUBLISHABLE_KEY!, set(env.HANDOFF_CLERK_AUDIENCE)) : undefined,
+        },
+        mailboxObjects(env),
+      );
+    });
   }
 
   fetch(request: Request): Promise<Response> {

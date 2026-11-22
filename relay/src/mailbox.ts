@@ -74,9 +74,6 @@ const UNDELIVERED = {
   refusedAs: (refusal: Refusal) => String(refusal.body.error ?? refusal.status),
 } as const;
 
-/** The owner of a row from before records had owners, until giveRecordsOwners gives it one. */
-const NO_OWNER = "NULL";
-
 /** The peer of a channel's route when both its agents are the owner's. */
 const NO_PEER = null;
 
@@ -150,26 +147,64 @@ export const nothingNewFor = (known: KnownInbox, now: InboxNow): boolean =>
   (now.revision !== undefined && known.revision !== null ? now.revision === known.revision : known.unread !== null ? now.unread === known.unread : now.unread === 0) &&
   now.requests === known.requests;
 
-export function giveRecordsOwners(sql: Sql): void {
+/** The messages of a relay from before records had owners, while they wait for their owners. */
+const BEFORE_OWNERS = "messages_before_owners";
+
+/**
+ * A message between two accounts from before records had owners keeps one row, its reader's record. Its sender's record
+ * is named here and made from that row: by giveSendersRecords where one database holds every mailbox, and on Cloudflare
+ * by the move of the sender's mailbox.
+ */
+const SENDER_RECORDS_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS sender_records (owner TEXT NOT NULL, id TEXT NOT NULL, reader TEXT NOT NULL, PRIMARY KEY (owner, id))`,
+  `CREATE INDEX IF NOT EXISTS sender_records_of_readers ON sender_records (reader, id)`,
+];
+
+/** Each step frees the rows it moved before the next one stores more, so the upgrade needs room for one step more than the messages. */
+const UPGRADE_STEP_ROWS = 100;
+
+/** Runs at most `steps` steps, each in one transaction, and says whether every row has its owner. A start after a stop goes on from there. */
+export function giveRecordsOwners(sql: Sql, steps = Infinity): boolean {
   const has = (query: string) => olderRelayLeft(sql, query);
-  const holdsMessages = has("SELECT id FROM messages LIMIT 1");
-  const old = {
-    messages: holdsMessages && !has("SELECT owner FROM messages LIMIT 1"),
-    routes: has("SELECT thread FROM channel_routes LIMIT 1") && !has("SELECT owner FROM channel_routes LIMIT 1"),
-  };
-  sql.tx(() => {
-    if (old.messages) {
-      sql.run("ALTER TABLE messages RENAME TO messages_before_owners");
+  if (has("SELECT id FROM messages LIMIT 1") && !has("SELECT owner FROM messages LIMIT 1")) {
+    sql.tx(() => {
+      sql.run(`ALTER TABLE messages RENAME TO ${BEFORE_OWNERS}`);
       sql.run(MESSAGES_TABLE);
-      sql.run(`INSERT INTO messages (owner, ${MESSAGE_COLUMNS}) SELECT ${NO_OWNER}, ${MESSAGE_COLUMNS} FROM messages_before_owners`);
-      sql.run("DROP TABLE messages_before_owners");
+      for (const statement of SENDER_RECORDS_SCHEMA) sql.run(statement);
+    });
+  }
+  const moveStep = () => {
+    const last = sql.all<{ last: number | null }>(`SELECT MAX(rowid) AS last FROM (SELECT rowid FROM ${BEFORE_OWNERS} ORDER BY rowid LIMIT ${UPGRADE_STEP_ROWS})`)[0]!.last;
+    if (last === null) {
+      sql.run(`DROP TABLE ${BEFORE_OWNERS}`);
+      return;
     }
-    if (holdsMessages) {
-      sql.run(`INSERT OR IGNORE INTO messages (owner, ${MESSAGE_COLUMNS}) SELECT from_account, ${MESSAGE_COLUMNS} FROM messages WHERE owner IS ${NO_OWNER} AND from_account != to_account`);
-      sql.run(`UPDATE OR IGNORE messages SET owner = to_account WHERE owner IS ${NO_OWNER}`);
-      sql.run(`DELETE FROM messages WHERE owner IS ${NO_OWNER}`);
+    sql.run(`INSERT INTO messages (rowid, owner, ${MESSAGE_COLUMNS}) SELECT rowid, to_account, ${MESSAGE_COLUMNS} FROM ${BEFORE_OWNERS} WHERE rowid <= ?`, last);
+    sql.run(`INSERT INTO sender_records (owner, id, reader) SELECT from_account, id, to_account FROM ${BEFORE_OWNERS} WHERE rowid <= ? AND from_account != to_account`, last);
+    sql.run(`DELETE FROM ${BEFORE_OWNERS} WHERE rowid <= ?`, last);
+  };
+  type Ownerless = Pick<MessageRow, "id" | "from_account" | "to_account"> & { rowid: number };
+  const ownerStep = (rows: Ownerless[]) => {
+    for (const statement of SENDER_RECORDS_SCHEMA) sql.run(statement);
+    for (const { rowid, id, from_account, to_account } of rows) {
+      if (from_account !== to_account) {
+        sql.run("INSERT OR IGNORE INTO sender_records (owner, id, reader) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM messages WHERE owner = ? AND id = ?)", from_account, id, to_account, from_account, id);
+      }
+      sql.run("UPDATE OR IGNORE messages SET owner = to_account WHERE rowid = ?", rowid);
+      sql.run("DELETE FROM messages WHERE rowid = ? AND owner IS NULL", rowid);
     }
-    if (old.routes) {
+  };
+  if (has("SELECT owner FROM messages LIMIT 1")) {
+    for (let step = 0; ; step++) {
+      const moving = has(`SELECT id FROM ${BEFORE_OWNERS} LIMIT 1`);
+      const ownerless = moving ? [] : sql.all<Ownerless>(`SELECT rowid, id, from_account, to_account FROM messages WHERE owner IS NULL LIMIT ${UPGRADE_STEP_ROWS}`);
+      if (!moving && ownerless.length === 0) break;
+      if (step === steps) return false;
+      sql.tx(() => (moving ? moveStep() : ownerStep(ownerless)));
+    }
+  }
+  if (has("SELECT thread FROM channel_routes LIMIT 1") && !has("SELECT owner FROM channel_routes LIMIT 1")) {
+    sql.tx(() => {
       sql.run("ALTER TABLE channel_routes RENAME TO channel_routes_before_owners");
       sql.run(ROUTES_TABLE);
       for (const [owner, peer] of [["a", "b"], ["b", "a"]]) {
@@ -180,8 +215,26 @@ export function giveRecordsOwners(sql: Sql): void {
         );
       }
       sql.run("DROP TABLE channel_routes_before_owners");
-    }
-  });
+    });
+  }
+  return true;
+}
+
+/** Where one database holds every mailbox (S-9), each sender's record that giveRecordsOwners named becomes a row of its own, in steps. */
+export function giveSendersRecords(sql: Sql): void {
+  if (!olderRelayLeft(sql, "SELECT owner FROM sender_records LIMIT 1")) return;
+  for (let done = false; !done; ) {
+    done = sql.tx(() => {
+      const named = sql.all<{ owner: string; id: string; reader: string }>(`SELECT owner, id, reader FROM sender_records LIMIT ${UPGRADE_STEP_ROWS}`);
+      for (const { owner, id, reader } of named) {
+        sql.run(`INSERT OR IGNORE INTO messages (owner, ${MESSAGE_COLUMNS}) SELECT ?, ${MESSAGE_COLUMNS} FROM messages WHERE owner = ? AND id = ?`, owner, reader, id);
+        sql.run("DELETE FROM sender_records WHERE owner = ? AND id = ?", owner, id);
+      }
+      if (named.length > 0) return false;
+      sql.run("DROP TABLE sender_records");
+      return true;
+    });
+  }
 }
 
 export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLaterThan = () => {} }: MailboxOptions): MailboxStore {

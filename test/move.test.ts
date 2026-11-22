@@ -9,6 +9,7 @@ import { createEdge } from "../relay/src/edge.ts";
 import { createMailboxes, type MailboxStore } from "../relay/src/mailbox.ts";
 import { eachMovedOnce, moveMailbox, movedFirst, moveSome, storedMailboxes, type StoredMailboxes } from "../relay/src/move.ts";
 import { localRelay, sqliteSql } from "../relay/src/node.ts";
+import { createParts } from "../relay/src/parts.ts";
 import { socketWatchers } from "../relay/src/websocket.ts";
 import { b64, keysBody, messageBody } from "./load.ts";
 
@@ -133,6 +134,12 @@ before(async () => {
 
 after(() => rmSync(folder, { recursive: true, force: true }));
 
+const emptyMailbox = () => {
+  const sql = sqliteSql(":memory:");
+  createMailboxes({ sql, now: Date.now, maxWaitMs: 1000, peers: () => ({ of: () => assert.fail("a move calls no mailbox") }), watchers: socketWatchers() });
+  return sql;
+};
+
 let copies = 0;
 const copyOfStage2 = (): Sql & { close(): void } => {
   const path = join(folder, `copy-${++copies}.db`);
@@ -194,11 +201,6 @@ test("stage 3: a move that stops goes on from the page after the last one it sto
   const { ana, bob } = people;
   const before = rowsOf(dir, ana.id);
   const stored = storedMailboxes(dir, { pageRows: 10 });
-  const emptyMailbox = () => {
-    const sql = sqliteSql(":memory:");
-    createMailboxes({ sql, now: Date.now, maxWaitMs: 1000, peers: () => ({ of: () => assert.fail("a move calls no mailbox") }), watchers: socketWatchers() });
-    return sql;
-  };
   const mailbox = emptyMailbox();
   const pulled: string[] = [];
   let pagesLeft = 0;
@@ -425,4 +427,90 @@ test("S-9, S-11: each query of a mailbox object names its account, and none read
   assert.ok([...directoryQueries.seen.keys()].some((query) => /^DELETE FROM messages/.test(query)), "the queries of the move are among them");
   assert.deepEqual(scans, []);
   dir.close();
+});
+
+const RECORD = "owner, id, thread, from_account, to_account, title, body, re, bytes, created_at, delivered_at, read_at, from_agent, to_agent, sealed, envelope, undelivered";
+const recordsOf = (sql: Sql, account: string) => sql.all<Record<string, SqlValue>>(`SELECT ${RECORD} FROM messages WHERE owner = ? ORDER BY id`, account).map((row) => ({ ...row }));
+const pagesInUse = (sql: Sql) => sql.all<{ n: number }>("SELECT (SELECT page_count FROM pragma_page_count) - (SELECT freelist_count FROM pragma_freelist_count) AS n")[0]!.n;
+const roomOf = (sql: Sql, pages: number) => sql.run(`PRAGMA max_page_count = ${Math.ceil(pages)}`);
+
+/** Only the messages of a relay from before records had owners. Three accounts write as many messages to themselves as to one other account each, and a fourth writes only to another account. */
+function relayFromBeforeOwners(messages: number) {
+  const sql = sqliteSql(":memory:");
+  sql.run(`CREATE TABLE messages (
+     id TEXT PRIMARY KEY, thread TEXT NOT NULL, from_account TEXT NOT NULL, to_account TEXT NOT NULL,
+     title TEXT NOT NULL, body TEXT NOT NULL, re TEXT, bytes INTEGER NOT NULL,
+     created_at INTEGER NOT NULL, delivered_at INTEGER, read_at INTEGER,
+     from_agent TEXT, to_agent TEXT, sealed TEXT, envelope TEXT)`);
+  const accounts = Array.from({ length: 8 }, (_, i) => `acc_${String(i).padStart(26, "0")}` as AccountId);
+  const at = Date.now();
+  sql.tx(() => {
+    for (let i = 0; i < messages; i++) {
+      const from = accounts[i % 4]!;
+      const to = i % 8 < 4 && i % 4 !== 3 ? from : accounts[4 + (i % 4)]!;
+      sql.run(
+        "INSERT INTO messages VALUES (?, ?, ?, ?, '', '', NULL, 6000, ?, ?, ?, 'agt_from', 'agt_to', ?, ?)",
+        `msg_${String(i).padStart(26, "0")}`, `thr_${String(i % 16).padStart(26, "0")}`, from, to, at - i, at - i, i % 3 === 0 ? at : null, b64(6000), JSON.stringify({ n: i }),
+      );
+    }
+  });
+  const rows = sql.all<Record<string, SqlValue>>(`SELECT ${RECORD.replace("owner, ", "").replace(", undelivered", "")} FROM messages ORDER BY id`);
+  const recordsFor = (account: AccountId) => rows.filter((row) => row.to_account === account || row.from_account === account).map((row) => ({ owner: account, ...row, undelivered: null }));
+  return { sql, accounts, pages: pagesInUse(sql), recordsFor, between: rows.filter((row) => row.from_account !== row.to_account).length };
+}
+
+test("upgrade: a relay from before records had owners gives them owners and second records in steps, needs little more room than it holds after, and goes on where it stopped", () => {
+  const messages = 1200;
+  const { sql, accounts, pages, recordsFor, between } = relayFromBeforeOwners(messages);
+  const heldAfter = pages * (1 + between / messages);
+  roomOf(sql, heldAfter * 1.15);
+  let steps = 0;
+  const stopping: Sql = { all: (q, ...p) => sql.all(q, ...p), run: (q, ...p) => sql.run(q, ...p), tx: (fn) => (++steps === 3 && assert.fail("the relay stopped"), sql.tx(fn)) };
+  assert.throws(() => createParts({ sql: stopping }), /the relay stopped/);
+  const waiting = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM messages_before_owners")[0]!.n;
+  assert.ok(waiting > 0 && waiting < messages, `the steps before the stop are kept, and ${waiting} of ${messages} messages wait`);
+
+  roomOf(sql, pages * 1.25);
+  assert.throws(() => createParts({ sql }), /database or disk is full/, "the second records do not fit");
+  const senders = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM sender_records")[0]!.n;
+  assert.ok(senders > 0 && senders < between, `the steps before the disk was full are kept, and ${senders} of ${between} second records wait`);
+
+  roomOf(sql, heldAfter * 1.15);
+  createParts({ sql });
+  for (const account of accounts) assert.deepEqual(recordsOf(sql, account), recordsFor(account), account);
+  assert.equal(sql.all("SELECT name FROM sqlite_master WHERE name IN ('messages_before_owners', 'sender_records')").length, 0);
+});
+
+test("stage 3: over a relay from before records had owners, the directory keeps one record of each message, and a sender's mailbox makes its own at its move, so the directory needs little more room than the messages", async () => {
+  const { sql: dir, accounts, pages, recordsFor } = relayFromBeforeOwners(1200);
+  roomOf(dir, pages * 1.15);
+  prepareDirectory(dir);
+  const directoryQueries = recording();
+  const stored = storedMailboxes(directoryQueries.record(dir));
+  const fewer = storedMailboxes(dir, { pageRows: 10 });
+  const mailboxes = new Map(accounts.map((account) => [account, emptyMailbox()]));
+  const move = (account: AccountId, from: StoredMailboxes = stored) => moveMailbox(mailboxes.get(account)!, account, from);
+  const [a0, a1, a2, a3, a4, a5, a6, a7] = accounts as [AccountId, AccountId, AccountId, AccountId, AccountId, AccountId, AccountId, AccountId];
+  await move(a4);
+  await move(a5);
+  await move(a0);
+  await move(a1);
+  let pagesLeft = 2;
+  const reset: StoredMailboxes = { page: async (account, from) => (pagesLeft-- === 0 && assert.fail("the mailbox object was reset"), fewer.page(account, from)), release: fewer.release };
+  await assert.rejects(move(a2, reset), /reset/);
+  await move(a6);
+  await move(a2, fewer);
+  assert.ok(fewer.unmoved(accounts.length).includes(a3), "the hourly cleanup finds an account whose only rows are its records as a sender");
+  await move(a3);
+  await move(a7);
+  for (const account of accounts) assert.deepEqual(recordsOf(mailboxes.get(account)!, account), recordsFor(account), account);
+  assert.deepEqual(["messages", "sender_records"].map((table) => dir.all<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`)[0]!.n), [0, 0], "the directory holds no row");
+
+  const ran = (pattern: RegExp) => [...directoryQueries.seen.keys()].some((query) => pattern.test(query));
+  assert.deepEqual([ran(/FROM sender_records s JOIN messages m/), ran(/^UPDATE OR IGNORE messages SET owner/)], [true, true], "the queries that give a sender its records are among them");
+  const probe = /^SELECT \w+ FROM \w+ LIMIT 1$/;
+  const scans = [...directoryQueries.seen]
+    .filter(([query]) => !probe.test(query))
+    .flatMap(([query, { sql, params }]) => sql.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, ...params).filter((step) => step.detail.startsWith("SCAN")).map((step) => `${step.detail} <- ${query}`));
+  assert.deepEqual(scans, []);
 });

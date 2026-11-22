@@ -52,11 +52,27 @@ export interface StoredRows extends StoredMailboxes {
   unmoved(limit: number): AccountId[];
 }
 
+/** A sender's record that the directory keeps only as its reader's row (see sender_records in mailbox.ts): that row, with the sender as its owner. */
+const SENDER_RECORD = TABLES.find(({ name }) => name === "messages")!.columns.map((column) => (column === "owner" ? "s.owner AS owner" : `m.${column} AS ${column}`)).join(", ");
+const SENDER_RECORDS = "sender_records s JOIN messages m ON m.owner = s.reader AND m.id = s.id WHERE s.owner = ?";
+
 export function storedMailboxes(sql: Sql, { pageRows = PAGE_ROWS, releaseRows = RELEASE_ROWS } = {}): StoredRows {
   const kept = new Set<MovedTable>(TABLES.filter(({ name }) => olderRelayLeft(sql, `SELECT owner FROM ${name} LIMIT 1`)).map(({ name }) => name));
+  const sendersWait = olderRelayLeft(sql, "SELECT owner FROM sender_records LIMIT 1");
   const checked = (account: AccountId) => {
     if (!ACCOUNT_ID.test(account)) throw new Error(`no mailbox is moved for ${account}`);
     return account;
+  };
+  const rowsOf = (account: AccountId, { name, key, columns }: (typeof TABLES)[number], after: SqlValue[], room: number): Row[] => {
+    const own = kept.has(name) ? sql.all<Row>(`SELECT ${columns.join(", ")} FROM ${name} WHERE owner = ? ${after.length > 0 ? `AND ${key} > ?` : ""} ORDER BY ${key} LIMIT ${room}`, account, ...after) : [];
+    if (name !== "messages" || !sendersWait) return own;
+    const senders = sql.all<Row>(`SELECT ${SENDER_RECORD} FROM ${SENDER_RECORDS} ${after.length > 0 ? "AND s.id > ?" : ""} ORDER BY s.id LIMIT ${room}`, account, ...after);
+    return [...own, ...senders].sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1)).slice(0, room);
+  };
+  const heldFor = (account: AccountId) => {
+    const held = countsOf(sql, account, kept);
+    if (sendersWait) held.messages += sql.all<{ n: number }>(`SELECT COUNT(*) AS n FROM ${SENDER_RECORDS}`, account)[0]!.n;
+    return held;
   };
   return {
     async page(account, from) {
@@ -67,25 +83,34 @@ export function storedMailboxes(sql: Sql, { pageRows = PAGE_ROWS, releaseRows = 
       while (cursor && room > 0) {
         const at = TABLES.findIndex(({ name }) => name === cursor!.table);
         if (at < 0) throw new Error(`no table ${cursor.table} is moved`);
-        const { name, key, columns }: (typeof TABLES)[number] = TABLES[at]!;
-        const after = cursor.after === null ? [] : [cursor.after];
-        const rows: Row[] = kept.has(name)
-          ? sql.all<Row>(`SELECT ${columns.join(", ")} FROM ${name} WHERE owner = ? ${after.length > 0 ? `AND ${key} > ?` : ""} ORDER BY ${key} LIMIT ${room}`, account, ...after)
-          : [];
-        if (rows.length > 0) pieces.push({ table: name, rows });
+        const table: (typeof TABLES)[number] = TABLES[at]!;
+        const rows = rowsOf(account, table, cursor.after === null ? [] : [cursor.after], room);
+        if (rows.length > 0) pieces.push({ table: table.name, rows });
         room -= rows.length;
-        cursor = room === 0 ? { table: name, after: rows.at(-1)![key]! } : at + 1 < TABLES.length ? { table: TABLES[at + 1]!.name, after: null } : null;
+        cursor = room === 0 ? { table: table.name, after: rows.at(-1)![table.key]! } : at + 1 < TABLES.length ? { table: TABLES[at + 1]!.name, after: null } : null;
       }
-      return { pieces, next: cursor, held: cursor === null ? countsOf(sql, account, kept) : null };
+      return { pieces, next: cursor, held: cursor === null ? heldFor(account) : null };
     },
     async release(account) {
       checked(account);
-      for (const name of kept) sql.run(`DELETE FROM ${name} WHERE rowid IN (SELECT rowid FROM ${name} WHERE owner = ? LIMIT ${releaseRows})`, account);
-      return [...kept].every((name) => sql.all(`SELECT owner FROM ${name} WHERE owner = ? LIMIT 1`, account).length === 0);
+      return sql.tx(() => {
+        if (sendersWait) {
+          const waiting = sql.all<{ owner: AccountId; id: string }>(`SELECT owner, id FROM sender_records WHERE reader = ? LIMIT ${releaseRows}`, account);
+          for (const { owner, id } of waiting) {
+            sql.run("UPDATE OR IGNORE messages SET owner = ? WHERE owner = ? AND id = ?", owner, account, id);
+            sql.run("DELETE FROM sender_records WHERE owner = ? AND id = ?", owner, id);
+          }
+          if (waiting.length === releaseRows) return false;
+          sql.run(`DELETE FROM sender_records WHERE rowid IN (SELECT rowid FROM sender_records WHERE owner = ? LIMIT ${releaseRows})`, account);
+        }
+        for (const name of kept) sql.run(`DELETE FROM ${name} WHERE rowid IN (SELECT rowid FROM ${name} WHERE owner = ? LIMIT ${releaseRows})`, account);
+        const left = sendersWait ? [...kept, "sender_records"] : [...kept];
+        return left.every((name) => sql.all(`SELECT owner FROM ${name} WHERE owner = ? LIMIT 1`, account).length === 0);
+      });
     },
     unmoved(limit) {
       const found = new Set<AccountId>();
-      for (const name of kept) {
+      for (const name of sendersWait ? [...kept, "sender_records"] : kept) {
         for (const { owner } of sql.all<{ owner: AccountId }>(`SELECT DISTINCT owner FROM ${name} WHERE owner != ? LIMIT ${limit}`, DIRECTORY)) {
           if (found.size < limit && ACCOUNT_ID.test(owner)) found.add(owner);
         }

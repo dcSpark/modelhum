@@ -41,6 +41,8 @@ declare module "cloudflare:workers" {
     readonly storage: {
       readonly sql: { exec(query: string, ...bindings: (string | number | null)[]): SqlStorageCursor };
       transactionSync<T>(closure: () => T): T;
+      /** Resolves once the writes made before it are stored. */
+      sync(): Promise<void>;
       getAlarm(): Promise<number | null>;
       setAlarm(scheduledTime: number): Promise<void>;
     };

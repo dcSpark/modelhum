@@ -269,7 +269,8 @@ function settleDefaults(sql: Sql, account: string): void {
   for (const agent of devices) sql.run("UPDATE agents SET device_default = 1 WHERE id = ?", agent.id);
 }
 
-export function prepareDirectory(sql: Sql): void {
+/** Says whether the database is ready. With a number of steps, it runs at most that many steps of giveRecordsOwners. */
+export function prepareDirectory(sql: Sql, steps = Infinity): boolean {
   const has = (query: string) => olderRelayLeft(sql, query);
 
   const holdsMessages = has("SELECT id FROM messages LIMIT 1");
@@ -321,7 +322,7 @@ export function prepareDirectory(sql: Sql): void {
       }
     });
   }
-  giveRecordsOwners(sql);
+  return giveRecordsOwners(sql, steps);
 }
 
 export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Directory & { cleanup(): Promise<void> } {
