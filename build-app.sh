@@ -18,7 +18,7 @@
 #
 # On macOS, HANDOFF_SIGNING_IDENTITY names a Developer ID Application certificate in the keychain,
 # such as "Developer ID Application: Example Inc (ABCDE12345)". With it the app is signed for
-# distribution, and notarize-app.sh can then have Apple notarize it. Without it the app gets a
+# distribution, and notarize.sh can then have Apple notarize it. Without it the app gets a
 # local signature, which is enough to run and test it on the machine that built it.
 #
 # Building opens nothing. Starting what it built does, so an agent never starts it on a
