@@ -225,10 +225,23 @@
   background: hsl(187 100% 55%);
 }
 
-/* ---- the example: a picture of the screen where the person does the step ---- */
+/* ---- the screen of a step: one chat or page, as the person sees it then ---- */
 
-.how-example {
+.how-screen {
   margin: 16px 0 0;
+}
+
+.how-where {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.how-frame {
   overflow: hidden;
   background: var(--sunken);
   border: 1px solid var(--border);
@@ -240,9 +253,8 @@
   align-items: center;
   gap: 8px;
   padding: 8px 11px;
-  background: var(--raised);
   border-bottom: 1px solid var(--divider);
-  font-size: 12px;
+  font-size: 12.5px;
   white-space: nowrap;
 }
 
@@ -252,18 +264,6 @@
 
 .how-head svg {
   color: var(--text-secondary);
-}
-
-.how-place {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--text-tertiary);
-}
-
-.how-label {
-  margin-left: auto;
-  font-size: 11px;
-  color: var(--text-tertiary);
 }
 
 .how-ai {
@@ -285,8 +285,8 @@
 .how-chat {
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  padding: 12px 14px 14px;
+  gap: 10px;
+  padding: 14px 14px 16px;
 }
 
 .how-line {
@@ -297,26 +297,33 @@
 
 .how-line.you {
   align-self: flex-end;
-  max-width: 86%;
-  padding: 6px 10px;
+  max-width: 82%;
+  padding: 7px 11px;
   background: var(--raised);
   border: 1px solid var(--divider);
-  border-radius: 8px;
+  border-radius: 9px;
 }
 
 .how-line.ai {
   display: flex;
-  gap: 8px;
+  gap: 9px;
 }
 
 .how-line.ai > div {
   min-width: 0;
+  padding-top: 1px;
 }
 
 .how-line.ai .how-ai {
   width: 20px;
   height: 20px;
   border-radius: 5px;
+}
+
+.how-line.note {
+  padding-left: 29px;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
 }
 
 .how-line.notice {
@@ -330,39 +337,48 @@
   font-size: 12px;
 }
 
-.how-typed {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 8px 8px 11px;
-  font: 12px var(--mono);
-  background: var(--background);
-  border: 1px solid hsl(187 55% 30%);
-  border-radius: 8px;
+/* What this step adds to the chat. Lines from before it keep the plain look. */
+.how-line.now.you,
+.how-line.now.notice,
+.how-line.now.ai .how-ai {
+  border-color: var(--accent);
 }
 
-.how-prompt {
+.how-line.now.note {
   color: var(--accent);
-  font-weight: 700;
 }
 
-.how-typed-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.how-enter {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 24px;
-  height: 20px;
+.how-code {
+  margin-top: 5px;
+  padding: 6px 8px;
+  font: 11px/1.45 var(--mono);
+  background: var(--background);
   border: 1px solid var(--border);
-  border-radius: 5px;
-  color: var(--text-secondary);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+
+.how-draft {
+  margin: 5px 0;
+  padding: 7px 9px;
+  font-size: 11.5px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+
+.how-draft b {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 12px;
+}
+
+.how-draft-label {
+  margin-top: 3px;
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
 }
 
 .how-page {
