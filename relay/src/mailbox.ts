@@ -22,6 +22,9 @@ const MAILBOX_SCHEMA = [
   `CREATE INDEX IF NOT EXISTS messages_inbox ON messages (owner, to_account, read_at, created_at)`,
   `CREATE INDEX IF NOT EXISTS messages_sent ON messages (owner, from_account, created_at)`,
   `CREATE INDEX IF NOT EXISTS messages_threads ON messages (owner, thread)`,
+  // The mail that legacyMail gives to the default agent. With (owner, to_account) as its only columns, SQLite's planner
+  // chose messages_inbox for that update, which reads each unread message of the account. The test of rule S-11 measures it.
+  `CREATE INDEX IF NOT EXISTS messages_unassigned ON messages (owner, to_account, to_agent, read_at) WHERE to_agent IS NULL AND read_at IS NULL`,
   `CREATE TABLE IF NOT EXISTS copies (owner TEXT PRIMARY KEY, version INTEGER NOT NULL, copy TEXT NOT NULL)`,
   ...OUTBOX_SCHEMA,
 ];
