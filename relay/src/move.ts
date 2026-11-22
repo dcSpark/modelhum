@@ -15,8 +15,9 @@ export type MovedTable = (typeof TABLES)[number]["name"];
 
 type Row = Record<string, SqlValue>;
 
+/** The mailbox keeps it in its database, so it names the table, and not the table's place in TABLES. */
 export interface MoveCursor {
-  table: number;
+  table: MovedTable;
   after: SqlValue;
 }
 
@@ -62,16 +63,18 @@ export function storedMailboxes(sql: Sql, { pageRows = PAGE_ROWS, releaseRows = 
       checked(account);
       const pieces: MovePage["pieces"] = [];
       let room = pageRows;
-      let cursor: MoveCursor | null = from ?? { table: 0, after: null };
+      let cursor: MoveCursor | null = from ?? { table: TABLES[0].name, after: null };
       while (cursor && room > 0) {
-        const { name, key, columns }: (typeof TABLES)[number] = TABLES[cursor.table]!;
+        const at = TABLES.findIndex(({ name }) => name === cursor!.table);
+        if (at < 0) throw new Error(`no table ${cursor.table} is moved`);
+        const { name, key, columns }: (typeof TABLES)[number] = TABLES[at]!;
         const after = cursor.after === null ? [] : [cursor.after];
         const rows: Row[] = kept.has(name)
           ? sql.all<Row>(`SELECT ${columns.join(", ")} FROM ${name} WHERE owner = ? ${after.length > 0 ? `AND ${key} > ?` : ""} ORDER BY ${key} LIMIT ${room}`, account, ...after)
           : [];
         if (rows.length > 0) pieces.push({ table: name, rows });
         room -= rows.length;
-        cursor = room === 0 ? { table: cursor.table, after: rows.at(-1)![key]! } : cursor.table + 1 < TABLES.length ? { table: cursor.table + 1, after: null } : null;
+        cursor = room === 0 ? { table: name, after: rows.at(-1)![key]! } : at + 1 < TABLES.length ? { table: TABLES[at + 1]!.name, after: null } : null;
       }
       return { pieces, next: cursor, held: cursor === null ? countsOf(sql, account, kept) : null };
     },
@@ -104,30 +107,43 @@ export async function moveSome(stored: StoredRows, move: (account: AccountId) =>
 
 const MOVES_TABLE = "CREATE TABLE IF NOT EXISTS moves (owner TEXT PRIMARY KEY, state TEXT NOT NULL)";
 
+/** The page that a move pulls next. The row is written with the page before it, so a move that stops goes on from there. */
+const MOVE_PAGES_TABLE = "CREATE TABLE IF NOT EXISTS move_pages (owner TEXT PRIMARY KEY, next TEXT NOT NULL)";
+
 /** Where a mailbox's move is once it has a row in moves: its copy is confirmed, or the directory has also deleted its rows. */
 const MOVE_STATE = { copied: "copied", released: "released" } as const;
 
 export async function moveMailbox(sql: Sql, account: AccountId, from: StoredMailboxes): Promise<void> {
   sql.run(MOVES_TABLE);
+  sql.run(MOVE_PAGES_TABLE);
   let move = sql.all<{ state: (typeof MOVE_STATE)[keyof typeof MOVE_STATE] }>("SELECT state FROM moves WHERE owner = ?", account)[0];
   if (!move) {
-    let page: MovePage | null = null;
-    do {
-      const { pieces }: MovePage = (page = await from.page(account, page?.next ?? null));
-      sql.tx(() => {
-        for (const { table, rows } of pieces) {
+    const kept = sql.all<{ next: string }>("SELECT next FROM move_pages WHERE owner = ?", account)[0];
+    let next: MoveCursor | null = kept ? (JSON.parse(kept.next) as MoveCursor) : null;
+    let differ: string[] | null = null;
+    while (differ === null) {
+      const page: MovePage = await from.page(account, next);
+      differ = sql.tx(() => {
+        for (const { table, rows } of page.pieces) {
           const { columns } = TABLES.find(({ name }) => name === table)!;
           for (const row of rows) {
             sql.run(`INSERT OR IGNORE INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`, ...columns.map((column) => row[column] ?? null));
           }
         }
+        if (page.next !== null) {
+          sql.run("INSERT INTO move_pages (owner, next) VALUES (?, ?) ON CONFLICT (owner) DO UPDATE SET next = excluded.next", account, JSON.stringify(page.next));
+          return null;
+        }
+        sql.run("DELETE FROM move_pages WHERE owner = ?", account);
+        const held = page.held!;
+        const copied = countsOf(sql, account, new Set(TABLES.map(({ name }) => name)));
+        const differing = TABLES.filter(({ name }) => copied[name] !== held[name]).map(({ name }) => `${name}: ${copied[name]} of ${held[name]}`);
+        if (differing.length === 0) sql.run("INSERT INTO moves (owner, state) VALUES (?, ?)", account, MOVE_STATE.copied);
+        return differing;
       });
-    } while (page.next !== null);
-    const held = page.held!;
-    const copied = countsOf(sql, account, new Set(TABLES.map(({ name }) => name)));
-    const differ = TABLES.filter(({ name }) => copied[name] !== held[name]).map(({ name }) => `${name}: ${copied[name]} of ${held[name]}`);
+      next = page.next;
+    }
     if (differ.length > 0) throw new Error(`the move of the mailbox of ${account} copied other rows than the directory holds (${differ.join(", ")})`);
-    sql.run("INSERT INTO moves (owner, state) VALUES (?, ?)", account, MOVE_STATE.copied);
     move = { state: MOVE_STATE.copied };
   }
   if (move.state === MOVE_STATE.copied) {

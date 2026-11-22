@@ -189,6 +189,58 @@ test("stage 3: each row of a mailbox arrives once, also when its move stops at a
   assert.ok(steps >= 12, `the move had ${steps} steps: pages, their storing, the confirmation, and the deletes`);
 });
 
+test("stage 3: a move that stops goes on from the page after the last one it stored, so a mailbox moves also when each attempt stores only some pages, and one that finds other counts pulls again from the first page", async () => {
+  const dir = copyOfStage2();
+  const { ana, bob } = people;
+  const before = rowsOf(dir, ana.id);
+  const stored = storedMailboxes(dir, { pageRows: 10 });
+  const emptyMailbox = () => {
+    const sql = sqliteSql(":memory:");
+    createMailboxes({ sql, now: Date.now, maxWaitMs: 1000, peers: () => ({ of: () => assert.fail("a move calls no mailbox") }), watchers: socketWatchers() });
+    return sql;
+  };
+  const mailbox = emptyMailbox();
+  const pulled: string[] = [];
+  let pagesLeft = 0;
+  const overloaded: StoredMailboxes = {
+    async page(account, from) {
+      if (pagesLeft-- === 0) throw new Error("Durable Object is overloaded");
+      pulled.push(JSON.stringify(from));
+      return stored.page(account, from);
+    },
+    release: (account) => stored.release(account),
+  };
+  const moved = eachMovedOnce((account) => moveMailbox(mailbox, account, overloaded));
+  let attempts = 0;
+  for (let done = false; !done && attempts < 20; attempts++) {
+    pagesLeft = 2;
+    done = await moved(ana.id).then(() => true, (e: Error) => (assert.match(e.message, /overloaded/), false));
+  }
+  assert.ok(attempts < 20, `the move did not end in ${attempts} attempts of two pages each, and pulled ${pulled.length} pages`);
+  assert.deepEqual(pulled.filter((from, i) => pulled.indexOf(from) !== i), [], "no page is pulled twice");
+  assert.deepEqual(rowsOf(mailbox, ana.id), before);
+  assert.equal(heldBy(dir, ana.id), 0);
+
+  const bobs = rowsOf(dir, bob.id);
+  const bobsMailbox = emptyMailbox();
+  let loseOne = true;
+  const losing: StoredMailboxes = {
+    async page(account, from) {
+      const page = await stored.page(account, from);
+      if (!loseOne || from !== null) return page;
+      loseOne = false;
+      return { ...page, pieces: page.pieces.map(({ table, rows }, i) => ({ table, rows: i === 0 ? rows.slice(1) : rows })) };
+    },
+    release: (account) => stored.release(account),
+  };
+  await assert.rejects(moveMailbox(bobsMailbox, bob.id, losing), /copied other rows than the directory holds/);
+  assert.equal(heldBy(dir, bob.id), Object.values(bobs).reduce((n, rows) => n + rows.length, 0), "the directory deletes nothing");
+  await moveMailbox(bobsMailbox, bob.id, losing);
+  assert.deepEqual(rowsOf(bobsMailbox, bob.id), bobs);
+  assert.equal(heldBy(dir, bob.id), 0);
+  dir.close();
+});
+
 test("stage 3: each agent lists the same after its mailbox moved, a call that waited in an outbox is still carried, and the directory keeps no row of a mailbox that was used", async () => {
   const dir = copyOfStage2();
   const { call, stores } = relayAsOnCloudflare(dir);
@@ -361,7 +413,7 @@ test("S-9, S-11: each query of a mailbox object names its account, and none read
     store.cleanupDue(person.id);
   }
 
-  const mailboxTables = /\b(?:messages|channel_routes|copies|outbox|moves)\b/;
+  const mailboxTables = /\b(?:messages|channel_routes|copies|outbox|moves|move_pages)\b/;
   const queries = [...mailboxQueries.seen.keys()].filter((query) => mailboxTables.test(query) && !/^CREATE /.test(query));
   assert.ok(queries.length > 20);
   assert.deepEqual(queries.filter((query) => !(/^INSERT/.test(query) ? /\((?:seq, |rowid, )?owner, /.test(query) : /\bowner = \?/.test(query))), []);
