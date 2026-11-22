@@ -631,6 +631,20 @@ export class RelayError extends Error {
   }
 }
 
+/** What a command says when the relay did not do what it asked. A change that the relay keeps, and that is not in effect yet, is no refusal (rule S-4). */
+export function relayProblem(e: RelayError): string {
+  if (e.code === "change_waits") {
+    return [
+      "the relay keeps this change, but the change is not in effect yet.",
+      "Until it is, everything works as before the change.",
+      "",
+      "The relay tries again by itself, at least one time each hour.",
+      "Do not do the change again.",
+    ].join("\n");
+  }
+  return `the relay refused this (${e.code})${e.detail ? `: ${e.detail}` : ""}`;
+}
+
 /**
  * The version of the requests and answers between this client and the relay. Each request
  * carries it in a header of this name, and so does each answer of a relay that speaks it. A
@@ -823,7 +837,7 @@ export function logFailure(command: string, code: number, e: unknown): void {
   try {
     const said =
       e instanceof Exit ? e.message
-      : e instanceof RelayError ? `the relay refused this (${e.code})${e.detail ? `: ${e.detail}` : ""}`
+      : e instanceof RelayError ? relayProblem(e)
       : `unexpected ${e instanceof Error ? `${e.name} ${e.stack?.split("\n")[1]?.trim() ?? ""}` : typeof e}`;
     const file = join(logsFolder(), "client.log");
     mkdirSync(logsFolder(), { recursive: true, mode: 0o700 });

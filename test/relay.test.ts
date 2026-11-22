@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { MessageInfo, Party } from "../client/src/lib.ts";
 import { atOf, newAgentKeys, newId, openMessage, publicKeysOf, registration, sealMessage, SealError, signStatement, statementHolds, type AgentKeys, type Content, type Envelope, type PublicKeys, type Sealed, type Statement } from "../client/src/seal.ts";
 import { statementFor, checkApproval, fingerprint, inviteId, checkProof, proofOf, signApproval, type JoinRequest, type KnownAgent, type WaitingJoin } from "../client/src/join.ts";
-import { CLEANUP_INTERVAL_MS, LIMITS, type Copy, type Mailboxes, type RelayOptions } from "../relay/src/core.ts";
+import { CALL_DEADLINE_MS, CLEANUP_INTERVAL_MS, LIMITS, type Copy, type Mailboxes, type RelayOptions } from "../relay/src/core.ts";
 import { createEdge } from "../relay/src/edge.ts";
 import { localRelay, serve, sqliteSql } from "../relay/src/node.ts";
 import { createParts } from "../relay/src/parts.ts";
@@ -2627,6 +2627,90 @@ test("S-6, S-8: a delivery that cannot be made is tried again by cleanup and arr
   assert.deepEqual(((await call("GET", "/v1/inbox?all=1", { token: bob })).body.messages as { id: string }[]).map((m) => m.id), [id]);
 });
 
+test("S-1, retention: a delivery that waits longer than its message is kept leaves the outbox with the message, and the channel it would join goes as when it is refused", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const lost = unreachable();
+  const sql = sqliteSql(":memory:");
+  const { relay, call, pair, tick } = start({ sql, reachMailboxes: lost.between });
+  const { ana, bob } = await pair();
+  const thread = newId("thr");
+  const joining = { channel: "join", ...(await draft(call, ana, "bob@acme.test", { title: "", body: "waits for 30 days" }, { thread })) };
+  const holding = () => ({
+    records: sql.all("SELECT owner FROM messages WHERE instr(sealed, ?) > 0", joining.sealed.text).length,
+    calls: sql.all("SELECT seq FROM outbox WHERE instr(call, ?) > 0", joining.sealed.text).length,
+  });
+  const channels = async (token: string) => (await call("GET", "/v1/channels", { token })).body.channels;
+  lost.down.add(`deliver ${await accountOf(call, bob)}`);
+  assert.equal((await call("POST", "/v1/messages", { token: ana, body: joining })).body.state, "queued");
+  assert.deepEqual(holding(), { records: 1, calls: 1 });
+
+  tick(LIMITS.keepDays * 86_400_000);
+  await relay.cleanup();
+  assert.deepEqual(holding(), { records: 0, calls: 0 }, "no text of the message is left on the relay");
+  assert.deepEqual(await channels(ana), [], "the delivery that would join the channel did not arrive");
+  lost.down.clear();
+  await relay.cleanup();
+  assert.deepEqual([holding(), await channels(bob)], [{ records: 0, calls: 0 }, []]);
+});
+
+test("S-1, retention: a reader's mailbox does not store a delivery that arrives after its message expired, and what the sender sends next arrives", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const lost = unreachable();
+  const sql = sqliteSql(":memory:");
+  const { call, pair, tick } = start({ sql, reachMailboxes: lost.between });
+  const { ana, bob } = await pair();
+  const expired = await draft(call, ana, "bob@acme.test", { title: "", body: "carried after its 30 days" });
+  lost.down.add(`deliver ${await accountOf(call, bob)}`);
+  assert.equal((await call("POST", "/v1/messages", { token: ana, body: expired })).body.state, "queued");
+
+  tick(LIMITS.keepDays * 86_400_000);
+  lost.down.clear();
+  const next = textField((await sendSealed(call, ana, { to: "bob@acme.test", body: "carried after the one before it" })).body.id);
+  assert.deepEqual(await inboxIds(call, bob), [next]);
+  assert.deepEqual(sql.all<{ owner: string }>("SELECT owner FROM messages WHERE id = ?", expired.envelope.id).map((row) => row.owner), [await accountOf(call, ana)], "only the sender's record, until its cleanup");
+  assert.deepEqual(sql.all("SELECT seq FROM outbox"), []);
+  assert.deepEqual((await call("GET", "/v1/sent?all=1", { token: ana })).body.messages.map((m) => [m.id, m.state]), [[next, "delivered"]]);
+});
+
+test("S-6, retention: the late answer to a call that cleanup removed goes to no later call that has its number", async (t) => {
+  t.mock.method(console, "error", () => {});
+  let holding = "";
+  const release: (() => void)[] = [];
+  const between = (real: Mailboxes): Mailboxes => ({
+    of: (account) => ({
+      ...real.of(account),
+      deliver: async (delivery) => {
+        if (account === holding) {
+          holding = "";
+          await new Promise<void>((resolve) => release.push(resolve));
+        }
+        return real.of(account).deliver(delivery);
+      },
+    }),
+  });
+  const sql = sqliteSql(":memory:");
+  const { relay, call, pair, tick } = start({ sql, reachMailboxes: between });
+  const { ana, bob } = await pair();
+  while (sql.all("SELECT seq FROM outbox").length > 0) await loopTurn();
+  const deliveries = () => sql.all<{ seq: number }>("SELECT seq FROM outbox WHERE json_extract(call, '$.deliver') IS NOT NULL").map((row) => row.seq);
+  holding = await accountOf(call, bob);
+  const sending = call("POST", "/v1/messages", { token: ana, body: await draft(call, ana, "bob@acme.test", { title: "", body: "carried across its 30 days" }) });
+  while (release.length === 0) await loopTurn();
+  const [first] = deliveries();
+
+  tick(LIMITS.keepDays * 86_400_000);
+  const sweeping = relay.cleanup();
+  while (deliveries().length > 0) await loopTurn();
+  const sendingNext = call("POST", "/v1/messages", { token: ana, body: await draft(call, ana, "bob@acme.test", { title: "", body: "sent after the expiry" }) });
+  while (deliveries().length === 0) await loopTurn();
+  assert.deepEqual(deliveries(), [first], "the outbox gives the new call the number of the one that cleanup removed");
+  release[0]!();
+  const [, next] = [await sending, await sendingNext];
+  await sweeping;
+  assert.deepEqual(await inboxIds(call, bob), [textField(next.body.id)]);
+  assert.deepEqual(sql.all("SELECT seq FROM outbox"), []);
+});
+
 test("A-21: a channel that one end closes closes in the other account's mailbox too, also when that call is carried later", async (t) => {
   t.mock.method(console, "error", () => {});
   const lost = unreachable();
@@ -2714,6 +2798,25 @@ test("S-4: after an agent changes something in the directory, its next request s
   assert.deepEqual(await theirs(), [`${ANA}/studio/main`]);
 });
 
+test("S-4: a change whose own mailbox does not answer is answered within one call deadline, before the client stops waiting, as not in effect", async (t) => {
+  t.mock.method(console, "error", () => {});
+  let holding = "";
+  let held = 0;
+  const reachMailboxes = (real: Mailboxes): Mailboxes => ({
+    of: (account) => ({ ...real.of(account), copy: (copy) => (account === holding ? (held++, new Promise<never>(() => {})) : real.of(account).copy(copy)) }),
+  });
+  const { call, join } = start({ reachMailboxes });
+  const ana = await join(ANA);
+  holding = await accountOf(call, ana);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const renaming = call("POST", "/v1/agents/rename", { token: ana, body: { device: "studio", agent: "main", to: "claude" } });
+  while (held === 0) await loopTurn();
+  t.mock.timers.tick(CALL_DEADLINE_MS);
+  const renamed = await whenSettled(renaming);
+  assert.ok(renamed !== "waits", "the answer comes after one deadline, and not after one for each of the three tries");
+  assert.deepEqual([renamed.status, renamed.body.error], [503, "change_waits"]);
+});
+
 test("S-3, S-6: one call carries the newest copy, and with it each copy that waited for that mailbox", async (t) => {
   t.mock.method(console, "error", () => {});
   let down = "";
@@ -2721,10 +2824,12 @@ test("S-3, S-6: one call carries the newest copy, and with it each copy that wai
   const reachMailboxes = (real: Mailboxes): Mailboxes => ({
     of: (account) => ({ ...real.of(account), copy: (copy) => (account === down ? Promise.reject(new Error("the mailbox cannot be reached")) : (calls++, real.of(account).copy(copy))) }),
   });
-  const { relay, call, join } = start({ reachMailboxes });
+  const afterAnswers: Promise<unknown>[] = [];
+  const { relay, call, join } = start({ reachMailboxes, waitUntil: (work) => void afterAnswers.push(work) });
   const ana = await join(ANA);
   down = await accountOf(call, ana);
-  for (const to of ["claude", "codex"]) assert.equal((await call("POST", "/v1/agents/rename", { token: ana, body: { device: "studio", agent: to === "claude" ? "main" : "claude", to } })).status, 200);
+  for (const to of ["claude", "codex"]) assert.equal((await call("POST", "/v1/agents/rename", { token: ana, body: { device: "studio", agent: to === "claude" ? "main" : "claude", to } })).body.error, "change_waits");
+  await Promise.all(afterAnswers);
   [down, calls] = ["", 0];
   await relay.cleanup();
   assert.equal(calls, 1, "the copies that waited are sent as one");
@@ -2753,31 +2858,38 @@ test("S-3: a copy of the directory with a lower version than the one a mailbox h
 
 test("S-5: the edge asks the directory once whose a token is, and asks again when the mailbox does not know the token", async (t) => {
   t.mock.method(console, "error", () => {});
-  const lost = unreachable();
-  const parts = createParts({ sql: sqliteSql(":memory:"), reachMailboxes: lost.between });
+  let copiesLost = false;
+  const reachMailboxes = (real: Mailboxes): Mailboxes => ({
+    of: (account) => ({ ...real.of(account), copy: (copy) => (copiesLost ? Promise.reject(new Error("the mailbox cannot be reached")) : real.of(account).copy(copy)) }),
+  });
+  const parts = createParts({ sql: sqliteSql(":memory:"), reachMailboxes });
   let asked = 0;
   const edge = createEdge({ whose: (tokenHash) => (asked++, parts.directory.whose(tokenHash)), handle: (request, from) => parts.directory.handle(request, from) }, parts.mailboxes);
   const call = async (method: string, path: string, token: string, body?: object) => {
     const response = await edge.handle(new Request(`https://relay.test${path}`, { method, headers: { authorization: `Bearer ${token}`, ...PROTOCOL_HEADER }, body: body ? JSON.stringify(body) : undefined }));
     return { status: response.status, body: (await response.json()) as Fields };
   };
-  const made = await edge.handle(new Request("https://relay.test/v1/accounts", { method: "POST", headers: PROTOCOL_HEADER, body: JSON.stringify({ email: ANA, device: "studio", machine: machineOf("studio") }) }));
-  const ana = ((await made.json()) as { token: string }).token;
+  const signUp = async (email: string) =>
+    ((await (await edge.handle(new Request("https://relay.test/v1/accounts", { method: "POST", headers: PROTOCOL_HEADER, body: JSON.stringify({ email, device: "studio", machine: machineOf("studio") }) }))).json()) as { token: string }).token;
+  const ana = await signUp(ANA);
   for (let i = 0; i < 3; i++) assert.equal((await call("GET", "/v1/me", ana)).status, 200);
   assert.equal(asked, 1, "the edge remembers whose the token is");
 
-  lost.down.add(`copy ${textField((await call("GET", "/v1/me", ana)).body.id)}`);
-  const codex = (await call("POST", "/v1/agents", ana, { device: "studio", agent: "codex", machine: machineOf("studio") })).body.token as string;
-  assert.equal((await call("GET", "/v1/me", codex)).status, 401, "the mailbox does not know the new token while its copy waits");
-  lost.down.clear();
-  assert.equal((await call("GET", "/v1/me", codex)).body.address, `${ANA}/studio/codex`, "asked again, the directory sends the copy that waited first");
+  copiesLost = true;
+  const bob = await signUp("bob@acme.test");
+  assert.equal((await call("GET", "/v1/me", bob)).status, 401, "the mailbox does not know the new token while its copy waits");
+  copiesLost = false;
+  assert.equal((await call("GET", "/v1/me", bob)).body.address, "bob@acme.test/studio/main", "asked again, the directory sends the copy that waited first");
   assert.equal(asked, 3);
 
+  const codex = (await call("POST", "/v1/agents", ana, { device: "studio", agent: "codex", machine: machineOf("studio") })).body.token as string;
+  assert.equal((await call("GET", "/v1/me", codex)).status, 200);
+  assert.equal(asked, 4);
   assert.equal((await call("POST", "/v1/agents/remove", ana, { device: "studio", agent: "codex" })).status, 200);
   assert.equal((await call("GET", "/v1/me", codex)).status, 401);
-  assert.equal(asked, 4, "a mailbox that does not know a remembered token makes the edge ask again");
+  assert.equal(asked, 5, "a mailbox that does not know a remembered token makes the edge ask again");
   assert.equal((await call("GET", "/v1/inbox", codex)).status, 401);
-  assert.equal(asked, 5, "and the edge does not remember a token that the directory does not know");
+  assert.equal(asked, 6, "and the edge does not remember a token that the directory does not know");
 });
 
 test("S-6: the calls from one mailbox to another go in order, so a close that follows a join waits for it", async (t) => {
@@ -2826,6 +2938,94 @@ test("S-6: a call that one attempt holds is not tried by another, so a send and 
   await sweeping;
   assert.deepEqual([sent.status, sent.body.error, calls], [403, "not_a_contact", 1]);
   assert.deepEqual([await inboxIds(call, bob), (await call("GET", "/v1/sent?all=1", { token: ana })).body.messages], [[], []], "neither account keeps the message");
+});
+
+const loopTurn = () => new Promise((resolve) => setImmediate(resolve));
+
+async function whenSettled<T>(promise: Promise<T>): Promise<T | "waits"> {
+  let settled: { value: T } | undefined;
+  promise.then((value) => (settled = { value }), (e: unknown) => (settled = { value: e as T }));
+  for (let turns = 0; turns < 100 && !settled; turns++) await loopTurn();
+  return settled ? settled.value : "waits";
+}
+
+test("S-6, S-8: a call that does not return is given up at its deadline, so its send is answered as queued and cleanup ends, and its mailbox later takes it once and in order", async (t) => {
+  t.mock.method(console, "error", () => {});
+  let [holding, attempts, landed] = [true, 0, 0];
+  const late: (() => void)[] = [];
+  const between = (real: Mailboxes): Mailboxes => ({
+    of: (account) => ({
+      ...real.of(account),
+      deliver: async (delivery) => {
+        attempts++;
+        if (holding) await new Promise<void>((resolve) => late.push(resolve));
+        const answer = await real.of(account).deliver(delivery);
+        landed++;
+        return answer;
+      },
+    }),
+  });
+  const sql = sqliteSql(":memory:");
+  const { relay, call, pair } = start({ sql, reachMailboxes: between });
+  const { ana, bob } = await pair();
+  const thread = newId("thr");
+  const joining = { channel: "join", ...(await draft(call, ana, "bob@acme.test", { title: "", body: "joins" }, { thread })) };
+  const channels = async (token: string) => (await call("GET", "/v1/channels", { token })).body.channels;
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sending = call("POST", "/v1/messages", { token: ana, body: joining });
+  while (attempts === 0) await loopTurn();
+  const closing = call("POST", "/v1/channels/close", { token: ana, body: { thread } });
+  while (sql.all("SELECT seq FROM outbox WHERE json_extract(call, '$.channel') IS NOT NULL").length === 0) await loopTurn();
+  const sweeping = relay.cleanup().then(() => "ended");
+  await loopTurn();
+  t.mock.timers.tick(CALL_DEADLINE_MS);
+  const [sent, closed, swept] = [await whenSettled(sending), await whenSettled(closing), await whenSettled(sweeping)];
+  const answered = (reply: unknown) => (reply === "waits" ? "waits" : "answered");
+  assert.deepEqual(
+    { send: answered(sent), close: answered(closed), cleanup: swept, attempts },
+    { send: "answered", close: "answered", cleanup: "ended", attempts: 1 },
+    "at the deadline the send is answered, and the close and cleanup, which waited for that attempt, end with it",
+  );
+  assert.ok(sent !== "waits" && closed !== "waits");
+  assert.deepEqual([sent.status, sent.body.state, closed.status], [201, "queued", 200]);
+  assert.deepEqual(await channels(bob), []);
+
+  holding = false;
+  await relay.cleanup();
+  assert.deepEqual([attempts, await channels(bob)], [2, [{ thread, closesAt: closed.body.closesAt }]], "the join, then the close");
+  for (const land of late) land();
+  while (landed < 2) await loopTurn();
+  assert.equal(sql.all("SELECT owner FROM messages WHERE id = ?", joining.envelope.id).length, 2, "it arrived once");
+  assert.deepEqual(await channels(bob), [{ thread, closesAt: closed.body.closesAt }], "the first attempt, which came late, changed nothing");
+  assert.deepEqual(await inboxIds(call, bob), [joining.envelope.id]);
+});
+
+test("S-6, S-8: a send that waits for an attempt that fails ends with it, as queued and with no attempt of its own, and cleanup tries the calls again", async (t) => {
+  t.mock.method(console, "error", () => {});
+  let attempts = 0;
+  let fail!: () => void;
+  const between = (real: Mailboxes): Mailboxes => ({
+    of: (account) => ({
+      ...real.of(account),
+      deliver: async (delivery) => {
+        if (++attempts > 1) return real.of(account).deliver(delivery);
+        await new Promise<void>((resolve) => (fail = resolve));
+        throw new Error("the mailbox cannot be reached");
+      },
+    }),
+  });
+  const { relay, call, pair } = start({ reachMailboxes: between });
+  const { ana, bob } = await pair();
+  const first = sendSealed(call, ana, { to: "bob@acme.test", body: "its attempt fails" });
+  while (attempts === 0) await sleep(5);
+  const second = sendSealed(call, ana, { to: "bob@acme.test", body: "waits for that attempt" });
+  await sleep(30);
+  fail();
+  const sent = [await first, await second];
+  assert.deepEqual([...sent.map((answer) => [answer.status, answer.body.state]), attempts], [[201, "queued"], [201, "queued"], 1], "the second send did not try the calls again");
+  await relay.cleanup();
+  assert.deepEqual([attempts, (await inboxIds(call, bob)).sort()], [3, sent.map((answer) => answer.body.id).sort()]);
 });
 
 test("A-21: a channel goes with either of its agents, also when its two accounts are no longer contacts", async () => {
@@ -2945,4 +3145,93 @@ test("S-4: a request to the directory waits for its own account's copy, and its 
   release();
   for (const deadline = Date.now() + 2000; (await theirs())[0] !== `${ANA}/studio/claude` && Date.now() < deadline; ) await sleep(10);
   assert.deepEqual(await theirs(), [`${ANA}/studio/claude`]);
+});
+
+test("S-4: a change that the account's own mailbox does not hold after three tries is answered as not in effect, and takes effect once the mailbox has it", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const lost = unreachable();
+  const { relay, call, join } = start({ reachMailboxes: lost.between });
+  const ana = await join(ANA);
+  const codex = await addAgent(call, ana, "codex");
+  lost.down.add(`copy ${await accountOf(call, ana)}`);
+  const renamed = await call("POST", "/v1/agents/rename", { token: ana, body: { device: "studio", agent: "codex", to: "opus" } });
+  const address = async () => (await call("GET", "/v1/me", { token: codex })).body.address;
+  assert.ok(renamed.status !== 200 || (await address()) === `${ANA}/studio/opus`, "the answer says renamed, and the next request does not see it");
+  assert.deepEqual([renamed.status, renamed.body.error], [503, "change_waits"]);
+  assert.equal(await address(), `${ANA}/studio/codex`, "the mailbox answers as before the change, as the answer said");
+
+  lost.down.clear();
+  await relay.cleanup();
+  assert.equal(await address(), `${ANA}/studio/opus`);
+});
+
+test("S-4: the relay answers that an agent or a device is removed only once its account's mailbox refuses their tokens", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const lost = unreachable();
+  const afterAnswers: Promise<unknown>[] = [];
+  const { relay, call, join } = start({ reachMailboxes: lost.between, waitUntil: (work) => void afterAnswers.push(work) });
+  const ana = await join(ANA);
+  const codex = await addAgent(call, ana, "codex");
+  const laptop = await addAgent(call, ana, "main", "laptop");
+  const account = await accountOf(call, ana);
+  const works = async (token: string) =>
+    (await relay.handle(new Request("https://relay.test/v1/inbox", { headers: { authorization: `Bearer ${token}`, "handoff-account": account, ...PROTOCOL_HEADER } }))).status === 200;
+  assert.deepEqual([await works(codex), await works(laptop)], [true, true]);
+
+  lost.down.add(`copy ${account}`);
+  for (const [path, body, token] of [["/v1/agents/remove", { device: "studio", agent: "codex" }, codex], ["/v1/devices/remove", { device: "laptop" }, laptop]] as const) {
+    const removed = await call("POST", path, { token: ana, body });
+    assert.ok(removed.status !== 200 || !(await works(token)), `${path}: the answer says removed, and the token still works at the mailbox`);
+    assert.deepEqual([removed.status, removed.body.error], [503, "change_waits"], path);
+  }
+  await Promise.all(afterAnswers);
+  lost.down.clear();
+  await relay.cleanup();
+  assert.deepEqual([await works(codex), await works(laptop)], [false, false]);
+});
+
+test("S-4: a new agent that waits to be taken back does not count as the account's last agent", async (t) => {
+  t.mock.method(console, "error", () => {});
+  let [holding, failing] = ["", false];
+  const held: (() => void)[] = [];
+  const reachMailboxes = (real: Mailboxes): Mailboxes => ({
+    of: (account) => ({
+      ...real.of(account),
+      copy: (copy) =>
+        account !== holding ? real.of(account).copy(copy)
+        : failing ? Promise.reject(new Error("the mailbox cannot be reached"))
+        : new Promise<never>((_, reject) => held.push(() => reject(new Error("the mailbox cannot be reached")))),
+    }),
+  });
+  const sql = sqliteSql(":memory:");
+  const { call, join } = start({ sql, reachMailboxes });
+  const ana = await join(ANA);
+  holding = await accountOf(call, ana);
+  const adding = call("POST", "/v1/agents", { token: ana, body: { device: "studio", agent: "codex", machine: machineOf("studio") } });
+  while (held.length === 0) await loopTurn();
+  const removing = call("POST", "/v1/agents/remove", { token: ana, body: { device: "studio", agent: "main" } });
+  for (let turns = 0; turns < 5; turns++) await loopTurn();
+  failing = true;
+  for (const fail of held.splice(0)) fail();
+  const [added, removed] = [await adding, await removing];
+  assert.deepEqual([added.status, added.body.error], [503, "unavailable"]);
+  assert.deepEqual([removed.status, removed.body.error], [400, "last_agent"]);
+  assert.equal(sql.all("SELECT id FROM agents WHERE account = ?", holding).length, 1, "the account keeps an agent");
+});
+
+test("S-4: a new agent that its account's mailbox does not hold after three tries is taken back, and the same request works once the mailbox can be reached", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const lost = unreachable();
+  const { call, join } = start({ reachMailboxes: lost.between });
+  const ana = await join(ANA);
+  lost.down.add(`copy ${await accountOf(call, ana)}`);
+  const add = () => call("POST", "/v1/agents", { token: ana, body: { device: "studio", agent: "codex", machine: machineOf("studio") } });
+  const refused = await add();
+  assert.deepEqual([refused.status, refused.body.error, refused.body.token], [503, "unavailable", undefined]);
+
+  lost.down.clear();
+  const added = await add();
+  assert.equal(added.status, 201, JSON.stringify(added.body));
+  assert.equal((await call("GET", "/v1/me", { token: added.body.token })).body.address, `${ANA}/studio/codex`);
+  assert.deepEqual((await agentsOf(call, ana)).map((a) => a.agent), ["main", "codex"]);
 });

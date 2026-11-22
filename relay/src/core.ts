@@ -289,42 +289,72 @@ export interface Carrier<A> {
 export type WakeNoLaterThan = (owner: AccountId, at: number) => void;
 
 /**
+ * Longer than the 10 seconds in which Cloudflare's runtime retries a call that did not reach its
+ * Durable Object (https://developers.cloudflare.com/durable-objects/best-practices/automatic-retries/),
+ * and shorter than the 20 seconds that the client gives a request, so that a send whose delivery
+ * gets no answer is answered as queued. A call between objects has no time limit of its own.
+ */
+export const CALL_DEADLINE_MS = 15_000;
+
+export class NoAnswer extends Error {}
+
+export function answerWithin<T>(call: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new NoAnswer(`no answer in ${ms / 1000} seconds`)), ms);
+  });
+  return Promise.race([call, deadline]).finally(() => clearTimeout(timer));
+}
+
+/**
  * The outbox of rule S-6, which the tests named S-6 check: the calls from one owner to one target
- * are carried in the order they were written and one at a time, a call that fails stops the calls
- * after it until the next attempt, and each write asks to wake its owner within the hour before
- * the call is made.
+ * are carried in the order they were written and one at a time, an attempt that fails or gets no
+ * answer by its deadline stops the calls after it until the next attempt that starts after it, each
+ * turn that waited for that attempt ends with it, and each write asks to wake its owner within the
+ * hour before the call is made.
  */
 export function outboxOn<A>(sql: Sql, carrier: Carrier<A>, { now = Date.now, wakeNoLaterThan = () => {} }: { now?: () => number; wakeNoLaterThan?: WakeNoLaterThan } = {}) {
   const running = new Map<string, Promise<void>>();
+  const unanswered = new Map<string, number>();
   const awaited = new Map<number, { answer: A } | null>();
 
-  async function drain(owner: string, target: AccountId): Promise<void> {
+  async function drained(owner: string, target: AccountId): Promise<boolean> {
     for (;;) {
       const row = sql.all<{ seq: number; call: string }>("SELECT seq, call FROM outbox WHERE owner = ? AND target = ? ORDER BY seq LIMIT 1", owner, target)[0];
-      if (!row) return;
+      if (!row) return true;
       const entry: OutboxEntry = { seq: row.seq, target, call: JSON.parse(row.call) as OutboxCall };
       let answer: A;
       try {
-        answer = await carrier.carry(owner, entry);
+        answer = await answerWithin(carrier.carry(owner, entry), CALL_DEADLINE_MS);
       } catch (e) {
-        console.error(`relay: a call to the mailbox of ${target} failed, and it waits for cleanup with the calls after it:`, e instanceof Error ? e.message : e);
-        return;
+        console.error(`relay: a call to the mailbox of ${target} failed, and it waits for the next attempt with the calls after it:`, e instanceof Error ? e.message : e);
+        return false;
       }
-      sql.tx(() => {
+      // Cleanup can remove an entry while an attempt carries it, and SQLite then gives its seq to the next
+      // entry, as seq has no AUTOINCREMENT (https://www.sqlite.org/autoinc.html). The answer is for this call only.
+      const stillQueued = sql.tx(() => {
+        if (sql.all<{ call: string }>("SELECT call FROM outbox WHERE owner = ? AND seq = ?", owner, entry.seq)[0]?.call !== row.call) return false;
         carrier.settle(owner, entry, answer);
         sql.run("DELETE FROM outbox WHERE owner = ? AND seq = ?", owner, entry.seq);
+        return true;
       });
-      if (awaited.has(entry.seq)) awaited.set(entry.seq, { answer });
+      if (stillQueued && awaited.has(entry.seq)) awaited.set(entry.seq, { answer });
     }
   }
 
   function carryTo(owner: string, target: AccountId): Promise<void> {
     const key = `${owner} ${target}`;
-    const turn = (running.get(key) ?? Promise.resolve()).then(() => drain(owner, target));
+    const unansweredBefore = unanswered.get(key) ?? 0;
+    const turn = (running.get(key) ?? Promise.resolve()).then(async () => {
+      if ((unanswered.get(key) ?? 0) !== unansweredBefore) return;
+      if (!(await drained(owner, target))) unanswered.set(key, unansweredBefore + 1);
+    });
     const done = turn.then(() => {}, () => {});
     running.set(key, done);
     void done.then(() => {
-      if (running.get(key) === done) running.delete(key);
+      if (running.get(key) !== done) return;
+      running.delete(key);
+      unanswered.delete(key);
     });
     return turn;
   }

@@ -1,7 +1,7 @@
 import { createVerifier, TokenError, type Person } from "./clerk.ts";
 import {
-  AT, agentHashOf, agentsView, agentView, base64urlBytes, bearerOf, checkProtocol, CLEANUP_INTERVAL_MS, contactsView, DAY, DIRECTORY, FIRST_AGENT, fullAddress,
-  HttpError, json, keysOf, LIMITS, OUTBOX_SCHEMA, outboxOn, parseAgent, parseDevice, parseEmail, parseWord, pathOf, personView, readJson, replyOf, olderRelayLeft, sha256Hex, signsIn,
+  answerWithin, AT, agentHashOf, agentsView, agentView, base64urlBytes, bearerOf, CALL_DEADLINE_MS, checkProtocol, CLEANUP_INTERVAL_MS, contactsView, DAY, DIRECTORY, FIRST_AGENT, fullAddress,
+  HttpError, json, keysOf, LIMITS, NoAnswer, OUTBOX_SCHEMA, outboxOn, parseAgent, parseDevice, parseEmail, parseWord, pathOf, personView, readJson, replyOf, olderRelayLeft, sha256Hex, signsIn,
   updateRequired, type AccountFacts, type AccountId, type Agent, type Directory, type FormerAgent, type Copy, type Mailboxes, type OwnAgent, type PublicAgent,
   type PublicKeys, type RelayOptions, type Sql, type SqlValue, type Statement,
 } from "./core.ts";
@@ -107,6 +107,10 @@ interface Call {
   linkHash: string | null;
   pollHash: string | null;
   asker: AccountId | null;
+  /** Takes the call's change back when the asker's own mailbox does not hold it, and gives the refusal to answer. Only a change whose answer is the one place of a new token has one (rule S-4). */
+  undo: (() => HttpError) | null;
+  /** The token hash of the agent that the call adds, while its undo can still take it back. */
+  adding: string | null;
 }
 
 interface Me extends Account {
@@ -267,7 +271,8 @@ function settleDefaults(sql: Sql, account: string): void {
   for (const agent of devices) sql.run("UPDATE agents SET device_default = 1 WHERE id = ?", agent.id);
 }
 
-export function prepareDirectory(sql: Sql): void {
+/** Says whether the database is ready. With a number of steps, it runs at most that many steps of giveRecordsOwners. */
+export function prepareDirectory(sql: Sql, steps = Infinity): boolean {
   const has = (query: string) => olderRelayLeft(sql, query);
 
   const holdsMessages = has("SELECT id FROM messages LIMIT 1");
@@ -319,7 +324,7 @@ export function prepareDirectory(sql: Sql): void {
       }
     });
   }
-  giveRecordsOwners(sql);
+  return giveRecordsOwners(sql, steps);
 }
 
 export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Directory & { cleanup(): Promise<void> } {
@@ -389,12 +394,16 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     };
   }
 
+  /** The newest version of each account's copy that the call in route queued. route returns a Response and no Promise, so no other call queues one meanwhile. */
+  let queuedInRoute: Map<string, number> | null = null;
+
   function queueNewCopies(accounts: string[], { others = true } = {}): void {
     const all = new Set(accounts);
     if (others) for (const account of accounts) for (const { id } of showing(account)) all.add(id);
     for (const account of all) {
       const [row] = sql.all<{ version: number }>("INSERT INTO copy_versions (account, version) VALUES (?, 1) ON CONFLICT (account) DO UPDATE SET version = version + 1 RETURNING version", account);
       outbox.post(DIRECTORY, account as AccountId, { copyVersion: row!.version });
+      queuedInRoute?.set(account, row!.version);
     }
   }
 
@@ -413,10 +422,22 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
 
   const copyWaitsFor = (account: AccountId) => sql.all("SELECT seq FROM outbox WHERE owner = ? AND target = ? LIMIT 1", DIRECTORY, account).length > 0;
 
+  /** The tries share one deadline, so a mailbox that does not answer delays the request by one deadline and not by one for each try. */
   async function publishOwn(account: AccountId): Promise<void> {
-    await publish(account);
-    for (let tries = 1; tries < OWN_COPY_TRIES && copyWaitsFor(account); tries++) await publish(account);
+    const trying = (async () => {
+      await publish(account);
+      for (let tries = 1; tries < OWN_COPY_TRIES && copyWaitsFor(account); tries++) await publish(account);
+    })();
+    try {
+      await answerWithin(trying, CALL_DEADLINE_MS);
+    } catch (e) {
+      if (!(e instanceof NoAnswer)) throw e;
+    }
   }
+
+  /** A copy that a mailbox stored takes out each copy call to it up to its version, so a call that still waits names a version that the mailbox may lack. */
+  const mailboxHolds = (account: AccountId, version: number) =>
+    sql.all("SELECT seq FROM outbox WHERE owner = ? AND target = ? AND json_extract(call, '$.copyVersion') <= ? LIMIT 1", DIRECTORY, account, version).length === 0;
 
   async function whose(tokenHash: string): Promise<AccountId | null> {
     const account = sql.all<{ account: AccountId }>("SELECT account FROM agents WHERE token_hash = ?", tokenHash)[0]?.account ?? null;
@@ -570,7 +591,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
         person = e;
       }
     }
-    const call: Call = { request, from, url: new URL(request.url), bearer, agentHash, person, body: {}, fresh: null, signedBy: null, linkHash: null, pollHash: null, asker: null };
+    const call: Call = { request, from, url: new URL(request.url), bearer, agentHash, person, body: {}, fresh: null, signedBy: null, linkHash: null, pollHash: null, asker: null, undo: null, adding: null };
     if (request.method !== "POST") return call;
     try {
       call.body = await readJson(request);
@@ -655,11 +676,26 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       queueNewCopies([me.id]);
       return made;
     });
+    call.undo = () => {
+      sql.tx(() => {
+        sql.run("DELETE FROM agents WHERE token_hash = ?", tokenHash);
+        settleDefaults(sql, me.id);
+        queueNewCopies([me.id]);
+      });
+      return new HttpError(503, "unavailable", "the relay could not add the agent now, and nothing changed. Try again in a few minutes.");
+    };
+    call.adding = tokenHash;
+    addingNow.add(tokenHash);
     return json(201, { email: me.email, name: me.name, ...made, token });
   }
 
+  /** Agents that a request added and whose answer waits for the account's own mailbox, which the undo of rule S-4 can still take back. */
+  const addingNow = new Set<string>();
+
   function removeAgents(me: Caller, gone: Agent[]): void {
-    if (me.agent !== null && gone.length === agentsOf(me.id).length) throw new HttpError(400, "last_agent", "an account keeps at least one agent");
+    const goneIds = new Set(gone.map((agent) => agent.id));
+    const kept = sql.all<{ id: string; token_hash: string }>("SELECT id, token_hash FROM agents WHERE account = ?", me.id).filter((agent) => !goneIds.has(agent.id) && !addingNow.has(agent.token_hash));
+    if (me.agent !== null && kept.length === 0) throw new HttpError(400, "last_agent", "an account keeps at least one agent");
     sql.tx(() => {
       for (const agent of gone) retire(agent);
       settleDefaults(sql, me.id);
@@ -1354,6 +1390,11 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   // anything is read or changed for it. So is a body from the app that names no device, and a
   // send with its text in the clear.
   //
+  // A request that changes the caller's own account is answered once that account's mailbox
+  // holds the change (rule S-4). When the mailbox does not take it, the directory keeps the
+  // change, and answers 503 change_waits in place of the answer below. POST /v1/agents takes
+  // the new agent back instead, and answers 503 unavailable.
+  //
   // MACHINE is the id that a machine's client made for itself. A request that puts an agent on a
   // device names it, and is answered 409 device_taken when that device is another machine, or
   // is the device of an agent from before devices other than the one that moves (rule A-9).
@@ -1495,7 +1536,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //                              then, with exactly the keys asked for, and the invite is used.
   //   POST /v1/joins/decline     agent   { id: JOIN } -> { state: "declined" }
   //                              Both: 404 no_such_join, 409 answered.
-  function route(call: Call): Response | Promise<Response> {
+  function route(call: Call): Response {
     const { request, url } = call;
     const { method } = request;
     const path = pathOf(url);
@@ -1546,20 +1587,54 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   });
   waitUntil(publish());
 
+  const refusal = (e: unknown) => {
+    const reply = replyOf(e);
+    return json(reply.status, reply.body);
+  };
+
+  const changeWaits = () =>
+    new HttpError(
+      503,
+      "change_waits",
+      "the relay keeps this change, but the change is not in effect yet. Until it is, everything works as before the change. The relay tries again by itself, at least one time each hour. Do not do the change again.",
+    );
+
+  function routed(call: Call): { response: Response; queued: Map<string, number> } {
+    const queued = new Map<string, number>();
+    queuedInRoute = queued;
+    try {
+      return { response: route(call), queued };
+    } catch (e) {
+      return { response: refusal(e), queued };
+    } finally {
+      queuedInRoute = null;
+    }
+  }
+
+  /** The answer once the asker's own mailbox had its tries at the copy. A change that the mailbox does not hold is not in effect, so the answer does not say that it is done (rule S-4). */
+  async function settled(call: Call, response: Response, queued: Map<string, number>): Promise<Response> {
+    const asker = call.asker;
+    if (asker === null) return response;
+    await publishOwn(asker);
+    const version = queued.get(asker);
+    if (version === undefined || !response.ok || mailboxHolds(asker, version)) return response;
+    return refusal(call.undo === null ? changeWaits() : call.undo());
+  }
+
   return {
     whose,
     async handle(request, from) {
       try {
         const call = await gather(request, from ? networkOf(from) : null);
+        const { response, queued } = routed(call);
         try {
-          return await route(call);
+          return await settled(call, response, queued);
         } finally {
-          if (call.asker !== null) await publishOwn(call.asker);
+          if (call.adding !== null) addingNow.delete(call.adding);
           waitUntil(publish());
         }
       } catch (e) {
-        const reply = replyOf(e);
-        return json(reply.status, reply.body);
+        return refusal(e);
       }
     },
     async cleanup() {

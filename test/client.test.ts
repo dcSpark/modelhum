@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { fitDeviceName } from "../client/src/lib.ts";
 import { canonical, fingerprint, parseToken, proofOf, signApproval } from "../client/src/join.ts";
 import { keyCode, newAgentKeys, publicKeysOf, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
+import type { Mailboxes } from "../relay/src/core.ts";
 import { sqliteSql } from "../relay/src/node.ts";
 import { joinWith, messageId, PROTOCOL_HEADER, relayAndMachines, sleep, threadId, until, waitingJoin, wrapped } from "./harness.ts";
 import { lyingRelay } from "./lying-relay.ts";
@@ -1128,5 +1129,34 @@ test("a relay older than this client is named as the one to update, also on a se
     assert.deepEqual([got.code, got.stderr], [2, `handoff: the relay at ${url} is older than this version of handoff.\nTry again when the relay is updated.\n`]);
   } finally {
     older.close();
+  }
+});
+
+const copiesLost = new Set<string>();
+const lossy = relayAndMachines({
+  reachMailboxes: (real: Mailboxes): Mailboxes => ({
+    of: (account) => ({ ...real.of(account), copy: (copy) => (copiesLost.has(account) ? Promise.reject(new Error("the mailbox cannot be reached")) : real.of(account).copy(copy)) }),
+  }),
+});
+
+test("S-4: a change that the account's mailbox does not have yet is no refusal, and the person learns what to do next", { skip: process.env.HANDOFF_TEST_RELAY !== undefined && "the test makes the relay in Node lose the copies to a mailbox" }, async (t) => {
+  t.mock.method(console, "error", () => {});
+  const eve = lossy.machine("eve");
+  await eve.ok(["setup", "--email", "eve@acme.test"]);
+  await eve.ok(["agents", "add", "codex"]);
+  copiesLost.add(eve.config().accountId!);
+  const renamed = await eve.run(["agents", "rename", "codex", "opus"]);
+  assert.deepEqual([renamed.code, renamed.stdout, renamed.stderr], [
+    2,
+    "",
+    "handoff: the relay keeps this change, but the change is not in effect yet.\nUntil it is, everything works as before the change.\n\nThe relay tries again by itself, at least one time each hour.\nDo not do the change again.\n",
+  ]);
+  assert.doesNotMatch(await eve.ok(["status"]), /eve\/opus/);
+
+  copiesLost.clear();
+  await fetch(`${lossy.relay.url}/v1/config`);
+  for (const deadline = Date.now() + 8000; !/eve\/opus/.test(await eve.ok(["status"])); ) {
+    if (Date.now() > deadline) assert.fail("the change did not take effect once the mailbox could be reached");
+    await sleep(50);
   }
 });

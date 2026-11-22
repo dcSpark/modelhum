@@ -45,6 +45,7 @@ import {
   ready,
   readyAsMachine,
   RelayError,
+  relayProblem,
   identities,
   NEXT,
   NOT_SET_UP,
@@ -1300,7 +1301,7 @@ main(process.argv.slice(2)).then(
       return failed(e.code);
     }
     if (e instanceof RelayError) {
-      process.stderr.write(`handoff: the relay refused this (${e.code})${e.detail ? `: ${e.detail}` : ""}\n`);
+      process.stderr.write(`handoff: ${relayProblem(e)}\n`);
       return failed(e.status >= 500 ? EXIT.network : EXIT.refused);
     }
     process.stderr.write(`handoff: unexpected error: ${e instanceof Error ? e.message : String(e)}\n`);
