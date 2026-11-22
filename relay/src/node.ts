@@ -33,7 +33,8 @@ export function sqliteSql(path: string): Sql & { close(): void } {
         db.exec("COMMIT");
         return out;
       } catch (e) {
-        db.exec("ROLLBACK");
+        // SQLite rolls back by itself after some errors, such as a full disk: https://www.sqlite.org/lang_transaction.html#response_to_errors_within_a_transaction
+        if (db.isTransaction) db.exec("ROLLBACK");
         throw e;
       }
     },
