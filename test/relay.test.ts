@@ -2711,6 +2711,50 @@ test("S-6, retention: the late answer to a call that cleanup removed goes to no 
   assert.deepEqual(sql.all("SELECT seq FROM outbox"), []);
 });
 
+test("S-6, S-8, retention: a send whose call cleanup removed does not get the refusal of a later call that has its number, and that later send does", async (t) => {
+  t.mock.method(console, "error", () => {});
+  let holding = "";
+  const release: (() => void)[] = [];
+  const between = (real: Mailboxes): Mailboxes => ({
+    of: (account) => ({
+      ...real.of(account),
+      deliver: async (delivery) => {
+        if (account === holding) {
+          holding = "";
+          await new Promise<void>((resolve) => release.push(resolve));
+        }
+        return real.of(account).deliver(delivery);
+      },
+    }),
+  });
+  const sql = sqliteSql(":memory:");
+  const { relay, call, pair, tick } = start({ sql, reachMailboxes: between });
+  const { ana, bob } = await pair();
+  await addAgent(call, bob, "codex");
+  while (sql.all("SELECT seq FROM outbox").length > 0) await loopTurn();
+  const deliveries = () => sql.all<{ seq: number }>("SELECT seq FROM outbox WHERE json_extract(call, '$.deliver') IS NOT NULL").map((row) => row.seq);
+  holding = await accountOf(call, bob);
+  const sending = call("POST", "/v1/messages", { token: ana, body: await draft(call, ana, "bob@acme.test", { title: "", body: "carried across its 30 days" }) });
+  while (release.length === 0) await loopTurn();
+  const [first] = deliveries();
+
+  tick(LIMITS.keepDays * 86_400_000);
+  const sweeping = relay.cleanup();
+  while (deliveries().length > 0) await loopTurn();
+  const thread = newId("thr");
+  assert.equal((await call("POST", "/v1/messages", { token: bob, body: await draft(call, bob, "bob@acme.test/studio/codex", { title: "", body: "a thread in the mailbox of bob" }, { thread }) })).status, 201);
+  const refused = await draft(call, ana, "bob@acme.test", { title: "", body: "on a thread that the mailbox of bob holds" }, { thread });
+  const sendingNext = call("POST", "/v1/messages", { token: ana, body: refused });
+  while (deliveries().length === 0) await loopTurn();
+  assert.deepEqual(deliveries(), [first], "the outbox gives the new call the number of the one that cleanup removed");
+  release[0]!();
+  const [sent, next] = [await sending, await sendingNext];
+  await sweeping;
+  assert.deepEqual([sent.status, sent.body.state], [201, "queued"], "the first send's message expired before its call returned");
+  assert.deepEqual([next.status, next.body.error], [409, "thread_taken"]);
+  assert.deepEqual((await call("GET", "/v1/sent?all=1", { token: ana })).body.messages, [], "the refused message is not kept");
+});
+
 test("A-21: a channel that one end closes closes in the other account's mailbox too, also when that call is carried later", async (t) => {
   t.mock.method(console, "error", () => {});
   const lost = unreachable();
@@ -3026,6 +3070,66 @@ test("S-6, S-8: a send that waits for an attempt that fails ends with it, as que
   assert.deepEqual([...sent.map((answer) => [answer.status, answer.body.state]), attempts], [[201, "queued"], [201, "queued"], 1], "the second send did not try the calls again");
   await relay.cleanup();
   assert.deepEqual([attempts, (await inboxIds(call, bob)).sort()], [3, sent.map((answer) => answer.body.id).sort()]);
+});
+
+test("S-6, S-8: a send is answered when its own delivery returns, also when cleanup's attempt carries it, and not when a later delivery that is held returns", async () => {
+  const events: string[] = [];
+  const gates = new Map<string, () => void>();
+  const between = (real: Mailboxes): Mailboxes => ({
+    of: (account) => ({
+      ...real.of(account),
+      deliver: async (delivery) => {
+        const { id } = delivery.envelope;
+        events.push(`start ${id}`);
+        await new Promise<void>((resolve) => gates.set(id, resolve));
+        const answer = await real.of(account).deliver(delivery);
+        events.push(`return ${id}`);
+        return answer;
+      },
+    }),
+  });
+  const sql = sqliteSql(":memory:");
+  const { relay, call, pair } = start({ sql, reachMailboxes: between });
+  const { ana, bob } = await pair();
+  const until = async (check: () => boolean, what: string) => {
+    for (const deadline = Date.now() + 5000; !check(); await loopTurn()) if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}; ${events.join(", ")}`);
+  };
+  const deliveries = () => sql.all("SELECT seq FROM outbox WHERE json_extract(call, '$.deliver') IS NOT NULL").length;
+  const ids: string[] = [];
+  const sending = async (body: string) => {
+    const message = await draft(call, ana, "bob@acme.test", { title: "", body });
+    ids.push(message.envelope.id);
+    const waiting = deliveries();
+    const answer = call("POST", "/v1/messages", { token: ana, body: message });
+    await until(() => deliveries() > waiting, `the delivery of the ${body} send in the outbox`);
+    return { answer };
+  };
+  const started = (id: string) => until(() => gates.has(id), `the attempt that carries ${id}`);
+  const answeredSoon = async <T>(reply: Promise<T>) => Promise.race([reply, sleep(2000).then(() => "waits" as const)]);
+
+  const { answer: first } = await sending("first");
+  await started(ids[0]!);
+  const sweeping = relay.cleanup();
+  const { answer: second } = await sending("second");
+  gates.get(ids[0]!)!();
+  await started(ids[1]!);
+  const firstAnswer = await answeredSoon(first);
+  assert.ok(firstAnswer !== "waits", "the first send is answered while the delivery after it is held");
+  assert.deepEqual([firstAnswer.status, firstAnswer.body.state], [201, "queued"]);
+
+  const { answer: third } = await sending("third");
+  gates.get(ids[1]!)!();
+  await started(ids[2]!);
+  const secondAnswer = await answeredSoon(second);
+  assert.ok(secondAnswer !== "waits", "the second send is answered when cleanup's attempt carried its delivery, while the one after it is held");
+  assert.equal(secondAnswer.status, 201);
+
+  gates.get(ids[2]!)!();
+  assert.equal((await third).status, 201);
+  await sweeping;
+  assert.deepEqual(events, ids.flatMap((id) => [`start ${id}`, `return ${id}`]), "in order, and each after the one before it returned");
+  assert.deepEqual((await inboxIds(call, bob)).sort(), [...ids].sort());
+  assert.equal(deliveries(), 0);
 });
 
 test("A-21: a channel goes with either of its agents, also when its two accounts are no longer contacts", async () => {
