@@ -49,10 +49,8 @@ type Codes = { claude: string; codex: string };
 type ChannelList = { channels: { id: string; agent: string; role: string }[] };
 type ChannelView = { id: string; messages: { from: { agent: string | null }; state: string; body: string | null }[] };
 
-/** A problem that ends the run, with what to say. */
 class Stop extends Error {}
 
-/** Every claim of the test that does not hold. */
 export function failures(list: ChannelList, view: ChannelView, claudeText: string, codexText: string, codes: Codes): string[] {
   const sides = [
     { agent: "claude", role: "opened", code: codes.claude, heardIn: codexText, hearer: "Codex's last message" },
@@ -161,9 +159,7 @@ function stopProcesses(roots: number[], work: string): void {
   for (const pid of stopping) {
     try {
       process.kill(pid, "SIGKILL");
-    } catch {
-      // It ended meanwhile.
-    }
+    } catch {}
   }
 }
 
@@ -361,7 +357,6 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
   );
   undo.push(codex.kill);
 
-  // One that fails stops the other, which would only wait for it.
   const turns = [claude, codex];
   const watched = (turn: Turn) =>
     turn.done.then((end) => {
