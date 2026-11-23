@@ -1,0 +1,108 @@
+name: E2E
+
+# Installs a published release on a Linux runner as a person would, with the Claude Code and
+# Codex CLIs there, against a relay of the job's own. A Claude Code session then opens a
+# channel, a Codex session connects to it, and each sends the other a code that only Handoff
+# carries: test/claude-codex.e2e.ts. Release runs it after it publishes, and puts the release on
+# R2, where installs and updates get it, only when it passes. A pull request that changes the
+# test runs it against the newest release. To run it by hand for a release:
+#
+#   gh workflow run E2E -f tag=v0.22.0
+#
+# It needs the repository secrets ANTHROPIC_API_KEY, which Claude Code signs in with, and
+# OPENAI_API_KEY, which Codex signs in with.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: A published release's tag, such as v0.22.0
+        required: true
+  pull_request:
+    paths:
+      - .github/workflows/e2e.yml
+      - test/claude-codex.e2e.ts
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: Claude Code and Codex talk through Handoff
+    runs-on: [self-hosted, linux]
+    # A fork's code does not run on dcSpark's own runners, and gets no secrets.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/own-home
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Fetch gh where the machine has none
+        env:
+          VERSION: 2.105.0
+          SHA256_AMD64: 79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f
+          SHA256_ARM64: b1278c75107423d818f1937fd92cafc9e5e9b606631568f68d7fb816f5885a02
+        run: |
+          if command -v gh > /dev/null; then exit 0; fi
+          case "$(uname -m)" in
+            arm64 | aarch64) arch=arm64 sha=$SHA256_ARM64 ;;
+            *) arch=amd64 sha=$SHA256_AMD64 ;;
+          esac
+          archive="gh_${VERSION}_linux_$arch"
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/$archive.tar.gz" "https://github.com/cli/cli/releases/download/v$VERSION/$archive.tar.gz"
+          echo "$sha  $RUNNER_TEMP/$archive.tar.gz" | sha256sum --check --quiet
+          tar -xzf "$RUNNER_TEMP/$archive.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$archive/bin" >> "$GITHUB_PATH"
+      - name: Check that the API keys are there
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ] || [ -z "$OPENAI_API_KEY" ]; then
+            echo "::error::Add the repository secrets ANTHROPIC_API_KEY and OPENAI_API_KEY, then run this workflow again."
+            exit 1
+          fi
+      # A pull request has no tag, so it tests the newest release.
+      - name: Download the release's files for this runner and check them
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$TAG" ]; then TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName); fi
+          case "$TAG" in
+            v[0-9]*) ;;
+            *) echo "::error::$TAG is not a release tag. Release tags start with v."; exit 1 ;;
+          esac
+          case "$(uname -m)" in arm64 | aarch64) arch=arm64 ;; *) arch=x64 ;; esac
+          release="$RUNNER_TEMP/release/$TAG"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$release" \
+            --pattern "handoff-linux-$arch" --pattern handoff-plugin.tar.gz --pattern '*.md' --pattern install.sh --pattern checksums.txt
+          (cd "$release" && sha256sum --check --ignore-missing checksums.txt)
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "RELEASE=$release" >> "$GITHUB_ENV"
+      - name: Install the Claude Code and Codex CLIs
+        run: |
+          npm install --global --prefix "$RUNNER_TEMP/agents" @anthropic-ai/claude-code @openai/codex
+          echo "$RUNNER_TEMP/agents/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/agents/bin/claude" --version
+          "$RUNNER_TEMP/agents/bin/codex" --version
+      - name: Have Claude Code and Codex talk through the release
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          TMPDIR: ${{ runner.temp }}
+        run: node test/claude-codex.e2e.ts "$TAG" "$RELEASE" "$RUNNER_TEMP/transcripts"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: e2e-transcripts
+          path: ${{ runner.temp }}/transcripts
+          retention-days: 14
+          if-no-files-found: ignore
