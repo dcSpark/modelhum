@@ -28,8 +28,8 @@ name: Build
 #   - the client's Bun, which setup-bun keeps in GitHub's cache
 #
 # With the Apple secrets set (APPLE_CERTIFICATE and the others that the README names) and `sign`
-# on, the macOS app is signed with the Developer ID and notarized by Apple. Otherwise it is
-# signed locally, as a development build is.
+# on, the macOS app and client are signed with the Developer ID and notarized by Apple. Otherwise
+# they are signed locally, as a development build is.
 
 on:
   workflow_call:
@@ -51,7 +51,7 @@ on:
         type: string
         default: ""
       sign:
-        description: Sign the macOS app with the Developer ID and have Apple notarize it, when the repository has the certificate
+        description: Sign the macOS app and client with the Developer ID and have Apple notarize them, when the repository has the certificate
         type: boolean
         default: false
       client-tests:
@@ -156,7 +156,7 @@ jobs:
         if: startsWith(matrix.target, 'darwin-')
         with:
           targets: ${{ env.TRIPLE }}
-      # Sets HANDOFF_SIGNING_IDENTITY, which the app's build signs with.
+      # Sets HANDOFF_SIGNING_IDENTITY, which the client's and the app's builds sign with.
       - name: Put the Apple certificate in a keychain
         if: env.APPLE_SIGNING == 'yes'
         run: sh .github/scripts/import-apple-certificate.sh
@@ -179,9 +179,19 @@ jobs:
           case "$TARGET" in
             darwin-*)
               sh build-app.sh "${TARGET#*-}" dist
-              if [ "$APPLE_SIGNING" != yes ]; then echo "::notice::The app is signed locally and is not notarized."; fi ;;
+              if [ "$APPLE_SIGNING" != yes ]; then echo "::notice::The app and the client are signed locally and are not notarized."; fi ;;
             *) sh app/build/container.sh "$TARGET" dist ;;
           esac
+      # Before the app's tests start the app. Once it has run, macOS App Management can stop the
+      # runner, which lacks that permission, from writing Apple's ticket into it: stapler then
+      # fails with "Error 73". The tests then run the app that a release packs, ticket included.
+      - name: Have Apple notarize the Handoff app and the client
+        if: env.APPLE_SIGNING == 'yes'
+        run: sh notarize.sh dist/Handoff.app "dist/$CLIENT"
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
 
       # ---- what this runner can run ----
 
@@ -230,14 +240,6 @@ jobs:
 
       # ---- what a release ships ----
 
-      # After the tests, because Apple's ticket is attached to the app that is then packed.
-      - name: Have Apple notarize the Handoff app
-        if: env.APPLE_SIGNING == 'yes'
-        run: sh notarize-app.sh dist/Handoff.app
-        env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       - name: Pack the Handoff app
         run: |
           case "$TARGET" in
