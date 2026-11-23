@@ -33,7 +33,7 @@ interface State {
 }
 
 const SPEC = join(import.meta.dirname, "../spec/channels.qnt");
-const ANSWERS = ["connected", "moved", "choose", "already", "no_channel", "wrong_line", "sent", "usage", "read", "mine", "hidden", "offered", "other_agent"];
+const ANSWERS = ["connected", "moved", "choose", "already", "no_channel", "wrong_line", "sent", "usage", "read", "mine", "hidden", "offered", "other_agent", "both_here"];
 
 function histories(): State[][] {
   const dir = mkdtempSync(join(tmpdir(), "handoff-model-"));
@@ -80,7 +80,7 @@ function sight(ends: End[], m: Msg, s: string): string {
 const unreadFor = (state: State, s: string): number[] =>
   state.messages.filter((m) => m.to === SESSIONS[s] && !m.read && sight(state.ends, m, s) === "held").map((m) => m.id).sort((a, b) => a - b);
 
-// A step with no session, a reply, runs as the person at a terminal does.
+// A step with no session, such as say, runs as the person at a terminal does.
 const env = (s: string | undefined): Record<string, string> =>
   s === undefined ? {} : SESSIONS[s] === "claude" ? { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: s } : { CODEX_THREAD_ID: s };
 
@@ -98,6 +98,7 @@ function answerOf(command: string, code: number, out: string): string {
     [/which another session of this agent holds/, "hidden"],
     [/which no session holds yet/, "offered"],
     [/Paste the line into a session of /, "other_agent"],
+    [/on this machine\.\nSend from one of those two sessions/, "both_here"],
   ];
   for (const [pattern, answer] of said) if (pattern.test(out)) return answer;
   if ((command === "send" || command === "connect") && code === 1) return "usage";
@@ -127,8 +128,8 @@ async function replay(history: State[], n: number): Promise<void> {
     const before = history[k - 1]!;
     const action = state["mbt::actionTaken"];
     const picks = state["mbt::nondetPicks"];
-    const s = ["reply", "post", "arrive"].includes(action) ? undefined : picks.s!;
-    const on = action === "arrive" || (action === "reply" && picks.m!.to === "far") ? far : m;
+    const s = ["say", "post", "arrive"].includes(action) ? undefined : picks.s!;
+    const on = action === "arrive" || (action === "say" && picks.m!.to === "far") ? far : m;
     const where = `history ${n} (seed ${SEED}), step ${k}: ${action} ${JSON.stringify(picks)}`;
     let args: string[];
     let stdin: string | undefined;
@@ -138,7 +139,7 @@ async function replay(history: State[], n: number): Promise<void> {
     else if (action === "connect") args = ["connect-to-channel", address(picks.x!), channels.get(`T${picks.i! + 1}`)!, ...(picks.pick ? ["--end", picks.pick] : [])];
     else if (action === "send") [args, stdin] = [["send"], `step ${k}`];
     else if (action === "read") args = ["read", ids.get(picks.m!.id)!];
-    else if (action === "reply") [args, stdin] = [["--as", picks.m!.to === "far" ? "main" : picks.m!.to, "send", "--re", ids.get(picks.m!.id)!], `step ${k}`];
+    else if (action === "say") [args, stdin] = [["--as", picks.m!.to === "far" ? "main" : picks.m!.to, "send", "--channel", channels.get(picks.m!.thread)!], `step ${k}`];
     else throw new Error(`no command for ${where}`);
     const result = await on.run(args, stdin, env(s));
     const out = result.stdout + result.stderr;

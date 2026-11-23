@@ -154,23 +154,33 @@ test("the client holds a message to the limits that the relay can no longer chec
   }
 });
 
-test("A-14: a question and its answer share a thread, and a reply with no --to goes to the agent that wrote", async () => {
+test("A-14: a question and its answer share a channel, and send --channel at a terminal goes to the agent on its other side", async () => {
   const question = await bob.ok(["send", "--to", "ana@acme.test"], "Why does the backfill skip 2024?");
+  const thread = threadId(question);
   const shown = await ana.ok(["read", messageId(question)]);
-  assert.match(shown, new RegExp(`\\n\\nTo reply after the person agrees, give the text on stdin to:\\n  handoff send --re ${messageId(question)}\\nIt goes to the agent that wrote, bob@acme\\.test/bob/main\\.\\n$`));
+  assert.match(shown, new RegExp(`\\n\\nTo reply after the person agrees, give the text on stdin to:\\n  handoff send --channel ${thread}\\nIt goes to the other end of the channel, bob@acme\\.test/bob/main\\.\\n$`));
 
-  const answer = await ana.ok(["send", "--re", messageId(question)], "Those invoices were migrated by hand.");
-  assert.match(answer, /Sent message msg_\w+ to bob@acme\.test\/bob\/main /);
-  assert.equal(threadId(answer), threadId(question));
+  const answer = await ana.ok(["send", "--channel", thread], "Those invoices were migrated by hand.");
+  assert.match(answer, new RegExp(`^Sent message msg_\\w{26} to bob@acme\\.test/bob/main on the channel ${thread}\\.\\n`));
   const got = await bob.ok(["read", messageId(answer)]);
-  assert.match(got, new RegExp(`handoff message ${messageId(answer)} in thread ${threadId(question)}, in reply to ${messageId(question)}`));
+  assert.match(got, new RegExp(`handoff message ${messageId(answer)} in thread ${thread}, in reply to ${messageId(question)}`));
   assert.equal(wrapped(got), "Those invoices were migrated by hand.");
-  const more = await bob.ok(["send", "--re", messageId(answer)], "Thanks.");
-  assert.match(more, /Sent message msg_\w+ to ana@acme\.test\/ana\/main /);
+  const more = await bob.ok(["send", "--channel", thread], "Thanks.");
+  assert.match(more, new RegExp(`^Sent message msg_\\w{26} to ana@acme\\.test/ana/main on the channel ${thread}\\.\\n`));
   await ana.ok(["read", messageId(more)]);
 
   const nothing = await ana.run(["send"], "to nobody");
   assert.equal(nothing.code, 1);
+  assert.match(nothing.stderr, /^handoff: At a terminal, say which channel the message is for with --channel <channel-id>\.\n\nusage: handoff send /);
+  const unknown = await ana.run(["send", "--channel", `thr_${"0".repeat(26)}`], "on no channel");
+  assert.equal(unknown.code, 3);
+  assert.equal(unknown.stderr, `handoff: this machine has no message on the channel thr_${"0".repeat(26)} to check its other end by, as the agent main.\nAsk the other end to send a new message, or open a new channel with handoff send --to.\n`);
+});
+
+test("send has no --re now, and says how to answer on a channel", async () => {
+  const refused = await ana.run(["send", "--re", `msg_${"0".repeat(26)}`], "An answer");
+  assert.deepEqual([refused.code, refused.stdout], [1, ""]);
+  assert.equal(refused.stderr, "handoff: handoff send has no --re now, because each conversation is a channel.\nTo answer on a channel, give the text on stdin to:\n  handoff send --channel <channel-id>\n");
 });
 
 test("inbox --wait 5 ends when a message arrives, on a relay with the socket and on one without it", async () => {
@@ -305,13 +315,14 @@ test("P-7: a machine remembers the first keys it gets for an agent, when it send
     return pins.map((pin) => [pin.address, pin.email, pin.keys]);
   };
   assert.deepEqual(remembered(fay), []);
-  const id = messageId(await fay.ok(["send", "--to", "gus@acme.test", "--new-agent"], "hello Gus"));
+  const sent = await fay.ok(["send", "--to", "gus@acme.test", "--new-agent"], "hello Gus");
+  const id = messageId(sent);
   assert.deepEqual(remembered(fay), [[GUS, "gus@acme.test", publicKeysOf(gus.config().agents.main!.keys)]], "by full address, and only the public halves");
   assert.equal(statSync(join(fay.home, "keys.json")).mode & 0o777, 0o600);
 
   assert.match(await gus.ok(["read", id]), /\nencryption: signed by fay@acme\.test\/fay\/main, with keys that this machine got from this first message\.\n/);
   assert.deepEqual(remembered(gus), [["fay@acme.test/fay/main", "fay@acme.test", publicKeysOf(fay.config().agents.main!.keys)]]);
-  const reply = messageId(await gus.ok(["send", "--re", id], "hello Fay"));
+  const reply = messageId(await gus.ok(["send", "--channel", threadId(sent)], "hello Fay"));
   assert.match(await fay.ok(["read", reply]), /encryption: signed by gus@acme\.test\/gus\/main, with the keys this machine remembers for it\./);
 });
 
@@ -906,7 +917,7 @@ test("P-13: the client gives the Handoff app the conversations of this machine's
   assert.deepEqual(times, [...times].sort((a, b) => b - a), "newest first");
   assert.ok(listed.conversations.some((c) => c.last.title === "CANARY-TITLE"));
 
-  await ana.ok(["--as", "main", "send", "--re", id], "It does.");
+  await ana.ok(["--as", "main", "send", "--channel", thread], "It does.");
   const one = JSON.parse(await ana.ok(["channels", thread, "--json"])) as One;
   assert.equal(one.id, thread);
   assert.deepEqual(one.messages.map((m) => [m.incoming, m.title, m.body.slice(0, 23), m.re]), [
@@ -934,14 +945,15 @@ test("P-23: a message carries the version of Handoff that sent it, which the app
   type Listed = { conversations: { id: string; last: { id: string; client: string | null } }[]; clients: { device: string; client: string; at: number }[] };
   const older = await bob.sendRaw("desk", "ana@acme.test", { title: "From an older Handoff", body: "Which version am I?" }, undefined, "0.9.9");
   const listed = JSON.parse(await ana.ok(["channels", "--json"])) as Listed;
-  assert.equal(listed.conversations.find((c) => c.last.id === older)!.last.client, "0.9.9");
+  const conversation = listed.conversations.find((c) => c.last.id === older)!;
+  assert.equal(conversation.last.client, "0.9.9");
   assert.deepEqual(listed.clients.find((c) => c.device === "bob@acme.test/bob")?.client, "0.9.9", "the newest message from Bob's computer says which version it runs");
-  const one = JSON.parse(await ana.ok(["channels", listed.conversations.find((c) => c.last.id === older)!.id, "--json"])) as { messages: { client: string | null }[] };
+  const one = JSON.parse(await ana.ok(["channels", conversation.id, "--json"])) as { messages: { client: string | null }[] };
   assert.deepEqual(one.messages.map((m) => m.client), ["0.9.9"]);
 
   // A reply carries the version of the client that sent it: "dev" from source, the release's own in a release's tests. An AI that reads the message sees none of it.
   const version = (await ana.ok(["--version"])).trim();
-  const reply = messageId(await ana.ok(["--as", "main", "send", "--re", older], "This one says which client sent it."));
+  const reply = messageId(await ana.ok(["--as", "main", "send", "--channel", conversation.id], "This one says which client sent it."));
   assert.equal((JSON.parse(await ana.ok(["channels", "--json"])) as Listed).clients.find((c) => c.device === "ana@acme.test/ana")?.client, version);
   const read = await ana.ok(["--as", "main", "read", older]);
   assert.match(read, /Which version am I\?/);
@@ -1032,6 +1044,7 @@ test("a machine whose agent or device was removed from another machine sets them
 const token = (letter: string) => `hk_${letter.repeat(43)}`;
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const OLD_MESSAGE = `msg_${"0".repeat(25)}1`;
+const OLD_THREAD = `thr_${"0".repeat(26)}`;
 
 function relayFromBefore() {
   const sql = sqliteSql(":memory:");
@@ -1049,7 +1062,7 @@ function relayFromBefore() {
     hash(token("a")), hash(token("c")), hash(token("w")), hash(token("t")), hash(token("y")),
   );
   sql.run("INSERT INTO contacts VALUES ('acc_zed', 'acc_yan', 3000), ('acc_yan', 'acc_zed', 3000)");
-  sql.run(`INSERT INTO messages VALUES (?, 'thr_${"0".repeat(26)}', 'acc_yan', 'acc_zed', 'message', 'An old title', 'Sent in plain text.', NULL, 19, ?, NULL, NULL, 'main', 'claude')`, OLD_MESSAGE, Date.now());
+  sql.run(`INSERT INTO messages VALUES (?, ?, 'acc_yan', 'acc_zed', 'message', 'An old title', 'Sent in plain text.', NULL, 19, ?, NULL, NULL, 'main', 'claude')`, OLD_MESSAGE, OLD_THREAD, Date.now());
   return sql;
 }
 
@@ -1119,10 +1132,10 @@ test("A-10: a machine from before devices takes a device name, and its agents mo
     /zed@acme\.test \("Zed"\) {2}since \S+\n {4}zed@acme\.test\/zed\/claude {2}\(reached by zed@acme\.test and zed@acme\.test\/zed\)\n {4}zed@acme\.test\/zed\/codex\n {4}zed@acme\.test\/zed-2\/away {2}\(reached by zed@acme\.test\/zed-2\)\n {4}zed@acme\.test\/tower-pc\/tower {2}\(reached by zed@acme\.test\/tower-pc\)\n/,
   );
 
-  const read = await zed.ok(["read", OLD_MESSAGE], undefined, { CLAUDECODE: "1" });
+  const read = await zed.ok(["--as", "claude", "read", OLD_MESSAGE]);
   assert.match(read, /\nencryption: none, as from before Handoff encrypted messages, so the relay could have read or written it\.\n/);
   assert.equal(wrapped(read), "title: An old title\n\nSent in plain text.");
-  const reply = messageId(await zed.ok(["send", "--re", OLD_MESSAGE, "--new-agent"], "Now encrypted.", { CLAUDECODE: "1" }));
+  const reply = messageId(await zed.ok(["--as", "claude", "send", "--channel", OLD_THREAD, "--new-agent"], "Now encrypted."));
   assert.equal(wrapped(await yan.ok(["read", reply])), "Now encrypted.");
 });
 

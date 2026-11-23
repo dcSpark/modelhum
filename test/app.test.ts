@@ -11,7 +11,7 @@ import { eventually, findChrome, launch, type Browser } from "./browser.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { newAgentKeys } from "../client/src/seal.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
-import { BIN, BIN_ARGS, messageId, relayAndMachines, until, wrapped } from "./harness.ts";
+import { BIN, BIN_ARGS, messageId, relayAndMachines, threadId, until, wrapped } from "./harness.ts";
 
 /** Where build-app.sh leaves the app: a bundle on macOS, and the program itself elsewhere. */
 const BUILT = process.env.HANDOFF_APP ?? join(import.meta.dirname, "../dist", process.platform === "darwin" ? "Handoff.app" : process.platform === "win32" ? "Handoff.exe" : "Handoff");
@@ -457,9 +457,10 @@ test("people: the person asks, accepts, declines, and removes in the app", { ski
 
 test("conversations: the app shows what this computer's agents exchanged, decrypted by the client, as plain text", { skip }, async () => {
   const text = "Why does the backfill skip 2024?\n\n[click here](https://example.com) <b>not markup</b>";
-  const question = messageId(await ana.ok(["send", "--to", "bob@acme.test", "--title", "Backfill", "--new-agent"], text, { CLAUDECODE: "1" }));
+  const asked = await ana.ok(["send", "--to", "bob@acme.test", "--title", "Backfill", "--new-agent"], text, { CLAUDECODE: "1" });
+  const question = messageId(asked);
   assert.equal(wrapped(await bob.ok(["read", question])), `title: Backfill\n\n${text}`);
-  await bob.ok(["send", "--re", question], "They were migrated by hand.");
+  await bob.ok(["send", "--channel", threadId(asked)], "They were migrated by hand.");
   // A message between the person's own agents opens a channel, which waits for a session of Codex (rule A-21).
   await ana.ok(["--as", "claude", "send", "--to", "codex"], "between Ana's own agents");
   const forged = await bob.sendRaw("main", "ana@acme.test/ana/claude", { title: "FORGED-TITLE", body: "FORGED-CANARY" }, newAgentKeys());
@@ -473,16 +474,15 @@ test("conversations: the app shows what this computer's agents exchanged, decryp
   ]);
   assert.equal(seen.unread, 3);
   // Ana's message to Bob opened a channel, which Claude Code holds, so the menu lists it with the channels.
-  // Her message to Codex opened one too, which waits for a session of Codex. The menu lists each
-  // other unread conversation in one short line: who, the first line of the newest message, and how
-  // long ago. Nothing a held message's sender wrote shows.
+  // Her message to Codex opened one too, which waits for a session of Codex. Bob's held message came as an
+  // older client's, and it waits for a session of Claude Code too. Nothing a held message's sender wrote shows.
   assert.deepEqual(seen.menu.slice(0, 6).map((line) => line.replace(/ · (now|just now|\d+[mhd]|\d+[mhd] ago)$/, " · <age>")), [
     "[active] Claude Code ↔ main · ana ↔ bob · Bob Lee",
     "Waits for Claude Code · They were migrated by hand. · <age>",
+    "[waiting] main ↔ Claude Code · bob · Bob Lee ↔ ana",
+    "Connect a Claude Code session to read it",
     "[waiting] Claude Code ↔ Codex",
     "Connect a Codex session to read it",
-    "Unread",
-    "Bob Lee: Can't be shown · <age>",
   ]);
   const thread = await press(ana, "", "thread", seen.conversations[2]!.id);
   assert.deepEqual(thread.messages.map((m) => [m.from, m.to, m.title, m.text, m.incoming, m.encrypted, m.held]), [
@@ -502,7 +502,8 @@ test("conversations: the app shows what this computer's agents exchanged, decryp
   assert.match(message!.held, /the signature is not the sender's/);
   assert.doesNotMatch((await run(ana, "", ["--do", "show"])).out, /FORGED/);
 
-  assert.match(await ana.ok(["inbox"], undefined, { CLAUDECODE: "1" }), /2 unread messages/);
+  // The held message came as an older client's, on a thread that is no channel, so it waits for a session (rule A-21).
+  assert.match(await ana.ok(["inbox"], undefined, { CLAUDECODE: "1" }), /^1 unread message:\n[\s\S]*\n\n1 channel waits for a session:\n/);
 
   // The person puts away what no agent can open (rule P-16): the held message is marked read, and
   // the conversation between Ana's own agents is deleted from this computer, which marks it read.

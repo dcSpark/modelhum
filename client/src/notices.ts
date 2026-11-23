@@ -118,7 +118,7 @@ function cleanSnapshot(raw: Partial<Snapshot> | null): Snapshot {
 }
 
 function seenBy(ends: ChannelEnd[], config: Config, session: string, snap: Snapshot): { snap: Snapshot; held: Set<string> } {
-  const look = (i: Item) => sight(ends, config, i, session);
+  const look = (i: Item) => sight(ends, config, i, { session });
   return { snap: { unread: snap.unread.filter((i) => look(i) === "held" || look(i) === "open"), requests: snap.requests }, held: new Set(snap.unread.filter((i) => look(i) === "held").map((i) => i.thread)) };
 }
 

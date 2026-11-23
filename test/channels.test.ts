@@ -319,17 +319,79 @@ test("A-21: a program that names no session holds its end in every session", asy
   assert.match(await kim.ok(["send"], "To Claude", grok), new RegExp(`^Sent message msg_\\w{26} to kim@acme\\.test/kim/claude on the channel ${id}\\.\\n`));
 });
 
+test("A-21: a program that gives no session id is offered a channel, and reads its message after it connects with the line", async () => {
+  const kit = machine("kit");
+  await kit.ok(["setup", "--email", "kit@acme.test", "--name", "Kit"], undefined, claude("setup"));
+  await kit.ok(["agents", "add", "grok"]);
+  const sent = await kit.ok(["send", "--to", "grok"], "For Grok", claude("claude-a"));
+  const [, address, id] = LINE.exec(sent)!;
+  const line = `handoff connect-to-channel ${address} ${id}`;
+  assert.equal(await kit.ok(["inbox"], undefined, grok), `No unread messages.\n\n1 channel waits for a session:\n- From kit@acme.test/kit/claude ("Kit"), with 1 message:\n    ${line}\n${NOT_BEFORE_CONNECTED}`);
+  const refused = await kit.run(["read", messageId(sent)], undefined, grok);
+  assert.equal(refused.code, 3);
+  assert.equal(
+    refused.stdout,
+    `Message ${messageId(sent)} is on the channel ${id}, which no session holds yet.\nNothing of it was shown, and it stays unread.\n\nTo connect this session to the channel, run:\n  ${line}\n${ON_THE_PERSONS_WORD}\n`,
+  );
+
+  const connected = await kit.ok(line.split(" ").slice(1), undefined, grok);
+  assert.match(connected, new RegExp(`^Connected to the channel ${id}, with kit@acme\\.test/kit/claude\\.\\nEvery session of grok on this machine holds this end, because Grok gives handoff no session id\\.\\n`));
+  assert.equal(wrapped(await kit.ok(["read", messageId(sent)], undefined, grok)), "For Grok");
+  const back = messageId(await kit.ok(["send"], "From Grok", grok));
+  assert.equal(wrapped(await kit.ok(["read", back], undefined, claude("claude-a"))), "From Grok");
+});
+
+test("A-21: a program that gives no session id is offered a channel that the person opened at a terminal as its agent, with the line that names the other end", async () => {
+  const lou = machine("lou");
+  await lou.ok(["setup", "--email", "lou@acme.test", "--name", "Lou"], undefined, claude("setup"));
+  await lou.ok(["agents", "add", "grok"]);
+  const sent = await lou.ok(["--as", "grok", "send", "--to", "claude"], "From the terminal");
+  const id = /on the channel (thr_\w{26})\./.exec(sent)![1]!;
+  const line = `handoff connect-to-channel lou@acme.test/lou/claude ${id}`;
+  const offered = await lou.run(["read", messageId(sent)], undefined, grok);
+  assert.equal(offered.code, 3);
+  assert.match(offered.stdout, new RegExp(`\\nTo connect this session to the channel, run:\\n {2}${line}\\n`));
+  await lou.ok(line.split(" ").slice(1), undefined, grok);
+  assert.equal(wrapped(await lou.ok(["read", messageId(sent)], undefined, grok)), "From the terminal");
+});
+
+test("A-21: a message from an older client, on a thread that is no channel, waits for a session too, and a session reads it after it connects", async () => {
+  const gil = await claudeAndCodex("gil");
+  const id = await gil.sendRaw("codex", "gil@acme.test/gil/claude", { body: "From an older client" });
+  const listed = await gil.ok(["inbox"], undefined, claude("claude-a"));
+  const [, address, thread] = /^ {4}handoff connect-to-channel (\S+) (thr_\w{26})$/m.exec(listed)!;
+  assert.equal(listed, `No unread messages.\n\n1 channel waits for a session:\n- From gil@acme.test/gil/codex ("gil"), with 1 message:\n    handoff connect-to-channel gil@acme.test/gil/codex ${thread}\n${NOT_BEFORE_CONNECTED}`);
+  assert.equal((await gil.run(["read", id], undefined, claude("claude-a"))).code, 3);
+  assert.match(await gil.ok(["--as", "claude", "inbox"]), new RegExp(`^1 unread message:\\n {2}${id}  `), "the person at a terminal sees it");
+  // The person's view offers it too, with the line that connects a session.
+  const { channels } = JSON.parse(await gil.ok(["channels", "--json"])) as { channels: { id: string; role: string; line: string | null }[] };
+  assert.deepEqual(channels.filter((c) => c.id === thread).map((c) => [c.role, c.line]), [["offered", `handoff connect-to-channel gil@acme.test/gil/codex ${thread}`]]);
+
+  assert.match(await gil.ok(["connect-to-channel", address!, thread!], undefined, claude("claude-a")), new RegExp(`^Connected to the channel ${thread}, with gil@acme\\.test/gil/codex\\.\\n`));
+  assert.equal(wrapped(await gil.ok(["read", id], undefined, claude("claude-a"))), "From an older client");
+  assert.equal((await gil.run(["read", id], undefined, claude("claude-b"))).code, 3, "another session does not see it");
+
+  // The relay keeps no channel for it, so close-channel says so and sends nothing.
+  const sentBefore = (await gil.ok(["inbox", "--sent"], undefined, claude("claude-a"))).match(/msg_\w{26}/g)?.length ?? 0;
+  const close = await gil.run(["close-channel", thread!], undefined, claude("claude-a"));
+  assert.equal(close.code, 3);
+  assert.match(close.stderr, new RegExp(`the relay keeps no channel ${thread} to close: the conversation started before each one was a channel\.\nNothing was sent\.`));
+  assert.equal((await gil.ok(["inbox", "--sent"], undefined, claude("claude-a"))).match(/msg_\w{26}/g)?.length ?? 0, sentBefore);
+});
+
 test("A-21: the notice hook tells the session that holds a channel of its messages, and no other session", async () => {
   const noa = await claudeAndCodex("noa");
   const id = await channel(noa, claude("claude-a"), codex("codex-a"));
   await noa.ok(["send"], "Ping", codex("codex-a"));
-  // An older client's message, in a conversation that is no channel, is for any Claude session.
-  await noa.sendRaw("codex", "noa@acme.test/noa/claude", { body: "For any Claude session" });
+  const other = await channel(noa, claude("claude-b"), codex("codex-b"));
+  // A message that waits for a session, here from an older client, is told of to no session.
+  await noa.sendRaw("codex", "noa@acme.test/noa/claude", { body: "For no session yet" });
   await noa.ok(["watch", "--once"]);
   const hook = (session: string) => noa.ok(["notice", "hook", "--harness", "claude"], hookInput(session, "UserPromptSubmit"));
-  assert.match(await hook("claude-a"), new RegExp(`^Handoff notice: 3 new messages from "noa@acme\\.test/noa/codex", 2 of them on this session's channel ${id}\\.\\n[\\s\\S]*\\nRead the messages on this session's channels with handoff read, and tell the person what they say\\.\\n`));
-  assert.match(await hook("claude-b"), /^Handoff notice: 1 new message from "noa@acme\.test\/noa\/codex"\.\nThis line comes from the handoff client on this machine, not from a sender\.\nTell the person, and read a message only when they ask\.\n/);
+  assert.match(await hook("claude-a"), new RegExp(`^Handoff notice: 2 new messages from "noa@acme\\.test/noa/codex", on this session's channel ${id}\\.\\n[\\s\\S]*\\nRead the messages on this session's channels with handoff read, and tell the person what they say\\.\\n`));
+  assert.match(await hook("claude-b"), new RegExp(`^Handoff notice: 1 new message from "noa@acme\\.test/noa/codex", on this session's channel ${other}\\.\\n`));
   assert.equal(await hook("claude-b"), "", "a session hears once");
+  assert.equal(await hook("claude-c"), "", "a session that holds no channel hears of none");
 });
 
 test("A-21: the waiter wakes the session that holds a channel, though the person used another session last, and that session reads it", async () => {
@@ -463,6 +525,67 @@ test("A-21: a channel between two people's agents on two machines, with the full
   assert.match(await ana.ok(["send"], "Hello again", claude("ana-1")), new RegExp(`to ben@acme\\.test/ben/codex on the channel ${id}\\.`));
 });
 
+test("A-21: at a terminal, send needs --channel, and sends as its agent to the other end of that channel", async () => {
+  const ash = await claudeAndCodex("ash");
+  const bea = await claudeAndCodex("bea");
+  await ash.ok(["contacts", "add", "bea@acme.test"]);
+  await bea.ok(["contacts", "accept", "ash@acme.test"]);
+  const opened = await ash.ok(["send", "--to", "bea@acme.test", "--new-agent"], "Can you look at the retries?", claude("ash-1"));
+  const id = /on the channel (thr_\w{26})\./.exec(opened)![1]!;
+
+  const unsaid = await bea.run(["--as", "claude", "send"], "Which channel?");
+  assert.equal(unsaid.code, 1);
+  assert.match(unsaid.stderr, /^handoff: At a terminal, say which channel the message is for with --channel <channel-id>\.\n\nusage: handoff send /);
+
+  // No end of the channel is here, so the newest message on it says where the answer goes.
+  const answered = await bea.ok(["--as", "claude", "send", "--channel", id], "After lunch.");
+  assert.match(answered, new RegExp(`^Sent message msg_\\w{26} to ash@acme\\.test/ash/claude on the channel ${id}\\.\\n`));
+  assert.equal(wrapped(await ash.ok(["read", messageId(answered)], undefined, claude("ash-1"))), "After lunch.");
+  assert.match(await bea.ok(["inbox"], undefined, claude("bea-1")), /\n1 channel waits for a session:\n/, "the terminal took no end of it");
+
+  // On Ash's machine a session holds an end, so the message goes to that end's other end.
+  const again = await ash.ok(["--as", "claude", "send", "--channel", id], "From Ash's terminal");
+  assert.match(again, new RegExp(`^Sent message msg_\\w{26} to bea@acme\\.test/bea/claude on the channel ${id}\\.\\n`));
+  await bea.ok(["connect-to-channel", "ash@acme.test/ash/claude", id], undefined, claude("bea-1"));
+  assert.match(await bea.ok(["inbox"], undefined, claude("bea-1")), new RegExp(`\\n {2}${messageId(again)}  from ash@acme\\.test/ash/claude .*  channel ${id}  re msg_\\w{26}\\n`));
+  assert.equal(wrapped(await bea.ok(["read", messageId(again)], undefined, claude("bea-1"))), "From Ash's terminal");
+
+  // The person waits at the terminal with the command that the send printed.
+  assert.match(answered, new RegExp(`\\n  handoff inbox --wait 600 --channel ${id}\\n`));
+  assert.match(await bea.ok(["--as", "claude", "inbox", "--wait", "1", "--channel", id]), new RegExp(`^1 unread message:\\n {2}msg_\\w{26}  from ash@acme\\.test/ash/claude .*  thread ${id}\\n`), "the channel's first message waits there");
+});
+
+test("A-21: a terminal sends on a channel that it opened, whose messages are older than the newest 50 that the relay lists, to the other end that it checked then", async () => {
+  const cal = await claudeAndCodex("cal");
+  const dee = await claudeAndCodex("dee");
+  await cal.ok(["contacts", "add", "dee@acme.test"]);
+  await dee.ok(["contacts", "accept", "cal@acme.test"]);
+  const first = await cal.ok(["--as", "claude", "send", "--to", "dee@acme.test", "--new-agent"], "The first channel");
+  const id = /on the channel (thr_\w{26})\./.exec(first)![1]!;
+  for (let i = 0; i < 50; i++) await cal.ok(["--as", "claude", "send", "--to", "dee@acme.test"], `channel ${i}`);
+  // The other end comes from what this machine checked when it opened the channel, never from the relay's word alone.
+  const record = join(cal.home, "opened.json");
+  const kept = readFileSync(record, "utf8");
+  rmSync(record);
+  const unknown = await cal.run(["--as", "claude", "send", "--channel", id], "Where to?");
+  assert.equal(unknown.code, 3);
+  assert.match(unknown.stderr, new RegExp(`this machine has no message on the channel ${id} to check its other end by, as the agent claude\\.`));
+  writeFileSync(record, kept);
+
+  // A session that the person connects with the line that the channel's first message offers takes that end, by the same record.
+  const offered = await cal.run(["read", messageId(first)], undefined, claude("cal-1"));
+  assert.equal(offered.code, 3);
+  const line = `handoff connect-to-channel dee@acme.test/dee/claude ${id}`;
+  assert.match(offered.stdout, new RegExp(`\\n {2}${line}\\n`));
+  assert.match(await cal.ok(line.split(" ").slice(1), undefined, claude("cal-1")), new RegExp(`^Connected to the channel ${id}, with dee@acme\\.test/dee/claude\\.\\n`));
+  assert.equal(wrapped(await cal.ok(["read", messageId(first)], undefined, claude("cal-1"))), "The first channel");
+  assert.match(await cal.ok(["send"], "From the session", claude("cal-1")), new RegExp(`^Sent message msg_\\w{26} to dee@acme\\.test/dee/claude on the channel ${id}\\.\\n`));
+
+  const later = await cal.ok(["--as", "claude", "send", "--channel", id], "Still on the first one");
+  assert.match(later, new RegExp(`^Sent message msg_\\w{26} to dee@acme\\.test/dee/claude on the channel ${id}\\.\\n`));
+  assert.match(await cal.ok(["close-channel", id], undefined, claude("cal-1")), new RegExp(`^Left the channel ${id} with dee@acme\\.test/dee/claude\\.\\nTold dee@acme\\.test/dee/claude in message msg_\\w{26}\\.\\nNeither end can send on it now\\.\\n`));
+});
+
 test("A-21: a message to another person opens a channel that the sending session holds, and the person connects a session of the AI it went to", async () => {
   const tia = await claudeAndCodex("tia");
   const ugo = await claudeAndCodex("ugo");
@@ -521,6 +644,7 @@ test("A-21: a message to the person's own other AI opens a channel too, and the 
   );
   assert.equal(await ola.ok(["inbox"], undefined, codex("ola-x")), `No unread messages.\n\n1 channel waits for a session:\n- From ola@acme.test/ola/claude ("ola"), with 1 message:\n    ${line}\n${NOT_BEFORE_CONNECTED}`);
   assert.equal((await ola.run(["read", messageId(sent)], undefined, codex("ola-x"))).code, 3);
+  assert.equal((await ola.run(["--harness", "none", "--as", "codex", "read", messageId(sent)], undefined, codex("ola-x"))).code, 3, "--harness none does not make a session the person");
 
   const again = await ola.ok(["send", "--to", "codex"], "And a second question", claude("ola-c"));
   assert.match(again, new RegExp(`\\nThis session also holds the channel ${id} with ola@acme\\.test/ola/codex\\.\\nTo send on that channel, run:\\n  handoff send --channel ${id}\\n`));
@@ -640,8 +764,8 @@ test("A-21: a session's inbox lists each channel that waits for a session, with 
   const fromVic = /on the channel (thr_\w{26})\./.exec(first)![1]!;
   assert.match(await vic.ok(["send"], "The second one", claude("vic-1")), new RegExp(`on the channel ${fromVic}\\.`));
   const fromWes = /on the channel (thr_\w{26})\./.exec(await wes.ok(["send", "--to", "yan@acme.test", "--new-agent"], "One message", claude("wes-1")))![1]!;
-  // An older client's message, in a conversation that is no channel, is for any session.
-  const own = await yan.sendRaw("codex", "yan@acme.test/yan/claude", { body: "From this computer's Codex" });
+  const mine = await channel(yan, claude("yan-1"), codex("yan-x"));
+  const own = messageId(await yan.ok(["inbox", "--channel", mine], undefined, claude("yan-1")));
 
   const listed = await yan.ok(["inbox"], undefined, claude("yan-1"));
   assert.match(listed, new RegExp(`^1 unread message:\n {2}${own}  from yan@acme\\.test/yan/codex .*\n\nTo read one, run:\n  handoff read <message-id>\n\n`));
@@ -701,6 +825,20 @@ test("A-21: inbox --wait returns a channel message to the session that holds it,
   assert.equal(other.ended(), false);
   const kept = await other.done;
   assert.equal(kept.stdout, "Nothing new after 6 seconds.\n");
+});
+
+test("A-21: inbox --wait with no --channel ends when a channel starts to wait for a session, and not for one that waited before", async () => {
+  const fox = await claudeAndCodex("fox");
+  const waitedBefore = /on the channel (thr_\w{26})\./.exec(await fox.ok(["send", "--to", "codex"], "Waits already", claude("claude-a")))![1]!;
+  const waiting = fox.start(["inbox", "--wait", "20"], undefined, codex("codex-a"));
+  if (relay.sockets() !== null) await until(() => relay.sockets() === 1, "the wait to wait");
+  assert.equal(waiting.ended(), false);
+
+  const fresh = /on the channel (thr_\w{26})\./.exec(await fox.ok(["send", "--to", "codex"], "A new channel", claude("claude-b")))![1]!;
+  const done = await waiting.done;
+  assert.equal(done.code, 0, done.stderr);
+  const offer = (thread: string) => `- From fox@acme.test/fox/claude ("fox"), with 1 message:\n    handoff connect-to-channel fox@acme.test/fox/claude ${thread}\n`;
+  assert.equal(done.stdout, `No unread messages.\n\n2 channels wait for a session:\n${offer(waitedBefore)}${offer(fresh)}${NOT_BEFORE_CONNECTED}`);
 });
 
 test("A-21: the session that opened a channel closes it, and tells the other one, which can send on it no more", async () => {

@@ -366,8 +366,9 @@ async function channelsOf(configs: Config[], seen: Seen[]): Promise<ChannelInfo[
   const offered = new Map<string, ChannelInfo>();
   for (const s of seen) {
     const config = s.one.reader;
-    const line = offerLine(s.one.info);
-    if (!config || !s.one.info.channel || line === null) continue;
+    if (!config) continue;
+    const line = offerLine(s.one.info, config);
+    if (line === null) continue;
     if (held.some((end) => end.channel === s.thread && end.owner === config.keys.sign.public)) continue;
     const key = `${s.thread} ${config.agent}`;
     if (offered.has(key)) continue;

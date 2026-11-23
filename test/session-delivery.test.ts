@@ -26,24 +26,26 @@ async function programs(name: string, url = relay.url) {
   return m;
 }
 
-test("the reader sees direct mail behind a whole page of another session's channel mail", async () => {
+test("the reader sees a message on its channel behind a whole page of another session's channel mail", async () => {
   const m = await programs("pages");
-  // An older client's message, in a conversation that is no channel, is for any session (rule A-21).
-  const direct = await m.sendRaw("codex", "pages@example.test/pages/claude", { body: "For any session" });
+  const second = codex("second");
+  const [opener, mine] = line(await m.ok(["send", "--to", "codex"], "Opening this session's channel", other));
+  await m.ok(["connect-to-channel", opener, mine], undefined, second);
+  const direct = messageId(await m.ok(["send"], "For the other session", second));
   const [address, channel] = line(await m.ok(["send", "--to", "codex"], "Opening the channel", left));
   await m.ok(["connect-to-channel", address, channel], undefined, right);
   for (let i = 1; i <= 50; i++) await m.ok(["send"], "Channel message " + i, right);
 
   await m.ok(["watch", "--once"]);
   const notice = await m.ok(["notice", "hook", "--harness", "claude"], JSON.stringify({ session_id: "other", hook_event_name: "UserPromptSubmit" }));
-  assert.match(notice, /1 new message from "pages@example.test\/pages\/codex"/);
+  assert.match(notice, new RegExp(`^Handoff notice: 1 new message from "pages@example\\.test/pages/codex", on this session's channel ${mine}\\.\\n`));
   for (const args of [["inbox"], ["inbox", "--wait", "1"]]) {
     assert.match(await m.ok(args, undefined, other), new RegExp(direct));
   }
   await m.ok(["read", direct], undefined, other);
   const waiting = m.start(["inbox", "--wait", "5"], undefined, other);
   await until(() => relay.sockets() === 1, "the session to wait with a full hidden page");
-  const next = await m.sendRaw("codex", "pages@example.test/pages/claude", { body: "New direct message" });
+  const next = messageId(await m.ok(["send"], "A new message on this session's channel", second));
   assert.match((await waiting.done).stdout, new RegExp(next));
 });
 
@@ -75,22 +77,18 @@ test("on a self-channel the sender of more than 100 messages still sees none of 
   assert.match(await m.ok(["inbox"], undefined, other), new RegExp(first));
 });
 
-test("both sessions of a self-channel see a reply that a terminal sends on it", async () => {
+test("a terminal does not send on a channel between two sessions of its agent here, where the message would be for both", async () => {
   const m = machine("terminal");
   await m.ok(["setup", "--email", "terminal@example.test"], undefined, left);
   const opened = await m.ok(["send", "--to", "claude"], "Opening the channel", left);
   const [address, channel] = line(opened);
   await m.ok(["connect-to-channel", address, channel], undefined, other);
   await m.ok(["read", messageId(opened)], undefined, other);
-  const sent = await m.ok(["send", "--re", messageId(opened)], "From the terminal");
-  assert.match(sent, new RegExp("in thread " + channel));
-  const reply = messageId(sent);
-  await m.ok(["watch", "--once"]);
-  for (const session of ["left", "other"]) {
-    const notice = await m.ok(["notice", "hook", "--harness", "claude"], JSON.stringify({ session_id: session, hook_event_name: "UserPromptSubmit" }));
-    assert.match(notice, /1 new message/);
-    assert.match(await m.ok(["inbox"], undefined, claude(session)), new RegExp(reply));
-  }
+  const refused = await m.run(["send", "--channel", channel], "From the terminal");
+  assert.deepEqual([refused.code, refused.stdout], [3, ""]);
+  assert.equal(refused.stderr, `handoff: the channel ${channel} is between two sessions of claude on this machine.\nSend from one of those two sessions.\n`);
+  assert.equal((await m.ok(["inbox", "--sent"])).match(/msg_\w{26}/g)?.length, 1, "nothing more was sent");
+  assert.match(await m.ok(["send"], "From the left session", left), new RegExp(`on the channel ${channel}\\.`));
 });
 
 test("an end forgets the ids of its messages that the relay no longer keeps", async () => {

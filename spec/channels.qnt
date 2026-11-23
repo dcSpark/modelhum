@@ -8,7 +8,7 @@
 //   connect  handoff connect-to-channel <address> <channel> [--end opened|joined], in a session: it sends nothing
 //   send     handoff send with no --to, in a session
 //   read     handoff read, in a session
-//   reply    handoff send --re at a terminal, from the agent that a message went to, far too
+//   say      handoff send --channel at a terminal, as the agent that a message went to, far too
 
 module channels {
   pure val SESSIONS: str -> str = Map("c1" -> "claude", "c2" -> "claude", "c3" -> "claude", "x1" -> "codex", "x2" -> "codex")
@@ -215,23 +215,26 @@ module channels {
     },
   }
 
-  // handoff send --re <message-id> --as <agent> at a terminal, which runs in no session: a reply
-  // in the thread of a message, from the agent that the message went to, which can be far. The
-  // agent's end of the thread keeps its id when the agent has one end there, and no end does when
-  // it has two.
-  action reply = all {
+  // handoff --as <agent> send --channel <channel> at a terminal, which runs in no session: a
+  // message on the channel of a message, from the agent that the message went to, which can be
+  // far. The agent's end of the channel keeps its id when the agent has one end there. On a
+  // channel between two sessions of the agent, the message would be for both, so it is refused.
+  action say = all {
     messages != Set(),
     nondet m = messages.oneOf()
     all {
       made' = made,
-      messages' = messages.union(Set({ id: nextId, thread: m.thread, from: m.to, to: m.from, by: "", byEnd: 0, read: false })),
-      ends' = ends.map(f => if (endFor(ends, m.thread, m.to, "").contains(f)) { ...f, sent: f.sent.union(Set(nextId)) } else f),
-      nextId' = nextId + 1,
-      answer' = "sent",
+      if (endsOf(ends, m.thread, m.to).size() > 1) refuse("both_here")
+      else all {
+        messages' = messages.union(Set({ id: nextId, thread: m.thread, from: m.to, to: m.from, by: "", byEnd: 0, read: false })),
+        ends' = ends.map(f => if (endFor(ends, m.thread, m.to, "").contains(f)) { ...f, sent: f.sent.union(Set(nextId)) } else f),
+        nextId' = nextId + 1,
+        answer' = "sent",
+      },
     },
   }
 
-  action command = any { start, post, arrive, connect, send, read, reply }
+  action command = any { start, post, arrive, connect, send, read, say }
 
   action step = all { steps < STEPS, steps' = steps + 1, command }
 

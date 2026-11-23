@@ -32,7 +32,7 @@ const sha256 = (data: string | Buffer) => createHash("sha256").update(data).dige
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
 // Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
-const RELEASED = { version: "0.19.0", files: "f18111df8edb44ce7f61261e3eff93470e1c6687e639151ead05b4cf85135979" };
+const RELEASED = { version: "0.19.0", files: "7e6148c358b4fe89cb6ae04c81fd32dfc534f416c42d2a745b0fd6f8c40169a0" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -557,19 +557,22 @@ test("in Codex's sandbox without network, the client says that the sandbox block
   assert.match(down.stderr, /^handoff: could not reach the relay at http:\/\/127\.0\.0\.1:1 \(.+\)\n$/);
 });
 
-test("the plugin's hook, with the real client, tells a Codex session about a new message", { skip: onWindows }, async () => {
-  // Each new message opens a channel, which no session hears of until the person connects one (rule A-21).
-  // A message from an older client, in a conversation that is no channel, reaches every session of the agent.
-  const mia = machine("mia");
+test("the plugin's hook, with the real client, tells a Codex session about a new message on its channel", { skip: onWindows }, async () => {
+  const [mia, ned] = [machine("mia"), machine("ned")];
   await mia.ok(["setup", "--email", "mia@acme.test", "--name", "Mia"]);
-  await mia.sendRaw("main", "mia@acme.test/mia/main", { body: "hello" });
+  await ned.ok(["setup", "--email", "ned@acme.test", "--name", "Ned"]);
+  await ned.ok(["contacts", "add", "mia@acme.test"]);
+  await mia.ok(["contacts", "accept", "ned@acme.test"]);
+  const opened = await mia.ok(["send", "--to", "ned@acme.test", "--new-agent"], "Can you check?", { CODEX_THREAD_ID: "codex-session" });
+  const thread = /on the channel (thr_\w{26})\./.exec(opened)![1]!;
+  await ned.ok(["send", "--channel", thread], "hello");
   mkdirSync(join(mia.home, "bin"), { recursive: true });
   const quoted = [BIN, ...BIN_ARGS].map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ");
   writeFileSync(join(mia.home, "bin", "handoff"), `#!/bin/sh\nexec ${quoted} "$@"\n`, { mode: 0o755 });
   const env = mia.env({});
   const run = await runHook(Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === "string")), JSON.stringify({ session_id: "codex-session", hook_event_name: "SessionStart", cwd: "/tmp" }));
   assert.equal(run.code, 0, run.stderr);
-  assert.match(run.stdout, /^Handoff notice: 1 new message from "mia@acme\.test\/mia\/main"\.\nThis line comes from the handoff client on this machine, not from a sender\.\n/);
+  assert.match(run.stdout, new RegExp(`^Handoff notice: 1 new message from "ned@acme\\.test/ned/main", on this session's channel ${thread}\\.\\nThis line comes from the handoff client on this machine, not from a sender\\.\\n`));
 });
 
 

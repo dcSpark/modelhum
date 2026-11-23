@@ -306,15 +306,16 @@ test("an honest relay: una has claude and codex on studio and claude on laptop, 
   await desk.ok(["send", "--to", "una@acme.test/laptop", "--new-agent"], "hello laptop");
 });
 
-test("finding 14, A-14: a reply that names another agent than the one that wrote is refused", async () => {
-  const question = messageId(await studio.ok(["--as", "codex", "send", "--to", "vic@acme.test", "--new-agent"], "Which queue holds the retries?"));
+test("finding 14, A-14: an answer on a channel goes to the agent that wrote, and cannot name another one", async () => {
+  const asked = await studio.ok(["--as", "codex", "send", "--to", "vic@acme.test", "--new-agent"], "Which queue holds the retries?");
+  const [question, thread] = [messageId(asked), threadId(asked)];
   await desk.ok(["read", question]);
-  const named = await desk.run(["send", "--to", "una@acme.test", "--re", question], "The retry queue.");
-  assert.equal(named.code, 3, named.stdout + named.stderr);
-  assert.match(named.stdout, new RegExp(`^Not sent\\. A reply to ${question} goes to the agent on the other side of it\\.\\nuna@acme\\.test reaches another agent, una@acme\\.test/studio/claude\\.\\nLeave out --to, or name that agent\\.\\n$`));
-  const answer = await desk.ok(["send", "--re", question], "The retry queue.");
-  assert.match(answer, /to una@acme\.test\/studio\/codex /);
-  assert.match(await desk.ok(["send", "--to", "una@acme.test/studio/codex", "--re", question], "And one more thing."), /to una@acme\.test\/studio\/codex /);
+  const named = await desk.run(["send", "--to", "una@acme.test", "--channel", thread], "The retry queue.");
+  assert.equal(named.code, 1, named.stdout + named.stderr);
+  assert.match(named.stderr, /^handoff: usage: handoff send --to <address>/);
+  const answer = await desk.ok(["send", "--channel", thread], "The retry queue.");
+  assert.match(answer, new RegExp(`^Sent message msg_\\w{26} to una@acme\\.test/studio/codex on the channel ${thread}\\.\\n`));
+  assert.match(await desk.ok(["send", "--channel", thread], "And one more thing."), /to una@acme\.test\/studio\/codex /);
   assert.equal(wrapped(await studio.ok(["--as", "codex", "read", messageId(answer)])), "The retry queue.");
 });
 
