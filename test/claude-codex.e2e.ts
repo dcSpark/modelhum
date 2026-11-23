@@ -11,7 +11,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { accessSync, constants, cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, cpSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
@@ -204,6 +204,22 @@ function setIn<Name extends string>(env: NodeJS.ProcessEnv, names: readonly Name
   return Object.fromEntries(names.flatMap((name) => (env[name] ? [[name, env[name]]] : []))) as Partial<Record<Name, string>>;
 }
 
+/**
+ * Puts <NAME> in place of each secret's value in every file under the folder, because the
+ * workflow publishes the transcripts and Claude Code's Bash tool can see its API key. Latin-1
+ * keeps each byte that is not part of a key as it was.
+ */
+function hideSecrets(folder: string, secrets: Partial<Env>): void {
+  const values = Object.entries(secrets).filter((entry): entry is [string, string] => (entry[1]?.length ?? 0) >= 8);
+  for (const name of readdirSync(folder, { recursive: true, encoding: "utf8" })) {
+    const file = join(folder, name);
+    if (!lstatSync(file).isFile()) continue;
+    const text = readFileSync(file, "latin1");
+    const hidden = values.reduce((result, [secret, value]) => result.replaceAll(value, `<${secret}>`), text);
+    if (hidden !== text) writeFileSync(file, hidden, "latin1");
+  }
+}
+
 const readOr = (file: string, otherwise: string) => (existsSync(file) ? readFileSync(file, "utf8") : otherwise);
 const ending = (name: string, code: number | null) => `${name} ${code === null ? "was stopped" : `ended with exit code ${code}`}.`;
 
@@ -228,6 +244,8 @@ async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<void> {
 
   const transcripts = resolve(transcriptsFolder);
   mkdirSync(transcripts, { recursive: true });
+  // The first step in, so the last step out: after the processes that write the files stop.
+  undo.push(() => hideSecrets(transcripts, setIn(env, ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_IDENTITY_TOKEN"])));
   const claudeTranscript = join(transcripts, "claude.jsonl");
   const codexTranscript = join(transcripts, "codex.jsonl");
   const codexLast = join(transcripts, "codex-last.txt");
