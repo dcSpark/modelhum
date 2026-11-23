@@ -14,8 +14,26 @@
 }
 
 .how-lead {
-  margin: 0 0 18px;
+  margin: 0 0 6px;
   font-size: 13.5px;
+}
+
+.how-group {
+  margin-top: 16px;
+}
+
+.how-group-name {
+  margin: 0 0 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.how-group-note {
+  margin: -4px 0 8px;
+  font-size: 12px;
 }
 
 .how-guides {

@@ -34,6 +34,8 @@ type PickerKey = "here" | "laptop";
 
 interface Guide {
   name: string;
+  /** A guide that a person needs only for more than one computer, or for other people. */
+  optional?: boolean;
   about: string;
   icon: ReactNode;
   picker?: PickerKey;
@@ -236,7 +238,7 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
       ],
     },
     {
-      name: "Link two AIs",
+      name: "Make two AIs talk",
       about: "Two AI chats on this computer talk, such as Claude Code and Codex.",
       icon: glyph(
         <>
@@ -292,6 +294,7 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
     },
     {
       name: "Add your other computer",
+      optional: true,
       about: "An AI on this computer talks to an AI on your laptop.",
       icon: glyph(<path d="M3.5 4h9a1.5 1.5 0 0 1 1.5 1.5v6.5H2V5.5A1.5 1.5 0 0 1 3.5 4ZM5.5 16h4M7.5 12v4M14.5 12h6a1 1 0 0 1 1 1v4.5h-8V13a1 1 0 0 1 1-1ZM12 20h11" />),
       picker: "laptop",
@@ -330,6 +333,7 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
     },
     {
       name: "Add an external contact",
+      optional: true,
       about: "Connect with a person, so that your AIs and theirs can send messages.",
       icon: glyph(<path d="M9 4.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7ZM2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5M18.5 7.5v6M15.5 10.5h6" />),
       steps: [
@@ -368,6 +372,7 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
     },
     {
       name: "Message a contact",
+      optional: true,
       about: "Your AI sends a message to your contact's AI. Their answer comes back to you.",
       icon: glyph(<path d="M21 3 3 10.5l7 2.5 2.5 7L21 3ZM10 13l5-5" />),
       steps: [
@@ -650,31 +655,40 @@ export function HowToUseIt() {
         <Page title="How To Use It">
           <div ref={root} className="how-list-page">
             <p className="secondary how-lead">What do you want to do? Each guide takes a few short steps.</p>
-            <div className="how-guides">
-              {all.map((one, index) => {
-                const done = (index === 0 && setUp) || finished.includes(index);
-                return (
-                  <button key={one.name} type="button" className="how-guide" data-guide={index} onClick={() => open(index)}>
-                    <span className="how-guide-icon">{one.icon}</span>
-                    <span className="how-guide-text">
-                      <b>{one.name}</b>
-                      <span>{one.about}</span>
-                    </span>
-                    <span className={`how-guide-meta ${done ? "done" : ""}`}>
-                      {done ? (
-                        <>
-                          <Drawn name="tick" size={13} weight={2.6} />
-                          {index === 0 && setUp ? `Done on ${here(model.platform)}` : "Done"}
-                        </>
-                      ) : (
-                        `${one.steps.length} steps`
-                      )}
-                      <Drawn name="chevron" size={13} />
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+            {[false, true].map((optional) => (
+              <section key={String(optional)} className="how-group" aria-labelledby={`how-group-${optional ? "optional" : "start"}`}>
+                <h2 className="how-group-name" id={`how-group-${optional ? "optional" : "start"}`}>
+                  {optional ? "Optional" : "Start here"}
+                </h2>
+                {optional && <p className="tertiary how-group-note">Use these when you need them.</p>}
+                <div className="how-guides">
+                  {all.map((one, index) => {
+                    if (Boolean(one.optional) !== optional) return null;
+                    const done = (index === 0 && setUp) || (index === 1 && model.talkedHere) || finished.includes(index);
+                    return (
+                      <button key={one.name} type="button" className="how-guide" data-guide={index} onClick={() => open(index)}>
+                        <span className="how-guide-icon">{one.icon}</span>
+                        <span className="how-guide-text">
+                          <b>{one.name}</b>
+                          <span>{one.about}</span>
+                        </span>
+                        <span className={`how-guide-meta ${done ? "done" : ""}`}>
+                          {done ? (
+                            <>
+                              <Drawn name="tick" size={13} weight={2.6} />
+                              {index === 0 && setUp ? `Done on ${here(model.platform)}` : "Done"}
+                            </>
+                          ) : (
+                            `${one.steps.length} steps`
+                          )}
+                          <Drawn name="chevron" size={13} />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
           </div>
         </Page>
         {live}

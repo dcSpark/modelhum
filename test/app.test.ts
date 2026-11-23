@@ -783,14 +783,15 @@ test("after an update, the app shows what the Handoff plugin asks of the person 
 test("How To Use It lists the guides, and shows one step at a time with what to paste", { skip: onlyWithPictures }, async () => {
   const list = await drawn(ana, anaToken(), "how-guides", "how", ["show"]);
   assert.equal(list.code, 0, list.err);
-  for (const name of ["Set up Handoff", "Link two AIs", "Add your other computer", "Add an external contact", "Message a contact"]) assert.ok(list.text.includes(name), `How To Use It offers: ${name}`);
+  for (const name of ["Set up Handoff", "Make two AIs talk", "Add your other computer", "Add an external contact", "Message a contact"]) assert.ok(list.text.includes(name), `How To Use It offers: ${name}`);
   assert.match(list.text, /Done on this (Mac|PC|computer)/, "Set up Handoff is done on a computer that is set up");
+  assert.match(list.text, /Start here[\s\S]*Set up Handoff[\s\S]*Make two AIs talk[\s\S]*Optional[\s\S]*Add your other computer/i, "the first two guides come first, and the other three are optional");
 
   const setUp = await drawn(ana, anaToken(), "how-set-up", "how", ["show"], {}, ["Set up Handoff"]);
   assert.match(setUp.text, /Step 1 of 5/);
   assert.match(setUp.text, /Set up Handoff for me\. Run `curl -fsSL \S+\/install\.sh \| sh`/, "the first step gives the relay's install line");
 
-  const linked = await drawn(ana, anaToken(), "how-link", "how", ["show"], {}, ["Link two AIs"]);
+  const linked = await drawn(ana, anaToken(), "how-link", "how", ["show"], {}, ["Make two AIs talk"]);
   assert.ok(linked.text.includes("/create-channel-here"), "linking two AIs starts with /create-channel-here");
   assert.ok(linked.text.includes("Your AI gives you a connection line."), "a step says what happens after it");
 
@@ -802,8 +803,17 @@ test("How To Use It lists the guides, and shows one step at a time with what to 
   assert.ok(answered.text.includes("answer comes to your AI chat."), "the last step of messaging a contact is the answer");
   assert.ok(answered.text.includes("Done"), "the last step ends with Done");
 
-  const back = await drawn(ana, anaToken(), "how-back", "how", ["show"], {}, ["Link two AIs", "Next", "All guides"]);
+  const back = await drawn(ana, anaToken(), "how-back", "how", ["show"], {}, ["Make two AIs talk", "Next", "All guides"]);
   assert.ok(back.text.includes("What do you want to do?"), "All guides goes back to the list");
+});
+
+test("the app opens on How To Use It until this computer is set up and an AI here has a channel, and on Channels after that", { skip }, async () => {
+  const tove = machine("tove");
+  const token = person("tove@acme.test", "Tove");
+  await setUp(tove, token, "claude", { CLAUDECODE: "1" });
+  assert.equal((await press(tove, token, "show")).section, "how", "set up, but no AI here has talked yet");
+  await tove.ok(["create-channel-here"], undefined, { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "tove-1" });
+  assert.equal((await press(tove, token, "show")).section, "channels", "an AI here opened a channel");
 });
 
 test("the window draws each section, and the sign-in screen", { skip: onlyWithPictures }, async () => {
