@@ -136,7 +136,10 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
   # The processor of the machine, also when this PowerShell is one that Windows runs for another.
   $machine = $env:PROCESSOR_ARCHITECTURE
   if ($env:PROCESSOR_ARCHITEW6432) { $machine = $env:PROCESSOR_ARCHITEW6432 }
-  try { $machine = [string][System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture } catch { }
+  # An x64 PowerShell on an Arm computer sees AMD64 above, and only .NET tells it apart. Windows
+  # PowerShell 5.1 can find a RuntimeInformation that gives no OSArchitecture and no error, as on
+  # Windows 365, so .NET only ever adds Arm64 to what Windows says.
+  try { if ([string][System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq "Arm64") { $machine = "ARM64" } } catch { }
   switch -Regex ($machine) {
     "^(ARM64|Arm64)$" { $arch = "arm64"; break }
     "^(AMD64|X64)$" { $arch = "x64"; break }
