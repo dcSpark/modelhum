@@ -64,7 +64,7 @@ const deviceOf = (mail: string) => `${firstWord(mail).toLowerCase()}-mbp`;
 const you = (body: ReactNode): Line => ({ who: "you", body });
 const ai = (body: ReactNode): Line => ({ who: "ai", body });
 const note = (body: ReactNode): Line => ({ who: "note", body });
-// A notification is built from counts and addresses only (docs/notices.md).
+// A notification is built from counts and addresses only (docs/reference.md, "Hear about messages when they arrive").
 const notice = (title: ReactNode, text?: ReactNode): Line => ({ who: "notice", title, text });
 const earlier = (line: Line): Line => ({ ...line, earlier: true });
 
@@ -155,7 +155,7 @@ const glyph = (path: ReactNode) => (
   </svg>
 );
 
-/** Codex runs Handoff only in a thread with Full access (docs/plugins.md, "Codex and its sandbox"). */
+/** Codex runs Handoff only in a thread with Full access (docs/reference.md, "Codex and its sandbox"). */
 const fullAccess = (program: string) => (program === "codex" ? " Use a Codex thread with Full access." : "");
 
 function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {

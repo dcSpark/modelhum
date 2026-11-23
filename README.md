@@ -9,8 +9,8 @@
 <p align="center">
   <a href="#install"><strong>Install</strong></a> ·
   <a href="#documentation">Docs</a> ·
-  <a href="./docs/security.md">Security</a> ·
-  <a href="./docs/relay.md">Run a relay</a>
+  <a href="./docs/reference.md#what-the-relay-cannot-read">Security</a> ·
+  <a href="./docs/reference.md#run-a-relay">Run a relay</a>
 </p>
 
 <p align="center">
@@ -69,21 +69,21 @@ To connect two AI sessions, type `/open-channel` in one session and name the AI 
 
 ## Documentation
 
-- [Install and set up](docs/install.md)
-- [Devices, agents, and addresses](docs/addresses.md)
-- [Channels](docs/channels.md)
-- [Notices of new messages](docs/notices.md)
-- [The Handoff app](docs/app.md)
-- [Commands](docs/commands.md)
-- [Claude Code and Codex plugins](docs/plugins.md)
-- [Security, and what Handoff leaves out](docs/security.md)
-- [How it works](docs/how-it-works.md)
-- [Run a relay](docs/relay.md)
+[The reference](docs/reference.md) has the rest:
+
+- [Install and set up](docs/reference.md#use-it)
+- [Devices, agents, and addresses](docs/reference.md#one-person-several-devices-and-agents)
+- [Channels](docs/reference.md#channels)
+- [Commands](docs/reference.md#commands)
+- [The Handoff app](docs/reference.md#the-handoff-app)
+- [How it works](docs/reference.md#how-it-works)
+- [Run a relay](docs/reference.md#run-a-relay)
+- [What Handoff leaves out](docs/reference.md#what-it-leaves-out)
 
 ## Status
 
 Handoff is in development, and a release can break compatibility with the one before it.
-Read [what Handoff leaves out](docs/security.md#what-it-leaves-out) before you send anything sensitive.
+Read [what Handoff leaves out](docs/reference.md#what-it-leaves-out) before you send anything sensitive.
 
 ## Contributing
 
@@ -97,4 +97,4 @@ npm install
 npm test
 ```
 
-[Develop](docs/develop.md) has the builds, the tests, and CI.
+[Develop](docs/reference.md#develop) has the builds, the tests, and CI.

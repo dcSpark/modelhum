@@ -26,7 +26,7 @@ name: Build
 #     also for a runner that is itself a container and uses the Docker of the machine it is on
 #   - the client's Bun, which setup-bun keeps in GitHub's cache
 #
-# With the Apple secrets set (APPLE_CERTIFICATE and the others that docs/develop.md names) and `sign`
+# With the Apple secrets set (APPLE_CERTIFICATE and the others that docs/reference.md names) and `sign`
 # on, the macOS app and client are signed with the Developer ID and notarized by Apple. Otherwise
 # they are signed locally, as a development build is.
 #
