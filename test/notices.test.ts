@@ -310,7 +310,7 @@ test("wake: a contact request wakes only the session the person used last", asyn
   await watcher.stop();
 });
 
-test("wake: the waiter of a claude -p run ends at once, because that run waits for it before its one turn, and the waiters of other Claude Code runs keep waiting", async (t) => {
+test("wake: the waiter of a claude -p run ends at once, because that run waits for it before its one turn, and the waiters of other Claude Code runs keep waiting", { skip: process.platform === "win32" ? "the client does not read Claude Code's arguments on Windows, so every waiter there keeps waiting" : false }, async (t) => {
   /** A stand-in for the Claude Code process that runs the hook, started with these arguments. */
   const claudeWith = (...args: string[]) => {
     const claude = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)", "--", ...args], { stdio: "ignore" });
