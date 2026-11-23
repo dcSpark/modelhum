@@ -791,7 +791,8 @@ async function connectToChannel(args: Args): Promise<void> {
     // Another session can take the second end at the same time, so the lock decides which one does.
     const taken = await updateEnds((ends) => {
       if (endsOf(ends, channel, config).length !== 1) return false;
-      ends.push({ channel, owner: config.keys.sign.public, session, folder: folderHere(), peer: me, peerKeys: opener.peerKeys, last: opener.last, lastAt: opener.lastAt, at: Date.now(), sent: [], role: "joined" });
+      // An earlier client's join message is this end's own, so it is not for this end to read.
+      ends.push({ channel, owner: config.keys.sign.public, session, folder: folderHere(), peer: me, peerKeys: opener.peerKeys, last: opener.last, lastAt: opener.lastAt, at: Date.now(), sent: pendingJoins(config, channel), role: "joined" });
       return true;
     });
     if (!taken) return connectToChannel(args);
@@ -853,7 +854,7 @@ async function takeEnd(config: Config, channel: string, other: string, session: 
   await updateEnds((ends) => {
     const there = endsOf(ends, channel, config)[0];
     if (there) Object.assign(there, { session, folder: folderHere(), at: Date.now() });
-    else ends.push({ channel, owner: config.keys.sign.public, session, folder: folderHere(), peer: other, last: newest.id, lastAt: Number(newest.at) || 0, at: Date.now(), sent: [], role: "joined" });
+    else ends.push({ channel, owner: config.keys.sign.public, session, folder: folderHere(), peer: other, last: newest.id, lastAt: Number(newest.at) || 0, at: Date.now(), sent: pendingJoins(config, channel), role: "joined" });
   });
   const unread = incoming.filter((m) => m.state !== "read").length;
   out(`Connected to the channel ${channel}, with ${other}.\n${holding(config.agent, session)}\n`);

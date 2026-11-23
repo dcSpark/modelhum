@@ -86,8 +86,8 @@ export function updateEnds<T>(change: (ends: ChannelEnd[]) => T): Promise<T> {
     const result = change(ends);
     const oldest = Date.now() - SENT_KEPT_MS;
     for (const end of ends) end.sent = end.sent.filter((id) => idTime(id) > oldest);
-    // A pending join stays until its agent takes an end of its channel.
-    const pending = rawEnds().filter(isPendingJoin).filter((join) => !ends.some((end) => end.channel === join.channel && end.owner === join.owner));
+    // A pending join stays until its agent takes the joined end of its channel. On a channel to itself, the end that opened it is the agent's too.
+    const pending = rawEnds().filter(isPendingJoin).filter((join) => !ends.some((end) => end.channel === join.channel && end.owner === join.owner && end.role === "joined"));
     writeAtomic(endsFile(), `${JSON.stringify([...ends, ...pending], null, 2)}\n`);
     return result;
   }, true);

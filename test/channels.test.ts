@@ -575,6 +575,27 @@ test("A-21: a line takes the end that an earlier client began to join, by the id
   assert.deepEqual(left.filter((end) => end.channel === id).map((end) => end.joining ?? false), [false], "the pending join is gone, and one end holds the channel");
 });
 
+test("A-21: a line takes the second end of a channel to itself that an earlier client began to join, and that session does not get its own join message", async () => {
+  const ova = await claudeAndCodex("ova");
+  const opened = await ova.ok(["send", "--to", "claude"], "From the first session", claude("ova-1"));
+  const id = /on the channel (thr_\w{26})\./.exec(opened)![1]!;
+  const joinId = messageId(await ova.ok(["--as", "claude", "send", "--channel", id], "The join message, as an earlier client sent it"));
+  const file = join(ova.home, "channels.json");
+  // As an earlier client left it: the end that opened the channel, which had not learned its other end, and the second session's join on the way.
+  const key = ova.config().agents.claude!.keys.sign.public;
+  const ends = (JSON.parse(readFileSync(file, "utf8")) as { channel: string; owner: string; peer: string | null; sent: string[] }[]).map((end) =>
+    end.channel === id && end.owner === key ? { ...end, peer: null, sent: end.sent.filter((sent) => sent !== joinId) } : end,
+  );
+  writeFileSync(file, JSON.stringify([...ends, { channel: id, owner: key, joining: true, role: "joined", session: "ova-2", peer: "ova@acme.test/ova/claude", last: joinId, lastAt: 0, at: Date.now(), sent: [joinId] }]));
+
+  assert.match(await ova.ok(["connect-to-channel", "ova@acme.test/ova/claude", id], undefined, claude("ova-2")), new RegExp(`^Connected to the channel ${id}, with another session of this agent\\.\\n`));
+  const second = await ova.ok(["inbox"], undefined, claude("ova-2"));
+  assert.ok(second.includes(messageId(opened)) && !second.includes(joinId), `the second session lists the first one's message, and not its own:\n${second}`);
+  assert.ok((await ova.ok(["inbox"], undefined, claude("ova-1"))).includes(joinId), "the first session lists the join message");
+  const left = JSON.parse(readFileSync(file, "utf8")) as { channel: string; joining?: true }[];
+  assert.deepEqual(left.filter((end) => end.channel === id).map((end) => end.joining ?? false), [false, false], "the pending join is gone, and two ends hold the channel");
+});
+
 test("A-21: two sessions that take the second end of a channel to itself at once get one end between them", async () => {
   const lux = await claudeAndCodex("lux");
   const sent = await lux.ok(["send", "--to", "claude"], "Only one of you", claude("lux-1"));
