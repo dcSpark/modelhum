@@ -21,7 +21,7 @@
 //   hook <program> on|off, open-at-login on|off
 //   check-updates, update
 //   export-logs                                   has the client write `handoff logs` into a file
-//   thread <thread-id>                            shows a channel, or a conversation outside channels
+//   thread <thread-id>                            shows a channel
 //   mark-read <thread-id>|<message-id>            marks what this computer's agents have not read of it as read
 //   delete <thread-id>|<message-id>               removes it from this computer, as the person confirmed it
 //   close-channel <channel-id> [<when>]           closes or leaves a channel, now or at <when>: 1h, 1d, or 2026-11-20T18:00

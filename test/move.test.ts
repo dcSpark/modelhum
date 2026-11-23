@@ -111,11 +111,11 @@ before(async () => {
     await call("POST", "/v1/contacts", ana.token, { email: other.email });
     await call("POST", "/v1/contacts/accept", other.token, { email: ana.email });
   }
-  const send = (from: Agent, to: Agent, change: { channel?: string } = {}) => call("POST", "/v1/messages", from.token, { ...JSON.parse(messageBody(from.address, to.address, to.box, b64(256)).json), ...change }) as Promise<{ id: string }>;
+  const send = (from: Agent, to: Agent) => call("POST", "/v1/messages", from.token, JSON.parse(messageBody(from.address, to.address, to.box, b64(256)).json)) as Promise<{ id: string }>;
   const first = await send(bob, ana);
   for (let i = 0; i < 70; i++) await send(bob, ana);
   await send(ana, ana);
-  await send(ana, bob, { channel: "join" });
+  await send(ana, bob);
   await call("GET", "/v1/inbox?pages=1", ana.token);
   await call("POST", `/v1/messages/${first.id}/read`, ana.token, "{}");
   down.add(`deliver ${carol.id}`);
@@ -127,7 +127,9 @@ before(async () => {
   listed = Object.fromEntries(
     await Promise.all((["ana", "bob", "carol"] as const).map(async (name) => [name, await Promise.all(AGENT_PATHS.map((path) => call("GET", path, people[name].token)))])),
   );
-  assert.ok(rowsOf(sql, ana.id).messages!.length > 50 && rowsOf(sql, ana.id).outbox!.length === 1 && rowsOf(sql, ana.id).channel_routes!.length === 1);
+  // Each thread is a channel, so each has its route (rule A-14).
+  const held = rowsOf(sql, ana.id);
+  assert.ok(held.messages!.length > 50 && held.outbox!.length === 1 && held.channel_routes!.length === new Set(held.messages!.map((m) => m.thread)).size);
   assert.equal(sql.all("SELECT seq FROM outbox WHERE owner = 'directory' AND target = ?", dan.id).length, 1);
   sql.close();
 });
@@ -194,6 +196,20 @@ test("stage 3: each row of a mailbox arrives once, also when its move stops at a
     steps = stop;
   }
   assert.ok(steps >= 12, `the move had ${steps} steps: pages, their storing, the confirmation, and the deletes`);
+});
+
+test("stage 3: a directory from before the relay marked the channels opened with join moves its routes, each as opened so", async () => {
+  const dir = copyOfStage2();
+  const { ana } = people;
+  const routes = rowsOf(dir, ana.id).channel_routes!.length;
+  assert.ok(routes > 0);
+  dir.run("ALTER TABLE channel_routes DROP COLUMN by_join");
+  prepareDirectory(dir);
+  const mailbox = emptyMailbox();
+  await moveMailbox(mailbox, ana.id, storedMailboxes(dir));
+  assert.deepEqual(mailbox.all<{ by_join: number }>("SELECT by_join FROM channel_routes WHERE owner = ?", ana.id).map((row) => row.by_join), Array(routes).fill(1));
+  assert.equal(heldBy(dir, ana.id), 0);
+  dir.close();
 });
 
 test("stage 3: a move that stops goes on from the page after the last one it stored, so a mailbox moves also when each attempt stores only some pages, and one that finds other counts pulls again from the first page", async () => {
@@ -274,7 +290,7 @@ test("stage 3: a delivery to a mailbox that has not moved moves it first", async
   const held = heldBy(dir, ana.id);
   const { id } = (await call("POST", "/v1/messages", bob.token, messageBody(bob.address, ana.address, ana.box, b64(64)).json)) as { id: string };
   assert.equal(heldBy(dir, ana.id), 0, "the mailbox of ana moved, and she asked nothing");
-  assert.equal(heldBy(dbs.get(ana.id)!, ana.id), held + 1);
+  assert.equal(heldBy(dbs.get(ana.id)!, ana.id), held + 2, "the message, and the route of the channel that it opened");
   assert.equal(((await call("GET", "/v1/inbox?all=1", ana.token)).messages as { id: string }[]).at(-1)?.id, id);
   dir.close();
 });
@@ -437,12 +453,13 @@ test("S-9, S-11: each query of a mailbox object names its account, and none read
     store.cleanupDue(person.id);
   }
 
+  // A probe of a table's columns, as an upgrade makes, reads no account's records.
+  const probe = /^SELECT \w+ FROM \w+ LIMIT 1$/;
   const mailboxTables = /\b(?:messages|channel_routes|copies|outbox|moves|move_pages)\b/;
-  const queries = [...mailboxQueries.seen.keys()].filter((query) => mailboxTables.test(query) && !/^CREATE /.test(query));
+  const queries = [...mailboxQueries.seen.keys()].filter((query) => mailboxTables.test(query) && !/^CREATE /.test(query) && !probe.test(query));
   assert.ok(queries.length > 20);
   assert.deepEqual(queries.filter((query) => !(/^INSERT/.test(query) ? /\((?:seq, |rowid, )?owner, /.test(query) : /\bowner = \?/.test(query))), []);
 
-  const probe = /^SELECT \w+ FROM \w+ LIMIT 1$/;
   const scans = [...mailboxQueries.seen, ...directoryQueries.seen]
     .filter(([query]) => !/^(CREATE|PRAGMA|ALTER|DROP)/.test(query) && !probe.test(query))
     .flatMap(([query, { sql, params }]) => sql.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, ...params).filter((step) => step.detail.startsWith("SCAN")).map((step) => `${step.detail} <- ${query}`));

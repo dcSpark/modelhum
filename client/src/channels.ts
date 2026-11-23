@@ -1,18 +1,15 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
-import { idTime, isKey, isPublicKeys, newId, type PublicKeys } from "./seal.ts";
-import { Exit, EXIT, FULL_ADDRESS, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
-import { folderHere } from "./sessions.ts";
+import { idTime, isKey, isPublicKeys, type PublicKeys } from "./seal.ts";
+import { FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
 import { sameKeys } from "./trust.ts";
 
 export interface ChannelEnd {
   channel: string;
   /** The signing key of this machine's agent that this end acts as, which a rename keeps. */
   owner: string;
-  /** A join with an allocated message id that may still need its receipt. */
-  joining?: true;
-  /** Whether this end opened the channel (create-channel-here) or joined it (connect-to-channel). */
+  /** Whether this end opened the channel (send --to) or joined it (connect-to-channel). */
   role?: "opened" | "joined";
   session: string | null;
   /** The folder that the session worked in when it took this end. */
@@ -45,7 +42,8 @@ const isEnd = (value: unknown): value is ChannelEnd => {
   return (
     typeof end?.channel === "string" && THREAD_ID.test(end.channel) &&
     typeof end.owner === "string" && isKey(end.owner) &&
-    (end.joining === undefined || (end.joining === true && typeof end.last === "string" && typeof end.peer === "string")) &&
+    // An end that an earlier client wrote while it sent a channel's join message: a line takes the end again (rule A-21).
+    (end as { joining?: unknown }).joining === undefined &&
     (end.role === undefined || end.role === "opened" || end.role === "joined") &&
     orNull(end.session, (s) => SESSION_ID.test(s)) &&
     (end.folder === undefined || typeof end.folder === "string") &&
@@ -55,14 +53,70 @@ const isEnd = (value: unknown): value is ChannelEnd => {
   );
 };
 
-export function loadEnds(): ChannelEnd[] {
+function rawEnds(): unknown[] {
   try {
     const raw = JSON.parse(readFileSync(endsFile(), "utf8")) as unknown;
-    if (!Array.isArray(raw)) return [];
-    return raw.filter(isEnd).map((end) => ({ ...end, peerKeys: isPublicKeys(end.peerKeys) ? end.peerKeys : undefined, sent: Array.isArray(end.sent) ? end.sent.filter((id) => typeof id === "string" && MESSAGE_ID.test(id)) : [] }));
+    return Array.isArray(raw) ? raw : [];
   } catch {
     return [];
   }
+}
+
+/**
+ * An end that an earlier client wrote while it sent a channel's join message. It is no end, but
+ * it keeps the id of that message, which a line looks up to take the end (rule A-21).
+ */
+type PendingJoin = { joining: true; channel: string; owner: string; last: string };
+const isPendingJoin = (value: unknown): value is PendingJoin => {
+  const end = value as Partial<PendingJoin> | null;
+  return end?.joining === true && typeof end.channel === "string" && typeof end.owner === "string" && typeof end.last === "string" && MESSAGE_ID.test(end.last);
+};
+
+/** The ids of the join messages that an earlier client sent on a channel as this agent. */
+export const pendingJoins = (config: Config, channel: string): string[] =>
+  rawEnds().filter(isPendingJoin).filter((join) => join.channel === channel && join.owner === config.keys.sign.public).map((join) => join.last);
+
+export function loadEnds(): ChannelEnd[] {
+  return rawEnds().filter(isEnd).map((end) => ({ ...end, peerKeys: isPublicKeys(end.peerKeys) ? end.peerKeys : undefined, sent: Array.isArray(end.sent) ? end.sent.filter((id) => typeof id === "string" && MESSAGE_ID.test(id)) : [] }));
+}
+
+/**
+ * A channel that an agent here opened from a terminal, where no end is kept: the other end and its
+ * keys as the send that opened it checked them. A later send on it from a terminal goes there.
+ */
+export interface OpenedHere {
+  channel: string;
+  owner: string;
+  peer: string;
+  peerKeys: PublicKeys;
+  /** The message that opened it, which a later one on it follows. */
+  last: string;
+  at: number;
+}
+
+const openedFile = () => join(home(), "opened.json");
+
+export function loadOpened(): OpenedHere[] {
+  try {
+    const raw = JSON.parse(readFileSync(openedFile(), "utf8")) as unknown;
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((o): o is OpenedHere => {
+      const one = o as Partial<OpenedHere> | null;
+      return typeof one?.channel === "string" && THREAD_ID.test(one.channel) && typeof one.owner === "string" && typeof one.peer === "string" && FULL_ADDRESS.test(one.peer) && isPublicKeys(one.peerKeys) && typeof one.last === "string" && MESSAGE_ID.test(one.last) && typeof one.at === "number";
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** Keeps the other end of a channel that a terminal opened, for as long as the relay keeps its messages and a day more. */
+export function noteOpened(config: Config, sent: { id: string; thread: string; to: string; peerKeys: PublicKeys }): Promise<void> {
+  return withLock(join(home(), "opened.lock"), () => {
+    const oldest = Date.now() - SENT_KEPT_MS;
+    const kept = loadOpened().filter((o) => o.at > oldest);
+    kept.push({ channel: sent.thread, owner: config.keys.sign.public, peer: sent.to, peerKeys: sent.peerKeys, last: sent.id, at: Date.now() });
+    writeAtomic(openedFile(), `${JSON.stringify(kept, null, 2)}\n`);
+  }, true);
 }
 
 export function updateEnds<T>(change: (ends: ChannelEnd[]) => T): Promise<T> {
@@ -71,45 +125,17 @@ export function updateEnds<T>(change: (ends: ChannelEnd[]) => T): Promise<T> {
     const result = change(ends);
     const oldest = Date.now() - SENT_KEPT_MS;
     for (const end of ends) end.sent = end.sent.filter((id) => idTime(id) > oldest);
-    writeAtomic(endsFile(), `${JSON.stringify(ends, null, 2)}\n`);
+    // A pending join stays until its agent takes the joined end of its channel. On a channel to itself, the end that opened it is the agent's too.
+    const pending = rawEnds().filter(isPendingJoin).filter((join) => !ends.some((end) => end.channel === join.channel && end.owner === join.owner && end.role === "joined"));
+    writeAtomic(endsFile(), `${JSON.stringify([...ends, ...pending], null, 2)}\n`);
     return result;
   }, true);
 }
 
 const ownsEnd = (end: ChannelEnd, config: Config) => end.owner === config.keys.sign.public;
 
-/** Reserve a message id before asking the relay to connect the two ends. */
-export function reserveJoin(config: Config, channel: string, peer: string, session: string | null): Promise<{ id: string; retry: boolean; session: string | null }> {
-  return updateEnds((ends) => {
-    const before = ends.find((end) => end.joining && end.channel === channel && ownsEnd(end, config));
-    if (before) {
-      if (before.peer !== peer) throw new Exit(EXIT.refused, `a connection to this channel is already pending for ${before.peer}`);
-      return { id: before.last!, retry: true, session: before.session };
-    }
-    const id = newId("msg");
-    ends.push({ channel, owner: config.keys.sign.public, session, folder: folderHere(), peer, last: id, lastAt: 0, at: Date.now(), sent: [id], joining: true, role: "joined" });
-    return { id, retry: false, session };
-  });
-}
-
-export function finishJoin(config: Config, session: string | null, id: string, receipt: { to: string; thread: string; peerKeys: PublicKeys } | null): Promise<void> {
-  return updateEnds((ends) => {
-    const index = ends.findIndex((end) => end.joining && end.last === id);
-    if (index < 0) return;
-    if (!receipt) {
-      ends.splice(index, 1);
-      return;
-    }
-    const now = Date.now();
-    const end = ends[index]!;
-    delete end.joining;
-    Object.assign(end, { session, peer: receipt.to, at: now });
-    for (const side of endsOf(ends, receipt.thread, config)) Object.assign(side, { last: id, lastAt: now, peer: receipt.to, peerKeys: receipt.peerKeys });
-  });
-}
-
 export const endsOf = (ends: ChannelEnd[], channel: string, config: Config): ChannelEnd[] =>
-  ends.filter((end) => !end.joining && end.channel === channel && ownsEnd(end, config));
+  ends.filter((end) => end.channel === channel && ownsEnd(end, config));
 
 export function endFor(ends: ChannelEnd[], channel: string, config: Config, session: string | null): ChannelEnd | undefined {
   const of = endsOf(ends, channel, config);
@@ -117,30 +143,53 @@ export function endFor(ends: ChannelEnd[], channel: string, config: Config, sess
 }
 
 export const heldBy = (ends: ChannelEnd[], config: Config, session: string | null): ChannelEnd[] =>
-  ends.filter((end) => !end.joining && ownsEnd(end, config) && (end.session === null || end.session === session));
+  ends.filter((end) => ownsEnd(end, config) && (end.session === null || end.session === session));
+
+/** Who looks: the person, at a terminal or in the Handoff app, or a session of an AI program, whose id is null when the program gives none. */
+export type Viewer = "person" | { session: string | null };
+
+/** Whether the person runs this command themself: no AI program runs it, also when --harness none names none. */
+export const atTerminal = (): boolean => harness() === null && markedBy() === null;
+
+export const viewerHere = (): Viewer => (atTerminal() ? "person" : { session: sessionHere() });
 
 /**
- * Whether a session sees a message for this agent. A message on a channel that no session here
- * holds is offered: no session sees it until the person connects one with the channel's line.
+ * Whether a viewer sees a message for this agent. The person sees each one. A message on a channel
+ * that no session here holds is offered to the AI programs: no session sees it until the person
+ * connects one with the channel's line (rule A-21).
  */
-export function sight(ends: ChannelEnd[], config: Config, message: { id: string; thread: string; channel: boolean }, session: string | null): "held" | "hidden" | "mine" | "offered" | "open" {
+export function sight(ends: ChannelEnd[], config: Config, message: { id: string; thread: string }, viewer: Viewer): "held" | "hidden" | "mine" | "offered" | "open" {
+  const session = viewer === "person" ? null : viewer.session;
+  const notHere = viewer === "person" ? "open" : "hidden";
   const of = ends.filter((end) => end.channel === message.thread && ownsEnd(end, config));
-  if (of.length === 0) return message.channel && session !== null ? "offered" : "open";
+  if (of.length === 0) return viewer === "person" ? "open" : "offered";
   if (of.length === 1) {
     const end = of[0]!;
-    if (end.session === null || end.session === session) return "held";
-    return session === null ? "open" : "hidden";
+    const holder = end.session === null || end.session === session;
+    if (toItself(end, config) && end.sent.includes(message.id)) return holder ? "mine" : viewer === "person" ? "open" : "offered";
+    return holder ? "held" : notHere;
   }
   const here = of.find((end) => end.session !== null && end.session === session);
-  if (!here) return session === null ? "open" : "hidden";
+  if (!here) return notHere;
   return here.sent.includes(message.id) ? "mine" : "held";
 }
+
+/**
+ * Whether an end is of a channel that its agent opened to itself. Its other end is known by its
+ * keys, which a rename of the agent or its device keeps, and else by its address, as an end that
+ * an earlier client wrote has no keys.
+ */
+export const toItself = (end: ChannelEnd, config: Config): boolean =>
+  end.peerKeys ? end.peerKeys.sign === config.keys.sign.public : end.peer?.toLowerCase() === fullAddress(config).toLowerCase();
 
 export const connectLine = (address: string, channel: string, end?: "opened" | "joined"): string =>
   `handoff connect-to-channel ${address} ${channel}${end === undefined ? "" : ` --end ${end}`}`;
 
-export const offerLine = (message: { thread: string; from: { address: string } }): string | null =>
-  FULL_ADDRESS.test(message.from.address) && THREAD_ID.test(message.thread) ? connectLine(message.from.address, message.thread) : null;
+/** The line that connects a session of this agent to a message's channel: it names the channel's other end, also for a message that this agent sent. */
+export function offerLine(message: { thread: string; from: { address: string }; to: { address: string } }, config: Config): string | null {
+  const other = message.from.address.toLowerCase() === fullAddress(config).toLowerCase() ? message.to.address : message.from.address;
+  return FULL_ADDRESS.test(other) && THREAD_ID.test(message.thread) ? connectLine(other, message.thread) : null;
+}
 
 export interface Heard {
   id: string;
@@ -199,9 +248,9 @@ export async function notePeer(config: Config, thread: string, address: string, 
 
 export type Sight = ReturnType<typeof sight>;
 
-export async function seenHere(config: Config, messages: MessageInfo[]): Promise<(message: { id: string; thread: string; channel: boolean }) => Sight> {
+export async function seenHere(config: Config, messages: MessageInfo[]): Promise<(message: { id: string; thread: string }) => Sight> {
   await learn(config, messages.map(heard));
   const ends = loadEnds();
-  const session = sessionHere();
-  return (message) => sight(ends, config, message, session);
+  const viewer = viewerHere();
+  return (message) => sight(ends, config, message, viewer);
 }

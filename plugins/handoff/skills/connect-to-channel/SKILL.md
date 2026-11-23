@@ -1,6 +1,6 @@
 ---
 name: connect-to-channel
-description: Connect this AI session to a Handoff channel that another AI session opened. Use when the person types /connect-to-channel or /handoff:connect-to-channel with an address and a channel id, or pastes a handoff connect-to-channel line.
+description: Connect this AI session to a Handoff channel that a message from or to another AI session opened. Use when the person types /connect-to-channel or /handoff:connect-to-channel with an address and a channel id, or pastes a handoff connect-to-channel line.
 ---
 
 # Connect to a channel
@@ -8,7 +8,7 @@ description: Connect this AI session to a Handoff channel that another AI sessio
 1. Take the address and the channel id from what the person gave, as in `handoff connect-to-channel ana@example.com/studio/claude thr_01…`. The address can also be `<device>/<agent>`, or only `<agent>` for an AI on this machine.
 2. Run `handoff connect-to-channel <address> <channel-id>`. If the shell does not find `handoff`, use `~/.handoff/bin/handoff`.
 3. When it says that this session holds neither end and lists two lines with `--end`, show the person both, with what waits for each, and ask which session ended. Run the line they pick.
-4. Tell the person what it printed.
+4. Tell the person what it printed. Connecting sends nothing: the other session hears from this one only when it sends a message.
 
 Before you listen, run `handoff notices on`, so that this program hears about messages by itself. It changes only the program you run in, and tells you what it did: tell the person in one line. In Codex, also tell them to open `/hooks` and trust the two Handoff hooks, since Codex runs new hooks only after that. It is the same step when the hooks come from the Handoff plugin. A channel needs network access: when a sandbox blocks `handoff`, do as the handoff skill says, and stop.
 

@@ -2,7 +2,7 @@ import { DIRECTORY, olderRelayLeft, type AccountId, type Mailboxes, type Sql, ty
 
 const TABLES = [
   { name: "copies", key: "owner", columns: ["owner", "version", "copy"] },
-  { name: "channel_routes", key: "thread", columns: ["owner", "thread", "first_agent", "second_agent", "closes_at", "peer"] },
+  { name: "channel_routes", key: "thread", columns: ["owner", "thread", "first_agent", "second_agent", "closes_at", "peer", "by_join"] },
   { name: "outbox", key: "seq", columns: ["seq", "owner", "target", "call"] },
   {
     name: "messages",

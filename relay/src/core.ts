@@ -35,6 +35,11 @@ export interface Reply {
 export interface Outgoing {
   sealed: Sealed;
   envelope: Envelope;
+  /**
+   * What the client asked: "join" opens a channel with a new conversation, "resume" sends on one,
+   * and null is a message as clients wrote before each conversation was a channel. The relay puts
+   * each message on a channel either way (rule A-14).
+   */
   channel: "join" | "resume" | null;
   bytes: number;
 }
@@ -47,6 +52,13 @@ export interface Delivery {
   sealed: Sealed;
   envelope: Envelope;
   channel: Outgoing["channel"];
+  /**
+   * The message made its thread's route in the sender's mailbox: it opened its channel, or it is
+   * the first on a conversation from before channels. The sender's mailbox takes the route back
+   * when the reader refuses the message. A delivery that an earlier relay put in the outbox has
+   * no such field.
+   */
+  opens?: boolean;
   bytes: number;
   at: number;
   /** When the two accounts became contacts, in the sender's copy. The reader's mailbox uses it while its own copy of that contact is not there yet (rule S-4). */

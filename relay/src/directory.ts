@@ -299,6 +299,8 @@ export function prepareDirectory(sql: Sql, steps = Infinity): boolean {
   }
   // A channel closes at a time one of its two agents sets (rule A-21).
   if (has("SELECT thread FROM channel_routes LIMIT 1") && !has("SELECT closes_at FROM channel_routes LIMIT 1")) sql.run("ALTER TABLE channel_routes ADD COLUMN closes_at INTEGER");
+  // Each channel from before this column was opened by a send with channel "join" (rule A-14), and a move copies the column.
+  if (has("SELECT thread FROM channel_routes LIMIT 1") && !has("SELECT by_join FROM channel_routes LIMIT 1")) sql.run("ALTER TABLE channel_routes ADD COLUMN by_join INTEGER NOT NULL DEFAULT 1");
   if (!has("SELECT statement FROM agents LIMIT 1")) sql.run("ALTER TABLE agents ADD COLUMN statement TEXT");
   for (const column of ["sign_key", "box_key", "machine"]) {
     if (!has(`SELECT ${column} FROM agents LIMIT 1`)) sql.run(`ALTER TABLE agents ADD COLUMN ${column} TEXT`);
@@ -1362,7 +1364,10 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //   MESSAGE = { id, thread, re, bytes, at, from: SIDE, to: SIDE, state, toYou, contactSince, channel }
   //             state is queued, delivered, read, or undelivered. bytes is the size of the
   //             encrypted title and text. The addresses in from and to are those of today.
-  //             channel says that the thread is a channel between two agents (rule A-21).
+  //             Each thread is a channel between two agents (rules A-14 and A-21). channel is
+  //             true for one that a send with channel "join" opened, and false for one that a
+  //             client gave no word for, so that a client that wrote it as plain messages
+  //             keeps it so.
   //   KEYS    = { sign, box }
   //             an agent's two public keys, each 32 bytes in base64url.
   //   STATEMENT = { at, signature }
@@ -1443,20 +1448,23 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //   POST /v1/contacts/remove   either  { email } -> { state: "removed" }
   //   POST /v1/messages          agent   { envelope: ENVELOPE, sealed: SEALED, channel?: "join" | "resume" } -> 201 { id, thread, state: "queued", to: { email, device, agent, address } }
   //                              The ENVELOPE that was signed, and the message sealed under it.
-  //                              channel "join" starts a channel, with re null, or 400
-  //                              bad_channel. "resume" sends on one, with re null once the
-  //                              parent expired, or 409 channel_expired when the relay knows no
-  //                              channel of that thread. A send on a channel is between its two
-  //                              agents, or 409 not_channel_peer, and before it closes, or 409
-  //                              channel_closed.
+  //                              Each message is on a channel (rule A-14). One with re null
+  //                              opens the channel of a thread that no message used, or 409
+  //                              thread_taken, except with channel "resume", which a send on a
+  //                              channel says once the message it followed expired. channel
+  //                              "join" says that the client opens it as a channel, with re
+  //                              null, or 400 bad_channel. Any other message is on its thread's
+  //                              channel: between its two agents, or 409 not_channel_peer, and
+  //                              before it closes, or 409 channel_closed. A thread that has
+  //                              messages and no channel, as a conversation from before channels
+  //                              did, gets the channel of its oldest message that reached its
+  //                              reader. When there is none, 409 channel_expired.
   //                              from is the calling agent's full address, or 409
   //                              address_changed. to is a full address exactly as GET /v1/keys
   //                              answered it, or 400 full_address_required, and its agent's box
   //                              key is toBox, or 409 keys_changed. 409 duplicate for an id that
-  //                              was used. A reply is in the thread of the message it names, or
-  //                              400 bad_thread, and goes to the agent on the other side of it
-  //                              (rule A-14), or 409 not_the_writer. A new message has a thread
-  //                              that is not in use, or 409 thread_taken. 409 no_keys when the
+  //                              was used. re names a message that the caller sent or received,
+  //                              or 400 bad_re, in the same thread, or 400 bad_thread. 409 no_keys when the
   //                              agent it is for has no keys, 409 keys_not_set when the caller
   //                              has none, 400 bad_envelope and bad_sealed for a wrong shape,
   //                              413 body_too_large for too much encrypted text.

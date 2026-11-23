@@ -268,7 +268,7 @@ const SKILL_FOLDERS: Record<string, string> = {
 
 const SKILLS = [
   { name: "handoff", kept: "SKILL.md" },
-  { name: "create-channel-here", kept: "create-channel-here.SKILL.md" },
+  { name: "open-channel", kept: "open-channel.SKILL.md" },
   { name: "connect-to-channel", kept: "connect-to-channel.SKILL.md" },
 ];
 
@@ -808,8 +808,6 @@ export interface MessageInfo {
   state: string;
   contactSince: number | null;
   toYou: boolean;
-  /** The relay's word that the thread is a channel between two agents (rule A-21). */
-  channel: boolean;
 }
 
 export const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");

@@ -256,8 +256,6 @@ export interface Conversation {
   messages: number;
   /** The messages for this computer's agents that they have not read. */
   unread: number;
-  /** A channel that an agent on this computer holds an end of (rule A-21). */
-  channel: boolean;
   /** When its first message that this computer knows was sent, in milliseconds. */
   started: number;
   last: Message;
@@ -270,12 +268,13 @@ export interface ChannelEnd {
   /** This computer's agent that holds this end, and its full address: email/device/agent. */
   agent: string;
   address: string;
-  /** The other end's full address. Null while it waits for the other side to connect. */
+  /** The other end's full address. Null only for an end that an earlier version opened with no message. */
   peer: string | null;
   /**
-   * "opened" when this end opened the channel (create-channel-here, or a message to another person),
-   * "joined" when it connected to one (connect-to-channel), and "offered" when a message from
-   * another agent opened it and no session here holds it yet.
+   * "opened" when a session here holds this end and opened the channel with its first message
+   * (send --to), "joined" when a session here connected to it (connect-to-channel). No session
+   * here holds an "offered" end, which a message to this agent opened, or a "sent" one, which
+   * this agent wrote on from a terminal.
    */
   role: string;
   /** When this end was made, in milliseconds. */
@@ -306,11 +305,11 @@ export interface ClientVersion {
 }
 
 /**
- * What `handoff channels --json` prints: this computer's conversations, its ends of channels, and
- * the version of Handoff on each computer that a message here came from.
+ * What `handoff channels --json` prints: this computer's conversations, each a channel, its ends of
+ * them, and the version of Handoff on each computer that a message here came from.
  */
 export const channelsListed = shape<{ conversations: Conversation[]; channels: ChannelEnd[]; clients: ClientVersion[] }>({
-  conversations: list(shape<Conversation>({ id: text, messages: count, unread: count, channel: flag, started: count, last: message })),
+  conversations: list(shape<Conversation>({ id: text, messages: count, unread: count, started: count, last: message })),
   channels: list(channelEnd),
   clients: list(shape<ClientVersion>({ device: text, client: text, at: count })),
 });
