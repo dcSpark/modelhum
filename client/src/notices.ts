@@ -525,8 +525,35 @@ async function hookAnnounce(config: Config, session: string, input: HookInput): 
   if (Math.random() < 0.05) forgetOldSessions();
 }
 
-/** A background hook that ends with code 2, which wakes an idle Claude Code session. */
+/**
+ * Whether Claude Code runs one prompt and then ends, as claude -p does. A host that sends prompts
+ * with --input-format stream-json keeps the run open for more prompts, as the SDKs and the desktop
+ * app do.
+ */
+function oneShotPrint(argv: string[]): boolean {
+  const streamed = argv.some((word, i) => word === "--input-format=stream-json" || (word === "--input-format" && argv[i + 1] === "stream-json"));
+  return !streamed && argv.some((word) => word === "-p" || word === "--print");
+}
+
+/** The arguments of the Claude Code process that runs this hook, or none where they cannot be read. */
+function claudeArgv(): string[] {
+  const pid = Number(process.env.CLAUDE_PID);
+  if (!Number.isInteger(pid) || pid <= 0 || platform() === "win32") return [];
+  try {
+    if (platform() === "linux") return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
+    // ps joins the arguments with spaces, so a word of a prompt can look like an option.
+    return spawnSync("ps", ["-ww", "-o", "args=", "-p", String(pid)], { encoding: "utf8", timeout: 5000 }).stdout.trim().split(/\s+/);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * A background hook that ends with code 2, which wakes an idle Claude Code session. claude -p waits
+ * for it before its one turn and then ends, so there it ends at once.
+ */
 async function hookWaiter(config: Config, session: string): Promise<void> {
+  if (oneShotPrint(claudeArgv())) return;
   mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
   writeAtomic(waiterFile(session), String(process.pid));
   const deadline = Date.now() + WAITER_SECONDS * 1000;
