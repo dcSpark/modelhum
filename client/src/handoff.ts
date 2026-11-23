@@ -669,7 +669,6 @@ function holding(agent: string, session: string | null): string {
   return `Every session of ${agent} on this machine holds this end, because ${program ? (PROGRAMS[program] ?? program) : "the program that runs this"} gives handoff no session id.`;
 }
 
-/** A channel opens with its first message (rule A-21), so the command that opened an empty one is gone. */
 function createChannelHere(): never {
   throw new Exit(
     EXIT.usage,
