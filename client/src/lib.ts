@@ -808,8 +808,6 @@ export interface MessageInfo {
   state: string;
   contactSince: number | null;
   toYou: boolean;
-  /** The relay's word that the thread is a channel between two agents (rule A-21). */
-  channel: boolean;
 }
 
 export const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");

@@ -373,12 +373,8 @@ test("A-21: a message from an older client, on a thread that is no channel, wait
   assert.equal(wrapped(await gil.ok(["read", id], undefined, claude("claude-a"))), "From an older client");
   assert.equal((await gil.run(["read", id], undefined, claude("claude-b"))).code, 3, "another session does not see it");
 
-  // The relay keeps no channel for it, so close-channel says so and sends nothing.
-  const sentBefore = (await gil.ok(["inbox", "--sent"], undefined, claude("claude-a"))).match(/msg_\w{26}/g)?.length ?? 0;
-  const close = await gil.run(["close-channel", thread!], undefined, claude("claude-a"));
-  assert.equal(close.code, 3);
-  assert.match(close.stderr, new RegExp(`the relay keeps no channel ${thread} to close: the conversation started before each one was a channel\.\nNothing was sent\.`));
-  assert.equal((await gil.ok(["inbox", "--sent"], undefined, claude("claude-a"))).match(/msg_\w{26}/g)?.length ?? 0, sentBefore);
+  // The relay gives a conversation from before channels its channel with the next message on it, so it closes as any other.
+  assert.match(await gil.ok(["close-channel", thread!], undefined, claude("claude-a")), new RegExp(`^Left the channel ${thread} with gil@acme\\.test/gil/codex\\.\\n`));
 });
 
 test("A-21: the notice hook tells the session that holds a channel of its messages, and no other session", async () => {

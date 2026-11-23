@@ -169,7 +169,7 @@ test("S-9: each query on a mailbox's rows names the account whose rows they are"
     const first = messageBody(ana.address, bob.address, bob.box, text);
     await call("POST", "/v1/messages", ana.token, first.json, 201);
     await call("POST", "/v1/messages", ana.token, messageBody(ana.address, ana.address, ana.box, text).json, 201);
-    await call("POST", "/v1/messages", bob.token, JSON.stringify({ ...JSON.parse(messageBody(bob.address, ana.address, ana.box, text, null, thread).json), channel: "join" }), 201);
+    await call("POST", "/v1/messages", bob.token, messageBody(bob.address, ana.address, ana.box, text, null, thread).json, 201);
     for (const path of ["/v1/inbox?pages=1", "/v1/inbox?all=1", "/v1/sent?all=1", "/v1/me", "/v1/agents", "/v1/contacts", "/v1/channels", `/v1/keys?address=${ana.address}`]) await call("GET", path, bob.token, null, 200);
     await call("GET", `/v1/messages/${first.id}`, bob.token, null, 200);
     await call("POST", `/v1/messages/${first.id}/read`, bob.token, "{}", 200);

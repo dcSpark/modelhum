@@ -23,7 +23,7 @@ Rules marked **model** are checked in every history of [addresses.qnt](addresses
 - **A-1 (model).** An address reaches one agent or none. No address reaches several agents.
 - **A-2 (model).** Every agent is on a device, and its full address reaches it and no other agent. A two-part address always names a device, never an agent.
 - **A-3.** A message goes to the agent that its address reaches when the message is sent. A default that changes later does not move a message that was sent before.
-- **A-14.** A reply goes to the agent on the other side of the message it replies to: the agent that wrote it, or, for a follow-up on one's own message, the agent it was for. The relay refuses a reply that names anyone else, and a reply stays in its message's conversation.
+- **A-14.** A message is on a channel, and it goes to the agent at the other end of that channel. The first message of a channel names the agent that it is for, in a thread that no message used. From then on the relay keeps the channel to those two agents: it refuses a message on the channel from any other agent, or for any other agent, and one after the channel closes. A message that names an earlier message names one on the same channel. A conversation that started before each one was a channel gets the channel of its oldest message that reached its reader, the first time a message goes on it. A client that wrote a conversation as plain messages still sees it so: the relay says that a message is on a channel only when its channel was opened as one.
 
 ### Defaults
 
