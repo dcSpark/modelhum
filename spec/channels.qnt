@@ -17,7 +17,10 @@ module channels {
   // An agent of another person, on another computer, which is a contact.
   pure val FAR = "far"
   pure val CHANNELS = List("T1", "T2", "T3")
-  pure val STEPS = 6
+  // TLC checks every history of up to STEPS steps. A send reaches any agent, so each step has many
+  // choices, and 5 keeps the check within the memory of CI's runner. The replay test runs longer
+  // random histories against the client.
+  pure val STEPS = 5
 
   type End = { n: int, channel: str, agent: str, session: str, peer: str, sent: Set[int] }
 
