@@ -222,8 +222,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      # Before the app is packed, and before the release's checksums are made, so that both hold
-      # the signed programs.
       - name: Sign the Windows app and client
         if: env.WINDOWS_SIGNING == 'yes'
         run: sh .github/scripts/sign-windows.sh "$BUILT_APP" "dist/$CLIENT"
