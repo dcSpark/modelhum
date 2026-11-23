@@ -29,11 +29,11 @@ interface State {
   nextId: number;
   answer: string;
   "mbt::actionTaken": string;
-  "mbt::nondetPicks": { s?: string; x?: string; i?: number; pick?: string; m?: Msg };
+  "mbt::nondetPicks": { s?: string; x?: string; y?: string; i?: number; pick?: string; m?: Msg };
 }
 
 const SPEC = join(import.meta.dirname, "../spec/channels.qnt");
-const ANSWERS = ["opened", "connected", "moved", "choose", "full", "already", "no_channel", "wrong_line", "sent", "not_connected", "usage", "read", "mine", "hidden", "offered", "other_agent"];
+const ANSWERS = ["connected", "moved", "choose", "already", "no_channel", "wrong_line", "sent", "usage", "read", "mine", "hidden", "offered", "other_agent", "both_here"];
 
 function histories(): State[][] {
   const dir = mkdtempSync(join(tmpdir(), "handoff-model-"));
@@ -53,7 +53,8 @@ function endingIn(answer: string): State[] {
   const dir = mkdtempSync(join(tmpdir(), "handoff-model-"));
   try {
     const run = quint([
-      "run", SPEC, "--mbt", "--step=anyLength", `--max-steps=${STEPS}`, "--max-samples=100000",
+      // A channel opens with its first message, so some answers, such as choose, need three steps that few random histories take. The search stops at the first one.
+      "run", SPEC, "--mbt", "--step=anyLength", `--max-steps=${STEPS}`, "--max-samples=1000000",
       `--invariant=answer != "${answer}"`, `--seed=${SEED}`, `--out-itf=${join(dir, "h.itf.json")}`,
     ]);
     assert.equal(run.status, 1, `the model gave no history that ends in ${answer} (seed ${SEED})\n${run.stdout}${run.stderr}`);
@@ -66,7 +67,11 @@ function endingIn(answer: string): State[] {
 function sight(ends: End[], m: Msg, s: string): string {
   const of = ends.filter((e) => e.channel === m.thread && e.agent === SESSIONS[s]);
   if (of.length === 0) return "offered";
-  if (of.length === 1) return of[0]!.session === s ? "held" : "hidden";
+  if (of.length === 1) {
+    const holder = of[0]!.session === s;
+    if (of[0]!.sent.includes(m.id)) return holder ? "mine" : "offered";
+    return holder ? "held" : "hidden";
+  }
   const mine = of.filter((e) => e.session === s).sort((a, b) => a.n - b.n)[0];
   if (!mine) return "hidden";
   return mine.sent.includes(m.id) ? "mine" : "held";
@@ -75,27 +80,25 @@ function sight(ends: End[], m: Msg, s: string): string {
 const unreadFor = (state: State, s: string): number[] =>
   state.messages.filter((m) => m.to === SESSIONS[s] && !m.read && sight(state.ends, m, s) === "held").map((m) => m.id).sort((a, b) => a - b);
 
-// A step with no session, a reply, runs as the person at a terminal does.
+// A step with no session, such as say, runs as the person at a terminal does.
 const env = (s: string | undefined): Record<string, string> =>
   s === undefined ? {} : SESSIONS[s] === "claude" ? { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: s } : { CODEX_THREAD_ID: s };
 
 function answerOf(command: string, code: number, out: string): string {
   const said: [RegExp, string][] = [
-    [/^Opened the channel /, "opened"],
     [/^Connected to the channel /, "connected"],
     [/^Moved (this agent's end|the end of the channel) /, "moved"],
     [/this session holds neither end/, "choose"],
-    [/has its two ends already/, "full"],
     [/holds an end of the channel .* already/, "already"],
     [/this machine has no channel /, "no_channel"],
-    [/is between two sessions of /, "wrong_line"],
+    [/, but this line names /, "wrong_line"],
     [/^Sent message /, "sent"],
-    [/No other session has connected/, "not_connected"],
     [/This session holds \d+ channels/, "several"],
     [/is one that this session sent/, "mine"],
     [/which another session of this agent holds/, "hidden"],
     [/which no session holds yet/, "offered"],
     [/Paste the line into a session of /, "other_agent"],
+    [/on this machine\.\nSend from one of those two sessions/, "both_here"],
   ];
   for (const [pattern, answer] of said) if (pattern.test(out)) return answer;
   if ((command === "send" || command === "connect") && code === 1) return "usage";
@@ -125,19 +128,18 @@ async function replay(history: State[], n: number): Promise<void> {
     const before = history[k - 1]!;
     const action = state["mbt::actionTaken"];
     const picks = state["mbt::nondetPicks"];
-    const s = ["reply", "post", "arrive"].includes(action) ? undefined : picks.s!;
-    const on = action === "arrive" || (action === "reply" && picks.m!.to === "far") ? far : m;
+    const s = ["say", "post", "arrive"].includes(action) ? undefined : picks.s!;
+    const on = action === "arrive" || (action === "say" && picks.m!.to === "far") ? far : m;
     const where = `history ${n} (seed ${SEED}), step ${k}: ${action} ${JSON.stringify(picks)}`;
     let args: string[];
     let stdin: string | undefined;
-    if (action === "create") args = ["create-channel-here"];
-    else if (action === "start") [args, stdin] = [["send", "--to", address("far"), "--new-agent"], `step ${k}`];
-    else if (action === "post") [args, stdin] = [["--as", picks.x!, "send", "--to", address("far"), "--new-agent"], `step ${k}`];
+    if (action === "start") [args, stdin] = [["send", "--to", address(picks.x!), "--new-agent"], `step ${k}`];
+    else if (action === "post") [args, stdin] = [["--as", picks.x!, "send", "--to", address(picks.y!), "--new-agent"], `step ${k}`];
     else if (action === "arrive") [args, stdin] = [["--as", "main", "send", "--to", address(picks.x!), "--new-agent"], `step ${k}`];
     else if (action === "connect") args = ["connect-to-channel", address(picks.x!), channels.get(`T${picks.i! + 1}`)!, ...(picks.pick ? ["--end", picks.pick] : [])];
     else if (action === "send") [args, stdin] = [["send"], `step ${k}`];
     else if (action === "read") args = ["read", ids.get(picks.m!.id)!];
-    else if (action === "reply") [args, stdin] = [["--as", picks.m!.to === "far" ? "main" : picks.m!.to, "send", "--re", ids.get(picks.m!.id)!], `step ${k}`];
+    else if (action === "say") [args, stdin] = [["--as", picks.m!.to === "far" ? "main" : picks.m!.to, "send", "--channel", channels.get(picks.m!.thread)!], `step ${k}`];
     else throw new Error(`no command for ${where}`);
     const result = await on.run(args, stdin, env(s));
     const out = result.stdout + result.stderr;
@@ -147,7 +149,7 @@ async function replay(history: State[], n: number): Promise<void> {
     if (state.made > before.made) channels.set(`T${state.made}`, /thr_[0-9A-Z]{26}/.exec(out)![0]);
     if (state.messages.length > before.messages.length) {
       const fresh = (await m.ok(s === undefined ? ["--as", "claude", "inbox", "--sent"] : ["inbox", "--sent"], undefined, env(s))).match(/msg_[0-9A-Z]{26}/g)?.filter((id) => !real.has(id)) ?? [];
-      const id = state.answer === "sent" ? messageId(out) : fresh.length === 1 ? fresh[0]! : assert.fail(`${where}: sent lists ${fresh.length} new messages`);
+      const id = /msg_[0-9A-Z]{26}/.test(out.split("\n")[0]!) ? messageId(out) : fresh.length === 1 ? fresh[0]! : assert.fail(`${where}: sent lists ${fresh.length} new messages`);
       ids.set(before.nextId, id);
       real.set(id, before.nextId);
     }

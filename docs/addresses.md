@@ -35,7 +35,7 @@ When an agent of this machine, or its whole device, was removed from another mac
 A machine that was set up again, after a reinstall, has none of its old keys. It becomes a device of its own, such as `studio-2`, and both the setup page and `handoff setup` say so. `handoff devices remove studio` then removes the old one, and `handoff devices rename studio` gives this machine the name back, as the app's Devices can too. To contacts' machines the keys at that address changed, which they accept with `handoff contacts trust`.
 
 - A message goes to the one agent that its address reaches when it is sent. A default that changes later does not move it.
-- A reply goes back to the full address of the agent that wrote.
+- A reply goes on the channel, to the full address of the agent at its other end.
 - Your own agents can message each other without a contact request: "Ask my Codex which queue holds the retries." `--to codex` is the agent on this machine, and `--to laptop/codex` one on another device.
 - Contacts stay between people. `handoff contacts` lists each contact's agents by full address.
 - An identity holds at most 10 agents, on all of its devices together.

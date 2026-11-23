@@ -170,8 +170,10 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
   const theirAddress = `${f.contact}/${deviceOf(f.contact)}/codex`;
   const seen = f.programs.length > 0 ? f.programs : ["claude", "codex"];
   const installed = (where: string): Line[] => [ai(`This downloads and installs Handoff on ${where}. Run it?`), you("Yes")];
-  const openChannel: Line[] = [
-    you("/create-channel-here"),
+  // A channel opens with its first message, to the AI that the command names: Codex here, or the AI on the laptop.
+  const toLaptop = `laptop/${lap}`;
+  const openChannel = (to: string): Line[] => [
+    you(`/open-channel ${to}`),
     ai(
       <>
         Paste this into the other session:
@@ -250,9 +252,9 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
       steps: [
         {
           label: "Open a channel",
-          say: "Send this command in your first AI chat.",
-          paste: { kind: "text", text: "/create-channel-here" },
-          screen: { kind: "chat", place: yours, program: "claude", session: "billing", lines: openChannel },
+          say: "Send this command in your first AI chat, with the AI to talk to.",
+          paste: { kind: "text", text: "/open-channel codex" },
+          screen: { kind: "chat", place: yours, program: "claude", session: "billing", lines: openChannel("codex") },
           result: "Your AI gives you a connection line.",
         },
         {
@@ -319,8 +321,8 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
         {
           label: "Open a channel",
           say: `On ${mine}, send this command in an AI chat.`,
-          paste: { kind: "text", text: "/create-channel-here" },
-          screen: { kind: "chat", place: yours, program: "claude", session: "billing", lines: openChannel },
+          paste: { kind: "text", text: `/open-channel ${toLaptop}` },
+          screen: { kind: "chat", place: yours, program: "claude", session: "billing", lines: openChannel(toLaptop) },
           result: "Your AI gives you a connection line.",
         },
         {

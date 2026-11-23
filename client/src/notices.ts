@@ -33,7 +33,6 @@ interface Item {
   thread: string;
   from: string;
   at: number;
-  channel: boolean;
 }
 
 interface Snapshot {
@@ -99,12 +98,11 @@ function alive(pid: number): boolean {
 
 const SENDER = /^[a-z0-9._+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?){0,2}$/;
 
-const itemOf = (raw: { id: string; thread?: unknown; from?: unknown; at: unknown; channel?: unknown }): Item => ({
+const itemOf = (raw: { id: string; thread?: unknown; from?: unknown; at: unknown }): Item => ({
   id: raw.id,
   thread: typeof raw.thread === "string" && THREAD_ID.test(raw.thread) ? raw.thread : "",
   from: typeof raw.from === "string" && SENDER.test(raw.from) ? raw.from : "",
   at: Number(raw.at) || 0,
-  channel: raw.channel === true,
 });
 
 const toItems = (messages: MessageInfo[]): Item[] => messages.filter((m) => MESSAGE_ID.test(m.id)).map((m) => itemOf({ ...m, from: m.from?.address }));
@@ -118,7 +116,7 @@ function cleanSnapshot(raw: Partial<Snapshot> | null): Snapshot {
 }
 
 function seenBy(ends: ChannelEnd[], config: Config, session: string, snap: Snapshot): { snap: Snapshot; held: Set<string> } {
-  const look = (i: Item) => sight(ends, config, i, session);
+  const look = (i: Item) => sight(ends, config, i, { session });
   return { snap: { unread: snap.unread.filter((i) => look(i) === "held" || look(i) === "open"), requests: snap.requests }, held: new Set(snap.unread.filter((i) => look(i) === "held").map((i) => i.thread)) };
 }
 
@@ -244,8 +242,9 @@ async function runWatcher(once: boolean): Promise<void> {
     state.heartbeat = Date.now();
     writeAtomic(watchFile(), JSON.stringify(state));
     if (fresh.length > 0 || freshRequests > 0) {
-      const ends = loadEnds();
-      const offered = fresh.filter((i) => i.channel && !ends.some((end) => end.channel === i.thread)).length;
+      const owner = stored.agents[agent]?.keys?.sign.public;
+      const ends = loadEnds().filter((end) => end.owner === owner);
+      const offered = fresh.filter((i) => !ends.some((end) => end.channel === i.thread)).length;
       const shown = desktopNotify(`${describe(fresh, freshRequests)}${offered > 0 ? `. Connect an AI session to ${offered === 1 ? "it" : "them"} in Handoff` : ""}`);
       if (once) notifying.push(shown);
     }
@@ -359,8 +358,8 @@ async function serviceInstall(): Promise<void> {
 }
 
 /**
- * Starts the watcher, unless one of this version runs. create-channel-here, connect-to-channel
- * and send run this after they succeed, so that the answer is heard, and nothing else starts it.
+ * Starts the watcher, unless one of this version runs. send and connect-to-channel run this
+ * after they succeed, so that the answer is heard, and nothing else starts it.
  * A watcher that does not start does not fail the command. It is said only the first time, when
  * no definition was there yet, and client.log has each time.
  */
@@ -414,7 +413,7 @@ function watcherIsCurrent(): boolean {
  * handoff watch [--once]: the watcher itself, which the service that startWatcher installs runs.
  * `handoff watch install` writes that service again and restarts it, which `handoff update` does
  * with the new client. `handoff watch stop` stops it and takes it out of login, until the next
- * create-channel-here, connect-to-channel or send.
+ * send or connect-to-channel.
  */
 export async function watch(args: Args): Promise<void> {
   only(args, ["once"]);
@@ -765,7 +764,7 @@ export function hooksState(): { program: string; name: string; present: boolean;
  * messages by themselves. Run from an AI, it changes the program it runs in and no other. on adds
  * that program's hooks to its settings, which tell a session about new messages when it starts and
  * at each prompt, and in Claude Code also wake an idle session. It does not start the watcher:
- * create-channel-here, connect-to-channel and send do (startWatcher).
+ * send and connect-to-channel do (startWatcher).
  * off takes the hooks out, and stops the watcher once no program has them.
  * Claude Code or Codex with Handoff's plugin on gets the hooks from the plugin. Then on takes the
  * same hooks out of settings.json or hooks.json, so that the program does not run them twice, and

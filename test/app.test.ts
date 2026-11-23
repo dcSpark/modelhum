@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { AppModel, channelList, findChannel, isOlder, menuLines, menuList, sideAI } from "../app/src/model.ts";
+import { AppModel, channelList, channelMine, closeVerb, findChannel, isOlder, menuLines, menuList, sideAI } from "../app/src/model.ts";
 import type { ChannelEnd, ClientStatus, Conversation, JoinRequest, Side } from "../app/src/types.ts";
 import type { Tray } from "../app/src/backend.ts";
 import { doInNode, fakeClerk, standIn, windowBuilt, windowServer, type WindowServer } from "./app-backend.ts";
@@ -11,7 +11,7 @@ import { eventually, findChrome, launch, type Browser } from "./browser.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { newAgentKeys } from "../client/src/seal.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
-import { BIN, BIN_ARGS, messageId, relayAndMachines, until, wrapped } from "./harness.ts";
+import { BIN, BIN_ARGS, messageId, relayAndMachines, threadId, until, wrapped } from "./harness.ts";
 
 /** Where build-app.sh leaves the app: a bundle on macOS, and the program itself elsewhere. */
 const BUILT = process.env.HANDOFF_APP ?? join(import.meta.dirname, "../dist", process.platform === "darwin" ? "Handoff.app" : process.platform === "win32" ? "Handoff.exe" : "Handoff");
@@ -457,10 +457,12 @@ test("people: the person asks, accepts, declines, and removes in the app", { ski
 
 test("conversations: the app shows what this computer's agents exchanged, decrypted by the client, as plain text", { skip }, async () => {
   const text = "Why does the backfill skip 2024?\n\n[click here](https://example.com) <b>not markup</b>";
-  const question = messageId(await ana.ok(["send", "--to", "bob@acme.test", "--title", "Backfill", "--new-agent"], text, { CLAUDECODE: "1" }));
+  const asked = await ana.ok(["send", "--to", "bob@acme.test", "--title", "Backfill", "--new-agent"], text, { CLAUDECODE: "1" });
+  const question = messageId(asked);
   assert.equal(wrapped(await bob.ok(["read", question])), `title: Backfill\n\n${text}`);
-  await bob.ok(["send", "--re", question], "They were migrated by hand.");
-  await ana.ok(["send", "--to", "codex"], "between Ana's own agents", { CLAUDECODE: "1" });
+  await bob.ok(["send", "--channel", threadId(asked)], "They were migrated by hand.");
+  // A message between the person's own agents opens a channel, which waits for a session of Codex (rule A-21).
+  await ana.ok(["--as", "claude", "send", "--to", "codex"], "between Ana's own agents");
   const forged = await bob.sendRaw("main", "ana@acme.test/ana/claude", { title: "FORGED-TITLE", body: "FORGED-CANARY" }, newAgentKeys());
 
   const seen = await press(ana, "", "show");
@@ -471,16 +473,19 @@ test("conversations: the app shows what this computer's agents exchanged, decryp
     ["Bob Lee", 2, 1, "", "They were migrated by hand.", false],
   ]);
   assert.equal(seen.unread, 3);
-  // Ana's message to Bob opened a channel, which Claude Code holds, so the menu lists it with the channels.
-  // It lists each other unread conversation in one short line: who, the first line of the newest
-  // message, and how long ago. Nothing a held message's sender wrote shows.
-  assert.deepEqual(seen.menu.slice(0, 5).map((line) => line.replace(/ · (now|just now|\d+[mhd]|\d+[mhd] ago)$/, " · <age>")), [
+  // Each conversation is a channel, so the menu lists them all with the channels. Ana's message to Bob opened one,
+  // which Claude Code holds. Her message to Codex opened one, which waits for a session of Codex. Bob's held message
+  // came as an older client's, and it waits for a session of Claude Code. Nothing a held message's sender wrote shows.
+  assert.deepEqual(seen.menu.slice(0, 6).map((line) => line.replace(/ · (now|just now|\d+[mhd]|\d+[mhd] ago)$/, " · <age>")), [
     "[active] Claude Code ↔ main · ana ↔ bob · Bob Lee",
     "Waits for Claude Code · They were migrated by hand. · <age>",
-    "Unread",
-    "Bob Lee: Can't be shown · <age>",
-    "Claude Code ↔ Codex: between Ana's own agents · <age>",
+    "[waiting] main ↔ Claude Code · bob · Bob Lee ↔ ana",
+    "Connect a Claude Code session to read it",
+    "[waiting] Claude Code ↔ Codex",
+    "Connect a Codex session to read it",
   ]);
+  assert.ok(!seen.menu.includes("Unread"), "the menu has no group of conversations outside channels");
+
   const thread = await press(ana, "", "thread", seen.conversations[2]!.id);
   assert.deepEqual(thread.messages.map((m) => [m.from, m.to, m.title, m.text, m.incoming, m.encrypted, m.held]), [
     ["ana@acme.test/ana/claude", "bob@acme.test/bob/main", "Backfill", text, false, true, ""],
@@ -499,7 +504,8 @@ test("conversations: the app shows what this computer's agents exchanged, decryp
   assert.match(message!.held, /the signature is not the sender's/);
   assert.doesNotMatch((await run(ana, "", ["--do", "show"])).out, /FORGED/);
 
-  assert.match(await ana.ok(["inbox"], undefined, { CLAUDECODE: "1" }), /2 unread messages/);
+  // The held message came as an older client's, on a thread that is no channel, so it waits for a session (rule A-21).
+  assert.match(await ana.ok(["inbox"], undefined, { CLAUDECODE: "1" }), /^1 unread message:\n[\s\S]*\n\n1 channel waits for a session:\n/);
 
   // The person puts away what no agent can open (rule P-16): the held message is marked read, and
   // the conversation between Ana's own agents is deleted from this computer, which marks it read.
@@ -655,8 +661,8 @@ test("the tray's menu: each channel that is not closed has a row with its dot an
   const side = (email: string, name: string | null, device: string, agent: string): Side => ({ email, name, device, agent, address: `${email}/${device}/${agent}`, verified: true });
   const [claude, codex, grok, bob] = [side("ana@acme.test", "Ana", "studio", "claude"), side("ana@acme.test", "Ana", "studio", "codex"), side("ana@acme.test", "Ana", "vm", "grok"), side("bob@acme.test", "Bob Lee", "laptop", "main")];
   const programs = new Map([claude, codex, grok].map((s) => [s.address, s.agent!]));
-  const conversation = (id: string, channel: boolean, unread: number, at: number, from: Side, to: Side, title: string, text: string): Conversation => ({
-    id, messages: 3, unread, channel, started: at - hour,
+  const conversation = (id: string, unread: number, at: number, from: Side, to: Side, title: string, text: string): Conversation => ({
+    id, messages: 3, unread, started: at - hour,
     last: { id: `msg_${id}`, thread: id, at, state: "delivered", from, to, incoming: to.email === "ana@acme.test", encrypted: true, client: "dev", content: { title, text } },
   });
   const end = (id: string, mine: Side, peer: Side | null, role: "opened" | "joined", opened: number, closed = false, held: { session?: string; folder?: string } = {}): ChannelEnd => ({
@@ -681,11 +687,10 @@ test("the tray's menu: each channel that is not closed has a row with its dot an
     end("thr_c", claude, codex, "opened", now - hour, true),
   ];
   const conversations = [
-    conversation("thr_1", true, 1, now - 31 * minute, codex, claude, "Review notes", "/Users/ana/src/app/model.ts\nwith the second half"),
-    conversation("thr_2", true, 0, now - 2 * day - hour, grok, claude, "", "Can we move the retries out of the loop before Friday?"),
+    conversation("thr_1", 1, now - 31 * minute, codex, claude, "Review notes", "/Users/ana/src/app/model.ts\nwith the second half"),
+    conversation("thr_2", 0, now - 2 * day - hour, grok, claude, "", "Can we move the retries out of the loop before Friday?"),
     // Closed a minute ago, with a message from just before: the menu leaves it out.
-    conversation("thr_c", true, 0, now - 2 * minute, codex, claude, "Last word", ""),
-    conversation("thr_5", false, 1, now - 3 * minute, bob, claude, "", "Not a channel"),
+    conversation("thr_c", 0, now - 2 * minute, codex, claude, "Last word", ""),
   ];
   const list = menu(ends, conversations);
   assert.deepEqual(menuLines(list), [
@@ -695,8 +700,6 @@ test("the tray's menu: each channel that is not closed has a row with its dot an
     "Waits for the other AI to connect",
     "[idle] Grok ↔ Claude Code · vm ↔ studio",
     "Idle · Can we move the retries out of… · 2d ago",
-    "Unread",
-    "Bob Lee: Not a channel · 3m",
     "vm wants to join · Approve in Handoff…",
     "kit wants to join · Approve on the computer that made the line",
   ]);
@@ -706,7 +709,7 @@ test("the tray's menu: each channel that is not closed has a row with its dot an
   // Two more: one with another person's AI, which waits for it, and one idle for nine days. Three show, active first, newest first.
   const more = menu(
     [...ends, end("thr_3", claude, bob, "opened", now - 20 * minute), end("thr_4", codex, grok, "opened", now - 10 * day)],
-    [...conversations, conversation("thr_3", true, 0, now - 10 * 1000, claude, bob, "", "Done"), conversation("thr_4", true, 0, now - 9 * day, grok, codex, "Old", "")],
+    [...conversations, conversation("thr_3", 0, now - 10 * 1000, claude, bob, "", "Done"), conversation("thr_4", 0, now - 9 * day, grok, codex, "Old", "")],
   );
   assert.deepEqual(menuLines(more).slice(0, 7), [
     "[active] Claude Code ↔ main · studio ↔ laptop · Bob Lee",
@@ -727,13 +730,43 @@ test("Channels and the tray: a channel that another person's message opened wait
   const line = `handoff connect-to-channel ${bob.address} thr_o`;
   const offered: ChannelEnd = { id: "thr_o", agent: "codex", address: codex.address, peer: bob.address, role: "offered", opened: now - 5 * minute, closesAt: null, closed: false, line, session: null, folder: null };
   const conversation: Conversation = {
-    id: "thr_o", messages: 1, unread: 1, channel: true, started: now - 5 * minute,
+    id: "thr_o", messages: 1, unread: 1, started: now - 5 * minute,
     last: { id: "msg_o", thread: "thr_o", at: now - 5 * minute, state: "delivered", from: bob, to: codex, incoming: true, encrypted: true, client: "dev", content: { title: "Retry worker", text: "Can you review it?" } },
   };
   const list = channelList([offered], [conversation], new Map([[codex.address, "codex"]]), now);
   const channel = findChannel(list, "thr_o")!;
   assert.deepEqual([channel.state, channel.offered, channel.line, sideAI(channel.opener), sideAI(channel.joiner!), channel.joiner!.device, channel.joiner!.here], ["waiting", true, line, "main", "Codex", "studio", true]);
   assert.deepEqual(menuLines(menuList(list, [], [], { kind: "available", latest: "9.9.9" }, now)), ["[waiting] main ↔ Codex · laptop · Bob Lee ↔ studio", "Connect a Codex session to read it"]);
+  assert.equal(channel.held, false, "no session here holds it, so it has no Close");
+
+  // A session of Claude Code here opened a channel to Codex here: it waits for a Codex session, and the opener can still close it.
+  const claude = side("ana@acme.test", "Ana", "studio", "claude");
+  const opened: ChannelEnd = { id: "thr_h", agent: "claude", address: claude.address, peer: codex.address, role: "opened", opened: now - minute, closesAt: null, closed: false, line: null, session: "Fix the relay", folder: null };
+  const waiting: ChannelEnd = { ...opened, agent: "codex", address: codex.address, peer: claude.address, role: "offered", line: `handoff connect-to-channel ${claude.address} thr_h`, session: null };
+  const own = findChannel(channelList([opened, waiting], [], new Map([[claude.address, "claude"], [codex.address, "codex"]]), now), "thr_h")!;
+  assert.deepEqual([own.state, own.offered, own.held, own.openedHere, own.line], ["waiting", true, true, true, waiting.line]);
+
+  // Claude Code wrote to Codex from a terminal, and a Codex session took its end. Codex's session holds the only end here, so it leaves the channel.
+  const sentHere: ChannelEnd = { ...opened, id: "thr_s", role: "sent", session: null };
+  const joinedHere: ChannelEnd = { ...waiting, id: "thr_s", role: "joined", line: null, session: "Review" };
+  const both = findChannel(channelList([joinedHere, sentHere], [], new Map([[claude.address, "claude"], [codex.address, "codex"]]), now), "thr_s")!;
+  assert.deepEqual([sideAI(both.opener), sideAI(channelMine(both)), closeVerb(both)], ["Claude Code", "Codex", "Leave"]);
+
+  // Then Codex answered, so the end of Claude Code waits for a session: its line connects Claude Code, and the menu says so.
+  const answered: ChannelEnd = { ...sentHere, role: "offered", line: `handoff connect-to-channel ${codex.address} thr_s` };
+  const waitsForClaude = findChannel(channelList([joinedHere, answered], [], new Map([[claude.address, "claude"], [codex.address, "codex"]]), now), "thr_s")!;
+  assert.deepEqual([waitsForClaude.state, sideAI(waitsForClaude.waitsHere!), sideAI(channelMine(waitsForClaude))], ["waiting", "Claude Code", "Codex"]);
+  assert.equal(menuLines(menuList({ groups: [{ state: "waiting", items: [waitsForClaude] }] }, [], [], { kind: "unknown" }, now))[1], "Connect a Claude Code session to read it");
+
+  // Claude Code and Codex both wrote from a terminal, so both ends wait for a session: the line connects the AI that the menu names.
+  const codexWaits: ChannelEnd = { ...waiting, id: "thr_t", line: `handoff connect-to-channel ${claude.address} thr_t` };
+  const claudeWaits: ChannelEnd = { ...answered, id: "thr_t", line: `handoff connect-to-channel ${codex.address} thr_t` };
+  for (const ends of [[claudeWaits, codexWaits], [codexWaits, claudeWaits]]) {
+    const twoTerminals = findChannel(channelList(ends, [], new Map([[claude.address, "claude"], [codex.address, "codex"]]), now), "thr_t")!;
+    const connects = ends.find((end) => end.line === twoTerminals.line)!;
+    assert.equal(twoTerminals.waitsHere!.address, connects.address, "the line is the one of the end that waits");
+    assert.equal(menuLines(menuList({ groups: [{ state: "waiting", items: [twoTerminals] }] }, [], [], { kind: "unknown" }, now))[1], `Connect a ${sideAI(twoTerminals.waitsHere!)} session to read it`);
+  }
 });
 
 test("settings: the switches change this computer through the client", { skip }, async () => {
@@ -792,7 +825,7 @@ test("How To Use It lists the guides, and shows one step at a time with what to 
   assert.match(setUp.text, /Set up Handoff for me\. Run `curl -fsSL \S+\/install\.sh \| sh`/, "the first step gives the relay's install line");
 
   const linked = await drawn(ana, anaToken(), "how-link", "how", ["show"], {}, ["Make two AIs talk"]);
-  assert.ok(linked.text.includes("/create-channel-here"), "linking two AIs starts with /create-channel-here");
+  assert.ok(linked.text.includes("/open-channel codex"), "making two AIs talk starts with /open-channel and the AI to talk to");
   assert.ok(linked.text.includes("Your AI gives you a connection line."), "a step says what happens after it");
 
   const contact = await drawn(ana, anaToken(), "how-contact", "how", ["show"], {}, ["Add an external contact"]);
@@ -812,7 +845,7 @@ test("the app opens on How To Use It until this computer is set up and an AI her
   const token = person("tove@acme.test", "Tove");
   await setUp(tove, token, "claude", { CLAUDECODE: "1" });
   assert.equal((await press(tove, token, "show")).section, "how", "set up, but no AI here has talked yet");
-  await tove.ok(["create-channel-here"], undefined, { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "tove-1" });
+  await tove.ok(["send", "--to", "claude"], "A channel to another session of this AI", { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "tove-1" });
   assert.equal((await press(tove, token, "show")).section, "channels", "an AI here opened a channel");
 });
 
@@ -988,7 +1021,7 @@ test("channels: the app groups this computer's channels, closes one, and removes
   // Lea has Claude Code and Codex, and each of their sessions is named, as in test/channels.test.ts.
   const claude = (session: string) => ({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session });
   const codex = (session: string) => ({ CODEX_THREAD_ID: session });
-  const line = /\n {2}handoff connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n$/;
+  const line = /\n {2}handoff connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n/;
   const lea = plain.machine("lea");
   await lea.ok(["setup", "--email", "lea@acme.test", "--name", "Lea"], undefined, claude("setup"));
   await lea.ok(["agents", "add"], undefined, codex("setup"));
@@ -1000,28 +1033,30 @@ test("channels: the app groups this computer's channels, closes one, and removes
   };
   mkdirSync(join(lea.userHome, ".claude", "projects", "-work-relay"), { recursive: true });
   writeFileSync(join(lea.userHome, ".claude", "projects", "-work-relay", "left.jsonl"), `${JSON.stringify({ type: "custom-title", customTitle: "Fix the relay", sessionId: "left" })}\n`);
-  const [, address, open] = line.exec(await lea.ok(["create-channel-here"], undefined, claude("left"), work("relay")))!;
+  const opened = await lea.ok(["send", "--to", "codex"], "Opening the channel", claude("left"), work("relay"));
+  const [, address, open] = line.exec(opened)!;
   await lea.ok(["connect-to-channel", address!, open!], undefined, codex("right"), work("notes"));
-  const [, , waiting] = line.exec(await lea.ok(["create-channel-here"], undefined, claude("third"), work("deploy")))!;
+  await lea.ok(["read", messageId(opened)], undefined, codex("right"));
+  await lea.ok(["send", "--channel", open!], "Connected", codex("right"));
+  const [, , waiting] = line.exec(await lea.ok(["send", "--to", "codex"], "No session of Codex holds this one", claude("third"), work("deploy")))!;
   const ends = (seen: Seen) => seen.channels.map((c) => [c.id, c.agent, c.peer, c.role, c.state]).sort((a, b) => `${a[0]}${a[1]}`.localeCompare(`${b[0]}${b[1]}`));
   const claudeAt = "lea@acme.test/lea/claude", codexAt = "lea@acme.test/lea/codex";
 
-  // Both ends of the open channel are on this computer, so it comes once for each, and is active: its connect message is new.
+  // Both ends of the open channel are on this computer, so it comes once for each, and is active: its last message is new.
+  // The other channel waits for a session of Codex, which its message went to (rule A-21).
   const shown = await press(lea, "", "show");
   assert.equal(shown.channelsProblem, "");
   assert.deepEqual(ends(shown), [
     [open, "claude", codexAt, "opened", "active"],
     [open, "codex", claudeAt, "joined", "active"],
-    [waiting, "claude", null, "opened", "waiting"],
+    [waiting, "claude", codexAt, "opened", "waiting"],
+    [waiting, "codex", claudeAt, "offered", "waiting"],
   ].sort((a, b) => `${a[0]}${a[1]}`.localeCompare(`${b[0]}${b[1]}`)));
-  // The tray's menu has both, in the order of Channels: the active one, which waits for the AI that the connect message went to, then the waiting one.
+  // The tray's menu has both, in the order of Channels: the active one, which waits for the AI that the last message went to, then the waiting one.
   // Each names its sessions: by the name that Claude Code gave one, else by its folder.
-  assert.deepEqual(shown.menu.slice(0, 4).map((row) => row.replace(/ · .+ · just now$/, " · … · just now")), [
-    "[active] Claude Code ↔ Codex · Fix the relay ↔ notes",
-    "Waits for Claude Code · … · just now",
-    "[waiting] Claude Code · deploy",
-    "Waits for the other AI to connect",
-  ]);
+  const [active, answers, waits, connect] = shown.menu.slice(0, 4).map((row) => row.replace(/ · .+ · just now$/, " · … · just now"));
+  assert.deepEqual([active, answers, connect], ["[active] Claude Code ↔ Codex · Fix the relay ↔ notes", "Waits for Claude Code · … · just now", "Connect a Codex session to read it"]);
+  assert.match(waits!, /^\[waiting\] Claude Code ↔ Codex\b/);
   // Its activity is its messages, with their text, from the client on this computer.
   assert.ok((await press(lea, "", "thread", open!)).messages.length > 0, "the channel's messages are on show");
 
@@ -1031,7 +1066,8 @@ test("channels: the app groups this computer's channels, closes one, and removes
   const closed = await press(lea, "", "show");
   assert.deepEqual(ends(closed).filter((e) => e[0] === open).map((e) => e[4]), ["closed", "closed"]);
   assert.ok(closed.conversations.some((c) => c.id === open), "a closed channel keeps its messages until they are removed");
-  assert.deepEqual(closed.menu.slice(0, 2), ["[waiting] Claude Code · deploy", "Waits for the other AI to connect"]);
+  assert.match(closed.menu[0]!, /^\[waiting\] Claude Code ↔ Codex\b/);
+  assert.equal(closed.menu[1], "Connect a Codex session to read it");
   // Remove from this computer takes its messages away here.
   assert.equal((await press(lea, "", "delete", open!)).conversations.some((c) => c.id === open), false);
 });

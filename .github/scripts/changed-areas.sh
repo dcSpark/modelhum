@@ -33,7 +33,7 @@ else
       # The app's window and its model, which the tests run in Node, and what they are built with.
       app/src/* | app/index.html | app/package.json | app/package-lock.json | app/tsconfig.json) code=true app=true ;;
       # The rest of the app, and what builds and signs it.
-      app/* | build-app.sh | notarize-app.sh | .github/scripts/import-apple-certificate.sh | .github/actions/rust/* | .github/workflows/build.yml) app=true ;;
+      app/* | build-app.sh | notarize.sh | .github/scripts/import-apple-certificate.sh | .github/scripts/sign-windows.sh | .github/actions/rust/* | .github/workflows/build.yml) app=true ;;
       # The client, the relay, their tests, and what installs and builds the client.
       client/* | relay/* | test/* | install.sh | install.ps1 | build-client.sh) code=true ;;
       # CI itself, this script, and what every job's Node reads: everything is needed. So is

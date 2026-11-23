@@ -72,7 +72,7 @@ test("P-16: a person marks a held message read, and deletes messages and convers
   assert.equal((await ana.run(["channels", "delete", thread])).code, 3, "nothing is left of it to delete");
 
   // A new message in a deleted conversation shows it again, with that message alone.
-  const again = messageId(await bob.ok(["send", "--to", ANA, "--re", real], "are you there?"));
+  const again = messageId(await bob.ok(["send", "--channel", second], "are you there?"));
   const back = (await list()).conversations;
   assert.deepEqual(back.map((c) => [c.id, c.messages, c.unread, c.last.id]), [[second, 1, 1, again]]);
   // Bob's machine still has all of it.
@@ -114,6 +114,9 @@ test("A-22: handoff reset removes this machine's device on the relay, forgets it
   writeFileSync(service, "the watcher\n");
   // A message to this machine that it has not read when it is reset.
   const waiting = messageId(await away.ok(["send", "--to", "cleo/main", "--new-agent"], "for before the reset"));
+  // A channel that the person opened at this machine's terminal, whose other end this machine keeps.
+  await cleo.ok(["--as", "main", "send", "--to", "cleo-away/main", "--new-agent"], "a channel from the terminal");
+  assert.ok(existsSync(join(cleo.home, "opened.json")));
   const { token } = cleo.config().agents.main!;
 
   const asked = await cleo.run(["reset"]);
@@ -126,7 +129,7 @@ test("A-22: handoff reset removes this machine's device on the relay, forgets it
 
   const done = JSON.parse(await cleo.ok(["reset", "--yes", "--json"], undefined, dry)) as Reset;
   assert.deepEqual([done.relay, done.devices, done.kept, done.watcher], ["removed", ["cleo"], null, true]);
-  assert.ok(done.forgot.includes("config.json"), done.forgot.join(" "));
+  for (const name of ["config.json", "opened.json"]) assert.ok(done.forgot.includes(name), done.forgot.join(" "));
   for (const name of done.forgot) assert.equal(existsSync(join(cleo.home, name)), false, name);
   for (const file of files) assert.ok(existsSync(file), `${file} stays`);
   assert.equal(existsSync(service), false, "the watcher is removed");

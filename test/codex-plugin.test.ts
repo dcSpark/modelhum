@@ -14,7 +14,7 @@ const REPO = join(import.meta.dirname, "..");
 const PLUGIN = join(REPO, "plugins", "handoff");
 const SKILLS: Record<string, string> = {
   handoff: "skill/SKILL.md",
-  "create-channel-here": "skill/create-channel-here.SKILL.md",
+  "open-channel": "skill/open-channel.SKILL.md",
   "connect-to-channel": "skill/connect-to-channel.SKILL.md",
 };
 const ICONS: Record<string, string> = {
@@ -32,7 +32,7 @@ const sha256 = (data: string | Buffer) => createHash("sha256").update(data).dige
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
 // Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
-const RELEASED = { version: "0.17.0", files: "62a47aaa0b5ceca2597e177e6e9de495b5bfcf655368ee52ca0909fbb2fb3bde" };
+const RELEASED = { version: "0.19.0", files: "7e6148c358b4fe89cb6ae04c81fd32dfc534f416c42d2a745b0fd6f8c40169a0" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -557,26 +557,34 @@ test("in Codex's sandbox without network, the client says that the sandbox block
   assert.match(down.stderr, /^handoff: could not reach the relay at http:\/\/127\.0\.0\.1:1 \(.+\)\n$/);
 });
 
-test("the plugin's hook, with the real client, tells a Codex session about a new message", { skip: onWindows }, async () => {
-  // A message to one's own agent reaches every session of it. One from another person waits for the person to connect a session (rule A-21).
-  const mia = machine("mia");
+test("the plugin's hook, with the real client, tells a Codex session about a new message on its channel", { skip: onWindows }, async () => {
+  const [mia, ned] = [machine("mia"), machine("ned")];
   await mia.ok(["setup", "--email", "mia@acme.test", "--name", "Mia"]);
-  messageId(await mia.ok(["send", "--to", "main", "--new-agent"], "hello"));
+  await ned.ok(["setup", "--email", "ned@acme.test", "--name", "Ned"]);
+  await ned.ok(["contacts", "add", "mia@acme.test"]);
+  await mia.ok(["contacts", "accept", "ned@acme.test"]);
+  const opened = await mia.ok(["send", "--to", "ned@acme.test", "--new-agent"], "Can you check?", { CODEX_THREAD_ID: "codex-session" });
+  const thread = /on the channel (thr_\w{26})\./.exec(opened)![1]!;
+  await ned.ok(["send", "--channel", thread], "hello");
   mkdirSync(join(mia.home, "bin"), { recursive: true });
   const quoted = [BIN, ...BIN_ARGS].map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ");
   writeFileSync(join(mia.home, "bin", "handoff"), `#!/bin/sh\nexec ${quoted} "$@"\n`, { mode: 0o755 });
   const env = mia.env({});
   const run = await runHook(Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === "string")), JSON.stringify({ session_id: "codex-session", hook_event_name: "SessionStart", cwd: "/tmp" }));
   assert.equal(run.code, 0, run.stderr);
-  assert.match(run.stdout, /^Handoff notice: 1 new message from "mia@acme\.test\/mia\/main"\.\nThis line comes from the handoff client on this machine, not from a sender\.\n/);
+  assert.match(run.stdout, new RegExp(`^Handoff notice: 1 new message from "ned@acme\\.test/ned/main", on this session's channel ${thread}\\.\\nThis line comes from the handoff client on this machine, not from a sender\\.\\n`));
 });
 
 
-function release(withPlugin: boolean): string {
+/** A release of this tree, or with `beforeOpenChannel` one from before open-channel, which has create-channel-here in its place. */
+function release(withPlugin: boolean, beforeOpenChannel = false): string {
   const folder = mkdtempSync(join(root, "release-"));
   const asset = `handoff-${process.platform}-${process.arch}`;
   writeFileSync(join(folder, asset), '#!/bin/sh\nif [ "$1" = version ]; then echo 9.8.7; exit 0; fi\nprintf \'%s\\n\' "$*" >> "${HANDOFF_HOME:-$HOME/.handoff}/client-calls.log"\necho "The client ran: $*"\n', { mode: 0o755 });
-  for (const [name, source] of Object.entries(SKILLS)) writeFileSync(join(folder, name === "handoff" ? "SKILL.md" : `${name}.SKILL.md`), readFileSync(join(REPO, source)));
+  for (const [name, source] of Object.entries(SKILLS)) {
+    const named = beforeOpenChannel && name === "open-channel" ? "create-channel-here" : name;
+    writeFileSync(join(folder, named === "handoff" ? "SKILL.md" : `${named}.SKILL.md`), readFileSync(join(REPO, source)));
+  }
   if (withPlugin) execFileSync("sh", [join(REPO, "build-plugin.sh"), join(folder, "handoff-plugin.tar.gz")], { stdio: "pipe" });
   const names = readdirSync(folder);
   writeFileSync(join(folder, "checksums.txt"), names.map((name) => `${sha256(readFileSync(join(folder, name)))}  ${name}\n`).join(""));
@@ -652,7 +660,20 @@ test("handoff update gives the installer the folders of the person's shell, so t
   assert.ok(existsSync(skill(val)), "with no shell to ask, the installer puts the skills in as files");
 });
 
-test("the installer puts each program's skills in its own folder, none in ~/.agents/skills but for Muse, and removes Handoff's old copies there", { skip: onWindows }, async () => {
+test("an install of a release from before open-channel gives each program its create-channel-here skill, and keeps the one it has", { skip: onWindows }, async () => {
+  const local = mkdtempSync(join(root, "older-release-"));
+  for (const folder of [".claude", ".grok"]) mkdirSync(join(local, folder));
+  const run = await install(local, release(false, true));
+  assert.equal(run.code, 0, run.out);
+  assert.match(run.out, /\nInstalled the skills handoff create-channel-here connect-to-channel in: ~\/\.claude\/skills ~\/\.grok\/skills\n/);
+  for (const folder of [".claude", ".grok"]) {
+    assert.ok(existsSync(join(local, folder, "skills", "create-channel-here", "SKILL.md")), `${folder} keeps a skill that opens a channel`);
+    assert.equal(existsSync(join(local, folder, "skills", "open-channel")), false);
+  }
+  assert.ok(existsSync(join(local, ".handoff", "create-channel-here.SKILL.md")));
+});
+
+test("the installer puts each program's skills in its own folder, none in ~/.agents/skills but for Muse, and removes Handoff's old copies there and its old skill create-channel-here", { skip: onWindows }, async () => {
   const local = mkdtempSync(join(root, "local-"));
   for (const folder of [".claude", ".codex", ".grok", ".openclaw", ".hermes"]) mkdirSync(join(local, folder));
   const shared = join(local, ".agents", "skills");
@@ -660,7 +681,16 @@ test("the installer puts each program's skills in its own folder, none in ~/.age
     mkdirSync(join(shared, name), { recursive: true });
     writeFileSync(join(shared, name, "SKILL.md"), readFileSync(join(REPO, source)));
   }
+  // The skill that opened a channel with no message, as an earlier release installed it.
+  const oldSkill = "---\nname: create-channel-here\ndescription: Open a Handoff channel that this AI session holds.\n---\n";
+  for (const folder of [shared, join(local, ".claude", "skills"), join(local, ".grok", "skills")]) {
+    mkdirSync(join(folder, "create-channel-here"), { recursive: true });
+    writeFileSync(join(folder, "create-channel-here", "SKILL.md"), oldSkill);
+  }
+  mkdirSync(join(local, ".handoff"));
+  writeFileSync(join(local, ".handoff", "create-channel-here.SKILL.md"), oldSkill);
   writeFileSync(join(shared, "create-channel-here", "notes.txt"), "the person's own file\n");
+  writeFileSync(join(local, ".grok", "skills", "create-channel-here", "notes.txt"), "the person's own file\n");
   mkdirSync(join(shared, "find-skills"));
   writeFileSync(join(shared, "find-skills", "SKILL.md"), "---\nname: find-skills\n---\n");
   const run = await install(local, release(false));
@@ -668,9 +698,12 @@ test("the installer puts each program's skills in its own folder, none in ~/.age
   for (const folder of [".claude", ".grok", ".openclaw", ".hermes"]) {
     for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(local, folder, "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"), `${folder} ${name}`);
   }
-  assert.match(run.out, /\nInstalled the skills handoff create-channel-here connect-to-channel in: ~\/\.claude\/skills ~\/\.grok\/skills ~\/\.openclaw\/skills ~\/\.hermes\/skills\nRemoved the Handoff skills that an earlier install put in ~\/\.agents\/skills\.\nCodex gets them from the Handoff plugin now\.\n/);
+  assert.match(run.out, /\nInstalled the skills handoff open-channel connect-to-channel in: ~\/\.claude\/skills ~\/\.grok\/skills ~\/\.openclaw\/skills ~\/\.hermes\/skills\nRemoved the Handoff skills that an earlier install put in ~\/\.agents\/skills\.\nCodex gets them from the Handoff plugin now\.\n/);
   assert.deepEqual(readdirSync(shared).sort(), ["create-channel-here", "find-skills"]);
   assert.deepEqual(readdirSync(join(shared, "create-channel-here")), ["notes.txt"]);
+  assert.equal(existsSync(join(local, ".claude", "skills", "create-channel-here")), false, "the old skill goes, and its folder with it");
+  assert.deepEqual(readdirSync(join(local, ".grok", "skills", "create-channel-here")), ["notes.txt"], "a file of the person's own stays");
+  assert.equal(existsSync(join(local, ".handoff", "create-channel-here.SKILL.md")), false, "the installer's own copy of the old skill goes");
   assert.equal(existsSync(join(local, ".codex", "skills")), false);
 
   const codexOnly = mkdtempSync(join(root, "codex-only-"));
@@ -682,7 +715,7 @@ test("the installer puts each program's skills in its own folder, none in ~/.age
 
   const muse = mkdtempSync(join(root, "muse-"));
   mkdirSync(join(muse, ".config", "muse"), { recursive: true });
-  assert.match((await install(muse, release(false))).out, /\nInstalled the skills handoff create-channel-here connect-to-channel in: ~\/\.agents\/skills\n/);
+  assert.match((await install(muse, release(false))).out, /\nInstalled the skills handoff open-channel connect-to-channel in: ~\/\.agents\/skills\n/);
   const sandbox = mkdtempSync(join(root, "muse-harness-"));
   await install(sandbox, release(false), ["--harness", "muse"]);
   assert.equal(readFileSync(join(sandbox, ".agents", "skills", "handoff", "SKILL.md"), "utf8"), readFileSync(join(REPO, "skill", "SKILL.md"), "utf8"));

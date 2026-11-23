@@ -1,8 +1,5 @@
 name: Release
 
-#
-# Windows is left out for now, as in CI: dcSpark has no Windows machine to try a build on. The
-# release still carries install.ps1, which finds no Windows files in it until then.
 on:
   push:
     tags: ["v*"]
@@ -44,6 +41,9 @@ jobs:
     needs: check
     uses: ./.github/workflows/build.yml
     secrets: inherit
+    permissions:
+      contents: read
+      id-token: write
     with:
       ref: ${{ inputs.tag || github.ref_name }}
       version: ${{ needs.check.outputs.version }}
@@ -55,7 +55,9 @@ jobs:
         [{"target":"darwin-arm64","runner":["self-hosted","macos"],"native":true},
          {"target":"darwin-x64","runner":["self-hosted","macos"],"native":false},
          {"target":"linux-x64","runner":["self-hosted","linux","x64"],"native":true},
-         {"target":"linux-arm64","runner":["self-hosted","linux","arm64"],"native":true}]
+         {"target":"linux-arm64","runner":["self-hosted","linux","arm64"],"native":true},
+         {"target":"windows-x64","runner":["self-hosted","linux"],"native":false},
+         {"target":"windows-arm64","runner":["self-hosted","linux"],"native":false}]
 
   release:
     name: Publish the release

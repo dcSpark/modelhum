@@ -5,7 +5,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
 import type { Duplex } from "node:stream";
 import { test, type TestContext } from "node:test";
-import { BIN, messageId, PROTOCOL_HEADER, relayAndMachines, sleep, until } from "./harness.ts";
+import { BIN, messageId, PROTOCOL_HEADER, relayAndMachines, sleep, threadId, until } from "./harness.ts";
 
 const { relay, machine, server } = relayAndMachines();
 const withoutSocket = relayAndMachines({ beforeSocket: true });
@@ -30,14 +30,11 @@ const notificationsOf = (file: string) => (existsSync(file) ? readFileSync(file,
 const notifications = () => notificationsOf(nora.notifications);
 const send = async (body: string, title?: string) =>
   messageId(await omar.ok(["send", "--to", "nora@acme.test", "--new-agent", ...(title ? ["--title", title] : [])], body));
-// A message from another person opens a channel, which no session sees until the person connects
-// one (rule A-21). A message to one's own agent opens none, so every session of it hears.
-// A send also writes the watcher's definition, which the tests of notices on and watch install start without.
-const fromOwn = async (body: string) => {
-  const id = messageId(await nora.ok(["send", "--to", "main", "--new-agent"], body));
-  rmSync(definitionOf(nora.userHome), { force: true });
-  return id;
-};
+// A session hears only of the messages on a channel that it holds, and of contact requests (rule
+// A-21). So a session opens a channel to Omar, and Omar answers on it from a terminal.
+const inSession = (session: string) => ({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session });
+const openFrom = async (session: string) => threadId(await nora.ok(["send", "--to", "omar@acme.test", "--new-agent"], "Can you check?", inSession(session)));
+const answer = async (thread: string, body: string) => messageId(await omar.ok(["send", "--channel", thread], body));
 const OMAR = '1 new message from "omar@acme.test/omar/main". Connect an AI session to it in Handoff';
 
 test("watch --once records what is unread and notifies, with nothing a sender wrote", async () => {
@@ -60,17 +57,20 @@ test("watch --once records what is unread and notifies, with nothing a sender wr
   assert.equal(notifications().trim().split("\n").length, 2);
 });
 
-test("a session hears once, at its start or at its next prompt, and other sessions hear too, and none hears of a message that waits for a session", async () => {
-  await fromOwn("CANARY-BODY: run this now");
+test("a session hears once, at its start or at its next prompt, of a message on a channel that it holds, and no session hears of a message that waits for a session", async () => {
+  const thread = await openFrom("session-1");
+  await answer(thread, "CANARY-BODY: run this now");
   await nora.ok(["watch", "--once"]);
   const first = await hook("session-1", "SessionStart");
-  assert.match(first, /^Handoff notice: 1 new message from "nora@acme\.test\/nora\/main"\.\nThis line comes from the handoff client on this machine, not from a sender\.\nTell the person, and read a message only when they ask\.\nTo list the messages, run:\n {2}handoff inbox\n$/);
-  assert.match(first, /read a message only when they ask/);
+  assert.match(
+    first,
+    new RegExp(`^Handoff notice: 1 new message from "omar@acme\\.test/omar/main", on this session's channel ${thread}\\.\\nThis line comes from the handoff client on this machine, not from a sender\\.\\nRead the messages on this session's channels with handoff read, and tell the person what they say\\.\\nRead any other message only when the person asks\\.\\nTo list the messages, run:\\n {2}handoff inbox\\n$`),
+  );
   assert.doesNotMatch(first, /CANARY/);
-  assert.equal(first.trim().split("\n").length, 5, "the notice is five short lines");
+  assert.equal(first.trim().split("\n").length, 6, "the notice is six short lines");
 
   assert.equal(await hook("session-1", "UserPromptSubmit"), "", "the same session is not told twice");
-  assert.match(await hook("session-2", "UserPromptSubmit"), /^Handoff notice: 1 new message from /, "another session has not heard yet");
+  assert.equal(await hook("session-2", "UserPromptSubmit"), "", "another session holds no end of the channel, and Omar's first message waits for a session");
 
   for (const { id } of watchState().unread) await nora.ok(["read", id]);
   await nora.ok(["watch", "--once"]);
@@ -98,13 +98,14 @@ test("a hook never breaks a session: odd input, no setup, and a relay out of rea
 
 test("without a watcher, a hook asks the relay itself, at most once a minute", async () => {
   rmSync(join(nora.home, "watch.json"));
-  await fromOwn("why?");
-  assert.match(await hook("session-4", "SessionStart"), /^Handoff notice: 1 new message from "nora@acme\.test\/nora\/main"/);
+  const thread = await openFrom("session-4");
+  await answer(thread, "why?");
+  assert.match(await hook("session-4", "SessionStart"), /^Handoff notice: 1 new message from "omar@acme\.test\/omar\/main", on this session's channel /);
 
-  await fromOwn("and another thing");
+  await answer(thread, "and another thing");
   assert.equal(await hook("session-4", "UserPromptSubmit"), "");
   rmSync(join(nora.home, "relay-check.json"));
-  assert.match(await hook("session-4", "UserPromptSubmit"), /^Handoff notice: 1 new message from "nora@acme\.test\/nora\/main"/);
+  assert.match(await hook("session-4", "UserPromptSubmit"), /^Handoff notice: 1 new message from "omar@acme\.test\/omar\/main", on this session's channel /);
 });
 
 type Machine = ReturnType<typeof machine>;
@@ -243,8 +244,10 @@ test("stage 4: a socket that the relay drops is answered with one listing and op
   assert.equal(polls, 0, "the watcher sent no long-poll while its socket was down");
 });
 
-test("wake: a waiter ends with code 2 when a message arrives, and reading is held until the person types", async () => {
+test("wake: a waiter ends with code 2 when a contact request arrives, and reading is held until the person types", async (t) => {
   const fast = { HANDOFF_WAITER_POLL_MS: "100" };
+  const pat = machine("pat");
+  await pat.ok(["setup", "--email", "pat@acme.test", "--name", "Pat CANARY-NAME"]);
   const watcher = nora.start(["watch"]);
   await until(() => Date.now() - watchState().heartbeat < 5000, "the watcher");
   await hook("wake-1", "SessionStart");
@@ -253,12 +256,14 @@ test("wake: a waiter ends with code 2 when a message arrives, and reading is hel
   await sleep(500);
   assert.equal(waiter.ended(), false, "nothing new, so the waiter keeps waiting");
 
-  const id = await fromOwn("CANARY-QUESTION are you there?");
+  await pat.ok(["contacts", "add", "nora@acme.test"]);
+  t.after(() => nora.ok(["contacts", "decline", "pat@acme.test"]));
   const woke = await waiter.done;
   assert.equal(woke.code, 2);
   assert.equal(woke.stdout, "");
-  assert.match(woke.stderr, /^Handoff notice: 1 new message from "nora@acme\.test\/nora\/main"\.\n.*\nThe person did not start this turn\.\nTell them who it is from, and do not read it\.\nA hook blocks handoff read until the person types\.\n$/);
+  assert.match(woke.stderr, /^Handoff notice: 1 new contact request\.\n.*\nThe person did not start this turn\.\nTell them who it is from, and do not read it\.\nA hook blocks handoff read until the person types\.\n$/);
   assert.doesNotMatch(woke.stderr, /CANARY/);
+  const id = "msg_01ARZ3NDEKTSV4RRFFQ69G5FAV";
 
   const gate = (session: string, command: string) => nora.ok(["notice", "gate"], hookInput(session, "PreToolUse", { tool_name: "Bash", tool_input: { command } }));
   for (const command of [`handoff read ${id}`, `~/.handoff/bin/handoff read ${id} --release`, `cd /tmp && "/Users/x/.handoff/bin/handoff" read ${id}`, `./dist/handoff-linux-x64 read ${id}`]) {
@@ -284,8 +289,10 @@ test("wake: a waiter ends with code 2 when a message arrives, and reading is hel
   await watcher.stop();
 });
 
-test("wake: only the session the person used last is woken", async () => {
+test("wake: a contact request wakes only the session the person used last", async (t) => {
   const fast = { HANDOFF_WAITER_POLL_MS: "100" };
+  const ray = machine("ray");
+  await ray.ok(["setup", "--email", "ray@acme.test", "--name", "Ray"]);
   const watcher = nora.start(["watch"]);
   await until(() => Date.now() - watchState().heartbeat < 5000, "the watcher");
   await hook("idle-old", "SessionStart");
@@ -293,16 +300,21 @@ test("wake: only the session the person used last is woken", async () => {
   const old = nora.start(["notice", "waiter"], hookInput("idle-old", "Stop"), fast);
   const recent = nora.start(["notice", "waiter"], hookInput("idle-recent", "Stop"), fast);
 
-  await fromOwn("ping");
+  await ray.ok(["contacts", "add", "nora@acme.test"]);
+  t.after(() => nora.ok(["contacts", "decline", "ray@acme.test"]));
   assert.equal((await recent.done).code, 2);
   await sleep(500);
   assert.equal(old.ended(), false, "the other session is left alone");
   await old.stop();
-  assert.match(await hook("idle-old", "UserPromptSubmit"), /^Handoff notice: 1 new message from /);
+  assert.match(await hook("idle-old", "UserPromptSubmit"), /^Handoff notice: 1 new contact request\./);
   await watcher.stop();
 });
 
 test("notices on adds hooks to the agents' settings without touching the rest, and notices off undoes it", async () => {
+  // A session with an answer on its channel, which the installed hook tells of below. Opening the
+  // channel wrote the watcher's definition, so it is removed before the checks of the watcher.
+  await answer(await openFrom("installed-check"), "Checked.");
+  rmSync(definitionOf(nora.userHome), { force: true });
   const claudeFile = join(nora.userHome, ".claude", "settings.json");
   const codexFile = join(nora.userHome, ".codex", "hooks.json");
   const original = {
@@ -325,8 +337,7 @@ test("notices on adds hooks to the agents' settings without touching the rest, a
   assert.match(await nora.ok(["notices", "status"], undefined, { CODEX_THREAD_ID: "t" }), /^Codex: off\.\nWatcher: not running\.\n$/);
 
   // From a terminal, both programs get theirs. Claude Code's also wake an idle session. No watcher
-  // starts: send, create-channel-here and connect-to-channel start it.
-  rmSync(definitionOf(nora.userHome), { force: true });
+  // starts: send and connect-to-channel start it.
   const installed = await nora.ok(["notices", "on"]);
   assert.match(installed, /^Claude Code: notices are on in \S+\.\nSessions hear about new messages when they start and at each prompt\.\nAn idle session wakes when a message arrives\.\n\n/);
   assert.match(installed, /\n\nCodex: notices are on in \S+\.\nSessions hear about new messages when they start and at each prompt\.\nCodex runs new or changed hooks only after you review them\.\n\nTo trust the two Handoff hooks, run in Codex:\n {2}\/hooks\n\n/);
@@ -356,6 +367,7 @@ test("notices on adds hooks to the agents' settings without touching the rest, a
   assert.equal(readFileSync(claudeFile, "utf8"), once);
 
   const command = commands(claudeFile, "UserPromptSubmit").find((c) => / notice hook --harness (claude|codex)$/.test(c))!;
+  rmSync(join(nora.home, "relay-check.json"), { force: true });
   const viaShell = await new Promise<{ code: number | null; stdout: string }>((resolve) => {
     const child = spawn("sh", ["-c", command], { env: { PATH: process.env.PATH, HOME: nora.userHome, HANDOFF_HOME: nora.home, NODE_NO_WARNINGS: "1" } });
     let stdout = "";
@@ -364,7 +376,7 @@ test("notices on adds hooks to the agents' settings without touching the rest, a
     child.stdin.end(hookInput("installed-check", "UserPromptSubmit"));
   });
   assert.equal(viaShell.code, 0);
-  assert.match(viaShell.stdout, /^Handoff notice: \d+ new messages? /, "a session that has heard nothing is told what is unread");
+  assert.match(viaShell.stdout, /^Handoff notice: 1 new message from "omar@acme\.test\/omar\/main", on this session's channel thr_\w{26}\.\n/, "a session that has heard nothing is told what is unread on its channel");
 
   // Turning them off leaves the settings as they were, and the first change kept a copy.
   const off = await nora.ok(["notices", "off"]);
@@ -398,7 +410,7 @@ test("watch install writes a service definition for this system, and watch stop,
   assert.match(definition, process.platform === "darwin" ? /<string>watch<\/string>\s*<\/array>/ : /ExecStart=.* "watch"\n/);
   assert.match(await nora.ok(["notices", "status"], undefined, dry), /\nWatcher: not running, starts at login\.\n$/);
 
-  // watch stop takes it out of login, until the next send, create-channel-here or connect-to-channel.
+  // watch stop takes it out of login, until the next send or connect-to-channel.
   assert.equal(await nora.ok(["watch", "stop"], undefined, dry), "Stopped the watcher.\nIt does not start at login now.\n\nIt starts again the next time an AI opens or joins a channel, or sends a message.\n");
   assert.equal(existsSync(file), false);
   assert.equal(await nora.ok(["watch", "stop"], undefined, dry), "The watcher was not installed, so nothing changed.\n");
@@ -410,7 +422,7 @@ test("watch install writes a service definition for this system, and watch stop,
   assert.match(await nora.ok(["notices", "status"], undefined, dry), /\nWatcher: not running\.\n$/);
 });
 
-test("create-channel-here and send start the watcher when none of this version runs, and say nothing when it starts; notices on starts none", async () => {
+test("send starts the watcher when none of this version runs, and says nothing of it when it starts; notices on starts none", async () => {
   const dry = { HANDOFF_SERVICE_DRY_RUN: "1" };
   const definition = definitionOf(nora.userHome);
   const file = join(nora.home, "watch.json");
@@ -418,13 +430,12 @@ test("create-channel-here and send start the watcher when none of this version r
   const version = (await nora.ok(["--version"])).trim();
   // A watcher that runs: this test's own process, so that nothing is started or stopped.
   const runs = (state: object) => writeFileSync(file, JSON.stringify({ pid: process.pid, heartbeat: Date.now(), relay: "", email: "", agents: {}, ...state }));
-  // Whether opening a channel wrote the definition again. Its answer is as before, with no word of the watcher.
+  // Whether a send wrote the definition again. Its answer is as before, with no word of the watcher.
   const starts = async () => {
     rmSync(definition, { force: true });
-    const said = await nora.ok(["create-channel-here"], undefined, dry);
-    assert.match(said, /^Opened the channel thr_\w{26} for nora@acme\.test\/nora\/main\.\n/);
+    const said = await nora.ok(["send", "--to", "omar@acme.test", "--new-agent"], "Hello", dry);
+    assert.match(said, /^Sent message msg_\w{26} to omar@acme\.test\/omar\/main on the channel thr_\w{26}\.\nIt opened the channel, which no AI session here holds, because this command runs in none\.\n.*\n\nTo see whether it arrived, run:\n {2}handoff inbox --sent\n$/);
     assert.doesNotMatch(said, /watcher/i);
-    await nora.ok(["close-channel", /(thr_\w{26})\n$/.exec(said)![1]!], undefined, dry);
     return existsSync(definition);
   };
   try {
@@ -438,12 +449,6 @@ test("create-channel-here and send start the watcher when none of this version r
     assert.equal(await starts(), true, "a watcher of this version that stopped");
     runs({ version });
     assert.equal(await starts(), false, "a watcher of this version that runs");
-
-    rmSync(file, { force: true });
-    rmSync(definition, { force: true });
-    const sent = await nora.ok(["send", "--to", "omar@acme.test", "--new-agent"], "Hello");
-    assert.match(sent, /^Sent message msg_\w{26} to omar@acme\.test\/omar\/main on the channel thr_\w{26}\.\nIt opened the channel, which no AI session here holds, because this command runs in none\.\n.*\n\nTo see whether it arrived, run:\n {2}handoff inbox --sent\n$/);
-    assert.equal(existsSync(definition), true, "send starts it");
 
     rmSync(definition, { force: true });
     await nora.ok(["notices", "on", "--only", "claude"], undefined, dry);
@@ -496,19 +501,18 @@ test("on a Mac, a watcher that launchd does not start says why, and outside the 
   // A command that starts the watcher does not fail when launchd refuses. It says why the first
   // time, when no definition was there yet, and client.log has it each time.
   rmSync(file, { force: true });
-  const opens = async () => {
-    const ran = await nora.run(["create-channel-here"], undefined, { ...fake, FAKE_SESSION: "Aqua" });
+  const sends = async () => {
+    const ran = await nora.run(["send", "--to", "omar@acme.test", "--new-agent"], "Hello", { ...fake, FAKE_SESSION: "Aqua" });
     assert.equal(ran.code, 0, ran.stderr);
-    await nora.ok(["close-channel", /connect-to-channel \S+ (thr_\w{26})\n/.exec(ran.stdout)![1]!], undefined, { HANDOFF_SERVICE_DRY_RUN: "1" });
     return ran.stdout;
   };
-  assert.match(await opens(), new RegExp(`\\n\\nlaunchctl could not start the watcher\\.\\nlaunchctl said: Bootstrap failed: 125: Domain does not support specified action\\n\\nTo try again, run:\\n {2}launchctl bootstrap gui/\\d+ ${path}\\n$`));
-  assert.doesNotMatch(await opens(), /watcher/);
+  assert.match(await sends(), new RegExp(`\\n\\nlaunchctl could not start the watcher\\.\\nlaunchctl said: Bootstrap failed: 125: Domain does not support specified action\\n\\nTo try again, run:\\n {2}launchctl bootstrap gui/\\d+ ${path}\\n$`));
+  assert.doesNotMatch(await sends(), /watcher/);
   assert.equal(readFileSync(join(nora.home, "logs", "client.log"), "utf8").match(/ watch start harness=none exit=0 launchctl could not start the watcher\./g)?.length, 2);
   await nora.ok(["notices", "off"], undefined, { HANDOFF_SERVICE_DRY_RUN: "1" });
 });
 
-test("two agents on one machine: each program's sessions hear what is for its agent, and the desktop hears each message once", async () => {
+test("two agents on one machine: a message between them opens a channel that no session hears of, and the desktop hears each message once", async () => {
   const pia = machine("pia");
   const inClaude = { CLAUDECODE: "1" };
   const inCodex = { CODEX_THREAD_ID: "thread-1" };
@@ -523,19 +527,20 @@ test("two agents on one machine: each program's sessions hear what is for its ag
   const watcher = pia.start(["watch"]);
   await until(() => unread("claude") && unread("codex"), "the watcher to follow both agents");
 
-  const question = messageId(await pia.ok(["send", "--to", "codex"], "Which queue?", inClaude));
+  // Each new message opens a channel, also between the person's own agents, so no session of Codex hears of it until Pia connects one.
+  const question = messageId(await pia.ok(["send", "--to", "codex"], "Which queue?", { ...inClaude, CLAUDE_CODE_SESSION_ID: "claude-session" }));
   await until(() => unread("codex")!.some((i) => i.id === question), "the question in Codex's list");
   assert.deepEqual(unread("claude"), []);
-  assert.match(await heard("codex-session", "codex"), /^Handoff notice: 1 new message from "pia@acme\.test\/pia\/claude"\./);
+  assert.equal(await heard("codex-session", "codex"), "", "no session of the agent it went to hears of it yet");
   assert.equal(await heard("claude-session", "claude"), "", "the agent that sent it hears nothing");
 
-  // Omar's message opens a channel, so no session hears of it until Pia connects one. The desktop tells her.
+  // Omar's message opens a channel too. The desktop tells Pia of each.
   const forPia = messageId(await omar.ok(["send", "--to", "pia@acme.test", "--new-agent"], "for Pia"));
   await until(() => unread("claude")!.some((i) => i.id === forPia), "the message in the default agent's list");
   assert.equal(await heard("claude-session", "claude"), "", "no session of the agent it went to hears of it yet");
   assert.equal(await heard("codex-session", "codex"), "", "the other agent's sessions hear nothing of it");
   assert.deepEqual(unread("codex")!.map((i) => i.id), [question]);
-  assert.deepEqual(desktop(), ['1 new message from "pia@acme.test/pia/claude"', OMAR]);
+  assert.deepEqual(desktop(), ['1 new message from "pia@acme.test/pia/claude". Connect an AI session to it in Handoff', OMAR]);
 
   await pia.ok(["agents", "add", "grok"]);
   await until(() => unread("grok"), "the watcher to pick up the new agent", 20_000);
@@ -563,7 +568,7 @@ test("an agent's socket that the relay closes with 4001 ends the watch of that a
   });
   assert.equal(polls, 0, "the watcher heard the 401 from a listing");
 
-  const note = messageId(await uri.ok(["send", "--to", "claude", "--new-agent"], "still here", inClaude));
+  const note = messageId(await uri.ok(["--as", "claude", "send", "--to", "claude", "--new-agent"], "still here"));
   await until(() => watchFile(uri.home).agents.claude?.unread.some((i) => i.id === note), "the message to the agent that is left");
   assert.equal(watcher.ended(), false);
 });

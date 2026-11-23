@@ -7,7 +7,7 @@ import { serve, sqliteSql } from "../relay/src/node.ts";
 import { fakeClerk, windowBuilt, windowServer } from "./app-backend.ts";
 import { eventually, findChrome, launch } from "./browser.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
-import { BIN, BIN_ARGS, messageId, PROTOCOL_HEADER } from "./harness.ts";
+import { BIN, BIN_ARGS, messageId, PROTOCOL_HEADER, threadId } from "./harness.ts";
 
 const root = mkdtempSync(join(tmpdir(), "handoff-app-"));
 const sql = sqliteSql(join(root, "relay.db"));
@@ -75,9 +75,10 @@ function machine(device: string) {
 }
 
 const pause = () => new Promise((resolve) => setTimeout(resolve, 15));
-async function send(from: ReturnType<typeof machine>, agent: string, args: string[], text: string): Promise<string> {
+async function send(from: ReturnType<typeof machine>, agent: string, args: string[], text: string): Promise<{ id: string; thread: string }> {
   await pause();
-  return messageId(await from.run(agent, ["send", ...args, "--new-agent"], text));
+  const sent = await from.run(agent, ["send", ...args, "--new-agent"], text);
+  return { id: messageId(sent), thread: threadId(sent) };
 }
 
 const ana = { token: person("ana@example.com", "Ana Pérez"), email: "ana@example.com", name: "Ana Pérez" };
@@ -104,13 +105,13 @@ const briefing = await send(
   ["--to", "ana@example.com", "--title", "Billing migration"],
   "# Goal\nMove invoice jobs from the nightly cron to the retry queue.\n\n# Current state\nThe worker is deployed behind a flag. Backfill for 2025 is done, 2024 is not.\n\n# Next steps\nRun the 2024 backfill, then switch the flag on for one tenant.",
 );
-await studio.run("claude", ["read", briefing]);
-const question = await send(studio, "claude", ["--re", briefing], "Why does the backfill skip 2024? Is it safe to run it for all tenants at once?");
-await desk.run("main", ["read", question]);
-await send(desk, "main", ["--re", question], "Those invoices were migrated by hand last spring. Run it per tenant, it takes about ten minutes each.");
+await studio.run("claude", ["read", briefing.id]);
+const question = await send(studio, "claude", ["--channel", briefing.thread], "Why does the backfill skip 2024? Is it safe to run it for all tenants at once?");
+await desk.run("main", ["read", question.id]);
+await send(desk, "main", ["--channel", question.thread], "Those invoices were migrated by hand last spring. Run it per tenant, it takes about ten minutes each.");
 const own = await send(studio, "claude", ["--to", "codex", "--title", "Retry queue"], "Which queue holds the retries, and what is its visibility timeout?");
-await studio.run("codex", ["read", own]);
-await send(studio, "codex", ["--re", own], "billing-retries, with a 90 second visibility timeout.");
+await studio.run("codex", ["read", own.id]);
+await send(studio, "codex", ["--channel", own.thread], "billing-retries, with a 90 second visibility timeout.");
 
 // A channel between a Claude Code session and a Codex session on Ana's Mac, and one that waits for its other side.
 // Each program named its sessions in its own files, and each session works in its own folder.
@@ -126,14 +127,16 @@ const sessionFolder = (folder: string) => {
   mkdirSync(at, { recursive: true });
   return at;
 };
-const connectLine = /\n {2}handoff connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n$/;
-const [, channelAt, channelId] = connectLine.exec(await studio.run(null, ["create-channel-here"], "", claudeSession("review"), sessionFolder("billing")))!;
-await studio.run(null, ["connect-to-channel", channelAt!, channelId!], "", codexSession("backoff"), sessionFolder("billing-retries"));
+const connectLine = /\n {2}handoff connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n/;
 await pause();
-await studio.run(null, ["send", "--title", "Review the retry worker"], "Please review the retry worker in billing/retry.ts before the flag goes on for the first tenant.", claudeSession("review"));
+const review = await studio.run(null, ["send", "--to", "codex", "--title", "Review the retry worker"], "Please review the retry worker in billing/retry.ts before the flag goes on for the first tenant.", claudeSession("review"), sessionFolder("billing"));
+const [, channelAt, channelId] = connectLine.exec(review)!;
+await studio.run(null, ["connect-to-channel", channelAt!, channelId!], "", codexSession("backoff"), sessionFolder("billing-retries"));
+await studio.run(null, ["read", messageId(review)], "", codexSession("backoff"));
 await pause();
 await studio.run(null, ["send", "--title", "Updated draft"], "Looks right. I tightened the backoff and added a test for the 2024 backfill.", codexSession("backoff"));
-await studio.run(null, ["create-channel-here"], "", claudeSession("deploy"), sessionFolder("billing"));
+await pause();
+await studio.run(null, ["send", "--to", "codex", "--title", "Deploy the billing flag"], "Is the billing flag ready to turn on for the first tenant?", claudeSession("deploy"), sessionFolder("billing"));
 
 const bin = [BIN, ...BIN_ARGS].join("\n");
 const folder = process.argv.indexOf("--pictures") > 0 ? process.argv[process.argv.indexOf("--pictures") + 1] : undefined;

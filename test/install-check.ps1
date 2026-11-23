@@ -22,7 +22,7 @@ function Fail([string]$why) { throw "FAILED: $why" }
 function New-Release([string]$name, [string]$client, [string]$app) {
   $release = New-Folder (Join-Path $work $name)
   Copy-Item -LiteralPath $client -Destination (Join-Path $release $asset)
-  foreach ($skill in @("SKILL.md", "create-channel-here.SKILL.md", "connect-to-channel.SKILL.md")) { Copy-Item -LiteralPath (Join-Path $root "skill\$skill") -Destination $release }
+  foreach ($skill in @("SKILL.md", "open-channel.SKILL.md", "connect-to-channel.SKILL.md")) { Copy-Item -LiteralPath (Join-Path $root "skill\$skill") -Destination $release }
   if ($app) { Compress-Archive -Path $app -DestinationPath (Join-Path $release $packed) }
   $lines = Get-ChildItem -LiteralPath $release -File | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
   Set-Content -LiteralPath (Join-Path $release "checksums.txt") -Value $lines -Encoding ascii
@@ -33,7 +33,8 @@ function New-Release([string]$name, [string]$client, [string]$app) {
 # $arguments are the installer's own, such as -Harness grok.
 function Install([string]$userHome, [string]$release, [hashtable]$more = @{}, [string[]]$arguments = @()) {
   $before = @{}
-  $set = @{ USERPROFILE = $userHome; HANDOFF_DOWNLOAD_BASE = $release; HANDOFF_HOME = $null; HANDOFF_NO_APP = $null; HANDOFF_SIGN_IN_RELAY = $null }
+  # APPDATA holds the Start menu, so the app's entry goes in the throwaway home too.
+  $set = @{ USERPROFILE = $userHome; APPDATA = (Join-Path $userHome "AppData\Roaming"); HANDOFF_DOWNLOAD_BASE = $release; HANDOFF_HOME = $null; HANDOFF_NO_APP = $null; HANDOFF_SIGN_IN_RELAY = $null }
   foreach ($name in $more.Keys) { $set[$name] = $more[$name] }
   foreach ($name in $set.Keys) { $before[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $set[$name]) }
   try {
@@ -59,7 +60,7 @@ try {
   $installed = Join-Path $home1 ".handoff\bin\handoff.exe"
   & $installed version | Out-Null
   if ($LASTEXITCODE -ne 0) { Fail "the installed client does not run" }
-  foreach ($skill in @("handoff", "create-channel-here", "connect-to-channel")) {
+  foreach ($skill in @("handoff", "open-channel", "connect-to-channel")) {
     if (-not (Test-Path -LiteralPath (Join-Path $home1 ".claude\skills\$skill\SKILL.md"))) { Fail "the skill $skill is missing in .claude\skills" }
   }
   if ((Test-Path -LiteralPath (Join-Path $home1 ".hermes")) -or (Test-Path -LiteralPath (Join-Path $home1 ".agents"))) { Fail "a skill folder was made for a program that is not on the machine, or in .agents for Codex" }
@@ -76,12 +77,20 @@ try {
     if ($status -notmatch '"available": true') { Fail "the client does not find the installed app" }
     Write-Output "ok: the Handoff app was installed where the client finds it"
 
+    $entry = Join-Path $home1 "AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Handoff.lnk"
+    if (-not (Test-Path -LiteralPath $entry)) { Fail "the app is not in the Start menu" }
+    # Windows can keep the entry's path in its long form, and a temp folder can have a short 8.3 name, such as RUNNER~1.
+    if (-not (New-Object -ComObject WScript.Shell).CreateShortcut($entry).TargetPath.EndsWith("\home\.handoff\Handoff.exe", [StringComparison]::OrdinalIgnoreCase)) { Fail "the Start menu entry does not open the installed app" }
+    if ($first.said -notmatch "Open it from the Start menu, or run:") { Fail "the installer did not say that the app is in the Start menu" }
+    Write-Output "ok: the Start menu has the app"
+
     # An install again, as an update is, replaces both programs. Then HANDOFF_NO_APP removes the app.
     if (-not (Install $home1 $release).ok) { Fail "installing again did not finish" }
     $without = Install $home1 $release @{ HANDOFF_NO_APP = "1" }
     if (-not $without.ok -or (Test-Path -LiteralPath $there)) { Fail "HANDOFF_NO_APP left the app of an earlier install" }
     if ($without.said -notmatch "Removed the Handoff app from .*, because HANDOFF_NO_APP is set\.") { Fail "the installer did not say that it removed the app" }
-    Write-Output "ok: installing again replaces the programs, and HANDOFF_NO_APP removes the app"
+    if (Test-Path -LiteralPath $entry) { Fail "HANDOFF_NO_APP left the app's Start menu entry" }
+    Write-Output "ok: installing again replaces the programs, and HANDOFF_NO_APP removes the app and its Start menu entry"
   }
 
   # On a relay that makes accounts by sign-in, the next step is the relay's page.

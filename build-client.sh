@@ -24,15 +24,29 @@ bun "$@"
 
 # Bun appends the program to its own signed binary, which leaves a signature that no longer
 # verifies. Apple silicon refuses to run such a binary on some machines, so sign it again.
+# HANDOFF_SIGNING_IDENTITY signs it for distribution, as build-app.sh does the app, and
+# notarize.sh can then have Apple notarize it. Both kinds use the hardened runtime, so the client
+# that is tested behaves like the one that is released. Under it, Bun's JavaScript engine stops at
+# start with "Ran out of executable memory" unless the signature has the allow-jit entitlement.
+signed="not signed"
 case "${target:-$(uname -s)}" in
   darwin-* | Darwin)
     if command -v codesign >/dev/null 2>&1; then
-      codesign --force --sign - "$out" 2>/dev/null
-      codesign --verify "$out"
+      set -- --force --options runtime --entitlements client/entitlements.plist --identifier io.dcspark.handoff.client
+      identity="${HANDOFF_SIGNING_IDENTITY:-}"
+      if [ -n "$identity" ]; then
+        # Apple notarizes only a signature that carries a secure timestamp.
+        codesign "$@" --timestamp --sign "$identity" "$out"
+        signed="signed with the Developer ID"
+      else
+        codesign "$@" --sign - "$out" 2>/dev/null
+        signed="signed locally"
+      fi
+      codesign --verify --strict "$out"
     else
       echo "warning: codesign is not available here, so $out is not signed. Build macOS binaries on macOS." >&2
     fi
     ;;
 esac
 
-echo "built $out (version $version, default relay ${relay:-http://localhost:8787})"
+echo "built $out (version $version, default relay ${relay:-http://localhost:8787}, $signed)"
