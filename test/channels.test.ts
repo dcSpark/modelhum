@@ -82,7 +82,7 @@ test("the channel wait that Codex starts over SSH receives a reply after a quiet
   assert.ok(command, sent);
   const args = command.replace(/ --wait [0-9]+/, "").split(" ");
   const waiting = m.start([...args, "--wait", "1"], undefined, receiver);
-  t.after(() => waiting.stop().then(() => {}));
+  t.after(async () => { await waiting.stop(); });
   if (relay.sockets() !== null) await until(() => relay.sockets() === 1, "Codex to listen on the local relay");
   await sleep(2200);
   const reply = messageId(await m.ok(["send", "--channel", id], "The work is complete.", peer));
@@ -90,6 +90,20 @@ test("the channel wait that Codex starts over SSH receives a reply after a quiet
   assert.equal(result.code, 0, result.stderr);
   assert.equal(/^ {2}(msg_\w{26})  from /m.exec(result.stdout)?.[1], reply, result.stdout);
   assert.equal(wrapped(await m.ok(["read", reply], undefined, receiver)), "The work is complete.");
+});
+
+test("a quiet listener stops when another Codex session takes its channel", { timeout: 20_000 }, async (t) => {
+  const m = await claudeAndCodex("aspen");
+  const receiver = codex("first");
+  const peer = claude("sender");
+  const id = await channel(m, peer, receiver);
+  const waiting = m.start(["inbox", "--listen", "--wait", "1", "--channel", id], undefined, receiver);
+  t.after(async () => { await waiting.stop(); });
+  if (relay.sockets() !== null) await until(() => relay.sockets() === 1, "the first session to wait");
+  await m.ok(["connect-to-channel", "aspen@acme.test/aspen/claude", id], undefined, codex("second"));
+  const result = await waiting.done;
+  assert.equal(result.code, 3, result.stderr);
+  assert.match(result.stderr, /this session holds no channel/);
 });
 
 async function channel(m: Machine, opener: Record<string, string>, joiner: Record<string, string>): Promise<string> {
@@ -113,7 +127,7 @@ test("A-21: two sessions talk on a channel with no --to, and the other sessions 
   assert.equal(existsSync(definition), true, "create-channel-here starts the watcher");
   rmSync(definition);
   const connected = await pia.ok(["connect-to-channel", address!, id!], undefined, codex("codex-a"));
-  assert.match(connected, new RegExp(`^Connected to the channel ${id}, with pia@acme\\.test/pia/claude\\.\\nThis session holds this end\\.\\n\\nOn this channel, handoff send with no --to goes to the other end\\.\\nTo listen for its messages, run:\\n  handoff inbox --wait 600 --channel ${id}\\n$`));
+  assert.match(connected, new RegExp(`^Connected to the channel ${id}, with pia@acme\\.test/pia/claude\\.\\nThis session holds this end\\.\\n\\nOn this channel, handoff send with no --to goes to the other end\\.\\nTo listen for its messages, run:\\n  handoff inbox --listen --channel ${id}\\n$`));
   assert.equal(existsSync(definition), true, "connect-to-channel starts the watcher");
 
   const fromClaude = await pia.ok(["send"], "From Claude", claude("claude-a"));
