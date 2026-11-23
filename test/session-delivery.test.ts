@@ -33,12 +33,12 @@ test("the reader sees direct mail behind a whole page of another session's chann
   await m.ok(["connect-to-channel", address, channel], undefined, right);
   for (let i = 1; i < 50; i++) await m.ok(["send"], "Channel message " + i, right);
 
-  for (const args of [["inbox"], ["inbox", "--wait", "1"]]) {
-    assert.match(await m.ok(args, undefined, other), new RegExp(direct));
-  }
   await m.ok(["watch", "--once"]);
   const notice = await m.ok(["notice", "hook", "--harness", "claude"], JSON.stringify({ session_id: "other", hook_event_name: "UserPromptSubmit" }));
   assert.match(notice, /1 new message from "pages@example.test\/pages\/codex"/);
+  for (const args of [["inbox"], ["inbox", "--wait", "1"]]) {
+    assert.match(await m.ok(args, undefined, other), new RegExp(direct));
+  }
   await m.ok(["read", direct], undefined, other);
   const waiting = m.start(["inbox", "--wait", "5"], undefined, other);
   await until(() => relay.sockets() === 1, "the session to wait with a full hidden page");
@@ -85,9 +85,9 @@ test("both sessions of a self-channel see a reply that a terminal sends on it", 
   const reply = messageId(sent);
   await m.ok(["watch", "--once"]);
   for (const session of ["left", "other"]) {
-    assert.match(await m.ok(["inbox"], undefined, claude(session)), new RegExp(reply));
     const notice = await m.ok(["notice", "hook", "--harness", "claude"], JSON.stringify({ session_id: session, hook_event_name: "UserPromptSubmit" }));
     assert.match(notice, /1 new message/);
+    assert.match(await m.ok(["inbox"], undefined, claude(session)), new RegExp(reply));
   }
 });
 

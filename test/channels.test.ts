@@ -363,6 +363,36 @@ test("A-21: without a watcher, the waiter asks the relay itself, and a message o
   assert.match(woke!.stderr, /^Handoff notice: 1 new message from "sol@acme\.test\/sol\/codex", on this session's channel /);
 });
 
+test("A-21: a message that the session listed and read itself wakes it no more, and its next prompt is not told of it", async () => {
+  const wren = await claudeAndCodex("wren");
+  const id = await channel(wren, claude("claude-a"), codex("codex-a"));
+  for (const listed of (await wren.ok(["inbox"], undefined, claude("claude-a"))).matchAll(/msg_\w{26}/g)) await wren.ok(["read", listed[0]], undefined, claude("claude-a"));
+  const watcher = wren.start(["watch"]);
+  await until(() => {
+    try {
+      return Date.now() - (JSON.parse(readFileSync(join(wren.home, "watch.json"), "utf8")) as { heartbeat: number }).heartbeat < 5000;
+    } catch {
+      return false;
+    }
+  }, "the watcher");
+  const hook = (event: string) => wren.ok(["notice", "hook", "--harness", "claude"], hookInput("claude-a", event));
+  await hook("SessionStart");
+  // The session's turn still runs: it listens on its channel, as the channel skill says, and the waiter that its prompt started runs beside it.
+  const waiter = wren.start(["notice", "waiter", "--harness", "claude"], hookInput("claude-a", "UserPromptSubmit"), { HANDOFF_WAITER_POLL_MS: "100" });
+  const listening = wren.start(["inbox", "--wait", "30", "--channel", id], undefined, claude("claude-a"));
+  try {
+    await sleep(500);
+    const reply = messageId(await wren.ok(["send"], "Answer", codex("codex-a")));
+    assert.match((await listening.done).stdout, new RegExp(`1 unread message:\\n {2}${reply} `));
+    assert.equal(wrapped(await wren.ok(["read", reply], undefined, claude("claude-a"))), "Answer");
+
+    assert.equal(await wokeWithin(waiter, 6000), null, "the waiter does not tell the session of a message that the session listed and read");
+    assert.equal(await hook("UserPromptSubmit"), "", "nor does the next prompt");
+  } finally {
+    for (const running of [listening, waiter, watcher]) if (!running.ended()) await running.stop();
+  }
+});
+
 test("A-21: a channel between two people's agents on two machines, with the full address", async () => {
   const ana = machine("ana");
   const ben = machine("ben");

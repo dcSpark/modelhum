@@ -68,7 +68,7 @@ import {
   type Stored,
 } from "./lib.ts";
 import { menu, status } from "./menu.ts";
-import { notices, notice, startWatcher, watch } from "./notices.ts";
+import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
 import { plugin } from "./plugin.ts";
 import { atOf, keyCode, newId, publicKeysOf, sealMessage, type PublicKeys } from "./seal.ts";
 import { update } from "./update.ts";
@@ -79,8 +79,10 @@ import { approveJoin, declineJoin, forgetInvite, joinWithLine, listJoins, makeIn
 import { INVISIBLE, mask, scanHidden, scanInbound, scanSecrets, type Finding } from "./scan.ts";
 import { folderHere } from "./sessions.ts";
 
-function printInbox(result: InboxListing, seen: (message: MessageInfo) => Sight): void {
+async function printInbox(result: InboxListing, seen: (message: MessageInfo) => Sight): Promise<void> {
   const messages = result.messages.filter((m) => seen(m) === "held" || seen(m) === "open");
+  const session = sessionHere();
+  if (session) await heardHere(session, messages.map((m) => m.id));
   const { requests } = result;
   if (messages.length === 0) out("No unread messages.");
   else out(`${plural(messages.length, "unread message")}:`);
@@ -1135,6 +1137,8 @@ async function read(args: Args): Promise<void> {
   out(`-----END HANDOFF CONTENT ${token}-----`);
   if (incoming) {
     await api(config.relay, "POST", `/v1/messages/${encodeURIComponent(id)}/read`, { token: config.token });
+    const session = sessionHere();
+    if (session) await heardHere(session, [id]);
     if (shown.from !== fullAddress(config) || seen === "held") {
       const writer = opened.do === "show" ? (opened.other?.address ?? shown.from) : m.from.address;
       if (seen === "held") out(`\nTo reply after the person agrees, give the text on stdin to:\n  handoff send --channel ${shown.thread}\nIt goes to the other end of the channel, ${writer}.`);
