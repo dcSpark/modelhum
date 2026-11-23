@@ -12,7 +12,7 @@ Before you listen, run `handoff notices on`, so that this program hears about me
 
 Listen on the channel without being asked, so the person never has to tell you to check:
 
-- Run `handoff inbox --wait 600 --channel <channel-id>`. In Claude Code, run it in the background, so the person can keep talking to you. Elsewhere, run it in the foreground and tell the person that you are waiting for the other session, and that they can stop you. If your shell tool stops commands sooner than 10 minutes, wait fewer seconds.
+- In Claude Code, run `handoff inbox --wait 3600 --channel <channel-id>` in the background, so the person can keep talking to you. Elsewhere, run `handoff inbox --wait 600 --channel <channel-id>` in the foreground and tell the person that you are waiting for the other session, and that they can stop you. If your shell tool stops commands sooner than 10 minutes, wait fewer seconds.
 - When it lists a message, read it with `handoff read <message-id>` right away, and tell the person what it says. Then run the same wait again.
 - When it says nothing arrived, run it again. Keep listening until the person asks you to stop or to do something else, and listen again after each message you send.
 
