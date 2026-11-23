@@ -1483,7 +1483,9 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //                              Closes a channel at that time in milliseconds, now when at is
   //                              left out, or 404 no_such_channel when this agent is no end of it,
   //                              or 409 channel_closed when it closed already. After that time a
-  //                              send on it is refused with 409 channel_closed (rule A-21).
+  //                              send on it is refused with 409 channel_closed (rule A-21). A
+  //                              thread with no message yet, as of a channel that no one joined,
+  //                              is kept as closed, and a first message on it gets 409 thread_taken.
   //   GET  /v1/messages/<id>     agent   -> MESSAGE & (CONTENT | PLAIN)
   //   POST /v1/messages/<id>/read  agent -> { state: "read" }
   //   GET  /v1/person            person  -> { email, name, agents: AGENT[] }

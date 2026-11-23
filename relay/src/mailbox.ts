@@ -738,6 +738,15 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     const closesAt = Math.max(at, now());
     const told = sql.tx(() => {
       const route = routeOf(owner, thread);
+      // A channel that handoff create-channel-here opened has no route until its first message. Its
+      // closed route keeps the id, so that its line joins it no more (rule A-21).
+      if (!route && !threadUsed(owner, thread)) {
+        sql.run(
+          "INSERT INTO channel_routes (owner, thread, first_agent, second_agent, closes_at, peer, by_join) VALUES (?, ?, ?, ?, ?, ?, 1)",
+          owner, thread, me.agent.id, me.agent.id, closesAt, NO_PEER,
+        );
+        return [];
+      }
       if (!route || (route.first_agent !== me.agent.id && route.second_agent !== me.agent.id)) throw new HttpError(404, "no_such_channel", `this agent is no end of a channel ${thread}`);
       if (route.closes_at !== null && route.closes_at <= now()) throw new HttpError(409, "channel_closed", `this channel was closed at ${new Date(route.closes_at).toISOString()}`);
       sql.run("UPDATE channel_routes SET closes_at = ? WHERE owner = ? AND thread = ?", closesAt, owner, thread);

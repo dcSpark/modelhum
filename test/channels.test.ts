@@ -936,10 +936,13 @@ test("A-21: the session that joined a channel leaves it, and an end that no othe
   const last = /msg_\w{26}/.exec(left)![0];
   assert.equal(wrapped(await gum.ok(["read", last], undefined, claude("left"))), "title: Left this channel\n\nCodex left this channel. Neither side can send on it now.");
 
-  // An end that an earlier version opened with no message has no one to tell.
-  const waiting = emptyEnd(gum, "claude", "lonely");
-  assert.equal(await gum.ok(["close-channel", waiting], undefined, claude("lonely")), `Closed the channel ${waiting}, which no other session had connected to.\n`);
+  // A channel that handoff create-channel-here opened and that no other session joined has no one to tell, and its line joins it no more.
+  const [, address, waiting] = LINE.exec(await gum.ok(["create-channel-here"], undefined, claude("lonely")))!;
+  assert.equal(await gum.ok(["close-channel", waiting!], undefined, claude("lonely")), `Closed the channel ${waiting}, which no other session had connected to.\nIts line connects no session now.\n`);
   assert.equal((JSON.parse(await gum.ok(["channels", "--json"])) as { channels: { id: string }[] }).channels.some((c) => c.id === waiting), false);
+  const late = await gum.run(["connect-to-channel", address!, waiting!], undefined, codex("late"));
+  assert.equal(late.code, 3);
+  assert.match(late.stderr, new RegExp(`^handoff: the channel ${waiting} has a message or its two ends already\\.\\n`));
   // Another session holds no end of it, and an id that is no channel is refused.
   assert.equal((await gum.run(["close-channel", id], undefined, claude("another"))).code, 3);
   assert.equal((await gum.run(["close-channel", "thr_nope"], undefined, claude("left"))).code, 1);
