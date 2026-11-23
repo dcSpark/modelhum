@@ -9,7 +9,7 @@ export interface ChannelEnd {
   channel: string;
   /** The signing key of this machine's agent that this end acts as, which a rename keeps. */
   owner: string;
-  /** Whether this end opened the channel (send --to) or joined it (connect-to-channel). */
+  /** Whether this end opened the channel (create-channel or send --to) or joined it (connect-to-channel). */
   role?: "opened" | "joined";
   session: string | null;
   /** The folder that the session worked in when it took this end. */
@@ -63,10 +63,22 @@ function rawEnds(): unknown[] {
 }
 
 /**
- * An end that an earlier client wrote while it sent a channel's join message. It is no end, but
- * it keeps the id of that message, which a line looks up to take the end (rule A-21).
+ * A join message on its way: it is no end yet, but it keeps the id of that message, which a line
+ * looks up to take the end, also when an earlier client wrote it (rule A-21).
  */
-type PendingJoin = { joining: true; channel: string; owner: string; last: string };
+export type PendingJoin = {
+  joining: true;
+  channel: string;
+  owner: string;
+  session: string | null;
+  folder?: string;
+  peer: string;
+  last: string;
+  lastAt: number;
+  at: number;
+  sent: string[];
+  role: "joined";
+};
 const isPendingJoin = (value: unknown): value is PendingJoin => {
   const end = value as Partial<PendingJoin> | null;
   return end?.joining === true && typeof end.channel === "string" && typeof end.owner === "string" && typeof end.last === "string" && MESSAGE_ID.test(end.last);
@@ -119,14 +131,15 @@ export function noteOpened(config: Config, sent: { id: string; thread: string; t
   }, true);
 }
 
-export function updateEnds<T>(change: (ends: ChannelEnd[]) => T): Promise<T> {
+export function updateEnds<T>(change: (ends: ChannelEnd[], pending: PendingJoin[]) => T): Promise<T> {
   return withLock(join(home(), "channels.lock"), () => {
     const ends = loadEnds();
-    const result = change(ends);
+    const joins = rawEnds().filter(isPendingJoin);
+    const result = change(ends, joins);
     const oldest = Date.now() - SENT_KEPT_MS;
     for (const end of ends) end.sent = end.sent.filter((id) => idTime(id) > oldest);
     // A pending join stays until its agent takes the joined end of its channel. On a channel to itself, the end that opened it is the agent's too.
-    const pending = rawEnds().filter(isPendingJoin).filter((join) => !ends.some((end) => end.channel === join.channel && end.owner === join.owner && end.role === "joined"));
+    const pending = joins.filter((join) => !ends.some((end) => end.channel === join.channel && end.owner === join.owner && end.role === "joined"));
     writeAtomic(endsFile(), `${JSON.stringify([...ends, ...pending], null, 2)}\n`);
     return result;
   }, true);

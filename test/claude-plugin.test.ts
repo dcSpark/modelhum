@@ -16,7 +16,7 @@ const PLUGIN = join(REPO, "plugins", "claude-code");
 const CODEX_PLUGIN = join(REPO, "plugins", "handoff");
 const SKILLS: Record<string, string> = {
   handoff: "skill/SKILL.md",
-  "open-channel": "skill/open-channel.SKILL.md",
+  "create-channel": "skill/create-channel.SKILL.md",
   "connect-to-channel": "skill/connect-to-channel.SKILL.md",
 };
 const onWindows = process.platform === "win32" && "these tests run sh scripts";
@@ -103,7 +103,7 @@ test("the plugin's hooks are the hooks that notices on writes into settings.json
 
 // The version that a release of the plugin has, and a hash of all of its files then. Claude Code takes
 // a plugin's new files only with a new version (https://code.claude.com/docs/en/plugins/loading.md).
-const RELEASED = { version: "0.19.0", files: "267eabc2f12afaa55569585f2daec3eb3026d0f9f249bf2b2e40297afc7e6e68" };
+const RELEASED = { version: "0.20.0", files: "663773cfd3455c84be3ae8b81a7ffa1944050ddbcc77ed4c4e591bb7f5eeadae" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -344,7 +344,7 @@ test("handoff plugin: install and update add the plugin to Claude Code with its 
   write(settings, JSON.stringify({ model: "some-model", hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo mine" }] }] } }));
   await eve.ok(["notices", "on", "--only", "claude"]);
   assert.match(readFileSync(settings, "utf8"), /notice waiter --harness claude/);
-  write(join(skills, "open-channel", "notes.txt"), "the person's own file\n");
+  write(join(skills, "create-channel", "notes.txt"), "the person's own file\n");
   write(claudeSkill(eve, "create-channel-here"), skillText("create-channel-here"));
   write(claudeSkill(eve, "other"), skillText("other"));
 
@@ -361,7 +361,7 @@ test("handoff plugin: install and update add the plugin to Claude Code with its 
   const after = json(settings);
   assert.deepEqual([after.model, after.hooks, after.enabledPlugins], ["some-model", { SessionStart: [{ hooks: [{ type: "command", command: "echo mine" }] }] }, { "handoff@handoff": true }], "the person's own settings and hooks stay");
   for (const name of Object.keys(SKILLS)) assert.equal(existsSync(claudeSkill(eve, name)), false, name);
-  assert.equal(readFileSync(join(skills, "open-channel", "notes.txt"), "utf8"), "the person's own file\n");
+  assert.equal(readFileSync(join(skills, "create-channel", "notes.txt"), "utf8"), "the person's own file\n");
   assert.equal(existsSync(join(skills, "handoff")), false, "an empty skill folder goes too");
   assert.equal(existsSync(join(skills, "create-channel-here")), false, "the skill of earlier versions that opened an empty channel goes too");
   assert.equal(existsSync(claudeSkill(eve, "other")), true, "a skill of another name stays");
@@ -573,7 +573,7 @@ test("the installer leaves the skills out of ~/.claude/skills where Claude Code'
   mkdirSync(join(without, ".claude"));
   const plain = await install(without, from, PATH_WITHOUT_CLAUDE);
   assert.equal(plain.code, 0, plain.out);
-  assert.match(plain.out, /\nInstalled the skills handoff open-channel connect-to-channel in: ~\/\.claude\/skills\n/);
+  assert.match(plain.out, /\nInstalled the skills handoff create-channel connect-to-channel in: ~\/\.claude\/skills\n/);
   assert.doesNotMatch(plain.out, /from the Handoff plugin/);
   for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(without, ".claude", "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"));
 });

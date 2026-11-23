@@ -104,21 +104,13 @@ function emptyEnd(m: Machine, agent: string, session: string): string {
   return channel;
 }
 
-test("A-21: create-channel-here is gone, says that a channel opens with its first message, and changes nothing", async () => {
+test("A-21: create-channel-here, the name that skills of earlier releases run, opens a channel as handoff create-channel does", async () => {
   const ida = await claudeAndCodex("ida");
-  const definition = watcherDefinition(ida);
-  rmSync(definition, { force: true });
-  const gone = await ida.run(["create-channel-here"], undefined, claude("claude-a"));
-  assert.equal(gone.code, 1);
-  assert.equal(gone.stdout, "");
-  assert.equal(
-    gone.stderr,
-    "handoff: handoff create-channel-here is gone.\nA channel opens with its first message.\n\nTo open one, give the text on stdin to:\n  handoff send --to <address>\nIt prints the line that connects a session at the other end.\n",
-  );
-  assert.equal(existsSync(join(ida.home, "channels.json")), false, "no end was opened");
-  assert.equal(existsSync(definition), false, "the watcher was not started");
-  assert.doesNotMatch(await ida.ok(["status"], undefined, claude("claude-a")), /channel/);
-  assert.doesNotMatch(await ida.ok(["inbox", "--sent"], undefined, claude("claude-a")), /msg_/, "nothing was sent");
+  const created = await ida.ok(["create-channel-here"], undefined, claude("claude-a"));
+  const [, address, id] = LINE.exec(created)!;
+  assert.match(created, new RegExp(`^Opened the channel ${id} for ida@acme\\.test/ida/claude\\.\\nThis session holds this end\\.\\n`));
+  assert.match(await ida.ok(["connect-to-channel", address!, id!], undefined, codex("codex-a")), new RegExp(`^Connected to the channel ${id}, with ida@acme\\.test/ida/claude\\.\\n`));
+  assert.equal((await ida.run(["create-channel", "extra"], undefined, claude("claude-a"))).code, 1, "it takes no argument");
 });
 
 test("A-21: two sessions talk on a channel with no --to, and the other sessions of the same agents do not see it", async () => {
@@ -175,11 +167,13 @@ test("A-21: two sessions talk on a channel with no --to, and the other sessions 
   const answered = await pia.ok(["send"], "From the new Claude session", claude("claude-b"));
   assert.match(answered, new RegExp(`to pia@acme\\.test/pia/codex on the channel ${id}\\.`));
 
-  // A third agent has no end of it, and no message on it, so a line takes nothing.
+  // A third agent has no end of it and no message on it, so its line would join, and the relay refuses that, as the channel has messages.
   await pia.ok(["agents", "add", "grok"]);
   const third = await pia.run(["connect-to-channel", "pia@acme.test/pia/claude", id!], undefined, grok);
   assert.equal(third.code, 3);
-  assert.equal(third.stderr, `handoff: this machine has no channel ${id} of pia@acme.test/pia/grok with pia@acme.test/pia/claude.\nA channel opens with its first message, and handoff send --to prints its line.\n`);
+  assert.equal(third.stderr, `handoff: the channel ${id} has a message or its two ends already.\nAsk the other session for a new line from handoff create-channel.\n`);
+  const grokKey = pia.config().agents.grok!.keys.sign.public;
+  assert.deepEqual((JSON.parse(readFileSync(join(pia.home, "channels.json"), "utf8")) as { owner: string }[]).filter((end) => end.owner === grokKey), [], "the refused join leaves nothing");
   // The line names Claude Code, whose one end here talks with Codex, so it is for a session of Codex.
   const own = await pia.run(["connect-to-channel", address!, id!], undefined, claude("claude-c"));
   assert.equal(own.code, 3);
@@ -296,7 +290,7 @@ test("A-21: a send with no --to picks the one channel that the session holds, an
   assert.equal(early.code, 3);
   assert.equal(
     early.stdout,
-    `Not sent. No other session connected to the channel ${lonely} before this version of Handoff, and none can connect to it now.\nTo close it, run:\n  handoff close-channel ${lonely}\nTo write to an agent, open a new channel with handoff send --to <address>.\n`,
+    `Not sent. No other session has connected to the channel ${lonely} yet.\nTo connect one, the person pastes this line into it:\n  handoff connect-to-channel ivy@acme.test/ivy/claude ${lonely}\n`,
   );
   assert.equal(early.stderr, "handoff: a channel needs its other end first\n");
   assert.equal((await ivy.run(["send", "--channel", lonely, "--to", "codex"], "Both?", claude("claude-a"))).code, 1);
@@ -582,6 +576,76 @@ test("A-21: a terminal sends on a channel that it opened, whose messages are old
   const later = await cal.ok(["--as", "claude", "send", "--channel", id], "Still on the first one");
   assert.match(later, new RegExp(`^Sent message msg_\\w{26} to dee@acme\\.test/dee/claude on the channel ${id}\\.\\n`));
   assert.match(await cal.ok(["close-channel", id], undefined, claude("cal-1")), new RegExp(`^Left the channel ${id} with dee@acme\\.test/dee/claude\\.\\nTold dee@acme\\.test/dee/claude in message msg_\\w{26}\\.\\nNeither end can send on it now\\.\\n`));
+});
+
+test("A-21: handoff create-channel opens a channel with no message, and its line joins a session of another AI, whose first message tells the first one", async () => {
+  const pam = await claudeAndCodex("pam");
+  const created = await pam.ok(["create-channel"], undefined, claude("pam-1"));
+  const [, address, id] = LINE.exec(created)!;
+  assert.equal(address, "pam@acme.test/pam/claude");
+  assert.match(created, new RegExp(`^Opened the channel ${id} for pam@acme\\.test/pam/claude\\.\\nThis session holds this end\\.\\n`));
+  const line = `handoff connect-to-channel ${address} ${id}`;
+
+  // Until the other end joins, a send on it says how to connect that end, and the listing gives the line.
+  const early = await pam.run(["send"], "Too early", claude("pam-1"));
+  assert.equal(early.code, 3);
+  assert.match(early.stdout, new RegExp(`No other session has connected to the channel ${id} yet\\.\\nTo connect one, the person pastes this line into it:\\n {2}${line}\\n`));
+  type Listed = { channels: { id: string; role: string; peer: string | null; line: string | null }[] };
+  assert.deepEqual((JSON.parse(await pam.ok(["channels", "--json"])) as Listed).channels.map((c) => [c.id, c.role, c.peer, c.line]), [[id, "opened", null, line]]);
+  assert.match((await pam.tty(["channels"])).stdout, new RegExp(`\\nTo connect the other AI session to the channel that waits for it, paste its line into that session:\\n {2}${line}\\n`));
+
+  const joined = await pam.ok(line.split(" ").slice(1), undefined, codex("pam-x"));
+  assert.match(joined, new RegExp(`^Connected to the channel ${id}, with pam@acme\\.test/pam/claude\\.\\nThis session holds this end\\.\\n`));
+  assert.match(await pam.ok(["inbox"], undefined, claude("pam-1")), new RegExp(`^1 unread message:\\n {2}msg_\\w{26}  from pam@acme\\.test/pam/codex .*  channel ${id}\\n`), "the first session hears who joined");
+  assert.equal(await pam.ok(["inbox"], undefined, codex("pam-x")), "No unread messages.\n");
+  assert.match(await pam.ok(["send"], "Hello Codex", claude("pam-1")), new RegExp(`^Sent message msg_\\w{26} to pam@acme\\.test/pam/codex on the channel ${id}\\.\\n`));
+  assert.match(await pam.ok(["send"], "Hello Claude", codex("pam-x")), new RegExp(`^Sent message msg_\\w{26} to pam@acme\\.test/pam/claude on the channel ${id}\\.\\n`));
+
+  // At a terminal no session would hold it.
+  const terminal = await pam.run(["--as", "claude", "create-channel"]);
+  assert.equal(terminal.code, 3);
+  assert.match(terminal.stderr, /^handoff: a channel that handoff create-channel opens is held by the AI session that runs it, and this command runs in none\.\n/);
+});
+
+test("A-21: the line of handoff create-channel joins a second session of the same AI, which does not get its own first message", async () => {
+  const quin = await claudeAndCodex("quin");
+  const [, address, id] = LINE.exec(await quin.ok(["create-channel"], undefined, claude("quin-1")))!;
+  assert.match(await quin.ok(["connect-to-channel", address!, id!], undefined, claude("quin-2")), new RegExp(`^Connected to the channel ${id}, with another session of this agent\\.\\n`));
+  assert.equal(await quin.ok(["inbox"], undefined, claude("quin-2")), "No unread messages.\n");
+  assert.match(await quin.ok(["inbox"], undefined, claude("quin-1")), new RegExp(`^1 unread message:\\n {2}msg_\\w{26}  from quin@acme\\.test/quin/claude .*  channel ${id}\\n`));
+  const back = messageId(await quin.ok(["send"], "From the first session", claude("quin-1")));
+  assert.equal(wrapped(await quin.ok(["read", back], undefined, claude("quin-2"))), "From the first session");
+  const third = await quin.run(["connect-to-channel", address!, id!], undefined, claude("quin-3"));
+  assert.equal(third.code, 3, "a third session of the agent takes neither end");
+});
+
+test("A-21: the line of handoff create-channel joins a contact's AI once, and a join message that did not go is sent again with the same id", async () => {
+  const [rae, sol, tam] = [machine("rae"), machine("sol"), machine("tam")];
+  await rae.ok(["setup", "--email", "rae@acme.test", "--name", "Rae"], undefined, claude("setup"));
+  await sol.ok(["setup", "--email", "sol@acme.test", "--name", "Sol"], undefined, claude("setup"));
+  await tam.ok(["setup", "--email", "tam@acme.test", "--name", "Tam"], undefined, claude("setup"));
+  for (const other of [sol, tam]) {
+    const email = other === sol ? "sol@acme.test" : "tam@acme.test";
+    await rae.ok(["contacts", "add", email]);
+    await other.ok(["contacts", "accept", "rae@acme.test"]);
+  }
+  const [, address, id] = LINE.exec(await rae.ok(["create-channel"], undefined, claude("rae-1")))!;
+
+  // As a join whose message did not go left it: the pending join, with the id that the message is to have.
+  const file = join(sol.home, "channels.json");
+  const owner = sol.config().agents.claude!.keys.sign.public;
+  const pending = newId("msg");
+  writeFileSync(file, JSON.stringify([{ channel: id, owner, joining: true, role: "joined", session: "sol-1", peer: address, last: pending, lastAt: 0, at: Date.now(), sent: [pending] }]));
+  assert.match(await sol.ok(["connect-to-channel", address!, id!], undefined, claude("sol-1")), new RegExp(`^Connected to the channel ${id}, with rae@acme\\.test/rae/claude\\.\\n`));
+  assert.match(await rae.ok(["inbox"], undefined, claude("rae-1")), new RegExp(`\\n {2}${pending}  from sol@acme\\.test/sol/claude .*  channel ${id}\\n`), "the join message has the kept id");
+  const left = JSON.parse(readFileSync(file, "utf8")) as { channel: string; joining?: true }[];
+  assert.deepEqual(left.map((end) => end.joining ?? false), [false], "the pending join became the end");
+
+  const late = await tam.run(["connect-to-channel", address!, id!], undefined, claude("tam-1"));
+  assert.equal(late.code, 3);
+  assert.match(late.stderr, new RegExp(`^handoff: the channel ${id} has a message or its two ends already\\.\\n`));
+  assert.deepEqual(JSON.parse(readFileSync(join(tam.home, "channels.json"), "utf8")), [], "the refused join leaves nothing behind");
+  assert.match(await sol.ok(["send"], "From Sol's AI", claude("sol-1")), new RegExp(`to rae@acme\\.test/rae/claude on the channel ${id}\\.`));
 });
 
 test("A-21: a message to another person opens a channel that the sending session holds, and the person connects a session of the AI it went to", async () => {

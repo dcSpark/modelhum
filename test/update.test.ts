@@ -141,7 +141,7 @@ for (const failure of ["error", "crash"]) {
     mkdirSync(commands);
     writeFileSync(bin, "#!/bin/sh\necho 0.7.0\n", { mode: 0o755 });
     writeFileSync(skill, "original skill");
-    // The old client's skill that opened a channel, which the new release replaces with open-channel.
+    // The old client's skill that opened a channel, which the new release replaces with create-channel.
     const opener = join(computer.userHome, ".claude/skills/create-channel-here/SKILL.md");
     mkdirSync(dirname(opener), { recursive: true });
     writeFileSync(opener, "---\nname: create-channel-here\n---\n");

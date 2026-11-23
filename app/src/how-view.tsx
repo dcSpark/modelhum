@@ -170,13 +170,11 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
   const theirAddress = `${f.contact}/${deviceOf(f.contact)}/codex`;
   const seen = f.programs.length > 0 ? f.programs : ["claude", "codex"];
   const installed = (where: string): Line[] => [ai(`This downloads and installs Handoff on ${where}. Run it?`), you("Yes")];
-  // A channel opens with its first message, to the AI that the command names: Codex here, or the AI on the laptop.
-  const toLaptop = `laptop/${lap}`;
-  const openChannel = (to: string): Line[] => [
-    you(`/open-channel ${to}`),
+  const createChannel: Line[] = [
+    you("/create-channel"),
     ai(
       <>
-        Paste this into the other session:
+        Paste this line into the other session:
         <Code text={channelLine} />
       </>,
     ),
@@ -252,9 +250,9 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
       steps: [
         {
           label: "Open a channel",
-          say: "Send this command in your first AI chat, with the AI to talk to.",
-          paste: { kind: "text", text: "/open-channel codex" },
-          screen: { kind: "chat", place: yours, program: "claude", session: "billing", lines: openChannel("codex") },
+          say: "Send this command in your first AI chat.",
+          paste: { kind: "text", text: "/create-channel" },
+          screen: { kind: "chat", place: yours, program: "claude", session: "billing", lines: createChannel },
           result: "Your AI gives you a connection line.",
         },
         {
@@ -321,8 +319,8 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
         {
           label: "Open a channel",
           say: `On ${mine}, send this command in an AI chat.`,
-          paste: { kind: "text", text: `/open-channel ${toLaptop}` },
-          screen: { kind: "chat", place: yours, program: "claude", session: "billing", lines: openChannel(toLaptop) },
+          paste: { kind: "text", text: "/create-channel" },
+          screen: { kind: "chat", place: yours, program: "claude", session: "billing", lines: createChannel },
           result: "Your AI gives you a connection line.",
         },
         {
@@ -379,51 +377,40 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
       icon: glyph(<path d="M21 3 3 10.5l7 2.5 2.5 7L21 3ZM10 13l5-5" />),
       steps: [
         {
-          label: "Ask your AI",
-          say: "Type their email. Then copy this to the AI that has the work.",
-          paste: { kind: "email", sentence: (email) => `Hand off this work to ${email}.` },
-          screen: { kind: "chat", place: yours, program: "claude", session: "billing", lines: [you(`Hand off this work to ${f.contact}.`), askToSend] },
-          result: "Your AI shows you the message, and asks if it can send it.",
+          label: "Open a channel",
+          say: "Send this command in the AI chat that has the work.",
+          paste: { kind: "text", text: "/create-channel" },
+          screen: { kind: "chat", place: yours, program: "claude", session: "billing", lines: createChannel },
+          result: "Your AI gives you a connection line.",
         },
         {
-          label: "Say yes two times",
-          say: `Say yes. It is the first message to ${them}'s Codex, so your AI asks again. Say yes again.`,
+          label: "Send them the line",
+          say: `Send the line to ${them}, for example by chat or email. ${them} pastes it into their AI.`,
+          screen: { kind: "chat", place: theirs, program: "codex", lines: [you(channelLine), ai(`Connected to ${f.first}'s channel. I told ${f.first}'s AI that I joined.`)] },
+          result: `${them}'s AI connects, and your AI tells you.`,
+        },
+        {
+          label: "Hand off the work",
+          say: "Ask your AI in your own words. It shows you the message before it sends it.",
           screen: {
             kind: "chat",
             place: yours,
             program: "claude",
             session: "billing",
-            lines: [
-              earlier(
-                ai(
-                  <>
-                    This is what I will send {them}: <b>Backfill migration, where it stands</b>. Send it?
-                  </>,
-                ),
-              ),
-              you("Yes"),
-              ai(
-                <>
-                  This is the first message to <b>{theirAddress}</b>, {them}'s Codex. Send it there?
-                </>,
-              ),
-              you("Yes"),
-              ai(`Sent. Only ${them}'s Codex can read it. I will tell you when they answer.`),
-            ],
+            lines: [earlier(ai(`${them}'s Codex connected.`)), you(`Hand off this work to ${them}.`), askToSend, you("Yes"), ai(`Sent. Only ${them}'s Codex can read it. I will tell you when they answer.`)],
           },
           result: `Only ${them}'s Codex can read the message.`,
         },
         {
           label: "They read it",
-          say: `${them} tells their AI to take your message. Their AI connects to it, then reads it.`,
+          say: `${them}'s AI holds the channel, so it reads your message and tells ${them}.`,
           screen: {
             kind: "chat",
             place: theirs,
             program: "codex",
             lines: [
-              notice(`1 new message from "${f.me}/${f.device}/claude"`, "Connect an AI session to it in Handoff"),
-              you(`Take ${f.first}'s message.`),
-              ai(`I connected to ${f.first}'s channel. It is the backfill migration. 2024 is skipped on purpose. The retry test is still to do. Do you want me to do it?`),
+              notice(`1 new message from "${f.me}/${f.device}/claude"`),
+              ai(`${f.first}'s Claude Code sent the backfill migration. 2024 is skipped on purpose. The retry test is still to do. Do you want me to do it?`),
             ],
           },
           result: "Their AI starts where yours stopped. Its answer goes back on the same channel.",

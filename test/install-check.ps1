@@ -22,7 +22,7 @@ function Fail([string]$why) { throw "FAILED: $why" }
 function New-Release([string]$name, [string]$client, [string]$app) {
   $release = New-Folder (Join-Path $work $name)
   Copy-Item -LiteralPath $client -Destination (Join-Path $release $asset)
-  foreach ($skill in @("SKILL.md", "open-channel.SKILL.md", "connect-to-channel.SKILL.md")) { Copy-Item -LiteralPath (Join-Path $root "skill\$skill") -Destination $release }
+  foreach ($skill in @("SKILL.md", "create-channel.SKILL.md", "connect-to-channel.SKILL.md")) { Copy-Item -LiteralPath (Join-Path $root "skill\$skill") -Destination $release }
   if ($app) { Compress-Archive -Path $app -DestinationPath (Join-Path $release $packed) }
   $lines = Get-ChildItem -LiteralPath $release -File | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
   Set-Content -LiteralPath (Join-Path $release "checksums.txt") -Value $lines -Encoding ascii
@@ -60,7 +60,7 @@ try {
   $installed = Join-Path $home1 ".handoff\bin\handoff.exe"
   & $installed version | Out-Null
   if ($LASTEXITCODE -ne 0) { Fail "the installed client does not run" }
-  foreach ($skill in @("handoff", "open-channel", "connect-to-channel")) {
+  foreach ($skill in @("handoff", "create-channel", "connect-to-channel")) {
     if (-not (Test-Path -LiteralPath (Join-Path $home1 ".claude\skills\$skill\SKILL.md"))) { Fail "the skill $skill is missing in .claude\skills" }
   }
   if ((Test-Path -LiteralPath (Join-Path $home1 ".hermes")) -or (Test-Path -LiteralPath (Join-Path $home1 ".agents"))) { Fail "a skill folder was made for a program that is not on the machine, or in .agents for Codex" }

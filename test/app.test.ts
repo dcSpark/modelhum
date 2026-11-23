@@ -825,14 +825,14 @@ test("How To Use It lists the guides, and shows one step at a time with what to 
   assert.match(setUp.text, /Set up Handoff for me\. Run `curl -fsSL \S+\/install\.sh \| sh`/, "the first step gives the relay's install line");
 
   const linked = await drawn(ana, anaToken(), "how-link", "how", ["show"], {}, ["Make two AIs talk"]);
-  assert.ok(linked.text.includes("/open-channel codex"), "making two AIs talk starts with /open-channel and the AI to talk to");
+  assert.ok(linked.text.includes("/create-channel"), "making two AIs talk starts with /create-channel");
   assert.ok(linked.text.includes("Your AI gives you a connection line."), "a step says what happens after it");
 
   const contact = await drawn(ana, anaToken(), "how-contact", "how", ["show"], {}, ["Add an external contact"]);
   assert.ok(contact.text.includes("Connect me on Handoff with bob@example.com."), "adding a contact gives the sentence for the AI");
 
-  const answered = await drawn(ana, anaToken(), "how-message", "how", ["show"], {}, ["Message a contact", "Next", "Next", "Next"]);
-  assert.match(answered.text, /Step 4 of 4/);
+  const answered = await drawn(ana, anaToken(), "how-message", "how", ["show"], {}, ["Message a contact", "Next", "Next", "Next", "Next"]);
+  assert.match(answered.text, /Step 5 of 5/);
   assert.ok(answered.text.includes("answer comes to your AI chat."), "the last step of messaging a contact is the answer");
   assert.ok(answered.text.includes("Done"), "the last step ends with Done");
 
