@@ -83,7 +83,7 @@ export function Channels() {
   }
   if (channelListEmpty(list) && state.channelsProblem !== null) return <Empty icon="warning" title="The channels could not be read" text={state.channelsProblem} />;
   if (channelListEmpty(list)) {
-    return <Empty icon="conversations" title="No channels yet" text="Run /create-channel-here in an AI session, and paste the line it gives into another session. The channel between them shows here." />;
+    return <Empty icon="conversations" title="No channels yet" text="Run /open-channel in an AI session, and paste the line it gives into another session. The channel between them shows here." />;
   }
 
   // A closed channel on show keeps its group open.

@@ -37,7 +37,7 @@ export const state = (v) => ({
 
 export const step = (action, from) => {
   switch (action) {
-    case "YouOpenAChannel": return "you type /create-channel-here";
+    case "YouOpenAChannel": return "you type /open-channel";
     case "YouPasteTheLine": return from.outdated ? `you paste the line into the other session, and the relay refuses its Handoff [automatic updates ${from.auto ? "on" : "off"}]` : "you paste the line into the other session";
     case "ItUpdates": return from.auto ? "its Handoff updates itself in the background" : "it runs handoff update";
     case "AThirdSessionPastesTheLine": return "you paste the line into a third Claude Code session";

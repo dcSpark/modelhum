@@ -360,8 +360,8 @@ async function serviceInstall(): Promise<void> {
 }
 
 /**
- * Starts the watcher, unless one of this version runs. create-channel-here, connect-to-channel
- * and send run this after they succeed, so that the answer is heard, and nothing else starts it.
+ * Starts the watcher, unless one of this version runs. send and connect-to-channel run this
+ * after they succeed, so that the answer is heard, and nothing else starts it.
  * A watcher that does not start does not fail the command. It is said only the first time, when
  * no definition was there yet, and client.log has each time.
  */
@@ -415,7 +415,7 @@ function watcherIsCurrent(): boolean {
  * handoff watch [--once]: the watcher itself, which the service that startWatcher installs runs.
  * `handoff watch install` writes that service again and restarts it, which `handoff update` does
  * with the new client. `handoff watch stop` stops it and takes it out of login, until the next
- * create-channel-here, connect-to-channel or send.
+ * send or connect-to-channel.
  */
 export async function watch(args: Args): Promise<void> {
   only(args, ["once"]);
@@ -766,7 +766,7 @@ export function hooksState(): { program: string; name: string; present: boolean;
  * messages by themselves. Run from an AI, it changes the program it runs in and no other. on adds
  * that program's hooks to its settings, which tell a session about new messages when it starts and
  * at each prompt, and in Claude Code also wake an idle session. It does not start the watcher:
- * create-channel-here, connect-to-channel and send do (startWatcher).
+ * send and connect-to-channel do (startWatcher).
  * off takes the hooks out, and stops the watcher once no program has them.
  * Claude Code or Codex with Handoff's plugin on gets the hooks from the plugin. Then on takes the
  * same hooks out of settings.json or hooks.json, so that the program does not run them twice, and

@@ -10,7 +10,7 @@ These are the flows of Handoff as a person lives them, each as a TLA+ model and 
 
 ## Installing and setting up: [onboarding/](onboarding/)
 
-The person pastes the install line into Claude Code or Codex and says yes. The installer checks every file of the release, and one that fails stops it with nothing installed. Otherwise Claude Code and Codex get the skills `handoff`, `create-channel-here` and `connect-to-channel`. Setup opens the sign-in page, where the person approves an agent for each ticked AI, or declines, or lets the code run out. A relay older than this Handoff says so, and nothing changes until it is updated. An AI installed later gets its skills and agent from the app's Add, or from the line in Add an AI.
+The person pastes the install line into Claude Code or Codex and says yes. The installer checks every file of the release, and one that fails stops it with nothing installed. Otherwise Claude Code and Codex get the skills `handoff`, `open-channel` and `connect-to-channel`. Setup opens the sign-in page, where the person approves an agent for each ticked AI, or declines, or lets the code run out. A relay older than this Handoff says so, and nothing changes until it is updated. An AI installed later gets its skills and agent from the app's Add, or from the line in Add an AI.
 
 Rules, all of which hold: no AI gets skills from a release with a file that failed its check; an AI gets an agent only on the person's yes; every AI with an agent has the skills; nothing is set up on a relay older than this Handoff.
 
@@ -124,7 +124,7 @@ stateDiagram-v2
 
 ## A channel between two AI sessions: [channel/](channel/)
 
-The person types `/create-channel-here` in a Claude Code session and pastes the line into the other session: Codex, or a second Claude Code session. When the relay refuses a Codex whose Handoff is older than the relay, that Handoff updates itself in the background, or, with automatic updates off, Codex is told to run `handoff update`. Each message is shown to the person and sent only on their yes. The other session is told of it, reads it, and replies the same way, and the first session is told of the reply. A third Claude Code session that pastes the line is refused. When the other session ends, its messages wait, and a new session of that AI continues it: with Codex, the line moves Codex's end to the new session; with a second Claude Code session, both ends are Claude's, so the client lists the two ends with the messages that wait for each, and the person picks the one whose session ended.
+The person types `/open-channel` in a Claude Code session, with the AI to talk to, and on their yes its first message opens the channel. They paste the line into a session of that AI: Codex, or a second Claude Code session. When the relay refuses a Codex whose Handoff is older than the relay, that Handoff updates itself in the background, or, with automatic updates off, Codex is told to run `handoff update`. Each message is shown to the person and sent only on their yes. The other session is told of it, reads it, and replies the same way, and the first session is told of the reply. A third Claude Code session that pastes the line is refused. When the other session ends, its messages wait, and a new session of that AI continues it: with Codex, the line moves Codex's end to the new session; with a second Claude Code session, both ends are Claude's, so the client lists the two ends with the messages that wait for each, and the person picks the one whose session ended.
 
 Rules, all of which hold: nothing is sent without the person's yes; a session is never told of its own message; no session but the two ends hears of a message; a new session can take the place of one that ended.
 
@@ -156,7 +156,7 @@ stateDiagram-v2
       s9: Your first session was told of the reply
       s10: Your first session read the reply
       [*] --> s0
-      s0 --> s1: you type /create-channel-here
+      s0 --> s1: you type /open-channel
       s1 --> s2: you paste the line into the other session [when The other AI is one of A second Claude Code session, Codex, up to date]
       s2 --> s3: your AI writes a message and shows it to you
       s3 --> s2: you say no

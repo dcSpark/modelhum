@@ -412,7 +412,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
 
   const duplicate = (id: string) => new HttpError(409, "duplicate", `a message with the id ${id} was sent already`);
   const keysChanged = (to: string) => new HttpError(409, "keys_changed", `${to} has other keys than the message was encrypted for; look its keys up again`);
-  const channelExpired = () => new HttpError(409, "channel_expired", "the relay has no record of these channel endpoints. Open a new channel with handoff create-channel-here and connect its other session.");
+  const channelExpired = () => new HttpError(409, "channel_expired", "the relay has no record of these channel endpoints. Open a new channel with handoff send --to and connect its other session.");
   const threadTaken = () => new HttpError(409, "thread_taken", "a new conversation has a thread id of its own");
   const expired = () => new HttpError(410, "expired", `the relay keeps a message for ${LIMITS.keepDays} days, and this message is older`);
 
@@ -425,7 +425,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     const [a, b] = [route.first_agent, route.second_agent];
     if (!((a === from && b === to) || (b === from && a === to))) throw new HttpError(409, "not_channel_peer", "a channel stays between the two agents that connected it");
     if (route.closes_at !== null && route.closes_at <= now()) {
-      throw new HttpError(409, "channel_closed", `this channel was closed at ${new Date(route.closes_at).toISOString()}. Open a new one with handoff create-channel-here.`);
+      throw new HttpError(409, "channel_closed", `this channel was closed at ${new Date(route.closes_at).toISOString()}. Open a new one with handoff send --to.`);
     }
   }
 

@@ -2,11 +2,10 @@
 
 // The channels of one computer, rule A-21 in addresses.md: five sessions of two agents here, and
 // far, an agent of another person on another computer. Each step is one command:
-//   create   handoff create-channel-here, in a session
 //   start    handoff send --to <any agent>, in a session: it opens a channel that the session holds
 //   post     the same at a terminal: it opens a channel that no end here holds
 //   arrive   far writes to an agent here: it opens a channel that no session here holds yet
-//   connect  handoff connect-to-channel <address> <channel> [--end opened|joined], in a session
+//   connect  handoff connect-to-channel <address> <channel> [--end opened|joined], in a session: it sends nothing
 //   send     handoff send with no --to, in a session
 //   read     handoff read, in a session
 //   reply    handoff send --re at a terminal, from the agent that a message went to, far too
@@ -64,11 +63,8 @@ module channels {
   pure def unreadFor(es: Set[End], ms: Set[Msg], s: str): Set[Msg] =
     ms.filter(m => m.to == agentOf(s) and not(m.read) and sight(es, m, s) == "held")
 
-  pure def peerOf(e: End, ms: Set[Msg]): str =
-    if (e.peer != "") e.peer
-    else ms.filter(m => m.thread == e.channel and m.to == e.agent and not(e.sent.contains(m.id))).fold("", (acc, m) => m.from)
-
-  pure def threadUsed(ms: Set[Msg], t: str): bool = ms.exists(m => m.thread == t)
+  pure def between(ms: Set[Msg], t: str, a: str, b: str): bool =
+    ms.exists(m => m.thread == t and ((m.from == a and m.to == b) or (m.from == b and m.to == a)))
 
   action init = all {
     ends' = Set(),
@@ -77,18 +73,6 @@ module channels {
     nextId' = 1,
     answer' = "",
     steps' = 0,
-  }
-
-  action create = all {
-    made < CHANNELS.length(),
-    nondet s = SESSIONS.keys().oneOf()
-    all {
-      ends' = ends.union(Set({ n: nextId, channel: CHANNELS[made], agent: agentOf(s), session: s, peer: "", sent: Set() })),
-      made' = made + 1,
-      nextId' = nextId + 1,
-      messages' = messages,
-      answer' = "opened",
-    },
   }
 
   // handoff send --to <address> in a session: each new conversation opens a channel, which the
@@ -134,13 +118,6 @@ module channels {
     },
   }
 
-  action join(s: str, dest: str, t: str): bool = all {
-    messages' = messages.union(Set({ id: nextId, thread: t, from: agentOf(s), to: dest, by: s, byEnd: nextId, read: false })),
-    ends' = ends.union(Set({ n: nextId, channel: t, agent: agentOf(s), session: s, peer: dest, sent: Set(nextId) })),
-    nextId' = nextId + 1,
-    answer' = "connected",
-  }
-
   action refuse(why: str): bool = all { ends' = ends, messages' = messages, nextId' = nextId, answer' = why }
 
   // A session takes an end of a channel that a message opened, and sends nothing.
@@ -164,7 +141,7 @@ module channels {
       made' = made,
       if (x == me) {
         if (own.size() == 0) {
-          if (pick == "" and messages.exists(m => m.thread == t and m.from == me and m.to == me)) takeEnd(s, t, me)
+          if (pick == "" and between(messages, t, me, me)) takeEnd(s, t, me)
           else if (pick == "" and messages.exists(m => m.thread == t and m.from == me and AGENTS.contains(m.to) and m.to != me and endsOf(ends, t, m.to) == Set())) refuse("other_agent")
           else refuse("no_channel")
         }
@@ -180,8 +157,7 @@ module channels {
         }
         else if (pick != "") refuse("usage")
         else if (own.forall(e => e.peer == me)) takeEnd(s, t, me)
-        else if (threadUsed(messages, t)) refuse("full")
-        else join(s, me, t)
+        else refuse("wrong_line")
       } else {
         if (pick != "") refuse("usage")
         else if (own.size() > 1) refuse("wrong_line")
@@ -191,10 +167,9 @@ module channels {
           nextId' = nextId,
           answer' = "moved",
         }
-        else if (messages.exists(m => m.thread == t and m.from == x and m.to == me)) takeEnd(s, t, x)
+        else if (between(messages, t, me, x)) takeEnd(s, t, x)
         else if (messages.exists(m => m.thread == t and m.from == x and AGENTS.contains(m.to) and m.to != me and endsOf(ends, t, m.to) == Set())) refuse("other_agent")
-        else if (threadUsed(messages, t)) refuse("full")
-        else join(s, x, t)
+        else refuse("no_channel")
       },
     },
   }
@@ -208,10 +183,8 @@ module channels {
       else if (held.size() > 1) refuse("several")
       else {
         val e = held.fold(held.fold({ n: 0, channel: "", agent: "", session: "", peer: "", sent: Set() }, (acc, f) => f), (acc, f) => f)
-        val peer = peerOf(e, messages)
-        if (peer == "") refuse("not_connected")
-        else all {
-          messages' = messages.union(Set({ id: nextId, thread: e.channel, from: agentOf(s), to: peer, by: s, byEnd: e.n, read: false })),
+        all {
+          messages' = messages.union(Set({ id: nextId, thread: e.channel, from: agentOf(s), to: e.peer, by: s, byEnd: e.n, read: false })),
           ends' = ends.map(f => if (endFor(ends, e.channel, agentOf(s), s).contains(f)) { ...f, sent: f.sent.union(Set(nextId)) } else f),
           nextId' = nextId + 1,
           answer' = "sent",
@@ -258,7 +231,7 @@ module channels {
     },
   }
 
-  action command = any { create, start, post, arrive, connect, send, read, reply }
+  action command = any { start, post, arrive, connect, send, read, reply }
 
   action step = all { steps < STEPS, steps' = steps + 1, command }
 
@@ -277,6 +250,9 @@ module channels {
   val aSessionsMessageIsOnAnEndOfItsAgent = messages.forall(m =>
     m.by == "" or ends.exists(e => e.channel == m.thread and e.agent == m.from))
 
+  // A channel opens with its first message, so each end has one on its channel.
+  val everyEndHasAMessage = ends.forall(e => messages.exists(m => m.thread == e.channel))
+
   val twoEndsTwoSessions = CHANNELS.indices().forall(i => {
     val owned = ends.filter(e => e.channel == CHANNELS[i])
     and { owned.size() <= 2, AGENTS.forall(a => endsOf(ends, CHANNELS[i], a).size() <= 1 or endsOf(ends, CHANNELS[i], a).map(e => e.session).size() == 2) }
@@ -290,6 +266,7 @@ module channels {
     neverItsOwn,
     everyMessageHasAReader,
     aSessionsMessageIsOnAnEndOfItsAgent,
+    everyEndHasAMessage,
     twoEndsTwoSessions,
     threadKeptToTwoAgents,
   }

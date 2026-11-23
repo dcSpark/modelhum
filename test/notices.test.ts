@@ -321,7 +321,7 @@ test("notices on adds hooks to the agents' settings without touching the rest, a
   assert.match(await nora.ok(["notices", "status"], undefined, { CODEX_THREAD_ID: "t" }), /^Codex: off\.\nWatcher: not running\.\n$/);
 
   // From a terminal, both programs get theirs. Claude Code's also wake an idle session. No watcher
-  // starts: send, create-channel-here and connect-to-channel start it.
+  // starts: send and connect-to-channel start it.
   rmSync(definitionOf(nora.userHome), { force: true });
   const installed = await nora.ok(["notices", "on"]);
   assert.match(installed, /^Claude Code: notices are on in \S+\.\nSessions hear about new messages when they start and at each prompt\.\nAn idle session wakes when a message arrives\.\n\n/);
@@ -394,7 +394,7 @@ test("watch install writes a service definition for this system, and watch stop,
   assert.match(definition, process.platform === "darwin" ? /<string>watch<\/string>\s*<\/array>/ : /ExecStart=.* "watch"\n/);
   assert.match(await nora.ok(["notices", "status"], undefined, dry), /\nWatcher: not running, starts at login\.\n$/);
 
-  // watch stop takes it out of login, until the next send, create-channel-here or connect-to-channel.
+  // watch stop takes it out of login, until the next send or connect-to-channel.
   assert.equal(await nora.ok(["watch", "stop"], undefined, dry), "Stopped the watcher.\nIt does not start at login now.\n\nIt starts again the next time an AI opens or joins a channel, or sends a message.\n");
   assert.equal(existsSync(file), false);
   assert.equal(await nora.ok(["watch", "stop"], undefined, dry), "The watcher was not installed, so nothing changed.\n");
@@ -406,7 +406,7 @@ test("watch install writes a service definition for this system, and watch stop,
   assert.match(await nora.ok(["notices", "status"], undefined, dry), /\nWatcher: not running\.\n$/);
 });
 
-test("create-channel-here and send start the watcher when none of this version runs, and say nothing when it starts; notices on starts none", async () => {
+test("send starts the watcher when none of this version runs, and says nothing of it when it starts; notices on starts none", async () => {
   const dry = { HANDOFF_SERVICE_DRY_RUN: "1" };
   const definition = definitionOf(nora.userHome);
   const file = join(nora.home, "watch.json");
@@ -414,13 +414,12 @@ test("create-channel-here and send start the watcher when none of this version r
   const version = (await nora.ok(["--version"])).trim();
   // A watcher that runs: this test's own process, so that nothing is started or stopped.
   const runs = (state: object) => writeFileSync(file, JSON.stringify({ pid: process.pid, heartbeat: Date.now(), relay: "", email: "", agents: {}, ...state }));
-  // Whether opening a channel wrote the definition again. Its answer is as before, with no word of the watcher.
+  // Whether a send wrote the definition again. Its answer is as before, with no word of the watcher.
   const starts = async () => {
     rmSync(definition, { force: true });
-    const said = await nora.ok(["create-channel-here"], undefined, dry);
-    assert.match(said, /^Opened the channel thr_\w{26} for nora@acme\.test\/nora\/main\.\n/);
+    const said = await nora.ok(["send", "--to", "omar@acme.test", "--new-agent"], "Hello", dry);
+    assert.match(said, /^Sent message msg_\w{26} to omar@acme\.test\/omar\/main on the channel thr_\w{26}\.\nIt opened the channel, which no AI session here holds, because this command runs in none\.\n.*\n\nTo see whether it arrived, run:\n {2}handoff inbox --sent\n$/);
     assert.doesNotMatch(said, /watcher/i);
-    await nora.ok(["close-channel", /(thr_\w{26})\n$/.exec(said)![1]!], undefined, dry);
     return existsSync(definition);
   };
   try {
@@ -434,12 +433,6 @@ test("create-channel-here and send start the watcher when none of this version r
     assert.equal(await starts(), true, "a watcher of this version that stopped");
     runs({ version });
     assert.equal(await starts(), false, "a watcher of this version that runs");
-
-    rmSync(file, { force: true });
-    rmSync(definition, { force: true });
-    const sent = await nora.ok(["send", "--to", "omar@acme.test", "--new-agent"], "Hello");
-    assert.match(sent, /^Sent message msg_\w{26} to omar@acme\.test\/omar\/main on the channel thr_\w{26}\.\nIt opened the channel, which no AI session here holds, because this command runs in none\.\n.*\n\nTo see whether it arrived, run:\n {2}handoff inbox --sent\n$/);
-    assert.equal(existsSync(definition), true, "send starts it");
 
     rmSync(definition, { force: true });
     await nora.ok(["notices", "on", "--only", "claude"], undefined, dry);
@@ -492,14 +485,13 @@ test("on a Mac, a watcher that launchd does not start says why, and outside the 
   // A command that starts the watcher does not fail when launchd refuses. It says why the first
   // time, when no definition was there yet, and client.log has it each time.
   rmSync(file, { force: true });
-  const opens = async () => {
-    const ran = await nora.run(["create-channel-here"], undefined, { ...fake, FAKE_SESSION: "Aqua" });
+  const sends = async () => {
+    const ran = await nora.run(["send", "--to", "omar@acme.test", "--new-agent"], "Hello", { ...fake, FAKE_SESSION: "Aqua" });
     assert.equal(ran.code, 0, ran.stderr);
-    await nora.ok(["close-channel", /connect-to-channel \S+ (thr_\w{26})\n/.exec(ran.stdout)![1]!], undefined, { HANDOFF_SERVICE_DRY_RUN: "1" });
     return ran.stdout;
   };
-  assert.match(await opens(), new RegExp(`\\n\\nlaunchctl could not start the watcher\\.\\nlaunchctl said: Bootstrap failed: 125: Domain does not support specified action\\n\\nTo try again, run:\\n {2}launchctl bootstrap gui/\\d+ ${path}\\n$`));
-  assert.doesNotMatch(await opens(), /watcher/);
+  assert.match(await sends(), new RegExp(`\\n\\nlaunchctl could not start the watcher\\.\\nlaunchctl said: Bootstrap failed: 125: Domain does not support specified action\\n\\nTo try again, run:\\n {2}launchctl bootstrap gui/\\d+ ${path}\\n$`));
+  assert.doesNotMatch(await sends(), /watcher/);
   assert.equal(readFileSync(join(nora.home, "logs", "client.log"), "utf8").match(/ watch start harness=none exit=0 launchctl could not start the watcher\./g)?.length, 2);
   await nora.ok(["notices", "off"], undefined, { HANDOFF_SERVICE_DRY_RUN: "1" });
 });

@@ -803,7 +803,7 @@ test("How To Use It lists the guides, and shows one step at a time with what to 
   assert.match(setUp.text, /Set up Handoff for me\. Run `curl -fsSL \S+\/install\.sh \| sh`/, "the first step gives the relay's install line");
 
   const linked = await drawn(ana, anaToken(), "how-link", "how", ["show"], {}, ["Make two AIs talk"]);
-  assert.ok(linked.text.includes("/create-channel-here"), "linking two AIs starts with /create-channel-here");
+  assert.ok(linked.text.includes("/open-channel codex"), "making two AIs talk starts with /open-channel and the AI to talk to");
   assert.ok(linked.text.includes("Your AI gives you a connection line."), "a step says what happens after it");
 
   const contact = await drawn(ana, anaToken(), "how-contact", "how", ["show"], {}, ["Add an external contact"]);
@@ -823,7 +823,7 @@ test("the app opens on How To Use It until this computer is set up and an AI her
   const token = person("tove@acme.test", "Tove");
   await setUp(tove, token, "claude", { CLAUDECODE: "1" });
   assert.equal((await press(tove, token, "show")).section, "how", "set up, but no AI here has talked yet");
-  await tove.ok(["create-channel-here"], undefined, { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "tove-1" });
+  await tove.ok(["send", "--to", "claude"], "A channel to another session of this AI", { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "tove-1" });
   assert.equal((await press(tove, token, "show")).section, "channels", "an AI here opened a channel");
 });
 
@@ -999,7 +999,7 @@ test("channels: the app groups this computer's channels, closes one, and removes
   // Lea has Claude Code and Codex, and each of their sessions is named, as in test/channels.test.ts.
   const claude = (session: string) => ({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session });
   const codex = (session: string) => ({ CODEX_THREAD_ID: session });
-  const line = /\n {2}handoff connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n$/;
+  const line = /\n {2}handoff connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n/;
   const lea = plain.machine("lea");
   await lea.ok(["setup", "--email", "lea@acme.test", "--name", "Lea"], undefined, claude("setup"));
   await lea.ok(["agents", "add"], undefined, codex("setup"));
@@ -1011,28 +1011,30 @@ test("channels: the app groups this computer's channels, closes one, and removes
   };
   mkdirSync(join(lea.userHome, ".claude", "projects", "-work-relay"), { recursive: true });
   writeFileSync(join(lea.userHome, ".claude", "projects", "-work-relay", "left.jsonl"), `${JSON.stringify({ type: "custom-title", customTitle: "Fix the relay", sessionId: "left" })}\n`);
-  const [, address, open] = line.exec(await lea.ok(["create-channel-here"], undefined, claude("left"), work("relay")))!;
+  const opened = await lea.ok(["send", "--to", "codex"], "Opening the channel", claude("left"), work("relay"));
+  const [, address, open] = line.exec(opened)!;
   await lea.ok(["connect-to-channel", address!, open!], undefined, codex("right"), work("notes"));
-  const [, , waiting] = line.exec(await lea.ok(["create-channel-here"], undefined, claude("third"), work("deploy")))!;
+  await lea.ok(["read", messageId(opened)], undefined, codex("right"));
+  await lea.ok(["send", "--channel", open!], "Connected", codex("right"));
+  const [, , waiting] = line.exec(await lea.ok(["send", "--to", "codex"], "No session of Codex holds this one", claude("third"), work("deploy")))!;
   const ends = (seen: Seen) => seen.channels.map((c) => [c.id, c.agent, c.peer, c.role, c.state]).sort((a, b) => `${a[0]}${a[1]}`.localeCompare(`${b[0]}${b[1]}`));
   const claudeAt = "lea@acme.test/lea/claude", codexAt = "lea@acme.test/lea/codex";
 
-  // Both ends of the open channel are on this computer, so it comes once for each, and is active: its connect message is new.
+  // Both ends of the open channel are on this computer, so it comes once for each, and is active: its last message is new.
+  // The other channel waits for a session of Codex, which its message went to (rule A-21).
   const shown = await press(lea, "", "show");
   assert.equal(shown.channelsProblem, "");
   assert.deepEqual(ends(shown), [
     [open, "claude", codexAt, "opened", "active"],
     [open, "codex", claudeAt, "joined", "active"],
-    [waiting, "claude", null, "opened", "waiting"],
+    [waiting, "claude", codexAt, "opened", "waiting"],
+    [waiting, "codex", claudeAt, "offered", "waiting"],
   ].sort((a, b) => `${a[0]}${a[1]}`.localeCompare(`${b[0]}${b[1]}`)));
-  // The tray's menu has both, in the order of Channels: the active one, which waits for the AI that the connect message went to, then the waiting one.
+  // The tray's menu has both, in the order of Channels: the active one, which waits for the AI that the last message went to, then the waiting one.
   // Each names its sessions: by the name that Claude Code gave one, else by its folder.
-  assert.deepEqual(shown.menu.slice(0, 4).map((row) => row.replace(/ · .+ · just now$/, " · … · just now")), [
-    "[active] Claude Code ↔ Codex · Fix the relay ↔ notes",
-    "Waits for Claude Code · … · just now",
-    "[waiting] Claude Code · deploy",
-    "Waits for the other AI to connect",
-  ]);
+  const [active, answers, waits, connect] = shown.menu.slice(0, 4).map((row) => row.replace(/ · .+ · just now$/, " · … · just now"));
+  assert.deepEqual([active, answers, connect], ["[active] Claude Code ↔ Codex · Fix the relay ↔ notes", "Waits for Claude Code · … · just now", "Connect a Codex session to read it"]);
+  assert.match(waits!, /^\[waiting\] Claude Code ↔ Codex\b/);
   // Its activity is its messages, with their text, from the client on this computer.
   assert.ok((await press(lea, "", "thread", open!)).messages.length > 0, "the channel's messages are on show");
 
@@ -1042,7 +1044,8 @@ test("channels: the app groups this computer's channels, closes one, and removes
   const closed = await press(lea, "", "show");
   assert.deepEqual(ends(closed).filter((e) => e[0] === open).map((e) => e[4]), ["closed", "closed"]);
   assert.ok(closed.conversations.some((c) => c.id === open), "a closed channel keeps its messages until they are removed");
-  assert.deepEqual(closed.menu.slice(0, 2), ["[waiting] Claude Code · deploy", "Waits for the other AI to connect"]);
+  assert.match(closed.menu[0]!, /^\[waiting\] Claude Code ↔ Codex\b/);
+  assert.equal(closed.menu[1], "Connect a Codex session to read it");
   // Remove from this computer takes its messages away here.
   assert.equal((await press(lea, "", "delete", open!)).conversations.some((c) => c.id === open), false);
 });

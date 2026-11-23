@@ -415,7 +415,7 @@ test("channels: only the two agents that connected a channel send on it, also af
   assert.deepEqual(await refused(post(carol, "ana@acme.test", "join", { thread })), [409, "thread_taken"]);
   const unknown = await post(ana, "bob@acme.test", "resume", { thread: newId("thr") });
   assert.deepEqual([unknown.status, unknown.body.error], [409, "channel_expired"]);
-  assert.match(textField(unknown.body.detail), /create-channel-here/);
+  assert.match(textField(unknown.body.detail), /handoff send --to/);
 });
 
 test("messages: a note to yourself needs no contact", async () => {

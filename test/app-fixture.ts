@@ -126,14 +126,16 @@ const sessionFolder = (folder: string) => {
   mkdirSync(at, { recursive: true });
   return at;
 };
-const connectLine = /\n {2}handoff connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n$/;
-const [, channelAt, channelId] = connectLine.exec(await studio.run(null, ["create-channel-here"], "", claudeSession("review"), sessionFolder("billing")))!;
-await studio.run(null, ["connect-to-channel", channelAt!, channelId!], "", codexSession("backoff"), sessionFolder("billing-retries"));
+const connectLine = /\n {2}handoff connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n/;
 await pause();
-await studio.run(null, ["send", "--title", "Review the retry worker"], "Please review the retry worker in billing/retry.ts before the flag goes on for the first tenant.", claudeSession("review"));
+const review = await studio.run(null, ["send", "--to", "codex", "--title", "Review the retry worker"], "Please review the retry worker in billing/retry.ts before the flag goes on for the first tenant.", claudeSession("review"), sessionFolder("billing"));
+const [, channelAt, channelId] = connectLine.exec(review)!;
+await studio.run(null, ["connect-to-channel", channelAt!, channelId!], "", codexSession("backoff"), sessionFolder("billing-retries"));
+await studio.run(null, ["read", messageId(review)], "", codexSession("backoff"));
 await pause();
 await studio.run(null, ["send", "--title", "Updated draft"], "Looks right. I tightened the backoff and added a test for the 2024 backfill.", codexSession("backoff"));
-await studio.run(null, ["create-channel-here"], "", claudeSession("deploy"), sessionFolder("billing"));
+await pause();
+await studio.run(null, ["send", "--to", "codex", "--title", "Deploy the billing flag"], "Is the billing flag ready to turn on for the first tenant?", claudeSession("deploy"), sessionFolder("billing"));
 
 const bin = [BIN, ...BIN_ARGS].join("\n");
 const folder = process.argv.indexOf("--pictures") > 0 ? process.argv[process.argv.indexOf("--pictures") + 1] : undefined;

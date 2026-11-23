@@ -362,7 +362,7 @@ async function channelsOf(configs: Config[], seen: Seen[]): Promise<ChannelInfo[
     const { channels } = await api<{ channels: { thread: string; closesAt: number | null }[] }>(config.relay, "GET", "/v1/channels", { token: config.token });
     for (const c of channels) closing.set(c.thread, c.closesAt);
   }
-  const held = loadEnds().filter((end) => !end.joining);
+  const held = loadEnds();
   const offered = new Map<string, ChannelInfo>();
   for (const s of seen) {
     const config = s.one.reader;

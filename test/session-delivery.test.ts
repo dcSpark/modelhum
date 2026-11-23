@@ -4,10 +4,10 @@ import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
 import { newId } from "../client/src/seal.ts";
-import { joinWith, messageId, relayAndMachines, until } from "./harness.ts";
-import { lyingRelay } from "./lying-relay.ts";
+import { joinWith, messageId, relayAndMachines, threadId, until } from "./harness.ts";
 
 const { machine, relay, server } = relayAndMachines();
+type Machine = ReturnType<typeof machine>;
 const claude = (session: string) => ({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session });
 const codex = (session: string) => ({ CODEX_THREAD_ID: session });
 const left = claude("left");
@@ -30,9 +30,9 @@ test("the reader sees direct mail behind a whole page of another session's chann
   const m = await programs("pages");
   // An older client's message, in a conversation that is no channel, is for any session (rule A-21).
   const direct = await m.sendRaw("codex", "pages@example.test/pages/claude", { body: "For any session" });
-  const [address, channel] = line(await m.ok(["create-channel-here"], undefined, left));
+  const [address, channel] = line(await m.ok(["send", "--to", "codex"], "Opening the channel", left));
   await m.ok(["connect-to-channel", address, channel], undefined, right);
-  for (let i = 1; i < 50; i++) await m.ok(["send"], "Channel message " + i, right);
+  for (let i = 1; i <= 50; i++) await m.ok(["send"], "Channel message " + i, right);
 
   await m.ok(["watch", "--once"]);
   const notice = await m.ok(["notice", "hook", "--harness", "claude"], JSON.stringify({ session_id: "other", hook_event_name: "UserPromptSubmit" }));
@@ -49,7 +49,7 @@ test("the reader sees direct mail behind a whole page of another session's chann
 
 test("channels and their session visibility follow a local agent rename", async () => {
   const m = await programs("names");
-  const [address, channel] = line(await m.ok(["create-channel-here"], undefined, left));
+  const [address, channel] = line(await m.ok(["send", "--to", "codex"], "Opening the channel", left));
   await m.ok(["connect-to-channel", address, channel], undefined, right);
   const text = messageId(await m.ok(["send"], "Message before rename", right));
   await m.ok(["agents", "rename", "claude", "reviewer"], undefined, left);
@@ -66,9 +66,10 @@ test("channels and their session visibility follow a local agent rename", async 
 test("on a self-channel the sender of more than 100 messages still sees none of its own", async () => {
   const m = machine("ledger");
   await m.ok(["setup", "--email", "ledger@example.test"], undefined, left);
-  const [address, channel] = line(await m.ok(["create-channel-here"], undefined, left));
+  const opened = await m.ok(["send", "--to", "claude"], "Message 0", left);
+  const [address, channel] = line(opened);
   await m.ok(["connect-to-channel", address, channel], undefined, other);
-  const first = messageId(await m.ok(["send"], "Message 0", left));
+  const first = messageId(opened);
   for (let i = 1; i <= 100; i++) await m.ok(["send"], "Message " + i, left);
   assert.equal((await m.run(["read", first], undefined, left)).code, 3);
   assert.match(await m.ok(["inbox"], undefined, other), new RegExp(first));
@@ -77,11 +78,11 @@ test("on a self-channel the sender of more than 100 messages still sees none of 
 test("both sessions of a self-channel see a reply that a terminal sends on it", async () => {
   const m = machine("terminal");
   await m.ok(["setup", "--email", "terminal@example.test"], undefined, left);
-  const [address, channel] = line(await m.ok(["create-channel-here"], undefined, left));
+  const opened = await m.ok(["send", "--to", "claude"], "Opening the channel", left);
+  const [address, channel] = line(opened);
   await m.ok(["connect-to-channel", address, channel], undefined, other);
-  const joined = messageId(await m.ok(["inbox", "--sent"]));
-  await m.ok(["read", joined], undefined, left);
-  const sent = await m.ok(["send", "--re", joined], "From the terminal");
+  await m.ok(["read", messageId(opened)], undefined, other);
+  const sent = await m.ok(["send", "--re", messageId(opened)], "From the terminal");
   assert.match(sent, new RegExp("in thread " + channel));
   const reply = messageId(sent);
   await m.ok(["watch", "--once"]);
@@ -95,7 +96,7 @@ test("both sessions of a self-channel see a reply that a terminal sends on it", 
 test("an end forgets the ids of its messages that the relay no longer keeps", async () => {
   const m = machine("forget");
   await m.ok(["setup", "--email", "forget@example.test"], undefined, left);
-  const [address, channel] = line(await m.ok(["create-channel-here"], undefined, left));
+  const [address, channel] = line(await m.ok(["send", "--to", "claude"], "Opening the channel", left));
   await m.ok(["connect-to-channel", address, channel], undefined, other);
   const file = join(m.home, "channels.json");
   const sentIds = () => (JSON.parse(readFileSync(file, "utf8")) as { sent: string[] }[]).flatMap((end) => end.sent);
@@ -108,37 +109,43 @@ test("an end forgets the ids of its messages that the relay no longer keeps", as
   assert.ok(sentIds().includes(kept));
 });
 
-test("retrying a join after losing its committed response finishes the same connection", async (t) => {
-  const proxy = lyingRelay();
-  await proxy.start(relay.url);
-  t.after(() => proxy.stop());
-  const m = await programs("retry", proxy.url);
-  const args = ["connect-to-channel", ...line(await m.ok(["create-channel-here"], undefined, left))];
-  let sends = 0;
-  proxy.lie({ post(req, answer) {
-    if (req.method === "POST" && req.path === "/v1/messages" && ++sends === 1) return undefined;
-    return answer;
-  } });
-  assert.equal((await m.run(args, undefined, right)).code, 2);
-  const first = messageId(await m.ok(["inbox", "--sent"], undefined, right));
-  await m.ok(args, undefined, right);
-  assert.match(await m.ok(["status"], undefined, right), new RegExp(args[2]!));
+/**
+ * Writes the ends that an earlier client left when the relay's answer to a session's join message
+ * was lost: the opener's end, which had heard of no message yet, and the end that waited for that answer.
+ */
+function lostJoin(m: Machine, channel: string, opener: { agent: string; session: string }, joiner: { agent: string; session: string; peer: string; message: string }) {
+  const owner = (agent: string) => m.config().agents[agent]!.keys.sign.public;
+  const at = Date.now();
+  writeFileSync(join(m.home, "channels.json"), JSON.stringify([
+    { channel, owner: owner(opener.agent), session: opener.session, peer: null, last: null, lastAt: 0, at, sent: [], role: "opened" },
+    { channel, owner: owner(joiner.agent), session: joiner.session, peer: joiner.peer, last: joiner.message, lastAt: 0, at, sent: [joiner.message], joining: true, role: "joined" },
+  ]));
+}
+
+test("A-21: the same line takes again the end that an earlier client wrote while it sent a join message, and sends nothing", async () => {
+  const m = await programs("retry");
+  // The join message that an earlier client sent from Codex to the channel that Claude Code opened.
+  const sent = await m.ok(["send", "--to", "claude"], "Connected to the channel", right);
+  const address = "retry@example.test/retry/claude";
+  const id = threadId(sent);
+  const first = messageId(sent);
+  lostJoin(m, id, { agent: "claude", session: "left" }, { agent: "codex", session: "right", peer: address, message: first });
+  assert.match(await m.ok(["connect-to-channel", address, id], undefined, right), new RegExp(`^Connected to the channel ${id}, with ${address}\\.\\n`));
+  assert.match(await m.ok(["status"], undefined, right), new RegExp(id));
   assert.equal((await m.ok(["inbox", "--sent"], undefined, right)).match(/msg_\w+/g)?.length, 1);
   assert.match(await m.ok(["send"], "A follow-up after reconnect", right), /on the channel/);
   assert.match(await m.ok(["inbox"], undefined, left), new RegExp("re " + first));
 });
 
-test("recovering a self-channel join from a third session asks which end to take over", async (t) => {
-  const proxy = lyingRelay();
-  await proxy.start(relay.url);
-  t.after(() => proxy.stop());
+test("A-21: on a channel to itself, the same line takes again the end that an earlier client wrote while it sent a join message, and a third session is asked which end to take over", async () => {
   const m = machine("retry-self");
-  await m.ok(["setup", "--email", "self@example.test", "--relay", proxy.url], undefined, left);
-  const [address, id] = line(await m.ok(["create-channel-here"], undefined, left));
+  await m.ok(["setup", "--email", "self@example.test"], undefined, left);
+  // The join message that an earlier client sent from the other session to the channel that this agent opened.
+  const sent = await m.ok(["send", "--to", "claude"], "Connected to the channel", other);
+  const [address, id] = line(sent);
+  lostJoin(m, id, { agent: "claude", session: "left" }, { agent: "claude", session: "other", peer: address, message: messageId(sent) });
   const args = ["connect-to-channel", address, id];
-  proxy.lie({ post: (req, answer) => req.path === "/v1/messages" ? undefined : answer });
-  assert.equal((await m.run(args, undefined, other)).code, 2);
-  proxy.honest();
+  assert.match(await m.ok(args, undefined, other), new RegExp(`^Connected to the channel ${id}, with another session of this agent\\.\\n`));
   const third = claude("third");
   const resumed = await m.run(args, undefined, third);
   assert.equal(resumed.code, 3);
