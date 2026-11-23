@@ -72,6 +72,26 @@ test("A-21: a wait for a channel ends only for a message on it, and only in the 
   assert.match(elsewhere.stderr, new RegExp(`this session holds no channel ${id}\\.\\n\\nTo list the channels of this session, run:\\n  handoff status\\n$`));
 });
 
+test("the channel wait that Codex starts over SSH receives a reply after a quiet interval", { timeout: 20_000 }, async (t) => {
+  const m = await claudeAndCodex("birch");
+  const peer = claude("sender");
+  const receiver = { ...codex("receiver"), SSH_CONNECTION: "127.0.0.1 12345 127.0.0.1 22" };
+  const id = await channel(m, peer, receiver);
+  const sent = await m.ok(["send"], "Tell me when you finish.", receiver);
+  const command = /^ {2}handoff (inbox .+ --channel \S+)$/m.exec(sent)?.[1];
+  assert.ok(command, sent);
+  const args = command.replace(/ --wait [0-9]+/, "").split(" ");
+  const waiting = m.start([...args, "--wait", "1"], undefined, receiver);
+  t.after(() => waiting.stop().then(() => {}));
+  if (relay.sockets() !== null) await until(() => relay.sockets() === 1, "Codex to listen on the local relay");
+  await sleep(2200);
+  const reply = messageId(await m.ok(["send", "--channel", id], "The work is complete.", peer));
+  const result = await waiting.done;
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(/^ {2}(msg_\w{26})  from /m.exec(result.stdout)?.[1], reply, result.stdout);
+  assert.equal(wrapped(await m.ok(["read", reply], undefined, receiver)), "The work is complete.");
+});
+
 async function channel(m: Machine, opener: Record<string, string>, joiner: Record<string, string>): Promise<string> {
   const [, address, id] = LINE.exec(await m.ok(["create-channel-here"], undefined, opener))!;
   await m.ok(["connect-to-channel", address!, id!], undefined, joiner);
