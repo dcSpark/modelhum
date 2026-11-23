@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { AppModel, channelList, findChannel, isOlder, menuLines, menuList, sideAI } from "../app/src/model.ts";
+import { AppModel, channelList, channelMine, closeVerb, findChannel, isOlder, menuLines, menuList, sideAI } from "../app/src/model.ts";
 import type { ChannelEnd, ClientStatus, Conversation, JoinRequest, Side } from "../app/src/types.ts";
 import type { Tray } from "../app/src/backend.ts";
 import { doInNode, fakeClerk, standIn, windowBuilt, windowServer, type WindowServer } from "./app-backend.ts";
@@ -473,9 +473,9 @@ test("conversations: the app shows what this computer's agents exchanged, decryp
     ["Bob Lee", 2, 1, "", "They were migrated by hand.", false],
   ]);
   assert.equal(seen.unread, 3);
-  // Ana's message to Bob opened a channel, which Claude Code holds, so the menu lists it with the channels.
-  // Her message to Codex opened one too, which waits for a session of Codex. Bob's held message came as an
-  // older client's, and it waits for a session of Claude Code too. Nothing a held message's sender wrote shows.
+  // Each conversation is a channel, so the menu lists them all with the channels. Ana's message to Bob opened one,
+  // which Claude Code holds. Her message to Codex opened one, which waits for a session of Codex. Bob's held message
+  // came as an older client's, and it waits for a session of Claude Code. Nothing a held message's sender wrote shows.
   assert.deepEqual(seen.menu.slice(0, 6).map((line) => line.replace(/ · (now|just now|\d+[mhd]|\d+[mhd] ago)$/, " · <age>")), [
     "[active] Claude Code ↔ main · ana ↔ bob · Bob Lee",
     "Waits for Claude Code · They were migrated by hand. · <age>",
@@ -484,6 +484,8 @@ test("conversations: the app shows what this computer's agents exchanged, decryp
     "[waiting] Claude Code ↔ Codex",
     "Connect a Codex session to read it",
   ]);
+  assert.ok(!seen.menu.includes("Unread"), "the menu has no group of conversations outside channels");
+
   const thread = await press(ana, "", "thread", seen.conversations[2]!.id);
   assert.deepEqual(thread.messages.map((m) => [m.from, m.to, m.title, m.text, m.incoming, m.encrypted, m.held]), [
     ["ana@acme.test/ana/claude", "bob@acme.test/bob/main", "Backfill", text, false, true, ""],
@@ -659,8 +661,8 @@ test("the tray's menu: each channel that is not closed has a row with its dot an
   const side = (email: string, name: string | null, device: string, agent: string): Side => ({ email, name, device, agent, address: `${email}/${device}/${agent}`, verified: true });
   const [claude, codex, grok, bob] = [side("ana@acme.test", "Ana", "studio", "claude"), side("ana@acme.test", "Ana", "studio", "codex"), side("ana@acme.test", "Ana", "vm", "grok"), side("bob@acme.test", "Bob Lee", "laptop", "main")];
   const programs = new Map([claude, codex, grok].map((s) => [s.address, s.agent!]));
-  const conversation = (id: string, channel: boolean, unread: number, at: number, from: Side, to: Side, title: string, text: string): Conversation => ({
-    id, messages: 3, unread, channel, started: at - hour,
+  const conversation = (id: string, unread: number, at: number, from: Side, to: Side, title: string, text: string): Conversation => ({
+    id, messages: 3, unread, started: at - hour,
     last: { id: `msg_${id}`, thread: id, at, state: "delivered", from, to, incoming: to.email === "ana@acme.test", encrypted: true, client: "dev", content: { title, text } },
   });
   const end = (id: string, mine: Side, peer: Side | null, role: "opened" | "joined", opened: number, closed = false, held: { session?: string; folder?: string } = {}): ChannelEnd => ({
@@ -685,11 +687,10 @@ test("the tray's menu: each channel that is not closed has a row with its dot an
     end("thr_c", claude, codex, "opened", now - hour, true),
   ];
   const conversations = [
-    conversation("thr_1", true, 1, now - 31 * minute, codex, claude, "Review notes", "/Users/ana/src/app/model.ts\nwith the second half"),
-    conversation("thr_2", true, 0, now - 2 * day - hour, grok, claude, "", "Can we move the retries out of the loop before Friday?"),
+    conversation("thr_1", 1, now - 31 * minute, codex, claude, "Review notes", "/Users/ana/src/app/model.ts\nwith the second half"),
+    conversation("thr_2", 0, now - 2 * day - hour, grok, claude, "", "Can we move the retries out of the loop before Friday?"),
     // Closed a minute ago, with a message from just before: the menu leaves it out.
-    conversation("thr_c", true, 0, now - 2 * minute, codex, claude, "Last word", ""),
-    conversation("thr_5", false, 1, now - 3 * minute, bob, claude, "", "Not a channel"),
+    conversation("thr_c", 0, now - 2 * minute, codex, claude, "Last word", ""),
   ];
   const list = menu(ends, conversations);
   assert.deepEqual(menuLines(list), [
@@ -699,8 +700,6 @@ test("the tray's menu: each channel that is not closed has a row with its dot an
     "Waits for the other AI to connect",
     "[idle] Grok ↔ Claude Code · vm ↔ studio",
     "Idle · Can we move the retries out of… · 2d ago",
-    "Unread",
-    "Bob Lee: Not a channel · 3m",
     "vm wants to join · Approve in Handoff…",
     "kit wants to join · Approve on the computer that made the line",
   ]);
@@ -710,7 +709,7 @@ test("the tray's menu: each channel that is not closed has a row with its dot an
   // Two more: one with another person's AI, which waits for it, and one idle for nine days. Three show, active first, newest first.
   const more = menu(
     [...ends, end("thr_3", claude, bob, "opened", now - 20 * minute), end("thr_4", codex, grok, "opened", now - 10 * day)],
-    [...conversations, conversation("thr_3", true, 0, now - 10 * 1000, claude, bob, "", "Done"), conversation("thr_4", true, 0, now - 9 * day, grok, codex, "Old", "")],
+    [...conversations, conversation("thr_3", 0, now - 10 * 1000, claude, bob, "", "Done"), conversation("thr_4", 0, now - 9 * day, grok, codex, "Old", "")],
   );
   assert.deepEqual(menuLines(more).slice(0, 7), [
     "[active] Claude Code ↔ main · studio ↔ laptop · Bob Lee",
@@ -731,7 +730,7 @@ test("Channels and the tray: a channel that another person's message opened wait
   const line = `handoff connect-to-channel ${bob.address} thr_o`;
   const offered: ChannelEnd = { id: "thr_o", agent: "codex", address: codex.address, peer: bob.address, role: "offered", opened: now - 5 * minute, closesAt: null, closed: false, line, session: null, folder: null };
   const conversation: Conversation = {
-    id: "thr_o", messages: 1, unread: 1, channel: true, started: now - 5 * minute,
+    id: "thr_o", messages: 1, unread: 1, started: now - 5 * minute,
     last: { id: "msg_o", thread: "thr_o", at: now - 5 * minute, state: "delivered", from: bob, to: codex, incoming: true, encrypted: true, client: "dev", content: { title: "Retry worker", text: "Can you review it?" } },
   };
   const list = channelList([offered], [conversation], new Map([[codex.address, "codex"]]), now);
@@ -746,6 +745,28 @@ test("Channels and the tray: a channel that another person's message opened wait
   const waiting: ChannelEnd = { ...opened, agent: "codex", address: codex.address, peer: claude.address, role: "offered", line: `handoff connect-to-channel ${claude.address} thr_h`, session: null };
   const own = findChannel(channelList([opened, waiting], [], new Map([[claude.address, "claude"], [codex.address, "codex"]]), now), "thr_h")!;
   assert.deepEqual([own.state, own.offered, own.held, own.openedHere, own.line], ["waiting", true, true, true, waiting.line]);
+
+  // Claude Code wrote to Codex from a terminal, and a Codex session took its end. Codex's session holds the only end here, so it leaves the channel.
+  const sentHere: ChannelEnd = { ...opened, id: "thr_s", role: "sent", session: null };
+  const joinedHere: ChannelEnd = { ...waiting, id: "thr_s", role: "joined", line: null, session: "Review" };
+  const both = findChannel(channelList([joinedHere, sentHere], [], new Map([[claude.address, "claude"], [codex.address, "codex"]]), now), "thr_s")!;
+  assert.deepEqual([sideAI(both.opener), sideAI(channelMine(both)), closeVerb(both)], ["Claude Code", "Codex", "Leave"]);
+
+  // Then Codex answered, so the end of Claude Code waits for a session: its line connects Claude Code, and the menu says so.
+  const answered: ChannelEnd = { ...sentHere, role: "offered", line: `handoff connect-to-channel ${codex.address} thr_s` };
+  const waitsForClaude = findChannel(channelList([joinedHere, answered], [], new Map([[claude.address, "claude"], [codex.address, "codex"]]), now), "thr_s")!;
+  assert.deepEqual([waitsForClaude.state, sideAI(waitsForClaude.waitsHere!), sideAI(channelMine(waitsForClaude))], ["waiting", "Claude Code", "Codex"]);
+  assert.equal(menuLines(menuList({ groups: [{ state: "waiting", items: [waitsForClaude] }] }, [], [], { kind: "unknown" }, now))[1], "Connect a Claude Code session to read it");
+
+  // Claude Code and Codex both wrote from a terminal, so both ends wait for a session: the line connects the AI that the menu names.
+  const codexWaits: ChannelEnd = { ...waiting, id: "thr_t", line: `handoff connect-to-channel ${claude.address} thr_t` };
+  const claudeWaits: ChannelEnd = { ...answered, id: "thr_t", line: `handoff connect-to-channel ${codex.address} thr_t` };
+  for (const ends of [[claudeWaits, codexWaits], [codexWaits, claudeWaits]]) {
+    const twoTerminals = findChannel(channelList(ends, [], new Map([[claude.address, "claude"], [codex.address, "codex"]]), now), "thr_t")!;
+    const connects = ends.find((end) => end.line === twoTerminals.line)!;
+    assert.equal(twoTerminals.waitsHere!.address, connects.address, "the line is the one of the end that waits");
+    assert.equal(menuLines(menuList({ groups: [{ state: "waiting", items: [twoTerminals] }] }, [], [], { kind: "unknown" }, now))[1], `Connect a ${sideAI(twoTerminals.waitsHere!)} session to read it`);
+  }
 });
 
 test("settings: the switches change this computer through the client", { skip }, async () => {

@@ -1,5 +1,5 @@
-// Channels: the channels between AI sessions that this computer's agents hold an end of, grouped
-// by how they stand, and the conversations outside any channel. Handoff is no place to chat, so
+// Channels: the channels between AI sessions of this computer's agents, grouped by how they
+// stand. Each conversation is a channel (rule A-21). Handoff is no place to chat, so
 // the screen is for what is connected, what waits, and what closes. The messages stay reachable
 // as each channel's record of what happened on it.
 //
@@ -17,11 +17,9 @@ import {
   channelsIn,
   closeVerb,
   findChannel,
-  findOutside,
   fromNow,
   headline,
   here,
-  isOwn,
   localMinute,
   messageCount,
   problemText,
@@ -34,15 +32,8 @@ import {
   type AppModel,
 } from "./model.ts";
 import { PROGRAM_ICONS } from "./program-icons.ts";
-import type { Conversation, Message, Side } from "./types.ts";
+import type { Message } from "./types.ts";
 import { Drawn, Empty, Icon, MiddleCut, Pill, Question, Sheet, useContextMenu, useModel, VersionLabel, when } from "./ui.tsx";
-
-/** What the person asked to remove from this computer, while they confirm it. */
-interface Removal {
-  /** The thread id of the closed channel's or the conversation's messages. */
-  id: string;
-  channel: boolean;
-}
 
 export function Channels() {
   const { model, state } = useModel();
@@ -51,7 +42,8 @@ export function Channels() {
   // The channel the person asked to close or leave, while they say when, and while they pick a time.
   const [closing, setClosing] = useState<ChannelItem | null>(null);
   const [closingAt, setClosingAt] = useState<ChannelItem | null>(null);
-  const [removing, setRemoving] = useState<Removal | null>(null);
+  // The thread id of the channel whose messages the person asked to remove from this computer, while they confirm it.
+  const [removing, setRemoving] = useState<string | null>(null);
   const list = model.channelList;
 
   const over = (
@@ -60,9 +52,9 @@ export function Channels() {
       {closingAt && <CloseAtSheet channel={closingAt} close={() => setClosingAt(null)} />}
       {removing && (
         <Question
-          title={removing.channel ? `Remove this channel from ${here(platform)}?` : `Remove this conversation from ${here(platform)}?`}
+          title={`Remove this channel from ${here(platform)}?`}
           text="Unread messages in it are marked read. The other side keeps its copy."
-          confirm={{ title: "Remove", run: () => void model.deleteHere(removing.id) }}
+          confirm={{ title: "Remove", run: () => void model.deleteHere(removing) }}
           danger
           close={() => setRemoving(null)}
         />
@@ -107,7 +99,7 @@ export function Channels() {
 
 // ---- the list ----------------------------------------------------------------------------------
 
-function Groups({ list, closedOpen, toggleClosed, close, remove }: { list: ChannelList; closedOpen: boolean; toggleClosed: () => void; close: (channel: ChannelItem) => void; remove: (removal: Removal) => void }) {
+function Groups({ list, closedOpen, toggleClosed, close, remove }: { list: ChannelList; closedOpen: boolean; toggleClosed: () => void; close: (channel: ChannelItem) => void; remove: (thread: string) => void }) {
   const { state } = useModel();
   const closed = channelsIn(list, "closed");
   const titles = { active: "Active", waiting: "Waiting", idle: "Idle" } as const;
@@ -120,7 +112,7 @@ function Groups({ list, closedOpen, toggleClosed, close, remove }: { list: Chann
           <section key={group} className="channel-group">
             <GroupTitle title={titles[group]} count={items.length} />
             {items.map((channel) => (
-              <ChannelRow key={channel.id} channel={channel} selected={channel.id === state.selectedThread} close={() => close(channel)} remove={() => remove({ id: channel.id, channel: true })} />
+              <ChannelRow key={channel.id} channel={channel} selected={channel.id === state.selectedThread} close={() => close(channel)} remove={() => remove(channel.id)} />
             ))}
           </section>
         );
@@ -132,16 +124,8 @@ function Groups({ list, closedOpen, toggleClosed, close, remove }: { list: Chann
           </button>
           {closedOpen &&
             closed.map((channel) => (
-              <ChannelRow key={channel.id} channel={channel} selected={channel.id === state.selectedThread} close={() => close(channel)} remove={() => remove({ id: channel.id, channel: true })} />
+              <ChannelRow key={channel.id} channel={channel} selected={channel.id === state.selectedThread} close={() => close(channel)} remove={() => remove(channel.id)} />
             ))}
-        </section>
-      )}
-      {list.outside.length > 0 && (
-        <section className="channel-group">
-          <GroupTitle title="Outside channels" />
-          {list.outside.map((conversation) => (
-            <OutsideRow key={conversation.id} conversation={conversation} selected={conversation.id === state.selectedThread} remove={() => remove({ id: conversation.id, channel: false })} />
-          ))}
         </section>
       )}
     </div>
@@ -196,12 +180,10 @@ function ChannelRow({ channel, selected, close, remove }: { channel: ChannelItem
   const context = useContextMenu([
     ...(unreadOf(channel) > 0 ? [{ title: "Mark as read", run: () => void model.markRead(channel.id) }] : []),
     ...(channel.state === "waiting" && channel.line !== null ? [{ title: "Copy connect line", run: () => void copyOrSay(channel.line!, model) }] : []),
-    ...(channel.state === "closed"
-      ? channel.conversation !== null
+    ...(channel.state !== "closed" && channel.held
+      ? [{ title: `${closeVerb(channel)} channel…`, danger: true, run: close }]
+      : channel.conversation !== null
         ? [{ title: `Remove from ${here(model.platform)}…`, danger: true, run: remove }]
-        : []
-      : channel.held
-        ? [{ title: `${closeVerb(channel)} channel…`, danger: true, run: close }]
         : []),
   ]);
   const conversation = channel.conversation;
@@ -291,30 +273,6 @@ function StatusAfter({ channel, now }: { channel: ChannelItem; now: number }) {
   return null;
 }
 
-/** A conversation outside channels, as one line: who sent its newest message to whom, what it is about, and how long ago it came. */
-function OutsideRow({ conversation, selected, remove }: { conversation: Conversation; selected: boolean; remove: () => void }) {
-  const { model } = useModel();
-  const last = conversation.last;
-  const unread = conversation.unread > 0;
-  const context = useContextMenu([...(unread ? [{ title: "Mark as read", run: () => void model.markRead(conversation.id) }] : []), { title: `Remove from ${here(model.platform)}…`, danger: true, run: remove }]);
-  const between = isOwn(last.from, last) && isOwn(last.to, last);
-  return (
-    <>
-      <button type="button" className={`outside-row ${selected ? "on" : ""}`} onClick={() => void model.select(conversation.id)} onContextMenu={context.open}>
-        <span className="tertiary">
-          <Icon name={between ? "agent" : "person"} size={14} />
-        </span>
-        <MiddleCut style={{ fontSize: 13, fontWeight: unread ? 600 : 500, flex: "none", maxWidth: "55%" }} text={`${sideName(last.from, last)} → ${sideName(last.to, last)}`} />
-        <span className="cut small secondary fill" style={{ fontSize: 12 }}>
-          · {headline(last)} · {ago(last.at)}
-        </span>
-        {unread && <span className="dot" style={{ background: "var(--accent)" }} title={`${conversation.unread} unread`} />}
-      </button>
-      {context.menu}
-    </>
-  );
-}
-
 /** Puts text on the clipboard, and says whether it is there. */
 async function copy(text: string): Promise<boolean> {
   try {
@@ -363,15 +321,13 @@ function CopyLine({ line, compact = false }: { line: string; compact?: boolean }
 
 // ---- the one on show ---------------------------------------------------------------------------
 
-function Detail({ list, close, remove }: { list: ChannelList; close: (channel: ChannelItem) => void; remove: (removal: Removal) => void }) {
+function Detail({ list, close, remove }: { list: ChannelList; close: (channel: ChannelItem) => void; remove: (thread: string) => void }) {
   const { state } = useModel();
   const selected = state.selectedThread;
   // The messages of the one on show only, also while another one's are still on their way.
   const messages = state.messages.filter((message) => message.thread === selected);
   const channel = findChannel(list, selected);
-  if (channel) return <ChannelDetail key={channel.id} channel={channel} messages={messages} close={() => close(channel)} remove={() => remove({ id: channel.id, channel: true })} />;
-  const conversation = findOutside(list, selected);
-  if (conversation) return <ConversationDetail key={conversation.id} conversation={conversation} messages={messages} remove={() => remove({ id: conversation.id, channel: false })} />;
+  if (channel) return <ChannelDetail key={channel.id} channel={channel} messages={messages} close={() => close(channel)} remove={() => remove(channel.id)} />;
   return (
     <div className="detail-panel nothing">
       <span className="tertiary">
@@ -477,7 +433,7 @@ function ChannelDetail({ channel, messages, close, remove }: { channel: ChannelI
   const conversation = channel.conversation;
   const word = channel.openedHere ? "Closed" : "Left";
   const facts: Fact[] = [{ label: "Opened", value: ago(channel.opened, now), at: channel.opened }];
-  const waitsHere = channel.offered && channel.state === "waiting" ? channel.joiner : null;
+  const waitsHere = channel.state === "waiting" ? channel.waitsHere : null;
   if (waitsHere !== null) {
     facts.push({ label: "Sent to", value: `${sideAI(waitsHere)} on ${waitsHere.device}` });
     facts.push({ label: "Connected", value: "Not yet", tone: "secondary" });
@@ -532,17 +488,15 @@ function ChannelDetail({ channel, messages, close, remove }: { channel: ChannelI
             Mark as read
           </button>
         )}
-        {channel.state === "closed" ? (
+        {channel.state !== "closed" && channel.held ? (
+          <button type="button" className="button" style={{ background: "var(--danger)" }} onClick={close} title={channel.openedHere ? "Close this channel, now or later" : "Leave this channel, now or later"}>
+            {closeVerb(channel)} channel
+          </button>
+        ) : (
           conversation && (
             <button type="button" className="button quiet row" style={{ gap: 6 }} onClick={remove}>
               <Icon name="trash" size={13} />
               Remove from {here(model.platform)}
-            </button>
-          )
-        ) : (
-          channel.held && (
-            <button type="button" className="button" style={{ background: "var(--danger)" }} onClick={close} title={channel.openedHere ? "Close this channel, now or later" : "Leave this channel, now or later"}>
-              {closeVerb(channel)} channel
             </button>
           )
         )}
@@ -552,56 +506,6 @@ function ChannelDetail({ channel, messages, close, remove }: { channel: ChannelI
         Activity
       </h2>
       <Timeline moments={moments} />
-    </DetailPanel>
-  );
-}
-
-/** A conversation outside channels: its two sides, when it started and was last used, what the person can do with it, and its messages. */
-function ConversationDetail({ conversation, messages, remove }: { conversation: Conversation; messages: Message[]; remove: () => void }) {
-  const { model } = useModel();
-  const now = Date.now();
-  const last = conversation.last;
-  // The other person on the left, and the person's own AI on the right.
-  const sides = [last.from, last.to].sort((a, b) => (isOwn(a, last) === isOwn(b, last) ? a.address.localeCompare(b.address) : isOwn(a, last) ? 1 : -1));
-  const expires = last.at + 30 * 86_400_000;
-  const end = (side: Side) => {
-    const own = isOwn(side, last);
-    const mark = own ? (
-      <ProgramMark program={side.agent ?? ""} size={28} />
-    ) : (
-      <span className="secondary">
-        <Icon name="person" size={28} />
-      </span>
-    );
-    return <EndView mark={mark} name={sideName(side, last)} computer={side.device ?? ""} owner={own ? null : side.email} email={side.email} address={side.address} />;
-  };
-  return (
-    <DetailPanel>
-      <Ends left={end(sides[0]!)} right={end(sides[1]!)} />
-      <Facts
-        facts={[
-          { label: "Started", value: ago(conversation.started, now), at: conversation.started },
-          { label: "Last activity", value: ago(last.at, now), at: last.at },
-          { label: "Expires", value: fromNow(expires, now), at: expires },
-        ]}
-      />
-      <div className="row actions">
-        {conversation.unread > 0 && (
-          <button type="button" className="button quiet row" style={{ gap: 6 }} onClick={() => void model.markRead(conversation.id)}>
-            <Icon name="check" size={13} />
-            Mark as read
-          </button>
-        )}
-        <button type="button" className="button quiet row" style={{ gap: 6 }} onClick={remove}>
-          <Icon name="trash" size={13} />
-          Remove from {here(model.platform)}
-        </button>
-      </div>
-      <div className="divider" />
-      <h2 className="display" style={{ fontSize: 17 }}>
-        Activity
-      </h2>
-      <Timeline moments={messages.map((message) => ({ kind: "message" as const, id: message.id, message }))} />
     </DetailPanel>
   );
 }

@@ -970,8 +970,9 @@ test("P-13: a person at a terminal reads this machine's conversations as plain t
   assert.match(list.stdout, /^\d+ conversations of this machine's agents, newest first:\n/);
   assert.match(list.stdout, new RegExp(`\\n  ${thread}  with bob@acme\\.test/bob/desk \\("bob"\\)  1 message, 1 unread\\n    \\S+  received: "Escape \\]0;pwned test" First line \\[2J\\[31mred\\[0m and a bell last line\\n`));
   assert.match(list.stdout, /\n\nTo show one, run:\n {2}handoff channels <thread-id>\nTo put one away, run one of these:\n {2}handoff channels mark-read <thread-id>\n {2}handoff channels delete <thread-id>\n/);
-  // Each new conversation from Bob opened a channel, which waits for Ana to connect a session, with the line that does it.
-  assert.match(list.stdout, /\n\nChannels \(\d+\):\n(?: {2}thr_\w{26} {2}\S+ ↔ bob@acme\.test\/bob\/\S+ {2}waiting for a session here\n)+\nTo connect an AI session to a channel that waits for one, paste its line into that session:\n(?: {2}handoff connect-to-channel bob@acme\.test\/bob\/\S+ thr_\w{26}\n)+$/);
+  // Each conversation is a channel. One from Bob waits for Ana to connect a session, with the line that does it, and one
+  // that Ana's agent wrote on from a terminal is listed as such.
+  assert.match(list.stdout, /\n\nChannels \(\d+\):\n(?: {2}thr_\w{26} {2}\S+ ↔ bob@acme\.test\/\S+ {2}(?:waiting for a session here|written from a terminal, which no session here holds)\n)+\nTo connect an AI session to a channel that waits for one, paste its line into that session:\n(?: {2}handoff connect-to-channel bob@acme\.test\/bob\/\S+ thr_\w{26}\n)+$/);
 
   const one = await ana.tty(["channels", thread]);
   assert.equal(one.code, 0, one.stdout);

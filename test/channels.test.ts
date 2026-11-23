@@ -41,9 +41,11 @@ test("a channel still sends to its verified peer after the last message expires"
   const next = await computer.ok(["send"], "After expiry", left);
   assert.match(next, new RegExp(`on the channel ${id}`));
   assert.equal(wrapped(await computer.ok(["read", messageId(next)], undefined, right)), "After expiry");
-  // The person's view marks each conversation as a channel: the other one waits for a session of Codex.
-  const listed = (JSON.parse(await computer.ok(["channels", "--json"])) as { conversations: { id: string; channel: boolean; started: number; last: { at: number } }[] }).conversations;
-  assert.deepEqual(listed.map((c) => [c.id === id, c.channel]), [[true, true], [false, true]]);
+  // Each conversation is a channel: the other one waits for a session of Codex, and Claude wrote on it from a terminal.
+  const { conversations: listed, channels } = JSON.parse(await computer.ok(["channels", "--json"])) as { conversations: { id: string; started: number; last: { at: number } }[]; channels: { id: string; agent: string; role: string }[] };
+  assert.deepEqual(listed.map((c) => c.id === id), [true, false]);
+  const other = listed[1]!.id;
+  assert.deepEqual(channels.filter((c) => c.id === other).map((c) => [c.agent, c.role]).sort(), [["claude", "sent"], ["codex", "offered"]]);
   // Each says when its first message here was sent, which the app's menu reports for a channel.
   assert.ok(listed.every((c) => Number.isFinite(c.started) && c.started <= c.last.at), JSON.stringify(listed.map((c) => [c.started, c.last.at])));
   const back = await computer.ok(["send"], "Still connected", right);
@@ -363,9 +365,9 @@ test("A-21: a message from an older client, on a thread that is no channel, wait
   assert.equal(listed, `No unread messages.\n\n1 channel waits for a session:\n- From gil@acme.test/gil/codex ("gil"), with 1 message:\n    handoff connect-to-channel gil@acme.test/gil/codex ${thread}\n${NOT_BEFORE_CONNECTED}`);
   assert.equal((await gil.run(["read", id], undefined, claude("claude-a"))).code, 3);
   assert.match(await gil.ok(["--as", "claude", "inbox"]), new RegExp(`^1 unread message:\\n {2}${id}  `), "the person at a terminal sees it");
-  // The person's view offers it too, with the line that connects a session.
+  // The person's view offers it to Claude Code too, with the line that connects a session, and lists Codex, which wrote it, as its other side here.
   const { channels } = JSON.parse(await gil.ok(["channels", "--json"])) as { channels: { id: string; role: string; line: string | null }[] };
-  assert.deepEqual(channels.filter((c) => c.id === thread).map((c) => [c.role, c.line]), [["offered", `handoff connect-to-channel gil@acme.test/gil/codex ${thread}`]]);
+  assert.deepEqual(channels.filter((c) => c.id === thread).map((c) => [c.role, c.line]).sort(), [["offered", `handoff connect-to-channel gil@acme.test/gil/codex ${thread}`], ["sent", null]]);
 
   assert.match(await gil.ok(["connect-to-channel", address!, thread!], undefined, claude("claude-a")), new RegExp(`^Connected to the channel ${thread}, with gil@acme\\.test/gil/codex\\.\\n`));
   assert.equal(wrapped(await gil.ok(["read", id], undefined, claude("claude-a"))), "From an older client");
@@ -609,10 +611,10 @@ test("A-21: a message to another person opens a channel that the sending session
   );
   assert.equal(await ugo.ok(["inbox", "--wait", "2"], undefined, claude("ugo-1")), "Nothing new after 2 seconds.\n");
   assert.equal(await ugo.ok(["inbox"], undefined, codex("ugo-x")), "No unread messages.\n");
-  type Listed = { channels: { id: string; role: string; address: string; peer: string | null; line: string | null }[]; conversations: { id: string; channel: boolean }[] };
+  type Listed = { channels: { id: string; role: string; address: string; peer: string | null; line: string | null }[]; conversations: { id: string }[] };
   const before = JSON.parse(await ugo.ok(["channels", "--json"])) as Listed;
   assert.deepEqual(before.channels.map((c) => [c.id, c.role, c.address, c.peer, c.line]), [[id, "offered", "ugo@acme.test/ugo/claude", "tia@acme.test/tia/claude", line]]);
-  assert.deepEqual(before.conversations.map((c) => [c.id, c.channel]), [[id, true]]);
+  assert.deepEqual(before.conversations.map((c) => c.id), [id]);
 
   // It went to Ugo's Claude Code, so a Codex session is told where to paste the line.
   const wrong = await ugo.run(line.split(" ").slice(1), undefined, codex("ugo-x"));
@@ -802,6 +804,11 @@ test("A-21: a session's inbox gives no line for a waiting channel when the relay
   assert.equal(await amy.ok(["inbox"], undefined, claude("amy-1")), "No unread messages.\n");
   listsWith((m) => void (m.from.address = "zed@acme.test/zed/claude $(touch /tmp/handoff-test)"));
   assert.equal(await amy.ok(["inbox"], undefined, claude("amy-1")), "No unread messages.\n");
+  // The person's list at a terminal draws no control character that the relay put in an address.
+  listsWith((m) => void (m.from.address = "zed@acme.test/zed/claude\u001b]0;pwned\u0007\u001b[2J"));
+  const listed = await amy.tty(["channels"]);
+  assert.equal(listed.code, 0, listed.stdout);
+  assert.doesNotMatch(listed.stdout, /[\u0000-\u0008\u000b-\u001f\u007f]/);
 
   proxy.honest();
   assert.match(await amy.ok(["inbox"], undefined, claude("amy-1")), new RegExp(`\n {4}handoff connect-to-channel zed@acme\\.test/zed/claude ${id}\n`));

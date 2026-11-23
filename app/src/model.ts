@@ -298,12 +298,6 @@ export const routeLine = (route: Route): string => `${route.address} → ${route
 /** How a choice reads in Change: with its device for the email, which reaches any device. */
 export const routeLabel = (route: Route, agent: AgentRow): string => (route.of === "identity" ? `${aiName(agent.program, agent.name)} on ${agent.device}` : aiName(agent.program, agent.name));
 
-/** A conversation in the tray's menu, and the one it opens. */
-export interface MenuRow {
-  text: string;
-  thread: string;
-}
-
 /**
  * A channel in the tray's menu, in two rows. The first opens it, with a dot for how it stands, as
  * Channels shows it. The second, in grey, says who answers next and what the newest message is
@@ -318,15 +312,12 @@ export interface MenuChannel {
 
 /**
  * What the tray's menu lists, a few of each at most, so the menu stays small: the channels that
- * this computer's agents hold and that are not closed, in the order of Channels, the other
- * conversations with unread messages, the contact requests that wait, and a newer release once
- * the app knows of one.
+ * are not closed, in the order of Channels, the computers that ask to join, the contact requests
+ * that wait, and a newer release once the app knows of one.
  */
 export interface MenuList {
   channels: MenuChannel[];
   moreChannels: number;
-  unread: MenuRow[];
-  moreUnread: number;
   /** "grok-vm wants to join · Approve in Handoff…", for each computer that asks to join. */
   joins: string[];
   moreJoins: number;
@@ -339,12 +330,9 @@ const MENU_ROWS = 3;
 
 export function menuList(channels: ChannelList, waiting: Person[], asking: JoinRequest[], update: UpdateState, now: number): MenuList {
   const open = channels.groups.flatMap((group) => group.items).filter((channel): channel is ChannelItem & { state: TrayDot } => channel.state !== "closed");
-  const unread = channels.outside.filter((conversation) => conversation.unread > 0);
   return {
     channels: open.slice(0, MENU_ROWS).map((channel) => menuChannel(channel, now)),
     moreChannels: Math.max(0, open.length - MENU_ROWS),
-    unread: unread.slice(0, MENU_ROWS).map((conversation) => ({ text: menuLine(conversation, now), thread: conversation.id })),
-    moreUnread: Math.max(0, unread.length - MENU_ROWS),
     // What the person does about each in Devices: approve it, decline one that does not match the
     // line, or approve it on the computer that made the line.
     joins: asking.slice(0, MENU_ROWS).map((join) => `${join.device} wants to join · ${join.verified === true ? "Approve in Handoff…" : join.verified === false ? "Decline in Handoff…" : "Approve on the computer that made the line"}`),
@@ -360,11 +348,9 @@ export const moreLine = (count: number): string => `${count} more in Handoff…`
 
 /** The menu's lines of what waits, from the channels to the computers that ask to join and the contact requests, as the tests read them. A channel's dot is a word in brackets. */
 export function menuLines(list: MenuList): string[] {
-  const group = (title: string, rows: MenuRow[], more: number) => (rows.length === 0 ? [] : [title, ...rows.map((row) => row.text), ...(more > 0 ? [moreLine(more)] : [])]);
   return [
     ...list.channels.flatMap((channel) => [`[${channel.dot}] ${channel.title}`, channel.detail]),
     ...(list.moreChannels > 0 ? [moreLine(list.moreChannels)] : []),
-    ...group("Unread", list.unread, list.moreUnread),
     ...list.joins,
     ...(list.moreJoins > 0 ? [moreLine(list.moreJoins)] : []),
     ...list.requests,
@@ -389,8 +375,8 @@ function menuChannel(channel: ChannelItem & { state: TrayDot }, now: number): Me
   const apart = joiner !== null && (joiner.device !== opener.device || !joiner.own || !opener.own);
   const last = channel.conversation?.last ?? null;
   const detail =
-    channel.state === "waiting" && channel.offered && joiner !== null
-      ? `Connect a ${sideAI(joiner)} session to read it`
+    channel.state === "waiting" && channel.waitsHere !== null
+      ? `Connect a ${sideAI(channel.waitsHere)} session to read it`
       : channel.state === "waiting"
         ? "Waits for the other AI to connect"
         : last === null
@@ -412,18 +398,6 @@ function answering(channel: ChannelItem, last: Message): string {
   if (!side) return last.to.agent === null ? "a removed agent" : aiName(null, last.to.agent);
   const owner = sideOwner(side);
   return owner === null ? sideAI(side) : `${owner}'s ${sideAI(side)}`;
-}
-
-/** "Claude Code ↔ Grok: We moved the retries to… · 2m": who, what the newest message is about, and how long ago it came. Nothing a held message's sender wrote. */
-function menuLine(conversation: Conversation, now: number): string {
-  const message = conversation.last;
-  return `${menuWho(message)}: ${clipped(headline(message), 40)} · ${age(message.at, now)}`;
-}
-
-/** The two AIs of a conversation between the person's own agents, without their devices, else the other person. */
-function menuWho(message: Message): string {
-  const ai = (side: Side) => (side.agent === null ? "a removed agent" : aiName(null, side.agent));
-  return message.from.email === message.to.email ? [ai(message.from), ai(message.to)].sort().join(" ↔ ") : counterpart(message);
 }
 
 const clipped = (text: string, most: number): string => (text.length <= most ? text : `${text.slice(0, most - 1).trimEnd()}…`);
@@ -471,6 +445,8 @@ export interface ChannelSide {
   person: string | null;
   /** Whether this computer holds this end. */
   here: boolean;
+  /** For an end here, its role: opened or joined when a session holds it, offered when it waits for one, sent when no session holds it. */
+  role: string | null;
   /** For an end here: the name that its AI program shows for the session that holds it, and the folder that the session worked in. */
   session: string | null;
   folder: string | null;
@@ -478,7 +454,7 @@ export interface ChannelSide {
 
 function channelSide(address: string, program: string | null, ownEmail: string, person: string | null, end: ChannelEnd | null): ChannelSide {
   const [email = address, device = "", ...agent] = address.split("/");
-  return { address, email, device, agent: agent.join("/"), program, own: email.toLowerCase() === ownEmail.toLowerCase(), person, here: end !== null, session: end?.session ?? null, folder: end?.folder ?? null };
+  return { address, email, device, agent: agent.join("/"), program, own: email.toLowerCase() === ownEmail.toLowerCase(), person, here: end !== null, role: end?.role ?? null, session: end?.session ?? null, folder: end?.folder ?? null };
 }
 
 /** The AI of an end, as people call it. */
@@ -498,14 +474,18 @@ export interface ChannelItem {
   openedHere: boolean;
   /** Whether it waits for the person to connect a session here: a message to an agent here is on it, and no session here holds that agent's end. */
   offered: boolean;
+  /** The side here whose end waits for the person to connect a session, which its line connects. */
+  waitsHere: ChannelSide | null;
   /** Whether a session here holds an end of it, which can close or leave it. */
   held: boolean;
+  /** The side here whose end a session holds, which closes or leaves the channel. */
+  holder: ChannelSide | null;
   /** When this computer's end was made. */
   opened: number;
   /** When the relay closes it: past once it is closed, null while no close is set. */
   closesAt: number | null;
   state: ChannelState;
-  /** The line that connects its other side, while it waits for it. */
+  /** The line that connects a session to the side that waits here, from that side's own end. */
   line: string | null;
   /** Its conversation, once it has a message. */
   conversation: Conversation | null;
@@ -513,7 +493,7 @@ export interface ChannelItem {
 
 function channelItem(ends: ChannelEnd[], conversation: Conversation | null, programs: Map<string, string>, now: number): ChannelItem {
   // With both ends on this computer, the one that opened it speaks for it.
-  const mine = ends.find((end) => end.role === "opened") ?? ends[0]!;
+  const mine = ends.find((end) => end.role === "opened") ?? ends.find((end) => end.role === "sent") ?? ends[0]!;
   const ownEmail = mine.address.split("/")[0] ?? "";
   const sides = conversation ? [conversation.last.from, conversation.last.to] : [];
   const side = (address: string, end: ChannelEnd | null) => {
@@ -522,33 +502,39 @@ function channelItem(ends: ChannelEnd[], conversation: Conversation | null, prog
     return channelSide(address, programs.get(address) ?? null, ownEmail, named, end);
   };
   // Both ends can be of one agent, in two of its sessions, so the other end here is found by itself and not by its address.
-  const here = side(mine.address, mine);
-  const other = mine.peer === null ? null : side(mine.peer, ends.find((end) => end !== mine) ?? null);
-  const openedHere = mine.role === "opened";
-  const [opener, joiner] = openedHere || other === null ? [here, other] : [other, here];
+  const otherEnd = ends.find((end) => end !== mine) ?? null;
+  const here = { side: side(mine.address, mine), end: mine };
+  const other = mine.peer === null ? null : { side: side(mine.peer, otherEnd), end: otherEnd };
+  const openedHere = mine.role === "opened" || mine.role === "sent";
+  const [first, second] = openedHere || other === null ? [here, other] : [other, here];
+  const [opener, joiner] = [first.side, second?.side ?? null];
   const closes = ends.map((end) => end.closesAt).filter((at): at is number => at !== null);
   // A channel between two of the person's AIs here can have its opened end here and wait for a session of the other AI, or of the same one.
-  const offered = ends.some((end) => end.role === "offered");
-  const state: ChannelState = ends.some((end) => end.closed) ? "closed" : joiner === null || offered ? "waiting" : conversation !== null && now - conversation.last.at < DAY ? "active" : "idle";
+  const waiting = [first, second].find((s) => s?.side.role === "offered") ?? null;
+  const waitsHere = waiting?.side ?? null;
+  const holder = [opener, joiner].find((s) => s?.role === "opened" || s?.role === "joined") ?? null;
+  const state: ChannelState = ends.some((end) => end.closed) ? "closed" : joiner === null || waitsHere !== null ? "waiting" : conversation !== null && now - conversation.last.at < DAY ? "active" : "idle";
   return {
     id: mine.id,
     opener,
     joiner,
     openedHere,
-    offered,
-    held: ends.some((end) => end.role === "opened" || end.role === "joined"),
+    offered: waitsHere !== null,
+    waitsHere,
+    held: holder !== null,
+    holder,
     opened: Math.min(...ends.map((end) => end.opened)),
     closesAt: closes.length > 0 ? Math.min(...closes) : null,
     state,
-    line: ends.find((end) => end.line !== null)?.line ?? null,
+    line: waiting?.end?.line ?? null,
     conversation,
   };
 }
 
-/** This computer's end of a channel, which closes or leaves it. */
-export const channelMine = (channel: ChannelItem): ChannelSide => (channel.openedHere ? channel.opener : (channel.joiner ?? channel.opener));
+/** This computer's end of a channel that a session holds, which closes or leaves it. */
+export const channelMine = (channel: ChannelItem): ChannelSide => channel.holder ?? (channel.openedHere ? channel.opener : (channel.joiner ?? channel.opener));
 /** "Close" for an end that opened the channel, "Leave" for one that joined it. */
-export const closeVerb = (channel: ChannelItem): "Close" | "Leave" => (channel.openedHere ? "Close" : "Leave");
+export const closeVerb = (channel: ChannelItem): "Close" | "Leave" => ((channel.holder?.role ?? (channel.openedHere ? "opened" : "joined")) === "opened" ? "Close" : "Leave");
 /** The newest that happened on a channel: its newest message, else its opening. */
 const lastActivity = (channel: ChannelItem): number => channel.conversation?.last.at ?? channel.opened;
 /** "Claude Code ↔ Codex", or one AI while it waits. */
@@ -569,12 +555,10 @@ export function channelSessions(channel: ChannelItem): string[] | null {
   return names.every((name) => name === null) ? null : names.map((name) => name ?? "an unnamed session");
 }
 
-/** This computer's channels as Channels groups them, and the conversations outside them. */
+/** This computer's channels as Channels groups them. Each conversation is a channel (rule A-21). */
 export interface ChannelList {
   /** Active, Waiting, Idle and Closed, in that order, each with the newest first. */
   groups: { state: ChannelState; items: ChannelItem[] }[];
-  /** The conversations that are no channel's, newest first. */
-  outside: Conversation[];
 }
 
 /** `programs` has the AI program of each of the person's agents, by its full address. */
@@ -585,18 +569,16 @@ export function channelList(ends: ChannelEnd[], conversations: Conversation[], p
   const items = ids.map((id) => channelItem(ends.filter((end) => end.id === id), threads.get(id) ?? null, programs, now));
   return {
     groups: CHANNEL_STATES.map(({ id: state }) => ({ state, items: items.filter((item) => item.state === state).sort((a, b) => lastActivity(b) - lastActivity(a)) })),
-    outside: conversations.filter((conversation) => !ids.includes(conversation.id)),
   };
 }
 
 export const channelsIn = (list: ChannelList, state: ChannelState): ChannelItem[] => list.groups.find((group) => group.state === state)?.items ?? [];
-export const channelListEmpty = (list: ChannelList): boolean => list.groups.every((group) => group.items.length === 0) && list.outside.length === 0;
+export const channelListEmpty = (list: ChannelList): boolean => list.groups.every((group) => group.items.length === 0);
 export const findChannel = (list: ChannelList, id: string | null): ChannelItem | null => list.groups.flatMap((group) => group.items).find((item) => item.id === id) ?? null;
-export const findOutside = (list: ChannelList, id: string | null): Conversation | null => list.outside.find((conversation) => conversation.id === id) ?? null;
 
-/** What is on show before the person picks: the first channel that is not closed, else the newest conversation outside channels, else the newest closed channel. */
+/** What is on show before the person picks: the first channel that is not closed, else the newest closed channel. */
 export function firstShown(list: ChannelList): string | null {
-  return list.groups.filter((group) => group.state !== "closed").flatMap((group) => group.items)[0]?.id ?? list.outside[0]?.id ?? channelsIn(list, "closed")[0]?.id ?? null;
+  return list.groups.filter((group) => group.state !== "closed").flatMap((group) => group.items)[0]?.id ?? channelsIn(list, "closed")[0]?.id ?? null;
 }
 
 /** "in 5m", "in 2h", "in 30 days". */
@@ -1008,8 +990,6 @@ export class AppModel {
     const count = unread + waiting + joining;
     const list = this.menuList;
     // A row's id says what its click does. "show:" ones open the window, on what they name.
-    const conversations = (title: string, rows: MenuRow[], more: number, which: string): TrayRow[][] =>
-      rows.length === 0 ? [] : [[{ id: null, text: title }, ...rows.map((row) => ({ id: `show:thread:${row.thread}`, text: row.text })), ...(more > 0 ? [{ id: `show:channels:${which}`, text: moreLine(more) }] : [])]];
     // The channels are one group. Each has a row that opens it, with its dot, and a grey row under it.
     const channels: TrayRow[] = [
       ...list.channels.flatMap((channel): TrayRow[] => [{ id: `show:thread:${channel.thread}`, text: channel.title, dot: channel.dot }, { id: null, text: channel.detail }]),
@@ -1035,7 +1015,6 @@ export class AppModel {
       groups: [
         ...(email ? [[{ id: null, text: email }]] : []),
         ...(channels.length > 0 ? [channels] : []),
-        ...conversations("Unread", list.unread, list.moreUnread, "unread"),
         ...(joinRows.length > 0 ? [joinRows] : []),
         ...(asking.length > 0 ? [asking] : []),
       ],
@@ -1414,7 +1393,6 @@ export class AppModel {
   /** Whether the person closed the one on show, so that the next refresh opens none. */
   private closedDetail = false;
 
-  /** This computer's channels as Channels groups them, and the conversations outside them. */
   /** Whether an AI here has had a channel or a conversation, which "Make two AIs talk" in How To Use It teaches. */
   get talkedHere(): boolean {
     return this.state.channels.length > 0 || this.state.conversations.length > 0;
@@ -1425,6 +1403,7 @@ export class AppModel {
     return this.state.status?.setUp === true && this.talkedHere;
   }
 
+  /** This computer's channels as Channels groups them. */
   get channelList(): ChannelList {
     const programs = new Map(this.agentRows.flatMap((row) => (row.program ? [[row.address, row.program] as [string, string]] : [])));
     return channelList(this.state.channels, this.state.conversations, programs, Date.now());
@@ -1443,7 +1422,7 @@ export class AppModel {
     // The first in the list is on show until the person picks another or closes it, and once the one on show is gone.
     const shown = this.channelList;
     const selected = this.state.selectedThread;
-    if (selected !== null && findChannel(shown, selected) === null && findOutside(shown, selected) === null) this.set({ selectedThread: firstShown(shown) });
+    if (selected !== null && findChannel(shown, selected) === null) this.set({ selectedThread: firstShown(shown) });
     else if (selected === null && !this.closedDetail) this.set({ selectedThread: firstShown(shown) });
     await this.loadThread();
   }
