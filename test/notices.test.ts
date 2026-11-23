@@ -310,6 +310,28 @@ test("wake: a contact request wakes only the session the person used last", asyn
   await watcher.stop();
 });
 
+test("wake: the waiter of a claude -p run ends at once, because that run waits for it before its one turn, and the waiters of other Claude Code runs keep waiting", async (t) => {
+  /** A stand-in for the Claude Code process that runs the hook, started with these arguments. */
+  const claudeWith = (...args: string[]) => {
+    const claude = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)", "--", ...args], { stdio: "ignore" });
+    t.after(() => claude.kill());
+    return String(claude.pid);
+  };
+  const waiterIn = (session: string, ...args: string[]) =>
+    nora.start(["notice", "waiter", "--harness", "claude"], hookInput(session, "SessionStart"), { HANDOFF_WAITER_POLL_MS: "100", CLAUDE_PID: claudeWith(...args) });
+
+  const oneShot = waiterIn("print-once", "-p", "hi", "--output-format", "stream-json", "--verbose");
+  const host = waiterIn("print-host", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose");
+  const app = waiterIn("desktop-app", "--output-format", "stream-json", "--input-format=stream-json", "--verbose");
+  const terminal = waiterIn("terminal", "--model", "opus");
+
+  await until(() => oneShot.ended(), "the waiter of claude -p to end", 5000);
+  assert.deepEqual(await oneShot.done, { code: 0, stdout: "", stderr: "" });
+  await sleep(500);
+  assert.deepEqual([host.ended(), app.ended(), terminal.ended()], [false, false, false], "a host that sends prompts with --input-format stream-json, and the terminal's session, stay open for a wake");
+  await Promise.all([host.stop(), app.stop(), terminal.stop()]);
+});
+
 test("notices on adds hooks to the agents' settings without touching the rest, and notices off undoes it", async () => {
   // A session with an answer on its channel, which the installed hook tells of below. Opening the
   // channel wrote the watcher's definition, so it is removed before the checks of the watcher.
