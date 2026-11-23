@@ -5,7 +5,8 @@ name: E2E
 # channel, a Codex session connects to it, and each sends the other a code that only Handoff
 # carries: test/claude-codex.e2e.ts. Release runs it after it publishes, and puts the release on
 # R2, where installs and updates get it, only when it passes. A pull request that changes the
-# test runs it against the newest release. To run it by hand for a release:
+# test runs it against a build of that pull request, with the version 0.0.0-pr<number>. To run it
+# by hand for a release:
 #
 #   gh workflow run E2E -f tag=v0.22.0
 #
@@ -69,13 +70,12 @@ jobs:
             echo "::error::Add the repository secrets ANTHROPIC_API_KEY and OPENAI_API_KEY, then run this workflow again."
             exit 1
           fi
-      # A pull request has no tag, so it tests the newest release.
       - name: Download the release's files for this runner and check them
+        if: github.event_name != 'pull_request'
         env:
           TAG: ${{ inputs.tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -z "$TAG" ]; then TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName); fi
           case "$TAG" in
             v[0-9]*) ;;
             *) echo "::error::$TAG is not a release tag. Release tags start with v."; exit 1 ;;
@@ -86,6 +86,26 @@ jobs:
             --pattern "handoff-linux-$arch" --pattern handoff-plugin.tar.gz --pattern '*.md' --pattern install.sh --pattern checksums.txt
           (cd "$release" && sha256sum --check --ignore-missing checksums.txt)
           echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "RELEASE=$release" >> "$GITHUB_ENV"
+      # A pull request has no release, so it makes the files that Release makes for this runner.
+      # The test checks that the installed client has the version of the tag.
+      - uses: oven-sh/setup-bun@v2
+        if: github.event_name == 'pull_request'
+        with:
+          bun-version: 1.4.4
+      - name: Build the pull request's files for this runner
+        if: github.event_name == 'pull_request'
+        env:
+          VERSION: 0.0.0-pr${{ github.event.pull_request.number }}
+        run: |
+          case "$(uname -m)" in arm64 | aarch64) arch=arm64 ;; *) arch=x64 ;; esac
+          release="$RUNNER_TEMP/release/v$VERSION"
+          mkdir -p "$release"
+          HANDOFF_VERSION="$VERSION" sh build-client.sh "linux-$arch" "$release/handoff-linux-$arch"
+          sh build-plugin.sh "$release/handoff-plugin.tar.gz"
+          cp skill/*.md install.sh "$release/"
+          (cd "$release" && sha256sum handoff-* *.md install.sh > checksums.txt)
+          echo "TAG=v$VERSION" >> "$GITHUB_ENV"
           echo "RELEASE=$release" >> "$GITHUB_ENV"
       - name: Install the Claude Code and Codex CLIs
         run: |
