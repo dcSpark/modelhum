@@ -182,6 +182,16 @@ jobs:
               if [ "$APPLE_SIGNING" != yes ]; then echo "::notice::The app and the client are signed locally and are not notarized."; fi ;;
             *) sh app/build/container.sh "$TARGET" dist ;;
           esac
+      # Before the app's tests start the app. Once it has run, macOS App Management can stop the
+      # runner, which lacks that permission, from writing Apple's ticket into it: stapler then
+      # fails with "Error 73". The tests then run the app that a release packs, ticket included.
+      - name: Have Apple notarize the Handoff app and the client
+        if: env.APPLE_SIGNING == 'yes'
+        run: sh notarize.sh dist/Handoff.app "dist/$CLIENT"
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
 
       # ---- what this runner can run ----
 
@@ -230,14 +240,6 @@ jobs:
 
       # ---- what a release ships ----
 
-      # After the tests, because Apple's ticket is attached to the app that is then packed.
-      - name: Have Apple notarize the Handoff app and the client
-        if: env.APPLE_SIGNING == 'yes'
-        run: sh notarize.sh dist/Handoff.app "dist/$CLIENT"
-        env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       - name: Pack the Handoff app
         run: |
           case "$TARGET" in
