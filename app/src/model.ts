@@ -1202,6 +1202,8 @@ export class AppModel {
     await this.loadSignIn();
     this.set({ loaded: true });
     await this.refreshState();
+    // Until the guides under Start here are done, the app opens on them, not on an empty Channels.
+    if (!isSection(launch.section) && !this.startDone) this.set({ section: "how" });
     if (launch.mode === "window" || launch.mode === "background") {
       this.timer = setInterval(() => void this.refresh(), 20_000);
       // The tray's menu offers a newer release once one is out, so the app looks once a day.
@@ -1409,6 +1411,16 @@ export class AppModel {
   private closedDetail = false;
 
   /** This computer's channels as Channels groups them, and the conversations outside them. */
+  /** Whether an AI here has had a channel or a conversation, which "Make two AIs talk" in How To Use It teaches. */
+  get talkedHere(): boolean {
+    return this.state.channels.length > 0 || this.state.conversations.length > 0;
+  }
+
+  /** Whether the guides under Start here in How To Use It are done: this computer is set up, and an AI here has talked. */
+  get startDone(): boolean {
+    return this.state.status?.setUp === true && this.talkedHere;
+  }
+
   get channelList(): ChannelList {
     const programs = new Map(this.agentRows.flatMap((row) => (row.program ? [[row.address, row.program] as [string, string]] : [])));
     return channelList(this.state.channels, this.state.conversations, programs, Date.now());
