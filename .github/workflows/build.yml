@@ -15,8 +15,7 @@ name: Build
 #               that a person also works on. The app's tests start the built app there too, on
 #               a display that nobody looks at.
 #   windows-*   on a Linux runner, in the same container, with cargo-xwin. Nothing runs what was
-#               built. CI and Release leave Windows out for now: dcSpark has no Windows machine
-#               to try a build on.
+#               built: dcSpark has no Windows machine.
 #
 # What can be kept from one build to the next is kept on the machine that builds:
 #
@@ -30,6 +29,11 @@ name: Build
 # With the Apple secrets set (APPLE_CERTIFICATE and the others that the README names) and `sign`
 # on, the macOS app and client are signed with the Developer ID and notarized by Apple. Otherwise
 # they are signed locally, as a development build is.
+#
+# With EV_CODE_SIGNING_CERTIFICATE set and `sign` on, the Windows app and client are signed with
+# dcSpark's EV certificate, whose key is in Google Cloud KMS. The job signs in to Google Cloud
+# with its own GitHub token, which Google trusts for dcSpark's repositories, so no Google key is
+# stored here. Otherwise they are not signed.
 
 on:
   workflow_call:
@@ -51,7 +55,7 @@ on:
         type: string
         default: ""
       sign:
-        description: Sign the macOS app and client with the Developer ID and have Apple notarize them, when the repository has the certificate
+        description: Sign the macOS app and client with the Developer ID and have Apple notarize them, and sign the Windows app and client with the EV certificate, when the repository has each certificate
         type: boolean
         default: false
       client-tests:
@@ -63,8 +67,11 @@ on:
         type: number
         default: 7
 
+# id-token lets the job sign in to Google Cloud, which holds the Windows signing key. Each caller
+# grants it to the job that calls this workflow.
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   build:
@@ -86,6 +93,8 @@ jobs:
       HANDOFF_DEFAULT_RELAY: ${{ inputs.relay }}
       # "yes" when this is the macOS app, signing was asked for, and the repository has the Apple certificate.
       APPLE_SIGNING: ${{ inputs.sign && startsWith(matrix.target, 'darwin-') && secrets.APPLE_CERTIFICATE != '' && 'yes' || 'no' }}
+      # "yes" when this is the Windows app, signing was asked for, and the repository has the EV certificate.
+      WINDOWS_SIGNING: ${{ inputs.sign && startsWith(matrix.target, 'windows-') && secrets.EV_CODE_SIGNING_CERTIFICATE != '' && 'yes' || 'no' }}
     steps:
       # Tauri links the macOS app with Apple's tools. A machine can carry several Xcodes, named as
       # GitHub's image names them, and then the newest is used. The choice is for this job alone:
@@ -180,6 +189,9 @@ jobs:
             darwin-*)
               sh build-app.sh "${TARGET#*-}" dist
               if [ "$APPLE_SIGNING" != yes ]; then echo "::notice::The app and the client are signed locally and are not notarized."; fi ;;
+            windows-*)
+              sh app/build/container.sh "$TARGET" dist
+              if [ "$WINDOWS_SIGNING" != yes ]; then echo "::notice::The Windows app and client are not signed."; fi ;;
             *) sh app/build/container.sh "$TARGET" dist ;;
           esac
       # Before the app's tests start the app. Once it has run, macOS App Management can stop the
@@ -192,6 +204,32 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      # The provider and the service account are the ones that dcSpark's other Windows apps sign
+      # with, in the Google Cloud project shinkai-412316. No credentials file is written, because
+      # a self-hosted runner keeps its folders after the job.
+      - name: Sign in to Google Cloud, which holds the Windows signing key
+        id: google
+        if: env.WINDOWS_SIGNING == 'yes'
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/511721742630/locations/global/workloadIdentityPools/github/providers/shinkai-apps
+          service_account: github-ksm-ev-code-signing@shinkai-412316.iam.gserviceaccount.com
+          token_format: access_token
+          create_credentials_file: false
+          export_environment_variables: false
+      - uses: actions/setup-java@v6
+        if: env.WINDOWS_SIGNING == 'yes'
+        with:
+          distribution: temurin
+          java-version: 21
+      # Before the app is packed, and before the release's checksums are made, so that both hold
+      # the signed programs.
+      - name: Sign the Windows app and client
+        if: env.WINDOWS_SIGNING == 'yes'
+        run: sh .github/scripts/sign-windows.sh "$BUILT_APP" "dist/$CLIENT"
+        env:
+          GOOGLE_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
+          EV_CODE_SIGNING_CERTIFICATE: ${{ secrets.EV_CODE_SIGNING_CERTIFICATE }}
 
       # ---- what this runner can run ----
 
