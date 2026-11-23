@@ -737,6 +737,14 @@ test("Channels and the tray: a channel that another person's message opened wait
   const channel = findChannel(list, "thr_o")!;
   assert.deepEqual([channel.state, channel.offered, channel.line, sideAI(channel.opener), sideAI(channel.joiner!), channel.joiner!.device, channel.joiner!.here], ["waiting", true, line, "main", "Codex", "studio", true]);
   assert.deepEqual(menuLines(menuList(list, [], [], { kind: "available", latest: "9.9.9" }, now)), ["[waiting] main ↔ Codex · laptop · Bob Lee ↔ studio", "Connect a Codex session to read it"]);
+  assert.equal(channel.held, false, "no session here holds it, so it has no Close");
+
+  // A session of Claude Code here opened a channel to Codex here: it waits for a Codex session, and the opener can still close it.
+  const claude = side("ana@acme.test", "Ana", "studio", "claude");
+  const opened: ChannelEnd = { id: "thr_h", agent: "claude", address: claude.address, peer: codex.address, role: "opened", opened: now - minute, closesAt: null, closed: false, line: null, session: "Fix the relay", folder: null };
+  const waiting: ChannelEnd = { ...opened, agent: "codex", address: codex.address, peer: claude.address, role: "offered", line: `handoff connect-to-channel ${claude.address} thr_h`, session: null };
+  const own = findChannel(channelList([opened, waiting], [], new Map([[claude.address, "claude"], [codex.address, "codex"]]), now), "thr_h")!;
+  assert.deepEqual([own.state, own.offered, own.held, own.openedHere, own.line], ["waiting", true, true, true, waiting.line]);
 });
 
 test("settings: the switches change this computer through the client", { skip }, async () => {

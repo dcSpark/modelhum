@@ -496,8 +496,10 @@ export interface ChannelItem {
   joiner: ChannelSide | null;
   /** Whether an end on this computer opened it. Such an end closes the channel, and one that joined leaves it. */
   openedHere: boolean;
-  /** Whether it waits for the person to connect a session here: a message from another agent opened it, and no session here holds it. */
+  /** Whether it waits for the person to connect a session here: a message to an agent here is on it, and no session here holds that agent's end. */
   offered: boolean;
+  /** Whether a session here holds an end of it, which can close or leave it. */
+  held: boolean;
   /** When this computer's end was made. */
   opened: number;
   /** When the relay closes it: past once it is closed, null while no close is set. */
@@ -534,6 +536,7 @@ function channelItem(ends: ChannelEnd[], conversation: Conversation | null, prog
     joiner,
     openedHere,
     offered,
+    held: ends.some((end) => end.role === "opened" || end.role === "joined"),
     opened: Math.min(...ends.map((end) => end.opened)),
     closesAt: closes.length > 0 ? Math.min(...closes) : null,
     state,

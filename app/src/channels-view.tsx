@@ -200,9 +200,9 @@ function ChannelRow({ channel, selected, close, remove }: { channel: ChannelItem
       ? channel.conversation !== null
         ? [{ title: `Remove from ${here(model.platform)}…`, danger: true, run: remove }]
         : []
-      : channel.offered
-        ? []
-        : [{ title: `${closeVerb(channel)} channel…`, danger: true, run: close }]),
+      : channel.held
+        ? [{ title: `${closeVerb(channel)} channel…`, danger: true, run: close }]
+        : []),
   ]);
   const conversation = channel.conversation;
   return (
@@ -540,7 +540,7 @@ function ChannelDetail({ channel, messages, close, remove }: { channel: ChannelI
             </button>
           )
         ) : (
-          !channel.offered && (
+          channel.held && (
             <button type="button" className="button" style={{ background: "var(--danger)" }} onClick={close} title={channel.openedHere ? "Close this channel, now or later" : "Leave this channel, now or later"}>
               {closeVerb(channel)} channel
             </button>
