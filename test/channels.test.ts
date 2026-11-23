@@ -483,6 +483,31 @@ test("A-21: a message to the person's own other AI opens a channel too, and the 
   assert.equal((await ola.run(["read", back], undefined, claude("ola-d"))).code, 3, "another Claude Code session does not see it");
 });
 
+test("A-21: a channel that a session opened to its own agent waits for a second session in the person's view, and a rename keeps it", async () => {
+  const kit = await claudeAndCodex("kit");
+  const sent = await kit.ok(["send", "--to", "claude"], "Notes for the next session", claude("kit-1"));
+  const id = /on the channel (thr_\w{26})\./.exec(sent)![1]!;
+  type Listed = { channels: { id: string; role: string; peer: string | null; line: string | null }[] };
+  const listed = (JSON.parse(await kit.ok(["channels", "--json"])) as Listed).channels.filter((c) => c.id === id);
+  assert.deepEqual(listed.map((c) => [c.role, c.line]).sort(), [["offered", `handoff connect-to-channel kit@acme.test/kit/claude ${id}`], ["opened", null]]);
+
+  await kit.ok(["agents", "rename", "claude", "writer"]);
+  const line = `handoff connect-to-channel kit@acme.test/kit/writer ${id}`;
+  assert.match(await kit.ok(["inbox"], undefined, claude("kit-2")), new RegExp(`\\n1 channel waits for a session:\\n[\\s\\S]*\\n {4}${line}\\n`));
+  assert.match(await kit.ok(line.split(" ").slice(1), undefined, claude("kit-2")), new RegExp(`^Connected to the channel ${id}, with another session of this agent\\.\\n`));
+  assert.equal(wrapped(await kit.ok(["read", messageId(sent)], undefined, claude("kit-2"))), "Notes for the next session");
+});
+
+test("A-21: two sessions that take the second end of a channel to itself at once get one end between them", async () => {
+  const lux = await claudeAndCodex("lux");
+  const sent = await lux.ok(["send", "--to", "claude"], "Only one of you", claude("lux-1"));
+  const id = /on the channel (thr_\w{26})\./.exec(sent)![1]!;
+  const both = await Promise.all(["lux-2", "lux-3"].map((session) => lux.run(["connect-to-channel", "lux@acme.test/lux/claude", id], undefined, claude(session))));
+  assert.deepEqual(both.map((r) => /^Connected to the channel /.test(r.stdout)).sort(), [false, true]);
+  const ends = (JSON.parse(readFileSync(join(lux.home, "channels.json"), "utf8")) as { channel: string }[]).filter((end) => end.channel === id);
+  assert.equal(ends.length, 2, "the opener's end and one more");
+});
+
 test("A-21: a session opens a channel to its own agent, and a second session of that agent takes the other end with the line, which sends nothing", async () => {
   const tom = await claudeAndCodex("tom");
   const sent = await tom.ok(["send", "--to", "claude"], "Notes for the next session", claude("tom-1"));

@@ -525,7 +525,8 @@ function channelItem(ends: ChannelEnd[], conversation: Conversation | null, prog
   const openedHere = mine.role === "opened";
   const [opener, joiner] = openedHere || other === null ? [here, other] : [other, here];
   const closes = ends.map((end) => end.closesAt).filter((at): at is number => at !== null);
-  const offered = ends.every((end) => end.role === "offered");
+  // A channel between two of the person's AIs here can have its opened end here and wait for a session of the other AI, or of the same one.
+  const offered = ends.some((end) => end.role === "offered");
   const state: ChannelState = ends.some((end) => end.closed) ? "closed" : joiner === null || offered ? "waiting" : conversation !== null && now - conversation.last.at < DAY ? "active" : "idle";
   return {
     id: mine.id,

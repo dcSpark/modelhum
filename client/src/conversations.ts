@@ -73,7 +73,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { connectLine, heard, learn, loadEnds, offerLine } from "./channels.ts";
+import { connectLine, heard, learn, loadEnds, offerLine, toItself } from "./channels.ts";
 import { listInbox } from "./inbox.ts";
 import { MESSAGE_ID, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
 import { api, Exit, EXIT, flag, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, settle, withLock, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
@@ -393,7 +393,7 @@ async function channelsOf(configs: Config[], seen: Seen[]): Promise<ChannelInfo[
       const address = `${config.email}/${config.device}/${config.agent}`;
       const role = end.role ?? "opened";
       const closesAt = closing.get(end.channel) ?? null;
-      return [{
+      const info: ChannelInfo = {
         id: end.channel,
         agent: config.agent,
         address,
@@ -405,7 +405,10 @@ async function channelsOf(configs: Config[], seen: Seen[]): Promise<ChannelInfo[
         line: role === "opened" && end.peer === null ? connectLine(address, end.channel) : null,
         session: end.session === null ? null : sessionName(end.session),
         folder: end.folder === undefined ? null : shortFolder(end.folder),
-      }];
+      };
+      // A channel that a session opened to its own agent offers its second end to another session of it.
+      const waitsForSecond = toItself(end, config) && held.filter((other) => other.channel === end.channel && other.owner === end.owner).length === 1;
+      return waitsForSecond ? [info, { ...info, peer: address, role: "offered", line: connectLine(address, end.channel), session: null, folder: null }] : [info];
     })
     .concat([...offered.values()])
     .sort((a, b) => b.opened - a.opened);

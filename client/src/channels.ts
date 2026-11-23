@@ -129,8 +129,7 @@ export function sight(ends: ChannelEnd[], config: Config, message: { id: string;
   if (of.length === 1) {
     const end = of[0]!;
     const holder = end.session === null || end.session === session;
-    const toItself = end.peer?.toLowerCase() === fullAddress(config).toLowerCase();
-    if (toItself && end.sent.includes(message.id)) return holder ? "mine" : session === null ? "open" : "offered";
+    if (toItself(end, config) && end.sent.includes(message.id)) return holder ? "mine" : session === null ? "open" : "offered";
     if (holder) return "held";
     return session === null ? "open" : "hidden";
   }
@@ -138,6 +137,14 @@ export function sight(ends: ChannelEnd[], config: Config, message: { id: string;
   if (!here) return session === null ? "open" : "hidden";
   return here.sent.includes(message.id) ? "mine" : "held";
 }
+
+/**
+ * Whether an end is of a channel that its agent opened to itself. Its other end is known by its
+ * keys, which a rename of the agent or its device keeps, and else by its address, as an end that
+ * an earlier client wrote has no keys.
+ */
+export const toItself = (end: ChannelEnd, config: Config): boolean =>
+  end.peerKeys ? end.peerKeys.sign === config.keys.sign.public : end.peer?.toLowerCase() === fullAddress(config).toLowerCase();
 
 export const connectLine = (address: string, channel: string, end?: "opened" | "joined"): string =>
   `handoff connect-to-channel ${address} ${channel}${end === undefined ? "" : ` --end ${end}`}`;

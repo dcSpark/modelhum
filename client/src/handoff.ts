@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { randomBytes } from "node:crypto";
-import { connectLine, offerLine, endFor, finishJoin, reserveJoin, endsOf, heard, heldBy, learn, loadEnds, notePeer, noteSent, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
+import { connectLine, offerLine, endFor, toItself, finishJoin, reserveJoin, endsOf, heard, heldBy, learn, loadEnds, notePeer, noteSent, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { reset } from "./reset.ts";
@@ -787,8 +787,14 @@ async function connectToChannel(args: Args): Promise<void> {
     }
     if (pick !== undefined) throw new Exit(EXIT.usage, onlyBetweenSessions);
     const opener = own[0]!;
-    if (opener.peer?.toLowerCase() === me.toLowerCase()) {
-      await updateEnds((ends) => void ends.push({ channel, owner: config.keys.sign.public, session, folder: folderHere(), peer: opener.peer, peerKeys: opener.peerKeys, last: opener.last, lastAt: opener.lastAt, at: Date.now(), sent: [], role: "joined" }));
+    if (toItself(opener, config)) {
+      // Another session can take the second end at the same time, so the lock decides which one does.
+      const taken = await updateEnds((ends) => {
+        if (endsOf(ends, channel, config).length !== 1) return false;
+        ends.push({ channel, owner: config.keys.sign.public, session, folder: folderHere(), peer: me, peerKeys: opener.peerKeys, last: opener.last, lastAt: opener.lastAt, at: Date.now(), sent: [], role: "joined" });
+        return true;
+      });
+      if (!taken) return connectToChannel(args);
       out(`Connected to the channel ${channel}, with another session of this agent.\n${holding(config.agent, session)}\n`);
       out("On this channel, handoff send with no --to goes to the other end.\nWhat the other session sent on it waits for this session.\n\nTo read it, run:\n  handoff inbox");
       return;
