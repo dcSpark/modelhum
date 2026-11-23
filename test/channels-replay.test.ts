@@ -136,7 +136,7 @@ async function replay(history: State[], n: number): Promise<void> {
     const where = `history ${n} (seed ${SEED}), step ${k}: ${action} ${JSON.stringify(picks)}`;
     let args: string[];
     let stdin: string | undefined;
-    if (action === "create") args = ["create-channel"];
+    if (action === "create") args = ["create-channel-here"];
     else if (action === "start") [args, stdin] = [["send", "--to", address(picks.x!), "--new-agent"], `step ${k}`];
     else if (action === "post") [args, stdin] = [["--as", picks.x!, "send", "--to", address(picks.y!), "--new-agent"], `step ${k}`];
     else if (action === "arrive") [args, stdin] = [["--as", "main", "send", "--to", address(picks.x!), "--new-agent"], `step ${k}`];

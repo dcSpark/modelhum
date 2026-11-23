@@ -2,7 +2,7 @@
 
 // The channels of one computer, rule A-21 in addresses.md: five sessions of two agents here, and
 // far, an agent of another person on another computer. Each step is one command:
-//   create   handoff create-channel, in a session: it opens a channel with no message, which the session holds
+//   create   handoff create-channel-here, in a session: it opens a channel with no message, which the session holds
 //   start    handoff send --to <any agent>, in a session: it opens a channel that the session holds
 //   post     the same at a terminal: it opens a channel that no end here holds
 //   arrive   far writes to an agent here: it opens a channel that no session here holds yet

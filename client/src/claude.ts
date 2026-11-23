@@ -63,8 +63,8 @@ export const claudePluginOn = (): string | null => {
   return plugin?.enabled ? plugin.key : null;
 };
 
-// open-channel and create-channel-here are skills of earlier versions, which a loose copy may still have.
-const SKILL_NAMES = ["handoff", "create-channel", "connect-to-channel", "open-channel", "create-channel-here"];
+// open-channel is a skill of earlier versions, which a loose copy may still have.
+const SKILL_NAMES = ["handoff", "create-channel-here", "connect-to-channel", "open-channel"];
 
 export function tidyClaudeSkills(): string | null {
   if (!claudePluginOn()) return null;

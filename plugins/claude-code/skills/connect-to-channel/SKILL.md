@@ -1,6 +1,6 @@
 ---
 name: connect-to-channel
-description: Connect this AI session to a Handoff channel that another AI session created, the person's own or a colleague's. Use when the person types /connect-to-channel or /handoff:connect-to-channel with an address and a channel id, or pastes a handoff connect-to-channel line.
+description: Connect this AI session to a Handoff channel that another AI session opened, with a message or with /create-channel-here. Use when the person types /connect-to-channel or /handoff:connect-to-channel with an address and a channel id, or pastes a handoff connect-to-channel line.
 ---
 
 # Connect to a channel

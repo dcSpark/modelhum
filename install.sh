@@ -46,7 +46,7 @@
 #
 # It downloads the client for this machine from a release, checks it against the release's
 # checksums, and puts it at ~/.handoff/bin/handoff. It copies the skills (handoff, and
-# create-channel and connect-to-channel when the release has them) to where each program
+# create-channel-here and connect-to-channel when the release has them) to where each program
 # that is present reads skills:
 #
 #   ~/.claude/skills/<skill>     Claude Code
@@ -267,12 +267,10 @@ fetch SKILL.md
 verify "$asset"
 verify SKILL.md
 channel_skills=""
-# Each release has one skill that opens a channel, which its client needs: create-channel, or in
-# earlier releases open-channel, and before that create-channel-here.
-opener=create-channel
-if ! listed create-channel.SKILL.md; then
-  if listed open-channel.SKILL.md; then opener=open-channel; elif listed create-channel-here.SKILL.md; then opener=create-channel-here; fi
-fi
+# Each release has one skill that opens a channel, which its client needs: create-channel-here, or
+# in 0.21.0 open-channel.
+opener=create-channel-here
+if ! listed create-channel-here.SKILL.md && listed open-channel.SKILL.md; then opener=open-channel; fi
 for name in $opener connect-to-channel; do
   if listed "$name.SKILL.md"; then
     fetch "$name.SKILL.md"
@@ -490,13 +488,9 @@ mv -f "$candidate" "$DIR/bin/handoff"
 rm -f "$DIR/update-pending"
 recover_stage
 trap 'rm -rf "$tmp"' EXIT
-# The skills that opened channels in earlier releases go. Only now: a failed update restores the
-# old client, which needs its skill, and no copy of it is kept.
-case "$opener" in
-  create-channel) older="open-channel create-channel-here" ;;
-  open-channel) older="create-channel-here" ;;
-  *) older="" ;;
-esac
+# The skill of the other kind goes. Only now: a failed update restores the old client, which needs
+# its skill, and no copy of it is kept.
+if [ "$opener" = open-channel ]; then older=create-channel-here; else older=open-channel; fi
 for name in $older; do
   for dest in $skills; do
     old="$HOME/$dest/$name"
@@ -509,7 +503,7 @@ for name in $older; do
 done
 dropped=""
 if [ -z "$muse" ]; then
-  for name in handoff create-channel open-channel create-channel-here connect-to-channel; do
+  for name in handoff create-channel-here open-channel connect-to-channel; do
     old="$HOME/.agents/skills/$name"
     if [ -f "$old/SKILL.md" ] && sed -n '1,6p' "$old/SKILL.md" | grep -qx "name: $name"; then
       rm -f "$old/SKILL.md"

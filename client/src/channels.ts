@@ -9,7 +9,7 @@ export interface ChannelEnd {
   channel: string;
   /** The signing key of this machine's agent that this end acts as, which a rename keeps. */
   owner: string;
-  /** Whether this end opened the channel (create-channel or send --to) or joined it (connect-to-channel). */
+  /** Whether this end opened the channel (create-channel-here or send --to) or joined it (connect-to-channel). */
   role?: "opened" | "joined";
   session: string | null;
   /** The folder that the session worked in when it took this end. */

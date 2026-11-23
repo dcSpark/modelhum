@@ -767,6 +767,12 @@ test("Channels and the tray: a channel that another person's message opened wait
     assert.equal(twoTerminals.waitsHere!.address, connects.address, "the line is the one of the end that waits");
     assert.equal(menuLines(menuList({ groups: [{ state: "waiting", items: [twoTerminals] }] }, [], [], { kind: "unknown" }, now))[1], `Connect a ${sideAI(twoTerminals.waitsHere!)} session to read it`);
   }
+
+  // handoff create-channel-here opened a channel with no message: it waits for its other end, which its line connects.
+  const created: ChannelEnd = { ...opened, id: "thr_c", peer: null, line: `handoff connect-to-channel ${claude.address} thr_c` };
+  const alone = findChannel(channelList([created], [], new Map([[claude.address, "claude"]]), now), "thr_c")!;
+  assert.deepEqual([alone.state, alone.joiner, alone.offered, alone.held, closeVerb(alone), alone.line], ["waiting", null, false, true, "Close", created.line]);
+  assert.equal(menuLines(menuList({ groups: [{ state: "waiting", items: [alone] }] }, [], [], { kind: "unknown" }, now))[1], "Waits for the other AI to connect");
 });
 
 test("settings: the switches change this computer through the client", { skip }, async () => {
@@ -825,14 +831,14 @@ test("How To Use It lists the guides, and shows one step at a time with what to 
   assert.match(setUp.text, /Set up Handoff for me\. Run `curl -fsSL \S+\/install\.sh \| sh`/, "the first step gives the relay's install line");
 
   const linked = await drawn(ana, anaToken(), "how-link", "how", ["show"], {}, ["Make two AIs talk"]);
-  assert.ok(linked.text.includes("/create-channel"), "making two AIs talk starts with /create-channel");
+  assert.ok(linked.text.includes("/create-channel-here"), "making two AIs talk starts with /create-channel-here");
   assert.ok(linked.text.includes("Your AI gives you a connection line."), "a step says what happens after it");
 
   const contact = await drawn(ana, anaToken(), "how-contact", "how", ["show"], {}, ["Add an external contact"]);
   assert.ok(contact.text.includes("Connect me on Handoff with bob@example.com."), "adding a contact gives the sentence for the AI");
 
-  const answered = await drawn(ana, anaToken(), "how-message", "how", ["show"], {}, ["Message a contact", "Next", "Next", "Next", "Next"]);
-  assert.match(answered.text, /Step 5 of 5/);
+  const answered = await drawn(ana, anaToken(), "how-message", "how", ["show"], {}, ["Message a contact", "Next", "Next", "Next"]);
+  assert.match(answered.text, /Step 4 of 4/);
   assert.ok(answered.text.includes("answer comes to your AI chat."), "the last step of messaging a contact is the answer");
   assert.ok(answered.text.includes("Done"), "the last step ends with Done");
 

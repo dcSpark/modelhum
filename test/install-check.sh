@@ -17,7 +17,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/release" "$work/home/.claude" "$work/home/.codex" "$work/home2/.claude" "$work/home3/.grok" "$work/home3/.hermes" "$work/home4/.config/muse" "$work/home5"
 cp "$binary" "$work/release/$asset"
-cp skill/SKILL.md skill/create-channel.SKILL.md skill/connect-to-channel.SKILL.md "$work/release/"
+cp skill/SKILL.md skill/create-channel-here.SKILL.md skill/connect-to-channel.SKILL.md "$work/release/"
 # The app as a release holds it, and where the installer leaves it in a home: in its own
 # Applications folder on macOS, as a test's home is not the user's, and next to the client on Linux.
 case "$os" in
@@ -105,8 +105,8 @@ if [ "$os" = linux ]; then
 fi
 
 cmp -s skill/SKILL.md "$work/home/.claude/skills/handoff/SKILL.md"
-for name in create-channel connect-to-channel; do cmp -s "skill/$name.SKILL.md" "$work/home/.claude/skills/$name/SKILL.md"; done
-for file in SKILL.md create-channel.SKILL.md connect-to-channel.SKILL.md; do cmp -s "skill/$file" "$work/home/.handoff/$file"; done
+for name in create-channel-here connect-to-channel; do cmp -s "skill/$name.SKILL.md" "$work/home/.claude/skills/$name/SKILL.md"; done
+for file in SKILL.md create-channel-here.SKILL.md connect-to-channel.SKILL.md; do cmp -s "skill/$file" "$work/home/.handoff/$file"; done
 if [ -e "$work/home/.hermes" ] || [ -e "$work/home/.agents" ]; then
   echo "FAILED: a skill folder was made for a program that is not on the machine, or in ~/.agents for Codex" >&2
   exit 1

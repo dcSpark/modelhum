@@ -104,15 +104,6 @@ function emptyEnd(m: Machine, agent: string, session: string): string {
   return channel;
 }
 
-test("A-21: create-channel-here, the name that skills of earlier releases run, opens a channel as handoff create-channel does", async () => {
-  const ida = await claudeAndCodex("ida");
-  const created = await ida.ok(["create-channel-here"], undefined, claude("claude-a"));
-  const [, address, id] = LINE.exec(created)!;
-  assert.match(created, new RegExp(`^Opened the channel ${id} for ida@acme\\.test/ida/claude\\.\\nThis session holds this end\\.\\n`));
-  assert.match(await ida.ok(["connect-to-channel", address!, id!], undefined, codex("codex-a")), new RegExp(`^Connected to the channel ${id}, with ida@acme\\.test/ida/claude\\.\\n`));
-  assert.equal((await ida.run(["create-channel", "extra"], undefined, claude("claude-a"))).code, 1, "it takes no argument");
-});
-
 test("A-21: two sessions talk on a channel with no --to, and the other sessions of the same agents do not see it", async () => {
   const pia = await claudeAndCodex("pia");
   const opened = await pia.ok(["send", "--to", "codex"], "From Claude, first", claude("claude-a"));
@@ -171,7 +162,7 @@ test("A-21: two sessions talk on a channel with no --to, and the other sessions 
   await pia.ok(["agents", "add", "grok"]);
   const third = await pia.run(["connect-to-channel", "pia@acme.test/pia/claude", id!], undefined, grok);
   assert.equal(third.code, 3);
-  assert.equal(third.stderr, `handoff: the channel ${id} has a message or its two ends already.\nAsk the other session for a new line from handoff create-channel.\n`);
+  assert.equal(third.stderr, `handoff: the channel ${id} has a message or its two ends already.\nAsk the other session for a new line from handoff create-channel-here.\n`);
   const grokKey = pia.config().agents.grok!.keys.sign.public;
   assert.deepEqual((JSON.parse(readFileSync(join(pia.home, "channels.json"), "utf8")) as { owner: string }[]).filter((end) => end.owner === grokKey), [], "the refused join leaves nothing");
   // The line names Claude Code, whose one end here talks with Codex, so it is for a session of Codex.
@@ -578,9 +569,10 @@ test("A-21: a terminal sends on a channel that it opened, whose messages are old
   assert.match(await cal.ok(["close-channel", id], undefined, claude("cal-1")), new RegExp(`^Left the channel ${id} with dee@acme\\.test/dee/claude\\.\\nTold dee@acme\\.test/dee/claude in message msg_\\w{26}\\.\\nNeither end can send on it now\\.\\n`));
 });
 
-test("A-21: handoff create-channel opens a channel with no message, and its line joins a session of another AI, whose first message tells the first one", async () => {
+test("A-21: handoff create-channel-here opens a channel with no message, and its line joins a session of another AI, whose first message tells the first one", async () => {
   const pam = await claudeAndCodex("pam");
-  const created = await pam.ok(["create-channel"], undefined, claude("pam-1"));
+  const created = await pam.ok(["create-channel-here"], undefined, claude("pam-1"));
+  assert.equal((await pam.run(["create-channel-here", "extra"], undefined, claude("pam-1"))).code, 1, "it takes no argument");
   const [, address, id] = LINE.exec(created)!;
   assert.equal(address, "pam@acme.test/pam/claude");
   assert.match(created, new RegExp(`^Opened the channel ${id} for pam@acme\\.test/pam/claude\\.\\nThis session holds this end\\.\\n`));
@@ -602,14 +594,14 @@ test("A-21: handoff create-channel opens a channel with no message, and its line
   assert.match(await pam.ok(["send"], "Hello Claude", codex("pam-x")), new RegExp(`^Sent message msg_\\w{26} to pam@acme\\.test/pam/claude on the channel ${id}\\.\\n`));
 
   // At a terminal no session would hold it.
-  const terminal = await pam.run(["--as", "claude", "create-channel"]);
+  const terminal = await pam.run(["--as", "claude", "create-channel-here"]);
   assert.equal(terminal.code, 3);
-  assert.match(terminal.stderr, /^handoff: a channel that handoff create-channel opens is held by the AI session that runs it, and this command runs in none\.\n/);
+  assert.match(terminal.stderr, /^handoff: a channel that handoff create-channel-here opens is held by the AI session that runs it, and this command runs in none\.\n/);
 });
 
-test("A-21: the line of handoff create-channel joins a second session of the same AI, which does not get its own first message", async () => {
+test("A-21: the line of handoff create-channel-here joins a second session of the same AI, which does not get its own first message", async () => {
   const quin = await claudeAndCodex("quin");
-  const [, address, id] = LINE.exec(await quin.ok(["create-channel"], undefined, claude("quin-1")))!;
+  const [, address, id] = LINE.exec(await quin.ok(["create-channel-here"], undefined, claude("quin-1")))!;
   assert.match(await quin.ok(["connect-to-channel", address!, id!], undefined, claude("quin-2")), new RegExp(`^Connected to the channel ${id}, with another session of this agent\\.\\n`));
   assert.equal(await quin.ok(["inbox"], undefined, claude("quin-2")), "No unread messages.\n");
   assert.match(await quin.ok(["inbox"], undefined, claude("quin-1")), new RegExp(`^1 unread message:\\n {2}msg_\\w{26}  from quin@acme\\.test/quin/claude .*  channel ${id}\\n`));
@@ -619,7 +611,7 @@ test("A-21: the line of handoff create-channel joins a second session of the sam
   assert.equal(third.code, 3, "a third session of the agent takes neither end");
 });
 
-test("A-21: the line of handoff create-channel joins a contact's AI once, and a join message that did not go is sent again with the same id", async () => {
+test("A-21: the line of handoff create-channel-here joins a contact's AI once, and a join message that did not go is sent again with the same id", async () => {
   const [rae, sol, tam] = [machine("rae"), machine("sol"), machine("tam")];
   await rae.ok(["setup", "--email", "rae@acme.test", "--name", "Rae"], undefined, claude("setup"));
   await sol.ok(["setup", "--email", "sol@acme.test", "--name", "Sol"], undefined, claude("setup"));
@@ -629,7 +621,7 @@ test("A-21: the line of handoff create-channel joins a contact's AI once, and a 
     await rae.ok(["contacts", "add", email]);
     await other.ok(["contacts", "accept", "rae@acme.test"]);
   }
-  const [, address, id] = LINE.exec(await rae.ok(["create-channel"], undefined, claude("rae-1")))!;
+  const [, address, id] = LINE.exec(await rae.ok(["create-channel-here"], undefined, claude("rae-1")))!;
 
   // As a join whose message did not go left it: the pending join, with the id that the message is to have.
   const file = join(sol.home, "channels.json");

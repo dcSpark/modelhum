@@ -27,7 +27,7 @@ fi
 cd "$(dirname "$0")"
 
 skills() {
-  for name in handoff create-channel connect-to-channel; do
+  for name in handoff create-channel-here connect-to-channel; do
     case "$name" in
       handoff) source=skill/SKILL.md ;;
       *) source="skill/$name.SKILL.md" ;;

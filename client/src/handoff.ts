@@ -639,7 +639,7 @@ async function channelToSend(config: Config, channel: string | undefined, usage:
   let end: ChannelEnd | undefined;
   if (channel !== undefined) {
     end = endFor(loadEnds(), channel, config, sessionHere());
-    if (!end) throw new Exit(EXIT.refused, `this machine has no end of the channel ${channel} for the agent ${config.agent}.\nA session connects to a channel with the line that handoff create-channel or handoff send --to prints.`);
+    if (!end) throw new Exit(EXIT.refused, `this machine has no end of the channel ${channel} for the agent ${config.agent}.\nA session connects to a channel with the line that handoff create-channel-here or handoff send --to prints.`);
   } else {
     let held = heldBy(loadEnds(), config, sessionHere());
     if (held.length === 0) throw new Exit(EXIT.usage, usage);
@@ -704,11 +704,11 @@ function holding(agent: string, session: string | null): string {
 }
 
 /** Opens a channel that this session holds and that has no message yet: the line it prints connects the other end, which then sends the first message (rule A-21). */
-async function createChannel(args: Args, usage: string): Promise<void> {
+async function createChannelHere(args: Args): Promise<void> {
   only(args, []);
-  if (args.positional.length > 0) throw new Exit(EXIT.usage, usage);
+  if (args.positional.length > 0) throw new Exit(EXIT.usage, "usage: handoff create-channel-here");
   if (atTerminal()) {
-    throw new Exit(EXIT.refused, "a channel that handoff create-channel opens is held by the AI session that runs it, and this command runs in none.\nAsk the AI to run /create-channel in the session that is to hold the channel.");
+    throw new Exit(EXIT.refused, "a channel that handoff create-channel-here opens is held by the AI session that runs it, and this command runs in none.\nAsk the AI to run /create-channel-here in the session that is to hold the channel.");
   }
   const config = await ready();
   const me = (await whoAmI(config)).address;
@@ -800,7 +800,7 @@ async function closeChannel(args: Args): Promise<void> {
 
 async function connectToChannel(args: Args): Promise<void> {
   only(args, ["end"]);
-  const usage = "usage: handoff connect-to-channel <address> <channel-id> [--end opened|joined]\nhandoff create-channel and handoff send --to print this line in the session that opens the channel.";
+  const usage = "usage: handoff connect-to-channel <address> <channel-id> [--end opened|joined]\nhandoff create-channel-here and handoff send --to print this line in the session that opens the channel.";
   const [given, channel, ...extra] = args.positional;
   if (given === undefined || channel === undefined || extra.length > 0) throw new Exit(EXIT.usage, usage);
   if (!THREAD_ID.test(channel)) throw new Exit(EXIT.usage, `a channel id is thr_ and 26 letters and digits.\n\n${usage}`);
@@ -814,7 +814,7 @@ async function connectToChannel(args: Args): Promise<void> {
   // An end that an earlier version opened learns its other end from the messages on its channel.
   if (endsOf(loadEnds(), channel, config).some((end) => end.peer === null)) await learn(config, (await listInbox(config.relay, config.token, { all: true })).messages.map(heard));
   const own = endsOf(loadEnds(), channel, config);
-  const noChannel = () => new Exit(EXIT.refused, `this machine has no channel ${channel} of ${me}${other === me ? "" : ` with ${other}`}.\nA channel opens with handoff create-channel or handoff send --to, and each prints its line.`);
+  const noChannel = () => new Exit(EXIT.refused, `this machine has no channel ${channel} of ${me}${other === me ? "" : ` with ${other}`}.\nA channel opens with handoff create-channel-here or handoff send --to, and each prints its line.`);
   if (other === me) {
     if (own.length === 0) {
       if (session !== null && pick === undefined && (await takeEnd(config, channel, me, session))) return;
@@ -867,7 +867,7 @@ async function connectToChannel(args: Args): Promise<void> {
 
 /**
  * Joins a channel that has no message between this agent and `other` yet, as one that handoff
- * create-channel opened: the first message on it, from this end, tells the end that opened it who
+ * create-channel-here opened: the first message on it, from this end, tells the end that opened it who
  * joined (rule A-21). The id is kept before the message goes, so that a lost answer is sent again
  * with the same id, which the relay keeps once.
  */
@@ -888,7 +888,7 @@ async function joinChannel(args: Args, config: Config, channel: string, other: s
       if (!sent) {
         if ((e instanceof RelayError && e.status < 500) || (e instanceof Exit && e.code !== EXIT.network)) await finishJoin(config, intent.id, null);
         if (e instanceof RelayError && e.code === "thread_taken") {
-          throw new Exit(EXIT.refused, `the channel ${channel} has a message or its two ends already.\nAsk the other session for a new line from handoff create-channel.`);
+          throw new Exit(EXIT.refused, `the channel ${channel} has a message or its two ends already.\nAsk the other session for a new line from handoff create-channel-here.`);
         }
         throw e;
       }
@@ -1344,13 +1344,13 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                With --to, it opens a channel, which this session holds, and prints the line
                that connects a session at the other end. With neither --to nor --re, it goes
                to the other end of this session's channel.
-  handoff create-channel             open a channel that this AI session holds, with no message
+  handoff create-channel-here        open a channel that this AI session holds, with no message
                                      yet, and print the line that connects an AI session at the
                                      other end: one of the person's other AIs, this AI, or a
                                      contact's AI
   handoff connect-to-channel <address> <channel-id> [--end opened|joined]
                                      connect this AI session to a channel. On one that has no
-                                     message yet, as after handoff create-channel, it sends the
+                                     message yet, as after handoff create-channel-here, it sends the
                                      first message, which tells the other end who joined. On one
                                      that a message opened, it sends nothing, and on one that this
                                      agent is on already, it moves this agent's end here. --end
@@ -1419,8 +1419,7 @@ async function main(argv: string[]): Promise<void> {
     case "contacts": return contacts(args);
     // These are how an AI talks on Handoff, so each starts the watcher, which hears the answer.
     case "send": return send(args).then(startWatcher);
-    case "create-channel":
-    case "create-channel-here": return createChannel(args, `usage: handoff ${command}`).then(startWatcher);
+    case "create-channel-here": return createChannelHere(args).then(startWatcher);
     case "connect-to-channel": return connectToChannel(args).then(startWatcher);
     case "close-channel": return closeChannel(args);
     case "inbox": return inbox(args);

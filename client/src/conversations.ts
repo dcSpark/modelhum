@@ -12,7 +12,7 @@
 //                 "session": "Fix the retry worker" | null, "folder": "~/src/billing" | null }
 //     Each conversation has one or two: one for each agent here that is a side of it. An end that
 //     a session holds is opened or joined. peer is null only for an end that handoff
-//     create-channel opened and that no other end has joined yet: line is then the line that
+//     create-channel-here opened and that no other end has joined yet: line is then the line that
 //     connects the other end. closesAt is when the relay closes the channel. session is the
 //     name that Claude Code or Codex shows for the session that holds the end, and folder is the
 //     folder that the session worked in when it took the end, with ~ for the home folder.
