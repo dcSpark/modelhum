@@ -11,8 +11,9 @@
 //                 "line": "handoff connect-to-channel …" | null,
 //                 "session": "Fix the retry worker" | null, "folder": "~/src/billing" | null }
 //     Each conversation has one or two: one for each agent here that is a side of it. An end that
-//     a session holds is opened or joined. peer is null only for an end that an earlier version
-//     opened with no message, and closesAt is when the relay closes the channel. session is the
+//     a session holds is opened or joined. peer is null only for an end that handoff
+//     create-channel-here opened and that no other end has joined yet: line is then the line that
+//     connects the other end. closesAt is when the relay closes the channel. session is the
 //     name that Claude Code or Codex shows for the session that holds the end, and folder is the
 //     folder that the session worked in when it took the end, with ~ for the home folder.
 //     An agent here that no session holds an end for has an offered end when a message on the
@@ -404,7 +405,7 @@ async function channelsOf(configs: Config[], seen: Seen[]): Promise<ChannelInfo[
         role,
         opened: end.at,
         ...closes(end.channel),
-        line: null,
+        line: end.peer === null && role === "opened" ? connectLine(address, end.channel) : null,
         session: end.session === null ? null : sessionName(end.session),
         folder: end.folder === undefined ? null : shortFolder(end.folder),
       };
@@ -427,6 +428,11 @@ function printChannels(ends: ChannelInfo[]): void {
   if (offered.length > 0) {
     out(`\nTo connect an AI session to ${offered.length === 1 ? "the channel that waits for one" : "a channel that waits for one"}, paste its line into that session:`);
     for (const end of offered) if (end.line !== null) out(`  ${oneLine(end.line)}`);
+  }
+  const waiting = ends.filter((end) => end.role === "opened" && end.peer === null && !end.closed && end.line !== null);
+  if (waiting.length > 0) {
+    out(`\nTo connect the other AI session to ${waiting.length === 1 ? "the channel that waits for it" : "a channel that waits for it"}, paste its line into that session:`);
+    for (const end of waiting) if (end.line !== null) out(`  ${oneLine(end.line)}`);
   }
   if (ends.some((end) => (end.role === "opened" || end.role === "joined") && !end.closed)) out("\nTo close one, run:\n  handoff close-channel <channel-id> [--at <when>]");
 }

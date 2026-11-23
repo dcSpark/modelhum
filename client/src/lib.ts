@@ -268,7 +268,7 @@ const SKILL_FOLDERS: Record<string, string> = {
 
 const SKILLS = [
   { name: "handoff", kept: "SKILL.md" },
-  { name: "open-channel", kept: "open-channel.SKILL.md" },
+  { name: "create-channel-here", kept: "create-channel-here.SKILL.md" },
   { name: "connect-to-channel", kept: "connect-to-channel.SKILL.md" },
 ];
 

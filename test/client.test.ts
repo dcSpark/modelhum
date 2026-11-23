@@ -183,7 +183,7 @@ test("send has no --re now, and says how to answer on a channel", async () => {
   assert.equal(refused.stderr, "handoff: handoff send has no --re now, because each conversation is a channel.\nTo answer on a channel, give the text on stdin to:\n  handoff send --channel <channel-id>\n");
 });
 
-test("inbox --wait 5 ends when a message arrives, on a relay with the socket and on one without it", async () => {
+test("inbox --wait ends when a message arrives, long before its time is up, on a relay with the socket and on one without it", async () => {
   const [cy, dee] = [withoutSocket.machine("cy"), withoutSocket.machine("dee")];
   await cy.ok(["setup", "--email", "cy@acme.test"]);
   await dee.ok(["setup", "--email", "dee@acme.test"]);
@@ -195,14 +195,15 @@ test("inbox --wait 5 ends when a message arrives, on a relay with the socket and
   ];
   for (const { from, to, email, waits, heldOpen } of kinds) {
     const started = Date.now();
-    const waiting = to.ok(["inbox", "--wait", "5"]);
+    const waiting = to.ok(["inbox", "--wait", "60"]);
     if (waits() === null) await sleep(600);
     else await until(() => waits() === 1, "the wait to reach the relay");
     assert.equal(heldOpen() ?? 0, 0, "it waits one way, and holds nothing open the other way");
     await from.ok(["send", "--to", email, "--new-agent"], "are you there?");
     const output = await waiting;
     assert.match(output, /1 unread message:\n {2}msg_/);
-    assert.ok(Date.now() - started < 5000, "it ended before its time was up");
+    // A slow machine takes seconds to start the two commands, so the wait is long, and ending well before it shows that the message ended it.
+    assert.ok(Date.now() - started < 30_000, "it ended when the message came, long before its time was up");
     await to.ok(["read", messageId(output)]);
   }
 

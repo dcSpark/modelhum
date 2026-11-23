@@ -43,7 +43,7 @@
 #
 # It downloads the client for this machine from a release, checks it against the release's
 # checksums, and puts it at ~\.handoff\bin\handoff.exe. It copies the skills (handoff, and
-# open-channel and connect-to-channel when the release has them) to where each program
+# create-channel-here and connect-to-channel when the release has them) to where each program
 # that is present reads skills:
 #
 #   ~\.claude\skills\<skill>     Claude Code
@@ -232,8 +232,10 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     Confirm-ReleaseFile "SKILL.md"
     # The skills that are one command each, which the release has when it is new enough.
     $channelSkills = @()
-    # A release from before open-channel has create-channel-here, which its client needs instead.
-    $opener = if (-not (Test-Listed "open-channel.SKILL.md") -and (Test-Listed "create-channel-here.SKILL.md")) { "create-channel-here" } else { "open-channel" }
+    # Each release has one skill that opens a channel, which its client needs: create-channel-here, or
+    # in 0.21.0 open-channel. The skill of the other kind goes.
+    $opener = if (-not (Test-Listed "create-channel-here.SKILL.md") -and (Test-Listed "open-channel.SKILL.md")) { "open-channel" } else { "create-channel-here" }
+    $older = if ($opener -eq "open-channel") { @("create-channel-here") } else { @("open-channel") }
     foreach ($name in @($opener, "connect-to-channel")) {
       if (Test-Listed "$name.SKILL.md") {
         Get-ReleaseFile "$name.SKILL.md"
@@ -356,7 +358,7 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     foreach ($file in @("SKILL.md") + ($channelSkills | ForEach-Object { "$_.SKILL.md" })) {
       Copy-Item -LiteralPath (Join-Path $tmp $file) -Destination (Join-Path $Dir $file) -Force
     }
-    if ($opener -eq "open-channel") { Remove-Item -LiteralPath (Join-Path $Dir "create-channel-here.SKILL.md") -Force -ErrorAction SilentlyContinue }
+    foreach ($name in $older) { Remove-Item -LiteralPath (Join-Path $Dir "$name.SKILL.md") -Force -ErrorAction SilentlyContinue }
 
     $skills = @()
     function Install-Skill([string]$folder) {
@@ -367,12 +369,13 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
         New-Item -ItemType Directory -Force -Path (Join-Path $to $name) | Out-Null
         Copy-Item -LiteralPath (Join-Path $tmp "$name.SKILL.md") -Destination (Join-Path $to "$name\SKILL.md") -Force
       }
-      # A channel opens with its first message from open-channel on, so the skill that opened an empty one goes.
-      $old = Join-Path $to "create-channel-here"
-      $file = Join-Path $old "SKILL.md"
-      if ($opener -eq "open-channel" -and (Test-Path -LiteralPath $file -PathType Leaf) -and ((Get-Content -LiteralPath $file -TotalCount 6) -ccontains "name: create-channel-here")) {
-        Remove-Item -LiteralPath $file -Force
-        if (-not (Get-ChildItem -LiteralPath $old -Force)) { Remove-Item -LiteralPath $old -Force }
+      foreach ($name in $older) {
+        $old = Join-Path $to $name
+        $file = Join-Path $old "SKILL.md"
+        if ((Test-Path -LiteralPath $file -PathType Leaf) -and ((Get-Content -LiteralPath $file -TotalCount 6) -ccontains "name: $name")) {
+          Remove-Item -LiteralPath $file -Force
+          if (-not (Get-ChildItem -LiteralPath $old -Force)) { Remove-Item -LiteralPath $old -Force }
+        }
       }
       return "~\$folder"
     }
@@ -398,7 +401,7 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     if ($muse) { $skills += Install-Skill ".agents\skills" }
     $dropped = $false
     if (-not $muse) {
-      foreach ($name in @("handoff", "open-channel", "create-channel-here", "connect-to-channel")) {
+      foreach ($name in @("handoff", "create-channel-here", "open-channel", "connect-to-channel")) {
         $old = Join-Path $UserHome ".agents\skills\$name"
         $file = Join-Path $old "SKILL.md"
         if ((Test-Path -LiteralPath $file -PathType Leaf) -and ((Get-Content -LiteralPath $file -TotalCount 6) -ccontains "name: $name")) {

@@ -33,7 +33,7 @@ interface State {
 }
 
 const SPEC = join(import.meta.dirname, "../spec/channels.qnt");
-const ANSWERS = ["connected", "moved", "choose", "already", "no_channel", "wrong_line", "sent", "usage", "read", "mine", "hidden", "offered", "other_agent", "both_here"];
+const ANSWERS = ["created", "connected", "moved", "choose", "already", "no_channel", "wrong_line", "taken", "sent", "waiting", "usage", "read", "mine", "hidden", "offered", "other_agent", "both_here"];
 
 function histories(): State[][] {
   const dir = mkdtempSync(join(tmpdir(), "handoff-model-"));
@@ -53,7 +53,7 @@ function endingIn(answer: string): State[] {
   const dir = mkdtempSync(join(tmpdir(), "handoff-model-"));
   try {
     const run = quint([
-      // A channel opens with its first message, so some answers, such as choose, need three steps that few random histories take. The search stops at the first one.
+      // Some answers, such as choose, need three steps that few random histories take. The search stops at the first one.
       "run", SPEC, "--mbt", "--step=anyLength", `--max-steps=${STEPS}`, "--max-samples=1000000",
       `--invariant=answer != "${answer}"`, `--seed=${SEED}`, `--out-itf=${join(dir, "h.itf.json")}`,
     ]);
@@ -86,12 +86,15 @@ const env = (s: string | undefined): Record<string, string> =>
 
 function answerOf(command: string, code: number, out: string): string {
   const said: [RegExp, string][] = [
+    [/^Opened the channel /, "created"],
     [/^Connected to the channel /, "connected"],
     [/^Moved (this agent's end|the end of the channel) /, "moved"],
     [/this session holds neither end/, "choose"],
     [/holds an end of the channel .* already/, "already"],
     [/this machine has no channel /, "no_channel"],
     [/, but this line names /, "wrong_line"],
+    [/has a message or its two ends already/, "taken"],
+    [/^Not sent\. No other session has connected to the channel /, "waiting"],
     [/^Sent message /, "sent"],
     [/This session holds \d+ channels/, "several"],
     [/is one that this session sent/, "mine"],
@@ -133,7 +136,8 @@ async function replay(history: State[], n: number): Promise<void> {
     const where = `history ${n} (seed ${SEED}), step ${k}: ${action} ${JSON.stringify(picks)}`;
     let args: string[];
     let stdin: string | undefined;
-    if (action === "start") [args, stdin] = [["send", "--to", address(picks.x!), "--new-agent"], `step ${k}`];
+    if (action === "create") args = ["create-channel-here"];
+    else if (action === "start") [args, stdin] = [["send", "--to", address(picks.x!), "--new-agent"], `step ${k}`];
     else if (action === "post") [args, stdin] = [["--as", picks.x!, "send", "--to", address(picks.y!), "--new-agent"], `step ${k}`];
     else if (action === "arrive") [args, stdin] = [["--as", "main", "send", "--to", address(picks.x!), "--new-agent"], `step ${k}`];
     else if (action === "connect") args = ["connect-to-channel", address(picks.x!), channels.get(`T${picks.i! + 1}`)!, ...(picks.pick ? ["--end", picks.pick] : [])];
