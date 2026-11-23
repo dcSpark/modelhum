@@ -611,8 +611,11 @@ async function send(args: Args): Promise<void> {
   if (holds) out(`It opened the channel.\n${holding(config.agent, session)}\nThe reply comes to this end after the other person connects one of their AI sessions to it.`);
   else if (opens) out("It opened the channel, which no AI session here holds, because this command runs in none.\nWhen the answer comes, the Handoff app offers the channel to a session.");
   out("\nTo see whether it arrived, run:\n  handoff inbox --sent");
-  if (end || holds) out(`To wait for the reply, run:\n  handoff inbox --wait 600 --channel ${sent.thread}`);
+  if (end || holds) out(`To wait for the reply, run:\n  ${channelWait(sent.thread)}`);
 }
+
+/** The wait ends as soon as a message arrives. Claude Code runs it in the background, so there its length only sets how often a quiet turn comes. Other programs run it in the foreground, where shell tools stop long commands. */
+const channelWait = (channel: string) => `handoff inbox --wait ${harness() === "claude" ? 3600 : 600} --channel ${channel}`;
 
 async function channelToSend(config: Config, channel: string | undefined, usage: string): Promise<{ channel: string; peer: string; last: string; peerKeys?: PublicKeys }> {
   let end: ChannelEnd | undefined;
@@ -810,7 +813,7 @@ async function connectToChannel(args: Args): Promise<void> {
   if (intent.session !== session) return connectToChannel(args);
   const with_ = other === me ? "another session of this agent" : sent.to;
   out(`Connected to the channel ${channel}, with ${with_}.\n${holding(config.agent, session)}\n`);
-  out(`On this channel, handoff send with no --to goes to the other end.\nTo listen for its messages, run:\n  handoff inbox --wait 600 --channel ${channel}`);
+  out(`On this channel, handoff send with no --to goes to the other end.\nTo listen for its messages, run:\n  ${channelWait(channel)}`);
 }
 
 /** Holds the end of a channel that a message from `other` opened, here, as a message to this agent or to another agent on this machine shows. */

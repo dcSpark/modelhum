@@ -98,6 +98,7 @@ test("A-21: two sessions talk on a channel with no --to, and the other sessions 
 
   const fromClaude = await pia.ok(["send"], "From Claude", claude("claude-a"));
   assert.match(fromClaude, new RegExp(`^Sent message msg_\\w{26} to pia@acme\\.test/pia/codex on the channel ${id}\\.\\n`));
+  assert.match(fromClaude, new RegExp(`\\n  handoff inbox --wait 3600 --channel ${id}\\n$`), "in Claude Code, the wait is one hour");
   assert.match(await pia.ok(["inbox"], undefined, codex("codex-a")), new RegExp(`^1 unread message:\\n {2}${messageId(fromClaude)}  from pia@acme\\.test/pia/claude .*  channel ${id}  re msg_\\w{26}\\n`));
   const fromCodex = await pia.ok(["send"], "From Codex", codex("codex-a"));
   assert.match(fromCodex, new RegExp(`^Sent message msg_\\w{26} to pia@acme\\.test/pia/claude on the channel ${id}\\.\\n`));
