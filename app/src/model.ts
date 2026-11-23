@@ -485,7 +485,7 @@ export interface ChannelItem {
   /** When the relay closes it: past once it is closed, null while no close is set. */
   closesAt: number | null;
   state: ChannelState;
-  /** The line that connects a session to the side that waits here, from that side's own end. */
+  /** The line that connects a session to the side that waits here, from that side's own end, or, while the channel waits for its other end, the line that connects that end. */
   line: string | null;
   /** Its conversation, once it has a message. */
   conversation: Conversation | null;
@@ -526,7 +526,7 @@ function channelItem(ends: ChannelEnd[], conversation: Conversation | null, prog
     opened: Math.min(...ends.map((end) => end.opened)),
     closesAt: closes.length > 0 ? Math.min(...closes) : null,
     state,
-    line: waiting?.end?.line ?? null,
+    line: waiting?.end?.line ?? (joiner === null ? mine.line : null),
     conversation,
   };
 }

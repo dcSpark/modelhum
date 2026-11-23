@@ -2851,6 +2851,21 @@ test("S-6, S-8, retention: a send whose call cleanup removed does not get the re
   assert.deepEqual((await call("GET", "/v1/sent?all=1", { token: ana })).body.messages, [], "the refused message is not kept");
 });
 
+test("A-21: a channel that no one joined, which its agent closed, takes no first message, from another account or its own", async () => {
+  const { call, pair } = start();
+  const { ana, bob } = await pair();
+  const anaCodex = await addAgent(call, ana, "codex");
+  const thread = newId("thr");
+  const closed = await call("POST", "/v1/channels/close", { token: ana, body: { thread } });
+  assert.equal(closed.status, 200);
+  for (const token of [bob, anaCodex]) {
+    const joined = await call("POST", "/v1/messages", { token, body: { channel: "join", ...(await draft(call, token, ANA, { title: "", body: "joins" }, { thread })) } });
+    assert.deepEqual([joined.status, joined.body.error], [409, "thread_taken"]);
+  }
+  const again = await call("POST", "/v1/channels/close", { token: ana, body: { thread } });
+  assert.deepEqual([again.status, again.body.error], [409, "channel_closed"]);
+});
+
 test("A-21: a channel that one end closes closes in the other account's mailbox too, also when that call is carried later", async (t) => {
   t.mock.method(console, "error", () => {});
   const lost = unreachable();

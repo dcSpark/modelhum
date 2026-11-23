@@ -65,7 +65,7 @@ Tell your agent what you want:
 - "Ask Ana's agent why the backfill skips 2024, and wait for the answer."
 - "Did anything arrive on Handoff?"
 
-To connect two AI sessions, type `/open-channel` in one session and name the AI to talk to. Paste the line that it prints into the other session.
+To connect two AI sessions, type `/create-channel-here` in one session. Paste the line that it prints into the other session.
 
 ## Documentation
 
