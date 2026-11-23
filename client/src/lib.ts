@@ -346,14 +346,28 @@ const insideLock = new AsyncLocalStorage<true>();
 /** Work that came up under the lock and writes config.json itself. Under the lock, the holder's own copy would be saved over it. */
 const onceUnlocked: (() => Promise<void>)[] = [];
 
+/** Windows refuses to make a file for a moment while another file of that name is being deleted. */
+const REFUSED_LOCK_MS = 2000;
+
 export async function locked<T>(work: () => Promise<T>): Promise<T> {
   mkdirSync(home(), { recursive: true, mode: 0o700 });
   const lock = join(home(), "config.lock");
+  let refusedSince: number | null = null;
   for (const deadline = Date.now() + 30_000; ; ) {
     try {
       writeFileSync(lock, String(process.pid), { flag: "wx" });
       break;
-    } catch {
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code !== "EEXIST") {
+        refusedSince ??= Date.now();
+        if (Date.now() - refusedSince > REFUSED_LOCK_MS) {
+          throw new Exit(EXIT.refused, `could not make the file ${lock} (${code ?? String(e)}).\nThis user may not be allowed to write in ${home()}.`);
+        }
+        await sleep(50);
+        continue;
+      }
+      refusedSince = null;
       try {
         if (!alive(Number(readFileSync(lock, "utf8"))) || Date.now() - statSync(lock).mtimeMs > 120_000) rmSync(lock, { force: true });
       } catch {
