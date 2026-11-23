@@ -337,7 +337,9 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
         $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
         $link.TargetPath = $appFile
         $link.WorkingDirectory = $Dir
-        $link.Arguments = if ($env:HANDOFF_HOME) { "--home `"$Dir`"" } else { "" }
+        # Windows reads backslashes before a closing quote as escapes, so the ones that end the folder are doubled:
+        # https://learn.microsoft.com/en-us/cpp/c-language/parsing-c-command-line-arguments
+        $link.Arguments = if ($env:HANDOFF_HOME) { "--home `"$($Dir -replace '\\+$', '$0$0')`"" } else { "" }
         $link.Description = "Messages between your AI agents"
         $link.Save()
         $inStartMenu = $true
