@@ -37,6 +37,7 @@ import {
 import { SignInSheet } from "./signin-view.tsx";
 import type { JoinRequest, Person } from "./types.ts";
 import { BrandMark, Card, ComputerMark, CopyBox, Drawn, Empty, Icon, Menu, MiddleCut, Page, Pill, Question, Sheet, Spinner, StepNumber, Switch, useModel, VerifiedMark, VersionLabel, WorksWith } from "./ui.tsx";
+import { LegalSheet, type LegalDocument } from "./legal-view.tsx";
 import { Welcome } from "./welcome-view.tsx";
 
 export function Root() {
@@ -1147,6 +1148,7 @@ function Settings() {
   const status = state.status;
   const update = state.update;
   const [restoring, setRestoring] = useState(false);
+  const [reading, setReading] = useState<LegalDocument | null>(null);
   return (
     <Page title="Settings">
       {state.clientProblem && (
@@ -1269,9 +1271,18 @@ function Settings() {
           </button>
         </div>
       </Card>
-      <p className="small tertiary" style={{ margin: "4px 0 0", textAlign: "center" }}>
-        Made with love by Shinkai Foundation
-      </p>
+      <div className="row" style={{ justifyContent: "center", gap: 14, marginTop: 4 }}>
+        <span className="tertiary" style={{ fontSize: 12 }}>
+          Made with love by Shinkai Foundation
+        </span>
+        <button type="button" className="link" onClick={() => setReading("terms")}>
+          Terms of Service
+        </button>
+        <button type="button" className="link" onClick={() => setReading("privacy")}>
+          Privacy Policy
+        </button>
+      </div>
+      {reading && <LegalSheet which={reading} close={() => setReading(null)} />}
       {restoring && (
         <Question
           title={`Restore ${here(platform)} to factory settings?`}

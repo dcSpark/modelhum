@@ -1,0 +1,61 @@
+.sheet.legal > .body {
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.sheet.legal h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.sheet.legal h3 {
+  margin: 10px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.sheet.legal h4 {
+  margin: 4px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sheet.legal :is(p, ul, ol, table) {
+  margin: 0;
+}
+
+.sheet.legal :is(ul, ol) {
+  display: grid;
+  gap: 4px;
+  padding-left: 20px;
+}
+
+.sheet.legal .note {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text-secondary);
+}
+
+.sheet.legal table {
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.sheet.legal :is(th, td) {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.sheet.legal code {
+  font: 12px var(--mono);
+}
+
+.sheet.legal a {
+  color: var(--accent);
+}
