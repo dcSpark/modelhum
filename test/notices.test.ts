@@ -310,6 +310,59 @@ test("wake: a contact request wakes only the session the person used last", asyn
   await watcher.stop();
 });
 
+test("wake: the waiter of a claude -p run ends at once, because that run waits for it before its one turn, and the waiters of other Claude Code runs keep waiting", { skip: process.platform === "win32" ? "the client does not read Claude Code's arguments on Windows, so every waiter there keeps waiting" : false }, async (t) => {
+  const client = machine("print-modes");
+  await client.ok(["setup", "--email", "print@acme.test", "--name", "Print"]);
+  const script = join(client.userHome, "claude.cjs");
+  writeFileSync(script, "setInterval(() => {}, 60000)");
+  const cases = [
+    { session: "print", entrypoint: "", args: ["-p", "hi", "--output-format", "stream-json"], waits: false },
+    { session: "prompt", entrypoint: "sdk-cli", args: ["-p", "Explain --input-format stream-json"], waits: false },
+    { session: "system-prompt", entrypoint: "sdk-cli", args: ["-p", "--system-prompt", "--input-format=stream-json", "hi"], waits: false },
+    { session: "literal", entrypoint: "sdk-cli", args: ["-p", "--", "--input-format=stream-json"], waits: false },
+    { session: "text", entrypoint: "sdk-cli", args: ["-p", "--input-format=stream-json", "--input-format", "text", "hi"], waits: false },
+    { session: "redirected", entrypoint: "sdk-cli", args: ["hi"], waits: false },
+    { session: "stream-host", entrypoint: "sdk-cli", args: ["-p", "--input-format", "stream-json"], waits: true },
+    { session: "stream-literal", entrypoint: "sdk-cli", args: ["-p", "--input-format=stream-json", "--name", "--input-format=text"], waits: true },
+    { session: "desktop", entrypoint: "sdk-ts", args: ["--input-format=stream-json"], waits: true },
+    { session: "terminal", entrypoint: "cli", args: ["Explain -p please"], waits: true },
+  ];
+  await Promise.all(cases.map(async ({ session, entrypoint, args, waits }) => {
+    const claude = spawn(process.execPath, [script, ...args], { stdio: "ignore", env: client.env({}) });
+    t.after(() => claude.kill());
+    const waiter = client.start(["notice", "waiter", "--harness", "claude"], hookInput(session, "UserPromptSubmit"), {
+      CLAUDE_PID: String(claude.pid), CLAUDE_CODE_ENTRYPOINT: entrypoint,
+    });
+    const marker = join(client.home, "sessions", session + ".waiter");
+    await until(() => existsSync(marker) || waiter.ended(), session);
+    assert.equal(existsSync(marker), waits, session);
+    if (waits) await waiter.stop();
+    else assert.deepEqual(await waiter.done, { code: 0, stdout: "", stderr: "" }, session);
+  }));
+});
+
+test("wake: the waiter of a session start ends before it loads the account, and the first prompt starts a waiter", async (t) => {
+  const client = machine("session-start");
+  mkdirSync(client.home, { recursive: true });
+  writeFileSync(join(client.home, "config.json"), JSON.stringify({ relay: relay.url, email: "old@acme.test", token: "old-token" }));
+  let requests = 0;
+  const count = () => { requests++; };
+  server.on("request", count);
+  try {
+    const started = await client.run(["notice", "waiter", "--harness", "claude"], hookInput("desktop-new", "SessionStart"));
+    assert.deepEqual(started, { code: 0, stdout: "", stderr: "" });
+    assert.equal(requests, 0, "SessionStart must skip the old account lookup");
+  } finally {
+    server.off("request", count);
+  }
+
+  const online = machine("first-prompt");
+  await online.ok(["setup", "--email", "prompt@acme.test", "--name", "Prompt"]);
+  const prompted = online.start(["notice", "waiter", "--harness", "claude"], hookInput("desktop-new", "UserPromptSubmit"));
+  t.after(() => prompted.stop());
+  await until(() => existsSync(join(online.home, "sessions", "desktop-new.waiter")), "the waiter for the first prompt");
+});
+
 test("notices on adds hooks to the agents' settings without touching the rest, and notices off undoes it", async () => {
   // A session with an answer on its channel, which the installed hook tells of below. Opening the
   // channel wrote the watcher's definition, so it is removed before the checks of the watcher.
