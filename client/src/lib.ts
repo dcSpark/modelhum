@@ -349,11 +349,12 @@ const onceUnlocked: (() => Promise<void>)[] = [];
 /** Windows refuses to make a file for a moment while another file of that name is being deleted. */
 const REFUSED_LOCK_MS = 2000;
 
-export async function locked<T>(work: () => Promise<T>): Promise<T> {
+export async function locked<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   mkdirSync(home(), { recursive: true, mode: 0o700 });
   const lock = join(home(), "config.lock");
   let refusedSince: number | null = null;
   for (const deadline = Date.now() + 30_000; ; ) {
+    signal?.throwIfAborted();
     try {
       writeFileSync(lock, String(process.pid), { flag: "wx" });
       break;
@@ -421,14 +422,15 @@ function deviceNames(chosen: string | undefined, devices: number): string[] {
 
 const sameKeys = (a: PublicKeys | null, b: PublicKeys) => a !== null && a.sign === b.sign && a.box === b.box;
 
-async function settleLocked(stored: Stored, chosen?: string): Promise<Machine> {
+async function settleLocked(stored: Stored, chosen?: string, signal?: AbortSignal): Promise<Machine> {
+  signal?.throwIfAborted();
   if (stored.device === undefined) stored.upgradedAt ??= Date.now();
   let gone: RelayError | null = null;
   const asked = new Map<LocalAgent, Me>();
   for (const agent of Object.values(stored.agents)) {
     if (stored.device !== undefined && agent.keys && agent.registered) continue;
     try {
-      asked.set(agent, await api<Me>(stored.relay, "GET", "/v1/me", { token: agent.token }));
+      asked.set(agent, await api<Me>(stored.relay, "GET", "/v1/me", { token: agent.token, signal }));
     } catch (e) {
       if (!(e instanceof RelayError && e.status === 401)) throw e;
       gone = e;
@@ -444,7 +446,7 @@ async function settleLocked(stored: Stored, chosen?: string): Promise<Machine> {
     saveStored(stored);
   }
   const machine = stored.machine;
-  const move = (agent: LocalAgent, device: string) => api(stored.relay, "POST", "/v1/agents/move", { token: agent.token, body: { device, machine } });
+  const move = (agent: LocalAgent, device: string) => api(stored.relay, "POST", "/v1/agents/move", { token: agent.token, body: { device, machine }, signal });
   const moved = new Set<LocalAgent>();
   const before = [...asked].filter(([, me]) => me.old);
   if (stored.device === undefined && before.length > 0) {
@@ -473,25 +475,26 @@ async function settleLocked(stored: Stored, chosen?: string): Promise<Machine> {
     agent.registered = false;
     saveStored(stored);
     const address = fullAddress({ email: stored.email, device: stored.device!, agent: me.agent });
-    if (!sameKeys(me.keys, publicKeysOf(agent.keys)) || !statementHolds(me.statement, address, publicKeysOf(agent.keys))) await api(stored.relay, "POST", "/v1/agents/keys", { token: agent.token, body: registration(agent.keys, address) });
+    if (!sameKeys(me.keys, publicKeysOf(agent.keys)) || !statementHolds(me.statement, address, publicKeysOf(agent.keys))) await api(stored.relay, "POST", "/v1/agents/keys", { token: agent.token, body: registration(agent.keys, address), signal });
     agent.registered = true;
     saveStored(stored);
   }
   if (stored.device === undefined) throw gone ?? new Exit(EXIT.refused, NOT_SET_UP);
-  if (stored.accountId === undefined) keepAccountId(stored, await askAccountId(stored, asked.values()));
+  if (stored.accountId === undefined) keepAccountId(stored, await askAccountId(stored, asked.values(), signal));
   return stored as Machine;
 }
 
 const ACCOUNT_ASK_MS = 1500;
 
 /** The id from an answer of GET /v1/me that came already, or from one that the first agent the relay accepts asks for. */
-async function askAccountId(stored: Stored, asked: Iterable<Me>): Promise<string | null> {
+async function askAccountId(stored: Stored, asked: Iterable<Me>, signal?: AbortSignal): Promise<string | null> {
   let me = [...asked][0];
   for (const agent of Object.values(stored.agents)) {
     if (me) break;
     try {
-      me = await api<Me>(stored.relay, "GET", "/v1/me", { token: agent.token, timeoutMs: ACCOUNT_ASK_MS });
+      me = await api<Me>(stored.relay, "GET", "/v1/me", { token: agent.token, timeoutMs: ACCOUNT_ASK_MS, signal });
     } catch (e) {
+      signal?.throwIfAborted();
       if (!(e instanceof RelayError && e.status === 401)) return null;
     }
   }
@@ -505,19 +508,21 @@ function keepAccountId(stored: Stored, id: string | null): void {
   saveStored(stored);
 }
 
-async function replaceWrongAccountId(relay: string, wrong: string): Promise<void> {
+async function replaceWrongAccountId(relay: string, wrong: string, signal?: AbortSignal): Promise<void> {
   await locked(async () => {
     const stored = loadStored();
     if (stored?.relay !== relay || stored.accountId !== wrong) return;
-    keepAccountId(stored, await askAccountId(stored, []));
-  });
+    const id = await askAccountId(stored, [], signal);
+    signal?.throwIfAborted();
+    keepAccountId(stored, id);
+  }, signal);
 }
 
-export async function settle(chosenDevice?: string): Promise<Machine | null> {
+export async function settle(chosenDevice?: string, signal?: AbortSignal): Promise<Machine | null> {
   const stored = loadStored();
   if (!stored) return null;
   if (isSettled(stored)) return stored;
-  return locked(() => settleLocked(loadStored() ?? stored, chosenDevice));
+  return locked(() => settleLocked(loadStored() ?? stored, chosenDevice, signal), signal);
 }
 
 export type NewAgents = Record<string, { token: string; for?: string; keys?: AgentKeys }>;
@@ -580,8 +585,8 @@ export const identities = (machine: Machine): Config[] =>
     .filter((name) => machine.agents[name]!.keys && machine.agents[name]!.registered)
     .map((name) => identity(machine, name));
 
-export async function loadConfig(): Promise<Config | null> {
-  const machine = await settle();
+export async function loadConfig(signal?: AbortSignal): Promise<Config | null> {
+  const machine = await settle(undefined, signal);
   return machine ? identity(machine, pickAgent(machine)) : null;
 }
 
@@ -685,7 +690,7 @@ export function accountIdFor(relay: string, token: string): string | undefined {
   }
 }
 
-type Asking = { token?: string; body?: object; timeoutMs?: number };
+type Asking = { token?: string; body?: object; timeoutMs?: number; signal?: AbortSignal };
 
 export async function api<T>(relay: string, method: string, path: string, opts: Asking = {}): Promise<T> {
   const accountId = opts.token ? accountIdFor(relay, opts.token) : undefined;
@@ -701,20 +706,21 @@ export async function api<T>(relay: string, method: string, path: string, opts: 
 async function askAgainWithoutAccountId<T>(relay: string, method: string, path: string, opts: Asking, wrong: string): Promise<T> {
   const answer = await ask<T>(relay, method, path, opts);
   refusedAccountIds.add(wrong);
-  const replace = () => replaceWrongAccountId(relay, wrong).catch(() => {});
+  const replace = () => replaceWrongAccountId(relay, wrong, opts.signal).catch(() => {});
   if (insideLock.getStore()) onceUnlocked.push(replace);
   else await replace();
   return answer;
 }
 
 async function ask<T>(relay: string, method: string, path: string, opts: Asking, accountId?: string): Promise<T> {
+  const timeout = AbortSignal.timeout(opts.timeoutMs ?? 20_000);
   let response: Response;
   try {
     response = await fetch(`${relay}${path}`, {
       method,
       headers: { ...relayHeaders(opts.token, accountId), ...(opts.body ? { "content-type": "application/json" } : {}) },
       body: opts.body ? JSON.stringify(opts.body) : undefined,
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
+      signal: opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout,
     });
   } catch (e) {
     // Codex sets CODEX_SANDBOX in its sandbox, and CODEX_SANDBOX_NETWORK_DISABLED when that sandbox has no network.
