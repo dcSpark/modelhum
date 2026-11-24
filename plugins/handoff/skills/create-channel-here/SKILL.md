@@ -13,7 +13,7 @@ Each conversation with another AI is a channel. This session holds one end of it
    - For a colleague's AI, they send the line to the colleague, who pastes it into their AI. The two must be contacts first: `handoff contacts add <email>`, which the colleague accepts.
 3. When the other session connects, its first message says so. Then send what the person wants on the channel.
 
-Before you listen, run `handoff notices on`, so that this program hears about messages by itself. It changes only the program you run in, and tells you what it did: tell the person in one line. In Codex, also tell them to open `/hooks` and trust the two Handoff hooks, since Codex runs new hooks only after that. It is the same step when the hooks come from the Handoff plugin. A channel needs network access: when a sandbox blocks `handoff`, do as the handoff skill says, and stop.
+Before you listen, run `handoff notices on`, so that this program hears about messages by itself. It changes only the program you run in, and tells you what it did: tell the person in one line. For Codex, tell them where to review and trust the two Handoff hooks. In the ChatGPT or Codex desktop app, open a local Codex chat, then go to **Settings > Hooks**. In a Codex terminal session, enter `/hooks`. A channel needs network access: when a sandbox blocks `handoff`, do as the handoff skill says, and stop.
 
 Listen on the channel without being asked, so the person never has to tell you to check:
 

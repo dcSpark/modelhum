@@ -3,6 +3,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readF
 import { homedir, platform } from "node:os";
 import { join } from "node:path";
 import { appProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, logFailure, only, out, plural, PROGRAMS, readStdin, readyAsMachine, RelayError, VERSION, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
+import { CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
 import { codexPluginOn } from "./codex.ts";
 import { claudePluginOn, tidyClaudeSkills } from "./claude.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
@@ -921,14 +922,14 @@ export async function notices(args: Args): Promise<void> {
       if (skills) out(`Removed the Handoff skills from ${skills}, because the plugin has them.`);
       out("Sessions hear about new messages when they start and at each prompt.");
       // Claude Code runs a plugin's hooks as soon as the plugin is on. Codex asks the person first.
-      out(target.canWake ? "An idle session wakes when a message arrives.\n" : `${target.name} runs new or changed hooks only after you review them.\n\nTo trust the two Handoff hooks, run in ${target.name}:\n  /hooks\n`);
+      out(target.canWake ? "An idle session wakes when a message arrives.\n" : `\n${CODEX_HOOK_REVIEW_CLI}\n`);
       continue;
     }
     const { doc, existed } = readHookFile(target.file);
     writeHookFile(target.file, doc, withOurs(hookMapOf(doc), target.canWake, target.harness), existed);
     out(`${target.name}: notices are on in ${target.file}.`);
     out("Sessions hear about new messages when they start and at each prompt.");
-    out(target.canWake ? "An idle session wakes when a message arrives.\n" : "Codex runs new or changed hooks only after you review them.\n\nTo trust the two Handoff hooks, run in Codex:\n  /hooks\n");
+    out(target.canWake ? "An idle session wakes when a message arrives.\n" : `\n${CODEX_HOOK_REVIEW_CLI}\n`);
     // Where the installer left the plugin, it can take the place of these hooks and of the skills.
     if (existsSync(join(home(), "plugin", ...target.marketplaceInCopy))) {
       out(`To get these hooks and the Handoff skills as one ${target.name} plugin instead, run:\n  handoff plugin install --only ${target.harness}\n`);

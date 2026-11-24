@@ -32,7 +32,7 @@ const sha256 = (data: string | Buffer) => createHash("sha256").update(data).dige
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
 // Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
-const RELEASED = { version: "0.20.1", files: "d6161d1ad561cd3f5d12b45ce253472f531b85824d573639049c9660d8a50b17" };
+const RELEASED = { version: "0.20.2", files: "3a6e8bdfc50dbd243ce2d3347daf1d17fbfd3699e6e54a8ed70a7e21a87d2233" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -366,6 +366,8 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
   const ours = `${join(ida.home, "bin", "handoff")} notice hook --harness codex`;
   write(join(ida.userHome, ".codex", "hooks.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: ours, timeout: 5 }] }, { hooks: [{ type: "command", command: "echo mine" }] }], UserPromptSubmit: [{ hooks: [{ type: "command", command: ours, timeout: 5 }] }] } }));
 
+  const cliReview = "Review the two Handoff hooks and trust the ones you want to use.\n\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks.\n- In a Codex terminal session, enter:\n  /hooks";
+  const appReview = "In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks. In a Codex terminal session, enter /hooks. Review the two Handoff hooks and trust the ones you want to use.";
   const added = await ida.ok(["plugin", "update"], undefined, { PATH: codex.path });
   const hooksFile = join(ida.userHome, ".codex", "hooks.json");
   assert.equal(
@@ -373,11 +375,11 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
     `Added the Handoff plugin ${VERSION} to Codex.\n` +
       "\nIt gives Codex the Handoff skills, and two hooks that tell a session about new messages when it starts and at each prompt.\n" +
       `Removed the Handoff hooks from ${hooksFile}, because the plugin has the same hooks.\n` +
-      "\nNew Codex sessions get the plugin.\nCodex runs the plugin's hooks only after you review them.\n\nTo trust the two Handoff hooks, run in Codex:\n  /hooks\n",
+      `\nNew Codex sessions get the plugin.\n\n${cliReview}\n`,
   );
   assert.deepEqual(codex.calls(ida), [`plugin marketplace add ${folder}`, "plugin add handoff@handoff"]);
   const review = async () => (JSON.parse(await ida.ok(["status", "--json"])) as { pluginReview: string | null }).pluginReview;
-  assert.equal(await review(), "Codex runs the plugin's hooks only after you review them. Open Codex, run /hooks, and trust the two Handoff hooks.");
+  assert.equal(await review(), appReview);
   assert.equal(await ida.ok(["plugin", "dismiss"]), "");
   assert.equal(await review(), null);
   assert.deepEqual(json(hooksFile), { hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo mine" }] }] } }, "the person's own hooks stay");
@@ -386,9 +388,9 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
   placePlugin(ida, "9.8.8");
   assert.equal(
     await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }),
-    "The Handoff plugin in Codex is now version 9.8.8.\n\nCodex asks for a new review of the plugin's hooks after each change to the plugin.\n\nTo trust the two Handoff hooks again, run in Codex:\n  /hooks\n",
+    `The Handoff plugin in Codex is now version 9.8.8.\n\n${cliReview}\n`,
   );
-  assert.equal(await review(), "Codex asks for a new review of the plugin's hooks after each change to the plugin. Open Codex, run /hooks, and trust the two Handoff hooks again.");
+  assert.equal(await review(), appReview);
   assert.deepEqual(codex.calls(ida).slice(2), ["plugin add handoff@handoff", "plugin add handoff@handoff"]);
 
   writeFileSync(config(ida), readFileSync(config(ida), "utf8").replace("enabled = true", "enabled = false"));
@@ -504,7 +506,7 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
 
   placePlugin(lia);
   const before = await lia.ok(["notices", "on", "--only", "codex"], undefined, dry);
-  assert.match(before, /^Codex: notices are on in \S+hooks\.json\.\n.*\n\nTo trust the two Handoff hooks, run in Codex:\n {2}\/hooks\n\nTo get these hooks and the Handoff skills as one Codex plugin instead, run:\n {2}handoff plugin install --only codex\n\n/s);
+  assert.match(before, /^Codex: notices are on in \S+hooks\.json\.\n.*\n\nReview the two Handoff hooks and trust the ones you want to use\.\n\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\.\n- In a Codex terminal session, enter:\n {2}\/hooks\n\nTo get these hooks and the Handoff skills as one Codex plugin instead, run:\n {2}handoff plugin install --only codex\n\n/s);
   assert.equal(handoffHooks(), 2);
   assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: false, plugin: null });
 
@@ -521,7 +523,7 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
   assert.match(
     on,
     new RegExp(
-      `^Codex: notices come from the plugin handoff@handoff\\.\\nRemoved the Handoff hooks from ${hooksFile.replaceAll(".", "\\.")}, because the plugin has the same hooks\\.\\nSessions hear about new messages when they start and at each prompt\\.\\nCodex runs new or changed hooks only after you review them\\.\\n\\nTo trust the two Handoff hooks, run in Codex:\\n {2}/hooks\\n\\n`,
+      `^Codex: notices come from the plugin handoff@handoff\\.\\nRemoved the Handoff hooks from ${hooksFile.replaceAll(".", "\\.")}, because the plugin has the same hooks\\.\\nSessions hear about new messages when they start and at each prompt\\.\\n\\nReview the two Handoff hooks and trust the ones you want to use\\.\\n\\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\\.\\n- In a Codex terminal session, enter:\\n {2}/hooks\\n\\n`,
     ),
   );
   assert.equal(handoffHooks(), 0);
@@ -628,7 +630,7 @@ test("the installer puts the release's plugin in ~/.handoff/plugin, and has the 
 const updateRelease = testRelease("v9.9.9");
 const updateAsset = `v9.9.9/handoff-${process.platform}-${process.arch}`;
 const updateFiles: Record<string, string | Uint8Array> = { ...updateRelease.entries };
-updateFiles[updateAsset] = '#!/bin/sh\nif [ "$1" = version ]; then echo 9.9.9; exit 0; fi\nprintf \'%s\\n\' "$*" >> "$HANDOFF_HOME/client-calls.log"\nif [ "$1" = plugin ]; then echo "The Handoff plugin in Codex is now version 9.9.9."; echo "Open Codex, run /hooks, and trust the two Handoff hooks again."; fi\n';
+updateFiles[updateAsset] = '#!/bin/sh\nif [ "$1" = version ]; then echo 9.9.9; exit 0; fi\nprintf \'%s\\n\' "$*" >> "$HANDOFF_HOME/client-calls.log"\nif [ "$1" = plugin ]; then echo "The Handoff plugin in Codex is now version 9.9.9."; echo "In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks."; fi\n';
 if (process.platform !== "win32") updateFiles["v9.9.9/handoff-plugin.tar.gz"] = readFileSync(builtPlugin().archive);
 updateFiles["v9.9.9/checksums.txt"] = Object.entries(updateFiles)
   .filter(([key]) => key.startsWith("v9.9.9/") && key !== "v9.9.9/checksums.txt")
@@ -640,7 +642,7 @@ test("handoff update runs the plugin step after the installer, and shows what it
   const ora = updating("ora");
   await ora.ok(["setup", "--email", "ora@acme.test", "--name", "Ora"]);
   const said = await ora.ok(["update"]);
-  assert.match(said, /^Updated Handoff from 0\.7\.0 to 9\.9\.9\.\n\nThe Handoff plugin in Codex is now version 9\.9\.9\.\nOpen Codex, run \/hooks, and trust the two Handoff hooks again\.\n$/);
+  assert.match(said, /^Updated Handoff from 0\.7\.0 to 9\.9\.9\.\n\nThe Handoff plugin in Codex is now version 9\.9\.9\.\nIn the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\.\n$/);
   assert.equal(readFileSync(join(ora.home, "client-calls.log"), "utf8"), "plugin update\n", "the installer left the step to handoff update, which ran it once");
 });
 

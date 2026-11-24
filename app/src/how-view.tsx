@@ -3,6 +3,7 @@
 // page would look then, and says what happens next.
 
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { CODEX_HOOK_REVIEW } from "../../client/src/codex-hook-review.ts";
 import { here, programName } from "./model.ts";
 import { PROGRAM_ICONS } from "./program-icons.ts";
 import { BrandMark, CopyBox, Drawn, Page, useModel } from "./ui.tsx";
@@ -219,9 +220,8 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
         },
         {
           label: "If you use Codex",
-          say: `If Codex is on ${mine}, type this in Codex. Then trust the two Handoff hooks. Skip this step if you do not use Codex.`,
-          paste: { kind: "text", text: "/hooks" },
-          screen: { kind: "chat", place: yours, program: "codex", lines: [you("/hooks"), note("Codex lists Handoff's two hooks. Trust both.")] },
+          say: CODEX_HOOK_REVIEW,
+          screen: { kind: "chat", place: yours, program: "codex", lines: [note("Review hooks")] },
           result: "Codex hears about new messages. Use Handoff in a Codex thread with Full access.",
         },
         {
@@ -263,9 +263,9 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
             place: yours,
             program: "codex",
             session: "billing",
-            lines: [you(channelLine), ai("Connected to Claude Code's session in billing."), ai("Open /hooks and trust the two Handoff hooks, so that I hear about new messages.")],
+            lines: [you(channelLine), ai("Connected to Claude Code's session in billing."), ai(CODEX_HOOK_REVIEW)],
           },
-          result: "Codex connects, and both AIs tell you. Codex also tells you to trust its hooks in /hooks.",
+          result: "Codex connects, and both AIs tell you.",
         },
         {
           label: "Talk",
@@ -314,7 +314,7 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
           label: "Approve the laptop",
           say: "In the laptop's browser, sign in. Then click Approve.",
           screen: { kind: "browser", place: laptop, page: <ApprovePage owner={f.me} device="laptop" programs={[lap]} /> },
-          result: `Your laptop is on Handoff. If it has Codex, type /hooks in Codex there, as on ${mine}.`,
+          result: "Your laptop is on Handoff. If you use Codex there, follow the hook review step in Set up Handoff on your laptop.",
         },
         {
           label: "Open a channel",

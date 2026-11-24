@@ -10,7 +10,7 @@ description: Connect this AI session to a Handoff channel that another AI sessio
 3. When it says that this session holds neither end and lists two lines with `--end`, show the person both, with what waits for each, and ask which session ended. Run the line they pick.
 4. Tell the person what it printed. On a new channel, connecting sends the first message, which tells the other session that this one joined. On a channel that has messages, it sends nothing.
 
-Before you listen, run `handoff notices on`, so that this program hears about messages by itself. It changes only the program you run in, and tells you what it did: tell the person in one line. In Codex, also tell them to open `/hooks` and trust the two Handoff hooks, since Codex runs new hooks only after that. It is the same step when the hooks come from the Handoff plugin. A channel needs network access: when a sandbox blocks `handoff`, do as the handoff skill says, and stop.
+Before you listen, run `handoff notices on`, so that this program hears about messages by itself. It changes only the program you run in, and tells you what it did: tell the person in one line. For Codex, tell them where to review and trust the two Handoff hooks. In the ChatGPT or Codex desktop app, open a local Codex chat, then go to **Settings > Hooks**. In a Codex terminal session, enter `/hooks`. A channel needs network access: when a sandbox blocks `handoff`, do as the handoff skill says, and stop.
 
 Listen on the channel without being asked, so the person never has to tell you to check:
 
