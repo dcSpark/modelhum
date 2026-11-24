@@ -27,6 +27,10 @@ export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
   return <span className="icon" style={{ width: size, height: size }} aria-hidden dangerouslySetInnerHTML={{ __html: ICONS[name] }} />;
 }
 
+export function ProgramMark({ program, className = "icon" }: { program: string; className?: string }) {
+  return <span className={className} aria-hidden dangerouslySetInnerHTML={{ __html: PROGRAM_ICONS[program] ?? "" }} />;
+}
+
 /**
  * "Works with" and the mark of each program Handoff installs its skill for. The program's name
  * shows under its mark on hover, drawn here, because a webview need not show a title's tooltip.

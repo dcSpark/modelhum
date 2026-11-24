@@ -61,6 +61,11 @@
   white-space: nowrap;
 }
 
+.welcome-chat-title .icon {
+  width: 17px;
+  height: 17px;
+}
+
 .welcome-chat-messages {
   display: flex;
   justify-content: flex-end;
@@ -179,9 +184,13 @@
   overflow-wrap: anywhere;
 }
 
-.welcome-guides {
-  gap: 6px;
-  margin-top: 20px;
+.button.quiet.welcome-guides {
+  gap: 8px;
+  width: fit-content;
+  min-height: 38px;
+  margin: 20px auto 0;
+  padding: 8px 15px;
+  font-size: 14px;
 }
 
 @media (max-width: 815px) {

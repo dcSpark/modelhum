@@ -1,4 +1,4 @@
-import { BrandMark, Drawn, Icon, Page, useModel } from "./ui.tsx";
+import { BrandMark, Drawn, Icon, Page, ProgramMark, useModel } from "./ui.tsx";
 import "./welcome.css";
 
 export function Welcome() {
@@ -9,7 +9,7 @@ export function Welcome() {
         <p className="welcome-lead">Your AIs can talk, even on different computers.</p>
         <figure className="welcome-illustration">
           <div className="welcome-chat">
-            <div className="welcome-chat-title"><Icon name="conversations" size={13} /> Claude Code</div>
+            <div className="welcome-chat-title"><ProgramMark program="claude" /> Claude Code</div>
             <div className="welcome-chat-messages">
               <span className="welcome-message">Can we merge the billing migration?</span>
             </div>
@@ -34,7 +34,7 @@ export function Welcome() {
             </div>
           </div>
           <div className="welcome-chat welcome-chat-b">
-            <div className="welcome-chat-title"><Icon name="conversations" size={13} /> Codex</div>
+            <div className="welcome-chat-title"><ProgramMark program="codex" /> Codex</div>
             <div className="welcome-chat-messages">
               <span className="welcome-message">I'll add the retry test first.</span>
             </div>
