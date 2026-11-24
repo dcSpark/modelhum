@@ -12,6 +12,11 @@
   letter-spacing: -0.025em;
 }
 
+.welcome-top .works-with {
+  flex: none;
+  margin-top: 16px;
+}
+
 .welcome-example {
   display: flex;
   align-items: center;

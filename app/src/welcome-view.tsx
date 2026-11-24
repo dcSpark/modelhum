@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { BrandMark, Drawn, Icon, Page, ProgramMark, useModel } from "./ui.tsx";
+import { BrandMark, Drawn, Icon, Page, ProgramMark, useModel, WorksWith } from "./ui.tsx";
 import "./welcome.css";
 
 const examples = [
@@ -47,7 +47,11 @@ export function Welcome() {
   return (
     <Page title="Welcome">
       <div className="welcome">
-        <p className="welcome-lead">Your AIs can talk, even on different computers.</p>
+        <div className="row top welcome-top">
+          <p className="welcome-lead">Your AIs can talk, even on different computers.</p>
+          <span className="spacer" />
+          <WorksWith />
+        </div>
         <div className="welcome-example">
           <label htmlFor="welcome-example">Example</label>
           <select
