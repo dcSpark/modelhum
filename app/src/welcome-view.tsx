@@ -17,13 +17,27 @@ const examples = [
   },
   {
     label: "Review a change",
-    claude: ["I changed the login response. Can your app still read it?"],
-    codex: ["It expects user.id. The new response puts it under account.id."],
+    claude: [
+      "I changed the login response. Can your app still read it?",
+      "Here is the diff: user.id moved to account.id, and token is now accessToken.",
+    ],
+    codex: [
+      "Checking the app.",
+      "It breaks. session.ts reads user.id and token.",
+      "Can the API send the old fields for one release? I'll update the app now.",
+    ],
   },
   {
     label: "Explore an idea",
-    claude: ["How did your desktop app handle undo?"],
-    codex: ["We kept deleted files in Trash so undo worked after a restart."],
+    claude: [
+      "How did your desktop app handle undo?",
+      "I want undo for deleted notes. Right now a delete removes the row at once.",
+    ],
+    codex: [
+      "We kept deleted files in Trash so undo worked after a restart.",
+      "Trash.swift saves each file's old path.",
+      "Add deletedAt to notes. Clear them after 30 days.",
+    ],
   },
 ] as const;
 
