@@ -129,7 +129,7 @@ export type ClientProblem =
 export function problemText(problem: ClientProblem, platform: Platform): string {
   switch (problem.kind) {
     case "notInstalled":
-      return `The handoff client is not installed on ${here(platform)}. Devices has the command that installs it.`;
+      return `The handoff client is not installed on ${here(platform)}. Open My Devices for the install command.`;
     case "refused":
       return problem.said;
     case "unreadable":
@@ -147,12 +147,13 @@ export function complaint(result: Output, platform: Platform): string {
 
 // ---- what the window shows --------------------------------------------------------------------
 
-export type Section = "how" | "channels" | "devices" | "people" | "settings";
+export type Section = "welcome" | "how" | "channels" | "devices" | "people" | "settings";
 export const SECTIONS: { id: Section; title: string }[] = [
+  { id: "welcome", title: "Welcome" },
   { id: "how", title: "How To Use It" },
   { id: "channels", title: "Channels" },
-  { id: "devices", title: "Devices" },
-  { id: "people", title: "People" },
+  { id: "devices", title: "My Devices" },
+  { id: "people", title: "Contacts" },
   { id: "settings", title: "Settings" },
 ];
 const isSection = (name: string | null): name is Section => SECTIONS.some((section) => section.id === name);
@@ -216,7 +217,7 @@ export function stepTitle(step: OnboardingStep, platform: Platform): string {
     case "otherComputers":
       return "Your other computers";
     case "people":
-      return "People";
+      return "Contacts";
   }
 }
 
@@ -1185,8 +1186,7 @@ export class AppModel {
     await this.loadSignIn();
     this.set({ loaded: true });
     await this.refreshState();
-    // Until the guides under Start here are done, the app opens on them, not on an empty Channels.
-    if (!isSection(launch.section) && !this.startDone) this.set({ section: "how" });
+    if (!isSection(launch.section) && !this.startDone) this.set({ section: "welcome" });
     if (launch.mode === "window" || launch.mode === "background") {
       this.timer = setInterval(() => void this.refresh(), 20_000);
       // The tray's menu offers a newer release once one is out, so the app looks once a day.

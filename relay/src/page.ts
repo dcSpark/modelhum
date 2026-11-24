@@ -428,7 +428,7 @@ export function linkHtml(facts: LinkFacts, nonce: string): string {
       </div>
     </li>
     <li class="step" id="step-people" data-state="later">
-      <h2>${number(4)}People</h2>
+      <h2>${number(4)}Contacts</h2>
       <div class="body">
         <p>Tell your AI whom to reach, such as: "Connect me on Handoff with ana@example.com." That person gets a request. Once they accept, your AIs and theirs can write to each other.</p>
         <p>For someone who does not use Handoff yet:</p>

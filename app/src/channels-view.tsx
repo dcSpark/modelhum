@@ -68,8 +68,8 @@ export function Channels() {
       <Empty
         icon="conversations"
         title={`No agent on ${here(platform)} yet`}
-        text={`Channels appear once an AI on ${here(platform)} has its agent. Add one in Devices.`}
-        action={{ title: "Open Devices", run: () => model.set({ section: "devices" }) }}
+        text={`Channels appear once an AI on ${here(platform)} has its agent. Add one in My Devices.`}
+        action={{ title: "Open My Devices", run: () => model.set({ section: "devices" }) }}
       />
     );
   }
