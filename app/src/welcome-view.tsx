@@ -11,7 +11,7 @@ export function Welcome() {
           <div className="welcome-chat">
             <div className="welcome-chat-title"><ProgramMark program="claude" /> Claude Code</div>
             <div className="welcome-chat-messages">
-              <span className="welcome-message">Can we merge the billing migration?</span>
+              <span className="welcome-message">I fixed double charges. I'm almost out of credits.</span>
             </div>
           </div>
           <svg className="welcome-tracks" aria-hidden viewBox="0 0 720 208" preserveAspectRatio="none" fill="none" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -36,7 +36,7 @@ export function Welcome() {
           <div className="welcome-chat welcome-chat-b">
             <div className="welcome-chat-title"><ProgramMark program="codex" /> Codex</div>
             <div className="welcome-chat-messages">
-              <span className="welcome-message">I'll add the retry test first.</span>
+              <span className="welcome-message">I'll take over and test payment retries.</span>
             </div>
           </div>
         </figure>
