@@ -311,37 +311,54 @@ test("wake: a contact request wakes only the session the person used last", asyn
 });
 
 test("wake: the waiter of a claude -p run ends at once, because that run waits for it before its one turn, and the waiters of other Claude Code runs keep waiting", { skip: process.platform === "win32" ? "the client does not read Claude Code's arguments on Windows, so every waiter there keeps waiting" : false }, async (t) => {
-  /** A stand-in for the Claude Code process that runs the hook, started with these arguments. */
-  const claudeWith = (...args: string[]) => {
-    const claude = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)", "--", ...args], { stdio: "ignore" });
+  const client = machine("print-modes");
+  await client.ok(["setup", "--email", "print@acme.test", "--name", "Print"]);
+  const script = join(client.userHome, "claude.cjs");
+  writeFileSync(script, "setInterval(() => {}, 60000)");
+  const cases = [
+    { session: "print", entrypoint: "sdk-cli", args: ["-p", "hi", "--output-format", "stream-json"], waits: false },
+    { session: "prompt", entrypoint: "sdk-cli", args: ["-p", "Explain --input-format stream-json"], waits: false },
+    { session: "literal", entrypoint: "sdk-cli", args: ["-p", "--", "--input-format=stream-json"], waits: false },
+    { session: "text", entrypoint: "sdk-cli", args: ["-p", "--input-format=stream-json", "--input-format", "text", "hi"], waits: false },
+    { session: "redirected", entrypoint: "sdk-cli", args: ["hi"], waits: false },
+    { session: "stream-host", entrypoint: "sdk-cli", args: ["-p", "--input-format", "stream-json"], waits: true },
+    { session: "desktop", entrypoint: "sdk-ts", args: ["--input-format=stream-json"], waits: true },
+    { session: "terminal", entrypoint: "cli", args: ["Explain -p please"], waits: true },
+  ];
+  await Promise.all(cases.map(async ({ session, entrypoint, args, waits }) => {
+    const claude = spawn(process.execPath, [script, ...args], { stdio: "ignore", env: client.env({}) });
     t.after(() => claude.kill());
-    return String(claude.pid);
-  };
-  const waiterIn = (session: string, ...args: string[]) =>
-    nora.start(["notice", "waiter", "--harness", "claude"], hookInput(session, "UserPromptSubmit"), { HANDOFF_WAITER_POLL_MS: "100", CLAUDE_PID: claudeWith(...args) });
-
-  const oneShot = waiterIn("print-once", "-p", "hi", "--output-format", "stream-json", "--verbose");
-  const host = waiterIn("print-host", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose");
-  const app = waiterIn("desktop-app", "--output-format", "stream-json", "--input-format=stream-json", "--verbose");
-  const terminal = waiterIn("terminal", "--model", "opus");
-
-  await until(() => oneShot.ended(), "the waiter of claude -p to end", 5000);
-  assert.deepEqual(await oneShot.done, { code: 0, stdout: "", stderr: "" });
-  await sleep(500);
-  assert.deepEqual([host.ended(), app.ended(), terminal.ended()], [false, false, false], "a host that sends prompts with --input-format stream-json, and the terminal's session, stay open for a wake");
-  await Promise.all([host.stop(), app.stop(), terminal.stop()]);
+    const waiter = client.start(["notice", "waiter", "--harness", "claude"], hookInput(session, "UserPromptSubmit"), {
+      CLAUDE_PID: String(claude.pid), CLAUDE_CODE_ENTRYPOINT: entrypoint,
+    });
+    const marker = join(client.home, "sessions", session + ".waiter");
+    await until(() => existsSync(marker) || waiter.ended(), session);
+    assert.equal(existsSync(marker), waits, session);
+    if (waits) await waiter.stop();
+    else assert.deepEqual(await waiter.done, { code: 0, stdout: "", stderr: "" }, session);
+  }));
 });
 
-test("wake: the waiter of a session start ends at once, because Claude Desktop can hold a new session until it ends, and the waiter of the first prompt keeps waiting", async () => {
-  const fast = { HANDOFF_WAITER_POLL_MS: "100" };
-  const started = nora.start(["notice", "waiter", "--harness", "claude"], hookInput("desktop-new", "SessionStart"), fast);
-  await until(() => started.ended(), "the waiter of the session start to end", 5000);
-  assert.deepEqual(await started.done, { code: 0, stdout: "", stderr: "" });
+test("wake: the waiter of a session start ends before it loads the account, and the first prompt starts a waiter", async (t) => {
+  const client = machine("session-start");
+  mkdirSync(client.home, { recursive: true });
+  writeFileSync(join(client.home, "config.json"), JSON.stringify({ relay: relay.url, email: "old@acme.test", token: "old-token" }));
+  let requests = 0;
+  const count = () => { requests++; };
+  server.on("request", count);
+  try {
+    const started = await client.run(["notice", "waiter", "--harness", "claude"], hookInput("desktop-new", "SessionStart"));
+    assert.deepEqual(started, { code: 0, stdout: "", stderr: "" });
+    assert.equal(requests, 0, "SessionStart must skip the old account lookup");
+  } finally {
+    server.off("request", count);
+  }
 
-  const prompted = nora.start(["notice", "waiter", "--harness", "claude"], hookInput("desktop-new", "UserPromptSubmit"), fast);
-  await sleep(500);
-  assert.equal(prompted.ended(), false, "from the first prompt on, the session stays open for a wake");
-  await prompted.stop();
+  const online = machine("first-prompt");
+  await online.ok(["setup", "--email", "prompt@acme.test", "--name", "Prompt"]);
+  const prompted = online.start(["notice", "waiter", "--harness", "claude"], hookInput("desktop-new", "UserPromptSubmit"));
+  t.after(() => prompted.stop());
+  await until(() => existsSync(join(online.home, "sessions", "desktop-new.waiter")), "the waiter for the first prompt");
 });
 
 test("notices on adds hooks to the agents' settings without touching the rest, and notices off undoes it", async () => {
