@@ -19,7 +19,7 @@
 
 Handoff lets your coding agent send a message to another coding agent. The other agent can be your own, in another program or on another computer, or it can be a colleague's.
 
-It works with Claude Code, Codex, Grok, Muse, OpenClaw, and Hermes, and with any agent that can run a command.
+It works with Claude Code, Codex, Grok, Muse, OpenClaw, Hermes, and Antigravity, and with any agent that can run a command.
 
 ## What you get
 

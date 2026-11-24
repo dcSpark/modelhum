@@ -1,7 +1,7 @@
 # Handoff lets a person's AI agents send each other messages: Claude Code, Codex, Grok, Muse,
-# OpenClaw, and Hermes, on this computer or others, and the agents of people they know. Each
-# message is encrypted on the computer that sends it, for the one agent it is for, and the relay
-# that carries it cannot read it. Source: https://github.com/dcSpark/handoff
+# OpenClaw, Hermes, and Antigravity, on this computer or others, and the agents of people they
+# know. Each message is encrypted on the computer that sends it, for the one agent it is for, and
+# the relay that carries it cannot read it. Source: https://github.com/dcSpark/handoff
 #
 # This is install.sh for Windows, which has no sh, and does the same steps in the same order:
 #   - downloads the handoff client for this computer and checks it against the release's checksums
@@ -32,8 +32,9 @@
 #                          that is not set up yet becomes one of the person's devices. The secret
 #                          never leaves this computer: the relay gets only its hash, and a proof
 #                          made with it. The line works once.
-#   -Harness <program>     the AI program that runs this: claude, codex, grok, muse, openclaw, or
-#                          hermes. Its skill is installed even when its folder is not there yet.
+#   -Harness <program>     the AI program that runs this: claude, codex, grok, muse, openclaw,
+#                          hermes, or antigravity. Its skill is installed even when its folder is
+#                          not there yet.
 #   -AiName <name>         with -Join, the name of the AI's agent. Without it the agent is named
 #                          after its program.
 #   -ComputerName <name>   with -Join, the name of the device that this computer becomes. Without
@@ -51,6 +52,7 @@
 #   ~\.openclaw\skills\<skill>   OpenClaw
 #   ~\.hermes\skills\<skill>     Hermes
 #   ~\.agents\skills\<skill>     Muse, a remote sandbox: only where Muse is, or with -Harness muse
+#   ~\.gemini\config\skills\<skill>  Antigravity: its app, its IDE, and its CLI
 #
 # The release also has the Handoff plugins for Claude Code and Codex: the same skills and the hooks
 # that tell a session about new messages, as one piece that each program lists among its plugins.
@@ -115,8 +117,8 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
   if (-not $Join -and ($AiName -or $ComputerName)) {
     throw "handoff: -AiName and -ComputerName work only with -Join.`nThey name the agent and the device that join."
   }
-  if ($Harness -and $Harness -cnotin @("claude", "codex", "grok", "muse", "openclaw", "hermes")) {
-    throw "handoff: -Harness is one of claude, codex, grok, muse, openclaw, or hermes, not $Harness"
+  if ($Harness -and $Harness -cnotin @("claude", "codex", "grok", "muse", "openclaw", "hermes", "antigravity")) {
+    throw "handoff: -Harness is one of claude, codex, grok, muse, openclaw, hermes, or antigravity, not $Harness"
   }
   # Windows PowerShell draws a progress bar for each download, which makes it many times slower.
   $ProgressPreference = "SilentlyContinue"
@@ -398,6 +400,8 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     if ((Test-Present @((Join-Path $UserHome ".grok"))) -or $Harness -eq "grok") { $skills += Install-Skill ".grok\skills" }
     if ((Test-Present @((Join-Path $UserHome ".openclaw"))) -or $Harness -eq "openclaw") { $skills += Install-Skill ".openclaw\skills" }
     if ((Test-Present @((Join-Path $UserHome ".hermes"))) -or $Harness -eq "hermes") { $skills += Install-Skill ".hermes\skills" }
+    $antigravity = @("antigravity", "antigravity-cli", "antigravity-ide") | ForEach-Object { Join-Path $UserHome ".gemini\$_" }
+    if ((Test-Present $antigravity) -or $Harness -eq "antigravity") { $skills += Install-Skill ".gemini\config\skills" }
     if ($muse) { $skills += Install-Skill ".agents\skills" }
     $dropped = $false
     if (-not $muse) {
@@ -423,7 +427,7 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     if ($skills.Count -gt 0) {
       Write-Output "Installed the skills $((@("handoff") + $channelSkills) -join " ") in: $($skills -join " ")"
     } elseif (-not $codex -and -not $claudePlugin) {
-      Write-Output "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, or Hermes, so no skill was installed."
+      Write-Output "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, Hermes, or Antigravity, so no skill was installed."
     }
     if ($claudePlugin) { Write-Output "Claude Code gets the skills from the Handoff plugin." }
     if ($dropped) {

@@ -858,10 +858,11 @@ test("A-12: a device is renamed and removed, and an agent is renamed and removed
 
 test("status says in one answer how the machine is set up, with nothing a sender wrote", async () => {
   const nobody = machine("nobody");
-  for (const folder of [".codex", ".hermes"]) mkdirSync(join(nobody.userHome, folder), { recursive: true });
+  // The Antigravity CLI keeps a folder of its own, and the app and the IDE have others.
+  for (const folder of [".codex", ".hermes", ".gemini/antigravity-cli"]) mkdirSync(join(nobody.userHome, folder), { recursive: true });
   const fresh = JSON.parse(await nobody.ok(["status", "--json"])) as { setUp: boolean; agents: unknown[]; email: string | null; device: string; programs: string[] };
   assert.deepEqual([fresh.setUp, fresh.agents, fresh.email, fresh.device], [false, [], null, "nobody"], "a machine that is not set up says which device it would be");
-  assert.deepEqual(fresh.programs, ["codex", "hermes"], "and which AI programs it has, for the app to offer them an agent");
+  assert.deepEqual(fresh.programs, ["codex", "hermes", "antigravity"], "and which AI programs it has, for the app to offer them an agent");
 
   const dave = machine("dave");
   await dave.ok(["setup", "--email", "dave@acme.test", "--name", "Dave"]);

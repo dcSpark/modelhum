@@ -56,6 +56,7 @@ export const PROGRAMS: { id: string; name: string }[] = [
   { id: "muse", name: "Muse" },
   { id: "openclaw", name: "OpenClaw" },
   { id: "hermes", name: "Hermes" },
+  { id: "antigravity", name: "Antigravity" },
 ];
 
 export const programName = (id: string | null | undefined): string | null => (id ? (PROGRAMS.find((program) => program.id === id)?.name ?? id) : null);

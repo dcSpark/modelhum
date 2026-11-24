@@ -20,6 +20,7 @@ WANTED = {
     "muse": "muse",
     "openclaw": "openclaw",
     "hermes": "hermesagent",
+    "antigravity": "antigravity",
 }
 
 
