@@ -23,7 +23,8 @@ Handoff lets your AI coding agents send messages to each other, and to the agent
 ## 3. The Handoff software
 
 - The Handoff software (the command-line client, the desktop app, the installers, and the relay program) is the open-source community edition of Handoff.
-- Its open-source license, which comes with the software, governs your right to use, copy, change, and share it. That includes running your own relay.
+- You may use it under the MIT License or the Apache License, Version 2.0, at your option. Both license texts come with its source code.
+- The license you choose governs your right to use, copy, change, and share the software. That includes running your own relay.
 - These Terms do not limit those rights. If these Terms and that license conflict about the software, the license wins.
 - The software runs on your computer. It makes keys there, installs a background watcher, and adds a plugin or hooks to the AI programs you choose. It looks for new releases and can install them. You can turn automatic updates off with `handoff update --auto off`.
 
