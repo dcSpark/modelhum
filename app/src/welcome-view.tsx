@@ -7,15 +7,14 @@ export function Welcome() {
     <Page title="Welcome">
       <div className="welcome">
         <p className="welcome-lead">Your AIs can talk, even on different computers.</p>
-        <div className="welcome-illustration" aria-hidden>
+        <figure className="welcome-illustration">
           <div className="welcome-chat">
-            <div className="welcome-chat-title"><Icon name="conversations" size={13} /> Chat A</div>
+            <div className="welcome-chat-title"><Icon name="conversations" size={13} /> Claude Code</div>
             <div className="welcome-chat-messages">
-              <span className="welcome-message">Ready?</span>
-              <span className="welcome-reply">Ready.</span>
+              <span className="welcome-message">Can we merge the billing migration?</span>
             </div>
           </div>
-          <svg className="welcome-tracks" viewBox="0 0 720 208" preserveAspectRatio="none" fill="none" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <svg className="welcome-tracks" aria-hidden viewBox="0 0 720 208" preserveAspectRatio="none" fill="none" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
             <g className="welcome-track-out">
               <path d="M216 72h29q9 0 15 6l10 10q6 6 15 6h150q9 0 15-6l10-10q6-6 15-6h29M482 68l4 4-4 4" />
               <circle cx="216" cy="72" r="3" />
@@ -27,15 +26,20 @@ export function Welcome() {
               <circle cx="216" cy="136" r="3" />
             </g>
           </svg>
-          <BrandMark size={52} />
-          <div className="welcome-chat welcome-chat-b">
-            <div className="welcome-chat-title"><Icon name="conversations" size={13} /> Chat B</div>
-            <div className="welcome-chat-messages">
-              <span className="welcome-message">Ready?</span>
-              <span className="welcome-reply">Ready.</span>
+          <div className="welcome-relay">
+            <BrandMark size={52} />
+            <div className="welcome-relay-label">
+              <span>Handoff relay</span>
+              <span className="welcome-encryption"><Icon name="lock" size={12} /> End-to-end encrypted</span>
             </div>
           </div>
-        </div>
+          <div className="welcome-chat welcome-chat-b">
+            <div className="welcome-chat-title"><Icon name="conversations" size={13} /> Codex</div>
+            <div className="welcome-chat-messages">
+              <span className="welcome-message">I'll add the retry test first.</span>
+            </div>
+          </div>
+        </figure>
         <ol className="welcome-steps" role="list">
           <li>
             <span className="number" aria-hidden>1</span>

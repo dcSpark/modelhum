@@ -21,6 +21,7 @@
   align-items: center;
   aspect-ratio: 720 / 208;
   min-height: 164px;
+  margin: 0;
   border: 1px solid var(--border);
   border-radius: calc(var(--radius) * 1.5);
   background:
@@ -62,42 +63,20 @@
 
 .welcome-chat-messages {
   display: flex;
-  flex-direction: column;
-  gap: 7px;
+  justify-content: flex-end;
   padding: 10px;
 }
 
-.welcome-message,
-.welcome-reply {
+.welcome-message {
   padding: 4px 10px;
+  color: var(--welcome-chat-color);
   font-size: 12px;
   font-weight: 500;
   line-height: 1.25;
   border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
-  border-radius: 5px;
-  background: color-mix(in srgb, currentColor 10%, var(--raised));
-}
-
-.welcome-message {
-  align-self: flex-end;
-  border-bottom-right-radius: 1px;
-  color: var(--welcome-coral);
-}
-
-.welcome-reply {
-  align-self: flex-start;
-  border-bottom-left-radius: 1px;
-  color: var(--welcome-blue);
-}
-
-.welcome-chat-b .welcome-message {
-  align-self: flex-start;
-  border-radius: 5px 5px 5px 1px;
-}
-
-.welcome-chat-b .welcome-reply {
-  align-self: flex-end;
   border-radius: 5px 5px 1px 5px;
+  background: color-mix(in srgb, currentColor 10%, var(--raised));
+  overflow-wrap: anywhere;
 }
 
 .welcome-tracks {
@@ -124,13 +103,40 @@
   stroke: var(--welcome-blue);
 }
 
-.welcome-illustration > .mark {
+.welcome-relay {
   position: relative;
   z-index: 2;
   grid-column: 3;
   grid-row: 1;
   justify-self: center;
+}
+
+.welcome-relay .mark {
   box-shadow: 0 0 0 5px var(--sunken);
+}
+
+.welcome-relay-label {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 50%;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  width: max-content;
+  transform: translateX(-50%);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.welcome-encryption {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
 }
 
 .welcome-steps {
