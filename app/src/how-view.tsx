@@ -4,8 +4,7 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { here, programName } from "./model.ts";
-import { PROGRAM_ICONS } from "./program-icons.ts";
-import { BrandMark, CopyBox, Drawn, Page, useModel } from "./ui.tsx";
+import { BrandMark, CopyBox, Drawn, Page, ProgramMark, useModel } from "./ui.tsx";
 import type { InstallPrompt } from "./types.ts";
 import "./how.css";
 
@@ -82,11 +81,6 @@ function Draft() {
   );
 }
 
-function ProgramMark({ program }: { program: string }) {
-  // The marks are this app's own files.
-  return <span className="how-ai" aria-hidden dangerouslySetInnerHTML={{ __html: PROGRAM_ICONS[program] ?? "" }} />;
-}
-
 function Box() {
   return (
     <span className="how-box">
@@ -116,7 +110,7 @@ function ApprovePage({ owner, device, programs }: { owner: string; device: strin
       {programs.map((program) => (
         <div key={program} className="how-check">
           <Box />
-          <ProgramMark program={program} />
+          <ProgramMark program={program} className="how-ai" />
           <div>
             <div>{programName(program)}</div>
             <div className="how-address">
@@ -359,7 +353,7 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
         {
           label: "They accept",
           say: `${them} accepts your request, in the Handoff app or when they tell their AI.`,
-          screen: { kind: "app", place: theirs, section: "People", page: <PersonCard email={f.me} /> },
+          screen: { kind: "app", place: theirs, section: "Contacts", page: <PersonCard email={f.me} /> },
           result: `Your AIs and ${them}'s can send messages.`,
         },
         {
@@ -452,7 +446,7 @@ function ScreenView({ screen }: { screen: Screen }) {
     name = programName(screen.program) ?? screen.program;
     head = (
       <>
-        <ProgramMark program={screen.program} />
+        <ProgramMark program={screen.program} className="how-ai" />
         <b>{name}</b>
         {screen.session && <span className="tertiary">· {screen.session}</span>}
       </>
@@ -475,7 +469,7 @@ function ScreenView({ screen }: { screen: Screen }) {
           if (line.who === "ai")
             return (
               <div key={index} className={`how-line ai ${now}`}>
-                <ProgramMark program={screen.program} />
+                <ProgramMark program={screen.program} className="how-ai" />
                 <div>{line.body}</div>
               </div>
             );

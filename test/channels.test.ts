@@ -78,6 +78,68 @@ test("A-21: a wait for a channel ends only for a message on it, and only in the 
   assert.match(elsewhere.stderr, new RegExp(`this session holds no channel ${id}\\.\\n\\nTo list the channels of this session, run:\\n  handoff status\\n$`));
 });
 
+test("the channel wait that Codex starts over SSH receives a reply after a quiet interval", { timeout: 20_000 }, async (t) => {
+  const m = await claudeAndCodex("birch");
+  const peer = claude("sender");
+  const receiver = { ...codex("receiver"), SSH_CONNECTION: "127.0.0.1 12345 127.0.0.1 22" };
+  const id = await channel(m, peer, receiver);
+  const sent = await m.ok(["send"], "Tell me when you finish.", receiver);
+  const command = /^ {2}handoff (inbox .+ --channel \S+)$/m.exec(sent)?.[1];
+  assert.ok(command, sent);
+  const args = command.replace(/ --wait [0-9]+/, "").split(" ");
+  const waiting = m.start([...args, "--wait", "1"], undefined, receiver);
+  t.after(async () => { await waiting.stop(); });
+  if (relay.sockets() !== null) await until(() => relay.sockets() === 1, "Codex to listen on the local relay");
+  await sleep(2200);
+  const reply = messageId(await m.ok(["send", "--channel", id], "The work is complete.", peer));
+  const result = await waiting.done;
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(/^ {2}(msg_\w{26})  from /m.exec(result.stdout)?.[1], reply, result.stdout);
+  assert.equal(wrapped(await m.ok(["read", reply], undefined, receiver)), "The work is complete.");
+});
+
+test("Codex can listen from before the other session joins until it reads the closing message", { timeout: 20_000 }, async (t) => {
+  const m = await claudeAndCodex("elm-listener");
+  const opener = codex("opener");
+  const peer = claude("peer");
+  const created = await m.ok(["create-channel-here"], undefined, opener);
+  const [, address, id] = LINE.exec(created)!;
+  const listen = ["inbox", "--listen", "--channel", id!];
+  assert.ok(created.includes(`  handoff ${listen.join(" ")}\n`), created);
+
+  const waiting = m.start(listen, undefined, opener);
+  t.after(async () => { await waiting.stop(); });
+  if (relay.sockets() !== null) await until(() => relay.sockets() === 1, "Codex to listen before the other session joins");
+  await m.ok(["connect-to-channel", address!, id!], undefined, peer);
+  const first = await waiting.done;
+  assert.equal(first.code, 0, first.stderr);
+  const joined = /^ {2}(msg_\w{26})  from /m.exec(first.stdout);
+  assert.ok(joined, first.stdout);
+  await m.ok(["read", joined[1]!], undefined, opener);
+
+  const closed = await m.ok(["close-channel", id!], undefined, peer);
+  const last = /msg_\w{26}/.exec(closed)![0];
+  assert.match(await m.ok(listen, undefined, opener), new RegExp(last));
+  await m.ok(["read", last], undefined, opener);
+  const end = await m.run(listen, undefined, opener);
+  assert.equal(end.code, 3);
+  assert.match(end.stderr, /Stop listening on it/);
+});
+
+test("a quiet listener stops when another Codex session takes its channel", { timeout: 20_000 }, async (t) => {
+  const m = await claudeAndCodex("aspen");
+  const receiver = codex("first");
+  const peer = claude("sender");
+  const id = await channel(m, peer, receiver);
+  const waiting = m.start(["inbox", "--listen", "--wait", "1", "--channel", id], undefined, receiver);
+  t.after(async () => { await waiting.stop(); });
+  if (relay.sockets() !== null) await until(() => relay.sockets() === 1, "the first session to wait");
+  await m.ok(["connect-to-channel", "aspen@acme.test/aspen/claude", id], undefined, codex("second"));
+  const result = await waiting.done;
+  assert.equal(result.code, 3, result.stderr);
+  assert.match(result.stderr, /this session holds no channel/);
+});
+
 const agentOf = (session: Record<string, string>) => ("CODEX_THREAD_ID" in session ? "codex" : "claude");
 
 /**

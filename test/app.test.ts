@@ -846,22 +846,31 @@ test("How To Use It lists the guides, and shows one step at a time with what to 
   assert.ok(back.text.includes("What do you want to do?"), "All guides goes back to the list");
 });
 
-test("the app opens on How To Use It until this computer is set up and an AI here has a channel, and on Channels after that", { skip }, async () => {
+test("the app opens on Welcome after setup and on Channels once an AI here has a channel", { skip }, async () => {
   const tove = machine("tove");
   const token = person("tove@acme.test", "Tove");
   await setUp(tove, token, "claude", { CLAUDECODE: "1" });
-  assert.equal((await press(tove, token, "show")).section, "how", "set up, but no AI here has talked yet");
+  assert.equal((await press(tove, token, "show")).section, "welcome", "set up, but no AI here has talked yet");
   await tove.ok(["send", "--to", "claude"], "A channel to another session of this AI", { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "tove-1" });
   assert.equal((await press(tove, token, "show")).section, "channels", "an AI here opened a channel");
 });
 
+test("Welcome explains how to connect two AI chats and opens the guides", { skip: onlyWithPictures }, async () => {
+  const welcome = await drawn(ana, anaToken(), "welcome-steps", "welcome", ["show"]);
+  assert.match(welcome.text, /Your AIs can talk, even on different computers/);
+  assert.match(welcome.text, /Open a channel[\s\S]*\/create-channel-here[\s\S]*Paste the connection line into the other AI chat[\s\S]*exchange messages/);
+
+  const guides = await drawn(ana, anaToken(), "welcome-to-guides", "welcome", ["show"], {}, ["Open the guides"]);
+  assert.match(guides.text, /What do you want to do\?/);
+});
+
 test("the window draws each section, and the sign-in screen", { skip: onlyWithPictures }, async () => {
-  for (const section of ["how", "channels", "devices", "people", "settings"]) {
+  for (const section of ["welcome", "how", "channels", "devices", "people", "settings"]) {
     const { code, err, picture, seen, text, nav } = await drawn(ana, anaToken(), `section-${section}`, section, ["show"]);
     assert.equal(code, 0, `${section}: ${err}`);
     assert.equal(seen.section, section);
     assert.ok(picture.length > 20_000, `${section} is more than an empty window`);
-    assert.equal(nav[0], "How To Use It");
+    assert.deepEqual(nav.slice(0, 2), ["Welcome", "How To Use It"]);
     if (section === "devices") assert.match(text, /Handoff dev/);
   }
   // A run for a picture uses nobody's sign-in, and its sign-in screen says so.

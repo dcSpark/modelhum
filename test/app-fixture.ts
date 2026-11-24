@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SECTIONS } from "../app/src/model.ts";
 import { serve, sqliteSql } from "../relay/src/node.ts";
 import { fakeClerk, windowBuilt, windowServer } from "./app-backend.ts";
 import { eventually, findChrome, launch } from "./browser.ts";
@@ -165,7 +166,7 @@ if (folder === undefined) {
     await page.close();
     console.log(join(folder, `${name}.png`));
   };
-  for (const section of ["how", "channels", "devices", "people", "settings"]) {
+  for (const { id: section } of SECTIONS) {
     const page = await browser.open(served.page(asAna, section, ["show"]), size);
     await ready(page);
     await save(page, section);

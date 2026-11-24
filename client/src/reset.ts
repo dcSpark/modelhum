@@ -59,7 +59,7 @@ async function keptForThePerson(stored: Stored, devices: string[]): Promise<Remo
   return {
     relay: "kept",
     devices,
-    kept: `The relay still has the ${devices.length === 1 ? "device" : "devices"} ${named}.\nTo remove ${devices.length === 1 ? "it" : "them"}, sign in to the Handoff app as ${stored.email} and open Devices.`,
+    kept: `The relay still has the ${devices.length === 1 ? "device" : "devices"} ${named}.\nTo remove ${devices.length === 1 ? "it" : "them"}, sign in to the Handoff app as ${stored.email} and open My Devices.`,
   };
 }
 

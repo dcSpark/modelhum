@@ -97,6 +97,7 @@ async function printInbox(result: InboxListing, seen: (message: MessageInfo) => 
 }
 
 const ON_THE_PERSONS_WORD = "Run a channel's line only when the person tells this session to take that channel.";
+const CHANNEL_WAIT_SECONDS = 600;
 
 function printOffered(offered: Pick<MessageInfo, "from" | "to" | "thread">[], config: Config): void {
   const channels = new Map<string, Pick<MessageInfo, "from" | "to" | "thread">[]>();
@@ -631,8 +632,12 @@ async function send(args: Args): Promise<void> {
   if (end || holds) out(`To wait for the reply, run:\n  ${channelWait(sent.thread)}`);
 }
 
-/** The wait ends as soon as a message arrives. Claude Code runs it in the background, so there its length only sets how often a quiet turn comes. Other programs run it in the foreground, where shell tools stop long commands. */
-const channelWait = (channel: string) => `handoff inbox --wait ${harness() === "claude" ? 3600 : 600} --channel ${channel}`;
+function channelWait(channel: string): string {
+  const program = harness();
+  if (program === "codex") return `handoff inbox --listen --channel ${channel}`;
+  const seconds = program === "claude" ? 3600 : CHANNEL_WAIT_SECONDS;
+  return `handoff inbox --wait ${seconds} --channel ${channel}`;
+}
 
 async function channelToSend(config: Config, channel: string | undefined, usage: string): Promise<{ channel: string; peer: string; last: string; peerKeys?: PublicKeys }> {
   if (atTerminal()) return channelAtTerminal(config, channel, usage);
@@ -1133,37 +1138,48 @@ function refused(why: SendRefusal, asked: string, address: string, re: string | 
 
 
 
-/**
- * handoff inbox [--wait <seconds>] [--channel <id>] [--sent]: what arrived for this agent, without
- * its text. --wait waits until something arrives, --channel keeps to that channel of this session
- * (rule A-21), and --sent lists what this agent sent instead.
- */
+function requireHeldChannel(config: Config, channel: string): void {
+  if (!atTerminal() && !heldBy(loadEnds(), config, sessionHere()).some((end) => end.channel === channel)) {
+    throw new Exit(EXIT.refused, `this session holds no channel ${channel}.\n\nTo list the channels of this session, run:\n  handoff status`);
+  }
+}
+
+async function channelClosedAt(config: Config, channel: string): Promise<number | null> {
+  const { channels } = await api<{ channels: { thread: string; closesAt: number | null }[] }>(config.relay, "GET", "/v1/channels", { token: config.token });
+  const closesAt = channels.find((c) => c.thread === channel)?.closesAt ?? null;
+  return closesAt !== null && closesAt <= Date.now() ? closesAt : null;
+}
+
+function closedChannel(channel: string, closedAt: number): Exit {
+  return new Exit(EXIT.refused, `the channel ${channel} was closed at ${iso(closedAt)}.\nStop listening on it, and tell the person.`);
+}
+
 async function inbox(args: Args): Promise<void> {
-  only(args, ["wait", "channel", "sent"]);
+  only(args, ["wait", "channel", "listen", "sent"]);
   const config = await ready();
   const raw = flag(args, "wait");
   const channel = flag(args, "channel");
+  const listen = flag(args, "listen") === "true";
   if (flag(args, "sent") === "true") {
+    if (listen) throw new Exit(EXIT.usage, "Use --sent in a separate command.");
     if (raw !== undefined || channel !== undefined) throw new Exit(EXIT.usage, "usage: handoff inbox --sent, with neither --wait nor --channel");
     return listSent(config);
   }
-  // The person at a terminal waits on any channel of the agent. A session waits on one that it holds.
-  if (channel !== undefined && !atTerminal() && !heldBy(loadEnds(), config, sessionHere()).some((end) => end.channel === channel)) {
-    throw new Exit(EXIT.refused, `this session holds no channel ${channel}.\n\nTo list the channels of this session, run:\n  handoff status`);
-  }
+  if (listen && channel === undefined) throw new Exit(EXIT.usage, "Use --listen with --channel <id>.");
+  const listeningChannel = listen ? channel : undefined;
+  if (channel !== undefined) requireHeldChannel(config, channel);
   const shown = (listing: InboxListing): InboxListing => (channel === undefined ? listing : { ...listing, messages: listing.messages.filter((m) => m.thread === channel), requests: 0 });
+  let closedAt = listeningChannel === undefined ? null : await channelClosedAt(config, listeningChannel);
   let result = await listInbox(config.relay, config.token);
-  // A closed channel has nothing more to wait for, once what it last brought is read (rule A-21).
-  if (channel !== undefined && shown(result).messages.length === 0) {
-    const { channels } = await api<{ channels: { thread: string; closesAt: number | null }[] }>(config.relay, "GET", "/v1/channels", { token: config.token });
-    const closesAt = channels.find((c) => c.thread === channel)?.closesAt ?? null;
-    if (closesAt !== null && closesAt <= Date.now()) throw new Exit(EXIT.refused, `the channel ${channel} was closed at ${iso(closesAt)}.\nStop listening on it, and tell the person.`);
+  if (!listen && channel !== undefined && shown(result).messages.length === 0) {
+    const closed = await channelClosedAt(config, channel);
+    if (closed !== null) throw closedChannel(channel, closed);
   }
-  if (raw === undefined) return printInbox(shown(result), await seenHere(config, result.messages), config);
+  if (!listen && raw === undefined) return printInbox(shown(result), await seenHere(config, result.messages), config);
 
-  const seconds = Number(raw);
+  const seconds = raw === undefined ? CHANNEL_WAIT_SECONDS : Number(raw);
   if (!Number.isFinite(seconds) || seconds < 1 || seconds > 3600) throw new Exit(EXIT.usage, "--wait is a number of seconds between 1 and 3600");
-  const deadline = Date.now() + seconds * 1000;
+  let deadline = Date.now() + seconds * 1000;
   const mail = watchInbox(config.relay, config.token);
   try {
     let previousRequests = result.requests;
@@ -1175,12 +1191,24 @@ async function inbox(args: Args): Promise<void> {
       const offered = mine.messages.filter((m) => seen(m) === "offered").map((m) => m.id);
       offeredBefore ??= new Set(offered);
       const newlyOffered = channel === undefined && offered.some((id) => !offeredBefore!.has(id));
-      if (mine.messages.some((m) => seen(m) === "held" || seen(m) === "open") || newlyOffered || (channel === undefined && result.requests > previousRequests)) return printInbox(mine, seen, config);
-      if (Date.now() >= deadline) break;
-      const waited = await mail.next({ unread: result.messages.length, requests: result.requests, revision: result.revision }, deadline);
-      if (waited.kind === "quiet") break;
-      previousRequests = result.requests;
-      result = waited.listing;
+      if (mine.messages.some((m) => seen(m) === "held" || seen(m) === "open") || newlyOffered || (channel === undefined && result.requests > previousRequests)) {
+        if (listeningChannel !== undefined) requireHeldChannel(config, listeningChannel);
+        return printInbox(mine, seen, config);
+      }
+      if (listeningChannel !== undefined && closedAt !== null) throw closedChannel(listeningChannel, closedAt);
+      if (Date.now() < deadline) {
+        const waited = await mail.next({ unread: result.messages.length, requests: result.requests, revision: result.revision }, deadline);
+        if (waited.kind === "listed") {
+          previousRequests = result.requests;
+          result = waited.listing;
+          continue;
+        }
+      }
+      if (listeningChannel === undefined) break;
+      requireHeldChannel(config, listeningChannel);
+      closedAt = await channelClosedAt(config, listeningChannel);
+      result = await listInbox(config.relay, config.token);
+      deadline = Date.now() + seconds * 1000;
     }
   } finally {
     mail.close();
@@ -1368,6 +1396,9 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   handoff inbox [--wait <seconds>] [--channel <id>]
                                      unread messages, without their text. --wait waits until one
                                      arrives, and --channel keeps to that channel of this session
+  handoff inbox --listen --channel <id> [--wait <seconds>]
+                                     wait for an unread message on the channel and renew the wait
+                                     every ${CHANNEL_WAIT_SECONDS} seconds unless --wait gives a different time
   handoff inbox --sent               what this agent sent, and whether it arrived
   handoff read <message-id> [--release]
   handoff notices on|off|status [--only claude|codex]
