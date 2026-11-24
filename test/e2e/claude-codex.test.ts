@@ -53,7 +53,7 @@ const CONNECT_LINE = /handoff connect-to-channel ([^\s"'`\\]+) (thr_[0-9A-Z]{26}
 
 type Env = Record<string, string>;
 type Ran = { code: number | null; stdout: string; stderr: string };
-/** An agent's run in the background. text is what it said last. code is null when it was stopped. */
+/** text is the agent's last message. code is null when the agent was stopped. */
 type Turn = { done: Promise<{ code: number | null; text: string }>; stop(): Promise<void> };
 type Codes = { claude: string; codex: string };
 /** What handoff channels --json and handoff channels <thread> --json print, as far as the checks read it. */
@@ -80,7 +80,7 @@ function failures(list: ChannelList, view: ChannelView, claudeText: string, code
   });
 }
 
-/** The channel as handoff channels shows it in a terminal. Inside an AI, handoff channels refuses to run. */
+/** Inside an AI, handoff channels refuses to run, so handoff must run the client as a terminal does. */
 async function channelOf(handoff: (args: string[]) => Promise<Ran>, thread: string): Promise<{ list: ChannelList; view: ChannelView }> {
   const listed = await handoff(["channels", "--json"]);
   assert.equal(listed.code, 0, `handoff channels --json failed with exit code ${listed.code}.\n${listed.stdout}${listed.stderr}`);
@@ -103,14 +103,9 @@ const { machine } = relayAndMachines();
 const inClaudeCode = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "claude-session" };
 const inCodex = { CODEX_THREAD_ID: "codex-session" };
 const CODES: Codes = { claude: "claude-0a1b2c", codex: "codex-3d4e5f" };
-/** How each session ends when it got the other's code. */
-const HEARD = { claude: `Codex gave the code ${CODES.codex}.`, codex: `Claude gave the code ${CODES.claude}.` };
+const LAST_MESSAGES ={ claude: `Codex gave the code ${CODES.codex}.`, codex: `Claude gave the code ${CODES.claude}.` };
 
-/**
- * Does what the prompts ask of the two sessions, with the client of this checkout: Claude Code
- * opens a channel with its code, and Codex connects, reads it, and answers with its own code.
- * Claude Code reads the answer when readsAnswer is true.
- */
+/** The two sessions act as the prompts ask, with the client of this checkout and no model. */
 async function codesCrossed(name: string, readsAnswer: boolean): Promise<{ handoff: (args: string[]) => Promise<Ran>; thread: string }> {
   const m = machine(name);
   await m.ok(["setup", "--email", `${name}@acme.test`, "--name", name], undefined, { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "setup" });
@@ -129,27 +124,27 @@ async function codesCrossed(name: string, readsAnswer: boolean): Promise<{ hando
 test("the run's checks find nothing when both codes crossed on the channel and both messages were read", async () => {
   const { handoff, thread } = await codesCrossed("crossed", true);
   const { list, view } = await channelOf(handoff, thread);
-  assert.deepEqual(failures(list, view, HEARD.claude, HEARD.codex, CODES), []);
+  assert.deepEqual(failures(list, view, LAST_MESSAGES.claude, LAST_MESSAGES.codex, CODES), []);
 });
 
 test("the run's checks name the session whose last words do not have the other's code", async () => {
   const { handoff, thread } = await codesCrossed("unheard", true);
   const { list, view } = await channelOf(handoff, thread);
-  assert.deepEqual(failures(list, view, "Codex did not answer.", HEARD.codex, CODES), [`Claude Code's result does not have the code ${CODES.codex}.`]);
-  assert.deepEqual(failures(list, view, HEARD.claude, "No message arrived.", CODES), [`Codex's last message does not have the code ${CODES.claude}.`]);
+  assert.deepEqual(failures(list, view, "Codex did not answer.", LAST_MESSAGES.codex, CODES), [`Claude Code's result does not have the code ${CODES.codex}.`]);
+  assert.deepEqual(failures(list, view, LAST_MESSAGES.claude, "No message arrived.", CODES), [`Codex's last message does not have the code ${CODES.claude}.`]);
 });
 
 test("the run's checks name an answer that Claude Code did not read", async () => {
   const { handoff, thread } = await codesCrossed("unread", false);
   const { list, view } = await channelOf(handoff, thread);
-  assert.match(failures(list, view, HEARD.claude, HEARD.codex, CODES).join("\n"), new RegExp(`^The message from codex with the code ${CODES.codex} is \\w+, not read\\.$`));
+  assert.match(failures(list, view, LAST_MESSAGES.claude, LAST_MESSAGES.codex, CODES).join("\n"), new RegExp(`^The message from codex with the code ${CODES.codex} is \\w+, not read\\.$`));
 });
 
 test("the run's checks name the ends and the messages that a wrong channel id does not have", async () => {
   const { handoff } = await codesCrossed("elsewhere", true);
   const wrong = "thr_00000000000000000000000000";
   const { list, view } = await channelOf(handoff, wrong);
-  assert.deepEqual(failures(list, view, HEARD.claude, HEARD.codex, CODES), [
+  assert.deepEqual(failures(list, view, LAST_MESSAGES.claude, LAST_MESSAGES.codex, CODES), [
     `The channel ${wrong} has no end of the agent claude with the role opened.`,
     `No message from claude on the channel has the code ${CODES.claude}.`,
     `The channel ${wrong} has no end of the agent codex with the role joined.`,
@@ -178,7 +173,7 @@ Answer Claude on the channel with exactly this text, with Claude's code in place
 Hello Claude. I got CODE. My code is ${code}.
 Then end your reply with the code you got from Claude.`;
 
-/** Runs a command to its end. The relay runs in this process, so nothing here may block it. */
+/** The relay runs in this process, so a command here must not block it. */
 function run(command: string, args: string[], env: Env, options: { input?: string; minutes?: number } = {}): Promise<Ran> {
   return new Promise((done, failed) => {
     const child = spawn(command, args, { env, timeout: (options.minutes ?? 2) * MINUTE, killSignal: "SIGKILL" });
@@ -226,10 +221,7 @@ function stopProcesses(roots: number[], work: string): void {
   }
 }
 
-/**
- * Starts an agent in the project folder of the work folder. Its stdout goes to the transcript,
- * line by line, and its stderr to a file next to it. done comes when both files are written.
- */
+/** done resolves when the transcript and the stderr file are both written. */
 function startTurn(command: string, args: string[], env: Env, work: string, transcript: string, onLine: (line: string) => void, lastText: () => string): Turn {
   const out = createWriteStream(transcript);
   const errors = createWriteStream(transcript.replace(/\.jsonl$/, ".stderr.txt"));
@@ -271,8 +263,7 @@ function onPath(program: string, path: string): boolean {
   });
 }
 
-/** The variables of these names that are set and not empty. */
-function setIn<Name extends string>(env: NodeJS.ProcessEnv, names: readonly Name[]): Partial<Record<Name, string>> {
+function nonEmpty<Name extends string>(env: NodeJS.ProcessEnv, names: readonly Name[]): Partial<Record<Name, string>> {
   return Object.fromEntries(names.flatMap((name) => (env[name] ? [[name, env[name]]] : []))) as Partial<Record<Name, string>>;
 }
 
@@ -309,7 +300,7 @@ test(
     const transcriptsFolder = env.HANDOFF_E2E_TRANSCRIPTS;
     assert.ok(transcriptsFolder, "Set HANDOFF_E2E_TRANSCRIPTS to the folder for the transcripts.");
     const { OPENAI_API_KEY, PATH = "" } = env;
-    const claudeSignIn = setIn(env, CLAUDE_SIGN_IN);
+    const claudeSignIn = nonEmpty(env, CLAUDE_SIGN_IN);
     const federated = claudeSignIn.ANTHROPIC_FEDERATION_RULE_ID && claudeSignIn.ANTHROPIC_ORGANIZATION_ID && (claudeSignIn.ANTHROPIC_IDENTITY_TOKEN_FILE || claudeSignIn.ANTHROPIC_IDENTITY_TOKEN);
     assert.ok(
       claudeSignIn.ANTHROPIC_API_KEY || federated,
@@ -319,7 +310,6 @@ test(
     const missing = ["claude", "codex"].filter((program) => !onPath(program, PATH));
     if (missing.length > 0) assert.fail(`${missing.join(" and ")} ${missing.length > 1 ? "are" : "is"} not on PATH.\nInstall the Claude Code and Codex CLIs first.`);
 
-    /** What the run leaves behind, undone last first. The test's end and a signal both undo it. */
     const undo: (() => void | Promise<void>)[] = [];
     let cleaning: Promise<void> | undefined;
     const cleanUp = () =>
@@ -340,7 +330,7 @@ test(
     const transcripts = resolve(transcriptsFolder, "claude-codex");
     mkdirSync(transcripts, { recursive: true });
     // The first step in, so the last step out: after the processes that write the files stop.
-    undo.push(() => hideSecrets(transcripts, setIn(env, ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_IDENTITY_TOKEN"])));
+    undo.push(() => hideSecrets(transcripts, nonEmpty(env, ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_IDENTITY_TOKEN"])));
     const claudeTranscript = join(transcripts, "claude.jsonl");
     const codexTranscript = join(transcripts, "codex.jsonl");
     const codexLast = join(transcripts, "codex-last.txt");
@@ -378,7 +368,7 @@ test(
     const base: Env = {
       PATH: `${join(home, ".handoff", "bin")}${delimiter}${PATH}`,
       HOME: home,
-      ...setIn(env, ["LANG", "TMPDIR", "RUNNER_TRACKING_ID"]),
+      ...nonEmpty(env, ["LANG", "TMPDIR", "RUNNER_TRACKING_ID"]),
       HANDOFF_RELAY: relay,
       HANDOFF_NO_APP: "1",
       HANDOFF_NO_DESKTOP: "1",
@@ -396,7 +386,6 @@ test(
     };
 
     let failed = false;
-    /** Runs a step as a subtest, unless a step before it failed. */
     const step = async (name: string, body: () => Promise<void>) => {
       if (failed) return;
       let passed = false;
