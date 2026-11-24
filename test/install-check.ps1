@@ -107,6 +107,13 @@ try {
   if (-not $grok.ok -or -not (Test-Path -LiteralPath (Join-Path $home9 ".grok\skills\handoff\SKILL.md")) -or (Test-Path -LiteralPath (Join-Path $home9 ".claude\skills"))) { Fail "-Harness grok did not install the skill where Grok reads it, alone" }
   Write-Output "ok: -Harness installs the skill of the program that runs the installer"
 
+  # Antigravity is there when the folder of its app, its IDE or its CLI is. All three read one skills folder.
+  $home11 = New-Folder (Join-Path $work "home11")
+  New-Folder (Join-Path $home11 ".gemini\antigravity-cli") | Out-Null
+  $antigravity = Install $home11 $release
+  if (-not $antigravity.ok -or -not (Test-Path -LiteralPath (Join-Path $home11 ".gemini\config\skills\handoff\SKILL.md")) -or (Test-Path -LiteralPath (Join-Path $home11 ".claude\skills"))) { Fail "Antigravity did not get the skill where it reads it, alone" }
+  Write-Output "ok: Antigravity gets the skill in ~\.gemini\config\skills"
+
   # An invite that is not one (an old code too), a program or a name that is not one, and a name
   # without -Join are refused before anything is downloaded.
   $home10 = Join-Path $work "home10"

@@ -151,6 +151,15 @@ test("A-20: each program that gets an agent gets the Handoff skills, from the co
   assert.equal(readFileSync(skillOf(tia, ".hermes"), "utf8"), "the skill the installer checked\n");
   for (const name of CHANNEL_SKILLS) assert.equal(readFileSync(skillOf(tia, ".hermes", name), "utf8"), `the ${name} skill the installer checked\n`);
 
+  // Antigravity reads the skills of its app, its IDE and its CLI in one folder, under ~/.gemini.
+  withPrograms(tia, ".gemini/antigravity-ide");
+  assert.match(
+    await tia.ok(["agents", "add", "antigravity"]),
+    /^Added the agent tia@acme\.test\/tia\/antigravity\.\nCommands run from Antigravity on this machine now act as it\.\nGave the Handoff skills to Antigravity\.\n$/,
+  );
+  assert.equal(readFileSync(skillOf(tia, ".gemini/config"), "utf8"), "the skill the installer checked\n");
+  for (const name of CHANNEL_SKILLS) assert.equal(readFileSync(skillOf(tia, ".gemini/config", name), "utf8"), `the ${name} skill the installer checked\n`);
+
   const vic = machine("vic");
   withPrograms(vic, ".claude");
   write(join(vic.home, "SKILL.md"), "the skill the installer checked\n");

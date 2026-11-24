@@ -189,16 +189,22 @@ export function deviceName(): string {
   return fitDeviceName(hostname().split(".")[0] ?? "");
 }
 
-export const PROGRAMS: Record<string, string> = { claude: "Claude Code", codex: "Codex", grok: "Grok", muse: "Muse", openclaw: "OpenClaw", hermes: "Hermes" };
+export const PROGRAMS: Record<string, string> = { claude: "Claude Code", codex: "Codex", grok: "Grok", muse: "Muse", openclaw: "OpenClaw", hermes: "Hermes", antigravity: "Antigravity" };
 
-const folderOf = (program: string): string => (program === "muse" ? join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "muse") : join(homedir(), `.${program}`));
+/** The folders that show that a program is on this machine: any one of them. */
+function foldersOf(program: string): string[] {
+  if (program === "muse") return [join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "muse")];
+  // The Antigravity App, CLI and IDE each keep their own: https://antigravity.google/docs/hooks
+  if (program === "antigravity") return ["antigravity", "antigravity-cli", "antigravity-ide"].map((folder) => join(homedir(), ".gemini", folder));
+  return [join(homedir(), `.${program}`)];
+}
 
-export const programsHere = (): string[] => Object.keys(PROGRAMS).filter((program) => existsSync(folderOf(program)));
+export const programsHere = (): string[] => Object.keys(PROGRAMS).filter((program) => foldersOf(program).some((folder) => existsSync(folder)));
 
 /**
  * The program this command runs in, when it can tell: claude inside Claude Code, codex inside
- * Codex, openclaw inside OpenClaw. These three mark the commands they run. Grok, Muse and
- * Hermes are not known to, so a command run from them says so with --harness, or with
+ * Codex, openclaw inside OpenClaw. These three mark the commands they run. Grok, Muse, Hermes
+ * and Antigravity are not known to, so a command run from them says so with --harness, or with
  * HANDOFF_HARNESS, which overrides everything here. Hooks pass --harness too.
  */
 export function harness(): string | null {
@@ -264,6 +270,8 @@ const SKILL_FOLDERS: Record<string, string> = {
   muse: ".agents/skills",
   openclaw: ".openclaw/skills",
   hermes: ".hermes/skills",
+  // The Antigravity App, CLI and IDE all read it: https://antigravity.google/docs/skills
+  antigravity: ".gemini/config/skills",
 };
 
 const SKILLS = [

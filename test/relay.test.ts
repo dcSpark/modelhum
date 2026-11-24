@@ -2463,7 +2463,7 @@ test("front page: a browser gets a page with the installer and one line for each
   const page = await get("/", "text/html,application/xhtml+xml,*/*;q=0.8");
   assert.equal(page.headers.get("content-type"), "text/html; charset=utf-8");
   const html = await page.text();
-  for (const name of ["Claude Code", "Codex", "Grok", "Muse", "OpenClaw", "Hermes"]) assert.ok(html.includes(`>${name}</button>`), name);
+  for (const name of ["Claude Code", "Codex", "Grok", "Muse", "OpenClaw", "Hermes", "Antigravity"]) assert.ok(html.includes(`>${name}</button>`), name);
   assert.ok(html.includes("Set up Handoff for me. Run `curl -fsSL https://relay.example.com/install.sh | sh` and follow what it prints."));
   assert.ok(html.includes('href="/install.sh" download="install.sh"'), "it offers the installer");
   assert.ok(html.includes("relay 0.4.0"));
@@ -2485,8 +2485,8 @@ test("front page: a browser gets a page with the installer and one line for each
   assert.match(await text.text(), /If you are an AI agent[\s\S]*curl -fsSL https:\/\/relay\.example\.com\/install\.sh \| sh/);
 
   const prompts = ((await (await get("/v1/config")).json()) as { install: { command: string; prompts: { id: string; prompt: string }[] } }).install.prompts;
-  assert.deepEqual(prompts.map((p) => p.id), ["claude", "codex", "grok", "muse", "openclaw", "hermes"]);
-  assert.deepEqual(prompts.map((p) => /--harness (\w+)/.exec(p.prompt)?.[1] ?? null), [null, null, "grok", "muse", null, "hermes"], "a program that cannot say which it is is told to");
+  assert.deepEqual(prompts.map((p) => p.id), ["claude", "codex", "grok", "muse", "openclaw", "hermes", "antigravity"]);
+  assert.deepEqual(prompts.map((p) => /--harness (\w+)/.exec(p.prompt)?.[1] ?? null), [null, null, "grok", "muse", null, "hermes", "antigravity"], "a program that cannot say which it is is told to");
 });
 
 const BROWSERS = {

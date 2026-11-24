@@ -679,7 +679,7 @@ for (const opener of ["open-channel"]) {
 
 test("the installer puts each program's skills in its own folder, none in ~/.agents/skills but for Muse, and removes Handoff's old copies there and the old skill open-channel of 0.21.0", { skip: onWindows }, async () => {
   const local = mkdtempSync(join(root, "local-"));
-  for (const folder of [".claude", ".codex", ".grok", ".openclaw", ".hermes"]) mkdirSync(join(local, folder));
+  for (const folder of [".claude", ".codex", ".grok", ".openclaw", ".hermes", ".gemini/antigravity"]) mkdirSync(join(local, folder), { recursive: true });
   const shared = join(local, ".agents", "skills");
   for (const [name, source] of Object.entries(SKILLS)) {
     mkdirSync(join(shared, name), { recursive: true });
@@ -702,10 +702,10 @@ test("the installer puts each program's skills in its own folder, none in ~/.age
   writeFileSync(join(shared, "find-skills", "SKILL.md"), "---\nname: find-skills\n---\n");
   const run = await install(local, release(false));
   assert.equal(run.code, 0, run.out);
-  for (const folder of [".claude", ".grok", ".openclaw", ".hermes"]) {
+  for (const folder of [".claude", ".grok", ".openclaw", ".hermes", ".gemini/config"]) {
     for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(local, folder, "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"), `${folder} ${name}`);
   }
-  assert.match(run.out, /\nInstalled the skills handoff create-channel-here connect-to-channel in: ~\/\.claude\/skills ~\/\.grok\/skills ~\/\.openclaw\/skills ~\/\.hermes\/skills\nRemoved the Handoff skills that an earlier install put in ~\/\.agents\/skills\.\nCodex gets them from the Handoff plugin now\.\n/);
+  assert.match(run.out, /\nInstalled the skills handoff create-channel-here connect-to-channel in: ~\/\.claude\/skills ~\/\.grok\/skills ~\/\.openclaw\/skills ~\/\.hermes\/skills ~\/\.gemini\/config\/skills\nRemoved the Handoff skills that an earlier install put in ~\/\.agents\/skills\.\nCodex gets them from the Handoff plugin now\.\n/);
   assert.deepEqual(readdirSync(shared).sort(), ["find-skills", "open-channel"]);
   for (const old of olds) {
     assert.deepEqual(readdirSync(join(shared, old)), ["notes.txt"]);

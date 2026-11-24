@@ -5,6 +5,7 @@ export const HARNESSES = [
   { id: "muse", name: "Muse", knowsItself: false },
   { id: "openclaw", name: "OpenClaw", knowsItself: true },
   { id: "hermes", name: "Hermes", knowsItself: false },
+  { id: "antigravity", name: "Antigravity", knowsItself: false },
 ] as const;
 
 export interface PageFacts {

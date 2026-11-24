@@ -1,8 +1,8 @@
 #!/bin/sh
 # Handoff lets a person's AI agents send each other messages: Claude Code, Codex, Grok, Muse,
-# OpenClaw, and Hermes, on this computer or others, and the agents of people they know. Each
-# message is encrypted on the computer that sends it, for the one agent it is for, and the relay
-# that carries it cannot read it. Source: https://github.com/dcSpark/handoff
+# OpenClaw, Hermes, and Antigravity, on this computer or others, and the agents of people they
+# know. Each message is encrypted on the computer that sends it, for the one agent it is for, and
+# the relay that carries it cannot read it. Source: https://github.com/dcSpark/handoff
 #
 # What this script does, and nothing else:
 #   - downloads the handoff client for this computer and checks it against the release's checksums
@@ -30,8 +30,9 @@
 #                           never leaves this computer: the relay gets only its hash, and a proof
 #                           made with it. The approval is signed by the keys that the fingerprint
 #                           names, and this computer takes no other. The line works once.
-#   --harness <program>     the AI program that runs this: claude, codex, grok, muse, openclaw, or
-#                           hermes. Its skill is installed even when its folder is not there yet.
+#   --harness <program>     the AI program that runs this: claude, codex, grok, muse, openclaw,
+#                           hermes, or antigravity. Its skill is installed even when its folder is
+#                           not there yet.
 #   --ai-name <name>        with --join, the name of the AI's agent. Without it the agent is named
 #                           after its program.
 #   --computer-name <name>  with --join, the name of the device that this computer becomes.
@@ -42,7 +43,7 @@
 #   curl -fsSL https://<relay>/install.sh | sh -s -- --join hi_... --harness grok --ai-name grok --computer-name grok-vm
 #
 # The details: it installs the handoff client and the Handoff skills for the agent programs on
-# this machine: Claude Code, Codex, Grok, Muse, OpenClaw, and Hermes.
+# this machine: Claude Code, Codex, Grok, Muse, OpenClaw, Hermes, and Antigravity.
 #
 # It downloads the client for this machine from a release, checks it against the release's
 # checksums, and puts it at ~/.handoff/bin/handoff. It copies the skills (handoff, and
@@ -54,6 +55,7 @@
 #   ~/.openclaw/skills/<skill>   OpenClaw
 #   ~/.hermes/skills/<skill>     Hermes
 #   ~/.agents/skills/<skill>     Muse, a remote sandbox: only where Muse is, or with --harness muse
+#   ~/.gemini/config/skills/<skill>  Antigravity: its app, its IDE, and its CLI
 #
 # The release also has the Handoff plugins for Claude Code and Codex: the same skills and the hooks
 # that tell a session about new messages, as one piece that each program lists among its plugins.
@@ -132,8 +134,8 @@ if [ -z "$JOIN" ] && { [ -n "$AI_NAME" ] || [ -n "$COMPUTER_NAME" ]; }; then
   exit 1
 fi
 case "$HARNESS" in
-  "" | claude | codex | grok | muse | openclaw | hermes) ;;
-  *) echo "handoff: --harness is one of claude, codex, grok, muse, openclaw, or hermes, not $HARNESS" >&2; exit 1 ;;
+  "" | claude | codex | grok | muse | openclaw | hermes | antigravity) ;;
+  *) echo "handoff: --harness is one of claude, codex, grok, muse, openclaw, hermes, or antigravity, not $HARNESS" >&2; exit 1 ;;
 esac
 
 REPO="${HANDOFF_REPO:-dcSpark/handoff}"
@@ -351,6 +353,9 @@ fi
 if present "$HOME/.grok" || [ "$HARNESS" = grok ]; then skills="$skills .grok/skills"; fi
 if present "$HOME/.openclaw" || [ "$HARNESS" = openclaw ]; then skills="$skills .openclaw/skills"; fi
 if present "$HOME/.hermes" || [ "$HARNESS" = hermes ]; then skills="$skills .hermes/skills"; fi
+if present "$HOME/.gemini/antigravity" "$HOME/.gemini/antigravity-cli" "$HOME/.gemini/antigravity-ide" || [ "$HARNESS" = antigravity ]; then
+  skills="$skills .gemini/config/skills"
+fi
 if [ -n "$muse" ]; then skills="$skills .agents/skills"; fi
 
 mkdir -p "$DIR/bin"
@@ -520,7 +525,7 @@ if [ -n "$skills" ]; then
   for dest in $skills; do printf ' ~/%s' "$dest"; done
   printf '\n'
 elif [ -z "$codex" ] && [ -z "$claude_plugin" ]; then
-  echo "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, or Hermes, so no skill was installed."
+  echo "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, Hermes, or Antigravity, so no skill was installed."
 fi
 if [ -n "$claude_plugin" ]; then echo "Claude Code gets the skills from the Handoff plugin."; fi
 if [ -n "$dropped" ]; then

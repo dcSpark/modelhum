@@ -15,7 +15,7 @@ unset XDG_CONFIG_HOME
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/release" "$work/home/.claude" "$work/home/.codex" "$work/home2/.claude" "$work/home3/.grok" "$work/home3/.hermes" "$work/home4/.config/muse" "$work/home5"
+mkdir -p "$work/release" "$work/home/.claude" "$work/home/.codex" "$work/home2/.claude" "$work/home3/.grok" "$work/home3/.hermes" "$work/home3/.gemini/antigravity-ide" "$work/home4/.config/muse" "$work/home5"
 cp "$binary" "$work/release/$asset"
 cp skill/SKILL.md skill/create-channel-here.SKILL.md skill/connect-to-channel.SKILL.md "$work/release/"
 # The app as a release holds it, and where the installer leaves it in a home: in its own
@@ -116,14 +116,15 @@ echo "ok: the client and the three skills were installed for Claude Code, none i
 HOME="$work/home3" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh >/dev/null
 cmp -s skill/SKILL.md "$work/home3/.grok/skills/handoff/SKILL.md"
 cmp -s skill/SKILL.md "$work/home3/.hermes/skills/handoff/SKILL.md"
+cmp -s skill/SKILL.md "$work/home3/.gemini/config/skills/handoff/SKILL.md"
 HOME="$work/home4" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh >/dev/null
 cmp -s skill/SKILL.md "$work/home4/.agents/skills/handoff/SKILL.md"
-if [ -e "$work/home3/.claude" ] || [ -e "$work/home3/.agents" ] || [ -e "$work/home4/.claude" ] || [ -e "$work/home4/.hermes" ]; then
+if [ -e "$work/home3/.claude" ] || [ -e "$work/home3/.agents" ] || [ -e "$work/home4/.claude" ] || [ -e "$work/home4/.hermes" ] || [ -e "$work/home4/.gemini" ]; then
   echo "FAILED: a skill folder was made for a program that is not on the machine" >&2
   exit 1
 fi
 HOME="$work/home5" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh | grep -q "so no skill was installed"
-echo "ok: Grok, Muse and Hermes get the skill where they read it, and a machine with none gets only the client"
+echo "ok: Grok, Muse, Hermes and Antigravity get the skill where they read it, and a machine with none gets only the client"
 mkdir -p "$work/home9"
 said=$(HOME="$work/home9" HANDOFF_DOWNLOAD_BASE="file://$work/release" sh install.sh --harness grok)
 if [ ! -e "$work/home9/.grok/skills/handoff/SKILL.md" ] || [ -e "$work/home9/.claude/skills" ] || [ -e "$work/home9/.agents" ]; then
