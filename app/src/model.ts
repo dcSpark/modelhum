@@ -147,8 +147,9 @@ export function complaint(result: Output, platform: Platform): string {
 
 // ---- what the window shows --------------------------------------------------------------------
 
-export type Section = "how" | "channels" | "devices" | "people" | "settings";
+export type Section = "welcome" | "how" | "channels" | "devices" | "people" | "settings";
 export const SECTIONS: { id: Section; title: string }[] = [
+  { id: "welcome", title: "Welcome" },
   { id: "how", title: "How To Use It" },
   { id: "channels", title: "Channels" },
   { id: "devices", title: "Devices" },
@@ -1185,8 +1186,7 @@ export class AppModel {
     await this.loadSignIn();
     this.set({ loaded: true });
     await this.refreshState();
-    // Until the guides under Start here are done, the app opens on them, not on an empty Channels.
-    if (!isSection(launch.section) && !this.startDone) this.set({ section: "how" });
+    if (!isSection(launch.section) && !this.startDone) this.set({ section: "welcome" });
     if (launch.mode === "window" || launch.mode === "background") {
       this.timer = setInterval(() => void this.refresh(), 20_000);
       // The tray's menu offers a newer release once one is out, so the app looks once a day.

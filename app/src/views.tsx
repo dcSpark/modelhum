@@ -37,6 +37,7 @@ import {
 import { SignInSheet } from "./signin-view.tsx";
 import type { JoinRequest, Person } from "./types.ts";
 import { BrandMark, Card, ComputerMark, CopyBox, Drawn, Empty, Icon, Menu, MiddleCut, Page, Pill, Question, Sheet, Spinner, StepNumber, Switch, useModel, VerifiedMark, VersionLabel, WorksWith } from "./ui.tsx";
+import { Welcome } from "./welcome-view.tsx";
 
 export function Root() {
   const { model, state } = useModel();
@@ -60,6 +61,8 @@ export function Root() {
 
 function SectionView({ section }: { section: Section }) {
   switch (section) {
+    case "welcome":
+      return <Welcome />;
     case "how":
       return <HowToUseIt />;
     case "channels":
@@ -76,6 +79,7 @@ function SectionView({ section }: { section: Section }) {
 // ---- sidebar ----------------------------------------------------------------------------------
 
 const SECTION_ICONS: Record<Section, ReactNode> = {
+  welcome: <Drawn name="arrows" weight={1.65} />,
   how: <Icon name="info" />,
   channels: <Icon name="conversations" />,
   devices: <Drawn name="laptop" weight={1.65} />,
