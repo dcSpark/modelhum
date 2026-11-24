@@ -31,6 +31,7 @@ export function Welcome() {
           <label htmlFor="welcome-example">Example</label>
           <select
             id="welcome-example"
+            className="picker"
             value={example.label}
             onChange={(event) => {
               const selected = examples.find(({ label }) => label === event.currentTarget.value);

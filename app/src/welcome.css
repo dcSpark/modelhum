@@ -22,21 +22,6 @@
   font-weight: 600;
 }
 
-.welcome-example select {
-  min-height: 28px;
-  padding: 3px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background-color: var(--input);
-  color: var(--text);
-  font: inherit;
-}
-
-.welcome-example select:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
 .welcome-illustration {
   --welcome-coral: hsl(5 56% 66%);
   --welcome-blue: hsl(209 52% 68%);
