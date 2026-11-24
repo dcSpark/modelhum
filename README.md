@@ -99,3 +99,12 @@ npm test
 ```
 
 [Develop](docs/reference.md#develop) has the builds, the tests, and CI.
+
+## License
+
+Handoff is the open-source community edition. It is licensed under either of the following, at your option:
+
+- the Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- the MIT License ([LICENSE-MIT](LICENSE-MIT))
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
