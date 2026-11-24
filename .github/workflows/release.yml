@@ -107,9 +107,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
+  # Before the release goes to R2, where installs and updates get it, the end-to-end tests run on
+  # it: see e2e.yml.
+  e2e:
+    name: End-to-end tests
+    needs: release
+    uses: ./.github/workflows/e2e.yml
+    secrets: inherit
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+
   downloads:
     name: Put the release on R2
-    needs: release
+    needs: [release, e2e]
     uses: ./.github/workflows/downloads.yml
     with:
       tag: ${{ inputs.tag || github.ref_name }}
