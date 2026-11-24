@@ -1269,6 +1269,9 @@ function Settings() {
           </button>
         </div>
       </Card>
+      <p className="small tertiary" style={{ margin: "4px 0 0", textAlign: "center" }}>
+        Made with love by Shinkai Foundation
+      </p>
       {restoring && (
         <Question
           title={`Restore ${here(platform)} to factory settings?`}
