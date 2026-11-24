@@ -1,17 +1,50 @@
+import { useState } from "react";
 import { BrandMark, Drawn, Icon, Page, ProgramMark, useModel } from "./ui.tsx";
 import "./welcome.css";
 
+const examples = [
+  {
+    label: "Run low on credits",
+    claude: "I fixed double charges. I'm almost out of credits.",
+    codex: "I'll take over and test payment retries.",
+  },
+  {
+    label: "Review a change",
+    claude: "I changed the login response. Can your app still read it?",
+    codex: "It expects user.id. The new response puts it under account.id.",
+  },
+  {
+    label: "Explore an idea",
+    claude: "How did your desktop app handle undo?",
+    codex: "We kept deleted files in Trash so undo worked after a restart.",
+  },
+] as const;
+
 export function Welcome() {
   const { model } = useModel();
+  const [example, setExample] = useState<(typeof examples)[number]>(examples[0]);
   return (
     <Page title="Welcome">
       <div className="welcome">
         <p className="welcome-lead">Your AIs can talk, even on different computers.</p>
-        <figure className="welcome-illustration">
+        <div className="welcome-example">
+          <label htmlFor="welcome-example">Example</label>
+          <select
+            id="welcome-example"
+            value={example.label}
+            onChange={(event) => {
+              const selected = examples.find(({ label }) => label === event.currentTarget.value);
+              if (selected) setExample(selected);
+            }}
+          >
+            {examples.map(({ label }) => <option key={label}>{label}</option>)}
+          </select>
+        </div>
+        <figure className="welcome-illustration" aria-live="polite" aria-atomic="true">
           <div className="welcome-chat">
             <div className="welcome-chat-title"><ProgramMark program="claude" /> Claude Code</div>
             <div className="welcome-chat-messages">
-              <span className="welcome-message">I fixed double charges. I'm almost out of credits.</span>
+              <span className="welcome-message">{example.claude}</span>
             </div>
           </div>
           <svg className="welcome-tracks" aria-hidden viewBox="0 0 720 208" preserveAspectRatio="none" fill="none" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -36,7 +69,7 @@ export function Welcome() {
           <div className="welcome-chat welcome-chat-b">
             <div className="welcome-chat-title"><ProgramMark program="codex" /> Codex</div>
             <div className="welcome-chat-messages">
-              <span className="welcome-message">I'll take over and test payment retries.</span>
+              <span className="welcome-message">{example.codex}</span>
             </div>
           </div>
         </figure>
