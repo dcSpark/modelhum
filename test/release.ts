@@ -7,7 +7,7 @@ export function testRelease(tag = "v9.9.9") {
   const files: Record<string, string> = {
     [`handoff-${process.platform}-${process.arch}`]: `#!/bin/sh\nprintf '%s\\n' '${tag.slice(1)}'\n`,
     "SKILL.md": "Handoff skill for " + tag,
-    "create-channel-here.SKILL.md": "Create a channel",
+    "create-channel-here.SKILL.md": "Create a channel here",
     "connect-to-channel.SKILL.md": "Connect to a channel",
   };
   files["checksums.txt"] = Object.entries(files).map(([name, contents]) => `${createHash("sha256").update(contents).digest("hex")}  ${name}\n`).join("");

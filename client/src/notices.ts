@@ -15,6 +15,7 @@ const POLL_SECONDS = 25;
 const STALE_MS = 90_000;
 const RELAY_CHECK_EVERY_MS = 60_000;
 const RELAY_CHECK_TIMEOUT_MS = 1500;
+const HOOK_CONFIG_TIMEOUT_MS = 1200;
 const WAKE_EVERY_MS = 120_000;
 /** A message on a channel that the session holds is part of a conversation the person started, so it wakes the session again soon. */
 const CHANNEL_WAKE_EVERY_MS = 5_000;
@@ -33,7 +34,6 @@ interface Item {
   thread: string;
   from: string;
   at: number;
-  channel: boolean;
 }
 
 interface Snapshot {
@@ -99,12 +99,11 @@ function alive(pid: number): boolean {
 
 const SENDER = /^[a-z0-9._+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?){0,2}$/;
 
-const itemOf = (raw: { id: string; thread?: unknown; from?: unknown; at: unknown; channel?: unknown }): Item => ({
+const itemOf = (raw: { id: string; thread?: unknown; from?: unknown; at: unknown }): Item => ({
   id: raw.id,
   thread: typeof raw.thread === "string" && THREAD_ID.test(raw.thread) ? raw.thread : "",
   from: typeof raw.from === "string" && SENDER.test(raw.from) ? raw.from : "",
   at: Number(raw.at) || 0,
-  channel: raw.channel === true,
 });
 
 const toItems = (messages: MessageInfo[]): Item[] => messages.filter((m) => MESSAGE_ID.test(m.id)).map((m) => itemOf({ ...m, from: m.from?.address }));
@@ -118,7 +117,7 @@ function cleanSnapshot(raw: Partial<Snapshot> | null): Snapshot {
 }
 
 function seenBy(ends: ChannelEnd[], config: Config, session: string, snap: Snapshot): { snap: Snapshot; held: Set<string> } {
-  const look = (i: Item) => sight(ends, config, i, session);
+  const look = (i: Item) => sight(ends, config, i, { session });
   return { snap: { unread: snap.unread.filter((i) => look(i) === "held" || look(i) === "open"), requests: snap.requests }, held: new Set(snap.unread.filter((i) => look(i) === "held").map((i) => i.thread)) };
 }
 
@@ -244,8 +243,9 @@ async function runWatcher(once: boolean): Promise<void> {
     state.heartbeat = Date.now();
     writeAtomic(watchFile(), JSON.stringify(state));
     if (fresh.length > 0 || freshRequests > 0) {
-      const ends = loadEnds();
-      const offered = fresh.filter((i) => i.channel && !ends.some((end) => end.channel === i.thread)).length;
+      const owner = stored.agents[agent]?.keys?.sign.public;
+      const ends = loadEnds().filter((end) => end.owner === owner);
+      const offered = fresh.filter((i) => !ends.some((end) => end.channel === i.thread)).length;
       const shown = desktopNotify(`${describe(fresh, freshRequests)}${offered > 0 ? `. Connect an AI session to ${offered === 1 ? "it" : "them"} in Handoff` : ""}`);
       if (once) notifying.push(shown);
     }
@@ -359,8 +359,8 @@ async function serviceInstall(): Promise<void> {
 }
 
 /**
- * Starts the watcher, unless one of this version runs. create-channel-here, connect-to-channel
- * and send run this after they succeed, so that the answer is heard, and nothing else starts it.
+ * Starts the watcher, unless one of this version runs. send and connect-to-channel run this
+ * after they succeed, so that the answer is heard, and nothing else starts it.
  * A watcher that does not start does not fail the command. It is said only the first time, when
  * no definition was there yet, and client.log has each time.
  */
@@ -414,7 +414,7 @@ function watcherIsCurrent(): boolean {
  * handoff watch [--once]: the watcher itself, which the service that startWatcher installs runs.
  * `handoff watch install` writes that service again and restarts it, which `handoff update` does
  * with the new client. `handoff watch stop` stops it and takes it out of login, until the next
- * create-channel-here, connect-to-channel or send.
+ * send or connect-to-channel.
  */
 export async function watch(args: Args): Promise<void> {
   only(args, ["once"]);
@@ -526,7 +526,81 @@ async function hookAnnounce(config: Config, session: string, input: HookInput): 
   if (Math.random() < 0.05) forgetOldSessions();
 }
 
-/** A background hook that ends with code 2, which wakes an idle Claude Code session. */
+// Claude consumes a required value even when it starts with a dash.
+const CLAUDE_VALUE_OPTIONS = new Set([
+  "--add-dir", "--agent", "--agents", "--allowed-tools", "--allowedTools", "--append-system-prompt",
+  "--append-system-prompt-file", "--autocompact", "--betas", "--debug-file", "--disallowed-tools",
+  "--disallowedTools", "--effort", "--environment", "--fallback-model", "--file", "--json-schema",
+  "--max-budget-usd", "--mcp-config", "--model", "-n", "--name", "--output-format", "--permission-mode",
+  "--permission-prompts", "--plugin-dir", "--plugin-url", "--remote-control-session-name-prefix",
+  "--session-id", "--setting-sources", "--settings", "--system-prompt", "--system-prompt-file",
+  "--system-prompt-snapshot", "--tools",
+]);
+
+/** Claude sets the sdk-cli entrypoint for print mode, including when only stdout is redirected. */
+function oneShotPrint(argv: string[]): boolean {
+  if (argv.length === 0) return false;
+  let print = process.env.CLAUDE_CODE_ENTRYPOINT === "sdk-cli";
+  let inputFormat: string | undefined = "text";
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === "--") break;
+    if (arg === "-p" || arg === "--print") print = true;
+    else if (arg === "--input-format") inputFormat = argv[++i];
+    else if (arg.startsWith("--input-format=")) inputFormat = arg.slice("--input-format=".length);
+    else if (CLAUDE_VALUE_OPTIONS.has(arg)) i++;
+  }
+  return print && inputFormat === "text";
+}
+
+// macOS ps joins arguments with spaces. KERN_PROCARGS2 retains their NUL separators.
+// https://github.com/apple-oss-distributions/adv_cmds/blob/main/ps/print.c
+const MACOS_ARGV = String.raw`
+require "etc"
+require "fiddle/import"
+module Darwin
+  extend Fiddle::Importer
+  dlload Fiddle::Handle::DEFAULT
+  extern "int sysctl(int*, unsigned int, void*, size_t*, void*, size_t)"
+end
+ctl_kern, kern_procargs2 = 1, 49
+mib = [ctl_kern, kern_procargs2, Integer(ARGV.fetch(0))].pack("i*")
+buffer = "\0" * Etc.sysconf(Etc::SC_ARG_MAX)
+size = [buffer.bytesize].pack("J")
+exit 1 unless Darwin.sysctl(mib, 3, buffer, size, nil, 0).zero?
+argc, _, args = buffer.byteslice(0, size.unpack1("J")).unpack("iZ*a*")
+exit 1 unless argc && argc.positive? && args && argc <= args.bytesize
+args = args.sub(/\A\0+/, "")
+last = -1
+argc.times { last = args.index("\0", last + 1) or exit 1 }
+STDOUT.write(args.byteslice(0..last))
+`;
+
+/** The arguments of the Claude Code process that runs this hook, or none where they cannot be read. */
+function claudeArgv(): string[] {
+  const pid = Number(process.env.CLAUDE_PID);
+  if (!Number.isSafeInteger(pid) || pid <= 0) return [];
+  try {
+    let args: string;
+    if (platform() === "linux") args = readFileSync(`/proc/${pid}/cmdline`, "utf8");
+    else if (platform() === "darwin") {
+      const result = spawnSync("/usr/bin/ruby", ["--disable-gems", "-e", MACOS_ARGV, String(pid)], { env: {}, encoding: "utf8", timeout: 1000 });
+      if (result.status !== 0) return [];
+      args = result.stdout;
+    } else return [];
+    return args.endsWith("\0") ? args.slice(0, -1).split("\0") : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * A background hook that ends with code 2, which wakes an idle Claude Code session. It ends at once
+ * where Claude Code can wait for it: claude -p waits before its one turn, and Claude Desktop now and
+ * then holds a new session until the waiter of SessionStart ends
+ * (https://github.com/anthropics/claude-code/issues/102635). From the first prompt on, the waiters
+ * of the later events keep the session open for a wake.
+ */
 async function hookWaiter(config: Config, session: string): Promise<void> {
   mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
   writeAtomic(waiterFile(session), String(process.pid));
@@ -604,8 +678,10 @@ export async function notice(args: Args): Promise<void> {
       const news = await updateNews();
       if (news) out(`Handoff notice: ${news}\n${FROM_CLIENT}`);
     }
-    const config = await loadConfig();
-    if (!session || !config) return;
+    if (!session) return;
+    if (mode === "waiter" && (input.hook_event_name === "SessionStart" || oneShotPrint(claudeArgv()))) return;
+    const config = await loadConfig(mode === "hook" ? AbortSignal.timeout(HOOK_CONFIG_TIMEOUT_MS) : undefined);
+    if (!config) return;
     if (mode === "hook") await hookAnnounce(config, session, input);
     else if (mode === "waiter") await hookWaiter(config, session);
     else hookGate(session, input);
@@ -676,8 +752,9 @@ function withOurs(map: HookMap, wake: boolean, harness: string): HookMap {
     add(event, { hooks: [{ type: "command", command: run("hook"), timeout: 5 }] });
   }
   if (wake) {
-    // A session needs a waiter after it starts, after each prompt, and after each finished or
-    // failed turn, because a turn that ends does not keep the waiter its prompt started.
+    // A session needs a waiter after each prompt and after each finished or failed turn, because a
+    // turn that ends does not keep the waiter its prompt started. The waiter of SessionStart ends at
+    // once (see hookWaiter), and stays so that these hooks match the plugin's.
     for (const event of ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure"]) {
       add(event, { hooks: [{ type: "command", command: run("waiter"), asyncRewake: true, timeout: WAITER_HOOK_TIMEOUT }] });
     }
@@ -765,7 +842,7 @@ export function hooksState(): { program: string; name: string; present: boolean;
  * messages by themselves. Run from an AI, it changes the program it runs in and no other. on adds
  * that program's hooks to its settings, which tell a session about new messages when it starts and
  * at each prompt, and in Claude Code also wake an idle session. It does not start the watcher:
- * create-channel-here, connect-to-channel and send do (startWatcher).
+ * send and connect-to-channel do (startWatcher).
  * off takes the hooks out, and stops the watcher once no program has them.
  * Claude Code or Codex with Handoff's plugin on gets the hooks from the plugin. Then on takes the
  * same hooks out of settings.json or hooks.json, so that the program does not run them twice, and

@@ -7,16 +7,17 @@
 #   - downloads the handoff client for this computer and checks it against the release's checksums
 #   - puts it at ~\.handoff\bin\handoff.exe, and the skills that teach an AI to use it where each
 #     AI program here reads skills, as listed below
-#   - puts the Handoff app at ~\.handoff\Handoff.exe, without opening it
+#   - puts the Handoff app at ~\.handoff\Handoff.exe, and in the person's Start menu, without
+#     opening it
 #   - puts the Handoff plugin for Claude Code and Codex in ~\.handoff\plugin, and, where Claude
 #     Code or Codex and its command (claude, codex) are here, adds it to that program with that
 #     command, as handoff plugin update does
 #   - with -Join, asks the person who made the line to approve this computer, and once they
 #     approve it in the Handoff app on the computer that made it, sets up an agent here for the AI
 #     that runs this
-# It needs no administrator rights, writes nothing outside ~\.handoff and those skills folders,
-# changes Claude Code's and Codex's settings only through their own commands, and starts nothing
-# that keeps running.
+# It needs no administrator rights, writes nothing outside ~\.handoff, those skills folders, and
+# the app's entry in the Start menu, changes Claude Code's and Codex's settings only through
+# their own commands, and starts nothing that keeps running.
 #
 #   irm <relay address>/install.ps1 | iex
 #
@@ -62,9 +63,10 @@
 #   - Codex: it gets the skills only from the plugin. Without Muse, nothing reads ~\.agents\skills,
 #     so the Handoff skills that an earlier install left there are removed.
 #
-# It also installs the Handoff app, at ~\.handoff\Handoff.exe, when the release has one. The
-# app lives in the tray and shows conversations, devices, people, and settings. It is optional:
-# everything it does, the client does in a terminal.
+# It also installs the Handoff app, at ~\.handoff\Handoff.exe, when the release has one, and
+# adds it to the person's own Start menu as Handoff. The app lives in the tray and shows
+# conversations, devices, people, and settings. It is optional: everything it does, the client
+# does in a terminal.
 #
 # The release's files come from the first of these that has them:
 #
@@ -79,7 +81,7 @@
 #   HANDOFF_SIGN_IN_RELAY  the address of a relay that makes accounts when a person signs in.
 #                          The steps printed at the end are then the ones that work there
 #   HANDOFF_NO_APP         1 to install the client without the Handoff app, and to remove an app
-#                          that an earlier install put in HANDOFF_HOME
+#                          that an earlier install put in HANDOFF_HOME, and its Start menu entry
 #   HANDOFF_REPO           the GitHub repository to install from
 #   HANDOFF_VERSION        a release tag such as v0.1.0 (default: the latest release)
 #   HANDOFF_HOME           where the client keeps its state (default: ~\.handoff)
@@ -136,7 +138,10 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
   # The processor of the machine, also when this PowerShell is one that Windows runs for another.
   $machine = $env:PROCESSOR_ARCHITECTURE
   if ($env:PROCESSOR_ARCHITEW6432) { $machine = $env:PROCESSOR_ARCHITEW6432 }
-  try { $machine = [string][System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture } catch { }
+  # An x64 PowerShell on an Arm computer sees AMD64 above, and only .NET tells it apart. Windows
+  # PowerShell 5.1 can find a RuntimeInformation that gives no OSArchitecture and no error, as on
+  # Windows 365, so .NET only ever adds Arm64 to what Windows says.
+  try { if ([string][System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq "Arm64") { $machine = "ARM64" } } catch { }
   switch -Regex ($machine) {
     "^(ARM64|Arm64)$" { $arch = "arm64"; break }
     "^(AMD64|X64)$" { $arch = "x64"; break }
@@ -227,7 +232,11 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     Confirm-ReleaseFile "SKILL.md"
     # The skills that are one command each, which the release has when it is new enough.
     $channelSkills = @()
-    foreach ($name in @("create-channel-here", "connect-to-channel")) {
+    # Each release has one skill that opens a channel, which its client needs: create-channel-here, or
+    # in 0.21.0 open-channel. The skill of the other kind goes.
+    $opener = if (-not (Test-Listed "create-channel-here.SKILL.md") -and (Test-Listed "open-channel.SKILL.md")) { "open-channel" } else { "create-channel-here" }
+    $older = if ($opener -eq "open-channel") { @("create-channel-here") } else { @("open-channel") }
+    foreach ($name in @($opener, "connect-to-channel")) {
       if (Test-Listed "$name.SKILL.md") {
         Get-ReleaseFile "$name.SKILL.md"
         Confirm-ReleaseFile "$name.SKILL.md"
@@ -318,19 +327,38 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     # The app goes in place before the client. An app that runs opens the installed app when it
     # sees a newer client, so the new app has to be there by then (spec/flows/updating).
     $appFile = Join-Path $Dir "Handoff.exe"
+    # The person's own Start menu, which needs no administrator rights.
+    $startMenu = if ($env:APPDATA) { Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs" } else { [Environment]::GetFolderPath("Programs") }
+    $shortcut = Join-Path $startMenu "Handoff.lnk"
+    $inStartMenu = $false
     if ($app) {
       Set-Program (Join-Path $tmp "app\Handoff.exe") $appFile
+      # The app works without its Start menu entry, so a computer that refuses the entry still gets the app.
+      try {
+        New-Item -ItemType Directory -Force -Path $startMenu | Out-Null
+        $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+        $link.TargetPath = $appFile
+        $link.WorkingDirectory = $Dir
+        # Windows reads backslashes before a closing quote as escapes, so the ones that end the folder are doubled:
+        # https://learn.microsoft.com/en-us/cpp/c-language/parsing-c-command-line-arguments
+        $link.Arguments = if ($env:HANDOFF_HOME) { "--home `"$($Dir -replace '\\+$', '$0$0')`"" } else { "" }
+        $link.Description = "Messages between your AI agents"
+        $link.Save()
+        $inStartMenu = $true
+      } catch { }
     } elseif ($noApp -and (Test-Path -LiteralPath $appFile)) {
       # An app left from an earlier install would still be asked to set agents up, and updated.
       try { Remove-Item -LiteralPath $appFile -Force } catch { Rename-Item -LiteralPath $appFile -NewName ("Handoff.exe.old-" + [Guid]::NewGuid().ToString("N")) }
       $leftOut = "removed"
     }
+    if ($noApp) { Remove-Item -LiteralPath $shortcut -Force -ErrorAction SilentlyContinue }
     Set-Program (Join-Path $tmp $asset) (Join-Path $Dir "bin\handoff.exe")
     # The skills as checked against the release. The client gives them to a program that gets an
     # agent later, such as one installed after this ran, so that it knows Handoff (rule A-20).
     foreach ($file in @("SKILL.md") + ($channelSkills | ForEach-Object { "$_.SKILL.md" })) {
       Copy-Item -LiteralPath (Join-Path $tmp $file) -Destination (Join-Path $Dir $file) -Force
     }
+    foreach ($name in $older) { Remove-Item -LiteralPath (Join-Path $Dir "$name.SKILL.md") -Force -ErrorAction SilentlyContinue }
 
     $skills = @()
     function Install-Skill([string]$folder) {
@@ -340,6 +368,14 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
       foreach ($name in $channelSkills) {
         New-Item -ItemType Directory -Force -Path (Join-Path $to $name) | Out-Null
         Copy-Item -LiteralPath (Join-Path $tmp "$name.SKILL.md") -Destination (Join-Path $to "$name\SKILL.md") -Force
+      }
+      foreach ($name in $older) {
+        $old = Join-Path $to $name
+        $file = Join-Path $old "SKILL.md"
+        if ((Test-Path -LiteralPath $file -PathType Leaf) -and ((Get-Content -LiteralPath $file -TotalCount 6) -ccontains "name: $name")) {
+          Remove-Item -LiteralPath $file -Force
+          if (-not (Get-ChildItem -LiteralPath $old -Force)) { Remove-Item -LiteralPath $old -Force }
+        }
       }
       return "~\$folder"
     }
@@ -365,7 +401,7 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     if ($muse) { $skills += Install-Skill ".agents\skills" }
     $dropped = $false
     if (-not $muse) {
-      foreach ($name in @("handoff", "create-channel-here", "connect-to-channel")) {
+      foreach ($name in @("handoff", "create-channel-here", "open-channel", "connect-to-channel")) {
         $old = Join-Path $UserHome ".agents\skills\$name"
         $file = Join-Path $old "SKILL.md"
         if ((Test-Path -LiteralPath $file -PathType Leaf) -and ((Get-Content -LiteralPath $file -TotalCount 6) -ccontains "name: $name")) {
@@ -396,7 +432,7 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     }
     if ($app) {
       Write-Output "Installed the Handoff app at $appFile."
-      Write-Output "Open it from there, or run:"
+      if ($inStartMenu) { Write-Output "Open it from the Start menu, or run:" } else { Write-Output "Open it from there, or run:" }
       Write-Output "  $client app"
     } elseif ($leftOut -eq "removed") {
       Write-Output "Removed the Handoff app from $Dir, because HANDOFF_NO_APP is set."
@@ -462,6 +498,19 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
       Write-Output "The background watcher still runs the old version."
       Write-Output "To restart it, run:"
       Write-Output "  $client watch install"
+    }
+    # With UAC on, a program that a PowerShell run as administrator starts also runs as
+    # administrator, and Windows keeps programs that run as the person from reaching it. The Start
+    # menu and the browser that comes back from the sign-in page run as the person.
+    $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    $uac = (Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -ErrorAction SilentlyContinue).EnableLUA -ne 0
+    if ($admin -and $uac) {
+      Write-Output ""
+      Write-Output "This PowerShell runs as administrator, and Handoff does not need it."
+      Write-Output "A Handoff app that a command starts from here also runs as administrator."
+      Write-Output "Then the Start menu and the sign-in page cannot reach the app."
+      Write-Output ""
+      Write-Output "Run handoff commands in a PowerShell that is not run as administrator."
     }
   } finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

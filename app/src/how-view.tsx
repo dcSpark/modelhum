@@ -64,7 +64,7 @@ const deviceOf = (mail: string) => `${firstWord(mail).toLowerCase()}-mbp`;
 const you = (body: ReactNode): Line => ({ who: "you", body });
 const ai = (body: ReactNode): Line => ({ who: "ai", body });
 const note = (body: ReactNode): Line => ({ who: "note", body });
-// A notification is built from counts and addresses only (README, Notices).
+// A notification is built from counts and addresses only (docs/reference.md, "Hear about messages when they arrive").
 const notice = (title: ReactNode, text?: ReactNode): Line => ({ who: "notice", title, text });
 const earlier = (line: Line): Line => ({ ...line, earlier: true });
 
@@ -155,7 +155,7 @@ const glyph = (path: ReactNode) => (
   </svg>
 );
 
-/** Codex runs Handoff only in a thread with Full access (README, "Codex and its sandbox"). */
+/** Codex runs Handoff only in a thread with Full access (docs/reference.md, "Codex and its sandbox"). */
 const fullAccess = (program: string) => (program === "codex" ? " Use a Codex thread with Full access." : "");
 
 function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
@@ -170,11 +170,11 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
   const theirAddress = `${f.contact}/${deviceOf(f.contact)}/codex`;
   const seen = f.programs.length > 0 ? f.programs : ["claude", "codex"];
   const installed = (where: string): Line[] => [ai(`This downloads and installs Handoff on ${where}. Run it?`), you("Yes")];
-  const openChannel: Line[] = [
+  const createChannel: Line[] = [
     you("/create-channel-here"),
     ai(
       <>
-        Paste this into the other session:
+        Paste this line into the other session:
         <Code text={channelLine} />
       </>,
     ),
@@ -252,7 +252,7 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
           label: "Open a channel",
           say: "Send this command in your first AI chat.",
           paste: { kind: "text", text: "/create-channel-here" },
-          screen: { kind: "chat", place: yours, program: "claude", session: "billing", lines: openChannel },
+          screen: { kind: "chat", place: yours, program: "claude", session: "billing", lines: createChannel },
           result: "Your AI gives you a connection line.",
         },
         {
@@ -320,7 +320,7 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
           label: "Open a channel",
           say: `On ${mine}, send this command in an AI chat.`,
           paste: { kind: "text", text: "/create-channel-here" },
-          screen: { kind: "chat", place: yours, program: "claude", session: "billing", lines: openChannel },
+          screen: { kind: "chat", place: yours, program: "claude", session: "billing", lines: createChannel },
           result: "Your AI gives you a connection line.",
         },
         {

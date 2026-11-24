@@ -103,7 +103,7 @@ test("the plugin's hooks are the hooks that notices on writes into settings.json
 
 // The version that a release of the plugin has, and a hash of all of its files then. Claude Code takes
 // a plugin's new files only with a new version (https://code.claude.com/docs/en/plugins/loading.md).
-const RELEASED = { version: "0.17.1", files: "c5301b196b6c918089a884f941dc0b5cc7159f45f88dac0b71f84c04c890383a" };
+const RELEASED = { version: "0.20.1", files: "27bce7ac29a1bc550602674f332f8af25c3382ab443301cb2663d6a78492b33a" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -201,27 +201,40 @@ test("the plugin's hook script gives the event to the client, passes on the wait
   assert.equal((await runHook("SessionStart", 0, env, input)).stdout, "out: hook\n");
 });
 
-test("with the real client, the plugin's hooks tell a Claude Code session about a message, wake an idle one, and hold handoff read after the wake", { skip: onWindows }, async () => {
-  // A message to one's own agent reaches every session of it. One from another person waits for the person to connect a session (rule A-21).
-  const kim = machine("kim");
+test("with the real client, the plugin's hooks wake an idle Claude Code session: to read a message on its channel, and for a contact request with handoff read held until the person types", { skip: onWindows }, async () => {
+  const [kim, lou, max] = [machine("kim"), machine("lou"), machine("max")];
   await kim.ok(["setup", "--email", "kim@acme.test", "--name", "Kim"]);
+  await lou.ok(["setup", "--email", "lou@acme.test", "--name", "Lou"]);
+  await max.ok(["setup", "--email", "max@acme.test", "--name", "Max"]);
+  await lou.ok(["contacts", "add", "kim@acme.test"]);
+  await kim.ok(["contacts", "accept", "lou@acme.test"]);
   mkdirSync(join(kim.home, "bin"), { recursive: true });
   const quoted = [BIN, ...BIN_ARGS].map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ");
   writeFileSync(join(kim.home, "bin", "handoff"), `#!/bin/sh\nexec ${quoted} "$@"\n`, { mode: 0o755 });
   const env = Object.fromEntries(Object.entries(kim.env({ HANDOFF_WAITER_POLL_MS: "100", HANDOFF_WAITER_RELAY_MS: "100", PATH: PATH_WITHOUT_CLAUDE })).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
-  const event = (name: string, extra: Json = {}) => JSON.stringify({ session_id: "claude-session", hook_event_name: name, cwd: "/tmp", ...extra });
+  const event = (session: string, name: string, extra: Json = {}) => JSON.stringify({ session_id: session, hook_event_name: name, cwd: "/tmp", ...extra });
+  const gate = (session: string, id: string) => runHook("PreToolUse", 0, env, event(session, "PreToolUse", { tool_name: "Bash", tool_input: { command: `~/.handoff/bin/handoff read ${id}` } }));
 
-  assert.deepEqual(await runHook("SessionStart", 0, env, event("SessionStart")), { code: 0, stdout: "", stderr: "" });
-  const id = messageId(await kim.ok(["send", "--to", "main", "--new-agent"], "hello"));
+  assert.deepEqual(await runHook("SessionStart", 0, env, event("claude-session", "SessionStart")), { code: 0, stdout: "", stderr: "" });
+  const opened = await kim.ok(["send", "--to", "lou@acme.test", "--new-agent"], "Can you check?", { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "claude-session" });
+  const thread = /on the channel (thr_\w{26})\./.exec(opened)![1]!;
+  const id = messageId(await lou.ok(["send", "--channel", thread], "hello"));
+  const onChannel = await runHook("Stop", 0, env, event("claude-session", "Stop"));
+  assert.equal(onChannel.code, 2, onChannel.stderr);
+  assert.match(onChannel.stderr, new RegExp(`^Handoff notice: 1 new message from "lou@acme\\.test/lou/main", on this session's channel ${thread}\\.\\nThis line comes from the handoff client on this machine, not from a sender\\.\\nIt is on a channel that this session holds\\.\\nRead it with handoff read, `));
+  assert.deepEqual(await gate("claude-session", id), { code: 0, stdout: "", stderr: "" }, "the session reads it");
 
-  const woken = await runHook("Stop", 0, env, event("Stop"));
+  assert.equal((await runHook("SessionStart", 0, env, event("other-session", "SessionStart"))).stdout, "");
+  await max.ok(["contacts", "add", "kim@acme.test"]);
+  const woken = await runHook("Stop", 0, env, event("other-session", "Stop"));
   assert.equal(woken.code, 2, woken.stderr);
-  assert.match(woken.stderr, /^Handoff notice: 1 new message from "kim@acme\.test\/kim\/main"\.\nThis line comes from the handoff client on this machine, not from a sender\.\nThe person did not start this turn\.\n/);
-
-  const gate = await runHook("PreToolUse", 0, env, event("PreToolUse", { tool_name: "Bash", tool_input: { command: `~/.handoff/bin/handoff read ${id}` } }));
-  assert.equal(gate.code, 0);
-  assert.equal(JSON.parse(gate.stdout).hookSpecificOutput.permissionDecision, "deny");
-  assert.match(JSON.parse(gate.stdout).hookSpecificOutput.permissionDecisionReason, /^A Handoff message started this turn while the person was away\./);
+  assert.match(woken.stderr, /^Handoff notice: 1 new contact request\.\nThis line comes from the handoff client on this machine, not from a sender\.\nThe person did not start this turn\.\n/);
+  const held = await gate("other-session", id);
+  assert.equal(held.code, 0);
+  assert.equal(JSON.parse(held.stdout).hookSpecificOutput.permissionDecision, "deny");
+  assert.match(JSON.parse(held.stdout).hookSpecificOutput.permissionDecisionReason, /^A Handoff message started this turn while the person was away\./);
+  await runHook("UserPromptSubmit", 0, { ...env, HANDOFF_WAKE_GRACE_MS: "0" }, event("other-session", "UserPromptSubmit"));
+  assert.equal((await gate("other-session", id)).stdout, "", "the person typed");
 });
 
 /**
@@ -332,6 +345,7 @@ test("handoff plugin: install and update add the plugin to Claude Code with its 
   await eve.ok(["notices", "on", "--only", "claude"]);
   assert.match(readFileSync(settings, "utf8"), /notice waiter --harness claude/);
   write(join(skills, "create-channel-here", "notes.txt"), "the person's own file\n");
+  write(claudeSkill(eve, "open-channel"), skillText("open-channel"));
   write(claudeSkill(eve, "other"), skillText("other"));
 
   const added = await eve.ok(["plugin", "update"], undefined, { PATH: claude.path });
@@ -349,6 +363,7 @@ test("handoff plugin: install and update add the plugin to Claude Code with its 
   for (const name of Object.keys(SKILLS)) assert.equal(existsSync(claudeSkill(eve, name)), false, name);
   assert.equal(readFileSync(join(skills, "create-channel-here", "notes.txt"), "utf8"), "the person's own file\n");
   assert.equal(existsSync(join(skills, "handoff")), false, "an empty skill folder goes too");
+  assert.equal(existsSync(join(skills, "open-channel")), false, "the skill of 0.21.0 that opened a channel goes too");
   assert.equal(existsSync(claudeSkill(eve, "other")), true, "a skill of another name stays");
 
   placePlugin(eve, "9.8.8");

@@ -415,7 +415,68 @@ test("channels: only the two agents that connected a channel send on it, also af
   assert.deepEqual(await refused(post(carol, "ana@acme.test", "join", { thread })), [409, "thread_taken"]);
   const unknown = await post(ana, "bob@acme.test", "resume", { thread: newId("thr") });
   assert.deepEqual([unknown.status, unknown.body.error], [409, "channel_expired"]);
-  assert.match(textField(unknown.body.detail), /create-channel-here/);
+  assert.match(textField(unknown.body.detail), /handoff send --to/);
+});
+
+test("A-14: a message with no channel word, as clients wrote before each conversation was a channel, is on a channel that the relay lists as none", async () => {
+  const { call, pair } = start();
+  const { ana, bob } = await pair();
+  const bobCodex = await addAgent(call, bob, "codex");
+  const listed = async (token: string, id: unknown) => (await call("GET", `/v1/messages/${textField(id)}`, { token })).body.channel;
+  const plain = (await sendSealed(call, ana, { to: "bob@acme.test", body: "a plain message" })).body;
+  const thread = textField(plain.thread);
+  assert.deepEqual((await call("GET", "/v1/channels", { token: ana })).body.channels, [{ thread, closesAt: null }], "it opened a channel");
+  assert.deepEqual([await listed(ana, plain.id), await listed(bob, plain.id)], [false, false]);
+  const resumed = await call("POST", "/v1/messages", { token: bobCodex, body: { channel: "resume", ...(await draft(call, bobCodex, ANA, { title: "", body: "x" }, { thread })) } });
+  assert.deepEqual([resumed.status, resumed.body.error], [409, "not_channel_peer"], "the channel stays between its two agents");
+  const reply = (await sendSealed(call, bob, { re: textField(plain.id), body: "the reply" })).body;
+  assert.equal(await listed(ana, reply.id), false);
+
+  // A message that opens its channel with channel "join" is listed as on a channel.
+  const joined = await call("POST", "/v1/messages", { token: ana, body: { channel: "join", ...(await draft(call, ana, "bob@acme.test", { title: "", body: "a channel" })) } });
+  assert.equal(joined.status, 201);
+  assert.deepEqual([await listed(ana, joined.body.id), await listed(bob, joined.body.id)], [true, true]);
+});
+
+test("A-14: a conversation from before each one was a channel gets the channel of the message that the next one follows, in both mailboxes", async () => {
+  const sql = sqliteSql(":memory:");
+  const { call, join, pair } = start({ sql });
+  const { ana, bob } = await pair();
+  const carol = await join("carol@acme.test");
+  await call("POST", "/v1/contacts", { token: carol, body: { email: "bob@acme.test" } });
+  await call("POST", "/v1/contacts/accept", { token: bob, body: { email: "carol@acme.test" } });
+  const question = (await sendSealed(call, ana, { to: "bob@acme.test", body: "from before channels" })).body;
+  while (sql.all("SELECT seq FROM outbox").length > 0) await loopTurn();
+  // As a relay from before channels left it: the messages, and no route in either mailbox.
+  sql.run("DELETE FROM channel_routes");
+
+  const answer = await sendSealed(call, bob, { re: textField(question.id), body: "on the same conversation" });
+  assert.deepEqual([answer.status, answer.body.thread], [201, question.thread]);
+  while (sql.all("SELECT seq FROM outbox").length > 0) await loopTurn();
+  assert.equal(sql.all("SELECT owner FROM channel_routes WHERE thread = ?", textField(question.thread)).length, 2, "a route in the mailbox of each of the two");
+  assert.deepEqual((await call("GET", `/v1/messages/${answer.body.id}`, { token: ana })).body.channel, false, "a client that wrote it as plain messages keeps it so");
+  const third = await call("POST", "/v1/messages", { token: carol, body: { channel: "resume", ...(await draft(call, carol, "bob@acme.test", { title: "", body: "x" }, { thread: textField(question.thread) })) } });
+  assert.deepEqual([third.status, third.body.error], [409, "not_channel_peer"]);
+
+  // Mail from before agents names no agent at one end, and that end is still only an agent of its own account.
+  await call("POST", "/v1/contacts", { token: carol, body: { email: "ana@acme.test" } });
+  await call("POST", "/v1/contacts/accept", { token: ana, body: { email: "carol@acme.test" } });
+  const unnamed = (await sendSealed(call, ana, { to: "bob@acme.test", body: "from before agents" })).body;
+  while (sql.all("SELECT seq FROM outbox").length > 0) await loopTurn();
+  sql.run("DELETE FROM channel_routes WHERE thread = ?", textField(unnamed.thread));
+  sql.run("UPDATE messages SET to_agent = NULL WHERE thread = ?", textField(unnamed.thread));
+  const elsewhere = await call("POST", "/v1/messages", { token: ana, body: { channel: "resume", ...(await draft(call, ana, "carol@acme.test", { title: "", body: "x" }, { thread: textField(unnamed.thread) })) } });
+  assert.deepEqual([elsewhere.status, elsewhere.body.error], [409, "not_channel_peer"]);
+  assert.equal((await sendSealed(call, bob, { re: textField(unnamed.id), body: "the agent of bob takes the unnamed end" })).status, 201);
+
+  // A message that would give an old conversation its channel, and that the reader refuses, leaves no route behind.
+  const old = (await sendSealed(call, ana, { to: "bob@acme.test", body: "another one from before channels" })).body;
+  while (sql.all("SELECT seq FROM outbox").length > 0) await loopTurn();
+  sql.run("DELETE FROM channel_routes WHERE thread = ?", textField(old.thread));
+  sql.run("DELETE FROM messages WHERE owner = ? AND thread = ?", await accountOf(call, bob), textField(old.thread));
+  const refused = await sendSealed(call, ana, { to: "bob@acme.test", re: textField(old.id), body: "the reader has no record of it" });
+  assert.deepEqual([refused.status, refused.body.error], [409, "channel_expired"]);
+  assert.equal(sql.all("SELECT owner FROM channel_routes WHERE thread = ?", textField(old.thread)).length, 0, "the route that the send made is taken back");
 });
 
 test("messages: a note to yourself needs no contact", async () => {
@@ -1555,9 +1616,9 @@ test("A-14: a reply goes to the full address that the agent that wrote the messa
 
   assert.equal((await call("POST", "/v1/devices/rename", { token: ana, body: { device: "laptop", to: "desk" } })).status, 200);
   assert.equal((await send(bobCodex, { re: question.id, body: "and another" })).body.to?.address, `${ANA}/desk/claude`);
+  // The channel stays between its two agents, so a message on it to another agent of Ana's is refused.
   const named = await send(bobCodex, { to: ANA, re: question.id, body: "for whoever is the default" });
-  assert.deepEqual([named.status, named.body.error], [409, "not_the_writer"]);
-  assert.match(textField(named.body.detail), new RegExp(`goes to ${ANA}/desk/claude`));
+  assert.deepEqual([named.status, named.body.error], [409, "not_channel_peer"]);
   const elsewhere = await call("POST", "/v1/messages", { token: bobCodex, body: await draft(call, bobCodex, `${ANA}/desk/claude`, { title: "", body: "x" }, { re: question.id }) });
   assert.deepEqual([elsewhere.status, elsewhere.body.error], [400, "bad_thread"]);
   const reused = await call("POST", "/v1/messages", { token: bobCodex, body: await draft(call, bobCodex, `${ANA}/desk/claude`, { title: "", body: "x" }, { thread: question.thread }) });
@@ -1567,7 +1628,7 @@ test("A-14: a reply goes to the full address that the agent that wrote the messa
   const late = await send(bobCodex, { re: question.id, body: "too late" });
   assert.deepEqual([late.status, late.body.error], [404, "no_such_agent"]);
   const named2 = await send(bobCodex, { to: ANA, re: question.id, body: "to whoever is there" });
-  assert.deepEqual([named2.status, named2.body.error], [409, "not_the_writer"]);
+  assert.deepEqual([named2.status, named2.body.error], [409, "not_channel_peer"]);
   assert.deepEqual(await inboxIds(call, ana), []);
 });
 
@@ -2790,6 +2851,21 @@ test("S-6, S-8, retention: a send whose call cleanup removed does not get the re
   assert.deepEqual((await call("GET", "/v1/sent?all=1", { token: ana })).body.messages, [], "the refused message is not kept");
 });
 
+test("A-21: a channel that no one joined, which its agent closed, takes no first message, from another account or its own", async () => {
+  const { call, pair } = start();
+  const { ana, bob } = await pair();
+  const anaCodex = await addAgent(call, ana, "codex");
+  const thread = newId("thr");
+  const closed = await call("POST", "/v1/channels/close", { token: ana, body: { thread } });
+  assert.equal(closed.status, 200);
+  for (const token of [bob, anaCodex]) {
+    const joined = await call("POST", "/v1/messages", { token, body: { channel: "join", ...(await draft(call, token, ANA, { title: "", body: "joins" }, { thread })) } });
+    assert.deepEqual([joined.status, joined.body.error], [409, "thread_taken"]);
+  }
+  const again = await call("POST", "/v1/channels/close", { token: ana, body: { thread } });
+  assert.deepEqual([again.status, again.body.error], [409, "channel_closed"]);
+});
+
 test("A-21: a channel that one end closes closes in the other account's mailbox too, also when that call is carried later", async (t) => {
   t.mock.method(console, "error", () => {});
   const lost = unreachable();
@@ -2852,6 +2928,8 @@ test("upgrade: the messages and channels of a relay from before records had owne
   assert.deepEqual(routes, both.map((owner) => [owner, owner === anaId ? bobId : anaId]));
 
   const [between, inside, joined] = [drafts.between.envelope.id, drafts.inside.envelope.id, drafts.joined.envelope.id];
+  // Each channel from before was opened as one, so a message on it says so, and one with no channel says it is on none.
+  assert.deepEqual([(await call("GET", `/v1/messages/${joined}`, { token: ana })).body.channel, (await call("GET", `/v1/messages/${between}`, { token: bob })).body.channel], [true, false]);
   assert.deepEqual([await inboxIds(call, bob), await inboxIds(call, codex), await inboxIds(call, ana)], [[between], [inside], [joined]]);
   assert.deepEqual(((await call("GET", "/v1/sent?all=1", { token: codex })).body.messages as { id: string }[]).map((m) => m.id), [between, inside]);
   assert.deepEqual(await open(call, bob, between), { title: "", body: "to another account" });
@@ -2859,6 +2937,20 @@ test("upgrade: the messages and channels of a relay from before records had owne
   assert.equal((await call("GET", `/v1/messages/${between}`, { token: ana })).body.state, "read");
   const resumed = await call("POST", "/v1/messages", { token: ana, body: { channel: "resume", ...(await draft(call, ana, "bob@acme.test", { title: "", body: "on the channel" }, { thread })) } });
   assert.equal(resumed.status, 201, JSON.stringify(resumed.body));
+});
+
+test("upgrade: each channel of a mailbox from before the relay listed only channels opened as one was opened as one, so its messages still say so", async () => {
+  const sql = sqliteSql(":memory:");
+  const before = start({ sql });
+  const { ana, bob } = await before.pair();
+  const joined = await before.call("POST", "/v1/messages", { token: ana, body: { channel: "join", ...(await draft(before.call, ana, "bob@acme.test", { title: "", body: "a channel" })) } });
+  assert.equal(joined.status, 201);
+  while (sql.all("SELECT seq FROM outbox").length > 0) await loopTurn();
+  sql.run("ALTER TABLE channel_routes DROP COLUMN by_join");
+
+  const { call } = start({ sql });
+  assert.deepEqual(sql.all<{ by_join: number }>("SELECT DISTINCT by_join FROM channel_routes").map((row) => row.by_join), [1]);
+  assert.equal((await call("GET", `/v1/messages/${textField(joined.body.id)}`, { token: bob })).body.channel, true);
 });
 
 test("S-4: after an agent changes something in the directory, its next request sees it, and its contacts' mailboxes learn it too", async () => {

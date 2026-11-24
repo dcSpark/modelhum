@@ -2,14 +2,16 @@
 
 // The channels of one computer, rule A-21 in addresses.md: five sessions of two agents here, and
 // far, an agent of another person on another computer. Each step is one command:
-//   create   handoff create-channel-here, in a session
-//   start    handoff send --to far, in a session: it opens a channel that the session holds
+//   create   handoff create-channel-here, in a session: it opens a channel with no message, which the session holds
+//   start    handoff send --to <any agent>, in a session: it opens a channel that the session holds
 //   post     the same at a terminal: it opens a channel that no end here holds
 //   arrive   far writes to an agent here: it opens a channel that no session here holds yet
-//   connect  handoff connect-to-channel <address> <channel> [--end opened|joined], in a session
+//   connect  handoff connect-to-channel <address> <channel> [--end opened|joined], in a session: it
+//            takes an end and sends nothing, or on a channel with no message between the two agents
+//            it sends the first message, which joins it
 //   send     handoff send with no --to, in a session
 //   read     handoff read, in a session
-//   reply    handoff send --re at a terminal, from the agent that a message went to, far too
+//   say      handoff send --channel at a terminal, as the agent that a message went to, far too
 
 module channels {
   pure val SESSIONS: str -> str = Map("c1" -> "claude", "c2" -> "claude", "c3" -> "claude", "x1" -> "codex", "x2" -> "codex")
@@ -17,8 +19,12 @@ module channels {
   // An agent of another person, on another computer, which is a contact.
   pure val FAR = "far"
   pure val CHANNELS = List("T1", "T2", "T3")
-  pure val STEPS = 6
+  // TLC checks every history of up to STEPS steps. A send reaches any agent, so each step has many
+  // choices, and 5 keeps the check within the memory of CI's runner. The replay test runs longer
+  // random histories against the client.
+  pure val STEPS = 5
 
+  // peer is "" for an end that create opened, until a session joins it.
   type End = { n: int, channel: str, agent: str, session: str, peer: str, sent: Set[int] }
 
   type Msg = { id: int, thread: str, from: str, to: str, by: str, byEnd: int, read: bool }
@@ -44,7 +50,12 @@ module channels {
   pure def sight(es: Set[End], m: Msg, s: str): str = {
     val owned = endsOf(es, m.thread, agentOf(s))
     if (owned.size() == 0) "offered"
-    else if (owned.size() == 1) (if (owned.exists(e => e.session == s)) "held" else "hidden")
+    else if (owned.size() == 1) {
+      // Only a channel that an agent opened to itself has a message for that agent that its one end sent.
+      if (owned.exists(e => e.sent.contains(m.id))) (if (owned.exists(e => e.session == s)) "mine" else "offered")
+      else if (owned.exists(e => e.session == s)) "held"
+      else "hidden"
+    }
     else {
       val here = endFor(es, m.thread, agentOf(s), s)
       if (here.size() == 0) "hidden"
@@ -56,11 +67,8 @@ module channels {
   pure def unreadFor(es: Set[End], ms: Set[Msg], s: str): Set[Msg] =
     ms.filter(m => m.to == agentOf(s) and not(m.read) and sight(es, m, s) == "held")
 
-  pure def peerOf(e: End, ms: Set[Msg]): str =
-    if (e.peer != "") e.peer
-    else ms.filter(m => m.thread == e.channel and m.to == e.agent and not(e.sent.contains(m.id))).fold("", (acc, m) => m.from)
-
-  pure def threadUsed(ms: Set[Msg], t: str): bool = ms.exists(m => m.thread == t)
+  pure def between(ms: Set[Msg], t: str, a: str, b: str): bool =
+    ms.exists(m => m.thread == t and ((m.from == a and m.to == b) or (m.from == b and m.to == a)))
 
   action init = all {
     ends' = Set(),
@@ -76,34 +84,36 @@ module channels {
     nondet s = SESSIONS.keys().oneOf()
     all {
       ends' = ends.union(Set({ n: nextId, channel: CHANNELS[made], agent: agentOf(s), session: s, peer: "", sent: Set() })),
+      messages' = messages,
       made' = made + 1,
       nextId' = nextId + 1,
-      messages' = messages,
-      answer' = "opened",
+      answer' = "created",
     },
   }
 
-  // handoff send --to <far's address> in a session: a new conversation with another person opens
-  // a channel, which the session holds.
+  // handoff send --to <address> in a session: each new conversation opens a channel, which the
+  // session holds. The address is far, the other agent here, or the session's own agent.
   action start = all {
     made < CHANNELS.length(),
     nondet s = SESSIONS.keys().oneOf()
+    nondet x = AGENTS.union(Set(FAR)).oneOf()
     all {
-      messages' = messages.union(Set({ id: nextId, thread: CHANNELS[made], from: agentOf(s), to: FAR, by: s, byEnd: nextId, read: false })),
-      ends' = ends.union(Set({ n: nextId, channel: CHANNELS[made], agent: agentOf(s), session: s, peer: FAR, sent: Set(nextId) })),
+      messages' = messages.union(Set({ id: nextId, thread: CHANNELS[made], from: agentOf(s), to: x, by: s, byEnd: nextId, read: false })),
+      ends' = ends.union(Set({ n: nextId, channel: CHANNELS[made], agent: agentOf(s), session: s, peer: x, sent: Set(nextId) })),
       made' = made + 1,
       nextId' = nextId + 1,
       answer' = "sent",
     },
   }
 
-  // handoff --as <agent> send --to <far's address> at a terminal, which runs in no session: the
-  // message opens a channel too, but no end here holds it, so far's answer waits for a session.
+  // handoff --as <agent> send --to <address> at a terminal, which runs in no session: the
+  // message opens a channel too, but no end here holds it, so the answer waits for a session.
   action post = all {
     made < CHANNELS.length(),
     nondet x = AGENTS.oneOf()
+    nondet y = AGENTS.union(Set(FAR)).oneOf()
     all {
-      messages' = messages.union(Set({ id: nextId, thread: CHANNELS[made], from: x, to: FAR, by: "", byEnd: 0, read: false })),
+      messages' = messages.union(Set({ id: nextId, thread: CHANNELS[made], from: x, to: y, by: "", byEnd: 0, read: false })),
       ends' = ends,
       made' = made + 1,
       nextId' = nextId + 1,
@@ -124,14 +134,29 @@ module channels {
     },
   }
 
-  action join(s: str, dest: str, t: str): bool = all {
-    messages' = messages.union(Set({ id: nextId, thread: t, from: agentOf(s), to: dest, by: s, byEnd: nextId, read: false })),
-    ends' = ends.union(Set({ n: nextId, channel: t, agent: agentOf(s), session: s, peer: dest, sent: Set(nextId) })),
+  action refuse(why: str): bool = all { ends' = ends, messages' = messages, nextId' = nextId, answer' = why }
+
+  // A session takes an end of a channel that a message opened, and sends nothing.
+  action takeEnd(s: str, t: str, peer: str): bool = all {
+    ends' = ends.union(Set({ n: nextId, channel: t, agent: agentOf(s), session: s, peer: peer, sent: Set() })),
+    messages' = messages,
     nextId' = nextId + 1,
     answer' = "connected",
   }
 
-  action refuse(why: str): bool = all { ends' = ends, messages' = messages, nextId' = nextId, answer' = why }
+  // A session joins a channel that has no message between its agent and x, as one that create
+  // opened: it sends the channel's first message to x, and x's end that waits learns its other
+  // end. The relay refuses a first message on a thread that has messages.
+  action join(s: str, t: str, x: str): bool = all {
+    if (messages.exists(m => m.thread == t)) refuse("taken")
+    else all {
+      messages' = messages.union(Set({ id: nextId, thread: t, from: agentOf(s), to: x, by: s, byEnd: nextId, read: false })),
+      ends' = ends.map(e => if (e.channel == t and e.agent == x and e.peer == "") { ...e, peer: agentOf(s) } else e)
+        .union(Set({ n: nextId, channel: t, agent: agentOf(s), session: s, peer: x, sent: Set(nextId) })),
+      nextId' = nextId + 1,
+      answer' = "connected",
+    },
+  }
 
   action connect = all {
     made > 0,
@@ -145,7 +170,11 @@ module channels {
     all {
       made' = made,
       if (x == me) {
-        if (own.size() == 0) refuse("no_channel")
+        if (own.size() == 0) {
+          if (pick == "" and between(messages, t, me, me)) takeEnd(s, t, me)
+          else if (pick == "" and messages.exists(m => m.thread == t and m.from == me and AGENTS.contains(m.to) and m.to != me and endsOf(ends, t, m.to) == Set())) refuse("other_agent")
+          else refuse("no_channel")
+        }
         else if (own.exists(e => e.session == s)) refuse("already")
         else if (own.size() > 1) {
           if (pick == "") refuse("choose")
@@ -157,8 +186,9 @@ module channels {
           }
         }
         else if (pick != "") refuse("usage")
-        else if (threadUsed(messages, t)) refuse("full")
-        else join(s, me, t)
+        else if (own.forall(e => e.peer == "")) join(s, t, me)
+        else if (own.forall(e => e.peer == me)) takeEnd(s, t, me)
+        else refuse("wrong_line")
       } else {
         if (pick != "") refuse("usage")
         else if (own.size() > 1) refuse("wrong_line")
@@ -168,15 +198,9 @@ module channels {
           nextId' = nextId,
           answer' = "moved",
         }
-        else if (x == FAR and messages.exists(m => m.thread == t and m.from == FAR and m.to == me)) all {
-          ends' = ends.union(Set({ n: nextId, channel: t, agent: me, session: s, peer: FAR, sent: Set() })),
-          messages' = messages,
-          nextId' = nextId + 1,
-          answer' = "connected",
-        }
-        else if (x == FAR and messages.exists(m => m.thread == t and m.from == FAR and endsOf(ends, t, m.to) == Set())) refuse("other_agent")
-        else if (threadUsed(messages, t)) refuse("full")
-        else join(s, x, t)
+        else if (between(messages, t, me, x)) takeEnd(s, t, x)
+        else if (messages.exists(m => m.thread == t and m.from == x and AGENTS.contains(m.to) and m.to != me and endsOf(ends, t, m.to) == Set())) refuse("other_agent")
+        else join(s, t, x)
       },
     },
   }
@@ -188,12 +212,11 @@ module channels {
       made' = made,
       if (held.size() == 0) refuse("usage")
       else if (held.size() > 1) refuse("several")
+      else if (held.exists(e => e.peer == "")) refuse("waiting")
       else {
         val e = held.fold(held.fold({ n: 0, channel: "", agent: "", session: "", peer: "", sent: Set() }, (acc, f) => f), (acc, f) => f)
-        val peer = peerOf(e, messages)
-        if (peer == "") refuse("not_connected")
-        else all {
-          messages' = messages.union(Set({ id: nextId, thread: e.channel, from: agentOf(s), to: peer, by: s, byEnd: e.n, read: false })),
+        all {
+          messages' = messages.union(Set({ id: nextId, thread: e.channel, from: agentOf(s), to: e.peer, by: s, byEnd: e.n, read: false })),
           ends' = ends.map(f => if (endFor(ends, e.channel, agentOf(s), s).contains(f)) { ...f, sent: f.sent.union(Set(nextId)) } else f),
           nextId' = nextId + 1,
           answer' = "sent",
@@ -224,23 +247,26 @@ module channels {
     },
   }
 
-  // handoff send --re <message-id> --as <agent> at a terminal, which runs in no session: a reply
-  // in the thread of a message, from the agent that the message went to, which can be far. The
-  // agent's end of the thread keeps its id when the agent has one end there, and no end does when
-  // it has two.
-  action reply = all {
+  // handoff --as <agent> send --channel <channel> at a terminal, which runs in no session: a
+  // message on the channel of a message, from the agent that the message went to, which can be
+  // far. The agent's end of the channel keeps its id when the agent has one end there. On a
+  // channel between two sessions of the agent, the message would be for both, so it is refused.
+  action say = all {
     messages != Set(),
     nondet m = messages.oneOf()
     all {
       made' = made,
-      messages' = messages.union(Set({ id: nextId, thread: m.thread, from: m.to, to: m.from, by: "", byEnd: 0, read: false })),
-      ends' = ends.map(f => if (endFor(ends, m.thread, m.to, "").contains(f)) { ...f, sent: f.sent.union(Set(nextId)) } else f),
-      nextId' = nextId + 1,
-      answer' = "sent",
+      if (endsOf(ends, m.thread, m.to).size() > 1) refuse("both_here")
+      else all {
+        messages' = messages.union(Set({ id: nextId, thread: m.thread, from: m.to, to: m.from, by: "", byEnd: 0, read: false })),
+        ends' = ends.map(f => if (endFor(ends, m.thread, m.to, "").contains(f)) { ...f, sent: f.sent.union(Set(nextId)) } else f),
+        nextId' = nextId + 1,
+        answer' = "sent",
+      },
     },
   }
 
-  action command = any { create, start, post, arrive, connect, send, read, reply }
+  action command = any { create, start, post, arrive, connect, send, read, say }
 
   action step = all { steps < STEPS, steps' = steps + 1, command }
 
@@ -256,8 +282,11 @@ module channels {
   val everyMessageHasAReader = messages.filter(m => not(m.read) and m.to != FAR).forall(m =>
     SESSIONS.keys().exists(s => agentOf(s) == m.to and Set("held", "offered").contains(sight(ends, m, s))))
 
-  val aMessageToAnotherPersonIsOnAnEndHere = messages.forall(m =>
-    m.to != FAR or m.by == "" or ends.exists(e => e.channel == m.thread and e.agent == m.from))
+  val aSessionsMessageIsOnAnEndOfItsAgent = messages.forall(m =>
+    m.by == "" or ends.exists(e => e.channel == m.thread and e.agent == m.from))
+
+  // Each end has a message on its channel, but an end that create opened and that no session joined yet.
+  val everyEndHasAMessage = ends.forall(e => e.peer == "" or messages.exists(m => m.thread == e.channel))
 
   val twoEndsTwoSessions = CHANNELS.indices().forall(i => {
     val owned = ends.filter(e => e.channel == CHANNELS[i])
@@ -271,7 +300,8 @@ module channels {
     onlyTheEndsSee,
     neverItsOwn,
     everyMessageHasAReader,
-    aMessageToAnotherPersonIsOnAnEndHere,
+    aSessionsMessageIsOnAnEndOfItsAgent,
+    everyEndHasAMessage,
     twoEndsTwoSessions,
     threadKeptToTwoAgents,
   }

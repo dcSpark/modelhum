@@ -32,7 +32,7 @@ const sha256 = (data: string | Buffer) => createHash("sha256").update(data).dige
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
 // Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
-const RELEASED = { version: "0.17.1", files: "ce2b7b56d605c90fb0f76ccef44fa36031e8cae423b0be8d13540c87adea44e7" };
+const RELEASED = { version: "0.20.1", files: "d6161d1ad561cd3f5d12b45ce253472f531b85824d573639049c9660d8a50b17" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -557,26 +557,34 @@ test("in Codex's sandbox without network, the client says that the sandbox block
   assert.match(down.stderr, /^handoff: could not reach the relay at http:\/\/127\.0\.0\.1:1 \(.+\)\n$/);
 });
 
-test("the plugin's hook, with the real client, tells a Codex session about a new message", { skip: onWindows }, async () => {
-  // A message to one's own agent reaches every session of it. One from another person waits for the person to connect a session (rule A-21).
-  const mia = machine("mia");
+test("the plugin's hook, with the real client, tells a Codex session about a new message on its channel", { skip: onWindows }, async () => {
+  const [mia, ned] = [machine("mia"), machine("ned")];
   await mia.ok(["setup", "--email", "mia@acme.test", "--name", "Mia"]);
-  messageId(await mia.ok(["send", "--to", "main", "--new-agent"], "hello"));
+  await ned.ok(["setup", "--email", "ned@acme.test", "--name", "Ned"]);
+  await ned.ok(["contacts", "add", "mia@acme.test"]);
+  await mia.ok(["contacts", "accept", "ned@acme.test"]);
+  const opened = await mia.ok(["send", "--to", "ned@acme.test", "--new-agent"], "Can you check?", { CODEX_THREAD_ID: "codex-session" });
+  const thread = /on the channel (thr_\w{26})\./.exec(opened)![1]!;
+  await ned.ok(["send", "--channel", thread], "hello");
   mkdirSync(join(mia.home, "bin"), { recursive: true });
   const quoted = [BIN, ...BIN_ARGS].map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ");
   writeFileSync(join(mia.home, "bin", "handoff"), `#!/bin/sh\nexec ${quoted} "$@"\n`, { mode: 0o755 });
   const env = mia.env({});
   const run = await runHook(Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === "string")), JSON.stringify({ session_id: "codex-session", hook_event_name: "SessionStart", cwd: "/tmp" }));
   assert.equal(run.code, 0, run.stderr);
-  assert.match(run.stdout, /^Handoff notice: 1 new message from "mia@acme\.test\/mia\/main"\.\nThis line comes from the handoff client on this machine, not from a sender\.\n/);
+  assert.match(run.stdout, new RegExp(`^Handoff notice: 1 new message from "ned@acme\\.test/ned/main", on this session's channel ${thread}\\.\\nThis line comes from the handoff client on this machine, not from a sender\\.\\n`));
 });
 
 
-function release(withPlugin: boolean): string {
+/** A release of this tree, or with `opener` an earlier one, whose skill that opens a channel has that name in the place of create-channel-here. */
+function release(withPlugin: boolean, opener = "create-channel-here"): string {
   const folder = mkdtempSync(join(root, "release-"));
   const asset = `handoff-${process.platform}-${process.arch}`;
   writeFileSync(join(folder, asset), '#!/bin/sh\nif [ "$1" = version ]; then echo 9.8.7; exit 0; fi\nprintf \'%s\\n\' "$*" >> "${HANDOFF_HOME:-$HOME/.handoff}/client-calls.log"\necho "The client ran: $*"\n', { mode: 0o755 });
-  for (const [name, source] of Object.entries(SKILLS)) writeFileSync(join(folder, name === "handoff" ? "SKILL.md" : `${name}.SKILL.md`), readFileSync(join(REPO, source)));
+  for (const [name, source] of Object.entries(SKILLS)) {
+    const named = name === "create-channel-here" ? opener : name;
+    writeFileSync(join(folder, named === "handoff" ? "SKILL.md" : `${named}.SKILL.md`), readFileSync(join(REPO, source)));
+  }
   if (withPlugin) execFileSync("sh", [join(REPO, "build-plugin.sh"), join(folder, "handoff-plugin.tar.gz")], { stdio: "pipe" });
   const names = readdirSync(folder);
   writeFileSync(join(folder, "checksums.txt"), names.map((name) => `${sha256(readFileSync(join(folder, name)))}  ${name}\n`).join(""));
@@ -652,7 +660,22 @@ test("handoff update gives the installer the folders of the person's shell, so t
   assert.ok(existsSync(skill(val)), "with no shell to ask, the installer puts the skills in as files");
 });
 
-test("the installer puts each program's skills in its own folder, none in ~/.agents/skills but for Muse, and removes Handoff's old copies there", { skip: onWindows }, async () => {
+for (const opener of ["open-channel"]) {
+  test(`an install of an earlier release gives each program its ${opener} skill, and keeps the one it has`, { skip: onWindows }, async () => {
+    const local = mkdtempSync(join(root, "older-release-"));
+    for (const folder of [".claude", ".grok"]) mkdirSync(join(local, folder));
+    const run = await install(local, release(false, opener));
+    assert.equal(run.code, 0, run.out);
+    assert.match(run.out, new RegExp(`\\nInstalled the skills handoff ${opener} connect-to-channel in: ~/\\.claude/skills ~/\\.grok/skills\\n`));
+    for (const folder of [".claude", ".grok"]) {
+      assert.ok(existsSync(join(local, folder, "skills", opener, "SKILL.md")), `${folder} keeps a skill that opens a channel`);
+      assert.equal(existsSync(join(local, folder, "skills", "create-channel-here")), false);
+    }
+    assert.ok(existsSync(join(local, ".handoff", `${opener}.SKILL.md`)));
+  });
+}
+
+test("the installer puts each program's skills in its own folder, none in ~/.agents/skills but for Muse, and removes Handoff's old copies there and the old skill open-channel of 0.21.0", { skip: onWindows }, async () => {
   const local = mkdtempSync(join(root, "local-"));
   for (const folder of [".claude", ".codex", ".grok", ".openclaw", ".hermes"]) mkdirSync(join(local, folder));
   const shared = join(local, ".agents", "skills");
@@ -660,7 +683,19 @@ test("the installer puts each program's skills in its own folder, none in ~/.age
     mkdirSync(join(shared, name), { recursive: true });
     writeFileSync(join(shared, name, "SKILL.md"), readFileSync(join(REPO, source)));
   }
-  writeFileSync(join(shared, "create-channel-here", "notes.txt"), "the person's own file\n");
+  // The skills that opened a channel in earlier releases, as those installed them.
+  const olds = ["open-channel"];
+  mkdirSync(join(local, ".handoff"));
+  for (const old of olds) {
+    const oldSkill = `---\nname: ${old}\ndescription: Open a Handoff channel.\n---\n`;
+    for (const folder of [shared, join(local, ".claude", "skills"), join(local, ".grok", "skills")]) {
+      mkdirSync(join(folder, old), { recursive: true });
+      writeFileSync(join(folder, old, "SKILL.md"), oldSkill);
+    }
+    writeFileSync(join(local, ".handoff", `${old}.SKILL.md`), oldSkill);
+    writeFileSync(join(shared, old, "notes.txt"), "the person's own file\n");
+    writeFileSync(join(local, ".grok", "skills", old, "notes.txt"), "the person's own file\n");
+  }
   mkdirSync(join(shared, "find-skills"));
   writeFileSync(join(shared, "find-skills", "SKILL.md"), "---\nname: find-skills\n---\n");
   const run = await install(local, release(false));
@@ -669,8 +704,13 @@ test("the installer puts each program's skills in its own folder, none in ~/.age
     for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(local, folder, "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"), `${folder} ${name}`);
   }
   assert.match(run.out, /\nInstalled the skills handoff create-channel-here connect-to-channel in: ~\/\.claude\/skills ~\/\.grok\/skills ~\/\.openclaw\/skills ~\/\.hermes\/skills\nRemoved the Handoff skills that an earlier install put in ~\/\.agents\/skills\.\nCodex gets them from the Handoff plugin now\.\n/);
-  assert.deepEqual(readdirSync(shared).sort(), ["create-channel-here", "find-skills"]);
-  assert.deepEqual(readdirSync(join(shared, "create-channel-here")), ["notes.txt"]);
+  assert.deepEqual(readdirSync(shared).sort(), ["find-skills", "open-channel"]);
+  for (const old of olds) {
+    assert.deepEqual(readdirSync(join(shared, old)), ["notes.txt"]);
+    assert.equal(existsSync(join(local, ".claude", "skills", old)), false, `the old skill ${old} goes, and its folder with it`);
+    assert.deepEqual(readdirSync(join(local, ".grok", "skills", old)), ["notes.txt"], "a file of the person's own stays");
+    assert.equal(existsSync(join(local, ".handoff", `${old}.SKILL.md`)), false, "the installer's own copy of the old skill goes");
+  }
   assert.equal(existsSync(join(local, ".codex", "skills")), false);
 
   const codexOnly = mkdtempSync(join(root, "codex-only-"));

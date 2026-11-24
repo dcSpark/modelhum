@@ -141,6 +141,10 @@ for (const failure of ["error", "crash"]) {
     mkdirSync(commands);
     writeFileSync(bin, "#!/bin/sh\necho 0.7.0\n", { mode: 0o755 });
     writeFileSync(skill, "original skill");
+    // The old client's skill that opened a channel, which the new release replaces with create-channel-here.
+    const opener = join(computer.userHome, ".claude/skills/open-channel/SKILL.md");
+    mkdirSync(dirname(opener), { recursive: true });
+    writeFileSync(opener, "---\nname: open-channel\n---\n");
     // Stop at the last rename, after every skill was published.
     const stop = failure === "crash" ? 'kill -KILL "$PPID"; exit 1' : 'exit 1';
     writeFileSync(join(commands, "mv"), `#!/bin/sh\nfor dest do :; done\nif [ "$dest" = "$HANDOFF_HOME/bin/handoff" ]; then ${stop}; fi\nexec /bin/mv "$@"\n`, { mode: 0o755 });
@@ -151,10 +155,12 @@ for (const failure of ["error", "crash"]) {
       assert.equal(readFileSync(skill, "utf8"), "original skill");
       assert.equal(existsSync(join(computer.home, "SKILL.md")), false);
     }
+    assert.ok(existsSync(opener), "the old client that is back keeps its skill that opens a channel");
     assert.ok(existsSync(join(computer.home, "update-pending")));
     await computer.ok(["update"]);
     assert.equal(readFileSync(skill, "utf8"), "Handoff skill for " + tag);
     assert.equal(existsSync(join(computer.home, "update-pending")), false);
+    assert.equal(existsSync(opener), false, "the update that finished removes it");
   });
 }
 

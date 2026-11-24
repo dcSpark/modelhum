@@ -16,6 +16,7 @@ const MESSAGE_COLUMNS = "id, thread, from_account, to_account, title, body, re, 
 
 const ROUTES_TABLE = `CREATE TABLE IF NOT EXISTS channel_routes (
      owner TEXT NOT NULL, thread TEXT NOT NULL, first_agent TEXT NOT NULL, second_agent TEXT NOT NULL, closes_at INTEGER, peer TEXT,
+     by_join INTEGER NOT NULL DEFAULT 1,
      PRIMARY KEY (owner, thread))`;
 
 const MAILBOX_SCHEMA = [
@@ -54,6 +55,12 @@ interface RouteRow {
   second_agent: string;
   closes_at: number | null;
   peer: AccountId | typeof NO_PEER;
+  /**
+   * 1 for a channel that a send with channel "join" opened, as each channel before this column was.
+   * A message lists only those as on a channel, so a client that reads that word keeps the
+   * conversations that it wrote as plain messages (rule A-14).
+   */
+  by_join: 0 | 1;
 }
 
 type Participants = Pick<MessageRow, "from_account" | "from_agent" | "to_account" | "to_agent">;
@@ -242,6 +249,7 @@ export function giveSendersRecords(sql: Sql): void {
 
 export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLaterThan = () => {} }: MailboxOptions): MailboxStore {
   for (const statement of [MESSAGES_TABLE, ROUTES_TABLE, ...MAILBOX_SCHEMA]) sql.run(statement);
+  if (!olderRelayLeft(sql, "SELECT by_join FROM channel_routes LIMIT 1")) sql.run("ALTER TABLE channel_routes ADD COLUMN by_join INTEGER NOT NULL DEFAULT 1");
 
   const waiters = new Map<string, Set<() => void>>();
   function notify(account: AccountId): void {
@@ -368,7 +376,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
       state: row.read_at !== null ? "read" : row.undelivered !== null ? "undelivered" : row.delivered_at !== null ? "delivered" : "queued",
       toYou: receives(row, me),
       contactSince: own ? null : (known.contacts.get(row.from_account === me.account.id ? row.to_account : row.from_account)?.since ?? null),
-      channel: routeOf(me.account.id, row.thread) !== undefined,
+      channel: routeOf(me.account.id, row.thread)?.by_join === 1,
     };
   }
 
@@ -412,30 +420,60 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
 
   const duplicate = (id: string) => new HttpError(409, "duplicate", `a message with the id ${id} was sent already`);
   const keysChanged = (to: string) => new HttpError(409, "keys_changed", `${to} has other keys than the message was encrypted for; look its keys up again`);
-  const channelExpired = () => new HttpError(409, "channel_expired", "the relay has no record of these channel endpoints. Open a new channel with handoff create-channel-here and connect its other session.");
+  const channelExpired = () => new HttpError(409, "channel_expired", "the relay has no record of these channel endpoints. Open a new channel with handoff send --to and connect its other session.");
   const threadTaken = () => new HttpError(409, "thread_taken", "a new conversation has a thread id of its own");
+  const notChannelPeer = () => new HttpError(409, "not_channel_peer", "a channel stays between its two agents");
   const expired = () => new HttpError(410, "expired", `the relay keeps a message for ${LIMITS.keepDays} days, and this message is older`);
 
   const routeOf = (owner: AccountId, thread: string): RouteRow | undefined =>
-    sql.all<RouteRow>("SELECT first_agent, second_agent, closes_at, peer FROM channel_routes WHERE owner = ? AND thread = ?", owner, thread)[0];
+    sql.all<RouteRow>("SELECT first_agent, second_agent, closes_at, peer, by_join FROM channel_routes WHERE owner = ? AND thread = ?", owner, thread)[0];
   const threadUsed = (owner: AccountId, thread: string) => sql.all("SELECT id FROM messages WHERE owner = ? AND thread = ? LIMIT 1", owner, thread).length > 0;
 
-  function checkRoute(route: RouteRow | undefined, envelope: Envelope, channel: Outgoing["channel"], from: string, to: string): void {
-    if (!route || (envelope.re === null && channel !== "resume")) return;
-    const [a, b] = [route.first_agent, route.second_agent];
-    if (!((a === from && b === to) || (b === from && a === to))) throw new HttpError(409, "not_channel_peer", "a channel stays between the two agents that connected it");
-    if (route.closes_at !== null && route.closes_at <= now()) {
-      throw new HttpError(409, "channel_closed", `this channel was closed at ${new Date(route.closes_at).toISOString()}. Open a new one with handoff create-channel-here.`);
+  /**
+   * Each message is on a channel (rule A-14). One with re null opens the channel of a new thread,
+   * unless it says "resume", as one on a channel says once the message it followed expired. Any
+   * other is on its thread's channel: between its two agents, and before it closes. A conversation
+   * from before each one was a channel has the two agents of the message that the new one follows,
+   * else of its oldest message that reached its reader, where that message names them: mail from
+   * before agents and devices can leave one unnamed, and reach several agents of one person, but
+   * never an agent of another account. store() then keeps its channel. This mailbox decides from
+   * its own routes and records. It stores nothing.
+   */
+  function place(owner: AccountId, envelope: Envelope, channel: Outgoing["channel"], { from, to }: Pick<Delivery, "from" | "to">): void {
+    const route = routeOf(owner, envelope.thread);
+    if (envelope.re === null && channel !== "resume") {
+      if (route || threadUsed(owner, envelope.thread)) throw threadTaken();
+      return;
     }
+    if (route) {
+      const { first_agent: a, second_agent: b } = route;
+      if (!(a === from.agent && b === to.agent || a === to.agent && b === from.agent)) throw notChannelPeer();
+      if (route.closes_at !== null && route.closes_at <= now()) {
+        throw new HttpError(409, "channel_closed", `this channel was closed at ${new Date(route.closes_at).toISOString()}. Open a new one with handoff send --to.`);
+      }
+      return;
+    }
+    const followed = envelope.re === null ? undefined : sql.all<Participants>(`SELECT from_account, from_agent, to_account, to_agent FROM messages WHERE owner = ? AND id = ? AND thread = ?`, owner, envelope.re, envelope.thread)[0];
+    const earlier = followed ?? sql.all<Participants>(`SELECT from_account, from_agent, to_account, to_agent FROM messages WHERE owner = ? AND thread = ? AND undelivered IS NULL ORDER BY created_at, rowid LIMIT 1`, owner, envelope.thread)[0];
+    if (earlier) {
+      const fits = (account: string, agent: string | null, party: Delivery["from"]) => account === party.account && (agent ?? party.agent) === party.agent;
+      const between = fits(earlier.from_account, earlier.from_agent, from) && fits(earlier.to_account, earlier.to_agent, to)
+        || fits(earlier.from_account, earlier.from_agent, to) && fits(earlier.to_account, earlier.to_agent, from);
+      if (!between) throw notChannelPeer();
+      return;
+    }
+    // The sender's mailbox can know nothing yet of a channel that the other account opened, so the reader's mailbox decides.
+    if (to.account !== owner) return;
+    throw channelExpired();
   }
 
   function store(owner: AccountId, d: Delivery): void {
     const { envelope } = d;
-    if (d.channel === "join" && !routeOf(owner, envelope.thread)) {
+    if (!routeOf(owner, envelope.thread)) {
       const peer = d.from.account === owner ? d.to.account : d.from.account;
       sql.run(
-        "INSERT INTO channel_routes (owner, thread, first_agent, second_agent, peer) VALUES (?, ?, ?, ?, ?)",
-        owner, envelope.thread, d.from.agent, d.to.agent, peer === owner ? NO_PEER : peer,
+        "INSERT INTO channel_routes (owner, thread, first_agent, second_agent, peer, by_join) VALUES (?, ?, ?, ?, ?, ?)",
+        owner, envelope.thread, d.from.agent, d.to.agent, peer === owner ? NO_PEER : peer, d.channel === "join" ? 1 : 0,
       );
     }
     sql.run(
@@ -456,7 +494,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
   }
 
   function unroute(owner: AccountId, d: Delivery): void {
-    if (d.channel !== "join") return;
+    if (!(d.opens ?? d.channel === "join")) return;
     sql.run("DELETE FROM channel_routes WHERE owner = ? AND thread = ? AND first_agent = ? AND second_agent = ?", owner, d.envelope.thread, d.from.agent, d.to.agent);
   }
 
@@ -467,26 +505,18 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     if (sql.all("SELECT id FROM messages WHERE owner = ? AND id = ?", owner, envelope.id).length > 0) throw duplicate(envelope.id);
 
     const { account: to, agent } = reach(me, fullAddressIn(envelope.to));
-    const route = routeOf(owner, envelope.thread);
-    checkRoute(route, envelope, channel, me.agent.id, agent.id);
     if (envelope.re !== null) {
       legacyMail(me);
       const parent = sql.all<MessageRow>("SELECT * FROM messages WHERE owner = ? AND id = ? AND created_at > ?", owner, envelope.re, oldestKept())[0];
-      const other = parent && replyTarget(parent, owner, me.agent.id);
-      if (!parent || !other) throw new HttpError(400, "bad_re", "--re must name a message that this agent sent or received");
-      if (agent.id !== other.agent) {
-        const there = other.agent === null ? undefined : me.known.agents.get(other.agent);
-        throw new HttpError(409, "not_the_writer", there?.here ? `a reply to ${parent.id} goes to ${fullAddress(there.account.email, there.agent)}` : `the agent on the other side of ${parent.id} is no longer there`);
-      }
-      if (envelope.thread !== parent.thread) throw new HttpError(400, "bad_thread", `a reply to ${parent.id} is in its conversation, ${parent.thread}`);
-    } else if (channel === "resume") {
-      if (!route && to.id === owner) throw channelExpired();
-    } else if (route || threadUsed(owner, envelope.thread)) {
-      throw threadTaken();
+      if (!parent || !replyTarget(parent, owner, me.agent.id)) throw new HttpError(400, "bad_re", "re must name a message that this agent sent or received");
+      if (envelope.thread !== parent.thread) throw new HttpError(400, "bad_thread", `a message after ${parent.id} is on its channel, ${parent.thread}`);
     }
+    const sides: Pick<Delivery, "from" | "to"> = { from: { account: owner, agent: me.agent.id }, to: { account: to.id, agent: agent.id } };
+    place(owner, envelope, channel, sides);
+    const opens = !routeOf(owner, envelope.thread);
 
     const delivery: Delivery = {
-      from: { account: owner, agent: me.agent.id }, to: { account: to.id, agent: agent.id }, sealed, envelope, channel, bytes, at: now(), contactSince: me.known.contacts.get(to.id)?.since,
+      ...sides, sealed, envelope, channel, opens, bytes, at: now(), contactSince: me.known.contacts.get(to.id)?.since,
     };
     const refused = lateRefusal(me, to, agent, envelope);
     if (refused) {
@@ -536,15 +566,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     const me = known.copy.account;
     const address = fullAddressIn(d.envelope.to);
     const agent = reached(me, address.email === me.email ? known.copy.agents : [], address);
-    const route = routeOf(owner, d.envelope.thread);
-    checkRoute(route, d.envelope, d.channel, d.from.agent, d.to.agent);
-    if (d.envelope.re === null) {
-      if (d.channel === "resume") {
-        if (!route) throw channelExpired();
-      } else if (route || threadUsed(owner, d.envelope.thread)) {
-        throw threadTaken();
-      }
-    }
+    place(owner, d.envelope, d.channel, d);
     return { stored: false, me, agent };
   }
 
@@ -716,6 +738,15 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     const closesAt = Math.max(at, now());
     const told = sql.tx(() => {
       const route = routeOf(owner, thread);
+      // A channel that handoff create-channel-here opened has no route until its first message. Its
+      // closed route keeps the id, so that its line joins it no more (rule A-21).
+      if (!route && !threadUsed(owner, thread)) {
+        sql.run(
+          "INSERT INTO channel_routes (owner, thread, first_agent, second_agent, closes_at, peer, by_join) VALUES (?, ?, ?, ?, ?, ?, 1)",
+          owner, thread, me.agent.id, me.agent.id, closesAt, NO_PEER,
+        );
+        return [];
+      }
       if (!route || (route.first_agent !== me.agent.id && route.second_agent !== me.agent.id)) throw new HttpError(404, "no_such_channel", `this agent is no end of a channel ${thread}`);
       if (route.closes_at !== null && route.closes_at <= now()) throw new HttpError(409, "channel_closed", `this channel was closed at ${new Date(route.closes_at).toISOString()}`);
       sql.run("UPDATE channel_routes SET closes_at = ? WHERE owner = ? AND thread = ?", closesAt, owner, thread);

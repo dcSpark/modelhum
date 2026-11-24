@@ -267,7 +267,11 @@ fetch SKILL.md
 verify "$asset"
 verify SKILL.md
 channel_skills=""
-for name in create-channel-here connect-to-channel; do
+# Each release has one skill that opens a channel, which its client needs: create-channel-here, or
+# in 0.21.0 open-channel.
+opener=create-channel-here
+if ! listed create-channel-here.SKILL.md && listed open-channel.SKILL.md; then opener=open-channel; fi
+for name in $opener connect-to-channel; do
   if listed "$name.SKILL.md"; then
     fetch "$name.SKILL.md"
     verify "$name.SKILL.md"
@@ -484,9 +488,22 @@ mv -f "$candidate" "$DIR/bin/handoff"
 rm -f "$DIR/update-pending"
 recover_stage
 trap 'rm -rf "$tmp"' EXIT
+# The skill of the other kind goes. Only now: a failed update restores the old client, which needs
+# its skill, and no copy of it is kept.
+if [ "$opener" = open-channel ]; then older=create-channel-here; else older=open-channel; fi
+for name in $older; do
+  for dest in $skills; do
+    old="$HOME/$dest/$name"
+    if [ -f "$old/SKILL.md" ] && sed -n '1,6p' "$old/SKILL.md" | grep -qx "name: $name"; then
+      rm -f "$old/SKILL.md"
+      rmdir "$old" 2>/dev/null || :
+    fi
+  done
+  rm -f "$DIR/$name.SKILL.md"
+done
 dropped=""
 if [ -z "$muse" ]; then
-  for name in handoff create-channel-here connect-to-channel; do
+  for name in handoff create-channel-here open-channel connect-to-channel; do
     old="$HOME/.agents/skills/$name"
     if [ -f "$old/SKILL.md" ] && sed -n '1,6p' "$old/SKILL.md" | grep -qx "name: $name"; then
       rm -f "$old/SKILL.md"
