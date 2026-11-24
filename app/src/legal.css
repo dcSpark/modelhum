@@ -33,13 +33,6 @@
   padding-left: 20px;
 }
 
-.sheet.legal .note {
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  color: var(--text-secondary);
-}
-
 .sheet.legal table {
   border-collapse: collapse;
   font-size: 12px;

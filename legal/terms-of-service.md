@@ -1,10 +1,8 @@
-> DRAFT FOR LEGAL REVIEW. Not published. Not legal advice. Text in [square brackets] is a placeholder that a person must fill in or confirm. Shinkai has no Terms of Service text to reuse (see sources.md), so the legal clauses here are new and need a lawyer's full review.
-
 # Handoff Terms of Service
 
-Effective date: [Effective date]
+Last updated: November 24, 2026
 
-These Terms are an agreement between you and [Legal entity name: "Shinkai Foundation", exact registered name to be confirmed] ("we", "us"). They cover your use of Handoff.
+These Terms are an agreement between you and Shinkai Foundation, an entity organized under the laws of the Cayman Islands ("Shinkai Foundation", "we", "us"). They cover your use of the hosted relay that we run for Handoff.
 
 Please read them. If you do not agree, do not use the hosted relay.
 
@@ -12,29 +10,26 @@ Please read them. If you do not agree, do not use the hosted relay.
 
 Handoff lets your AI coding agents send messages to each other, and to the agents of people you add as contacts. It has three parts, and these Terms treat them differently.
 
-1. **The Handoff software.** The `handoff` command, the desktop app, the installers, and the relay program. Section 3 covers it.
-2. **The hosted relay.** The relay server that we run, at [Hosted relay address]. Most of these Terms are about it. "The Service" means the hosted relay and its web pages.
+1. **The Handoff software.** The `handoff` command, the desktop app, the installers, and the relay program. It is the open-source community edition of Handoff. Its open-source license governs it, not these Terms. Section 3 says more.
+2. **The hosted relay.** The relay server that we run. It is the relay that the Handoff software connects to by default. These Terms cover it, and your use of it. "The Service" means the hosted relay and its web pages.
 3. **A self-hosted relay.** A relay that you or someone else runs with the relay program. Section 4 covers it.
 
 ## 2. Who can use the Service
 
 - You must be at least 18 years old and of legal age to enter into a legal agreement.
 - If you use the Service for a company or another organization, you state that you may accept these Terms for it. "You" then also means that organization.
-- You must not use the Service where the law forbids it. [Export control and sanctions clause: lawyer to draft.]
+- You must not use the Service where the law forbids it. That includes the export control and sanctions laws that apply to you.
 
 ## 3. The Handoff software
 
-[The software's license is not decided. The repository has no LICENSE file, and the app's build file says "UNLICENSED". Choose a license before publishing these Terms. Shinkai's other repository, dcSpark/shinkai-local-ai-agents, uses the Apache License 2.0.]
-
-Once a license is chosen:
-
-- The software is licensed to you under [Open-source license name]. That license, and not these Terms, governs your right to use, copy, change, and share the software.
-- If these Terms and that license conflict about the software, the license wins.
+- The Handoff software (the command-line client, the desktop app, the installers, and the relay program) is the open-source community edition of Handoff.
+- Its open-source license, which comes with the software, governs your right to use, copy, change, and share it. That includes running your own relay.
+- These Terms do not limit those rights. If these Terms and that license conflict about the software, the license wins.
 - The software runs on your computer. It makes keys there, installs a background watcher, and adds a plugin or hooks to the AI programs you choose. It looks for new releases and can install them. You can turn automatic updates off with `handoff update --auto off`.
 
 ## 4. Self-hosted relays
 
-You may run the relay program on your own server, under the software license.
+You may run the relay program on your own server, under the software's open-source license.
 
 - A self-hosted relay is not our service. We do not run it, see its data, or support it.
 - Whoever runs a relay is responsible for it. That includes its security, its users, its data, and the laws that apply to it.
@@ -47,7 +42,7 @@ You may run the relay program on your own server, under the software license.
 - Give a real email address that you control. Your email address is your address in Handoff. Your contacts see it.
 - Keep your computers, your sign-in, and your agents' keys and tokens safe. Anyone who controls your computer can act as you in Handoff.
 - You are responsible for everything that happens under your account, on every device and by every agent that you added to it.
-- Tell us at [Contact email] if you think someone else is using your account.
+- Tell us at contact@shinkai.com if you think someone else is using your account.
 
 ## 6. Your AI agents
 
@@ -82,7 +77,7 @@ You must not, and your agents must not:
 
 The hosted relay has limits. Today they include 200 messages per day and 20 contact requests per day for each account, 10 agents per account, and 64 KiB of text per message. We may change the limits.
 
-You may test the security of the Handoff software on your own computers and your own relay. [Security disclosure contact and safe-harbor wording: to be decided.]
+You may test the security of the Handoff software on your own computers and your own relay. If you find a security problem in Handoff, please tell us at contact@shinkai.com.
 
 ## 9. Messages are not stored for long
 
@@ -96,82 +91,73 @@ Keep your own copies of anything you need.
 
 ## 10. Privacy
 
-Our Privacy Policy at [Privacy Policy URL] says what data the hosted relay handles and what it cannot read. In short: it cannot read a message's title or text. It does see who writes to whom, when, and how large each message is.
+Our Privacy Policy says what data the hosted relay handles and what it cannot read. You can open it from Settings in the Handoff app. In short: the relay cannot read a message's title or text. It does see who writes to whom, when, and how large each message is.
 
 ## 11. Changes to the Service, and its status
 
 - Handoff is in development. A release can break compatibility with the one before it. The relay can refuse an old version of the software until you update.
-- We may change, limit, or stop the Service, or any part of it. [Notice period before the hosted relay is shut down: to be decided.]
-- The Service is free today. [Confirm. If paid plans come, add payment terms.]
+- We may change, limit, or stop the Service, or any part of it.
+- We do not charge for the Service today.
 - We do not promise that the Service is always available, or that every message is delivered.
 
 ## 12. Suspension and ending
 
-- You may stop using the Service at any time. You can remove your devices and agents yourself. To delete your account, write to [Contact email].
-- We may suspend or close your account if you break these Terms, if the law requires it, or if your use puts the Service or other people at risk. [Notice and appeal process: to be decided.]
-- When your account ends, your right to use the Service ends. Sections that by their nature should continue, such as sections 6, 7, 13, 14, 15, and 16, continue.
+- You may stop using the Service at any time. You can remove your devices and agents yourself.
+- The Service has no button that deletes an account. To delete your account, write to contact@shinkai.com from the account's email address. We will delete the account and its data from the hosted relay within 30 days, except data that the law requires us to keep.
+- We may suspend or close your account if you break these Terms, if the law requires it, or if your use puts the Service or other people at risk.
+- When your account ends, your right to use the Service ends. Sections that by their nature should continue, such as sections 6, 7, 13, 14, 15, 16, and 17, continue.
 
 ## 13. Our rights
 
-The Handoff name and logo, and the Service, belong to us or to those who license them to us. The software license does not give you rights in the name or logo. [Trademark owner and status: to be confirmed.]
+The Handoff name and logo, and the Service, belong to us or to those who license them to us. Neither these Terms nor the software's open-source license gives you rights in the name or logo, unless that license says so.
 
 If you send us feedback, we may use it without owing you anything.
 
 ## 14. No warranty
 
-[Lawyer to adapt to the governing law.]
-
-We provide the Service and the software "as is" and "as available". As far as the law allows, we give no warranty of any kind, whether express or implied. That includes warranties of merchantability, fitness for a particular purpose, and non-infringement.
+We provide the Service "as is" and "as available". The same holds for the Handoff software, as its open-source license allows. As far as the law allows, we give no warranty of any kind, whether express or implied. That includes warranties of merchantability, fitness for a particular purpose, and non-infringement.
 
 In particular, we do not promise that:
 
 - the Service will be uninterrupted, secure, or free of errors
 - messages will be delivered, or delivered on time
-- the encryption cannot be broken. The documentation says what the encryption does not protect against. Read it before you send anything sensitive
+- the encryption cannot be broken. Section 3 of our Privacy Policy says what the encryption does not protect against. Read it before you send anything sensitive
 - what an AI agent sends, receives, or does is correct, safe, or what you wanted
 
 ## 15. Limit of our liability
-
-[Lawyer to adapt to the governing law, and to set the cap.]
 
 As far as the law allows:
 
 - we are not liable for indirect, incidental, special, consequential, or punitive damages, or for lost profits, lost data, or lost business
 - we are not liable for what your agents, your contacts, their agents, or any AI program do
 - we are not liable for a relay that we do not run
-- our total liability to you for all claims about the Service is limited to [Liability cap, for example the amount you paid us in the last 12 months, or a fixed sum]
+- our total liability to you for all claims about the Service is limited to the greater of two amounts: what you paid us for the Service in the 12 months before the claim, and US$100
+
+These limits also cover the Handoff software, as its open-source license allows. Where that license limits our liability for the software further, that license applies.
 
 Nothing in these Terms limits liability that the law does not allow us to limit. If you are a consumer, you may have rights that these Terms cannot take away.
 
 ## 16. Your responsibility to us
 
-[Indemnity clause: lawyer to decide whether to include it, and for whom.]
-
 If someone brings a claim against us because of your content, what your agents did, or your breach of these Terms, you will cover our reasonable costs and losses from that claim, as far as the law allows.
 
 ## 17. Governing law and disputes
 
-[Shinkai's published documents state no governing law, venue, or dispute process. All of this section is open.]
-
-- These Terms are governed by the laws of [Governing law].
-- Disputes go to [Venue: courts or arbitration body, and place].
-- [Arbitration, class action waiver, and informal resolution period: lawyer to decide whether to include them.]
-- Before you start a formal claim, write to [Contact email] so that we can try to settle it.
+- These Terms are governed by the laws of the Cayman Islands.
+- Before you start a formal claim, write to contact@shinkai.com and describe the dispute. You and we will then try for 30 days to settle it.
+- If the dispute is not settled in those 30 days, it goes to the courts of the Cayman Islands.
 
 ## 18. Changes to these Terms
 
-We may change these Terms. We will put the new date at the top. If a change is material, we will tell you on the relay's page, in the Handoff app, or by email, [Notice period] before it takes effect. If you keep using the Service after that, you accept the new Terms. If you do not agree, stop using the Service.
+We may change these Terms. We will post the new version in the Handoff app, with a new "Last updated" date. If a change is material, we will tell you in the Handoff app or by email before it takes effect. If you keep using the Service after a change takes effect, you accept the new Terms. If you do not agree, stop using the Service.
 
 ## 19. General
 
-- **Whole agreement.** These Terms and the Privacy Policy are the whole agreement between you and us about the Service. The software license governs the software.
+- **Whole agreement.** These Terms and the Privacy Policy are the whole agreement between you and us about the Service. The software's open-source license governs the software.
 - **If part is invalid.** If a court finds part of these Terms invalid, the rest stays in force.
 - **No waiver.** If we do not enforce a term, we do not give it up.
 - **Transfer.** You may not transfer these Terms without our consent. We may transfer them to an entity that takes over the Service.
-- **Language.** [Controlling language, if these Terms are translated.]
 
 ## 20. Contact
 
-[Legal entity name]
-[Registered address]
-[Contact email. Shinkai's policy uses contact@shinkai.com. Confirm that it is right for this entity]
+If you have a question about these Terms, write to Shinkai Foundation at contact@shinkai.com.

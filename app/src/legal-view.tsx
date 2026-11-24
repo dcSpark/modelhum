@@ -11,7 +11,6 @@ export type LegalDocument = keyof typeof LEGAL;
 type Block =
   | { kind: "heading"; level: 1 | 2 | 3; text: string }
   | { kind: "paragraph"; text: string }
-  | { kind: "note"; text: string }
   | { kind: "list"; ordered: boolean; items: string[] }
   | { kind: "table"; head: string[]; rows: string[][] };
 
@@ -23,8 +22,8 @@ const cells = (line: string) =>
     .map((cell) => cell.trim());
 
 /**
- * The Markdown that the documents in legal/ use: headings, paragraphs, a quoted note, lists and
- * tables. Any other syntax shows as it is written.
+ * The Markdown that the documents in legal/ use: headings, paragraphs, lists and tables. Any
+ * other syntax shows as it is written.
  */
 export function blocksOf(markdown: string): Block[] {
   const blocks: Block[] = [];
@@ -46,10 +45,6 @@ export function blocksOf(markdown: string): Block[] {
       const ordered = item[1] !== undefined;
       if (open?.kind !== "list" || open.ordered !== ordered) blocks.push((open = { kind: "list", ordered, items: [] }));
       open.items.push(item[2]!);
-    } else if (text.startsWith(">")) {
-      const quoted = text.replace(/^>\s?/, "");
-      if (open?.kind === "note") open.text += ` ${quoted}`;
-      else blocks.push((open = { kind: "note", text: quoted }));
     } else if (open?.kind === "list") {
       open.items[open.items.length - 1] += ` ${text}`;
     } else if (open?.kind === "paragraph") {
@@ -98,8 +93,6 @@ function BlockView({ block }: { block: Block }) {
       return <h4><Inline text={block.text} /></h4>;
     case "paragraph":
       return <p><Inline text={block.text} /></p>;
-    case "note":
-      return <p className="note"><Inline text={block.text} /></p>;
     case "list": {
       const items = block.items.map((item, i) => <li key={i}><Inline text={item} /></li>);
       return block.ordered ? <ol>{items}</ol> : <ul>{items}</ul>;

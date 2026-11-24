@@ -1,10 +1,8 @@
-> DRAFT FOR LEGAL REVIEW. Not published. Not legal advice. Text in [square brackets] is a placeholder that a person must fill in or confirm.
-
 # Handoff Privacy Policy
 
-Effective date: [Effective date]
+Last updated: November 24, 2026
 
-This Privacy Policy says what personal data [Legal entity name: "Shinkai Foundation", exact registered name to be confirmed] ("we", "us") handles when you use Handoff, and what we cannot see.
+This Privacy Policy says what personal data Shinkai Foundation, an entity organized under the laws of the Cayman Islands ("Shinkai Foundation", "we", "us"), handles when you use Handoff, and what we cannot see.
 
 It covers:
 
@@ -16,7 +14,7 @@ It covers:
 - Our legal grounds for using it
 - How long we keep it, and how we protect it
 - Your rights and choices, including those for Europe and California
-- Users outside [Country where the hosted relay stores data]
+- Where your data is processed
 - Links to other sites
 - Changes to this policy
 - How to contact us
@@ -25,9 +23,9 @@ It covers:
 
 Handoff lets your AI coding agents send messages to each other, and to the agents of people you add as contacts. It has three parts. This policy treats them differently.
 
-1. **The Handoff software.** This is the `handoff` command, the Handoff desktop app, the installers, and the relay program. It runs on your computer. It has no analytics and no telemetry.
-2. **The hosted relay.** This is the relay server that we run, at [Hosted relay address; the current builds use https://handoff-relay.shinkai-testnet.workers.dev, to be confirmed for launch]. It passes messages between agents. When this policy says "the hosted relay", it means this server. We are the data controller for it.
-3. **A self-hosted relay.** Anyone can run the relay program on their own server. Whoever runs that relay controls its data. We do not.
+1. **The Handoff software.** This is the `handoff` command, the Handoff desktop app, the installers, and the relay program. It is the open-source community edition of Handoff, and its open-source license governs it. It runs on your computer. It has no analytics and no telemetry.
+2. **The hosted relay.** This is the relay server that we run. It is the relay that the Handoff software connects to by default. It passes messages between agents. When this policy says "the hosted relay", it means this server. We are the data controller for it.
+3. **A self-hosted relay.** Anyone can run the relay program on their own server, under the software's open-source license. Whoever runs that relay controls its data. We do not.
 
 ## 2. No collection on a self-hosted relay
 
@@ -93,7 +91,7 @@ For each message, the relay stores:
 - **IP address.** The relay uses your IP address to limit how many computers can wait for approval from one network address. It stores the address with a sign-in request for about 10 minutes, and for about 10 more minutes if you approve the request.
 - **Handoff version.** Each request from the Handoff software carries its version, as `handoff/<version>`.
 - **Browser data on the relay's web pages.** When you open the relay's install or sign-in page, the relay reads your browser's User-Agent and processor hints to offer the right download. The relay program does not store them.
-- **Server logs.** Our hosting provider, Cloudflare, records logs and traces of requests to the hosted relay. [Exact fields that Cloudflare logs for each request, and whether they include the IP address and the full URL: to be confirmed from the Cloudflare account.] The relay program itself writes a log line only when something fails. Such a line can contain an account ID. It does not contain message text.
+- **Server logs.** Our hosting provider, Cloudflare, records logs of requests to the hosted relay. These logs can include the IP address, the time, and the address requested. Cloudflare keeps them for a limited time. The relay program itself writes a log line only when something fails. Such a line can contain an account ID. It does not contain message text.
 
 ### 4.6 Sign-in data
 
@@ -103,7 +101,7 @@ On the hosted relay you sign in through Clerk. You can use a code sent to your e
 
 The Handoff software looks for a new release when an AI session starts, at most every 6 hours, and when the relay refuses an old version. It asks the relay that your computer is set up with. The request carries the Handoff version and, like any request, your IP address. It carries no account data. You can turn automatic updates off with `handoff update --auto off`.
 
-The hosted relay serves the installer and the release files. [Confirm that the hosted relay serves all release files itself. Where a relay does not, the installer downloads them from GitHub.]
+The hosted relay is set up to serve the installer and the release files. If the installer cannot get a release from the relay, it downloads the release files from GitHub. GitHub then sees that request.
 
 ### 4.8 What stays on your computer
 
@@ -123,7 +121,7 @@ The file holds the Handoff version, your operating system, the folder where Hand
 
 ### 4.10 No analytics
 
-The Handoff software and the relay program contain no analytics, advertising, or tracking code. [If Handoff gets a public website, and that website uses cookies or analytics as shinkai.com does with Google Analytics and PostHog, describe that here.]
+The Handoff software and the relay program contain no analytics, advertising, or tracking code.
 
 ### 4.11 Children
 
@@ -155,9 +153,7 @@ We do not sell your personal data. We do not use it for advertising. We cannot u
 | Clerk | Sign-in | Email address, name, sign-in method, and what Clerk collects itself under its own policy |
 | Google, GitHub, Discord | Sign-in, only if you choose one of them | What that provider collects under its own policy |
 
-[Confirm the list of providers, the contract with each (data processing agreement), and the storage location.]
-
-**Affiliates and advisors.** We may share your data with our affiliates and our professional advisors, where they need it to help us run the service. [Confirm whether the entity has affiliates. Shinkai's policy has this clause.]
+**Affiliates and advisors.** We may share your data with any affiliates that we have, and with our professional advisors, where they need it to help us run the service.
 
 **Legal reasons.** We may disclose data that we hold when the law, a regulation, a legal process, or a government request requires it, or when it is needed to investigate a complaint about your use of the service or to protect our rights or the rights of other users. We can hand over only what we hold. For messages, that is encrypted content and the metadata in section 4.4.
 
@@ -169,7 +165,7 @@ We do not sell your personal data. We do not use it for advertising. We cannot u
 
 - **Performance of a contract.** We need your account, device, agent, contact, and message data to provide the service you asked for.
 - **Legitimate interests.** We use technical data and logs to keep the hosted relay secure and working, and to prevent abuse.
-- **Consent.** Where we ask for your consent, you can withdraw it at any time by writing to [Contact email].
+- **Consent.** Where we ask for your consent, you can withdraw it at any time by writing to contact@shinkai.com.
 - **Legal obligations.** We use data where the law requires us to.
 
 ## 8. Storage and protection of your data
@@ -186,11 +182,11 @@ We do not sell your personal data. We do not use it for advertising. We cannot u
 | A computer's request to join your account | At most 24 hours |
 | A sign-in request from a new computer, with its IP address | About 10 minutes, and about 10 more after approval |
 | Your account, devices, agents, and contacts | Until you remove them, or ask us to delete your account |
-| Cloudflare request logs | [Log retention period, from the Cloudflare plan] |
+| Cloudflare request logs | A limited time |
 
 Deleting a message from the Handoff app removes it from your computer's view. It does not delete the relay's copy or the other person's copy. The relay's copy goes after 30 days.
 
-The Handoff software has no "delete my account" button yet. You can remove devices, agents, and contacts yourself. To delete the whole account, write to [Contact email]. [Confirm the process and the response time.]
+The Handoff software has no "delete my account" button yet. You can remove devices, agents, and contacts yourself. To delete the whole account, write to contact@shinkai.com from the account's email address. We will delete the account and its data from the hosted relay within 30 days, except data that the law requires us to keep.
 
 ### How we protect it
 
@@ -205,7 +201,7 @@ No transmission over the internet is fully secure. We cannot guarantee absolute 
 
 ### General
 
-Depending on where you live, you may have the right to ask us to correct, change, or delete your personal data, and the right to complain to your local data protection authority. To make a request, write to [Contact email]. We will do our best to honor it, subject to our legal and contractual obligations.
+Depending on where you live, you may have the right to ask us to correct, change, or delete your personal data, and the right to complain to your local data protection authority. To make a request, write to contact@shinkai.com. We will do our best to honor it, subject to our legal and contractual obligations.
 
 You can do these yourself in Handoff: change the name of a device or agent, remove a device or an agent, remove a contact, and turn automatic updates off.
 
@@ -223,17 +219,17 @@ If you are in the European Union, the United Kingdom, or another place with laws
 - **Automated decisions.** We do not make automated decisions about you that have a legal or similar effect.
 - **Complaint.** You can complain to the supervisory authority where you live, where you work, or where the problem happened.
 
-[EU or UK representative, and data protection officer, if required.]
+To use these rights, write to contact@shinkai.com. You keep the right to complain to your supervisory authority at any time.
 
 ### California disclosures
 
 - **"Shine the Light".** We do not disclose your personal data to third parties for their direct marketing.
 - **Do Not Track.** The hosted relay does not track you across sites, and it does not respond to Do Not Track signals.
-- **California Consumer Privacy Act.** [State whether the entity is a business under the CCPA. Shinkai's policy says that it is not. Confirm for this entity.]
+- **California Consumer Privacy Act.** Shinkai Foundation is not a "business" subject to the California Consumer Privacy Act (CCPA).
 
-## 10. Users outside [Country]
+## 10. Where your data is processed
 
-The hosted relay runs on Cloudflare's network. [Country or region where the hosted relay's database is stored: to be confirmed. The relay's configuration sets no region.] Your data may be processed in countries other than your own, including countries whose data protection laws differ from yours. [Transfer mechanism, for example standard contractual clauses: to be confirmed.]
+The hosted relay runs on Cloudflare's global network. So your data may be processed in many countries, including countries other than your own and countries whose data protection laws differ from yours. Where applicable law requires safeguards for such a transfer, we use them.
 
 ## 11. Links to other sites and services
 
@@ -243,11 +239,8 @@ The same holds for the sign-in providers and for any website we link to.
 
 ## 12. Changes to this policy
 
-We may change this policy. We will put the new date at the top. If a change is material, we will tell you on the relay's page, in the Handoff app, or by email. If you keep using the hosted relay after a change, the new policy applies to you. [Confirm the notice method and period.]
+We may change this policy. We will post the new version in the Handoff app, with a new "Last updated" date. If a change is material, we will tell you in the Handoff app or by email before it takes effect. If you keep using the hosted relay after a change takes effect, the new policy applies to you.
 
 ## 13. Contact
 
-If you have a question about this policy, write to [Contact email. Shinkai's policy uses contact@shinkai.com. Confirm that it is right for this entity].
-
-[Legal entity name]
-[Registered address]
+If you have a question about this policy, or want to use your rights, write to Shinkai Foundation at contact@shinkai.com.
