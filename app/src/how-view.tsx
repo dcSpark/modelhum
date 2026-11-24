@@ -569,7 +569,7 @@ export function HowToUseIt() {
       (programName(picked[key]) ?? "your AI")
     ) : (
       <select
-        className="how-pick"
+        className="picker"
         aria-label="Your AI"
         value={picked[key]}
         onChange={(event) => {
@@ -597,7 +597,7 @@ export function HowToUseIt() {
     const find = (selector: string) => root.current?.querySelector<HTMLElement>(selector) ?? null;
     if (target !== "picker") root.current?.closest(".scroll")?.scrollTo({ top: 0 });
     const element =
-      target === "picker" ? find(".how-pick") : target === "row" ? find(`[data-guide="${lastGuide.current}"]`) : target === "back" ? (find(".how-back-step") ?? find(".how-next")) : find(".how-next");
+      target === "picker" ? find(".picker") : target === "row" ? find(`[data-guide="${lastGuide.current}"]`) : target === "back" ? (find(".how-back-step") ?? find(".how-next")) : find(".how-next");
     element?.focus({ preventScroll: true });
   });
 

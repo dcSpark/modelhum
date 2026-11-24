@@ -5,11 +5,26 @@
 .welcome-lead {
   max-width: 24ch;
   text-wrap: balance;
-  margin: 10px 0 26px;
+  margin: 10px 0 16px;
   font-size: clamp(24px, 3.2vw, 34px);
   font-weight: 600;
   line-height: 1.16;
   letter-spacing: -0.025em;
+}
+
+.welcome-top .works-with {
+  flex: none;
+  margin-top: 16px;
+}
+
+.welcome-example {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .welcome-illustration {
@@ -17,10 +32,9 @@
   --welcome-blue: hsl(209 52% 68%);
   position: relative;
   display: grid;
-  grid-template-columns: 7% 23% 40% 23% 7%;
+  grid-template-columns: 4% 30% 32% 30% 4%;
   align-items: center;
-  aspect-ratio: 720 / 208;
-  min-height: 164px;
+  aspect-ratio: 720 / 256;
   margin: 0;
   border: 1px solid var(--border);
   border-radius: calc(var(--radius) * 1.5);
@@ -68,7 +82,9 @@
 
 .welcome-chat-messages {
   display: flex;
-  justify-content: flex-end;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
   padding: 10px;
 }
 
