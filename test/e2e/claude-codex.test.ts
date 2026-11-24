@@ -2,11 +2,12 @@
 // E2E workflow runs it:
 //
 //   HANDOFF_E2E_TAG=<tag> HANDOFF_E2E_RELEASE=<release folder> HANDOFF_E2E_TRANSCRIPTS=<transcripts folder> \
-//     node --test --test-reporter=spec test/claude-codex.test.ts
+//     node --test --test-reporter=spec test/e2e/claude-codex.test.ts
 //
 // Without HANDOFF_E2E_RELEASE, as in CI, the run is skipped. With it, each other input must be
-// there, or the run fails. The checks that judge the end of a run always run, on channels that
-// the client of this checkout makes.
+// there, or the run fails. The run writes its transcripts to claude-codex in that folder. The
+// checks that judge the end of a run always run, on channels that the client of this checkout
+// makes.
 //
 // The release folder holds the release's files for this machine, as GitHub has them. They are
 // installed with the installer that a relay of the test's own serves, in a home folder of their
@@ -25,8 +26,8 @@ import { delimiter, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { folderStore, serve, sqliteSql } from "../relay/src/node.ts";
-import { messageId, relayAndMachines } from "./harness.ts";
+import { folderStore, serve, sqliteSql } from "../../relay/src/node.ts";
+import { messageId, relayAndMachines } from "../harness.ts";
 
 const CLAUDE_MODEL = "claude-haiku-5-5";
 const CODEX_MODEL = "gpt-6-luna";
@@ -336,7 +337,7 @@ test(
     // When node --test is stopped, it stops this file's process with SIGTERM.
     for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) process.once(signal, () => void cleanUp().finally(() => process.exit(code)));
 
-    const transcripts = resolve(transcriptsFolder);
+    const transcripts = resolve(transcriptsFolder, "claude-codex");
     mkdirSync(transcripts, { recursive: true });
     // The first step in, so the last step out: after the processes that write the files stop.
     undo.push(() => hideSecrets(transcripts, setIn(env, ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_IDENTITY_TOKEN"])));
@@ -361,7 +362,7 @@ test(
     writeFileSync(join(downloads, "latest"), `${tag}\n`);
 
     const sql = sqliteSql(join(work, "relay.db"));
-    const { server } = serve({ sql, installScript: readFileSync(new URL("../install.sh", import.meta.url), "utf8") }, folderStore(downloads));
+    const { server } = serve({ sql, installScript: readFileSync(new URL("../../install.sh", import.meta.url), "utf8") }, folderStore(downloads));
     await new Promise<void>((listening) => server.listen(0, "127.0.0.1", listening));
     undo.push(() => {
       server.closeAllConnections();

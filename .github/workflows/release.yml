@@ -107,10 +107,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-  # Before the release goes to R2, where installs and updates get it, Claude Code and Codex talk
-  # through it: see e2e.yml.
+  # Before the release goes to R2, where installs and updates get it, the end-to-end tests run on
+  # it: see e2e.yml.
   e2e:
-    name: Claude Code and Codex
+    name: End-to-end tests
     needs: release
     uses: ./.github/workflows/e2e.yml
     secrets: inherit

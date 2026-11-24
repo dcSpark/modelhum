@@ -1,20 +1,19 @@
 name: E2E
 
-# Installs a published release on a Linux runner as a person would, with the Claude Code and
-# Codex CLIs there, against a relay of the job's own. A Claude Code session then opens a
-# channel, a Codex session connects to it, and each sends the other a code that only Handoff
-# carries. The test is test/claude-codex.test.ts, which node --test runs with the release's tag,
-# its folder, and the folder for the transcripts in HANDOFF_E2E_TAG, HANDOFF_E2E_RELEASE, and
-# HANDOFF_E2E_TRANSCRIPTS. Without HANDOFF_E2E_RELEASE, as in CI, it skips the run. Release runs
-# this workflow after it publishes, and puts the release on R2, where installs and updates get
-# it, only when it passes. A pull request that changes the test runs it against a build of that
-# pull request, with the version 0.0.0-pr<number>. To run it by hand for a release:
+# Runs the end-to-end tests in test/e2e against a release of Handoff, on a Linux runner with the
+# Claude Code and Codex CLIs. A test installs the release as a person would, from a relay of its
+# own, so it never reaches the deployed relay. node --test gives each test the release's tag, its
+# folder, and a folder for transcripts, in HANDOFF_E2E_TAG, HANDOFF_E2E_RELEASE and
+# HANDOFF_E2E_TRANSCRIPTS. Without HANDOFF_E2E_RELEASE, as in CI, a test skips its run. Release
+# runs this workflow after it publishes, and puts the release on R2, where installs and updates
+# get it, only when every test passes. A pull request that changes a test runs the tests against
+# a build of that pull request, with the version 0.0.0-pr<number>. To run them by hand for a
+# release:
 #
 #   gh workflow run E2E -f tag=v0.22.0
 #
 # It needs the repository secrets ANTHROPIC_API_KEY, which Claude Code signs in with, and
 # OPENAI_API_KEY, which Codex signs in with.
-
 on:
   workflow_call:
     inputs:
@@ -29,14 +28,14 @@ on:
   pull_request:
     paths:
       - .github/workflows/e2e.yml
-      - test/claude-codex.test.ts
+      - test/e2e/**
 
 permissions:
   contents: read
 
 jobs:
   e2e:
-    name: Claude Code and Codex talk through Handoff
+    name: End-to-end tests
     runs-on: [self-hosted, linux]
     # A fork's code does not run on dcSpark's own runners, and gets no secrets.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
@@ -115,7 +114,7 @@ jobs:
           echo "$RUNNER_TEMP/agents/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/agents/bin/claude" --version
           "$RUNNER_TEMP/agents/bin/codex" --version
-      - name: Have Claude Code and Codex talk through the release
+      - name: Run the end-to-end tests
         env:
           HANDOFF_E2E_TAG: ${{ env.TAG }}
           HANDOFF_E2E_RELEASE: ${{ env.RELEASE }}
@@ -123,7 +122,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           TMPDIR: ${{ runner.temp }}
-        run: node --test --test-reporter=spec test/claude-codex.test.ts
+        run: node --test --test-reporter=spec 'test/e2e/*.test.ts'
       - uses: actions/upload-artifact@v7
         if: always()
         with:
