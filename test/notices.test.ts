@@ -318,7 +318,7 @@ test("wake: the waiter of a claude -p run ends at once, because that run waits f
     return String(claude.pid);
   };
   const waiterIn = (session: string, ...args: string[]) =>
-    nora.start(["notice", "waiter", "--harness", "claude"], hookInput(session, "SessionStart"), { HANDOFF_WAITER_POLL_MS: "100", CLAUDE_PID: claudeWith(...args) });
+    nora.start(["notice", "waiter", "--harness", "claude"], hookInput(session, "UserPromptSubmit"), { HANDOFF_WAITER_POLL_MS: "100", CLAUDE_PID: claudeWith(...args) });
 
   const oneShot = waiterIn("print-once", "-p", "hi", "--output-format", "stream-json", "--verbose");
   const host = waiterIn("print-host", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose");
@@ -330,6 +330,18 @@ test("wake: the waiter of a claude -p run ends at once, because that run waits f
   await sleep(500);
   assert.deepEqual([host.ended(), app.ended(), terminal.ended()], [false, false, false], "a host that sends prompts with --input-format stream-json, and the terminal's session, stay open for a wake");
   await Promise.all([host.stop(), app.stop(), terminal.stop()]);
+});
+
+test("wake: the waiter of a session start ends at once, because Claude Desktop can hold a new session until it ends, and the waiter of the first prompt keeps waiting", async () => {
+  const fast = { HANDOFF_WAITER_POLL_MS: "100" };
+  const started = nora.start(["notice", "waiter", "--harness", "claude"], hookInput("desktop-new", "SessionStart"), fast);
+  await until(() => started.ended(), "the waiter of the session start to end", 5000);
+  assert.deepEqual(await started.done, { code: 0, stdout: "", stderr: "" });
+
+  const prompted = nora.start(["notice", "waiter", "--harness", "claude"], hookInput("desktop-new", "UserPromptSubmit"), fast);
+  await sleep(500);
+  assert.equal(prompted.ended(), false, "from the first prompt on, the session stays open for a wake");
+  await prompted.stop();
 });
 
 test("notices on adds hooks to the agents' settings without touching the rest, and notices off undoes it", async () => {
