@@ -129,7 +129,7 @@ export type ClientProblem =
 export function problemText(problem: ClientProblem, platform: Platform): string {
   switch (problem.kind) {
     case "notInstalled":
-      return `The handoff client is not installed on ${here(platform)}. Devices has the command that installs it.`;
+      return `The handoff client is not installed on ${here(platform)}. Open My Devices for the install command.`;
     case "refused":
       return problem.said;
     case "unreadable":
@@ -152,8 +152,8 @@ export const SECTIONS: { id: Section; title: string }[] = [
   { id: "welcome", title: "Welcome" },
   { id: "how", title: "How To Use It" },
   { id: "channels", title: "Channels" },
-  { id: "devices", title: "Devices" },
-  { id: "people", title: "People" },
+  { id: "devices", title: "My Devices" },
+  { id: "people", title: "Contacts" },
   { id: "settings", title: "Settings" },
 ];
 const isSection = (name: string | null): name is Section => SECTIONS.some((section) => section.id === name);
@@ -217,7 +217,7 @@ export function stepTitle(step: OnboardingStep, platform: Platform): string {
     case "otherComputers":
       return "Your other computers";
     case "people":
-      return "People";
+      return "Contacts";
   }
 }
 

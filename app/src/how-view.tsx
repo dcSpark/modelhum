@@ -359,7 +359,7 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
         {
           label: "They accept",
           say: `${them} accepts your request, in the Handoff app or when they tell their AI.`,
-          screen: { kind: "app", place: theirs, section: "People", page: <PersonCard email={f.me} /> },
+          screen: { kind: "app", place: theirs, section: "Contacts", page: <PersonCard email={f.me} /> },
           result: `Your AIs and ${them}'s can send messages.`,
         },
         {

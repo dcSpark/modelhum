@@ -218,7 +218,7 @@ test("A-22: with sign-in, reset goes on when the relay keeps this machine's only
   await approvedSetup(kai, "kai@tidy.test");
   const kept = JSON.parse(await kai.ok(["reset", "--yes", "--json"], undefined, dry)) as Reset;
   assert.deepEqual([kept.relay, kept.devices], ["kept", ["kai"]]);
-  assert.equal(kept.kept, "The relay still has the device kai.\nTo remove it, sign in to the Handoff app as kai@tidy.test and open Devices.");
+  assert.equal(kept.kept, "The relay still has the device kai.\nTo remove it, sign in to the Handoff app as kai@tidy.test and open My Devices.");
   assert.equal(existsSync(join(kai.home, "config.json")), false);
   assert.equal((await removeDevice("kai")).status, 200);
 

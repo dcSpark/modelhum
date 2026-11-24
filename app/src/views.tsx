@@ -238,7 +238,7 @@ function Devices() {
       <div className="inner">
         <div className="row" style={{ gap: 10 }}>
           <h1 className="display" style={{ fontSize: 24 }}>
-            Devices
+            My Devices
           </h1>
           <span className="spacer" />
           {/* Any AI, on this computer or another: its line gives it the skill and its own agent. */}
@@ -624,7 +624,7 @@ function AddAISheet() {
         Add an AI
       </h2>
       <span className="secondary">
-        Paste this into the AI, on {name} or another computer. It installs Handoff and gives the AI its own address{state.email ? ` under ${state.email}` : ""}. A computer that is not one of yours yet asks to join, and you approve it here, in Devices.
+        Paste this into the AI, on {name} or another computer. It installs Handoff and gives the AI its own address{state.email ? ` under ${state.email}` : ""}. A computer that is not one of yours yet asks to join, and you approve it here, in My Devices.
       </span>
       <WorksWith />
       {!model.hasAgentHere && (
@@ -828,7 +828,7 @@ function People() {
       {nobody ? (
         <Empty icon="person" title="No one yet" text="Send someone a request. Once they accept, your AIs and theirs can message each other." action={{ title: "Connect someone", run: () => setConnecting(true) }} />
       ) : (
-        <Page title="People" action={{ title: "Connect someone", run: () => setConnecting(true) }}>
+        <Page title="Contacts" action={{ title: "Connect someone", run: () => setConnecting(true) }}>
           {people.incoming.length > 0 && (
             <Card>
               <span className="label">Requests</span>
