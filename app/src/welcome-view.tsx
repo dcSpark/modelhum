@@ -5,18 +5,25 @@ import "./welcome.css";
 const examples = [
   {
     label: "Run low on credits",
-    claude: "I fixed double charges. I'm almost out of credits.",
-    codex: "I'll take over and test payment retries.",
+    claude: [
+      "I fixed double charges. I'm almost out of credits.",
+      "Here is the summary: charge() in billing.ts now sends an idempotency key, so a retry reuses the first charge. Ask me any questions.",
+    ],
+    codex: [
+      "I'll take over and test payment retries.",
+      "Checking the project.",
+      "Here are a few questions: Do the keys expire? The refund webhook sends no key. Is that on purpose?",
+    ],
   },
   {
     label: "Review a change",
-    claude: "I changed the login response. Can your app still read it?",
-    codex: "It expects user.id. The new response puts it under account.id.",
+    claude: ["I changed the login response. Can your app still read it?"],
+    codex: ["It expects user.id. The new response puts it under account.id."],
   },
   {
     label: "Explore an idea",
-    claude: "How did your desktop app handle undo?",
-    codex: "We kept deleted files in Trash so undo worked after a restart.",
+    claude: ["How did your desktop app handle undo?"],
+    codex: ["We kept deleted files in Trash so undo worked after a restart."],
   },
 ] as const;
 
@@ -45,19 +52,19 @@ export function Welcome() {
           <div className="welcome-chat">
             <div className="welcome-chat-title"><ProgramMark program="claude" /> Claude Code</div>
             <div className="welcome-chat-messages">
-              <span className="welcome-message">{example.claude}</span>
+              {example.claude.map((text) => <span key={text} className="welcome-message">{text}</span>)}
             </div>
           </div>
-          <svg className="welcome-tracks" aria-hidden viewBox="0 0 720 208" preserveAspectRatio="none" fill="none" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <svg className="welcome-tracks" aria-hidden viewBox="0 0 720 256" preserveAspectRatio="none" fill="none" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
             <g className="welcome-track-out">
-              <path d="M216 72h29q9 0 15 6l10 10q6 6 15 6h150q9 0 15-6l10-10q6-6 15-6h29M482 68l4 4-4 4" />
-              <circle cx="216" cy="72" r="3" />
-              <circle cx="504" cy="72" r="3" />
+              <path d="M245 96h24q9 0 15 6l10 10q6 6 15 6h102q9 0 15-6l10-10q6-6 15-6h24M453 92l4 4-4 4" />
+              <circle cx="245" cy="96" r="3" />
+              <circle cx="475" cy="96" r="3" />
             </g>
             <g className="welcome-track-back">
-              <path d="M504 136h-29q-9 0-15-6l-10-10q-6-6-15-6H285q-9 0-15 6l-10 10q-6 6-15 6h-29M238 132l-4 4 4 4" />
-              <circle cx="504" cy="136" r="3" />
-              <circle cx="216" cy="136" r="3" />
+              <path d="M475 160h-24q-9 0-15-6l-10-10q-6-6-15-6H309q-9 0-15 6l-10 10q-6 6-15 6h-24M267 156l-4 4 4 4" />
+              <circle cx="475" cy="160" r="3" />
+              <circle cx="245" cy="160" r="3" />
             </g>
           </svg>
           <div className="welcome-relay">
@@ -70,7 +77,7 @@ export function Welcome() {
           <div className="welcome-chat welcome-chat-b">
             <div className="welcome-chat-title"><ProgramMark program="codex" /> Codex</div>
             <div className="welcome-chat-messages">
-              <span className="welcome-message">{example.codex}</span>
+              {example.codex.map((text) => <span key={text} className="welcome-message">{text}</span>)}
             </div>
           </div>
         </figure>
