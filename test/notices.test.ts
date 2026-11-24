@@ -316,12 +316,14 @@ test("wake: the waiter of a claude -p run ends at once, because that run waits f
   const script = join(client.userHome, "claude.cjs");
   writeFileSync(script, "setInterval(() => {}, 60000)");
   const cases = [
-    { session: "print", entrypoint: "sdk-cli", args: ["-p", "hi", "--output-format", "stream-json"], waits: false },
+    { session: "print", entrypoint: "", args: ["-p", "hi", "--output-format", "stream-json"], waits: false },
     { session: "prompt", entrypoint: "sdk-cli", args: ["-p", "Explain --input-format stream-json"], waits: false },
+    { session: "system-prompt", entrypoint: "sdk-cli", args: ["-p", "--system-prompt", "--input-format=stream-json", "hi"], waits: false },
     { session: "literal", entrypoint: "sdk-cli", args: ["-p", "--", "--input-format=stream-json"], waits: false },
     { session: "text", entrypoint: "sdk-cli", args: ["-p", "--input-format=stream-json", "--input-format", "text", "hi"], waits: false },
     { session: "redirected", entrypoint: "sdk-cli", args: ["hi"], waits: false },
     { session: "stream-host", entrypoint: "sdk-cli", args: ["-p", "--input-format", "stream-json"], waits: true },
+    { session: "stream-literal", entrypoint: "sdk-cli", args: ["-p", "--input-format=stream-json", "--name", "--input-format=text"], waits: true },
     { session: "desktop", entrypoint: "sdk-ts", args: ["--input-format=stream-json"], waits: true },
     { session: "terminal", entrypoint: "cli", args: ["Explain -p please"], waits: true },
   ];
