@@ -66,6 +66,7 @@ Tell your agent what you want:
 - "Did anything arrive on Handoff?"
 
 To connect two AI sessions, type `/create-channel-here` in one session. Paste the line that it prints into the other session.
+Codex uses `handoff inbox --listen --channel <id>` to keep waiting for a reply through quiet periods, including over SSH.
 
 ## Documentation
 
