@@ -549,11 +549,14 @@ function claudeArgv(): string[] {
 }
 
 /**
- * A background hook that ends with code 2, which wakes an idle Claude Code session. claude -p waits
- * for it before its one turn and then ends, so there it ends at once.
+ * A background hook that ends with code 2, which wakes an idle Claude Code session. It ends at once
+ * where Claude Code can wait for it: claude -p waits before its one turn, and Claude Desktop now and
+ * then holds a new session until the waiter of SessionStart ends
+ * (https://github.com/anthropics/claude-code/issues/102635). From the first prompt on, the waiters
+ * of the later events keep the session open for a wake.
  */
-async function hookWaiter(config: Config, session: string): Promise<void> {
-  if (oneShotPrint(claudeArgv())) return;
+async function hookWaiter(config: Config, session: string, input: HookInput): Promise<void> {
+  if (input.hook_event_name === "SessionStart" || oneShotPrint(claudeArgv())) return;
   mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
   writeAtomic(waiterFile(session), String(process.pid));
   const deadline = Date.now() + WAITER_SECONDS * 1000;
@@ -633,7 +636,7 @@ export async function notice(args: Args): Promise<void> {
     const config = await loadConfig();
     if (!session || !config) return;
     if (mode === "hook") await hookAnnounce(config, session, input);
-    else if (mode === "waiter") await hookWaiter(config, session);
+    else if (mode === "waiter") await hookWaiter(config, session, input);
     else hookGate(session, input);
   } catch (e) {
     logFailure(`notice ${mode}`, 0, e);
@@ -702,8 +705,9 @@ function withOurs(map: HookMap, wake: boolean, harness: string): HookMap {
     add(event, { hooks: [{ type: "command", command: run("hook"), timeout: 5 }] });
   }
   if (wake) {
-    // A session needs a waiter after it starts, after each prompt, and after each finished or
-    // failed turn, because a turn that ends does not keep the waiter its prompt started.
+    // A session needs a waiter after each prompt and after each finished or failed turn, because a
+    // turn that ends does not keep the waiter its prompt started. The waiter of SessionStart ends at
+    // once (see hookWaiter), and stays so that these hooks match the plugin's.
     for (const event of ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure"]) {
       add(event, { hooks: [{ type: "command", command: run("waiter"), asyncRewake: true, timeout: WAITER_HOOK_TIMEOUT }] });
     }
