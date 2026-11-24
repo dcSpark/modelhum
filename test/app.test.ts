@@ -869,6 +869,16 @@ test("Welcome explains how to connect two AI chats and opens the guides", { skip
   assert.match(guides.text, /What do you want to do\?/);
 });
 
+test("Settings opens the Terms of Service and the Privacy Policy that are in legal/", { skip: onlyWithPictures }, async () => {
+  for (const [link, file] of [["Terms of Service", "terms-of-service.md"], ["Privacy Policy", "privacy-policy.md"]] as const) {
+    const title = /^# (.+)$/m.exec(readFileSync(join(import.meta.dirname, "../legal", file), "utf8"))?.[1];
+    assert.ok(title, `${file} has a title`);
+    const shown = await drawn(ana, anaToken(), `settings-${file.replace(".md", "")}`, "settings", ["show"], {}, [link]);
+    assert.ok(shown.text.includes(title), `${link} shows ${title}`);
+    assert.match(shown.text, /Made with love by Shinkai Foundation/);
+  }
+});
+
 test("the window draws each section, and the sign-in screen", { skip: onlyWithPictures }, async () => {
   for (const section of ["welcome", "how", "channels", "devices", "people", "settings"]) {
     const { code, err, picture, seen, text, nav } = await drawn(ana, anaToken(), `section-${section}`, section, ["show"]);
