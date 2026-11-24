@@ -779,7 +779,7 @@ test("settings: the switches change this computer through the client", { skip },
   for (const folder of [".claude", ".codex"]) mkdirSync(join(ana.userHome, folder), { recursive: true });
   const on = await press(ana, anaToken(), "hook", "codex", "on");
   assert.deepEqual(on.hooks, [{ program: "claude", on: false }, { program: "codex", on: true }]);
-  assert.match(on.notice, /Open Codex, run \/hooks/);
+  assert.match(on.notice, /desktop app, open a local Codex chat, then go to Settings > Hooks\. In a Codex terminal session, enter \/hooks\./);
   assert.deepEqual((await press(ana, anaToken(), "hook", "codex", "off")).hooks.map((h) => h.on), [false, false]);
   // Turning notices on starts no watcher: an AI's first message, or a channel that it opens or joins,
   // does. Turning the last ones off stops the one that runs.
@@ -811,9 +811,10 @@ test("settings: the switches change this computer through the client", { skip },
 });
 
 test("after an update, the app shows what the Handoff plugin asks of the person in Codex, until they close it", { skip }, async () => {
-  const review = "Codex asks for a new review of the plugin's hooks after each change to the plugin. Open Codex, run /hooks, and trust the two Handoff hooks again.";
-  writeFileSync(join(ana.home, "plugin-review"), `${review}\n`);
-  assert.equal((await press(ana, anaToken(), "show")).notice, review);
+  const oldReview = "Codex asks for a new review of the plugin's hooks after each change to the plugin. Open Codex, run /hooks, and trust the two Handoff hooks again.";
+  mkdirSync(ana.home, { recursive: true });
+  writeFileSync(join(ana.home, "plugin-review"), `${oldReview}\n`);
+  assert.match((await press(ana, anaToken(), "show")).notice, /desktop app, open a local Codex chat, then go to Settings > Hooks\. In a Codex terminal session, enter \/hooks\./);
   assert.equal((await press(ana, anaToken(), "close-notice")).notice, "");
   assert.equal(existsSync(join(ana.home, "plugin-review")), false);
   assert.equal((await press(ana, anaToken(), "show")).notice, "");
@@ -829,6 +830,10 @@ test("How To Use It lists the guides, and shows one step at a time with what to 
   const setUp = await drawn(ana, anaToken(), "how-set-up", "how", ["show"], {}, ["Set up Handoff"]);
   assert.match(setUp.text, /Step 1 of 5/);
   assert.match(setUp.text, /Set up Handoff for me\. Run `curl -fsSL \S+\/install\.sh \| sh`/, "the first step gives the relay's install line");
+
+  const hooks = await drawn(ana, anaToken(), "how-codex-hooks", "how", ["show"], {}, ["Set up Handoff", "Next", "Next", "Next"]);
+  assert.match(hooks.text, /desktop app, open a local Codex chat, then go to Settings > Hooks\. In a Codex terminal session, enter \/hooks\./);
+  assert.doesNotMatch(hooks.text, /^\/hooks$/m, "the desktop guide has no command to copy into a chat");
 
   const linked = await drawn(ana, anaToken(), "how-link", "how", ["show"], {}, ["Make two AIs talk"]);
   assert.ok(linked.text.includes("/create-channel-here"), "making two AIs talk starts with /create-channel-here");

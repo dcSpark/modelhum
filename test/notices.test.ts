@@ -393,7 +393,7 @@ test("notices on adds hooks to the agents' settings without touching the rest, a
   // starts: send and connect-to-channel start it.
   const installed = await nora.ok(["notices", "on"]);
   assert.match(installed, /^Claude Code: notices are on in \S+\.\nSessions hear about new messages when they start and at each prompt\.\nAn idle session wakes when a message arrives\.\n\n/);
-  assert.match(installed, /\n\nCodex: notices are on in \S+\.\nSessions hear about new messages when they start and at each prompt\.\nCodex runs new or changed hooks only after you review them\.\n\nTo trust the two Handoff hooks, run in Codex:\n {2}\/hooks\n\n/);
+  assert.match(installed, /\n\nCodex: notices are on in \S+\.\nSessions hear about new messages when they start and at each prompt\.\n\nReview the two Handoff hooks and trust the ones you want to use\.\n\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\.\n- In a Codex terminal session, enter:\n {2}\/hooks\n\n/);
   assert.doesNotMatch(installed, /watcher/i);
   assert.equal(existsSync(definitionOf(nora.userHome)), false);
   assert.match(installed, /\n\nNew sessions get notices\.\nSessions that are open now keep their old settings\.\n\nTo turn notices off, run:\n {2}handoff notices off\n$/);

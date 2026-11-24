@@ -10,6 +10,7 @@
 // Nothing here draws, and nothing here knows the program around the window: that is Backend. So
 // the tests run this file as it is, in Node, with a stand-in for that program.
 
+import { CODEX_HOOK_REVIEW } from "../../client/src/codex-hook-review.ts";
 import type { AppEvent, Backend, Launch, Output, Platform, Tray, TrayDot, TrayRow } from "./backend.ts";
 import { ClerkSignIn } from "./signin.ts";
 import {
@@ -1851,7 +1852,7 @@ export class AppModel {
   async setHook(hook: Hook, on: boolean): Promise<void> {
     await this.runClient(["notices", on ? "on" : "off", "--only", hook.program]);
     if (!on) return;
-    if (hook.program === "codex") this.set({ notice: "Codex runs new or changed hooks only after you review them. Open Codex, run /hooks, and trust the two Handoff hooks." });
+    if (hook.program === "codex") this.set({ notice: CODEX_HOOK_REVIEW });
     await this.backend.askForNotices();
     this.set({ noticesOff: await this.backend.noticesOff() });
   }

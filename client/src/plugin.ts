@@ -11,6 +11,7 @@ import { join, resolve } from "node:path";
 import { claudeDir, claudeInstalledVersion, claudeMarketplace, claudePlugin, runsShHooks, tidyClaudeSkills } from "./claude.ts";
 import { cachedVersions, codexHome, codexMarketplace, codexPlugin, findCommand, MARKETPLACE, PLUGIN_KEY, runCodex as runProgram, sameFolder } from "./codex.ts";
 import { Exit, EXIT, flag, harness, home, only, out, PROGRAMS, putSkills, writeAtomic, type Args } from "./lib.ts";
+import { CODEX_HOOK_REVIEW, CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
 import { dropHooksOf } from "./notices.ts";
 
 export const pluginCopy = () => join(home(), "plugin");
@@ -20,7 +21,7 @@ const reviewNote = () => join(home(), "plugin-review");
 /** What the person still has to do in Codex after the plugin changed, for the Handoff app, until it is dismissed. */
 export function pluginReview(): string | null {
   try {
-    return readFileSync(reviewNote(), "utf8").trim() || null;
+    return readFileSync(reviewNote(), "utf8").trim() ? CODEX_HOOK_REVIEW : null;
   } catch {
     return null;
   }
@@ -161,13 +162,10 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
     !before?.enabled ? "It gives Codex the Handoff skills, and two hooks that tell a session about new messages when it starts and at each prompt." : "",
     hooks ? `Removed the Handoff hooks from ${hooks}, because the plugin has the same hooks.` : "",
   ]);
-  // The Handoff app shows the review as one line, also after it reopens from an update.
-  if (!before?.enabled || hooks) {
-    out("\nNew Codex sessions get the plugin.\nCodex runs the plugin's hooks only after you review them.\n\nTo trust the two Handoff hooks, run in Codex:\n  /hooks");
-    writeAtomic(reviewNote(), "Codex runs the plugin's hooks only after you review them. Open Codex, run /hooks, and trust the two Handoff hooks.\n");
-  } else if (changed) {
-    out("\nCodex asks for a new review of the plugin's hooks after each change to the plugin.\n\nTo trust the two Handoff hooks again, run in Codex:\n  /hooks");
-    writeAtomic(reviewNote(), "Codex asks for a new review of the plugin's hooks after each change to the plugin. Open Codex, run /hooks, and trust the two Handoff hooks again.\n");
+  if (!before?.enabled || hooks || changed) {
+    if (!before?.enabled || hooks) out("\nNew Codex sessions get the plugin.");
+    out(`\n${CODEX_HOOK_REVIEW_CLI}`);
+    writeAtomic(reviewNote(), `${CODEX_HOOK_REVIEW}\n`);
   }
   return true;
 }
