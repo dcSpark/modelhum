@@ -869,6 +869,14 @@ test("Welcome explains how to connect two AI chats and opens the guides", { skip
   assert.match(guides.text, /What do you want to do\?/);
 });
 
+test("Welcome opens the FAQ that is in app/src/faq.md", { skip: onlyWithPictures }, async () => {
+  const title = /^# (.+)$/m.exec(readFileSync(join(import.meta.dirname, "../app/src/faq.md"), "utf8"))?.[1];
+  assert.ok(title, "faq.md has a title");
+  const shown = await drawn(ana, anaToken(), "welcome-faq", "welcome", ["show"], {}, ["Read the FAQ"]);
+  assert.ok(shown.text.includes(title), `Read the FAQ shows ${title}`);
+  assert.match(shown.text, /Open the guides/, "the guides stay one press away");
+});
+
 test("Settings opens the Terms of Service and the Privacy Policy that are in legal/", { skip: onlyWithPictures }, async () => {
   for (const [link, file] of [["Terms of Service", "terms-of-service.md"], ["Privacy Policy", "privacy-policy.md"]] as const) {
     const title = /^# (.+)$/m.exec(readFileSync(join(import.meta.dirname, "../legal", file), "utf8"))?.[1];

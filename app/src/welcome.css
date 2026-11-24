@@ -200,11 +200,15 @@
   overflow-wrap: anywhere;
 }
 
-.button.quiet.welcome-guides {
+.row.welcome-actions {
+  justify-content: center;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.button.quiet.welcome-action {
   gap: 8px;
-  width: fit-content;
   min-height: 38px;
-  margin: 20px auto 0;
   padding: 8px 15px;
   font-size: 14px;
 }
