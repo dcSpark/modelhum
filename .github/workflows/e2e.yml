@@ -3,10 +3,12 @@ name: E2E
 # Installs a published release on a Linux runner as a person would, with the Claude Code and
 # Codex CLIs there, against a relay of the job's own. A Claude Code session then opens a
 # channel, a Codex session connects to it, and each sends the other a code that only Handoff
-# carries: test/claude-codex.e2e.ts. Release runs it after it publishes, and puts the release on
-# R2, where installs and updates get it, only when it passes. A pull request that changes the
-# test runs it against a build of that pull request, with the version 0.0.0-pr<number>. To run it
-# by hand for a release:
+# carries. The test is test/claude-codex.test.ts, which node --test runs with the release's tag,
+# its folder, and the folder for the transcripts in HANDOFF_E2E_TAG, HANDOFF_E2E_RELEASE, and
+# HANDOFF_E2E_TRANSCRIPTS. Without HANDOFF_E2E_RELEASE, as in CI, it skips the run. Release runs
+# this workflow after it publishes, and puts the release on R2, where installs and updates get
+# it, only when it passes. A pull request that changes the test runs it against a build of that
+# pull request, with the version 0.0.0-pr<number>. To run it by hand for a release:
 #
 #   gh workflow run E2E -f tag=v0.22.0
 #
@@ -27,7 +29,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/e2e.yml
-      - test/claude-codex.e2e.ts
+      - test/claude-codex.test.ts
 
 permissions:
   contents: read
@@ -115,10 +117,13 @@ jobs:
           "$RUNNER_TEMP/agents/bin/codex" --version
       - name: Have Claude Code and Codex talk through the release
         env:
+          HANDOFF_E2E_TAG: ${{ env.TAG }}
+          HANDOFF_E2E_RELEASE: ${{ env.RELEASE }}
+          HANDOFF_E2E_TRANSCRIPTS: ${{ runner.temp }}/transcripts
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           TMPDIR: ${{ runner.temp }}
-        run: node test/claude-codex.e2e.ts "$TAG" "$RELEASE" "$RUNNER_TEMP/transcripts"
+        run: node --test --test-reporter=spec test/claude-codex.test.ts
       - uses: actions/upload-artifact@v7
         if: always()
         with:
