@@ -37,7 +37,9 @@ import {
 import { SignInSheet } from "./signin-view.tsx";
 import type { JoinRequest, Person } from "./types.ts";
 import { BrandMark, Card, ComputerMark, CopyBox, Drawn, Empty, Icon, Menu, MiddleCut, Page, Pill, Question, Sheet, Spinner, StepNumber, Switch, useModel, VerifiedMark, VersionLabel, WorksWith } from "./ui.tsx";
-import { LegalSheet, type LegalDocument } from "./legal-view.tsx";
+import privacy from "../../legal/privacy-policy.md" with { type: "text" };
+import terms from "../../legal/terms-of-service.md" with { type: "text" };
+import { MarkdownSheet } from "./markdown-view.tsx";
 import { Welcome } from "./welcome-view.tsx";
 
 export function Root() {
@@ -1142,13 +1144,16 @@ function CodeField() {
 
 // ---- settings ---------------------------------------------------------------------------------
 
+/** The documents that Settings links to. Their text is in legal/, built into the app. */
+const LEGAL = { terms, privacy } as const;
+
 function Settings() {
   const { model, state } = useModel();
   const platform = model.platform;
   const status = state.status;
   const update = state.update;
   const [restoring, setRestoring] = useState(false);
-  const [reading, setReading] = useState<LegalDocument | null>(null);
+  const [reading, setReading] = useState<keyof typeof LEGAL | null>(null);
   return (
     <Page title="Settings">
       {state.clientProblem && (
@@ -1282,7 +1287,7 @@ function Settings() {
           Privacy Policy
         </button>
       </div>
-      {reading && <LegalSheet which={reading} close={() => setReading(null)} />}
+      {reading && <MarkdownSheet markdown={LEGAL[reading]} close={() => setReading(null)} />}
       {restoring && (
         <Question
           title={`Restore ${here(platform)} to factory settings?`}
