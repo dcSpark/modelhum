@@ -47,7 +47,7 @@ export function sentryAddress(environment: NodeJS.ProcessEnv = process.env, buil
   return { dsn: null, said: "none, because HANDOFF_SENTRY_DSN is not off or a local address" };
 }
 
-const TRACE_RATES: Record<string, number> = { notice: 0, watch: 0, version: 0, help: 0, analytics: 0, status: 0.01, channels: 0.01, inbox: 0.01 };
+const TRACE_RATES: Record<string, number> = { notice: 0, watch: 0, version: 0, help: 0, analytics: 0, status: 0, channels: 0.01, inbox: 0.01 };
 const TRACE_RATE = 0.1;
 const FLUSH_MS = 500;
 const EXIT_MS = 800;
