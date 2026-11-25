@@ -67,7 +67,7 @@ import {
   type Party,
   type Stored,
 } from "./lib.ts";
-import { analytics } from "./analytics.ts";
+import { analytics, analyticsNotice } from "./analytics.ts";
 import { menu, status } from "./menu.ts";
 import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
 import { plugin } from "./plugin.ts";
@@ -1450,7 +1450,7 @@ async function main(argv: string[]): Promise<void> {
   }
   if (!command || command === "help" || flag(args, "help") === "true") return out(HELP);
   switch (command) {
-    case "setup": return setup(args);
+    case "setup": return setup(args).then(analyticsNotice);
     case "agents": return agents(args);
     case "devices": return devices(args);
     case "default": return setDefault(args);

@@ -23,3 +23,8 @@ export function analytics(args: Args): void {
   }
   out(analyticsOn(home()) ? ON : OFF);
 }
+
+/** The end of a successful handoff setup, while analytics is on. */
+export function analyticsNotice(): void {
+  if (analyticsOn(home())) out("\nHandoff sends error reports, timings and log lines to its makers.\nTo turn this off, run:\n  handoff analytics off");
+}

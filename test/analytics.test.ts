@@ -88,6 +88,19 @@ test("handoff analytics takes on, off or nothing", async () => {
   assert.equal(existsSync(join(cid.home, "analytics.json")), false);
 });
 
+test("a successful handoff setup ends with the notice while analytics is on, and a failed one does not", async () => {
+  const fay = machine("fay");
+  const failed = await fay.run(["setup", "--email", "not an email"]);
+  assert.notEqual(failed.code, 0);
+  assert.doesNotMatch(failed.stdout + failed.stderr, /analytics/);
+
+  assert.match(await fay.ok(["setup", "--email", "fay@acme.test", "--name", "Fay"]), /\n\nHandoff sends error reports, timings and log lines to its makers\.\nTo turn this off, run:\n {2}handoff analytics off\n$/);
+
+  const gil = machine("gil");
+  await gil.ok(["analytics", "off"]);
+  assert.doesNotMatch(await gil.ok(["setup", "--email", "gil@acme.test", "--name", "Gil"]), /analytics/);
+});
+
 test("handoff status and handoff logs show the choice", async () => {
   const dee = machine("dee");
   await dee.ok(["setup", "--email", "dee@acme.test", "--name", "Dee"]);
