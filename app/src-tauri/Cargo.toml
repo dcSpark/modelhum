@@ -44,5 +44,9 @@ winreg = "0.55"
 opt-level = "s"
 lto = true
 codegen-units = 1
+# Sentry names the functions, files and lines of the program's frames from this debug information.
+# It goes into a file next to the program, which build-app.sh puts in outdir/symbols.
+debug = "line-tables-only"
+split-debuginfo = "packed"
 strip = true
 panic = "abort"

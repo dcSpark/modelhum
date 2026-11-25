@@ -9,6 +9,10 @@
 #   macOS    Handoff.app
 #   Linux    Handoff.AppImage, and next to it Handoff, the program itself, which the tests run
 #   Windows  Handoff.exe
+#
+# For Sentry, and not in the app: outdir/symbols holds the program's debug information, and
+# outdir/sourcemaps the window's scripts with their source maps.
+#
 # HANDOFF_VERSION and HANDOFF_DEFAULT_RELAY are built into the app when set. CARGO_TARGET_DIR,
 # when set, is where Rust builds, as an absolute path.
 #
@@ -62,25 +66,46 @@ case "$version" in
   *) short=0.0.0 ;;
 esac
 
-# What each system's installer takes: an app bundle, an AppImage, or the program as it is.
+# What each system's installer takes: an app bundle, an AppImage, or the program as it is. The
+# AppImage is made below, after the program's debug information is copied out of it.
 case "$os" in
   darwin) set -- --bundles app ;;
-  linux) set -- --bundles appimage ;;
-  windows) set -- --no-bundle ;;
+  linux | windows) set -- --no-bundle ;;
 esac
 # Windows without Windows: cargo-xwin brings Microsoft's libraries, and LLVM links with them.
 if [ "$os" = windows ] && [ "$host" != windows ]; then set -- "$@" --runner cargo-xwin; fi
+# On Linux, "packed" in Cargo.toml keeps the line tables in the program, and strip removes them.
+# So there the program keeps all its debug information, and objcopy copies it into a file of its
+# own below, as Sentry says: https://docs.sentry.io/platforms/native/data-management/debug-files/file-formats/
+if [ "$os" = linux ]; then export CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=off CARGO_PROFILE_RELEASE_STRIP=none; fi
 
 (
   cd app
   if [ ! -d node_modules ]; then npm ci; fi
   # The window: app/src, bundled into app/dist.
-  npm run build
+  npm run build -- --sourcemap=linked
+)
+# Tauri puts every file of app/dist into the program, so the source maps leave it first.
+rm -rf "$out/sourcemaps" "$out/symbols"
+mkdir -p "$out/sourcemaps" "$out/symbols"
+mv app/dist/*.map "$out/sourcemaps/"
+cp app/dist/*.js "$out/sourcemaps/"
+(
+  cd app
   # The program around it. HANDOFF_VERSION and HANDOFF_DEFAULT_RELAY reach it through the environment.
   HANDOFF_VERSION="$version" HANDOFF_DEFAULT_RELAY="$relay" npx tauri build --target "$triple" --config "{\"version\":\"$short\"}" "$@"
 )
 built="${CARGO_TARGET_DIR:-app/src-tauri/target}/$triple/release"
-mkdir -p "$out"
+
+case "$os" in
+  darwin) cp -RL "$built/handoff-app.dSYM" "$out/symbols/" ;;
+  linux)
+    objcopy --only-keep-debug --compress-debug-sections=zlib "$built/Handoff" "$out/symbols/Handoff.debug"
+    objcopy --strip-all "$built/Handoff"
+    (cd app && npx tauri bundle --target "$triple" --config "{\"version\":\"$short\"}" --bundles appimage)
+    ;;
+  windows) cp "$built"/*.pdb "$out/symbols/" ;;
+esac
 
 case "$os" in
   darwin)
