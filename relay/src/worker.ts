@@ -3,14 +3,17 @@ import installScript from "../../install.sh";
 import windowsInstallScript from "../../install.ps1";
 import { clerkFromPublishableKey } from "./clerk.ts";
 import {
-  internalError, LIMITS, pathOf, SOCKET_PATH, socketRefusal, type AccountId, type ChannelChange, type Delivery, type Directory, type Copy, type Mailbox,
-  type Mailboxes, type Outgoing, type Receipt, type Sql, type SqlValue, type Watcher, type Watchers,
+  internalError, LIMITS, pathOf, reportInternalErrorsTo, SOCKET_PATH, socketRefusal, type AccountId, type ChannelChange, type Delivery, type Directory, type Copy,
+  type Mailbox, type Mailboxes, type Outgoing, type Receipt, type Sql, type SqlValue, type Watcher, type Watchers,
 } from "./core.ts";
 import { createDirectory, prepareDirectory } from "./directory.ts";
 import { serveDownload, type FileStore } from "./downloads.ts";
 import { createEdge, type Edge } from "./edge.ts";
 import { createMailboxes, type MailboxStore } from "./mailbox.ts";
 import { eachMovedOnce, moveMailbox, movedFirst, moveSome, storedMailboxes, type MoveCursor, type StoredMailboxes, type StoredRows } from "./move.ts";
+import { captureInternal, withSentry, withSentryObject, type SentryEnv } from "./sentry.ts";
+
+reportInternalErrorsTo(captureInternal);
 
 interface DirectoryCalls extends StoredMailboxes {
   fetch(request: Request): Promise<Response>;
@@ -23,14 +26,13 @@ interface MailboxCalls extends Omit<Mailbox, "watch"> {
   move(): Promise<void>;
 }
 
-interface Env {
+interface Env extends SentryEnv {
   RELAY: DurableObjectNamespace<DirectoryCalls>;
   MAILBOX: DurableObjectNamespace<MailboxCalls>;
   DOWNLOADS?: R2Bucket;
   HANDOFF_JOIN_CODE?: string;
   HANDOFF_PUBLIC_URL?: string;
   HANDOFF_INSTALL_COMMAND?: string;
-  HANDOFF_RELAY_VERSION?: string;
   HANDOFF_CLERK_PUBLISHABLE_KEY?: string;
   HANDOFF_CLERK_AUDIENCE?: string;
 }
@@ -80,7 +82,7 @@ function mailboxObjects(env: Env): Mailboxes {
   };
 }
 
-export class RelayObject extends DurableObject<Env> implements DirectoryCalls {
+class RelayObjectBase extends DurableObject<Env> implements DirectoryCalls {
   private directory!: ReturnType<typeof createDirectory>;
   private stored!: StoredRows;
 
@@ -161,7 +163,7 @@ function hibernating(ctx: DurableObjectState): Watchers {
   };
 }
 
-export class MailboxObject extends DurableObject<Env> implements MailboxCalls {
+class MailboxObjectBase extends DurableObject<Env> implements MailboxCalls {
   private readonly account: AccountId;
   private readonly store: MailboxStore;
   private readonly mailbox: Mailbox;
@@ -271,6 +273,9 @@ export class MailboxObject extends DurableObject<Env> implements MailboxCalls {
   }
 }
 
+export const RelayObject = withSentryObject(RelayObjectBase);
+export const MailboxObject = withSentryObject(MailboxObjectBase);
+
 function bucketStore(bucket: R2Bucket): FileStore {
   return {
     async get(key, withBody) {
@@ -301,7 +306,7 @@ async function refusedSocket(response: Response): Promise<Response> {
   return new Response(null, { status: 101, webSocket: client });
 }
 
-export default {
+export default withSentry({
   async scheduled(_event: unknown, env: Env): Promise<void> {
     await directoryOf(env).cleanup();
   },
@@ -315,4 +320,4 @@ export default {
     const response = await edgeOf(env).watch(request);
     return response.status === 101 ? response : refusedSocket(response);
   },
-};
+});
