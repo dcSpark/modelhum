@@ -14,6 +14,7 @@ import type { Backend } from "./backend.ts";
 import { bridgeBackend } from "./bridge.ts";
 import { AppModel } from "./model.ts";
 import { ending, perform, seen } from "./perform.ts";
+import { watchForProblems } from "./problems.ts";
 import { tauriBackend } from "./tauri.ts";
 import { ModelProvider } from "./ui.tsx";
 import { Root } from "./views.tsx";
@@ -37,6 +38,7 @@ function backend(): Backend {
 /** Starts the window. A function of its own, because an older web view does not wait at the top of a file. */
 async function start(): Promise<void> {
   const around = backend();
+  watchForProblems(around);
   // Known before the first drawing, because only macOS draws the window's buttons over the content.
   document.documentElement.dataset.platform = (await around.launch()).platform;
   const model = new AppModel(around);

@@ -77,6 +77,17 @@ export type AppEvent =
   /** A sign-in service came back to the app, with the address it came back on. */
   | { kind: "callback"; url: string };
 
+/**
+ * A problem in the window that nothing there caught: an error, also one in drawing, which React
+ * passes to the window's `error` event, or a promise that failed with nothing waiting for it.
+ */
+export interface WindowProblem {
+  kind: "error" | "rejection";
+  name: string;
+  message: string;
+  stack: string;
+}
+
 export interface Backend {
   launch(): Promise<Launch>;
   /** Runs the handoff client on this computer. With onlyFiles, a service is written or removed and not started or stopped. */
@@ -97,6 +108,8 @@ export interface Backend {
   reveal(path: string): Promise<void>;
   /** Writes a line to app.log. */
   log(line: string): Promise<void>;
+  /** Writes the problem to app.log, and sends it to Sentry when the app has an address and analytics is on. */
+  report(problem: WindowProblem): Promise<void>;
   /** Writes app-state.json: what the app last knew. */
   saveState(state: Record<string, unknown>): Promise<void>;
   /** Sets what the tray shows. */

@@ -18,7 +18,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFil
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, normalize, sep } from "node:path";
-import type { Backend, HttpAnswer, Launch, Output, Platform, Tray } from "../app/src/backend.ts";
+import type { Backend, HttpAnswer, Launch, Output, Platform, Tray, WindowProblem } from "../app/src/backend.ts";
 import { AppModel } from "../app/src/model.ts";
 import { runOnce, type Performed } from "../app/src/perform.ts";
 import { signedIn } from "./fake-clerk.ts";
@@ -120,6 +120,8 @@ export interface Instead {
   builtInRelay?: string;
   /** Each tray that the app sets, newest last. */
   trays?: Tray[];
+  /** Each problem that the window reports, newest last. */
+  problems?: WindowProblem[];
 }
 
 /** The stand-in: the real client and the real relay, in the environment of one of a test's machines. */
@@ -127,6 +129,10 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
   const home = env.HANDOFF_HOME ?? join(env.HOME ?? "", ".handoff");
   const logs = join(home, "logs");
   const command = env.HANDOFF_BIN ? env.HANDOFF_BIN.split("\n") : [join(home, "bin", process.platform === "win32" ? "handoff.exe" : "handoff")];
+  const log = (line: string) => {
+    mkdirSync(logs, { recursive: true });
+    appendFileSync(join(logs, "app.log"), `${new Date().toISOString()} ${line.replace(/\s*\n\s*/g, " ")}\n`);
+  };
   return {
     async launch() {
       return {
@@ -173,8 +179,11 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
     },
     async reveal() {},
     async log(line) {
-      mkdirSync(logs, { recursive: true });
-      appendFileSync(join(logs, "app.log"), `${new Date().toISOString()} ${line.replace(/\s*\n\s*/g, " ")}\n`);
+      log(line);
+    },
+    async report(problem) {
+      instead.problems?.push(problem);
+      log(`window ${problem.kind}: ${problem.name}: ${problem.message}`.slice(0, 500));
     },
     async saveState(state) {
       mkdirSync(logs, { recursive: true });
