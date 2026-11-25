@@ -69,3 +69,44 @@ test("for an error about one mailbox, the printed line names the account and the
   assert.deepEqual(reported.map(({ where }) => where), ["a mailbox did not move"]);
   assert.equal((reported[0]!.error as Error).message, FAULT);
 });
+
+const OUTBOX_TARGETS = "SELECT DISTINCT target FROM outbox WHERE owner = ?";
+
+/** A relay whose first send of copies fails, as it starts, because the store cannot list the outbox. */
+function relayWhoseCopiesFail(waitUntil?: (work: Promise<unknown>) => void) {
+  const sql = sqliteSql(":memory:");
+  const all = <T>(query: string, ...params: SqlValue[]): T[] => {
+    if (query === OUTBOX_TARGETS) throw new Error(FAULT);
+    return sql.all<T>(query, ...params);
+  };
+  return localRelay({ sql: { ...sql, all }, ...(waitUntil ? { waitUntil } : {}) });
+}
+
+test("on the Worker, a failed send of copies after an answer is reported, and the work that the host keeps still rejects with it", async (t) => {
+  const printed = t.mock.method(console, "error", () => {});
+  const reported: { error: unknown; where: string }[] = [];
+  reportInternalErrorsTo((error, where) => reported.push({ error, where }));
+  t.after(() => reportInternalErrorsTo(() => {}));
+  const kept: Promise<unknown>[] = [];
+
+  relayWhoseCopiesFail((work) => void kept.push(work));
+
+  assert.equal(kept.length, 1);
+  await assert.rejects(kept[0]!, (e: unknown) => e === reported[0]?.error && (e as Error).message === FAULT);
+  assert.deepEqual(reported.map(({ where }) => where), ["the copies that go after an answer were not sent"]);
+  assert.deepEqual(printed.mock.calls.map((call) => call.arguments), [["relay: the copies that go after an answer were not sent:", FAULT]]);
+});
+
+test("on Node, a failed send of copies after an answer is printed, and nothing rejects", async (t) => {
+  const printed = t.mock.method(console, "error", () => {});
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => void unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  t.after(() => process.off("unhandledRejection", onUnhandled));
+
+  relayWhoseCopiesFail();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.deepEqual(unhandled, []);
+  assert.deepEqual(printed.mock.calls.map((call) => call.arguments), [["relay: the copies that go after an answer were not sent:", FAULT]]);
+});

@@ -1590,8 +1590,14 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     throw new HttpError(404, "not_found");
   }
 
-  const keep = opts.waitUntil ?? (() => {});
-  const waitUntil = (work: Promise<unknown>) => keep(work.catch((e: unknown) => internalError("the copies that go after an answer were not sent", e)));
+  const notSent = (e: unknown) => internalError("the copies that go after an answer were not sent", e);
+  const keep = opts.waitUntil;
+  const waitUntil = keep
+    ? (work: Promise<unknown>) => keep(work.catch((e: unknown) => {
+      notSent(e);
+      throw e;
+    }))
+    : (work: Promise<unknown>) => void work.catch(notSent);
 
   sql.tx(() => {
     for (const { id } of sql.all<{ id: string }>("SELECT id FROM accounts WHERE id NOT IN (SELECT account FROM copy_versions)")) queueNewCopies([id], { others: false });
