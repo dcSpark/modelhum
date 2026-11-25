@@ -8,11 +8,13 @@
 #
 # target is linux-x64 or linux-arm64, which is this machine's processor, or windows-x64 or
 # windows-arm64, which Linux builds with cargo-xwin. The app lands in outdir (default dist) as
-# build-app.sh puts it there. HANDOFF_VERSION and HANDOFF_DEFAULT_RELAY are passed on.
+# build-app.sh puts it there. HANDOFF_VERSION, HANDOFF_DEFAULT_RELAY and HANDOFF_APP_SENTRY_DSN
+# are passed on.
 #
 # --run runs a command in the same container instead, in a copy of the repository, such as the
-# app's tests against what was built. HANDOFF_APP_TESTS, HANDOFF_APP and HANDOFF_SCREENSHOTS are
-# passed on, and the copy's dist folder comes back into this one's afterwards.
+# app's tests against what was built. HANDOFF_APP_TESTS, HANDOFF_APP, HANDOFF_SCREENSHOTS and
+# HANDOFF_SENTRY_DSN are passed on, and the copy's dist folder comes back into this one's
+# afterwards.
 #
 # The repository goes into the container with docker cp, and dist comes back the same way, not
 # through a shared folder: Docker can run on another machine than this script, as it does for a
@@ -87,9 +89,11 @@ docker create --init --name "$run" --workdir /work \
   --env npm_config_cache=/cache/npm \
   --env HANDOFF_VERSION \
   --env HANDOFF_DEFAULT_RELAY \
+  --env HANDOFF_APP_SENTRY_DSN \
   --env HANDOFF_APP_TESTS \
   --env HANDOFF_APP \
   --env HANDOFF_SCREENSHOTS \
+  --env HANDOFF_SENTRY_DSN \
   --entrypoint sh \
   "$image" -c 'mkdir -p "$HOME" && exec "$@"' sh "$@" > /dev/null
 # The repository, without git's folder and what is installed or built in it, which the container

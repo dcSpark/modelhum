@@ -54,6 +54,14 @@ on:
         description: The relay built in as the default one. Without one, the one that the source names
         type: string
         default: ""
+      client-dsn:
+        description: The Sentry DSN for the client's build, given to it as HANDOFF_CLIENT_SENTRY_DSN. Without one, the client has no Sentry address
+        type: string
+        default: ""
+      app-dsn:
+        description: The Sentry DSN for the app's build, given to it as HANDOFF_APP_SENTRY_DSN. Without one, the app has no Sentry address
+        type: string
+        default: ""
       sign:
         description: Sign the macOS app and client with the Developer ID and have Apple notarize them, and sign the Windows app and client with the EV certificate, when the repository has each certificate
         type: boolean
@@ -73,6 +81,11 @@ permissions:
   contents: read
   id-token: write
 
+# What this workflow runs, the release's own tests too, sends nothing to Sentry. The tests set it
+# again for each program that they start, and app/build/container.sh passes it into the container.
+env:
+  HANDOFF_SENTRY_DSN: "off"
+
 jobs:
   build:
     name: ${{ matrix.target }}
@@ -91,6 +104,8 @@ jobs:
       TARGET: ${{ matrix.target }}
       HANDOFF_VERSION: ${{ inputs.version }}
       HANDOFF_DEFAULT_RELAY: ${{ inputs.relay }}
+      HANDOFF_CLIENT_SENTRY_DSN: ${{ inputs.client-dsn }}
+      HANDOFF_APP_SENTRY_DSN: ${{ inputs.app-dsn }}
       # "yes" when this is the macOS app, signing was asked for, and the repository has the Apple certificate.
       APPLE_SIGNING: ${{ inputs.sign && startsWith(matrix.target, 'darwin-') && secrets.APPLE_CERTIFICATE != '' && 'yes' || 'no' }}
       # "yes" when this is the Windows app, signing was asked for, and the repository has the EV certificate.

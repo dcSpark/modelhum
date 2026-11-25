@@ -13,6 +13,11 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Nothing that CI runs sends to Sentry. test/harness.ts sets it again for each client that a test
+# starts, because the harness gives a client no variable of this job.
+env:
+  HANDOFF_SENTRY_DSN: "off"
+
 jobs:
   # Which jobs this run needs, from the files that its commits touch. The rules are in
   # .github/scripts/changed-areas.sh: a change to a document or to another workflow needs none, a
