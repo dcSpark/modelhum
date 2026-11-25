@@ -541,7 +541,7 @@ test("A-13: a computer joins only when the person approves it on the machine tha
       here,
       /\n\nThat machine becomes a device named after the computer\.\nIt then asks to join, and waits until you approve it\.\nEach AI on it then runs handoff agents add, with no approval\.\nGive the line only to that machine\.\nThe line works once, until \d{4}-\d\d-\d\d \d\d:\d\d UTC\.\n\nWhen it asks, approve it in the Handoff app, or here with:\n {2}handoff agents joins\n {2}handoff agents approve <join-id>\n$/,
     );
-    assert.match(await hal.ok(["setup", "--invite", tokenIn(here)], undefined, { CODEX_THREAD_ID: "t" }), /Added the agent hal@acme\.test\/hal\/codex\.[\s\S]*\nCancelled the invite, because this machine did not need it\.\n\nHandoff sends error reports, timings and log lines to its makers\.\nTo turn this off, run:\n {2}handoff analytics off\n$/);
+    assert.match(await hal.ok(["setup", "--invite", tokenIn(here)], undefined, { CODEX_THREAD_ID: "t" }), /Added the agent hal@acme\.test\/hal\/codex\.[\s\S]*\nCancelled the invite, because this machine did not need it\.\n$/);
     assert.match(await hal.ok(["agents", "invites"]), /^No invites are waiting\.\n$/);
     const lasting = await ana.ok(["agents", "invite", "--expires", "never"]);
     assert.match(lasting, /\nThe line works once, and it does not expire\.\nTo cancel it, run:\n {2}handoff agents invites cancel [0-9a-f]{8}\n\nWhen it asks/);
