@@ -26,7 +26,7 @@ after(() => rmSync(scratch, { recursive: true, force: true }));
 test("the ingest keeps each envelope that is posted to it, also a compressed one, and HANDOFF_SENTRY_DSN takes its DSN", async () => {
   const ingest = await startIngest();
   try {
-    assert.equal(sentryAddress(ingest.dsn).dsn, ingest.dsn);
+    assert.equal(sentryAddress({ HANDOFF_SENTRY_DSN: ingest.dsn }).dsn, ingest.dsn);
     assert.equal((await post(ingest.dsn, ENVELOPE)).status, 200);
     assert.equal((await post(ingest.dsn, Uint8Array.from(gzipSync(ENVELOPE)), { "content-encoding": "gzip" })).status, 200);
     assert.equal((await fetch(`${new URL(ingest.dsn).origin}/api/1/store/`, { method: "POST", body: "{}" })).status, 404);

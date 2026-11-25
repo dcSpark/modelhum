@@ -35,7 +35,8 @@ function localIngest(dsn: string): URL | null {
   return local ? url : null;
 }
 
-export function sentryAddress(variable = process.env.HANDOFF_SENTRY_DSN, builtIn = BUILT_IN_DSN): { dsn: string | null; said: string } {
+export function sentryAddress(environment: NodeJS.ProcessEnv = process.env, builtIn = BUILT_IN_DSN): { dsn: string | null; said: string } {
+  const variable = environment.HANDOFF_SENTRY_DSN;
   if (variable === undefined) return builtIn === null ? { dsn: null, said: "none in this build" } : { dsn: builtIn, said: `${URL.parse(builtIn)?.host ?? "not a URL"}, built in` };
   if (variable === "off") return { dsn: null, said: "none, because HANDOFF_SENTRY_DSN is off" };
   const local = localIngest(variable);

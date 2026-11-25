@@ -18,7 +18,7 @@ const cases = JSON.parse(readFileSync(join(import.meta.dirname, "sentry-dsn-case
 
 for (const c of cases) {
   test(`HANDOFF_SENTRY_DSN: ${c.name}`, () => {
-    assert.equal(sentryAddress(c.variable ?? undefined, c.builtIn).dsn, c.dsn);
+    assert.equal(sentryAddress(c.variable === null ? {} : { HANDOFF_SENTRY_DSN: c.variable }, c.builtIn).dsn, c.dsn);
   });
 }
 
@@ -27,7 +27,7 @@ test("the cases with no HANDOFF_SENTRY_DSN do not read the test runner's own HAN
   process.env.HANDOFF_SENTRY_DSN = "off";
   try {
     for (const c of cases.filter((c) => c.variable === null)) {
-      assert.equal(sentryAddress(undefined, c.builtIn).dsn, c.dsn, c.name);
+      assert.equal(sentryAddress({}, c.builtIn).dsn, c.dsn, c.name);
     }
   } finally {
     if (runner === undefined) delete process.env.HANDOFF_SENTRY_DSN;
