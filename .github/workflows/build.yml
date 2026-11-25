@@ -164,15 +164,16 @@ jobs:
           esac
           # The client is one program. The app is packed as its system's installer takes it.
           case "$TARGET" in
-            darwin-*) client="handoff-$TARGET"; app="Handoff-$TARGET.zip"; built=dist/Handoff.app ;;
-            linux-*) client="handoff-$TARGET"; app="Handoff-$TARGET.AppImage"; built=dist/Handoff ;;
-            windows-*) client="handoff-$TARGET.exe"; app="Handoff-$TARGET.zip"; built=dist/Handoff.exe ;;
+            darwin-*) client="handoff-$TARGET"; app="Handoff-$TARGET.zip"; built=dist/Handoff.app; program=dist/Handoff.app/Contents/MacOS/Handoff ;;
+            linux-*) client="handoff-$TARGET"; app="Handoff-$TARGET.AppImage"; built=dist/Handoff; program=dist/Handoff ;;
+            windows-*) client="handoff-$TARGET.exe"; app="Handoff-$TARGET.zip"; built=dist/Handoff.exe; program=dist/Handoff.exe ;;
           esac
           {
             echo "TRIPLE=$triple"
             echo "CLIENT=$client"
             echo "APP_FILE=$app"
             echo "BUILT_APP=$built"
+            echo "APP_PROGRAM=$program"
           } >> "$GITHUB_ENV"
       - uses: ./.github/actions/rust
         if: startsWith(matrix.target, 'darwin-')
@@ -207,6 +208,11 @@ jobs:
               if [ "$WINDOWS_SIGNING" != yes ]; then echo "::notice::The Windows app and client are not signed."; fi ;;
             *) sh app/build/container.sh "$TARGET" dist ;;
           esac
+      - name: Check that Sentry can use the app's debug information
+        env:
+          HOME: ${{ runner.temp }}/home
+          npm_config_cache: ${{ runner.tool_cache }}/handoff-npm
+        run: sh .github/scripts/sentry-upload.sh check "$APP_PROGRAM" dist/symbols
       # Before the app's tests start the app. Once it has run, macOS App Management can stop the
       # runner, which lacks that permission, from writing Apple's ticket into it: stapler then
       # fails with "Error 73". The tests then run the app that a release packs, ticket included.
@@ -289,6 +295,16 @@ jobs:
 
       # ---- what a release ships ----
 
+      # The release is the one that the app reports: handoff-app@<version> in app/src-tauri/src/telemetry.rs.
+      - name: Send the app's debug information and the window's source maps to Sentry
+        if: inputs.app-dsn != ''
+        env:
+          HOME: ${{ runner.temp }}/home
+          npm_config_cache: ${{ runner.tool_cache }}/handoff-npm
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: |
+          sh .github/scripts/sentry-upload.sh debug-files modelhum-app dist/symbols
+          sh .github/scripts/sentry-upload.sh sourcemaps modelhum-app "handoff-app@${HANDOFF_VERSION:-dev}" dist/sourcemaps
       - name: Pack the Handoff app
         run: |
           case "$TARGET" in
