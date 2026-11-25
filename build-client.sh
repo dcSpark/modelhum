@@ -17,7 +17,9 @@ out="${2:-dist/handoff$exe}"
 version="${HANDOFF_VERSION:-dev}"
 relay="${HANDOFF_DEFAULT_RELAY:-}"
 
-set -- build --compile --minify client/src/handoff.ts --outfile "$out" --define "HANDOFF_VERSION=\"$version\""
+# Without --minify-identifiers, and with the source map that --compile embeds, an error's stack
+# names the functions and the files under client/src.
+set -- build --compile --minify-syntax --minify-whitespace --sourcemap=linked client/src/handoff.ts --outfile "$out" --define "HANDOFF_VERSION=\"$version\""
 if [ -n "$relay" ]; then set -- "$@" --define "HANDOFF_DEFAULT_RELAY=\"$relay\""; fi
 if [ -n "$target" ]; then set -- "$@" --target "bun-$target"; fi
 
