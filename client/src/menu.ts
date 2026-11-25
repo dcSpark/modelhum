@@ -1,6 +1,6 @@
 import { platform } from "node:os";
 import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, hintOwnAgent, home, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, PROGRAMS, programsHere, ready, RelayError, settle, VERSION, who, whoAmI, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
-import { analyticsOn } from "./telemetry.ts";
+import { analyticsState } from "./telemetry.ts";
 import { heldBy, loadEnds, sessionHere } from "./channels.ts";
 import { keyCode, publicKeysOf } from "./seal.ts";
 import { listInbox } from "./inbox.ts";
@@ -55,13 +55,17 @@ interface Status {
   asking: Waiting | null;
   watcher: { running: boolean; service: boolean };
   menu: { available: boolean; atLogin: boolean };
-  /** Whether the person lets Handoff send error reports, timings and log lines from this computer. */
-  analytics: { on: boolean };
+  /**
+   * on: the person lets Handoff send error reports, timings and log lines from this computer.
+   * sends: on, and this build of Handoff has an address for Sentry, so it sends them.
+   */
+  analytics: { on: boolean; sends: boolean };
 }
 
 async function gather(): Promise<Status> {
   const asking = await finishApproved().catch(() => null);
   const watcher = watcherState();
+  const analytics = analyticsState(home());
   const before = loadStored();
   const status: Status = {
     version: VERSION,
@@ -84,7 +88,7 @@ async function gather(): Promise<Status> {
     asking,
     watcher: { running: watcher.running, service: watcher.service },
     menu: { available: appProgram() !== null, atLogin: opensAtLogin() },
-    analytics: { on: analyticsOn(home()) },
+    analytics: { on: analytics !== "off", sends: analytics === "sends" },
   };
   if (!before) return status;
   const ids = new Map<string, string[]>(Object.entries(watcher.unread));
@@ -195,7 +199,7 @@ export async function status(args: Args): Promise<void> {
   }
   out(`\nNotices in sessions: ${s.hooks.filter((h) => h.present).map((h) => `${h.name} ${h.on ? `on${h.plugin ? ` (plugin ${h.plugin})` : ""}` : "off"}`).join(", ") || "neither Claude Code nor Codex is on this machine"}.`);
   out(`Watcher: ${s.watcher.running ? "running" : "not running"}${s.watcher.service ? ", starts at login" : ""}.`);
-  out(`Analytics: ${s.analytics.on ? "on" : "off"}.`);
+  out(`Analytics: ${!s.analytics.on ? "off" : s.analytics.sends ? "on" : "on, but this build of Handoff sends nothing"}.`);
   if (s.setUp && reached) out("\nTo change which agent an address reaches, run:\n  handoff default <address> <agent>");
   if (stored) hintOwnAgent(stored, s.you && s.agents.some((a) => a.here && a.name === s.you) ? s.you : null);
 }

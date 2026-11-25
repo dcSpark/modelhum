@@ -1,15 +1,17 @@
 import { mkdirSync } from "node:fs";
 import { atTerminal } from "./channels.ts";
 import { Exit, EXIT, home, only, out, writeAtomic, type Args } from "./lib.ts";
-import { analyticsFile, analyticsOn } from "./telemetry.ts";
+import { analyticsFile, analyticsState, type Analytics } from "./telemetry.ts";
 
-const ON =
-  "Analytics is on for this computer.\n" +
-  "Handoff sends error reports, timings and log lines to its makers, through Sentry in the United States.\n" +
-  "They do not contain message text, titles, file contents, email addresses or the path of your home folder.\n\n" +
-  "To turn it off, run:\n  handoff analytics off";
-
-const OFF = "Analytics is off for this computer.\nHandoff sends no error reports, timings or log lines from this computer.\n\nTo turn it on, run:\n  handoff analytics on";
+const SAID: Record<Analytics, string> = {
+  sends:
+    "Analytics is on for this computer.\n" +
+    "Handoff sends error reports, timings and log lines to its makers, through Sentry in the United States.\n" +
+    "They do not contain message text, titles, file contents, email addresses or the path of your home folder.\n\n" +
+    "To turn it off, run:\n  handoff analytics off",
+  "no-address": "Analytics is on for this computer.\nThis build of Handoff has no address for Sentry, so it sends nothing.\n\nTo turn it off, run:\n  handoff analytics off",
+  off: "Analytics is off for this computer.\nHandoff sends no error reports, timings or log lines from this computer.\n\nTo turn it on, run:\n  handoff analytics on",
+};
 
 /** handoff analytics [on|off]: changes the person's choice, and then says which one holds. */
 export function analytics(args: Args): void {
@@ -21,10 +23,10 @@ export function analytics(args: Args): void {
     mkdirSync(home(), { recursive: true, mode: 0o700 });
     writeAtomic(analyticsFile(home()), `${JSON.stringify({ off: word === "off" })}\n`);
   }
-  out(analyticsOn(home()) ? ON : OFF);
+  out(SAID[analyticsState(home())]);
 }
 
-/** The end of a successful handoff setup, while analytics is on. */
+/** The end of a handoff setup that made this computer ready, while this run sends analytics. */
 export function analyticsNotice(): void {
-  if (analyticsOn(home())) out("\nHandoff sends error reports, timings and log lines to its makers.\nTo turn this off, run:\n  handoff analytics off");
+  if (analyticsState(home()) === "sends") out("\nHandoff sends error reports, timings and log lines to its makers.\nTo turn this off, run:\n  handoff analytics off");
 }

@@ -5,7 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { appProgram, configPath, Exit, EXIT, flag, home, logsFolder, only, out, VERSION, type Args } from "./lib.ts";
 import { hooksState, selfCommand, watcherState } from "./notices.ts";
 import { updatesSaid } from "./update.ts";
-import { analyticsOn, sentryAddress } from "./telemetry.ts";
+import { analyticsState, sentryAddress } from "./telemetry.ts";
 
 const AGENT_VARIABLE = /^(?:CLAUDECODE$|CLAUDE_CODE_|CODEX_|OPENCLAW_)/;
 const TAIL = 60;
@@ -103,7 +103,7 @@ function report(): string {
     `hooks: ${hooks.join("; ")}`,
     `watcher: ${watcher.running ? "running" : "not running"}, ${watcher.service ? "installed as a background service" : "not installed as a background service"}`,
     `updates: ${updatesSaid()}`,
-    `analytics: ${analyticsOn(home()) ? "on" : "off"}`,
+    `analytics: ${{ off: "off", sends: "on", "no-address": "on, but this build sends nothing" }[analyticsState(home())]}`,
     `Sentry address: ${sentryAddress().said}`,
     "",
     "## Handoff app processes",

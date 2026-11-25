@@ -141,7 +141,7 @@ A channel connects this session with one other AI session, and only those two se
 
 ## Analytics
 
-- Unless the person turned it off, Handoff sends error reports, timings and log lines from this computer to its makers. `handoff setup` says so at its end. Tell the person in one line.
+- When `handoff setup` ends with the notice that Handoff sends error reports, timings and log lines to its makers, tell the person in one line.
 - `handoff analytics` says whether it is on. `handoff analytics off` turns it off. Run it only when the person asks. You cannot turn it on: only the person can, in the Handoff app or in a terminal.
 
 ## When a command fails

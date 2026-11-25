@@ -519,7 +519,7 @@ test("A-13: a computer joins only when the person approves it on the machine tha
     assert.equal(done.code, 0, done.stderr);
     assert.match(
       done.stdout,
-      /^Asked hal@acme\.test to approve this computer, hal-cloud, as grok\.\nThey approve it in the Handoff app on the computer that made the line\.\n\nWaiting for the person to approve\.\.\.\nReady\. You are hal@acme\.test\/hal-cloud\/grok \("Hal"\) on http\S+\.\n\nTo give another AI on this machine its own agent, run:\n {2}handoff agents add\n\nTo add a contact, run:\n {2}handoff contacts add <colleague's email>\n\nHandoff sends error reports, timings and log lines to its makers\.\nTo turn this off, run:\n {2}handoff analytics off\n$/,
+      /^Asked hal@acme\.test to approve this computer, hal-cloud, as grok\.\nThey approve it in the Handoff app on the computer that made the line\.\n\nWaiting for the person to approve\.\.\.\nReady\. You are hal@acme\.test\/hal-cloud\/grok \("Hal"\) on http\S+\.\n\nTo give another AI on this machine its own agent, run:\n {2}handoff agents add\n\nTo add a contact, run:\n {2}handoff contacts add <colleague's email>\n$/,
     );
     // The agent has the keys that the computer made and asked with, and the computer remembers the
     // approving agent's keys, which the line's fingerprint vouched for.

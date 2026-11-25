@@ -27,6 +27,17 @@ export function analyticsOn(home: string): boolean {
   }
 }
 
+/**
+ * What analytics does in this run: the person's choice is off; or it is on and this run has a
+ * Sentry address, so it sends; or it is on and this run has no address, so it sends nothing.
+ */
+export type Analytics = "off" | "sends" | "no-address";
+
+export function analyticsState(home: string, dsn = sentryAddress().dsn): Analytics {
+  if (!analyticsOn(home)) return "off";
+  return dsn === null ? "no-address" : "sends";
+}
+
 /** The address when it is a Sentry DSN of a local ingest: http or https, a key, 127.0.0.1 or localhost, and a project id. */
 function localIngest(dsn: string): URL | null {
   const url = URL.parse(dsn);
