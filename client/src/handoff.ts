@@ -67,6 +67,7 @@ import {
   type Party,
   type Stored,
 } from "./lib.ts";
+import { analytics } from "./analytics.ts";
 import { menu, status } from "./menu.ts";
 import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
 import { plugin } from "./plugin.ts";
@@ -1424,6 +1425,9 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   handoff update [--check]           install the latest release (--check: only say whether there is one)
   handoff logs [--export [<file>]]   what to look at when something goes wrong, without message text,
                                      tokens or keys (--export: into a file, in Downloads by default)
+  handoff analytics [on|off]         whether Handoff sends error reports, timings and log lines
+                                     from this computer to its makers. Alone, it says which. Only
+                                     the person turns it on
   handoff reset --yes [--json]       remove this machine's device from your account and forget its
                                      setup, so it can be set up again. Never for an agent
   handoff version
@@ -1467,6 +1471,7 @@ async function main(argv: string[]): Promise<void> {
     case "plugin": return plugin(args);
     case "update": return update(args);
     case "logs": return logs(args);
+    case "analytics": return analytics(args);
     case "reset": return reset(args);
     case "version": return out(VERSION);
     default: throw new Exit(EXIT.usage, `unknown command "${command}".\n\nTo see the commands, run:\n  handoff help`);
