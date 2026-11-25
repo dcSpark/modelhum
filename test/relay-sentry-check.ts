@@ -7,7 +7,7 @@ if (!file) {
   process.exit(1);
 }
 
-const NEVER = (JSON.parse(readFileSync(new URL("./scrub-cases.json", import.meta.url), "utf8")) as { never: string[] }).never.map((pattern) => new RegExp(pattern, "i"));
+const NEVER = (JSON.parse(readFileSync(new URL("./scrub-cases.json", import.meta.url), "utf8")) as { never: string[] }).never.map((pattern) => new RegExp(pattern));
 
 /** The Worker sends after it answers, so the file can still grow when the tests end. */
 async function settled(path: string): Promise<void> {

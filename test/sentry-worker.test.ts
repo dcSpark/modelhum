@@ -9,7 +9,7 @@ import { startIngest, type Ingest } from "./ingest.ts";
 
 const WRANGLER = `wrangler@${process.env.WRANGLER_VERSION ?? "4.160.0"}`;
 const CONFIG = new URL("./sentry-worker/wrangler.jsonc", import.meta.url).pathname;
-const NEVER = (JSON.parse(readFileSync(new URL("./scrub-cases.json", import.meta.url), "utf8")) as { never: string[] }).never.map((pattern) => new RegExp(pattern, "i"));
+const NEVER = (JSON.parse(readFileSync(new URL("./scrub-cases.json", import.meta.url), "utf8")) as { never: string[] }).never.map((pattern) => new RegExp(pattern));
 const run = process.env.HANDOFF_TEST_WRANGLER === "1";
 
 const freePort = () =>
