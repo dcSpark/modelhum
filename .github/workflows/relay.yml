@@ -44,7 +44,7 @@ jobs:
         with:
           node-version: 26
       - name: Install the npm packages
-        run: npm ci --no-audit --no-fund
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Run the relay tests
         run: node --test --test-reporter=spec test/relay.test.ts test/downloads.test.ts test/relay-imports.test.ts test/relay-internal-errors.test.ts
       - name: Check what a Worker with the relay's Sentry options sends for each kind of fault
