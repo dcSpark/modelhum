@@ -204,14 +204,10 @@ pub async fn send_feedback(to: Option<Dsn>, message: &str, email: Option<&str>) 
         .header("x-sentry-auth", to.to_auth(Some(&format!("handoff-app/{}", place::version()))).to_string())
         .body(envelope);
     match sending.send().await {
-        Err(problem) => {
-            logs::write(&format!("the feedback was not sent: {}", problem.without_url()));
-            Err("Handoff could not connect to Sentry. Make sure that this computer is connected to the internet, then send the message again.".into())
-        }
+        Err(_) => Err("Handoff could not connect to Sentry. Make sure that this computer is connected to the internet, then send the message again.".into()),
         Ok(answer) if answer.status().is_success() => Ok(()),
         Ok(answer) => {
             let status = answer.status().as_u16();
-            logs::write(&format!("the feedback was not sent: Sentry answered {status}"));
             Err(if status == 429 {
                 "Sentry takes no more messages from Handoff at this time. Try again later.".into()
             } else {
