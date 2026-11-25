@@ -14,6 +14,9 @@ permissions:
 
 env:
   TAG: ${{ inputs.tag || github.ref_name }}
+  # GitHub Actions does not pass this to build.yml and e2e.yml, which this workflow calls. Each sets its own:
+  # https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations
+  HANDOFF_SENTRY_DSN: "off"
 
 jobs:
   check:
@@ -48,6 +51,8 @@ jobs:
       ref: ${{ inputs.tag || github.ref_name }}
       version: ${{ needs.check.outputs.version }}
       relay: ${{ vars.HANDOFF_RELAY_URL }}
+      client-dsn: ${{ vars.HANDOFF_CLIENT_SENTRY_DSN }}
+      app-dsn: ${{ vars.HANDOFF_APP_SENTRY_DSN }}
       sign: true
       client-tests: true
       keep-days: 30

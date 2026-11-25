@@ -1,0 +1,18 @@
+[
+  { "name": "no variable, no address in the build", "variable": null, "builtIn": null, "dsn": null },
+  { "name": "no variable, an address in the build", "variable": null, "builtIn": "https://key@sentry.example.test/7", "dsn": "https://key@sentry.example.test/7" },
+  { "name": "off", "variable": "off", "builtIn": "https://key@sentry.example.test/7", "dsn": null },
+  { "name": "an empty value", "variable": "", "builtIn": "https://key@sentry.example.test/7", "dsn": null },
+  { "name": "a local ingest at 127.0.0.1", "variable": "http://public@127.0.0.1:4318/1", "builtIn": null, "dsn": "http://public@127.0.0.1:4318/1" },
+  { "name": "a local ingest at localhost, over https", "variable": "https://public@localhost:4318/1", "builtIn": "https://key@sentry.example.test/7", "dsn": "https://public@localhost:4318/1" },
+  { "name": "a local ingest with a path before the project", "variable": "http://public@127.0.0.1:4318/sentry/1", "builtIn": null, "dsn": "http://public@127.0.0.1:4318/sentry/1" },
+  { "name": "another server", "variable": "https://key@sentry.example.test/7", "builtIn": "https://key@sentry.example.test/8", "dsn": null },
+  { "name": "a name that starts as localhost", "variable": "http://public@localhost.example.test/1", "builtIn": null, "dsn": null },
+  { "name": "a name that starts as 127.0.0.1", "variable": "http://public@127.0.0.1.example.test/1", "builtIn": null, "dsn": null },
+  { "name": "another loopback address", "variable": "http://public@127.0.0.2:4318/1", "builtIn": null, "dsn": null },
+  { "name": "no key", "variable": "http://127.0.0.1:4318/1", "builtIn": null, "dsn": null },
+  { "name": "no project", "variable": "http://public@127.0.0.1:4318/", "builtIn": null, "dsn": null },
+  { "name": "a project that is not a number", "variable": "http://public@127.0.0.1:4318/handoff", "builtIn": null, "dsn": null },
+  { "name": "another scheme", "variable": "ftp://public@127.0.0.1:4318/1", "builtIn": null, "dsn": null },
+  { "name": "not an address", "variable": "on", "builtIn": "https://key@sentry.example.test/7", "dsn": null }
+]

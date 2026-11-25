@@ -3,9 +3,10 @@
 #
 # target is one of darwin-arm64, darwin-x64, linux-x64, linux-arm64, windows-x64, windows-arm64,
 # or empty for this machine. A program for Windows is named with .exe at its end.
-# HANDOFF_VERSION and HANDOFF_DEFAULT_RELAY are built into the binary when set.
+# HANDOFF_VERSION, HANDOFF_DEFAULT_RELAY and HANDOFF_CLIENT_SENTRY_DSN are built into the binary when set.
 set -eu
 cd "$(dirname "$0")"
+if [ ! -d node_modules/@sentry/core ]; then npm ci --ignore-scripts --no-audit --no-fund; fi
 
 target="${1:-}"
 case "${target:-$(uname -s)}" in
@@ -15,9 +16,17 @@ esac
 out="${2:-dist/handoff$exe}"
 version="${HANDOFF_VERSION:-dev}"
 relay="${HANDOFF_DEFAULT_RELAY:-}"
+dsn="${HANDOFF_CLIENT_SENTRY_DSN:-}"
 
-set -- build --compile --minify client/src/handoff.ts --outfile "$out" --define "HANDOFF_VERSION=\"$version\""
+# Without --minify-identifiers, and with the source map that --compile embeds, an error's stack
+# names the functions and the files under client/src.
+set -- build --compile --minify-syntax --minify-whitespace --sourcemap=linked client/src/handoff.ts --outfile "$out" --define "HANDOFF_VERSION=\"$version\""
 if [ -n "$relay" ]; then set -- "$@" --define "HANDOFF_DEFAULT_RELAY=\"$relay\""; fi
+sentry="no Sentry address"
+if [ -n "$dsn" ]; then
+  set -- "$@" --define "HANDOFF_CLIENT_SENTRY_DSN=\"$dsn\""
+  sentry="with a Sentry address"
+fi
 if [ -n "$target" ]; then set -- "$@" --target "bun-$target"; fi
 
 bun "$@"
@@ -49,4 +58,4 @@ case "${target:-$(uname -s)}" in
     ;;
 esac
 
-echo "built $out (version $version, default relay ${relay:-http://localhost:8787}, $signed)"
+echo "built $out (version $version, default relay ${relay:-http://localhost:8787}, $sentry, $signed)"

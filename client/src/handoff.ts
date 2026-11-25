@@ -27,6 +27,7 @@ import {
   fullAddress,
   GLOBAL_FLAGS,
   harness,
+  home,
   identity,
   iso,
   loadStored,
@@ -67,6 +68,8 @@ import {
   type Party,
   type Stored,
 } from "./lib.ts";
+import { analytics, analyticsNotice } from "./analytics.ts";
+import { begin, finish } from "./telemetry.ts";
 import { menu, status } from "./menu.ts";
 import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
 import { plugin } from "./plugin.ts";
@@ -151,7 +154,9 @@ function waitFlag(args: Args): number | undefined {
   return wait;
 }
 
-async function setup(args: Args): Promise<void> {
+type SetupOutcome = "made-ready" | "was-set-up";
+
+async function setup(args: Args): Promise<SetupOutcome> {
   only(args, ["email", "name", "relay", "join-code", "agent", "invite", "wait", "device", "no-browser"]);
   const usage =
     "usage:\n  handoff setup\n  handoff setup --email <your email> [--name <display name>] [--join-code <code>]\n  handoff setup --invite <token> [--wait <seconds>]\nEach one takes [--agent <agent name>] [--device <device name>] [--relay <address>].\nUse --email only on a relay without sign-in.";
@@ -167,7 +172,10 @@ async function setup(args: Args): Promise<void> {
   }
   if (line && email) throw new Exit(EXIT.usage, "--invite takes no --email.\nThe line says whose computer this becomes.");
   const existing = await forgetRemoved();
-  if (existing && line) return joinHere(args, existing.email, line);
+  if (existing && line) {
+    await joinHere(args, existing.email, line);
+    return "was-set-up";
+  }
   if (existing) {
     if (email && email !== existing.email) {
       throw new Exit(EXIT.refused, `this machine is already set up as ${existing.email}.\n\nTo start over, delete ${configPath()}, then run:\n  handoff setup`);
@@ -183,7 +191,7 @@ async function setup(args: Args): Promise<void> {
     out(own === null ? `Already set up for ${me.email} on ${config.relay}.` : `Already set up. You are ${who(me)} on ${config.relay}.`);
     hintOwnAgent(machine, own);
     out(`\n${NEXT}`);
-    return;
+    return "was-set-up";
   }
   const relay = checkRelayUrl(flag(args, "relay") ?? process.env.HANDOFF_RELAY ?? BUILT_IN_RELAY);
   const program = harness();
@@ -194,14 +202,16 @@ async function setup(args: Args): Promise<void> {
   // another computer of theirs has that name (A-12 and A-15).
   if (line) {
     const asked = { agent: agent ?? FIRST_AGENT, program, device: device ?? deviceName(), chosen: device !== undefined };
-    return joinWithLine(relay, line, asked, waitFlag(args) ?? 600);
+    await joinWithLine(relay, line, asked, waitFlag(args) ?? 600);
+    return "made-ready";
   }
   const signUp = (await api<{ signUp?: string }>(relay, "GET", "/v1/config").catch(() => null))?.signUp;
   if (signUp === "sign-in") {
     const programs = [...new Set([program, ...programsHere()].filter((p) => p !== null))].slice(0, 6);
     const agents =
       flag(args, "agent") !== undefined || programs.length === 0 ? [{ agent: agent ?? FIRST_AGENT, program }] : programs.map((p) => ({ agent: p, program: p }));
-    return setupInBrowser(relay, { agents, device: device ?? deviceName(), chosen: device !== undefined }, waitFlag(args), flag(args, "no-browser") !== "true");
+    await setupInBrowser(relay, { agents, device: device ?? deviceName(), chosen: device !== undefined }, waitFlag(args), flag(args, "no-browser") !== "true");
+    return "made-ready";
   }
   if (!email) throw new Exit(EXIT.usage, usage);
   const machine = newMachineId();
@@ -210,6 +220,7 @@ async function setup(args: Args): Promise<void> {
     await enroll({ relay, email: made.email, name: made.name, device: made.device, machine, ...(made.id ? { accountId: made.id } : {}), agents: {} }, { [made.agent]: { token: made.token, ...(program ? { for: program } : {}) } });
     out(`Ready. You are ${who(made)} on ${relay}.\n`);
     out(NEXT);
+    return "made-ready";
   } catch (e) {
     if (e instanceof RelayError && e.code === "device_taken") {
       throw new Exit(EXIT.refused, `another machine is already the device ${device}.\nChoose another name with --device, or leave out --device.`);
@@ -1424,6 +1435,9 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   handoff update [--check]           install the latest release (--check: only say whether there is one)
   handoff logs [--export [<file>]]   what to look at when something goes wrong, without message text,
                                      tokens or keys (--export: into a file, in Downloads by default)
+  handoff analytics [on|off]         whether Handoff sends error reports, timings and log lines
+                                     from this computer to its makers. Alone, it says which. Only
+                                     the person turns it on
   handoff reset --yes [--json]       remove this machine's device from your account and forget its
                                      setup, so it can be set up again. Never for an agent
   handoff version
@@ -1444,9 +1458,14 @@ async function main(argv: string[]): Promise<void> {
     if (value !== undefined) process.env[variable] = value;
     args.flags.delete(name);
   }
-  if (!command || command === "help" || flag(args, "help") === "true") return out(HELP);
+  const helps = !command || command === "help" || flag(args, "help") === "true";
+  const program = harness();
+  begin({ command: helps ? "help" : ran, version: VERSION, home: home(), relay: BUILT_IN_RELAY, harness: program === null ? "none" : Object.hasOwn(PROGRAMS, program) ? program : "other" });
+  if (helps) return out(HELP);
   switch (command) {
-    case "setup": return setup(args);
+    case "setup":
+      if ((await setup(args)) === "made-ready") analyticsNotice();
+      return;
     case "agents": return agents(args);
     case "devices": return devices(args);
     case "default": return setDefault(args);
@@ -1467,6 +1486,7 @@ async function main(argv: string[]): Promise<void> {
     case "plugin": return plugin(args);
     case "update": return update(args);
     case "logs": return logs(args);
+    case "analytics": return analytics(args);
     case "reset": return reset(args);
     case "version": return out(VERSION);
     default: throw new Exit(EXIT.usage, `unknown command "${command}".\n\nTo see the commands, run:\n  handoff help`);
@@ -1477,7 +1497,7 @@ async function main(argv: string[]): Promise<void> {
 // later. process.exit drops what is kept, which cut a large message short for whoever read it
 // through a pipe. So the process leaves only once both streams took everything.
 function leave(code: number): void {
-  process.stdout.write("", () => process.stderr.write("", () => process.exit(code)));
+  void finish().then(() => process.stdout.write("", () => process.stderr.write("", () => process.exit(code))));
 }
 
 main(process.argv.slice(2)).then(

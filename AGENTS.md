@@ -14,6 +14,8 @@ The person works on this computer while you do. Do not open a window, an item in
 
 Use a temp directory for `HOME` and `HANDOFF_HOME`. Never read or write the real `~/.handoff`. Never contact the deployed relay from a test or a repro.
 
+Never contact Sentry from a test or a repro. A test that needs an ingest starts a local one with `test/ingest.ts`, and gives its DSN in `HANDOFF_SENTRY_DSN`.
+
 ## How to write
 
 - **Required communication standard.** Use ASD-STE100 Simplified Technical English for all user-facing answers and progress updates.

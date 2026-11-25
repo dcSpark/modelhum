@@ -28,6 +28,11 @@ export interface Launch {
   relay: string | null;
   /** HANDOFF_APP_PERSON_TOKEN: a token given from outside, which is how the tests stand in for a signed-in person. */
   personToken: string | null;
+  /**
+   * Whether the feedback form has an address to send to: the one that the build put in, or a
+   * local ingest that HANDOFF_SENTRY_DSN names. A run with --do takes only a local ingest.
+   */
+  canSendFeedback: boolean;
 }
 
 export interface Output {
@@ -77,6 +82,17 @@ export type AppEvent =
   /** A sign-in service came back to the app, with the address it came back on. */
   | { kind: "callback"; url: string };
 
+/**
+ * A problem in the window that nothing there caught: an error, also one in drawing, which React
+ * passes to the window's `error` event, or a promise that failed with nothing waiting for it.
+ */
+export interface WindowProblem {
+  kind: "error" | "rejection";
+  name: string;
+  message: string;
+  stack: string;
+}
+
 export interface Backend {
   launch(): Promise<Launch>;
   /** Runs the handoff client on this computer. With onlyFiles, a service is written or removed and not started or stopped. */
@@ -97,6 +113,14 @@ export interface Backend {
   reveal(path: string): Promise<void>;
   /** Writes a line to app.log. */
   log(line: string): Promise<void>;
+  /** Writes the problem to app.log, and sends it to Sentry when the app has an address and analytics is on. */
+  report(problem: WindowProblem): Promise<void>;
+  /**
+   * Sends what the person wrote in the feedback form to Handoff's makers through Sentry, also with
+   * analytics off: the message as typed, the reply address unless it is empty, the app's version
+   * and the operating system. When it is not sent, fails with what the person can do.
+   */
+  sendFeedback(feedback: { message: string; email: string }): Promise<void>;
   /** Writes app-state.json: what the app last knew. */
   saveState(state: Record<string, unknown>): Promise<void>;
   /** Sets what the tray shows. */

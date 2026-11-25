@@ -4,6 +4,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Channels } from "./channels-view.tsx";
 import { Faq } from "./faq-view.tsx";
+import { FeedbackOffer, FeedbackSheet } from "./feedback-view.tsx";
 import { HowToUseIt } from "./how-view.tsx";
 import {
   ago,
@@ -57,6 +58,7 @@ export function Root() {
         </div>
       )}
       {state.signingIn && <SignInSheet />}
+      {state.feedback !== null && <FeedbackSheet form={state.feedback} />}
       {state.problem !== null && state.loaded && <Question title="Handoff could not do that" text={state.problem} close={() => model.set({ problem: null })} />}
       {state.notice !== null && <Question title="One more step" text={state.notice} close={() => void model.closeNotice()} />}
     </>
@@ -1266,6 +1268,31 @@ function Settings() {
             Export logs
           </button>
         </div>
+      </Card>
+
+      {status && (
+        <Card>
+          <span className="label">Analytics</span>
+          {status.analytics ? (
+            <>
+              <span className="secondary">
+                {!status.analytics.on
+                  ? `Handoff sends no error reports, timings or log lines from ${here(platform)}.`
+                  : status.analytics.sends
+                    ? "Handoff sends error reports, timings and log lines to its makers, through Sentry in the United States."
+                    : `The handoff client on ${here(platform)} has no address for Sentry, so it sends no error reports, timings or log lines.`}
+              </span>
+              <Switch label={`Send analytics from ${here(platform)}`} on={status.analytics.on} change={(on) => void model.setAnalytics(on)} />
+            </>
+          ) : (
+            <span className="secondary">The handoff client on {here(platform)} is too old for this setting. To change it, update Handoff.</span>
+          )}
+        </Card>
+      )}
+
+      <Card>
+        <span className="label">Feedback</span>
+        <FeedbackOffer lead="Write to the makers of Handoff about a problem or an idea." />
       </Card>
 
       <Card>

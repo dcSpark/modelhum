@@ -1,5 +1,5 @@
 import {
-  agentsView, CLEANUP_INTERVAL_MS, contactsView, DAY, fullAddress, fullAddressIn, HttpError, json, keysOf, LIMITS, meView, notAContact, notAWebSocket, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
+  agentsView, CLEANUP_INTERVAL_MS, contactsView, DAY, fullAddress, fullAddressIn, HttpError, internalError, json, keysOf, LIMITS, meView, notAContact, notAWebSocket, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
   reached, readJson, replyOf, olderRelayLeft, SOCKET_PATH, SOCKET_REFUSED, unknownToken, type AccountFacts, type AccountId, type Address, type Contact, type Delivery,
   type Envelope, type FormerAgent, type Copy, type Mailbox, type Mailboxes, type OutboxEntry, type Outgoing, type OwnAgent, type PublicAgent, type PublicKeys,
   type Receipt, type Refusal, type Reply, type Sealed, type Sql, type WakeNoLaterThan, type Watcher, type Watchers,
@@ -264,7 +264,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
       try {
         work();
       } catch (e) {
-        console.error("relay: the sockets were not told of a change:", e instanceof Error ? e.message : e);
+        internalError("the sockets were not told of a change", e);
       }
     });
   }

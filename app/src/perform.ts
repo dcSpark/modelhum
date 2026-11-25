@@ -18,9 +18,11 @@
 //   device-default <device>/<agent>               its device's address now reaches it
 //   rename-device <device> <new name>
 //   remove-device <device>
-//   hook <program> on|off, open-at-login on|off
+//   hook <program> on|off, open-at-login on|off, analytics on|off
 //   check-updates, update
 //   export-logs                                   has the client write `handoff logs` into a file
+//   open-feedback                                 opens the feedback form, in an app that can send it
+//   feedback <message> [<email>]                  opens the feedback form, types in it, and presses Send
 //   thread <thread-id>                            shows a channel
 //   mark-read <thread-id>|<message-id>            marks what this computer's agents have not read of it as read
 //   delete <thread-id>|<message-id>               removes it from this computer, as the person confirmed it
@@ -130,6 +132,9 @@ export async function perform(model: AppModel, action: string, values: string[])
     case "open-at-login":
       await model.setOpenAtLogin(value(0) === "on");
       break;
+    case "analytics":
+      await model.setAnalytics(value(0) === "on");
+      break;
     case "check-updates":
       await model.checkForUpdates();
       break;
@@ -155,6 +160,14 @@ export async function perform(model: AppModel, action: string, values: string[])
       break;
     case "export-logs":
       await model.exportLogs();
+      break;
+    case "open-feedback":
+    case "feedback":
+      model.openFeedback();
+      if (action === "feedback" && model.state.feedback !== null) {
+        model.set({ feedback: { ...model.state.feedback, message: value(0), email: value(1) } });
+        await model.sendFeedback();
+      }
       break;
     case "close-notice":
       await model.closeNotice();
@@ -242,8 +255,11 @@ export function seen(model: AppModel): Record<string, unknown> {
     watcher: status?.watcher.service ?? false,
     openAtLogin: status?.menu.atLogin ?? false,
     loginItemOff: state.loginItemOff,
+    analytics: status?.analytics ?? null,
     update: updateSummary(state.update),
     exportedLogs: state.exportedLogs ?? "",
+    // The feedback form: "" while it is closed, else writing, sending, sent, or "failed: " and why.
+    feedback: state.feedback === null ? "" : state.feedback.stage.kind === "failed" ? `failed: ${state.feedback.stage.why}` : state.feedback.stage.kind,
     prompts: (state.config?.install?.prompts ?? []).map((p) => p.id),
     problem: state.problem ?? "",
     clientProblem: state.clientProblem ? problemText(state.clientProblem, model.platform) : "",

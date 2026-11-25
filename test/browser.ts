@@ -55,7 +55,7 @@ export async function launch(program: string): Promise<Browser> {
   const keychain = ["--use-mock-keychain", "--password-store=basic"];
   const child = spawn(program, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, ...quiet, ...keychain, ...sandbox, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
   let said = "";
-  child.stderr!.on("data", (d) => (said += d));
+  child.stderr!.setEncoding("utf8").on("data", (d) => (said += d));
   const address = await until(() => /DevTools listening on (ws:\/\/\S+)/.exec(said)?.[1], "Chrome's DevTools address", 30_000);
   const socket = new WebSocket(address);
   await new Promise((resolve, reject) => {

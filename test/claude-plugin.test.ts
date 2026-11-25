@@ -103,7 +103,7 @@ test("the plugin's hooks are the hooks that notices on writes into settings.json
 
 // The version that a release of the plugin has, and a hash of all of its files then. Claude Code takes
 // a plugin's new files only with a new version (https://code.claude.com/docs/en/plugins/loading.md).
-const RELEASED = { version: "0.20.2", files: "b2fae7cfba26aa638717a98ab717d7a0e7200510dcc9652fc508cbb25295bf96" };
+const RELEASED = { version: "0.20.3", files: "1077ca4c31ed5b80e2513448bd94efdad2de9579647d8eb191e13ca18d01a75a" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -151,8 +151,8 @@ function runHook(event: string, at: number, env: Record<string, string>, input: 
     const child = spawn("sh", ["-c", command], { env: { PATH: PATH_WITHOUT_CLAUDE, CLAUDE_PLUGIN_ROOT: pluginRoot, NODE_NO_WARNINGS: "1", ...env } });
     let stdout = "";
     let stderr = "";
-    child.stdout.on("data", (d) => (stdout += d));
-    child.stderr.on("data", (d) => (stderr += d));
+    child.stdout.setEncoding("utf8").on("data", (d) => (stdout += d));
+    child.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
     child.on("close", (code) => resolve({ code, stdout, stderr }));
     // A hook without a client ends before it reads the event, and on Linux a write to that closed pipe fails with EPIPE.
     child.stdin.on("error", () => {});

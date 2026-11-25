@@ -10,10 +10,14 @@
     "build:app": "sh build-app.sh"
   },
   "devDependencies": {
-    "typescript": "5.9.3",
-    "@types/node": "24.10.1"
+    "@types/node": "24.10.1",
+    "typescript": "5.9.3"
   },
   "engines": {
     "node": ">=26"
+  },
+  "dependencies": {
+    "@sentry/cloudflare": "11.17.0",
+    "@sentry/core": "11.17.0"
   }
 }

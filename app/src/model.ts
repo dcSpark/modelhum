@@ -238,6 +238,13 @@ export type UpdateState =
   | { kind: "installed"; latest: string }
   | { kind: "failed"; why: string };
 
+/** The feedback form while it is open: what the person typed, and where its send stands. */
+export interface FeedbackForm {
+  message: string;
+  email: string;
+  stage: { kind: "writing" } | { kind: "sending" } | { kind: "sent" } | { kind: "failed"; why: string };
+}
+
 /** The state in a few words, for the tests. */
 export function updateSummary(state: UpdateState): string {
   switch (state.kind) {
@@ -840,13 +847,15 @@ export interface State {
   onboarding: boolean;
   /** Why this run leaves the person's own sign-in alone, on a relay that has sign-in. */
   signInRefused: string | null;
+  /** The feedback form, while it is open. It opens only in an app that has an address to send it to. */
+  feedback: FeedbackForm | null;
 }
 
 const DEFAULT_RELAY = "https://handoff-relay.shinkai-testnet.workers.dev";
 
 export class AppModel {
   readonly backend: Backend;
-  launch: Launch = { version: "dev", builtInRelay: DEFAULT_RELAY, platform: "macos", mode: "window", section: null, action: null, relay: null, personToken: null };
+  launch: Launch = { version: "dev", builtInRelay: DEFAULT_RELAY, platform: "macos", mode: "window", section: null, action: null, relay: null, personToken: null, canSendFeedback: false };
   state: State = {
     section: "channels",
     relay: DEFAULT_RELAY,
@@ -888,6 +897,7 @@ export class AppModel {
     resetting: false,
     onboarding: false,
     signInRefused: null,
+    feedback: null,
   };
 
   /** The person signed in with Clerk in this app. Null on a relay without sign-in, and where this run may not use it. */
@@ -1872,6 +1882,30 @@ export class AppModel {
       this.set({ problem: complaint(result, this.platform) });
     }
     await this.refresh();
+  }
+
+  setAnalytics(on: boolean): Promise<void> {
+    return this.runClient(["analytics", on ? "on" : "off"]);
+  }
+
+  openFeedback(): void {
+    if (this.launch.canSendFeedback) this.set({ feedback: { message: "", email: "", stage: { kind: "writing" } } });
+  }
+
+  async sendFeedback(): Promise<void> {
+    const form = this.state.feedback;
+    if (form === null || form.stage.kind === "sending") return;
+    const sending: FeedbackForm = { ...form, stage: { kind: "sending" } };
+    this.set({ feedback: sending });
+    let stage: FeedbackForm["stage"];
+    try {
+      await this.backend.sendFeedback({ message: form.message, email: form.email });
+      stage = { kind: "sent" };
+    } catch (problem) {
+      stage = { kind: "failed", why: said(problem) };
+    }
+    const closedMeanwhile = this.state.feedback !== sending;
+    if (!closedMeanwhile) this.set({ feedback: { ...sending, stage } });
   }
 
   // ---- updates ----

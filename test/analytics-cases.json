@@ -1,0 +1,17 @@
+[
+  { "name": "no file", "content": null, "on": true },
+  { "name": "off is false", "content": "{\"off\":false}\n", "on": true },
+  { "name": "off is false, with spaces and another key", "content": " { \"kept\": 1, \"off\" : false }\n\n", "on": true },
+  { "name": "off is true", "content": "{\"off\":true}\n", "on": false },
+  { "name": "an empty file", "content": "", "on": false },
+  { "name": "text that is not JSON", "content": "off\n", "on": false },
+  { "name": "JSON cut short", "content": "{\"off\":fal", "on": false },
+  { "name": "a byte order mark before the JSON", "content": "﻿{\"off\":false}\n", "on": false },
+  { "name": "off is missing", "content": "{}\n", "on": false },
+  { "name": "off is a string", "content": "{\"off\":\"false\"}\n", "on": false },
+  { "name": "off is null", "content": "{\"off\":null}\n", "on": false },
+  { "name": "off is zero", "content": "{\"off\":0}\n", "on": false },
+  { "name": "JSON that is not an object", "content": "false\n", "on": false },
+  { "name": "an array", "content": "[{\"off\":false}]\n", "on": false },
+  { "name": "a folder in the place of the file, which cannot be read", "folder": true, "on": false }
+]

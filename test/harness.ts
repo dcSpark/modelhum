@@ -122,6 +122,7 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
       HANDOFF_SERVICE_DRY_RUN: "1",
       // No command of a test starts an update in the background, except in auto-update.test.ts.
       HANDOFF_AUTO_UPDATE: "off",
+      HANDOFF_SENTRY_DSN: "off",
       NODE_NO_WARNINGS: "1",
       ...extra,
     });
@@ -133,8 +134,8 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
       let stdout = "";
       let stderr = "";
       let over = false;
-      child.stdout!.on("data", (d) => (stdout += d));
-      child.stderr!.on("data", (d) => (stderr += d));
+      child.stdout!.setEncoding("utf8").on("data", (d) => (stdout += d));
+      child.stderr!.setEncoding("utf8").on("data", (d) => (stderr += d));
       const done = new Promise<Run>((resolve, reject) => {
         child.on("error", reject);
         child.on("close", (code) => {

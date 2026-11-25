@@ -17,10 +17,13 @@ tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "form", "query"] }
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 base64 = "0.22"
 open = "5"
+sentry = { version = "0.49.6", default-features = false, features = ["backtrace", "contexts", "debug-images", "logs", "panic", "reqwest", "native-tls"] }
+regex = "1"
+url = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
@@ -41,5 +44,9 @@ winreg = "0.55"
 opt-level = "s"
 lto = true
 codegen-units = 1
+# Sentry names the functions, files and lines of the program's frames from this debug information.
+# It goes into a file next to the program, which build-app.sh puts in outdir/symbols.
+debug = "line-tables-only"
+split-debuginfo = "packed"
 strip = true
 panic = "abort"

@@ -32,7 +32,7 @@ const sha256 = (data: string | Buffer) => createHash("sha256").update(data).dige
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
 // Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
-const RELEASED = { version: "0.20.2", files: "3a6e8bdfc50dbd243ce2d3347daf1d17fbfd3699e6e54a8ed70a7e21a87d2233" };
+const RELEASED = { version: "0.20.3", files: "64b2e9409613d2503ce127d9e03daf4741d0dc6f0edee50d65f4bf68aa402176" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -154,8 +154,8 @@ function runHook(env: Record<string, string>, input: string): Promise<{ code: nu
     const child = spawn("sh", ["-c", command], { env: { PATH: process.env.PATH, PLUGIN_ROOT: PLUGIN, NODE_NO_WARNINGS: "1", ...env } });
     let stdout = "";
     let stderr = "";
-    child.stdout.on("data", (d) => (stdout += d));
-    child.stderr.on("data", (d) => (stderr += d));
+    child.stdout.setEncoding("utf8").on("data", (d) => (stdout += d));
+    child.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
     child.on("close", (code) => resolve({ code, stdout, stderr }));
     // Without a client, the hook ends before it reads the event, as it should. The pipe is then
     // closed, and writing to it fails with EPIPE on Linux.

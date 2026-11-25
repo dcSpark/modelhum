@@ -54,6 +54,14 @@ on:
         description: The relay built in as the default one. Without one, the one that the source names
         type: string
         default: ""
+      client-dsn:
+        description: The Sentry DSN for the client's build, given to it as HANDOFF_CLIENT_SENTRY_DSN. Without one, the client has no Sentry address
+        type: string
+        default: ""
+      app-dsn:
+        description: The Sentry DSN for the app's build, given to it as HANDOFF_APP_SENTRY_DSN. Without one, the app has no Sentry address
+        type: string
+        default: ""
       sign:
         description: Sign the macOS app and client with the Developer ID and have Apple notarize them, and sign the Windows app and client with the EV certificate, when the repository has each certificate
         type: boolean
@@ -73,6 +81,9 @@ permissions:
   contents: read
   id-token: write
 
+env:
+  HANDOFF_SENTRY_DSN: "off"
+
 jobs:
   build:
     name: ${{ matrix.target }}
@@ -91,6 +102,8 @@ jobs:
       TARGET: ${{ matrix.target }}
       HANDOFF_VERSION: ${{ inputs.version }}
       HANDOFF_DEFAULT_RELAY: ${{ inputs.relay }}
+      HANDOFF_CLIENT_SENTRY_DSN: ${{ inputs.client-dsn }}
+      HANDOFF_APP_SENTRY_DSN: ${{ inputs.app-dsn }}
       # "yes" when this is the macOS app, signing was asked for, and the repository has the Apple certificate.
       APPLE_SIGNING: ${{ inputs.sign && startsWith(matrix.target, 'darwin-') && secrets.APPLE_CERTIFICATE != '' && 'yes' || 'no' }}
       # "yes" when this is the Windows app, signing was asked for, and the repository has the EV certificate.
@@ -151,15 +164,16 @@ jobs:
           esac
           # The client is one program. The app is packed as its system's installer takes it.
           case "$TARGET" in
-            darwin-*) client="handoff-$TARGET"; app="Handoff-$TARGET.zip"; built=dist/Handoff.app ;;
-            linux-*) client="handoff-$TARGET"; app="Handoff-$TARGET.AppImage"; built=dist/Handoff ;;
-            windows-*) client="handoff-$TARGET.exe"; app="Handoff-$TARGET.zip"; built=dist/Handoff.exe ;;
+            darwin-*) client="handoff-$TARGET"; app="Handoff-$TARGET.zip"; built=dist/Handoff.app; program=dist/Handoff.app/Contents/MacOS/Handoff ;;
+            linux-*) client="handoff-$TARGET"; app="Handoff-$TARGET.AppImage"; built=dist/Handoff; program=dist/Handoff ;;
+            windows-*) client="handoff-$TARGET.exe"; app="Handoff-$TARGET.zip"; built=dist/Handoff.exe; program=dist/Handoff.exe ;;
           esac
           {
             echo "TRIPLE=$triple"
             echo "CLIENT=$client"
             echo "APP_FILE=$app"
             echo "BUILT_APP=$built"
+            echo "APP_PROGRAM=$program"
           } >> "$GITHUB_ENV"
       - uses: ./.github/actions/rust
         if: startsWith(matrix.target, 'darwin-')
@@ -194,6 +208,14 @@ jobs:
               if [ "$WINDOWS_SIGNING" != yes ]; then echo "::notice::The Windows app and client are not signed."; fi ;;
             *) sh app/build/container.sh "$TARGET" dist ;;
           esac
+      # A release can build a tag from before this script. That tag makes no dist/symbols, so the
+      # steps that run the script are for a commit that has it.
+      - name: Check that Sentry can use the app's debug information
+        if: hashFiles('.github/scripts/sentry-upload.sh') != ''
+        env:
+          HOME: ${{ runner.temp }}/home
+          npm_config_cache: ${{ runner.tool_cache }}/handoff-npm
+        run: sh .github/scripts/sentry-upload.sh check "$APP_PROGRAM" dist/symbols
       # Before the app's tests start the app. Once it has run, macOS App Management can stop the
       # runner, which lacks that permission, from writing Apple's ticket into it: stapler then
       # fails with "Error 73". The tests then run the app that a release packs, ticket included.
@@ -245,7 +267,7 @@ jobs:
           "dist/$CLIENT" help > /dev/null
       - name: Run the end-to-end tests against the client
         if: inputs.client-tests && matrix.native
-        run: node --test --test-reporter=spec test/client.test.ts test/notices.test.ts test/signin.test.ts test/update.test.ts
+        run: node --test --test-reporter=spec test/client.test.ts test/notices.test.ts test/signin.test.ts test/update.test.ts test/telemetry.test.ts
         env:
           HANDOFF_BIN: ${{ github.workspace }}/dist/${{ env.CLIENT }}
       # These start the built app. On Linux they run in the build container, on a display that
@@ -276,6 +298,16 @@ jobs:
 
       # ---- what a release ships ----
 
+      # The release is the one that the app reports: handoff-app@<version> in app/src-tauri/src/telemetry.rs.
+      - name: Send the app's debug information and the window's source maps to Sentry
+        if: inputs.app-dsn != '' && hashFiles('.github/scripts/sentry-upload.sh') != ''
+        env:
+          HOME: ${{ runner.temp }}/home
+          npm_config_cache: ${{ runner.tool_cache }}/handoff-npm
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: |
+          sh .github/scripts/sentry-upload.sh debug-files modelhum-app dist/symbols
+          sh .github/scripts/sentry-upload.sh sourcemaps modelhum-app "handoff-app@${HANDOFF_VERSION:-dev}" dist/sourcemaps
       - name: Pack the Handoff app
         run: |
           case "$TARGET" in

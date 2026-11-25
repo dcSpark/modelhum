@@ -1,4 +1,5 @@
-// What the app asks over the network: the relay, and Clerk's Frontend API for signing in.
+// What the app asks over the network: the relay, Clerk's Frontend API for signing in, and Sentry
+// for the feedback form (telemetry.rs).
 //
 // The window asks through here, and not with a request of its own, for two reasons. A request
 // from a web view carries the web view's origin, which the relay and Clerk would have to be
@@ -16,19 +17,19 @@ use crate::{logs, place};
 
 #[derive(Deserialize)]
 pub struct HttpRequest {
-    method: String,
-    url: String,
+    pub(crate) method: String,
+    pub(crate) url: String,
     headers: HashMap<String, String>,
     body: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct HttpAnswer {
-    status: u16,
+    pub(crate) status: u16,
     body: String,
 }
 
-fn client() -> &'static reqwest::Client {
+pub(crate) fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
         reqwest::Client::builder()
@@ -80,8 +81,8 @@ const CLERK_API: &str = "2025-11-10";
 #[serde(rename_all = "camelCase")]
 pub struct ClerkRequest {
     publishable_key: String,
-    method: String,
-    path: String,
+    pub(crate) method: String,
+    pub(crate) path: String,
     query: Option<HashMap<String, String>>,
     form: Option<HashMap<String, String>>,
 }

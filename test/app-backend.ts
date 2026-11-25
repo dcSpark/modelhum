@@ -14,13 +14,15 @@
 // built app, in CI.
 
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, normalize, sep } from "node:path";
-import type { Backend, HttpAnswer, Launch, Output, Platform, Tray } from "../app/src/backend.ts";
+import type { Backend, HttpAnswer, Launch, Output, Platform, Tray, WindowProblem } from "../app/src/backend.ts";
 import { AppModel } from "../app/src/model.ts";
 import { runOnce, type Performed } from "../app/src/perform.ts";
+import { sentryAddress } from "../client/src/telemetry.ts";
 import { signedIn } from "./fake-clerk.ts";
 
 type Environment = Record<string, string | undefined>;
@@ -120,6 +122,8 @@ export interface Instead {
   builtInRelay?: string;
   /** Each tray that the app sets, newest last. */
   trays?: Tray[];
+  /** Each problem that the window reports, newest last. */
+  problems?: WindowProblem[];
 }
 
 /** The stand-in: the real client and the real relay, in the environment of one of a test's machines. */
@@ -127,6 +131,12 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
   const home = env.HANDOFF_HOME ?? join(env.HOME ?? "", ".handoff");
   const logs = join(home, "logs");
   const command = env.HANDOFF_BIN ? env.HANDOFF_BIN.split("\n") : [join(home, "bin", process.platform === "win32" ? "handoff.exe" : "handoff")];
+  // As the app's run with --do has it: no address from a build, only a local ingest that HANDOFF_SENTRY_DSN names.
+  const feedbackAddress = sentryAddress(env, null).dsn;
+  const log = (line: string) => {
+    mkdirSync(logs, { recursive: true });
+    appendFileSync(join(logs, "app.log"), `${new Date().toISOString()} ${line.replace(/\s*\n\s*/g, " ")}\n`);
+  };
   return {
     async launch() {
       return {
@@ -135,6 +145,7 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
         platform: PLATFORM,
         relay: env.HANDOFF_RELAY ?? null,
         personToken: env.HANDOFF_APP_PERSON_TOKEN || null,
+        canSendFeedback: feedbackAddress !== null,
         ...how,
       };
     },
@@ -143,13 +154,14 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
       // The app is no AI program, whatever started it.
       environment.HANDOFF_HARNESS = "none";
       environment.NODE_NO_WARNINGS = "1";
+      environment.HANDOFF_SENTRY_DSN ??= "off";
       if (options.onlyFiles) environment.HANDOFF_SERVICE_DRY_RUN = "1";
       return new Promise<Output>((resolve) => {
         const child = spawn(command[0]!, [...command.slice(1), ...args], { env: environment as NodeJS.ProcessEnv, stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
         let out = "";
         let err = "";
-        child.stdout!.on("data", (data) => (out += data));
-        child.stderr!.on("data", (data) => (err += data));
+        child.stdout!.setEncoding("utf8").on("data", (data) => (out += data));
+        child.stderr!.setEncoding("utf8").on("data", (data) => (err += data));
         child.on("error", () => resolve({ code: 127, out: "", err: "", launched: false }));
         child.on("close", (code) => resolve({ code: code ?? 1, out, err, launched: true }));
         if (options.input !== undefined) child.stdin!.end(options.input);
@@ -172,8 +184,26 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
     },
     async reveal() {},
     async log(line) {
-      mkdirSync(logs, { recursive: true });
-      appendFileSync(join(logs, "app.log"), `${new Date().toISOString()} ${line.replace(/\s*\n\s*/g, " ")}\n`);
+      log(line);
+    },
+    async report(problem) {
+      instead.problems?.push(problem);
+      log(`window ${problem.kind}: ${problem.name}: ${problem.message}`.slice(0, 500));
+    },
+    // The envelope of the app's send_feedback, as far as test/ingest.ts reads it.
+    async sendFeedback({ message, email }) {
+      if (feedbackAddress === null) throw new Error("This Handoff app has no address to send feedback to. Send your message by email to contact@shinkai.com.");
+      const ingest = new URL(feedbackAddress);
+      const project = ingest.pathname.split("/").at(-1)!;
+      const id = randomUUID().replaceAll("-", "");
+      const feedback = { message, ...(email.trim() === "" ? {} : { contact_email: email.trim() }) };
+      const lines = [{ event_id: id }, { type: "feedback" }, { event_id: id, timestamp: Date.now() / 1000, platform: "native", type: "feedback", level: "info", contexts: { feedback } }];
+      const answer = await fetch(`${ingest.origin}${ingest.pathname.slice(0, -project.length)}api/${project}/envelope/`, {
+        method: "POST",
+        headers: { "content-type": "application/x-sentry-envelope" },
+        body: lines.map((line) => JSON.stringify(line)).join("\n"),
+      });
+      if (!answer.ok) throw new Error(`Sentry did not accept the message (HTTP status ${answer.status}). Try again later, or send your message by email to contact@shinkai.com.`);
     },
     async saveState(state) {
       mkdirSync(logs, { recursive: true });

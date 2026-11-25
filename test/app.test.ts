@@ -3,12 +3,13 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { AppModel, channelList, channelMine, closeVerb, findChannel, isOlder, menuLines, menuList, sideAI } from "../app/src/model.ts";
+import { AppModel, channelList, channelMine, closeVerb, findChannel, here, isOlder, menuLines, menuList, sideAI } from "../app/src/model.ts";
 import type { ChannelEnd, ClientStatus, Conversation, JoinRequest, Side } from "../app/src/types.ts";
 import type { Tray } from "../app/src/backend.ts";
 import { doInNode, fakeClerk, standIn, windowBuilt, windowServer, type WindowServer } from "./app-backend.ts";
-import { eventually, findChrome, launch, type Browser } from "./browser.ts";
+import { eventually, findChrome, launch, type Browser, type Page } from "./browser.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
+import { startIngest } from "./ingest.ts";
 import { newAgentKeys } from "../client/src/seal.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
 import { BIN, BIN_ARGS, messageId, relayAndMachines, threadId, until, wrapped } from "./harness.ts";
@@ -76,6 +77,9 @@ interface Seen {
   openAtLogin: boolean;
   /** Handoff is set to open at login, and macOS has it switched off in Login Items. */
   loginItemOff: boolean;
+  analytics: { on: boolean; sends: boolean } | null;
+  /** The feedback form: "" while it is closed, else writing, sending, sent, or "failed: " and why. */
+  feedback: string;
   update: string;
   /** The tray's menu: what waits, line by line, from the channels to the contact requests. */
   menu: string[];
@@ -808,6 +812,239 @@ test("settings: the switches change this computer through the client", { skip },
   assert.deepEqual((await press(ana, anaToken(), "remove-agent", "ana/claude")).agents.map((a) => a.address), ["ana@acme.test/ana/codex"]);
   const last = await run(ana, anaToken(), ["--do", "remove-agent", "ana/codex"]);
   assert.equal(last.code, 3);
+});
+
+const analyticsChoice = (who: Machine) => JSON.parse(readFileSync(join(who.home, "analytics.json"), "utf8")) as unknown;
+
+test("settings: the analytics switch keeps the person's choice in analytics.json, through the client", { skip }, async () => {
+  assert.deepEqual((await press(ana, anaToken(), "show")).analytics, { on: true, sends: false });
+  const off = await press(ana, anaToken(), "analytics", "off");
+  assert.deepEqual([off.analytics, analyticsChoice(ana)], [{ on: false, sends: false }, { off: true }]);
+  const on = await run(ana, anaToken(), ["--do", "analytics", "on"], { CLAUDECODE: "1" });
+  assert.equal(on.code, 0, `the app is no AI program, also when an AI session started it: ${on.err}${on.out}`);
+  assert.deepEqual([seenIn(on.out).analytics, analyticsChoice(ana)], [{ on: true, sends: false }, { off: false }]);
+});
+
+/** The Analytics card in Settings, scrolled into view: its text, and whether its switch is on, or null when it has none. */
+const analyticsCard = (page: Page) =>
+  page.run<{ text: string; on: boolean | null }>(`(() => {
+    const card = [...document.querySelectorAll(".card")].find((one) => one.querySelector(".label")?.textContent === "Analytics");
+    card?.scrollIntoView({ block: "center" });
+    const button = card?.querySelector("[role=switch]");
+    return { text: card?.innerText ?? "", on: button ? button.getAttribute("aria-checked") === "true" : null };
+  })()`);
+
+test("Settings says what analytics does in each state, and asks for an update when the client is too old for it", { skip: onlyWithPictures }, async () => {
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const { platform } = await standIn(environment(ana, ""), { mode: "picture", section: null, action: null }).launch();
+  const said = {
+    off: `Handoff sends no error reports, timings or log lines from ${here(platform)}.`,
+    noAddress: `The handoff client on ${here(platform)} has no address for Sentry, so it sends no error reports, timings or log lines.`,
+    sends: "Handoff sends error reports, timings and log lines to its makers, through Sentry in the United States.",
+    tooOld: `The handoff client on ${here(platform)} is too old for this setting. To change it, update Handoff.`,
+  };
+  const open = async (name: string, url: string) => {
+    const page = await (await browser!).open(url, { width: 1040, height: 680 });
+    await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), `the window for ${name}`, 60_000);
+    return page;
+  };
+  const shows = async (page: Page, name: string, state: keyof typeof said, on: boolean | null) => {
+    await eventually(async () => (await analyticsCard(page)).on === on, `${name}: the switch to be ${on}`);
+    const card = await analyticsCard(page);
+    for (const [other, text] of Object.entries(said)) assert.equal(card.text.includes(text), other === state, `${name}: the card ${other === state ? "says" : "does not say"} "${text}"`);
+    assert.deepEqual(page.problems, [], `${name}: the window reported a problem`);
+    if (SHOTS) {
+      mkdirSync(SHOTS, { recursive: true });
+      writeFileSync(join(SHOTS, `${name}.png`), await page.shot());
+    }
+  };
+  const flip = (page: Page) => page.run(`document.querySelector('[role=switch][aria-label^="Send analytics"]').click()`);
+  const ingest = await startIngest();
+  try {
+    const off = await open("settings-analytics-off", (await served).page(environment(ana, anaToken()), "settings", ["analytics", "off"]));
+    await shows(off, "settings-analytics-off", "off", false);
+    await flip(off);
+    await shows(off, "settings-analytics-on-no-address", "noAddress", true);
+    assert.deepEqual(analyticsChoice(ana), { off: false });
+    await off.close();
+
+    const sends = await open("settings-analytics-sends", (await served).page(environment(ana, anaToken(), { HANDOFF_SENTRY_DSN: ingest.dsn }), "settings", ["show"]));
+    await shows(sends, "settings-analytics-sends", "sends", true);
+    await flip(sends);
+    await shows(sends, "settings-analytics-turned-off", "off", false);
+    assert.deepEqual(analyticsChoice(ana), { off: true });
+    await sends.close();
+
+    const tooOld = standIn(environment(ana, anaToken()), { mode: "picture", section: "settings", action: ["show"] });
+    const client = tooOld.client;
+    tooOld.client = async (args, options) => {
+      const answer = await client(args, options);
+      if (args[0] !== "status" || answer.code !== 0) return answer;
+      const status = JSON.parse(answer.out) as Record<string, unknown>;
+      delete status.analytics;
+      return { ...answer, out: JSON.stringify(status) };
+    };
+    const old = await open("settings-analytics-old-client", (await served).pageFor(tooOld));
+    await shows(old, "settings-analytics-old-client", "tooOld", null);
+    await old.close();
+  } finally {
+    await ingest.close();
+  }
+});
+
+const feedbackOf = (item: { payload: unknown }) => (item.payload as { contexts: { feedback: unknown } }).contexts.feedback;
+
+test("feedback: the form sends what the person typed, also with analytics off, and a run with no local ingest offers no form", { skip }, async () => {
+  const kim = machine("kim");
+  const token = () => person("kim@acme.test", "Kim Ito");
+  mkdirSync(kim.home, { recursive: true });
+  writeFileSync(join(kim.home, "analytics.json"), '{"off":true}\n');
+  const ingest = await startIngest();
+  const refusing = await startIngest({ answer: 503 });
+  try {
+    const message = 'The list is "empty" after sign-in, in /Users/kim/Documents.\nWrite to me at kim@acme.test.';
+    const sent = await run(kim, token(), ["--do", "feedback", message, " kim@acme.test "], { HANDOFF_SENTRY_DSN: ingest.dsn });
+    assert.equal(sent.code, 0, sent.err + sent.out);
+    assert.equal(seenIn(sent.out).feedback, "sent");
+    assert.deepEqual(ingest.items().map((item) => item.header), [{ type: "feedback" }], "with analytics off, the feedback arrives, and nothing else");
+    assert.deepEqual(feedbackOf(ingest.items()[0]!), { message, contact_email: "kim@acme.test" }, "the message as typed, and the address");
+
+    const refused = await run(kim, token(), ["--do", "feedback", "Hello."], { HANDOFF_SENTRY_DSN: refusing.dsn });
+    assert.match(seenIn(refused.out).feedback, /^failed: Sentry did not accept the message \(HTTP status 503\)\. Try again later/);
+
+    for (const address of ["off", "https://key@sentry.example.test/7"]) {
+      const none = await run(kim, token(), ["--do", "feedback", "Hello."], { HANDOFF_SENTRY_DSN: address });
+      assert.deepEqual([none.code, seenIn(none.out).feedback], [0, ""], `HANDOFF_SENTRY_DSN=${address}: the app opens no form that cannot send`);
+    }
+    assert.equal(ingest.items().length, 1);
+  } finally {
+    await ingest.close();
+    await refusing.close();
+  }
+});
+
+test("Settings and the end of the FAQ open one feedback form, which says whether the message was sent, and say what to do when the app cannot send", { skip: onlyWithPictures }, async () => {
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const open = async (name: string, env: Record<string, string | undefined>, section: string) => {
+    const page = await (await browser!).open((await served!).page(env, section, ["show"]), { width: 1040, height: 680 });
+    await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), `the window for ${name}`, 60_000);
+    return page;
+  };
+  const picture = async (page: Page, name: string) => {
+    if (!SHOTS) return;
+    mkdirSync(SHOTS, { recursive: true });
+    writeFileSync(join(SHOTS, `${name}.png`), await page.shot());
+  };
+  const press = (page: Page, label: string, exact = true) =>
+    page.run<boolean>(`(() => { const button = [...document.querySelectorAll("button")].find((one) => ${exact ? `one.textContent === ${JSON.stringify(label)}` : `one.textContent.includes(${JSON.stringify(label)})`}); button?.click(); return button !== undefined; })()`);
+  /** The card in Settings or at the end of the FAQ that offers the form: its text, and whether it has the button. */
+  const offer = (page: Page) =>
+    page.run<{ text: string; button: boolean }>(`(() => {
+      const card = [...document.querySelectorAll(".card")].find((one) => one.innerText.includes("makers of Handoff"));
+      card?.scrollIntoView({ block: "center" });
+      return { text: card?.innerText ?? "", button: [...(card?.querySelectorAll("button") ?? [])].some((one) => one.textContent === "Send feedback…") };
+    })()`);
+  type Form = { text: string; html: string; message: string; disabled: boolean; buttons: [string, boolean][] };
+  const form = (page: Page) =>
+    page.run<Form | null>(`(() => {
+      const sheet = document.querySelector("[role=dialog]");
+      if (!sheet) return null;
+      const field = sheet.querySelector("textarea");
+      return { text: sheet.innerText, html: sheet.outerHTML, message: field?.value ?? "", disabled: field?.disabled ?? true, buttons: [...sheet.querySelectorAll("button")].map((one) => [one.textContent, one.disabled]) };
+    })()`);
+  /** The form once it is on show and `ready` holds for it. */
+  const formWhen = async (page: Page, what: string, ready: (shown: Form) => boolean = () => true): Promise<Form> =>
+    (await eventually(async () => {
+      const shown = await form(page);
+      return shown !== null && ready(shown) ? shown : null;
+    }, what))!;
+  const typeIn = (page: Page, selector: string, value: string) =>
+    page.run(`(() => {
+      const field = document.querySelector(${JSON.stringify(selector)});
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value").set.call(field, ${JSON.stringify(value)});
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+  const toFaq = async (page: Page) => {
+    assert.ok(await press(page, "Read the FAQ", false), "Welcome has Read the FAQ");
+    await eventually(async () => (await offer(page)).text !== "", "the end of the FAQ");
+  };
+  const intro = "Handoff sends your message to its makers through Sentry, in the United States, also when analytics is off.";
+  const cannot = "This Handoff app cannot send feedback. To write to the makers of Handoff, send an email to contact@shinkai.com.";
+  const message = 'The list is "empty" after sign-in.\nCan you help?';
+  const withIngest = (dsn: string) => environment(ana, anaToken(), { HANDOFF_SENTRY_DSN: dsn });
+  const ingest = await startIngest();
+  const silent = await startIngest({ answer: "never" });
+  const refusing = await startIngest({ answer: 503 });
+  try {
+    const settings = await open("feedback-settings", withIngest(ingest.dsn), "settings");
+    const card = await offer(settings);
+    assert.deepEqual([card.text.includes("Write to the makers of Handoff about a problem or an idea."), card.button], [true, true], card.text);
+    await picture(settings, "feedback-1-settings-card");
+    assert.ok(await press(settings, "Send feedback…"));
+    const empty = await formWhen(settings, "the form, from Settings");
+    assert.ok(empty.text.includes(intro), empty.text);
+    assert.deepEqual(empty.buttons, [["Cancel", false], ["Send", true]], "Send is off while the message is empty");
+    await picture(settings, "feedback-2-form-from-settings");
+    await typeIn(settings, "[role=dialog] textarea", message);
+    await typeIn(settings, "[role=dialog] input[type=email]", "ana@acme.test");
+    assert.deepEqual((await form(settings))!.buttons, [["Cancel", false], ["Send", false]]);
+    assert.ok(await press(settings, "Send"));
+    const sent = await formWhen(settings, "the form to say that the message was sent", (shown) => shown.text.includes("Your message was sent to the makers of Handoff."));
+    assert.deepEqual(sent.buttons, [["Done", false]]);
+    await picture(settings, "feedback-3-form-sent");
+    assert.deepEqual(ingest.items().map(feedbackOf), [{ message, contact_email: "ana@acme.test" }]);
+    assert.ok(await press(settings, "Done"));
+    await eventually(async () => (await form(settings)) === null, "the form to close");
+    assert.deepEqual(settings.problems, []);
+    await settings.close();
+
+    const faq = await open("feedback-faq", withIngest(silent.dsn), "welcome");
+    await toFaq(faq);
+    const end = await offer(faq);
+    assert.deepEqual([end.text.includes("Is your question not here? Write to the makers of Handoff."), end.button], [true, true], end.text);
+    await picture(faq, "feedback-4-faq-end");
+    assert.ok(await press(faq, "Send feedback…"));
+    const fromFaq = await formWhen(faq, "the form, from the FAQ");
+    assert.equal(fromFaq.html, empty.html, "the FAQ opens the same form as Settings");
+    await picture(faq, "feedback-5-form-from-faq");
+    await typeIn(faq, "[role=dialog] textarea", message);
+    assert.ok(await press(faq, "Send"));
+    const sending = await formWhen(faq, "the form to send", (shown) => shown.buttons.some(([label]) => label === "Sending…"));
+    assert.deepEqual([sending.buttons, sending.disabled], [[["Cancel", false], ["Sending…", true]], true], "Send is off while the message is sent");
+    await picture(faq, "feedback-6-form-sending");
+    assert.deepEqual(faq.problems, []);
+    await faq.close();
+
+    const failing = await open("feedback-failed", withIngest(refusing.dsn), "settings");
+    await offer(failing);
+    assert.ok(await press(failing, "Send feedback…"));
+    await formWhen(failing, "the form");
+    await typeIn(failing, "[role=dialog] textarea", message);
+    assert.ok(await press(failing, "Send"));
+    const failed = await formWhen(failing, "the form to say that the message was not sent", (shown) => shown.text.includes("Your message was not sent."));
+    assert.ok(failed.text.includes("Your message was not sent. Sentry did not accept the message (HTTP status 503). Try again later, or send your message by email to contact@shinkai.com."), failed.text);
+    assert.deepEqual([failed.message, failed.buttons], [message, [["Cancel", false], ["Send", false]]], "the message stays, to send again");
+    await picture(failing, "feedback-7-form-not-sent");
+    assert.ok(failing.problems.every((problem) => problem.includes("/sendFeedback")), `${failing.problems}`);
+    await failing.close();
+
+    const none = await open("feedback-no-address", environment(ana, anaToken()), "settings");
+    assert.deepEqual(await offer(none), { text: `Feedback\n${cannot}`, button: false }, "Settings says what to do instead");
+    await picture(none, "feedback-8-settings-no-address");
+    await none.close();
+    const noneFaq = await open("feedback-faq-no-address", environment(ana, anaToken()), "welcome");
+    await toFaq(noneFaq);
+    assert.deepEqual(await offer(noneFaq), { text: cannot, button: false }, "the end of the FAQ says what to do instead");
+    await picture(noneFaq, "feedback-9-faq-no-address");
+    assert.deepEqual(noneFaq.problems, []);
+    await noneFaq.close();
+  } finally {
+    await ingest.close();
+    await silent.close();
+    await refusing.close();
+  }
 });
 
 test("after an update, the app shows what the Handoff plugin asks of the person in Codex, until they close it", { skip }, async () => {
