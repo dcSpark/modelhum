@@ -44,7 +44,6 @@ test("analytics.json: a home folder that does not exist yet means on", () => {
 const { machine } = relayAndMachines();
 const choice = (home: string) => readFileSync(join(home, "analytics.json"), "utf8");
 
-// The harness gives each client no Sentry address. A client given this local one has an address, as a release build has.
 let ingest: Ingest;
 before(async () => {
   ingest = await startIngest();
@@ -87,7 +86,6 @@ test("an AI can turn analytics off and see it, and only the person can turn it o
   assert.equal(named.code, 3);
   assert.equal(choice(bea.home), '{"off":true}\n');
 
-  // The Handoff app runs the client as HANDOFF_HARNESS=none, with no AI program's variables.
   assert.equal(await bea.ok(["analytics", "on"], undefined, { HANDOFF_HARNESS: "none" }), NO_ADDRESS);
 });
 
@@ -118,7 +116,6 @@ test("handoff setup ends with the notice only when it made this computer ready a
   const added = await fay.ok(["setup", "--invite", tokenIn(await fay.ok(["agents", "invite"]))], undefined, { CODEX_THREAD_ID: "t", ...withAddress() });
   assert.match(added, /^Added the agent fay@acme\.test\/fay\/codex\.\n[\s\S]*\nCancelled the invite, because this machine did not need it\.\n$/);
 
-  // A computer that joins with a line is made ready too.
   const kim = machine("kim");
   const asking = kim.start(["setup", "--invite", tokenIn(await fay.ok(["agents", "invite"])), "--harness", "grok"], undefined, withAddress());
   await fay.ok(["agents", "approve", (await waitingJoin(fay)).id]);

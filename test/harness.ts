@@ -122,7 +122,6 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
       HANDOFF_SERVICE_DRY_RUN: "1",
       // No command of a test starts an update in the background, except in auto-update.test.ts.
       HANDOFF_AUTO_UPDATE: "off",
-      // A release client can carry Sentry's address. No test sends there: see test/sentry-dsn.test.ts.
       HANDOFF_SENTRY_DSN: "off",
       NODE_NO_WARNINGS: "1",
       ...extra,

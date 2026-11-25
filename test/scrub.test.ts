@@ -6,12 +6,6 @@ import { AGENT_NAME, fitDeviceName } from "../client/src/lib.ts";
 import { scrub, type Places } from "../client/src/scrub.ts";
 import { parseEnvelope, type Envelope } from "./ingest.ts";
 
-/**
- * One case of test/scrub-cases.json. `in` and `out` list an envelope's lines as JSON: its header,
- * then each item's header and payload. An item header with a length gets the length of its payload
- * in `in`, and must have the right one in what scrub gives. `raw` is an envelope as text, for one
- * that a list cannot make. `out` is null when the envelope must not leave.
- */
 interface Case {
   name: string;
   places?: Places;

@@ -1,13 +1,3 @@
-// A stand-in for Sentry's ingest on 127.0.0.1, so that no test sends to Sentry. It keeps each
-// envelope that is posted to /api/<project>/envelope/ and answers as the test says.
-//
-//   startIngest()                         from a test: the DSN to give the program under test,
-//                                         and what it posted
-//   node test/ingest.ts --port-file <file> --out <file>
-//                                         as a program, for a program that a workflow starts:
-//                                         writes the port, then one JSON line for each post: the
-//                                         envelope, or { "problem": <why it is not one> }
-
 import { appendFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -17,7 +7,6 @@ import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 
 export interface Item {
   header: Record<string, unknown>;
-  /** The payload as JSON, or as text when it is not JSON. */
   payload: unknown;
 }
 
@@ -26,7 +15,6 @@ export interface Envelope {
   items: Item[];
 }
 
-/** Reads an envelope as Sentry's ingest does: https://develop.sentry.dev/sdk/data-model/envelopes/. It throws on one that is not. */
 export function parseEnvelope(body: Uint8Array | string): Envelope {
   const bytes = typeof body === "string" ? Buffer.from(body, "utf8") : Buffer.from(body);
   let at = 0;
@@ -75,24 +63,16 @@ function decoded(request: IncomingMessage, body: Buffer): Buffer {
   }
 }
 
-/** What the ingest got in one post: an envelope, or why it could not read one. */
 export type Post = Envelope | { problem: string };
 
 export interface Ingest {
-  /** A DSN for this ingest, which HANDOFF_SENTRY_DSN takes. */
   dsn: string;
   envelopes(): Envelope[];
-  /** The items of every envelope, in the order they came. */
   items(): Item[];
-  /** Why each post that was not an envelope could not be read. The ingest answered it 400. */
   problems(): string[];
   close(): Promise<void>;
 }
 
-/**
- * Starts an ingest. `answer` is the status it answers each envelope with, or "never" for one that
- * takes the connection and never answers.
- */
 export async function startIngest({ answer = 200, kept }: { answer?: number | "never"; kept?: (post: Post) => void } = {}): Promise<Ingest> {
   const got: Post[] = [];
   const server = createServer((request, response) => {

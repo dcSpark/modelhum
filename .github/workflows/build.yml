@@ -81,8 +81,6 @@ permissions:
   contents: read
   id-token: write
 
-# What this workflow runs, the release's own tests too, sends nothing to Sentry. The tests set it
-# again for each program that they start, and app/build/container.sh passes it into the container.
 env:
   HANDOFF_SENTRY_DSN: "off"
 

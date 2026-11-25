@@ -152,7 +152,6 @@ function waitFlag(args: Args): number | undefined {
   return wait;
 }
 
-/** Whether a handoff setup made this computer ready, or found it set up already. */
 type SetupOutcome = "made-ready" | "was-set-up";
 
 async function setup(args: Args): Promise<SetupOutcome> {

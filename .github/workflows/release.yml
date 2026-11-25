@@ -14,8 +14,6 @@ permissions:
 
 env:
   TAG: ${{ inputs.tag || github.ref_name }}
-  # Nothing that this workflow runs sends to Sentry. build.yml and e2e.yml, which it calls, set the
-  # same for their own jobs, because a called workflow does not get this one's variables.
   HANDOFF_SENTRY_DSN: "off"
 
 jobs:

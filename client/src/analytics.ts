@@ -13,7 +13,6 @@ const SAID: Record<Analytics, string> = {
   off: "Analytics is off for this computer.\nHandoff sends no error reports, timings or log lines from this computer.\n\nTo turn it on, run:\n  handoff analytics on",
 };
 
-/** handoff analytics [on|off]: changes the person's choice, and then says which one holds. */
 export function analytics(args: Args): void {
   only(args, []);
   const [word, ...extra] = args.positional;
@@ -26,7 +25,6 @@ export function analytics(args: Args): void {
   out(SAID[analyticsState(home())]);
 }
 
-/** The end of a handoff setup that made this computer ready, while this run sends analytics. */
 export function analyticsNotice(): void {
   if (analyticsState(home()) === "sends") out("\nHandoff sends error reports, timings and log lines to its makers.\nTo turn this off, run:\n  handoff analytics off");
 }

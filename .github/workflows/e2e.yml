@@ -33,8 +33,6 @@ on:
 permissions:
   contents: read
 
-# A release can have Sentry's address built in. Nothing here sends there. The test sets this again
-# for each program that it starts, because it gives them no variable of this job.
 env:
   HANDOFF_SENTRY_DSN: "off"
 

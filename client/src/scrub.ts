@@ -1,22 +1,10 @@
-// The one place where what Handoff sends to Sentry loses what can name a person or open an
-// account. The client and the relay run each envelope through it at their transport, the last
-// step before the envelope leaves. It reads the envelope as Sentry's ingest does
-// (https://develop.sentry.dev/sdk/data-model/envelopes/), changes the strings of every header and
-// payload, and writes each item's length again where the item had one. test/scrub-cases.json
-// holds the cases.
-
 export interface Places {
-  /** The person's home folder, which becomes ~. */
   userHome?: string;
-  /** Handoff's own folder, which becomes <handoff-home>. */
   handoffHome?: string;
-  /** The relay built into the client. An address there keeps its origin and path. */
   relay?: string;
 }
 
-/** Keys that hold a computer's name, a person, an address of one, or a query, wherever they are. Keys that start with "user." go too. */
 const DELETED = new Set(["server_name", "user", "user_agent.original", "server.address", "client.address", "query_string", "url.query", "http.query"]);
-/** What an event's request holds besides its address and method. */
 const REQUEST_DELETED = new Set(["headers", "cookies", "data", "env"]);
 const VALUE_CHARS = 300;
 
@@ -25,9 +13,7 @@ const HOME = /(?:\/Users\/|\/home\/|\b[A-Z]:[\\/]Users[\\/])[^\\/\s"'<>:]+/gi;
 const BEARER = /\b(Bearer\s+)\S+/g;
 const SECRET = /\bh[kli]_[A-Za-z0-9_.-]{16,}|\beyJ[\w-]*\.[\w-]+\.[\w-]*|\b[0-9a-f]{64}\b/gi;
 const ACCOUNT = /\bacc_[0-9A-Za-z]{26}\b/g;
-/** A device's or an agent's name, as AGENT_NAME in client/src/lib.ts has it, when it is a whole word. */
 const NAME = "[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])";
-/** An email address, and a Handoff address: <email>, <email>/<device> or <email>/<device>/<agent>. */
 const EMAIL = new RegExp(`[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9.-]+\\.[A-Za-z]{2,}(?:/${NAME}){0,2}`, "g");
 
 const encoder = new TextEncoder();
@@ -63,22 +49,18 @@ function walk(value: unknown, clean: (text: string) => string, key?: string): un
   return kept;
 }
 
-/** A SyntaxError can quote the text it could not read, so its value goes. Other values are cut. */
 function shortenExceptions(payload: unknown): void {
   const values = isObject(payload) && isObject(payload.exception) ? payload.exception.values : undefined;
   if (!Array.isArray(values)) return;
   for (const exception of values) {
     if (!isObject(exception) || typeof exception.value !== "string") continue;
     const chars = Array.from(exception.value);
+    // V8 puts the text that it could not read in a SyntaxError's message, as JSON.parse does.
     if (exception.type === "SyntaxError") exception.value = "(removed)";
     else if (chars.length > VALUE_CHARS) exception.value = `${chars.slice(0, VALUE_CHARS - 1).join("")}…`;
   }
 }
 
-/**
- * The envelope as it may leave, or null for one that is not an envelope, which then does not
- * leave. An item whose payload is not JSON is left out.
- */
 export function scrub(envelope: string | Uint8Array, places: Places = {}): string | null {
   const bytes = typeof envelope === "string" ? encoder.encode(envelope) : envelope;
   const clean = cleaner(places);
@@ -103,7 +85,8 @@ export function scrub(envelope: string | Uint8Array, places: Places = {}): strin
   const top = header(line());
   if (top === null) return null;
   const cleanTop = walk(top, clean) as Record<string, unknown>;
-  // The envelope header's DSN has the shape of an email address, and Sentry's ingest needs it as it is.
+  // Sentry reads the envelope header's dsn to route an envelope that comes through a tunnel, and
+  // the address pattern would replace it: https://develop.sentry.dev/sdk/data-model/envelopes/
   if (typeof top.dsn === "string") cleanTop.dsn = top.dsn;
   const lines = [JSON.stringify(cleanTop)];
   while (at < bytes.length) {

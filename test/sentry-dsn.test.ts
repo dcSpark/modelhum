@@ -22,7 +22,6 @@ for (const c of cases) {
   });
 }
 
-// The source client as a release build would be, with Sentry's address built in, as release.ts fakes a version.
 const BUILT_IN = "https://faked@sentry.example.test/7";
 const defines = `globalThis.HANDOFF_CLIENT_SENTRY_DSN = ${JSON.stringify(BUILT_IN)};`;
 const release: [string, string[]] = [process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(defines)}`, join(import.meta.dirname, "../client/src/handoff.ts")]];
