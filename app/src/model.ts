@@ -149,8 +149,9 @@ export function complaint(result: Output, platform: Platform): string {
 
 // ---- what the window shows --------------------------------------------------------------------
 
-export type Section = "welcome" | "how" | "channels" | "devices" | "people" | "settings";
-export const SECTIONS: { id: Section; title: string }[] = [
+/** What the window shows. The sidebar lists each of them but the FAQ, which Welcome opens. */
+export type Section = "welcome" | "how" | "faq" | "channels" | "devices" | "people" | "settings";
+export const SECTIONS: { id: Exclude<Section, "faq">; title: string }[] = [
   { id: "welcome", title: "Welcome" },
   { id: "how", title: "How To Use It" },
   { id: "channels", title: "Channels" },

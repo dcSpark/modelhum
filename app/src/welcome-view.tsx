@@ -1,6 +1,4 @@
 import { useState } from "react";
-import faq from "./faq.md" with { type: "text" };
-import { MarkdownSheet } from "./markdown-view.tsx";
 import { BrandMark, Drawn, Icon, Page, ProgramMark, useModel, WorksWith } from "./ui.tsx";
 import "./welcome.css";
 
@@ -46,7 +44,6 @@ const examples = [
 export function Welcome() {
   const { model } = useModel();
   const [example, setExample] = useState<(typeof examples)[number]>(examples[0]);
-  const [readingFaq, setReadingFaq] = useState(false);
   return (
     <Page title="Welcome">
       <div className="welcome">
@@ -123,11 +120,10 @@ export function Welcome() {
           <button type="button" className="button quiet row welcome-action" onClick={() => model.set({ section: "how" })}>
             Open the guides <Drawn name="chevron" size={14} />
           </button>
-          <button type="button" className="button quiet row welcome-action" onClick={() => setReadingFaq(true)}>
+          <button type="button" className="button quiet row welcome-action" onClick={() => model.set({ section: "faq" })}>
             Read the FAQ <Drawn name="chevron" size={14} />
           </button>
         </div>
-        {readingFaq && <MarkdownSheet markdown={faq} close={() => setReadingFaq(false)} />}
       </div>
     </Page>
   );

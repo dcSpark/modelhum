@@ -869,12 +869,17 @@ test("Welcome explains how to connect two AI chats and opens the guides", { skip
   assert.match(guides.text, /What do you want to do\?/);
 });
 
-test("Welcome opens the FAQ that is in app/src/faq.md", { skip: onlyWithPictures }, async () => {
-  const title = /^# (.+)$/m.exec(readFileSync(join(import.meta.dirname, "../app/src/faq.md"), "utf8"))?.[1];
-  assert.ok(title, "faq.md has a title");
-  const shown = await drawn(ana, anaToken(), "welcome-faq", "welcome", ["show"], {}, ["Read the FAQ"]);
+test("Welcome opens the FAQ that is in app/src/faq.md, a page that the sidebar does not list", { skip: onlyWithPictures }, async () => {
+  const faq = readFileSync(join(import.meta.dirname, "../app/src/faq.md"), "utf8");
+  const title = /^# (.+)$/m.exec(faq)?.[1];
+  const [first, second] = [...faq.matchAll(/^### (.+)\n\n(.+)$/gm)].map(([, question, answer]) => ({ question: question!, answer: answer! }));
+  assert.ok(title && first && second, "faq.md has a title and questions");
+  const shown = await drawn(ana, anaToken(), "welcome-faq", "welcome", ["show"], {}, ["Read the FAQ", first.question]);
   assert.ok(shown.text.includes(title), `Read the FAQ shows ${title}`);
-  assert.match(shown.text, /Open the guides/, "the guides stay one press away");
+  assert.ok(shown.text.includes(second.question), "the page lists the questions");
+  assert.ok(shown.text.includes(first.answer), "a pressed question shows its answer");
+  assert.ok(!shown.text.includes(second.answer), "the other answers stay closed");
+  assert.ok(!shown.nav.some((item) => /FAQ|Frequently/i.test(item)), `the sidebar lists ${shown.nav.join(", ")}`);
 });
 
 test("Settings opens the Terms of Service and the Privacy Policy that are in legal/", { skip: onlyWithPictures }, async () => {
