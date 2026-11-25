@@ -1,4 +1,5 @@
-// What the app asks over the network: the relay, and Clerk's Frontend API for signing in.
+// What the app asks over the network: the relay, Clerk's Frontend API for signing in, and Sentry
+// for the feedback form (telemetry.rs).
 //
 // The window asks through here, and not with a request of its own, for two reasons. A request
 // from a web view carries the web view's origin, which the relay and Clerk would have to be
@@ -28,7 +29,7 @@ pub struct HttpAnswer {
     body: String,
 }
 
-fn client() -> &'static reqwest::Client {
+pub(crate) fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
         reqwest::Client::builder()

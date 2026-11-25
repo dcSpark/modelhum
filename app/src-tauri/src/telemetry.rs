@@ -24,6 +24,9 @@ const PANIC_FLUSH: Duration = Duration::from_secs(1);
 const SAID_AGAIN_AFTER: Duration = Duration::from_secs(60 * 60);
 const WINDOW_PROBLEMS: usize = 20;
 const WINDOW_FRAMES: usize = 50;
+// Sentry refuses a feedback message over 4,096 code points:
+// https://develop.sentry.dev/sdk/telemetry/feedbacks/#server-limits
+const FEEDBACK_CHARACTERS: usize = 4_000;
 
 const TRACE_RATE: f32 = 0.1;
 const TRACE_RATES: [(&str, f32); 6] =
@@ -93,12 +96,24 @@ fn chosen(mode: &str, address: Option<Dsn>) -> Option<ClientOptions> {
     Some(options(address?, place::home(), places))
 }
 
-fn options(dsn: Dsn, home: PathBuf, places: Places) -> ClientOptions {
+fn release() -> String {
+    format!("handoff-app@{}", place::version())
+}
+
+fn environment() -> &'static str {
     let version = place::version();
     let released = version.split('.').count() == 3 && version.split('.').all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()));
+    if released {
+        "production"
+    } else {
+        "development"
+    }
+}
+
+fn options(dsn: Dsn, home: PathBuf, places: Places) -> ClientOptions {
     let mut options = ClientOptions::new()
-        .release(format!("handoff-app@{version}"))
-        .environment(if released { "production" } else { "development" })
+        .release(release())
+        .environment(environment())
         .server_name("handoff-app")
         .send_default_pii(false)
         .max_breadcrumbs(0)
@@ -162,6 +177,88 @@ pub fn flush() {
     if let Some(client) = sentry::Hub::main().client() {
         client.flush(Some(EXIT_FLUSH));
     }
+}
+
+/// Where the feedback form sends, whether analytics is on or off. A run with --do, which is a
+/// test's, takes no address from the build, so it reaches only the local ingest that
+/// HANDOFF_SENTRY_DSN names, or nothing.
+pub fn feedback_address(one_action: bool) -> Option<Dsn> {
+    feedback_address_of(std::env::var_os("HANDOFF_SENTRY_DSN"), BUILT_IN, one_action)
+}
+
+fn feedback_address_of(variable: Option<OsString>, built_in: Option<&str>, one_action: bool) -> Option<Dsn> {
+    address_of(variable, if one_action { None } else { built_in })
+}
+
+/// Sends what the person wrote in the feedback form, also with analytics off, because each send is
+/// their own act. It sends one envelope with Sentry's feedback item
+/// (https://develop.sentry.dev/sdk/telemetry/feedbacks/), and not through the SDK, whose transport
+/// the analytics choice closes. The envelope holds the message and the reply address as typed, the
+/// app's version and the operating system, and nothing else.
+pub async fn send_feedback(to: Option<Dsn>, message: &str, email: Option<&str>) -> Result<(), String> {
+    let envelope = feedback_envelope(message, email, sentry::types::random_uuid(), SystemTime::now())?;
+    let to = to.ok_or("This Handoff app has no address to send feedback to. Send your message by email to contact@shinkai.com.")?;
+    let sending = net::client()
+        .post(to.envelope_api_url().as_str())
+        .header("content-type", "application/x-sentry-envelope")
+        .header("x-sentry-auth", to.to_auth(Some(&format!("handoff-app/{}", place::version()))).to_string())
+        .body(envelope);
+    match sending.send().await {
+        Err(problem) => {
+            logs::write(&format!("the feedback was not sent: {}", problem.without_url()));
+            Err("Handoff could not connect to Sentry. Make sure that this computer is connected to the internet, then send the message again.".into())
+        }
+        Ok(answer) if answer.status().is_success() => Ok(()),
+        Ok(answer) => {
+            let status = answer.status().as_u16();
+            logs::write(&format!("the feedback was not sent: Sentry answered {status}"));
+            Err(if status == 429 {
+                "Sentry takes no more messages from Handoff at this time. Try again later.".into()
+            } else {
+                format!("Sentry did not accept the message (HTTP status {status}). Try again later, or send your message by email to contact@shinkai.com.")
+            })
+        }
+    }
+}
+
+fn feedback_envelope(message: &str, email: Option<&str>, id: sentry::types::Uuid, at: SystemTime) -> Result<Vec<u8>, String> {
+    if message.trim().is_empty() {
+        return Err("The message is empty. Write a message, then send it.".into());
+    }
+    let characters = message.chars().count();
+    if characters > FEEDBACK_CHARACTERS {
+        return Err(format!("The message has {characters} characters, and the limit is {FEEDBACK_CHARACTERS}. Make the message shorter, then send it again."));
+    }
+    let id = id.simple().to_string();
+    let mut feedback = serde_json::json!({ "message": message });
+    if let Some(email) = email.map(str::trim).filter(|email| !email.is_empty()) {
+        feedback["contact_email"] = email.into();
+    }
+    let payload = serde_json::json!({
+        "event_id": id,
+        "timestamp": at.duration_since(SystemTime::UNIX_EPOCH).map_or(0.0, |since| since.as_secs_f64()),
+        "platform": "native",
+        "type": "feedback",
+        "level": "info",
+        "release": release(),
+        "environment": environment(),
+        "contexts": { "feedback": feedback, "os": operating_system() },
+    });
+    Ok(format!("{}\n{}\n{payload}", serde_json::json!({ "event_id": id }), serde_json::json!({ "type": "feedback" })).into_bytes())
+}
+
+/// The name and version of the operating system, as the SDK's own context finds them, without its
+/// build or kernel.
+fn operating_system() -> serde_json::Value {
+    let (name, version) = match sentry::integrations::contexts::utils::os_context() {
+        Some(sentry::protocol::Context::Os(os)) => (os.name, os.version),
+        _ => (None, None),
+    };
+    let mut os = serde_json::json!({ "name": name.unwrap_or_else(|| place::platform().into()) });
+    if let Some(version) = version {
+        os["version"] = version.into();
+    }
+    os
 }
 
 fn not_said_this_hour(said: &str) -> bool {
@@ -497,6 +594,7 @@ mod tests {
     struct Ingest {
         dsn: String,
         bodies: Arc<Mutex<Vec<Vec<u8>>>>,
+        heads: Arc<Mutex<Vec<String>>>,
     }
 
     impl Ingest {
@@ -504,14 +602,15 @@ mod tests {
             let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
             let dsn = format!("http://public@127.0.0.1:{}/1", listener.local_addr().expect("an address").port());
             let bodies = Arc::new(Mutex::new(Vec::new()));
-            let kept = bodies.clone();
+            let heads = Arc::new(Mutex::new(Vec::new()));
+            let (kept, kept_heads) = (bodies.clone(), heads.clone());
             std::thread::spawn(move || {
                 for stream in listener.incoming().flatten() {
-                    let kept = kept.clone();
-                    std::thread::spawn(move || answer(stream, &kept));
+                    let (kept, kept_heads) = (kept.clone(), kept_heads.clone());
+                    std::thread::spawn(move || answer(stream, &kept, &kept_heads));
                 }
             });
-            Ingest { dsn, bodies }
+            Ingest { dsn, bodies, heads }
         }
 
         fn items(&self) -> Vec<(Value, Value)> {
@@ -519,11 +618,12 @@ mod tests {
         }
     }
 
-    fn answer(stream: TcpStream, kept: &Mutex<Vec<Vec<u8>>>) {
+    fn answer(stream: TcpStream, kept: &Mutex<Vec<Vec<u8>>>, kept_heads: &Mutex<Vec<String>>) {
         let mut reader = BufReader::new(stream);
         loop {
             let mut length = None;
             let mut first = true;
+            let mut head = String::new();
             loop {
                 let mut header = String::new();
                 if reader.read_line(&mut header).unwrap_or(0) == 0 {
@@ -536,6 +636,7 @@ mod tests {
                 if header == "\r\n" {
                     break;
                 }
+                head.push_str(&header);
                 if let Some((name, value)) = header.split_once(':') {
                     if name.eq_ignore_ascii_case("content-length") {
                         length = value.trim().parse::<usize>().ok();
@@ -544,6 +645,7 @@ mod tests {
             }
             let mut body = vec![0; length.expect("a content-length")];
             reader.read_exact(&mut body).expect("the body");
+            kept_heads.lock().expect("heads").push(head);
             kept.lock().expect("bodies").push(body);
             let _ = reader.get_mut().write_all(b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{}");
         }
@@ -653,5 +755,193 @@ mod tests {
         std::fs::write(scratch.0.join("analytics.json"), "{\"off\":false}\n").expect("the choice");
         send();
         assert!(!ingest.bodies.lock().expect("bodies").is_empty(), "with analytics on again, the same client sends");
+    }
+
+    fn feedback(to: &Ingest, message: &str, email: Option<&str>) -> Result<(), String> {
+        tauri::async_runtime::block_on(super::send_feedback(Some(dsn(&to.dsn)), message, email))
+    }
+
+    fn lines(body: &[u8]) -> Vec<Value> {
+        std::str::from_utf8(body).expect("UTF-8").split('\n').map(|line| serde_json::from_str(line).expect("each line is JSON")).collect()
+    }
+
+    fn keys(value: &Value) -> Vec<&str> {
+        value.as_object().expect("an object").keys().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn feedback_is_one_envelope_of_sentrys_feedback_item_with_the_message_and_address_as_typed() {
+        let ingest = Ingest::start();
+        let message = "The list is \"empty\" after sign-in.\nIt says: could not read /Users/ana/Documents/plan.md for ana@acme.test.\nCan you help? Ünïcödé ✓";
+        let before = std::time::SystemTime::now();
+        feedback(&ingest, message, Some(" ana@acme.test ")).expect("sent");
+        let after = std::time::SystemTime::now();
+
+        let bodies = ingest.bodies.lock().expect("bodies");
+        assert_eq!(bodies.len(), 1, "one request");
+        let text = std::str::from_utf8(&bodies[0]).expect("UTF-8");
+        assert_eq!(text.matches('\n').count(), 2, "three lines and no newline at the end: {text}");
+        let lines = lines(&bodies[0]);
+        let id = lines[0]["event_id"].as_str().expect("an event id").to_string();
+        assert!(id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()), "{id}");
+        assert_eq!(lines[0], json!({ "event_id": id }), "the envelope's header");
+        assert_eq!(text.split('\n').nth(1), Some(r#"{"type":"feedback"}"#), "the item's header");
+
+        let payload = &lines[2];
+        assert_eq!(keys(payload), ["contexts", "environment", "event_id", "level", "platform", "release", "timestamp", "type"]);
+        let events = options(dsn(&ingest.dsn), PathBuf::new(), Places::default());
+        assert_eq!(
+            [&payload["event_id"], &payload["type"], &payload["level"], &payload["platform"], &payload["release"], &payload["environment"]],
+            [&json!(id), &json!("feedback"), &json!("info"), &json!("native"), &json!(events.release), &json!(events.environment)],
+            "the release and the environment are those of the app's events"
+        );
+        let at = payload["timestamp"].as_f64().expect("seconds");
+        let seconds = |time: std::time::SystemTime| time.duration_since(std::time::UNIX_EPOCH).expect("after 1970").as_secs_f64();
+        assert!(seconds(before) <= at && at <= seconds(after), "{at}");
+        assert_eq!(keys(&payload["contexts"]), ["feedback", "os"]);
+        assert_eq!(payload["contexts"]["feedback"], json!({ "message": message, "contact_email": "ana@acme.test" }), "the message as typed, and the address without its spaces");
+        let os = &payload["contexts"]["os"];
+        assert!(keys(os).iter().all(|key| ["name", "version"].contains(key)), "{os}");
+        assert!(os["name"].as_str().is_some_and(|name| !name.is_empty()), "{os}");
+
+        let head = ingest.heads.lock().expect("heads")[0].to_ascii_lowercase();
+        assert!(head.contains("content-type: application/x-sentry-envelope\r\n"), "{head}");
+        assert!(head.contains("x-sentry-auth: sentry sentry_key=public, sentry_version=7"), "{head}");
+    }
+
+    #[test]
+    fn feedback_with_no_reply_address_has_no_contact_email() {
+        let ingest = Ingest::start();
+        feedback(&ingest, "It works well.", None).expect("sent");
+        feedback(&ingest, "It works well.", Some("  ")).expect("sent");
+        let bodies = ingest.bodies.lock().expect("bodies");
+        for body in bodies.iter() {
+            assert_eq!(lines(body)[2]["contexts"]["feedback"], json!({ "message": "It works well." }));
+        }
+        assert_eq!(bodies.len(), 2);
+    }
+
+    #[test]
+    fn feedback_carries_no_computer_name_or_home_folder_but_what_the_person_typed() {
+        let ingest = Ingest::start();
+        let program = std::env::current_exe().expect("this program");
+        let places = [
+            sentry::integrations::contexts::utils::server_name().expect("the computer's name"),
+            crate::place::user_home().to_string_lossy().into_owned(),
+            crate::place::home().to_string_lossy().into_owned(),
+            program.parent().expect("a folder").to_string_lossy().into_owned(),
+        ];
+        let json_text = |text: &str| serde_json::to_string(text).expect("JSON").trim_matches('"').to_string();
+
+        // What the person typed carries each place, so the search finds it there, and in no other part.
+        let typed = format!("My computer is {} and my folders are {}.", places[0], places[1..].join(", "));
+        feedback(&ingest, &typed, Some("ana@acme.test")).expect("sent");
+        feedback(&ingest, "Thank you for Handoff.", Some("ana@acme.test")).expect("sent");
+
+        let bodies = ingest.bodies.lock().expect("bodies");
+        let [with, without] = [&bodies[0], &bodies[1]].map(|body| String::from_utf8_lossy(body).into_owned());
+        for place in places.iter().filter(|place| place.len() >= 3) {
+            let place = json_text(place);
+            let in_message = json_text(&typed).matches(&place).count();
+            assert!(in_message >= 1);
+            assert_eq!(with.matches(&place).count(), in_message, "{place} leaves only in the message that the person typed");
+            assert!(!without.contains(&place), "{place} left without being typed");
+        }
+        let left = without.replace(&json_text("Thank you for Handoff."), "").replace("ana@acme.test", "");
+        for pattern in never() {
+            assert!(!pattern.is_match(&left), "what left besides the message and the address matches {pattern}: {left}");
+        }
+    }
+
+    #[test]
+    fn feedback_leaves_with_analytics_off_while_the_sdk_sends_nothing() {
+        let ingest = Ingest::start();
+        let scratch = Scratch::new("feedback-off");
+        std::fs::write(scratch.0.join("analytics.json"), "{\"off\":true}\n").expect("the choice");
+        let client = client(&ingest, &scratch.0, |options| options.traces_sample_rate(1.0));
+        within(&client, || {
+            sentry::capture_message("a problem", sentry::Level::Error);
+            super::warn("the tray has no place for the app");
+            feedback(&ingest, "Sent with analytics off.", None).expect("sent");
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        let items = ingest.items();
+        assert_eq!(items.len(), 1, "only the feedback arrives: {items:?}");
+        assert_eq!(items[0].0, json!({ "type": "feedback" }));
+        assert_eq!(items[0].1["contexts"]["feedback"]["message"], json!("Sent with analytics off."));
+    }
+
+    #[test]
+    fn an_empty_message_and_one_over_4000_characters_are_refused_and_send_nothing() {
+        let ingest = Ingest::start();
+        for empty in ["", "  \n\t "] {
+            assert_eq!(feedback(&ingest, empty, Some("ana@acme.test")), Err("The message is empty. Write a message, then send it.".to_string()), "{empty:?}");
+        }
+        let too_long = "ü".repeat(4_001);
+        assert_eq!(feedback(&ingest, &too_long, None), Err("The message has 4001 characters, and the limit is 4000. Make the message shorter, then send it again.".to_string()));
+        assert_eq!(ingest.bodies.lock().expect("bodies").len(), 0, "nothing was sent");
+
+        // The limit counts characters, not bytes: 4,000 of them in 8,000 bytes is a message that is sent.
+        let longest = "ü".repeat(4_000);
+        feedback(&ingest, &longest, None).expect("4,000 characters are sent");
+        assert_eq!(lines(&ingest.bodies.lock().expect("bodies")[0])[2]["contexts"]["feedback"]["message"], json!(longest));
+    }
+
+    #[test]
+    fn with_no_address_feedback_sends_nothing_and_a_run_with_do_takes_no_address_from_the_build() {
+        let ingest = Ingest::start();
+        let local = ingest.dsn.as_str();
+        let other = "https://public@o1.ingest.sentry.example/2";
+        // The listener stands in for the build's address, so that a request to it would be seen.
+        let cases: [(&str, Option<&str>, Option<&str>, bool, bool); 6] = [
+            ("the build's address", None, Some(local), false, true),
+            ("--do with the build's address", None, Some(local), true, false),
+            ("--do with a local ingest named", Some(local), Some(other), true, true),
+            ("--do with another address named", Some(other), Some(local), true, false),
+            ("HANDOFF_SENTRY_DSN=off", Some("off"), Some(local), false, false),
+            ("a build with no address", None, None, false, false),
+        ];
+        for (name, variable, built_in, one_action, sends) in cases {
+            let address = super::feedback_address_of(variable.map(Into::into), built_in, one_action);
+            assert_eq!(address.is_some(), sends, "{name}");
+            let before = ingest.bodies.lock().expect("bodies").len();
+            let sent = tauri::async_runtime::block_on(super::send_feedback(address, "Hello.", None));
+            let arrived = ingest.bodies.lock().expect("bodies").len() - before;
+            if sends {
+                assert_eq!((sent, arrived), (Ok(()), 1), "{name}");
+            } else {
+                let refused = Err("This Handoff app has no address to send feedback to. Send your message by email to contact@shinkai.com.".to_string());
+                assert_eq!((sent, arrived), (refused, 0), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn feedback_that_sentry_refuses_or_cannot_be_reached_is_not_sent() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut reader = BufReader::new(stream);
+                let mut length = 0;
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 && line != "\r\n" {
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap_or(0);
+                    }
+                    line.clear();
+                }
+                let _ = reader.read_exact(&mut vec![0; length]);
+                let _ = reader.get_mut().write_all(b"HTTP/1.1 429 Too Many Requests\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+            }
+        });
+        let limited = tauri::async_runtime::block_on(super::send_feedback(Some(dsn(&format!("http://public@127.0.0.1:{port}/1"))), "Hello.", None));
+        assert_eq!(limited, Err("Sentry takes no more messages from Handoff at this time. Try again later.".to_string()));
+
+        let closed = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let gone = format!("http://public@127.0.0.1:{}/1", closed.local_addr().expect("an address").port());
+        drop(closed);
+        let unreachable = tauri::async_runtime::block_on(super::send_feedback(Some(dsn(&gone)), "Hello.", None));
+        assert_eq!(unreachable, Err("Handoff could not connect to Sentry. Make sure that this computer is connected to the internet, then send the message again.".to_string()));
     }
 }

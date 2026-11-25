@@ -58,27 +58,30 @@ struct Launch {
     relay: Option<String>,
     /// HANDOFF_APP_PERSON_TOKEN: a token given from outside, which is how the tests stand in for a signed-in person.
     person_token: Option<String>,
+    can_send_feedback: bool,
 }
 
 impl Launch {
     fn of(args: &[String]) -> Launch {
         let after = |flag: &str| args.iter().position(|arg| arg == flag).map(|at| &args[at + 1..]);
         let action = after("--do").map(<[String]>::to_vec);
+        let mode = if action.is_some() {
+            "do"
+        } else if args.iter().any(|arg| arg == "--background") {
+            "background"
+        } else {
+            "window"
+        };
         Launch {
             version: place::version(),
             built_in_relay: place::built_in_relay(),
             platform: place::platform(),
-            mode: if action.is_some() {
-                "do"
-            } else if args.iter().any(|arg| arg == "--background") {
-                "background"
-            } else {
-                "window"
-            },
+            mode,
             section: after("--section").and_then(<[String]>::first).cloned(),
             action,
             relay: place::variable("HANDOFF_RELAY"),
             person_token: place::variable("HANDOFF_APP_PERSON_TOKEN"),
+            can_send_feedback: telemetry::feedback_address(mode == "do").is_some(),
         }
     }
 }
@@ -283,6 +286,11 @@ fn report(problem: telemetry::WindowProblem) {
 }
 
 #[tauri::command]
+async fn send_feedback(message: String, email: Option<String>) -> Result<(), String> {
+    telemetry::send_feedback(telemetry::feedback_address(one_action()), &message, email.as_deref()).await
+}
+
+#[tauri::command]
 fn save_state(state: serde_json::Value) {
     logs::save_state(state);
 }
@@ -436,6 +444,7 @@ fn main() {
             reveal,
             log,
             report,
+            send_feedback,
             save_state,
             tray,
             ask_for_notices,
