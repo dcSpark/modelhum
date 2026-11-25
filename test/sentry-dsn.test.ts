@@ -22,6 +22,19 @@ for (const c of cases) {
   });
 }
 
+test("the cases with no HANDOFF_SENTRY_DSN do not read the test runner's own HANDOFF_SENTRY_DSN", () => {
+  const runner = process.env.HANDOFF_SENTRY_DSN;
+  process.env.HANDOFF_SENTRY_DSN = "off";
+  try {
+    for (const c of cases.filter((c) => c.variable === null)) {
+      assert.equal(sentryAddress(undefined, c.builtIn).dsn, c.dsn, c.name);
+    }
+  } finally {
+    if (runner === undefined) delete process.env.HANDOFF_SENTRY_DSN;
+    else process.env.HANDOFF_SENTRY_DSN = runner;
+  }
+});
+
 const BUILT_IN = "https://faked@sentry.example.test/7";
 const defines = `globalThis.HANDOFF_CLIENT_SENTRY_DSN = ${JSON.stringify(BUILT_IN)};`;
 const release: [string, string[]] = [process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(defines)}`, join(import.meta.dirname, "../client/src/handoff.ts")]];
