@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,12 +32,14 @@ before(async () => {
   if (!run) return;
   ingest = await startIngest();
   state = mkdtempSync(join(tmpdir(), "handoff-sentry-worker-"));
+  const home = join(state, "home");
+  mkdirSync(home);
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;
   wrangler = spawn(
     "npx",
     ["--yes", WRANGLER, "dev", "--config", CONFIG, "--port", String(port), "--ip", "127.0.0.1", "--show-interactive-dev-session=false", "--persist-to", state, "--var", `HANDOFF_SENTRY_DSN:${ingest.dsn}`, "--var", "HANDOFF_SENTRY_TRACES:0"],
-    { detached: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, WRANGLER_SEND_METRICS: "false" } },
+    { detached: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, HOME: home, HANDOFF_HOME: join(home, ".handoff"), WRANGLER_SEND_METRICS: "false" } },
   );
   for (const stream of [wrangler.stdout!, wrangler.stderr!]) stream.on("data", (chunk: Buffer) => output.push(chunk.toString()));
   for (let tries = 0; ; tries++) {
