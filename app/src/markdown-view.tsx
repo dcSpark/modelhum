@@ -1,12 +1,6 @@
 import { useMemo } from "react";
-import privacy from "../../legal/privacy-policy.md" with { type: "text" };
-import terms from "../../legal/terms-of-service.md" with { type: "text" };
 import { Sheet, useModel } from "./ui.tsx";
-import "./legal.css";
-
-/** The documents that Settings links to. Their text is in legal/, built into the app. */
-export const LEGAL = { terms, privacy } as const;
-export type LegalDocument = keyof typeof LEGAL;
+import "./markdown.css";
 
 type Block =
   | { kind: "heading"; level: 1 | 2 | 3; text: string }
@@ -22,7 +16,7 @@ const cells = (line: string) =>
     .map((cell) => cell.trim());
 
 /**
- * The Markdown that the documents in legal/ use: headings, paragraphs, lists and tables. Any
+ * The Markdown of the documents that the app shows: headings, paragraphs, lists and tables. Any
  * other syntax shows as it is written.
  */
 export function blocksOf(markdown: string): Block[] {
@@ -113,12 +107,13 @@ function BlockView({ block }: { block: Block }) {
   }
 }
 
-export function LegalSheet({ which, close }: { which: LegalDocument; close: () => void }) {
-  const blocks = useMemo(() => blocksOf(LEGAL[which]), [which]);
+/** A document that the app is built with, such as the FAQ or the Privacy Policy, in a sheet. */
+export function MarkdownSheet({ markdown, close }: { markdown: string; close: () => void }) {
+  const blocks = useMemo(() => blocksOf(markdown), [markdown]);
   return (
     <Sheet
       width={640}
-      className="legal"
+      className="markdown"
       close={close}
       buttons={
         <button type="button" className="button quiet" onClick={close}>
