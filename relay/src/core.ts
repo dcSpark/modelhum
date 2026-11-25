@@ -344,7 +344,7 @@ export function outboxOn<A>(sql: Sql, carrier: Carrier<A>, { now = Date.now, wak
       try {
         answer = await answerWithin(carrier.carry(owner, entry), CALL_DEADLINE_MS);
       } catch (e) {
-        internalError(`a call to the mailbox of ${target} failed, and it waits for the next attempt with the calls after it`, e);
+        internalError("a call to a mailbox failed, and it waits for the next attempt with the calls after it", e, `a call to the mailbox of ${target} failed, and it waits for the next attempt with the calls after it`);
         return false;
       }
       // Cleanup can remove an entry while an attempt carries it, and SQLite then gives its seq to the next
@@ -605,9 +605,18 @@ export function reportInternalErrorsTo(to: Report): void {
   report = to;
 }
 
-/** Prints an error that the relay answers with 500 or drops, and reports it. */
-export function internalError(where: string, e: unknown): void {
-  console.error(`relay: ${where}:`, e instanceof Error ? e.message : e);
+/** What the reporter gets for an internal error: a fixed phrase that names no account, because Sentry groups errors by it. */
+export type Where =
+  | "internal error"
+  | "a call to a mailbox failed, and it waits for the next attempt with the calls after it"
+  | "the copies that go after an answer were not sent"
+  | "the sockets were not told of a change"
+  | "a mailbox did not move"
+  | "a mailbox set no alarm";
+
+/** Prints `relay: <printed>:` and the error's message for an error that the relay answers with 500 or drops, and reports the error with `where`. */
+export function internalError(where: Where, e: unknown, printed: string = where): void {
+  console.error(`relay: ${printed}:`, e instanceof Error ? e.message : e);
   report(e, where);
 }
 

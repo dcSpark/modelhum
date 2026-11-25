@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { reportInternalErrorsTo, type SqlValue } from "../relay/src/core.ts";
+import { reportInternalErrorsTo, type AccountId, type SqlValue } from "../relay/src/core.ts";
+import { moveSome, type StoredRows } from "../relay/src/move.ts";
 import { localRelay, sqliteSql } from "../relay/src/node.ts";
 
 const FAULT = "the disk is full";
@@ -52,4 +53,19 @@ test("with a reporter, the reporter gets the error itself, and the answer and th
   assert.equal(reported[0]!.error.message, FAULT);
   assert.match(reported[0]!.error.stack ?? "", /relay-internal-errors\.test\.ts/);
   assert.deepEqual(printed.mock.calls.map((call) => call.arguments), [["relay: internal error:", FAULT]]);
+});
+
+test("for an error about one mailbox, the printed line names the account and the reporter gets a fixed phrase without it", async (t) => {
+  const printed = t.mock.method(console, "error", () => {});
+  const reported: { error: unknown; where: string }[] = [];
+  reportInternalErrorsTo((error, where) => reported.push({ error, where }));
+  t.after(() => reportInternalErrorsTo(() => {}));
+  const account = "acc_01JDQ8Z3V5W6X7Y8Z9A0B1C2D3" as AccountId;
+  const stored = { unmoved: () => [account] } as Partial<StoredRows> as StoredRows;
+
+  await moveSome(stored, () => Promise.reject(new Error(FAULT)));
+
+  assert.deepEqual(printed.mock.calls.map((call) => call.arguments), [[`relay: the mailbox of ${account} did not move:`, FAULT]]);
+  assert.deepEqual(reported.map(({ where }) => where), ["a mailbox did not move"]);
+  assert.equal((reported[0]!.error as Error).message, FAULT);
 });

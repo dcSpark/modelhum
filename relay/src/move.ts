@@ -126,7 +126,7 @@ export async function moveSome(stored: StoredRows, move: (account: AccountId) =>
   const accounts = stored.unmoved(limit);
   const done = await Promise.allSettled(accounts.map(move));
   done.forEach((result, i) => {
-    if (result.status === "rejected") internalError(`the mailbox of ${accounts[i]} did not move`, result.reason);
+    if (result.status === "rejected") internalError("a mailbox did not move", result.reason, `the mailbox of ${accounts[i]} did not move`);
   });
 }
 

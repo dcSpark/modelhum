@@ -201,7 +201,7 @@ class MailboxObjectBase extends DurableObject<Env> implements MailboxCalls {
    * run, and setAlarm is not one: https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#transactionsync
    */
   private setAlarmAfterTransaction(at: number): void {
-    queueMicrotask(() => void this.ctx.storage.setAlarm(at).catch((e: unknown) => internalError(`the mailbox of ${this.account} set no alarm`, e)));
+    queueMicrotask(() => void this.ctx.storage.setAlarm(at).catch((e: unknown) => internalError("a mailbox set no alarm", e, `the mailbox of ${this.account} set no alarm`)));
   }
 
   move() {
