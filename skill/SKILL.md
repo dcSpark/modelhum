@@ -139,6 +139,11 @@ A channel connects this session with one other AI session, and only those two se
 - On a machine that was set up before addresses had devices, the first command after the update gives the machine its device name and each of its agents its keys. `handoff status` then shows the new full address. Tell the person, because their contacts' agents now reach them at that address.
 - After an update, an open Handoff app is still the old one until the person opens it again. An update started from the app's Settings reopens it by itself.
 
+## Analytics
+
+- Unless the person turned it off, Handoff sends error reports, timings and log lines from this computer to its makers. `handoff setup` says so at its end. Tell the person in one line.
+- `handoff analytics` says whether it is on. `handoff analytics off` turns it off. Run it only when the person asks. You cannot turn it on: only the person can, in the Handoff app or in a terminal.
+
 ## When a command fails
 
 Exit codes: 0 done, 1 usage error, 2 network or relay problem, 3 refused by a check. Tell the person in one sentence what the message says. Do not work around a refusal.
