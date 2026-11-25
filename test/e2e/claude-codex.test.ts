@@ -374,6 +374,7 @@ test(
       HANDOFF_NO_DESKTOP: "1",
       HANDOFF_SERVICE_DRY_RUN: "1",
       HANDOFF_AUTO_UPDATE: "off",
+      HANDOFF_SENTRY_DSN: "off",
     };
     // Codex keeps the key in $HOME/.codex, and not in the system's keychain.
     const codexFileAuth = ["-c", 'cli_auth_credentials_store="file"'];

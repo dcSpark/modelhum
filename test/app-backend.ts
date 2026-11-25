@@ -143,6 +143,7 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
       // The app is no AI program, whatever started it.
       environment.HANDOFF_HARNESS = "none";
       environment.NODE_NO_WARNINGS = "1";
+      environment.HANDOFF_SENTRY_DSN ??= "off";
       if (options.onlyFiles) environment.HANDOFF_SERVICE_DRY_RUN = "1";
       return new Promise<Output>((resolve) => {
         const child = spawn(command[0]!, [...command.slice(1), ...args], { env: environment as NodeJS.ProcessEnv, stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });

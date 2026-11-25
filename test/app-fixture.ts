@@ -48,6 +48,7 @@ function machine(device: string) {
     // that their real watcher has, so the fixture only writes its definition, as test/harness.ts does.
     HANDOFF_SERVICE_DRY_RUN: "1",
     HANDOFF_AUTO_UPDATE: "off",
+    HANDOFF_SENTRY_DSN: "off",
     NODE_NO_WARNINGS: "1",
   };
   const run = (agent: string | null, args: string[], stdin = "", extra: Record<string, string> = {}, cwd?: string): Promise<string> =>
