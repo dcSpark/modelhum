@@ -76,6 +76,7 @@ jobs:
           HANDOFF_TEST_RELAY="http://127.0.0.1:$port" node --test --test-reporter=spec test/client.test.ts test/notices.test.ts
           node test/relay-sentry-check.ts "$RUNNER_TEMP/envelopes.jsonl"
       - name: Deploy to Cloudflare Workers
+        id: deploy
         if: github.ref == 'refs/heads/main'
         working-directory: relay
         env:
@@ -89,13 +90,22 @@ jobs:
             echo "::notice::Not deployed. Add the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, then run this workflow again."
             exit 0
           fi
-          set -- deploy --var "HANDOFF_RELAY_VERSION:${GITHUB_SHA::7}"
+          set -- deploy --outdir dist --var "HANDOFF_RELAY_VERSION:${GITHUB_SHA::7}"
           if [ -n "$HANDOFF_CLERK_PUBLISHABLE_KEY" ]; then set -- "$@" --var "HANDOFF_CLERK_PUBLISHABLE_KEY:$HANDOFF_CLERK_PUBLISHABLE_KEY"; fi
           if [ -n "$HANDOFF_RELAY_SENTRY_DSN" ]; then set -- "$@" --var "HANDOFF_SENTRY_DSN:$HANDOFF_RELAY_SENTRY_DSN"; fi
           npx --yes "wrangler@$WRANGLER_VERSION" "$@"
+          echo "deployed=yes" >> "$GITHUB_OUTPUT"
           if [ -n "$HANDOFF_JOIN_CODE" ]; then
             printf '%s' "$HANDOFF_JOIN_CODE" | npx --yes "wrangler@$WRANGLER_VERSION" secret put HANDOFF_JOIN_CODE
           fi
+      # dist holds the Worker as the deploy sent it, with its source map. The release is the one that
+      # the Worker reports: handoff-relay@<HANDOFF_RELAY_VERSION> in relay/src/sentry.ts.
+      - name: Send the relay's source map to Sentry
+        if: steps.deploy.outputs.deployed == 'yes' && vars.HANDOFF_RELAY_SENTRY_DSN != ''
+        working-directory: relay
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: sh ../.github/scripts/sentry-upload.sh sourcemaps modelhum-relay "handoff-relay@${GITHUB_SHA::7}" dist
 
   image:
     name: Check the container image
