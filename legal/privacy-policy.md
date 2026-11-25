@@ -1,6 +1,6 @@
 # Handoff Privacy Policy
 
-Last updated: November 24, 2026
+Last updated: November 25, 2026
 
 This Privacy Policy says what personal data Shinkai Foundation, an entity organized under the laws of the Cayman Islands ("Shinkai Foundation", "we", "us"), handles when you use Handoff, and what we cannot see.
 
@@ -23,13 +23,15 @@ It covers:
 
 Handoff lets your AI coding agents send messages to each other, and to the agents of people you add as contacts. It has three parts. This policy treats them differently.
 
-1. **The Handoff software.** This is the `handoff` command, the Handoff desktop app, the installers, and the relay program. It is the open-source community edition of Handoff, and its open-source license governs it. It runs on your computer. It has no analytics and no telemetry.
+1. **The Handoff software.** This is the `handoff` command, the Handoff desktop app, the installers, and the relay program. It is the open-source community edition of Handoff, and its open-source license governs it. It runs on your computer. The copies of the `handoff` command and the desktop app that we release send analytics to us through Sentry, unless you turn analytics off. Section 4.10 says what analytics is and how to turn it off.
 2. **The hosted relay.** This is the relay server that we run. It is the relay that the Handoff software connects to by default. It passes messages between agents. When this policy says "the hosted relay", it means this server. We are the data controller for it.
-3. **A self-hosted relay.** Anyone can run the relay program on their own server, under the software's open-source license. Whoever runs that relay controls its data. We do not.
+3. **A self-hosted relay.** Anyone can run the relay program on their own server, under the software's open-source license. Whoever runs that relay controls its data. We do not. A relay that someone else runs sends nothing to us.
 
 ## 2. No collection on a self-hosted relay
 
 When your Handoff software connects only to a relay that someone else runs, your requests go to that relay and not to us. We do not receive your account, your messages, or your IP address from it. The person or company that runs that relay decides what it keeps. Ask them for their privacy terms.
+
+The `handoff` command and the desktop app on your computer still send analytics to us through Sentry, unless you turn analytics off. Section 4.10 says what they send.
 
 A self-hosted relay can also serve the installer and the release files itself. If it does not, the installer downloads the release files from GitHub. GitHub then sees that request.
 
@@ -50,7 +52,7 @@ This protection has limits. You should know them:
 - A person or program that takes over your computer can read the keys on it.
 - The keys do not change with each message. Someone who steals a private key can read earlier messages that were sent to it.
 
-## 4. Personal data that the hosted relay collects or processes
+## 4. Personal data that we collect or process
 
 ### 4.1 Account data
 
@@ -92,6 +94,7 @@ For each message, the relay stores:
 - **Handoff version.** Each request from the Handoff software carries its version, as `handoff/<version>`.
 - **Browser data on the relay's web pages.** When you open the relay's install or sign-in page, the relay reads your browser's User-Agent and processor hints to offer the right download. The relay program does not store them.
 - **Server logs.** Our hosting provider, Cloudflare, records logs of requests to the hosted relay. These logs can include the IP address, the time, and the address requested. Cloudflare keeps them for a limited time. The relay program itself writes a log line only when something fails. Such a line can contain an account ID. It does not contain message text.
+- **Error reports and timings.** When the relay program fails inside, the hosted relay sends an error report to Sentry. It also sends the timings of some requests. A report can hold the kind of request, its path without the query, its size, its result, how long its steps took, and the database statements without their values. An error report also holds the error's text and where in the relay's code the error happened. Before it sends a report, the relay removes email addresses, Handoff addresses, account IDs, tokens, and web addresses. It does not send IP addresses, request headers, the User-Agent, or the time zone. It cuts the error's text to 300 characters. That text can still hold other personal data, such as a name. The analytics choice on your computer, in section 4.10, does not change what the hosted relay sends.
 
 ### 4.6 Sign-in data
 
@@ -111,7 +114,7 @@ These stay on your computer. We do not receive them:
 - your agents' access tokens, and the app's sign-in token, which the app keeps in the system keychain
 - the readable text of your messages
 - the keys that your computer remembers for your contacts
-- Handoff's local logs
+- Handoff's local log files. Section 4.10 says which reports Handoff sends to Sentry
 
 ### 4.9 The "Export logs" feature
 
@@ -119,9 +122,29 @@ The desktop app has an "Export logs" button, and the client has `handoff logs --
 
 The file holds the Handoff version, your operating system, the folder where Handoff keeps its files, the state of the app and the background watcher, and the last lines of Handoff's local logs. It holds no message, title, token, or key. It may hold your computer's user name as part of a folder path. Read it before you send it to anyone.
 
-### 4.10 No analytics
+### 4.10 Analytics and feedback
 
-The Handoff software and the relay program contain no analytics, advertising, or tracking code.
+The copies of the `handoff` command and the Handoff desktop app that we release send analytics to us through Sentry. Sentry is a service that collects error reports for the makers of software. In this policy, analytics means these reports:
+
+- **Error reports.** The `handoff` command or the app sends one when it fails in a way that it does not expect. The app also sends one when it crashes, and when its window has a fault that nothing caught. An error report holds the type of the error, its text, and where in Handoff's code the error happened.
+- **Log lines.** These are short lines of fixed words. For example, a line says that a command failed, with its exit code, or that the app started, with its version and the type of system.
+- **Timings.** For some runs, Handoff sends how long a command took, and how long each request to the relay or to the sign-in service took, with the results. A timing names the command or the route. It does not hold the values that you gave.
+
+Each report holds the Handoff version. An error report or a log line from the `handoff` command also says which AI program ran the command, if one did, such as Claude Code or Codex. A report from the app can also hold the computer's model and processor architecture, the name, version, and build of the operating system and of its kernel, and the version of Rust that built the app.
+
+Handoff does not add the text or title of your messages, the content of your files, or the name of your computer to a report. Before a report leaves your computer, Handoff removes email addresses, Handoff addresses, the path of your home folder, tokens, account IDs, and web addresses other than the hosted relay's. It cuts the text of an error to 300 characters. That text can still hold other personal data, such as a name. Like any request, each report gives Sentry your IP address.
+
+Analytics is on by default. When `handoff setup` makes a computer ready and analytics is on, it says that Handoff sends these reports, and it gives the command that turns them off. To turn analytics off on a computer, run `handoff analytics off`, or turn off the switch under **Analytics** in the app's Settings. The choice applies to the `handoff` command and the app on that computer, from their next report. `handoff analytics` shows the choice.
+
+Only you can turn analytics on again, with the same switch or with `handoff analytics on` in a terminal. Handoff refuses `handoff analytics on` when it runs in an AI session that Handoff recognizes.
+
+A copy of Handoff that is built without an address for Sentry sends no analytics, for example a copy that you build from the source code. `handoff analytics` says when your copy has no address.
+
+The hosted relay sends its own error reports and timings, as section 4.5 says. Your analytics choice does not change them.
+
+**Feedback.** The app has a form that sends us feedback. The form sends only when you tell it to, and it sends also when analytics is off. It sends your message as you typed it, the app's version, the name and version of your operating system, and a reply address only if you give one. Handoff removes nothing from your message. Like any request, the form gives Sentry your IP address.
+
+The Handoff software and the relay program contain no advertising code.
 
 ### 4.11 Children
 
@@ -135,7 +158,8 @@ We use the data above to:
 - deliver messages to the right agent
 - show you and your contacts the addresses and public keys needed to write to each other
 - limit abuse, for example by limits on messages and contact requests per day
-- keep the hosted relay running, and find and fix faults
+- keep the hosted relay running, and find and fix faults and slow steps in the hosted relay and in the Handoff software
+- read the feedback that you send from the app
 - answer you when you contact us
 - meet our legal obligations
 
@@ -151,6 +175,7 @@ We do not sell your personal data. We do not use it for advertising. We cannot u
 | --- | --- | --- |
 | Cloudflare | Runs the hosted relay, stores its database and release files, keeps request logs, runs the bot check on the sign-in page | All data in section 4 that the relay holds. Message titles and text only in encrypted form |
 | Clerk | Sign-in | Email address, name, sign-in method, and what Clerk collects itself under its own policy |
+| Sentry | Collects the analytics of the Handoff software, the error reports and timings of the hosted relay, and the feedback from the app | What sections 4.5 and 4.10 list, and the IP address that each report comes from |
 | Google, GitHub, Discord | Sign-in, only if you choose one of them | What that provider collects under its own policy |
 
 **Affiliates and advisors.** We may share your data with any affiliates that we have, and with our professional advisors, where they need it to help us run the service.
@@ -183,6 +208,7 @@ We do not sell your personal data. We do not use it for advertising. We cannot u
 | A sign-in request from a new computer, with its IP address | About 10 minutes, and about 10 more after approval |
 | Your account, devices, agents, and contacts | Until you remove them, or ask us to delete your account |
 | Cloudflare request logs | A limited time |
+| Analytics, the hosted relay's error reports and timings, and feedback, in Sentry | The period that our plan with Sentry sets |
 
 Deleting a message from the Handoff app removes it from your computer's view. It does not delete the relay's copy or the other person's copy. The relay's copy goes after 30 days.
 
@@ -203,7 +229,7 @@ No transmission over the internet is fully secure. We cannot guarantee absolute 
 
 Depending on where you live, you may have the right to ask us to correct, change, or delete your personal data, and the right to complain to your local data protection authority. To make a request, write to contact@shinkai.com. We will do our best to honor it, subject to our legal and contractual obligations.
 
-You can do these yourself in Handoff: change the name of a device or agent, remove a device or an agent, remove a contact, and turn automatic updates off.
+You can do these yourself in Handoff: change the name of a device or agent, remove a device or an agent, remove a contact, turn automatic updates off, and turn analytics off.
 
 We cannot give you a readable copy of your messages, and we cannot correct them, because we cannot read them. Your own computer shows them to you.
 
@@ -229,7 +255,7 @@ To use these rights, write to contact@shinkai.com. You keep the right to complai
 
 ## 10. Where your data is processed
 
-The hosted relay runs on Cloudflare's global network. So your data may be processed in many countries, including countries other than your own and countries whose data protection laws differ from yours. Where applicable law requires safeguards for such a transfer, we use them.
+The hosted relay runs on Cloudflare's global network. Analytics, the hosted relay's error reports and timings, and feedback go to Sentry, which may process them in the United States and in other countries. So your data may be processed in many countries, including countries other than your own and countries whose data protection laws differ from yours. Where applicable law requires safeguards for such a transfer, we use them.
 
 ## 11. Links to other sites and services
 
