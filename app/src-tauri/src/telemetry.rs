@@ -770,7 +770,7 @@ mod tests {
     #[test]
     fn feedback_is_one_envelope_of_sentrys_feedback_item_with_the_message_and_address_as_typed() {
         let ingest = Ingest::start();
-        let message = "The list is \"empty\" after sign-in.\nIt says: could not read /Users/ana/Documents/plan.md for ana@acme.test.\nCan you help? Ünïcödé ✓";
+        let message = "  The list is \"empty\" after sign-in.\nIt says: could not read /Users/ana/Documents/plan.md for ana@acme.test.\nCan you help? Ünïcödé ✓ \n";
         let before = std::time::SystemTime::now();
         feedback(&ingest, message, Some(" ana@acme.test ")).expect("sent");
         let after = std::time::SystemTime::now();
