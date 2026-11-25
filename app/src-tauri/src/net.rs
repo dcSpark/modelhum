@@ -16,15 +16,15 @@ use crate::{logs, place};
 
 #[derive(Deserialize)]
 pub struct HttpRequest {
-    method: String,
-    url: String,
+    pub(crate) method: String,
+    pub(crate) url: String,
     headers: HashMap<String, String>,
     body: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct HttpAnswer {
-    status: u16,
+    pub(crate) status: u16,
     body: String,
 }
 
@@ -80,8 +80,8 @@ const CLERK_API: &str = "2025-11-10";
 #[serde(rename_all = "camelCase")]
 pub struct ClerkRequest {
     publishable_key: String,
-    method: String,
-    path: String,
+    pub(crate) method: String,
+    pub(crate) path: String,
     query: Option<HashMap<String, String>>,
     form: Option<HashMap<String, String>>,
 }

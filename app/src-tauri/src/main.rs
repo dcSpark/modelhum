@@ -31,6 +31,8 @@ mod net;
 mod notices;
 mod place;
 mod register;
+mod scrub;
+mod telemetry;
 mod tray;
 
 use std::io::Write;
@@ -38,9 +40,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use serde::Serialize;
-#[cfg(target_os = "macos")]
-use tauri::RunEvent;
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 /// How the app was started (Launch in app/src/backend.ts).
 #[derive(Clone, Serialize)]
@@ -147,6 +147,7 @@ fn in_the_dock(app: &AppHandle, there: bool) {
     let policy = if there { tauri::ActivationPolicy::Regular } else { tauri::ActivationPolicy::Accessory };
     if let Err(problem) = app.set_activation_policy(policy) {
         logs::write(&format!("could not {} the app's place in the Dock: {problem}", if there { "take" } else { "leave" }));
+        telemetry::warn(if there { "could not take the app's place in the Dock" } else { "could not leave the app's place in the Dock" });
     }
 }
 
@@ -206,17 +207,26 @@ fn listening() -> Vec<Told> {
 
 #[tauri::command]
 async fn client(args: Vec<String>, input: Option<String>, only_files: bool) -> Result<client::Output, String> {
-    tauri::async_runtime::spawn_blocking(move || client::run(&args, input.as_deref(), only_files)).await.map_err(|problem| problem.to_string())
+    let timed = telemetry::Timed::client(&args);
+    let output = tauri::async_runtime::spawn_blocking(move || client::run(&args, input.as_deref(), only_files)).await.map_err(|problem| problem.to_string())?;
+    timed.ran(&output);
+    Ok(output)
 }
 
 #[tauri::command]
 async fn http(request: net::HttpRequest) -> Result<net::HttpAnswer, String> {
-    net::http(request).await
+    let timed = telemetry::Timed::relay(&request);
+    let answer = net::http(request).await;
+    timed.answered(&answer);
+    answer
 }
 
 #[tauri::command]
 async fn clerk(request: net::ClerkRequest) -> Result<net::HttpAnswer, String> {
-    net::clerk(request).await
+    let timed = telemetry::Timed::clerk(&request);
+    let answer = net::clerk(request).await;
+    timed.answered(&answer);
+    answer
 }
 
 #[tauri::command]
@@ -258,12 +268,18 @@ fn reveal(path: String) {
     };
     if let Err(problem) = started {
         logs::write(&format!("could not show a file in the file manager: {problem}"));
+        telemetry::warn("could not show a file in the file manager");
     }
 }
 
 #[tauri::command]
 fn log(line: String) {
     logs::write(&line);
+}
+
+#[tauri::command]
+fn report(problem: telemetry::WindowProblem) {
+    telemetry::window_problem(problem);
 }
 
 #[tauri::command]
@@ -356,6 +372,7 @@ fn reopen(app: AppHandle) {
     };
     if let Err(problem) = started {
         logs::write(&format!("could not open the app again after the update: {problem}"));
+        telemetry::warn("could not open the app again after the update");
     }
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(700));
@@ -386,6 +403,10 @@ fn main() {
         let section = args.iter().position(|arg| arg == "--section").and_then(|at| args.get(at + 1));
         notices::show(args.get(at + 1).map(String::as_str).unwrap_or(""), section.map(String::as_str));
     }
+    let started = Launch::of(&args);
+    let mode = started.mode;
+    let _telemetry = telemetry::start(mode);
+    telemetry::launched(mode);
     logs::write(&format!(
         "launch: Handoff {}, pid {}, arguments [{}], removed agent variables: {}",
         place::version(),
@@ -393,8 +414,6 @@ fn main() {
         args.join(" "),
         if removed.is_empty() { "none".to_string() } else { removed.join(", ") }
     ));
-    let started = Launch::of(&args);
-    let mode = started.mode;
     ONE_ACTION.store(mode == "do", Ordering::Relaxed);
     // Before the app finishes starting, so that a click on a notification that opened the app is heard too.
     notices::listen();
@@ -416,6 +435,7 @@ fn main() {
             open,
             reveal,
             log,
+            report,
             save_state,
             tray,
             ask_for_notices,
@@ -455,6 +475,7 @@ fn main() {
                 // A desktop without a tray, as some Linux ones are, still has the window.
                 if let Err(problem) = tray::make(&handle) {
                     logs::write(&format!("the tray has no place for the app: {problem}"));
+                    telemetry::warn("the tray has no place for the app");
                 }
             }
             let _ = APP.set(handle.clone());
@@ -493,6 +514,7 @@ fn main() {
                 came(app, url.as_str());
             }
         }
+        RunEvent::Exit => telemetry::flush(),
         _ => {
             let _ = app;
         }

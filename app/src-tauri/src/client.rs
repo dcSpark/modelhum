@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 
 use serde::Serialize;
 
-use crate::{logs, place};
+use crate::{logs, place, telemetry};
 
 #[derive(Serialize)]
 pub struct Output {
@@ -85,11 +85,17 @@ pub fn run(args: &[String], input: Option<&str>, only_files: bool) -> Output {
     if only_files {
         starting.env("HANDOFF_SERVICE_DRY_RUN", "1");
     }
+    if crate::one_action() {
+        starting.env("HANDOFF_SENTRY_DSN", "off");
+    }
     starting.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = match starting.spawn() {
         Ok(child) => child,
         Err(problem) => {
             logs::write(&format!("could not start the client {}: {problem}", command[0]));
+            if problem.kind() != std::io::ErrorKind::NotFound {
+                telemetry::problem("the client could not start", problem.kind());
+            }
             return Output { code: 127, out: String::new(), err: String::new(), launched: false };
         }
     };
@@ -107,11 +113,13 @@ pub fn run(args: &[String], input: Option<&str>, only_files: bool) -> Output {
             // What it printed on standard output is left out of the log: that is where message text goes.
             if code != 0 {
                 logs::write(&format!("handoff {} ended with {code}: {}", args.join(" "), err.chars().take(500).collect::<String>()));
+                telemetry::client_ended(args, code);
             }
             Output { code, out: String::from_utf8_lossy(&ended.stdout).into_owned(), err, launched: true }
         }
         Err(problem) => {
             logs::write(&format!("the client {} gave no answer: {problem}", command[0]));
+            telemetry::problem("the client gave no answer", problem.kind());
             Output { code: 1, out: String::new(), err: format!("handoff: the client gave no answer ({problem})"), launched: true }
         }
     }

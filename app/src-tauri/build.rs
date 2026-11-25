@@ -1,7 +1,9 @@
-// The build puts two things into the app: its version, and the relay it is for. A build without
-// them is a development build, which says "dev" and uses the relay that the source names.
+// The build puts three things into the app: its version, the relay it is for, and its Sentry
+// address. A build without them is a development build, which says "dev", uses the relay that
+// the source names, and has no Sentry address.
 fn main() {
     println!("cargo:rerun-if-env-changed=HANDOFF_VERSION");
     println!("cargo:rerun-if-env-changed=HANDOFF_DEFAULT_RELAY");
+    println!("cargo:rerun-if-env-changed=HANDOFF_APP_SENTRY_DSN");
     tauri_build::build()
 }
