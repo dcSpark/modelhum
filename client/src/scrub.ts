@@ -4,7 +4,7 @@ export interface Places {
   relay?: string;
 }
 
-const DELETED = new Set(["server_name", "user", "user_agent.original", "server.address", "client.address", "query_string", "url.query", "http.query"]);
+const DELETED = new Set(["breadcrumbs", "server_name", "user", "user_agent.original", "server.address", "client.address", "query_string", "url.query", "http.query"]);
 const REQUEST_DELETED = new Set(["headers", "cookies", "data", "env"]);
 const VALUE_CHARS = 300;
 

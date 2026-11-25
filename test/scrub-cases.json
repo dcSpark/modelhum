@@ -7,9 +7,10 @@
     "\\b[0-9a-fA-F]{64}\\b",
     "\\bacc_[0-9A-Za-z]{26}",
     "https?://[^\"\\s]*\\?",
-    "\"(server_name|user|user_agent\\.original|server\\.address|client\\.address|query_string|url\\.query|http\\.query|headers|cookies|ip_address|culture|culture\\.[a-z_]+)\"\\s*:",
+    "\"(server_name|user|user_agent\\.original|server\\.address|client\\.address|query_string|url\\.query|http\\.query|headers|cookies|ip_address|breadcrumbs|culture|culture\\.[a-z_]+)\"\\s*:",
     "203\\.0\\.113\\.7|anas-macbook|Ana Diaz|hal-cloud|/grok\\b",
-    "\\b(Africa|America|Antarctica|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)/[A-Z][A-Za-z_]+"
+    "\\b(Africa|America|Antarctica|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)/[A-Z][A-Za-z_]+",
+    "is not valid JSON"
   ],
   "cases": [
     {
@@ -1299,6 +1300,94 @@
               "name": "cloudflare"
             }
           }
+        }
+      ]
+    },
+    {
+      "name": "the breadcrumbs of an event do not leave, at the top or deeper, because a line that the relay printed can quote what it could not read",
+      "places": {
+        "userHome": "/Users/ana",
+        "handoffHome": "/Users/ana/.handoff",
+        "relay": "https://relay.handoff.test"
+      },
+      "in": [
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "sent_at": "2026-11-25T10:00:00.000Z",
+          "sdk": {
+            "name": "sentry.cloudflare",
+            "version": "11.17.0"
+          }
+        },
+        {
+          "type": "event",
+          "length": 0
+        },
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "platform": "javascript",
+          "level": "error",
+          "release": "handoff-relay@558f1c6",
+          "exception": {
+            "values": [
+              {
+                "type": "SyntaxError",
+                "value": "(removed)"
+              }
+            ]
+          },
+          "breadcrumbs": [
+            {
+              "timestamp": 1764064800.1,
+              "category": "console",
+              "level": "error",
+              "message": "relay: internal error: Unexpected token 'p', \"private no\"... is not valid JSON",
+              "data": {
+                "arguments": [
+                  "relay: internal error:",
+                  "Unexpected token 'p', \"private note\" is not valid JSON"
+                ]
+              }
+            }
+          ],
+          "extra": {
+            "breadcrumbs": {
+              "values": [
+                {
+                  "message": "relay: internal error: Unexpected token 'p', \"private no\"... is not valid JSON"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "out": [
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "sent_at": "2026-11-25T10:00:00.000Z",
+          "sdk": {
+            "name": "sentry.cloudflare",
+            "version": "11.17.0"
+          }
+        },
+        {
+          "type": "event",
+          "length": 0
+        },
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "platform": "javascript",
+          "level": "error",
+          "release": "handoff-relay@558f1c6",
+          "exception": {
+            "values": [
+              {
+                "type": "SyntaxError",
+                "value": "(removed)"
+              }
+            ]
+          },
+          "extra": {}
         }
       ]
     }

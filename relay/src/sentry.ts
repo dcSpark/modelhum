@@ -43,6 +43,7 @@ function sentryOptions(env: SentryEnv): Sentry.CloudflareOptions {
     release: env.HANDOFF_RELAY_VERSION ? `handoff-relay@${env.HANDOFF_RELAY_VERSION}` : undefined,
     tracesSampleRate: tracesRate(env.HANDOFF_SENTRY_TRACES),
     beforeSendLog: () => null,
+    maxBreadcrumbs: 0,
     dataCollection: COLLECT_NOTHING,
     // The SDK gives each RPC call on these bindings one more argument, the trace, and only an object that
     // withSentryObject wraps removes it: https://docs.sentry.io/platforms/javascript/guides/cloudflare/features/durableobject/

@@ -56,7 +56,7 @@ after(async () => {
   rmSync(state, { recursive: true, force: true });
 });
 
-const events = () => ingest.items().filter((item) => item.header.type === "event").map((item) => item.payload as { exception?: { values?: { value?: string }[] }; tags?: Record<string, string> });
+const events = () => ingest.items().filter((item) => item.header.type === "event").map((item) => item.payload as { exception?: { values?: { value?: string }[] }; tags?: Record<string, string>; contexts?: Record<string, unknown> });
 const messageOf = (event: ReturnType<typeof events>[number]) => event.exception?.values?.at(-1)?.value ?? "";
 
 /** The answer to one request, and the events that it gives once the ingest got no new event for two seconds. */
@@ -93,6 +93,8 @@ test("an internal error that the core turns into 500 inside a Durable Object giv
   assert.deepEqual(body, { error: "internal" });
   assert.deepEqual(got.map(messageOf), ["an internal error in the object, for <email>"]);
   assert.equal(got[0]!.tags?.where, "internal error");
+  assert.equal("breadcrumbs" in got[0]!, false, "the line that the relay printed for this error is no breadcrumb");
+  assert.equal(got[0]!.contexts?.culture, undefined);
 });
 
 test("a throw in a Durable Object's fetch gives one event: the object reports it, and the Worker sees the remote mark and does not", { skip }, async () => {
