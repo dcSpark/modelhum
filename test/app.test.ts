@@ -3,12 +3,13 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { AppModel, channelList, channelMine, closeVerb, findChannel, isOlder, menuLines, menuList, sideAI } from "../app/src/model.ts";
+import { AppModel, channelList, channelMine, closeVerb, findChannel, here, isOlder, menuLines, menuList, sideAI } from "../app/src/model.ts";
 import type { ChannelEnd, ClientStatus, Conversation, JoinRequest, Side } from "../app/src/types.ts";
 import type { Tray } from "../app/src/backend.ts";
 import { doInNode, fakeClerk, standIn, windowBuilt, windowServer, type WindowServer } from "./app-backend.ts";
-import { eventually, findChrome, launch, type Browser } from "./browser.ts";
+import { eventually, findChrome, launch, type Browser, type Page } from "./browser.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
+import { startIngest } from "./ingest.ts";
 import { newAgentKeys } from "../client/src/seal.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
 import { BIN, BIN_ARGS, messageId, relayAndMachines, threadId, until, wrapped } from "./harness.ts";
@@ -76,6 +77,7 @@ interface Seen {
   openAtLogin: boolean;
   /** Handoff is set to open at login, and macOS has it switched off in Login Items. */
   loginItemOff: boolean;
+  analytics: { on: boolean; sends: boolean } | null;
   update: string;
   /** The tray's menu: what waits, line by line, from the channels to the contact requests. */
   menu: string[];
@@ -808,6 +810,85 @@ test("settings: the switches change this computer through the client", { skip },
   assert.deepEqual((await press(ana, anaToken(), "remove-agent", "ana/claude")).agents.map((a) => a.address), ["ana@acme.test/ana/codex"]);
   const last = await run(ana, anaToken(), ["--do", "remove-agent", "ana/codex"]);
   assert.equal(last.code, 3);
+});
+
+const analyticsChoice = (who: Machine) => JSON.parse(readFileSync(join(who.home, "analytics.json"), "utf8")) as unknown;
+
+test("settings: the analytics switch keeps the person's choice in analytics.json, through the client", { skip }, async () => {
+  assert.deepEqual((await press(ana, anaToken(), "show")).analytics, { on: true, sends: false });
+  const off = await press(ana, anaToken(), "analytics", "off");
+  assert.deepEqual([off.analytics, analyticsChoice(ana)], [{ on: false, sends: false }, { off: true }]);
+  const on = await run(ana, anaToken(), ["--do", "analytics", "on"], { CLAUDECODE: "1" });
+  assert.equal(on.code, 0, `the app is no AI program, also when an AI session started it: ${on.err}${on.out}`);
+  assert.deepEqual([seenIn(on.out).analytics, analyticsChoice(ana)], [{ on: true, sends: false }, { off: false }]);
+});
+
+/** The Analytics card in Settings, scrolled into view: its text, and whether its switch is on, or null when it has none. */
+const analyticsCard = (page: Page) =>
+  page.run<{ text: string; on: boolean | null }>(`(() => {
+    const card = [...document.querySelectorAll(".card")].find((one) => one.querySelector(".label")?.textContent === "Analytics");
+    card?.scrollIntoView({ block: "center" });
+    const button = card?.querySelector("[role=switch]");
+    return { text: card?.innerText ?? "", on: button ? button.getAttribute("aria-checked") === "true" : null };
+  })()`);
+
+test("Settings says what analytics does in each state, and asks for an update when the client is too old for it", { skip: onlyWithPictures }, async () => {
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const { platform } = await standIn(environment(ana, ""), { mode: "picture", section: null, action: null }).launch();
+  const said = {
+    off: `Handoff sends no error reports, timings or log lines from ${here(platform)}.`,
+    noAddress: `The handoff client on ${here(platform)} has no address for Sentry, so it sends no error reports, timings or log lines.`,
+    sends: "Handoff sends error reports, timings and log lines to its makers, through Sentry in the United States.",
+    tooOld: `The handoff client on ${here(platform)} is too old for this setting. To change it, update Handoff.`,
+  };
+  const open = async (name: string, url: string) => {
+    const page = await (await browser!).open(url, { width: 1040, height: 680 });
+    await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), `the window for ${name}`, 60_000);
+    return page;
+  };
+  const shows = async (page: Page, name: string, state: keyof typeof said, on: boolean | null) => {
+    await eventually(async () => (await analyticsCard(page)).on === on, `${name}: the switch to be ${on}`);
+    const card = await analyticsCard(page);
+    for (const [other, text] of Object.entries(said)) assert.equal(card.text.includes(text), other === state, `${name}: the card ${other === state ? "says" : "does not say"} "${text}"`);
+    assert.deepEqual(page.problems, [], `${name}: the window reported a problem`);
+    if (SHOTS) {
+      mkdirSync(SHOTS, { recursive: true });
+      writeFileSync(join(SHOTS, `${name}.png`), await page.shot());
+    }
+  };
+  const flip = (page: Page) => page.run(`document.querySelector('[role=switch][aria-label^="Send analytics"]').click()`);
+  const ingest = await startIngest();
+  try {
+    const off = await open("settings-analytics-off", (await served).page(environment(ana, anaToken()), "settings", ["analytics", "off"]));
+    await shows(off, "settings-analytics-off", "off", false);
+    await flip(off);
+    await shows(off, "settings-analytics-on-no-address", "noAddress", true);
+    assert.deepEqual(analyticsChoice(ana), { off: false });
+    await off.close();
+
+    const sends = await open("settings-analytics-sends", (await served).page(environment(ana, anaToken(), { HANDOFF_SENTRY_DSN: ingest.dsn }), "settings", ["show"]));
+    await shows(sends, "settings-analytics-sends", "sends", true);
+    await flip(sends);
+    await shows(sends, "settings-analytics-turned-off", "off", false);
+    assert.deepEqual(analyticsChoice(ana), { off: true });
+    await sends.close();
+
+    const tooOld = standIn(environment(ana, anaToken()), { mode: "picture", section: "settings", action: ["show"] });
+    const client = tooOld.client;
+    tooOld.client = async (args, options) => {
+      const answer = await client(args, options);
+      if (args[0] !== "status" || answer.code !== 0) return answer;
+      const status = JSON.parse(answer.out) as Record<string, unknown>;
+      delete status.analytics;
+      return { ...answer, out: JSON.stringify(status) };
+    };
+    const old = await open("settings-analytics-old-client", (await served).pageFor(tooOld));
+    await shows(old, "settings-analytics-old-client", "tooOld", null);
+    await old.close();
+  } finally {
+    await ingest.close();
+  }
 });
 
 test("after an update, the app shows what the Handoff plugin asks of the person in Codex, until they close it", { skip }, async () => {
