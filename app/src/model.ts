@@ -1892,7 +1892,6 @@ export class AppModel {
     if (this.launch.canSendFeedback) this.set({ feedback: { message: "", email: "", stage: { kind: "writing" } } });
   }
 
-  /** Sends what the person typed in the feedback form, which then says whether it was sent. */
   async sendFeedback(): Promise<void> {
     const form = this.state.feedback;
     if (form === null || form.stage.kind === "sending") return;

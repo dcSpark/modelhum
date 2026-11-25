@@ -15,7 +15,6 @@ export function FeedbackOffer({ lead }: { lead: string }) {
   );
 }
 
-/** The feedback form, which Settings and the end of the FAQ open. */
 export function FeedbackSheet({ form }: { form: FeedbackForm }) {
   const { model } = useModel();
   const close = () => model.set({ feedback: null });
