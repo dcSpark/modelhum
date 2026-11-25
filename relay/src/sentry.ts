@@ -47,6 +47,8 @@ function sentryOptions(env: SentryEnv): Sentry.CloudflareOptions {
     // The SDK gives each RPC call on these bindings one more argument, the trace, and only an object that
     // withSentryObject wraps removes it: https://docs.sentry.io/platforms/javascript/guides/cloudflare/features/durableobject/
     rpcTracePropagationBindings: ["RELAY", "MAILBOX"],
+    // With no list, the SDK adds sentry-trace and baggage to each fetch, also to Clerk. A Durable Object's fetch keeps them.
+    tracePropagationTargets: [],
     transportOptions: { fetch: scrubbedFetch },
   };
 }
