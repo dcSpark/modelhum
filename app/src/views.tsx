@@ -1268,6 +1268,26 @@ function Settings() {
         </div>
       </Card>
 
+      {status && (
+        <Card>
+          <span className="label">Analytics</span>
+          {status.analytics ? (
+            <>
+              <span className="secondary">
+                {!status.analytics.on
+                  ? `Handoff sends no error reports, timings or log lines from ${here(platform)}.`
+                  : status.analytics.sends
+                    ? "Handoff sends error reports, timings and log lines to its makers, through Sentry in the United States."
+                    : `The handoff client on ${here(platform)} has no address for Sentry, so it sends no error reports, timings or log lines.`}
+              </span>
+              <Switch label={`Send analytics from ${here(platform)}`} on={status.analytics.on} change={(on) => void model.setAnalytics(on)} />
+            </>
+          ) : (
+            <span className="secondary">The handoff client on {here(platform)} is too old for this setting. To change it, update Handoff.</span>
+          )}
+        </Card>
+      )}
+
       <Card>
         <div className="row" style={{ gap: 12 }}>
           <div className="column fill" style={{ gap: 2 }}>

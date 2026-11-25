@@ -161,6 +161,12 @@ export interface ClientStatus {
   watcher: { running: boolean; service: boolean };
   /** Whether the app is installed where the client finds it, and whether it opens at login. */
   menu: { available: boolean; atLogin: boolean };
+  /**
+   * on: the person lets Handoff send error reports, timings and log lines from this computer.
+   * sends: on, and this client has an address for Sentry, so it sends them.
+   * Null from a client before `handoff analytics`.
+   */
+  analytics: { on: boolean; sends: boolean } | null;
 }
 
 export const clientStatus = shape<ClientStatus>({
@@ -183,6 +189,7 @@ export const clientStatus = shape<ClientStatus>({
   asking: maybe(shape<Asking>({ code: text, page: text, expires: count })),
   watcher: shape({ running: flag, service: flag }),
   menu: shape({ available: flag, atLogin: flag }),
+  analytics: maybe(shape({ on: flag, sends: flag })),
 });
 
 // ---- conversations --------------------------------------------------------------------------

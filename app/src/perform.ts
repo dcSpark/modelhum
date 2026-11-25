@@ -18,7 +18,7 @@
 //   device-default <device>/<agent>               its device's address now reaches it
 //   rename-device <device> <new name>
 //   remove-device <device>
-//   hook <program> on|off, open-at-login on|off
+//   hook <program> on|off, open-at-login on|off, analytics on|off
 //   check-updates, update
 //   export-logs                                   has the client write `handoff logs` into a file
 //   thread <thread-id>                            shows a channel
@@ -129,6 +129,9 @@ export async function perform(model: AppModel, action: string, values: string[])
     }
     case "open-at-login":
       await model.setOpenAtLogin(value(0) === "on");
+      break;
+    case "analytics":
+      await model.setAnalytics(value(0) === "on");
       break;
     case "check-updates":
       await model.checkForUpdates();
@@ -242,6 +245,7 @@ export function seen(model: AppModel): Record<string, unknown> {
     watcher: status?.watcher.service ?? false,
     openAtLogin: status?.menu.atLogin ?? false,
     loginItemOff: state.loginItemOff,
+    analytics: status?.analytics ?? null,
     update: updateSummary(state.update),
     exportedLogs: state.exportedLogs ?? "",
     prompts: (state.config?.install?.prompts ?? []).map((p) => p.id),

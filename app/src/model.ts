@@ -1874,6 +1874,10 @@ export class AppModel {
     await this.refresh();
   }
 
+  setAnalytics(on: boolean): Promise<void> {
+    return this.runClient(["analytics", on ? "on" : "off"]);
+  }
+
   // ---- updates ----
 
   /** Asks the client whether a newer release is out. The relay this computer uses says which is the latest. */
