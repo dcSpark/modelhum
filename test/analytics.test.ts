@@ -86,7 +86,8 @@ test("an AI can turn analytics off and see it, and only the person can turn it o
   assert.equal(named.code, 3);
   assert.equal(choice(bea.home), '{"off":true}\n');
 
-  assert.equal(await bea.ok(["analytics", "on"], undefined, { HANDOFF_HARNESS: "none" }), NO_ADDRESS);
+  const asTheApp = { HANDOFF_HARNESS: "none" };
+  assert.equal(await bea.ok(["analytics", "on"], undefined, asTheApp), NO_ADDRESS);
 });
 
 test("handoff analytics takes on, off or nothing", async () => {

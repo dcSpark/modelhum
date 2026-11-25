@@ -8,13 +8,13 @@ const DELETED = new Set(["server_name", "user", "user_agent.original", "server.a
 const REQUEST_DELETED = new Set(["headers", "cookies", "data", "env"]);
 const VALUE_CHARS = 300;
 
-const ADDRESS = /\b(?:https?|wss?):\/\/[^\s"'<>`]+/gi;
+const WEB_ADDRESS = /\b(?:https?|wss?):\/\/[^\s"'<>`]+/gi;
 const HOME = /(?:\/Users\/|\/home\/|\b[A-Z]:[\\/]Users[\\/])[^\\/\s"'<>:]+/gi;
 const BEARER = /\b(Bearer\s+)\S+/g;
 const SECRET = /\bh[kli]_[A-Za-z0-9_.-]{16,}|\beyJ[\w-]*\.[\w-]+\.[\w-]*|\b[0-9a-f]{64}\b/gi;
 const ACCOUNT = /\bacc_[0-9A-Za-z]{26}\b/g;
 const NAME = "[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])";
-const EMAIL = new RegExp(`[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9.-]+\\.[A-Za-z]{2,}(?:/${NAME}){0,2}`, "g");
+const EMAIL_OR_HANDOFF_ADDRESS = new RegExp(`[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9.-]+\\.[A-Za-z]{2,}(?:/${NAME}){0,2}`, "g");
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -33,7 +33,7 @@ function cleaner(places: Places): (text: string) => string {
   };
   return (text) => {
     for (const [pattern, to] of named) text = text.replace(pattern, to);
-    return text.replace(ADDRESS, address).replace(HOME, "~").replace(BEARER, "$1<secret>").replace(SECRET, "<secret>").replace(ACCOUNT, "<account>").replace(EMAIL, "<email>");
+    return text.replace(WEB_ADDRESS, address).replace(HOME, "~").replace(BEARER, "$1<secret>").replace(SECRET, "<secret>").replace(ACCOUNT, "<account>").replace(EMAIL_OR_HANDOFF_ADDRESS, "<email>");
   };
 }
 
@@ -55,12 +55,13 @@ function shortenExceptions(payload: unknown): void {
   for (const exception of values) {
     if (!isObject(exception) || typeof exception.value !== "string") continue;
     const chars = Array.from(exception.value);
-    // V8 puts the text that it could not read in a SyntaxError's message, as JSON.parse does.
+    // V8 and JavaScriptCore put the text that JSON.parse could not read in a SyntaxError's message.
     if (exception.type === "SyntaxError") exception.value = "(removed)";
     else if (chars.length > VALUE_CHARS) exception.value = `${chars.slice(0, VALUE_CHARS - 1).join("")}…`;
   }
 }
 
+/** The envelope as it may leave. Null means that nothing may leave. An item whose payload is not JSON is left out. */
 export function scrub(envelope: string | Uint8Array, places: Places = {}): string | null {
   const bytes = typeof envelope === "string" ? encoder.encode(envelope) : envelope;
   const clean = cleaner(places);

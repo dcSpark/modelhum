@@ -14,6 +14,8 @@ permissions:
 
 env:
   TAG: ${{ inputs.tag || github.ref_name }}
+  # GitHub Actions does not pass this to build.yml and e2e.yml, which this workflow calls. Each sets its own:
+  # https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations
   HANDOFF_SENTRY_DSN: "off"
 
 jobs:
