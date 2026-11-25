@@ -244,7 +244,9 @@ fn feedback_envelope(message: &str, email: Option<&str>, id: sentry::types::Uuid
         "environment": environment(),
         "contexts": { "feedback": feedback, "os": operating_system() },
     });
-    Ok(format!("{}\n{}\n{payload}", serde_json::json!({ "event_id": id }), serde_json::json!({ "type": "feedback" })).into_bytes())
+    let mut header = serde_json::to_value(sentry::protocol::EnvelopeHeaders::new().with_sent_at(at)).unwrap_or_default();
+    header["event_id"] = id.into();
+    Ok(format!("{header}\n{}\n{payload}", serde_json::json!({ "type": "feedback" })).into_bytes())
 }
 
 /// The name and version of the operating system, as the SDK's own context finds them, without its
@@ -784,7 +786,9 @@ mod tests {
         let lines = lines(&bodies[0]);
         let id = lines[0]["event_id"].as_str().expect("an event id").to_string();
         assert!(id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()), "{id}");
-        assert_eq!(lines[0], json!({ "event_id": id }), "the envelope's header");
+        assert_eq!(keys(&lines[0]), ["event_id", "sent_at"], "the envelope's header");
+        let sent_at = lines[0]["sent_at"].as_str().expect("RFC 3339");
+        assert!(regex::Regex::new(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$").expect("valid").is_match(sent_at), "{sent_at}");
         assert_eq!(text.split('\n').nth(1), Some(r#"{"type":"feedback"}"#), "the item's header");
 
         let payload = &lines[2];
@@ -807,6 +811,7 @@ mod tests {
         let head = ingest.heads.lock().expect("heads")[0].to_ascii_lowercase();
         assert!(head.contains("content-type: application/x-sentry-envelope\r\n"), "{head}");
         assert!(head.contains("x-sentry-auth: sentry sentry_key=public, sentry_version=7"), "{head}");
+        eprintln!("sent to the ingest:\n{text}");
     }
 
     #[test]
