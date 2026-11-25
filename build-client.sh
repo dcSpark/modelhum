@@ -6,7 +6,7 @@
 # HANDOFF_VERSION, HANDOFF_DEFAULT_RELAY and HANDOFF_CLIENT_SENTRY_DSN are built into the binary when set.
 set -eu
 cd "$(dirname "$0")"
-if [ ! -d node_modules/@sentry/core ]; then npm ci --no-audit --no-fund; fi
+if [ ! -d node_modules/@sentry/core ]; then npm ci --ignore-scripts --no-audit --no-fund; fi
 
 target="${1:-}"
 case "${target:-$(uname -s)}" in
