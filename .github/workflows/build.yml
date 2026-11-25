@@ -208,7 +208,10 @@ jobs:
               if [ "$WINDOWS_SIGNING" != yes ]; then echo "::notice::The Windows app and client are not signed."; fi ;;
             *) sh app/build/container.sh "$TARGET" dist ;;
           esac
+      # A release can build a tag from before this script. That tag makes no dist/symbols, so the
+      # steps that run the script are for a commit that has it.
       - name: Check that Sentry can use the app's debug information
+        if: hashFiles('.github/scripts/sentry-upload.sh') != ''
         env:
           HOME: ${{ runner.temp }}/home
           npm_config_cache: ${{ runner.tool_cache }}/handoff-npm
@@ -297,7 +300,7 @@ jobs:
 
       # The release is the one that the app reports: handoff-app@<version> in app/src-tauri/src/telemetry.rs.
       - name: Send the app's debug information and the window's source maps to Sentry
-        if: inputs.app-dsn != ''
+        if: inputs.app-dsn != '' && hashFiles('.github/scripts/sentry-upload.sh') != ''
         env:
           HOME: ${{ runner.temp }}/home
           npm_config_cache: ${{ runner.tool_cache }}/handoff-npm

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -28,4 +28,11 @@ test("with no SENTRY_AUTH_TOKEN, the uploads to Sentry run nothing and say how t
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("build.yml runs a step with the script only for a commit that has the script, so a release of an older tag still builds", () => {
+  const steps = readFileSync(new URL("../.github/workflows/build.yml", import.meta.url), "utf8").split(/\n(?= {6}- )/);
+  const withScript = steps.filter((step) => step.includes("sentry-upload.sh"));
+  assert.ok(withScript.length >= 2, `${withScript.length} steps run the script`);
+  for (const step of withScript) assert.match(step, /\n {8}if: [^\n]*hashFiles\('\.github\/scripts\/sentry-upload\.sh'\) != ''/, step.trim().split("\n")[0]);
 });
