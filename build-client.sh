@@ -6,6 +6,7 @@
 # HANDOFF_VERSION and HANDOFF_DEFAULT_RELAY are built into the binary when set.
 set -eu
 cd "$(dirname "$0")"
+if [ ! -d node_modules/@sentry/core ]; then npm ci --no-audit --no-fund; fi
 
 target="${1:-}"
 case "${target:-$(uname -s)}" in
