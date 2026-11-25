@@ -1,5 +1,6 @@
 import { useState } from "react";
 import faq from "./faq.md" with { type: "text" };
+import { FeedbackOffer } from "./feedback-view.tsx";
 import { type Block, blocksOf, BlockView } from "./markdown-view.tsx";
 import { Card, Drawn, Page } from "./ui.tsx";
 import "./faq.css";
@@ -42,6 +43,12 @@ export function Faq() {
           </Card>
         </section>
       ))}
+      <section className="faq-group column">
+        <h2 className="group-title display">Feedback</h2>
+        <Card>
+          <FeedbackOffer lead="Is your question not here? Write to the makers of Handoff." />
+        </Card>
+      </section>
     </Page>
   );
 }

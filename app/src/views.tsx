@@ -4,6 +4,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Channels } from "./channels-view.tsx";
 import { Faq } from "./faq-view.tsx";
+import { FeedbackOffer, FeedbackSheet } from "./feedback-view.tsx";
 import { HowToUseIt } from "./how-view.tsx";
 import {
   ago,
@@ -57,6 +58,7 @@ export function Root() {
         </div>
       )}
       {state.signingIn && <SignInSheet />}
+      {state.feedback !== null && <FeedbackSheet form={state.feedback} />}
       {state.problem !== null && state.loaded && <Question title="Handoff could not do that" text={state.problem} close={() => model.set({ problem: null })} />}
       {state.notice !== null && <Question title="One more step" text={state.notice} close={() => void model.closeNotice()} />}
     </>
@@ -1287,6 +1289,11 @@ function Settings() {
           )}
         </Card>
       )}
+
+      <Card>
+        <span className="label">Feedback</span>
+        <FeedbackOffer lead="Write to the makers of Handoff about a problem or an idea." />
+      </Card>
 
       <Card>
         <div className="row" style={{ gap: 12 }}>

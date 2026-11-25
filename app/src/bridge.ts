@@ -24,6 +24,7 @@ export function bridgeBackend(run: string): Backend {
     reveal: ask("reveal"),
     log: ask("log"),
     report: ask("report"),
+    sendFeedback: ask("sendFeedback"),
     saveState: ask("saveState"),
     tray: ask("tray"),
     askForNotices: ask("askForNotices"),

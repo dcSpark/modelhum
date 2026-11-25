@@ -15,6 +15,7 @@ export const tauriBackend: Backend = {
   reveal: (path) => invoke("reveal", { path }),
   log: (line) => invoke("log", { line }),
   report: (problem) => invoke("report", { problem }),
+  sendFeedback: ({ message, email }) => invoke("send_feedback", { message, email }),
   saveState: (state) => invoke("save_state", { state }),
   tray: (shows) => invoke("tray", { shows }),
   askForNotices: () => invoke("ask_for_notices"),
