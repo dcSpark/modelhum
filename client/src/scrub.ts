@@ -18,8 +18,6 @@ export interface Places {
 const DELETED = new Set(["server_name", "user", "user_agent.original", "server.address", "client.address", "query_string", "url.query", "http.query"]);
 /** What an event's request holds besides its address and method. */
 const REQUEST_DELETED = new Set(["headers", "cookies", "data", "env"]);
-/** The envelope header's DSN, which has the shape of an email address. */
-const KEPT = new Set(["dsn"]);
 const VALUE_CHARS = 300;
 
 const ADDRESS = /\b(?:https?|wss?):\/\/[^\s"'<>`]+/gi;
@@ -27,7 +25,10 @@ const HOME = /(?:\/Users\/|\/home\/|\b[A-Z]:[\\/]Users[\\/])[^\\/\s"'<>:]+/gi;
 const BEARER = /\b(Bearer\s+)\S+/g;
 const SECRET = /\bh[kli]_[A-Za-z0-9_.-]{16,}|\beyJ[\w-]*\.[\w-]+\.[\w-]*|\b[0-9a-f]{64}\b/gi;
 const ACCOUNT = /\bacc_[0-9A-Za-z]{26}\b/g;
-const EMAIL = /[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+/** A device's or an agent's name, as AGENT_NAME in client/src/lib.ts has it, when it is a whole word. */
+const NAME = "[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])";
+/** An email address, and a Handoff address: <email>, <email>/<device> or <email>/<device>/<agent>. */
+const EMAIL = new RegExp(`[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9.-]+\\.[A-Za-z]{2,}(?:/${NAME}){0,2}`, "g");
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -51,7 +52,7 @@ function cleaner(places: Places): (text: string) => string {
 }
 
 function walk(value: unknown, clean: (text: string) => string, key?: string): unknown {
-  if (typeof value === "string") return key !== undefined && KEPT.has(key) ? value : clean(value);
+  if (typeof value === "string") return clean(value);
   if (Array.isArray(value)) return value.map((each) => walk(each, clean));
   if (!isObject(value)) return value;
   const kept: Record<string, unknown> = {};
@@ -101,7 +102,10 @@ export function scrub(envelope: string | Uint8Array, places: Places = {}): strin
 
   const top = header(line());
   if (top === null) return null;
-  const lines = [JSON.stringify(walk(top, clean))];
+  const cleanTop = walk(top, clean) as Record<string, unknown>;
+  // The envelope header's DSN has the shape of an email address, and Sentry's ingest needs it as it is.
+  if (typeof top.dsn === "string") cleanTop.dsn = top.dsn;
+  const lines = [JSON.stringify(cleanTop)];
   while (at < bytes.length) {
     const item = header(line());
     if (item === null) return null;

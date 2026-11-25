@@ -8,7 +8,7 @@
     "\\bacc_[0-9A-Za-z]{26}",
     "https?://[^\"\\s]*\\?",
     "\"(server_name|user|user_agent\\.original|server\\.address|client\\.address|query_string|url\\.query|http\\.query|headers|cookies|ip_address)\"\\s*:",
-    "203\\.0\\.113\\.7|anas-macbook|Ana Diaz"
+    "203\\.0\\.113\\.7|anas-macbook|Ana Diaz|hal-cloud|/grok\\b"
   ],
   "cases": [
     {
@@ -743,6 +743,268 @@
           "level": "error",
           "release": "handoff-client@0.24.0",
           "message": "for <email>"
+        }
+      ]
+    },
+    {
+      "name": "a Handoff address leaves as one placeholder in each of its three forms",
+      "places": {
+        "userHome": "/Users/ana",
+        "handoffHome": "/Users/ana/.handoff",
+        "relay": "https://relay.handoff.test"
+      },
+      "in": [
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "sent_at": "2026-11-25T10:00:00.000Z",
+          "sdk": {
+            "name": "sentry.javascript.core",
+            "version": "11.17.0"
+          }
+        },
+        {
+          "type": "event",
+          "length": 0
+        },
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "platform": "node",
+          "level": "error",
+          "release": "handoff-client@0.24.0",
+          "message": "no agent at hal@acme.test, hal@acme.test/hal-cloud or hal@acme.test/hal-cloud/grok"
+        }
+      ],
+      "out": [
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "sent_at": "2026-11-25T10:00:00.000Z",
+          "sdk": {
+            "name": "sentry.javascript.core",
+            "version": "11.17.0"
+          }
+        },
+        {
+          "type": "event",
+          "length": 0
+        },
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "platform": "node",
+          "level": "error",
+          "release": "handoff-client@0.24.0",
+          "message": "no agent at <email>, <email> or <email>"
+        }
+      ]
+    },
+    {
+      "name": "a Handoff address inside a sentence loses its device and agent, and the sentence keeps its full stop",
+      "places": {
+        "userHome": "/Users/ana",
+        "handoffHome": "/Users/ana/.handoff",
+        "relay": "https://relay.handoff.test"
+      },
+      "in": [
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "sent_at": "2026-11-25T10:00:00.000Z",
+          "sdk": {
+            "name": "sentry.javascript.core",
+            "version": "11.17.0"
+          }
+        },
+        {
+          "type": "event",
+          "length": 0
+        },
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "platform": "node",
+          "level": "error",
+          "release": "handoff-client@0.24.0",
+          "message": "Sent to hal@acme.test/hal-cloud/grok. It waits for hal@acme.test/hal-cloud, then for hal@acme.test."
+        }
+      ],
+      "out": [
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "sent_at": "2026-11-25T10:00:00.000Z",
+          "sdk": {
+            "name": "sentry.javascript.core",
+            "version": "11.17.0"
+          }
+        },
+        {
+          "type": "event",
+          "length": 0
+        },
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "platform": "node",
+          "level": "error",
+          "release": "handoff-client@0.24.0",
+          "message": "Sent to <email>. It waits for <email>, then for <email>."
+        }
+      ]
+    },
+    {
+      "name": "a Handoff address in the path of an address on the built-in relay leaves as one placeholder, also when it is encoded and the path goes on",
+      "places": {
+        "userHome": "/Users/ana",
+        "handoffHome": "/Users/ana/.handoff",
+        "relay": "https://relay.handoff.test"
+      },
+      "in": [
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "sent_at": "2026-11-25T10:00:00.000Z",
+          "sdk": {
+            "name": "sentry.javascript.core",
+            "version": "11.17.0"
+          }
+        },
+        {
+          "type": "event",
+          "length": 0
+        },
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "platform": "node",
+          "level": "error",
+          "release": "handoff-client@0.24.0",
+          "message": "fetch https://relay.handoff.test/v1/inbox/hal@acme.test/hal-cloud/grok failed, then https://relay.handoff.test/v1/inbox/hal%40acme.test/hal-cloud/grok/read"
+        }
+      ],
+      "out": [
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "sent_at": "2026-11-25T10:00:00.000Z",
+          "sdk": {
+            "name": "sentry.javascript.core",
+            "version": "11.17.0"
+          }
+        },
+        {
+          "type": "event",
+          "length": 0
+        },
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "platform": "node",
+          "level": "error",
+          "release": "handoff-client@0.24.0",
+          "message": "fetch https://relay.handoff.test/v1/inbox/<email> failed, then https://relay.handoff.test/v1/inbox/<email>/read"
+        }
+      ]
+    },
+    {
+      "name": "text after an email address, a file path and an address on another server lose no more than before",
+      "places": {
+        "userHome": "/Users/ana",
+        "handoffHome": "/Users/ana/.handoff",
+        "relay": "https://relay.handoff.test"
+      },
+      "in": [
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "sent_at": "2026-11-25T10:00:00.000Z",
+          "sdk": {
+            "name": "sentry.javascript.core",
+            "version": "11.17.0"
+          }
+        },
+        {
+          "type": "event",
+          "length": 0
+        },
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "platform": "node",
+          "level": "error",
+          "release": "handoff-client@0.24.0",
+          "message": "from ana@acme.test to the relay; ana@acme.test/Notes.txt; ana@acme.test/notes.txt; ana@acme.test/a-folder-name-of-more-than-24/x; /opt/handoff/bin/handoff at src/lib.ts:431; https://other.test/u/hal@acme.test/hal-cloud/grok"
+        }
+      ],
+      "out": [
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "sent_at": "2026-11-25T10:00:00.000Z",
+          "sdk": {
+            "name": "sentry.javascript.core",
+            "version": "11.17.0"
+          }
+        },
+        {
+          "type": "event",
+          "length": 0
+        },
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "platform": "node",
+          "level": "error",
+          "release": "handoff-client@0.24.0",
+          "message": "from <email> to the relay; <email>/Notes.txt; <email>/notes.txt; <email>/a-folder-name-of-more-than-24/x; /opt/handoff/bin/handoff at src/lib.ts:431; <url>"
+        }
+      ]
+    },
+    {
+      "name": "a dsn key in a payload is scrubbed as any other key, because only the envelope header keeps its DSN",
+      "places": {
+        "userHome": "/Users/ana",
+        "handoffHome": "/Users/ana/.handoff",
+        "relay": "https://relay.handoff.test"
+      },
+      "in": [
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "sent_at": "2026-11-25T10:00:00.000Z",
+          "sdk": {
+            "name": "sentry.javascript.core",
+            "version": "11.17.0"
+          }
+        },
+        {
+          "type": "event",
+          "length": 0
+        },
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "platform": "node",
+          "level": "error",
+          "release": "handoff-client@0.24.0",
+          "message": "init",
+          "extra": {
+            "dsn": "https://0123456789abcdef0123456789abcdef@sentry.example.test/2",
+            "config": {
+              "dsn": "ana@acme.test/hal-cloud"
+            }
+          }
+        }
+      ],
+      "out": [
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "sent_at": "2026-11-25T10:00:00.000Z",
+          "sdk": {
+            "name": "sentry.javascript.core",
+            "version": "11.17.0"
+          }
+        },
+        {
+          "type": "event",
+          "length": 0
+        },
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "platform": "node",
+          "level": "error",
+          "release": "handoff-client@0.24.0",
+          "message": "init",
+          "extra": {
+            "dsn": "<url>",
+            "config": {
+              "dsn": "<email>"
+            }
+          }
         }
       ]
     },
