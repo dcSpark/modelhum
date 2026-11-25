@@ -1,0 +1,6 @@
+# React's production build without --production, which would also rename each function in the
+# window's stack traces. The define is here and not in the build script, because npm runs scripts
+# with cmd.exe on Windows, which does not keep the quotes around "production":
+# https://bun.sh/docs/runtime/bunfig#define and https://docs.npmjs.com/cli/using-npm/config#script-shell
+[define]
+"process.env.NODE_ENV" = "\"production\""

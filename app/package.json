@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "bun build ./index.html --outdir dist --production",
+    "build": "bun build ./index.html --outdir dist --minify-syntax --minify-whitespace",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "icons": "sh scripts/make-icons.sh",
     "tauri": "tauri"
