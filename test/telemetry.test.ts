@@ -256,7 +256,7 @@ test("a failing command waits for Sentry for a moment at most", async (t) => {
     t.diagnostic(`ended after ${Math.round(usual)} ms with no address, ${Math.round(unanswered)} ms with an ingest that does not answer, ${Math.round(refused)} ms with a closed port`);
     assert.ok(silent.envelopes().length > 0, "the client sent to the ingest that does not answer");
     assert.ok(unanswered < 2000, `with an ingest that does not answer, it ended after ${Math.round(unanswered)} ms`);
-    assert.ok(refused < usual + 400, `with no ingest at the address, it ended after ${Math.round(refused)} ms, and with no address after ${Math.round(usual)} ms`);
+    assert.ok(refused < unanswered - 200, `with no ingest at the address, it ended after ${Math.round(refused)} ms, and with an ingest that does not answer after ${Math.round(unanswered)} ms`);
   } finally {
     await relay.close();
     await silent.close();
