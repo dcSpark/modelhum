@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { Sheet, useModel } from "./ui.tsx";
 import "./markdown.css";
 
-type Block =
+export type Block =
   | { kind: "heading"; level: 1 | 2 | 3; text: string }
   | { kind: "paragraph"; text: string }
   | { kind: "list"; ordered: boolean; items: string[] }
@@ -79,7 +79,7 @@ function Inline({ text }: { text: string }) {
   );
 }
 
-function BlockView({ block }: { block: Block }) {
+export function BlockView({ block }: { block: Block }) {
   switch (block.kind) {
     case "heading":
       if (block.level === 1) return <h2 className="display"><Inline text={block.text} /></h2>;
@@ -107,7 +107,7 @@ function BlockView({ block }: { block: Block }) {
   }
 }
 
-/** A document that the app is built with, such as the FAQ or the Privacy Policy, in a sheet. */
+/** A document that the app is built with, such as the Privacy Policy, in a sheet. */
 export function MarkdownSheet({ markdown, close }: { markdown: string; close: () => void }) {
   const blocks = useMemo(() => blocksOf(markdown), [markdown]);
   return (

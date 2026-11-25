@@ -6,49 +6,49 @@
   -webkit-user-select: text;
 }
 
-.sheet.markdown h2 {
+.markdown h2 {
   margin: 0;
   font-size: 20px;
 }
 
-.sheet.markdown h3 {
+.markdown h3 {
   margin: 10px 0 0;
   font-size: 15px;
   font-weight: 600;
 }
 
-.sheet.markdown h4 {
+.markdown h4 {
   margin: 4px 0 0;
   font-size: 13px;
   font-weight: 600;
 }
 
-.sheet.markdown :is(p, ul, ol, table) {
+.markdown :is(p, ul, ol, table) {
   margin: 0;
 }
 
-.sheet.markdown :is(ul, ol) {
+.markdown :is(ul, ol) {
   display: grid;
   gap: 4px;
   padding-left: 20px;
 }
 
-.sheet.markdown table {
+.markdown table {
   border-collapse: collapse;
   font-size: 12px;
 }
 
-.sheet.markdown :is(th, td) {
+.markdown :is(th, td) {
   padding: 6px 8px;
   border: 1px solid var(--border);
   text-align: left;
   vertical-align: top;
 }
 
-.sheet.markdown code {
+.markdown code {
   font: 12px var(--mono);
 }
 
-.sheet.markdown a {
+.markdown a {
   color: var(--accent);
 }

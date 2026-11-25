@@ -3,6 +3,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { Channels } from "./channels-view.tsx";
+import { Faq } from "./faq-view.tsx";
 import { HowToUseIt } from "./how-view.tsx";
 import {
   ago,
@@ -68,6 +69,8 @@ function SectionView({ section }: { section: Section }) {
       return <Welcome />;
     case "how":
       return <HowToUseIt />;
+    case "faq":
+      return <Faq />;
     case "channels":
       return <Channels />;
     case "devices":
@@ -81,7 +84,7 @@ function SectionView({ section }: { section: Section }) {
 
 // ---- sidebar ----------------------------------------------------------------------------------
 
-const SECTION_ICONS: Record<Section, ReactNode> = {
+const SECTION_ICONS: Record<Exclude<Section, "faq">, ReactNode> = {
   welcome: <Drawn name="arrows" weight={1.65} />,
   how: <Icon name="info" />,
   channels: <Icon name="conversations" />,
@@ -100,7 +103,8 @@ function Sidebar() {
         Handoff
       </div>
       {SECTIONS.map((section) => (
-        <button type="button" key={section.id} className={`nav ${state.section === section.id ? "on" : ""}`} onClick={() => model.set({ section: section.id })}>
+        // The FAQ is not in the list, so Welcome, which opens it, stays lit.
+        <button type="button" key={section.id} className={`nav ${(state.section === "faq" ? "welcome" : state.section) === section.id ? "on" : ""}`} onClick={() => model.set({ section: section.id })}>
           {SECTION_ICONS[section.id]}
           {section.title}
           {badge(section.id) > 0 && <span className="count">{badge(section.id)}</span>}
