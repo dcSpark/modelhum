@@ -424,7 +424,7 @@ test("notices on adds hooks to the agents' settings without touching the rest, a
   const viaShell = await new Promise<{ code: number | null; stdout: string }>((resolve) => {
     const child = spawn("sh", ["-c", command], { env: { PATH: process.env.PATH, HOME: nora.userHome, HANDOFF_HOME: nora.home, HANDOFF_SENTRY_DSN: "off", NODE_NO_WARNINGS: "1" } });
     let stdout = "";
-    child.stdout.on("data", (d) => (stdout += d));
+    child.stdout.setEncoding("utf8").on("data", (d) => (stdout += d));
     child.on("close", (code) => resolve({ code, stdout }));
     child.stdin.end(hookInput("installed-check", "UserPromptSubmit"));
   });

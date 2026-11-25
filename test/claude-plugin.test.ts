@@ -151,8 +151,8 @@ function runHook(event: string, at: number, env: Record<string, string>, input: 
     const child = spawn("sh", ["-c", command], { env: { PATH: PATH_WITHOUT_CLAUDE, CLAUDE_PLUGIN_ROOT: pluginRoot, NODE_NO_WARNINGS: "1", ...env } });
     let stdout = "";
     let stderr = "";
-    child.stdout.on("data", (d) => (stdout += d));
-    child.stderr.on("data", (d) => (stderr += d));
+    child.stdout.setEncoding("utf8").on("data", (d) => (stdout += d));
+    child.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
     child.on("close", (code) => resolve({ code, stdout, stderr }));
     // A hook without a client ends before it reads the event, and on Linux a write to that closed pipe fails with EPIPE.
     child.stdin.on("error", () => {});

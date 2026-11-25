@@ -160,8 +160,8 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
         const child = spawn(command[0]!, [...command.slice(1), ...args], { env: environment as NodeJS.ProcessEnv, stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
         let out = "";
         let err = "";
-        child.stdout!.on("data", (data) => (out += data));
-        child.stderr!.on("data", (data) => (err += data));
+        child.stdout!.setEncoding("utf8").on("data", (data) => (out += data));
+        child.stderr!.setEncoding("utf8").on("data", (data) => (err += data));
         child.on("error", () => resolve({ code: 127, out: "", err: "", launched: false }));
         child.on("close", (code) => resolve({ code: code ?? 1, out, err, launched: true }));
         if (options.input !== undefined) child.stdin!.end(options.input);

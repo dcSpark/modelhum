@@ -61,7 +61,7 @@ function machine(device: string) {
   const setUp = async (who: { token: string; email: string }, agent: string, extra: Record<string, string> = {}) => {
     const child = spawn(BIN, [...BIN_ARGS, "setup", "--agent", agent, "--no-browser", "--wait", "120"], { env: { ...env, ...extra } as NodeJS.ProcessEnv });
     let out = "";
-    child.stdout.on("data", (d) => (out += d));
+    child.stdout.setEncoding("utf8").on("data", (d) => (out += d));
     const done = new Promise<number | null>((resolve) => child.on("close", resolve));
     let code: string | undefined;
     for (let tries = 0; !code && tries < 200; tries++) {

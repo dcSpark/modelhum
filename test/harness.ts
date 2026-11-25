@@ -134,8 +134,8 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
       let stdout = "";
       let stderr = "";
       let over = false;
-      child.stdout!.on("data", (d) => (stdout += d));
-      child.stderr!.on("data", (d) => (stderr += d));
+      child.stdout!.setEncoding("utf8").on("data", (d) => (stdout += d));
+      child.stderr!.setEncoding("utf8").on("data", (d) => (stderr += d));
       const done = new Promise<Run>((resolve, reject) => {
         child.on("error", reject);
         child.on("close", (code) => {

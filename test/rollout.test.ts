@@ -106,8 +106,8 @@ async function world(options: Partial<RelayOptions> = {}) {
         const [program, first] = which === "old" ? [process.execPath, [join(OLD!, "lite/client/src/handoff.ts")]] : [BIN, BIN_ARGS];
         const child = spawn(program, [...first, ...args], { env: env(extra), stdio: ["pipe", "pipe", "pipe"] });
         let [stdout, stderr] = ["", ""];
-        child.stdout.on("data", (d) => (stdout += d));
-        child.stderr.on("data", (d) => (stderr += d));
+        child.stdout.setEncoding("utf8").on("data", (d) => (stdout += d));
+        child.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
         child.on("error", reject);
         child.on("close", (code) => resolve({ code: code ?? -1, stdout, stderr }));
         child.stdin.end(stdin);

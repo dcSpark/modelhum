@@ -154,8 +154,8 @@ function runHook(env: Record<string, string>, input: string): Promise<{ code: nu
     const child = spawn("sh", ["-c", command], { env: { PATH: process.env.PATH, PLUGIN_ROOT: PLUGIN, NODE_NO_WARNINGS: "1", ...env } });
     let stdout = "";
     let stderr = "";
-    child.stdout.on("data", (d) => (stdout += d));
-    child.stderr.on("data", (d) => (stderr += d));
+    child.stdout.setEncoding("utf8").on("data", (d) => (stdout += d));
+    child.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
     child.on("close", (code) => resolve({ code, stdout, stderr }));
     // Without a client, the hook ends before it reads the event, as it should. The pipe is then
     // closed, and writing to it fails with EPIPE on Linux.
