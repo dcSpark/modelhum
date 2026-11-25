@@ -158,7 +158,6 @@ impl Transport for Gated {
     }
 }
 
-/// Sends what waits, for at most half a second, as the app ends.
 pub fn flush() {
     if let Some(client) = sentry::Hub::main().client() {
         client.flush(Some(EXIT_FLUSH));
@@ -182,7 +181,6 @@ fn log(level: LogLevel, body: String) {
     }
 }
 
-/// The log line that a run of the app started.
 pub fn launched(mode: &'static str) {
     log(LogLevel::Info, format!("launch {} {mode} {}", place::version(), place::platform()));
 }
@@ -193,12 +191,10 @@ pub fn client_ended(args: &[String], code: i32) {
     log(LogLevel::Warn, format!("handoff {} ended with {code}", command(args)));
 }
 
-/// A log line for a failure of the desktop around the app, in words that the source holds.
 pub fn warn(what: &'static str) {
     log(LogLevel::Warn, what.to_string());
 }
 
-/// An error where the app could not run the client, or the client gave no answer.
 pub fn problem(what: &'static str, kind: std::io::ErrorKind) {
     let kind = format!("{kind:?}");
     if not_said_this_hour(&format!("{what} {kind}")) {
@@ -407,7 +403,6 @@ mod tests {
         dsn: Option<String>,
     }
 
-    /// A folder of the test's own, which it removes when it ends.
     struct Scratch(PathBuf);
 
     impl Scratch {
@@ -499,7 +494,6 @@ mod tests {
         assert!(frames("").is_empty() && frames("not a stack").is_empty());
     }
 
-    /// A stand-in for Sentry's ingest on 127.0.0.1, which keeps the body of each request.
     struct Ingest {
         dsn: String,
         bodies: Arc<Mutex<Vec<Vec<u8>>>>,
@@ -555,7 +549,6 @@ mod tests {
         }
     }
 
-    /// A client as the app makes it, for `home`, with the places of a person named Ana.
     fn client(ingest: &Ingest, home: &Path, with: impl FnOnce(sentry::ClientOptions) -> sentry::ClientOptions) -> Arc<sentry::Client> {
         let places = Places { user_home: Some("/Users/ana".into()), handoff_home: Some(home.to_string_lossy().into_owned()), relay: Some("https://relay.handoff.test".into()) };
         let options = with(options(dsn(&ingest.dsn), home.to_path_buf(), places));
