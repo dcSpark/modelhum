@@ -7,8 +7,9 @@
     "\\b[0-9a-fA-F]{64}\\b",
     "\\bacc_[0-9A-Za-z]{26}",
     "https?://[^\"\\s]*\\?",
-    "\"(server_name|user|user_agent\\.original|server\\.address|client\\.address|query_string|url\\.query|http\\.query|headers|cookies|ip_address)\"\\s*:",
-    "203\\.0\\.113\\.7|anas-macbook|Ana Diaz|hal-cloud|/grok\\b"
+    "\"(server_name|user|user_agent\\.original|server\\.address|client\\.address|query_string|url\\.query|http\\.query|headers|cookies|ip_address|culture|culture\\.[a-z_]+)\"\\s*:",
+    "203\\.0\\.113\\.7|anas-macbook|Ana Diaz|hal-cloud|/grok\\b",
+    "\\b(Africa|America|Antarctica|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)/[A-Z][A-Za-z_]+"
   ],
   "cases": [
     {
@@ -1079,6 +1080,227 @@
       "name": "a length past the end does not leave",
       "raw": "{\"event_id\":\"9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e\",\"sent_at\":\"2026-11-25T10:00:00.000Z\",\"sdk\":{\"name\":\"sentry.javascript.core\",\"version\":\"11.17.0\"}}\n{\"type\":\"event\",\"length\":500}\n{\"message\":\"x\"}\n",
       "out": null
+    },
+    {
+      "name": "a span of the relay loses the requester's time zone, which Cloudflare derives from the IP address",
+      "places": {
+        "userHome": "/Users/ana",
+        "handoffHome": "/Users/ana/.handoff",
+        "relay": "https://relay.handoff.test"
+      },
+      "in": [
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "sent_at": "2026-11-25T10:00:00.000Z",
+          "sdk": {
+            "name": "sentry.cloudflare",
+            "version": "11.17.0"
+          }
+        },
+        {
+          "type": "span",
+          "item_count": 1,
+          "content_type": "application/vnd.sentry.items.span.v2+json",
+          "length": 0
+        },
+        {
+          "items": [
+            {
+              "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "span_id": "00f067aa0ba902b7",
+              "name": "GET /v1/me",
+              "status": "ok",
+              "is_segment": true,
+              "start_timestamp": 1764064800.1,
+              "end_timestamp": 1764064800.25,
+              "attributes": {
+                "sentry.op": {
+                  "value": "http.server",
+                  "type": "string"
+                },
+                "http.request.method": {
+                  "value": "GET",
+                  "type": "string"
+                },
+                "culture.timezone": {
+                  "value": "Europe/Berlin",
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "out": [
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "sent_at": "2026-11-25T10:00:00.000Z",
+          "sdk": {
+            "name": "sentry.cloudflare",
+            "version": "11.17.0"
+          }
+        },
+        {
+          "type": "span",
+          "item_count": 1,
+          "content_type": "application/vnd.sentry.items.span.v2+json",
+          "length": 0
+        },
+        {
+          "items": [
+            {
+              "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "span_id": "00f067aa0ba902b7",
+              "name": "GET /v1/me",
+              "status": "ok",
+              "is_segment": true,
+              "start_timestamp": 1764064800.1,
+              "end_timestamp": 1764064800.25,
+              "attributes": {
+                "sentry.op": {
+                  "value": "http.server",
+                  "type": "string"
+                },
+                "http.request.method": {
+                  "value": "GET",
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an event of the relay loses the culture context, which holds the requester's time zone",
+      "places": {
+        "userHome": "/Users/ana",
+        "handoffHome": "/Users/ana/.handoff",
+        "relay": "https://relay.handoff.test"
+      },
+      "in": [
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "sent_at": "2026-11-25T10:00:00.000Z",
+          "sdk": {
+            "name": "sentry.cloudflare",
+            "version": "11.17.0"
+          }
+        },
+        {
+          "type": "event",
+          "length": 0
+        },
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "platform": "javascript",
+          "level": "error",
+          "release": "handoff-relay@558f1c6",
+          "contexts": {
+            "culture": {
+              "timezone": "Europe/Berlin"
+            }
+          }
+        }
+      ],
+      "out": [
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "sent_at": "2026-11-25T10:00:00.000Z",
+          "sdk": {
+            "name": "sentry.cloudflare",
+            "version": "11.17.0"
+          }
+        },
+        {
+          "type": "event",
+          "length": 0
+        },
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "platform": "javascript",
+          "level": "error",
+          "release": "handoff-relay@558f1c6",
+          "contexts": {}
+        }
+      ]
+    },
+    {
+      "name": "the other contexts of an event stay when the culture context goes",
+      "places": {
+        "userHome": "/Users/ana",
+        "handoffHome": "/Users/ana/.handoff",
+        "relay": "https://relay.handoff.test"
+      },
+      "in": [
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "sent_at": "2026-11-25T10:00:00.000Z",
+          "sdk": {
+            "name": "sentry.cloudflare",
+            "version": "11.17.0"
+          }
+        },
+        {
+          "type": "event",
+          "length": 0
+        },
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "platform": "javascript",
+          "level": "error",
+          "release": "handoff-relay@558f1c6",
+          "contexts": {
+            "trace": {
+              "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "span_id": "00f067aa0ba902b7",
+              "op": "http.server"
+            },
+            "cloud_resource": {
+              "cloud.provider": "cloudflare"
+            },
+            "culture": {
+              "timezone": "America/Argentina/Buenos_Aires"
+            },
+            "runtime": {
+              "name": "cloudflare"
+            }
+          }
+        }
+      ],
+      "out": [
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "sent_at": "2026-11-25T10:00:00.000Z",
+          "sdk": {
+            "name": "sentry.cloudflare",
+            "version": "11.17.0"
+          }
+        },
+        {
+          "type": "event",
+          "length": 0
+        },
+        {
+          "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
+          "platform": "javascript",
+          "level": "error",
+          "release": "handoff-relay@558f1c6",
+          "contexts": {
+            "trace": {
+              "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "span_id": "00f067aa0ba902b7",
+              "op": "http.server"
+            },
+            "cloud_resource": {
+              "cloud.provider": "cloudflare"
+            },
+            "runtime": {
+              "name": "cloudflare"
+            }
+          }
+        }
+      ]
     }
   ]
 }

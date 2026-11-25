@@ -43,7 +43,7 @@ function walk(value: unknown, clean: (text: string) => string, key?: string): un
   if (!isObject(value)) return value;
   const kept: Record<string, unknown> = {};
   for (const [name, inner] of Object.entries(value)) {
-    if (DELETED.has(name) || name.startsWith("user.") || (key === "request" && REQUEST_DELETED.has(name))) continue;
+    if (DELETED.has(name) || name.startsWith("user.") || name.startsWith("culture.") || (key === "request" && REQUEST_DELETED.has(name)) || (key === "contexts" && name === "culture")) continue;
     kept[name] = walk(inner, clean, name);
   }
   return kept;
