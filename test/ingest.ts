@@ -73,7 +73,7 @@ export interface Ingest {
   close(): Promise<void>;
 }
 
-export async function startIngest({ answer = 200, kept }: { answer?: number | "never"; kept?: (post: Post) => void } = {}): Promise<Ingest> {
+export async function startIngest({ answer = 200, kept, port = 0 }: { answer?: number | "never"; kept?: (post: Post) => void; port?: number } = {}): Promise<Ingest> {
   const got: Post[] = [];
   const server = createServer((request, response) => {
     const chunks: Buffer[] = [];
@@ -92,11 +92,10 @@ export async function startIngest({ answer = 200, kept }: { answer?: number | "n
       if (answer !== "never") response.writeHead(answer, { "content-type": "application/json" }).end("{}");
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
+  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
   const envelopes = () => got.filter((post): post is Envelope => !("problem" in post));
   return {
-    dsn: `http://public@127.0.0.1:${port}/1`,
+    dsn: `http://public@127.0.0.1:${(server.address() as AddressInfo).port}/1`,
     envelopes,
     items: () => envelopes().flatMap((envelope) => envelope.items),
     problems: () => got.flatMap((post) => ("problem" in post ? [post.problem] : [])),

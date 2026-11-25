@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type KeyPair, type PublicKeys, type Statement } from "./seal.ts";
 import { claudePluginOn, claudeSkills } from "./claude.ts";
 import { codexPluginOn } from "./codex.ts";
+import { report, timed, type Failure } from "./telemetry.ts";
 
 declare const HANDOFF_DEFAULT_RELAY: string | undefined;
 declare const HANDOFF_VERSION: string | undefined;
@@ -724,12 +725,14 @@ async function ask<T>(relay: string, method: string, path: string, opts: Asking,
   const timeout = AbortSignal.timeout(opts.timeoutMs ?? 20_000);
   let response: Response;
   try {
-    response = await fetch(`${relay}${path}`, {
-      method,
-      headers: { ...relayHeaders(opts.token, accountId), ...(opts.body ? { "content-type": "application/json" } : {}) },
-      body: opts.body ? JSON.stringify(opts.body) : undefined,
-      signal: opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout,
-    });
+    response = await timed(method, path, () =>
+      fetch(`${relay}${path}`, {
+        method,
+        headers: { ...relayHeaders(opts.token, accountId), ...(opts.body ? { "content-type": "application/json" } : {}) },
+        body: opts.body ? JSON.stringify(opts.body) : undefined,
+        signal: opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout,
+      }),
+    );
   } catch (e) {
     // Codex sets CODEX_SANDBOX in its sandbox, and CODEX_SANDBOX_NETWORK_DISABLED when that sandbox has no network.
     const blocks = process.env.CODEX_SANDBOX_NETWORK_DISABLED === "1" ? "blocks" : process.env.CODEX_SANDBOX ? "can block" : "";
@@ -872,6 +875,13 @@ export function logFailure(command: string, code: number, e: unknown): void {
     appendFileSync(file, line, { mode: 0o600 });
   } catch {
   }
+  report(failureOf(command, code, e));
+}
+
+function failureOf(command: string, exit: number, e: unknown): Failure {
+  if (e instanceof Exit) return { command, exit, kind: e.code === EXIT.usage ? "usage" : e.code === EXIT.refused ? "refused" : "network" };
+  if (e instanceof RelayError) return { command, exit, kind: "relay", status: e.status, error: e.code };
+  return { command, exit, kind: "unexpected", thrown: e };
 }
 
 /** Says so when the program this runs in has no agent of its own on this machine. `agent` is the one it acts as, or null for none (rule A-19). */

@@ -27,6 +27,7 @@ import {
   fullAddress,
   GLOBAL_FLAGS,
   harness,
+  home,
   identity,
   iso,
   loadStored,
@@ -68,6 +69,7 @@ import {
   type Stored,
 } from "./lib.ts";
 import { analytics, analyticsNotice } from "./analytics.ts";
+import { begin, finish } from "./telemetry.ts";
 import { menu, status } from "./menu.ts";
 import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
 import { plugin } from "./plugin.ts";
@@ -1456,7 +1458,10 @@ async function main(argv: string[]): Promise<void> {
     if (value !== undefined) process.env[variable] = value;
     args.flags.delete(name);
   }
-  if (!command || command === "help" || flag(args, "help") === "true") return out(HELP);
+  const helps = !command || command === "help" || flag(args, "help") === "true";
+  const program = harness();
+  begin({ command: helps ? "help" : ran, version: VERSION, home: home(), relay: BUILT_IN_RELAY, harness: program === null ? "none" : Object.hasOwn(PROGRAMS, program) ? program : "other" });
+  if (helps) return out(HELP);
   switch (command) {
     case "setup":
       if ((await setup(args)) === "made-ready") analyticsNotice();
@@ -1492,7 +1497,7 @@ async function main(argv: string[]): Promise<void> {
 // later. process.exit drops what is kept, which cut a large message short for whoever read it
 // through a pipe. So the process leaves only once both streams took everything.
 function leave(code: number): void {
-  process.stdout.write("", () => process.stderr.write("", () => process.exit(code)));
+  void finish().then(() => process.stdout.write("", () => process.stderr.write("", () => process.exit(code))));
 }
 
 main(process.argv.slice(2)).then(
