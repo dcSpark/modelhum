@@ -1,4 +1,4 @@
-import { DIRECTORY, olderRelayLeft, type AccountId, type Mailboxes, type Sql, type SqlValue } from "./core.ts";
+import { DIRECTORY, internalError, olderRelayLeft, type AccountId, type Mailboxes, type Sql, type SqlValue } from "./core.ts";
 
 const TABLES = [
   { name: "copies", key: "owner", columns: ["owner", "version", "copy"] },
@@ -126,7 +126,7 @@ export async function moveSome(stored: StoredRows, move: (account: AccountId) =>
   const accounts = stored.unmoved(limit);
   const done = await Promise.allSettled(accounts.map(move));
   done.forEach((result, i) => {
-    if (result.status === "rejected") console.error(`relay: the mailbox of ${accounts[i]} did not move:`, result.reason instanceof Error ? result.reason.message : result.reason);
+    if (result.status === "rejected") internalError(`the mailbox of ${accounts[i]} did not move`, result.reason);
   });
 }
 

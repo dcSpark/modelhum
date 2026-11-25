@@ -1,7 +1,7 @@
 import { createVerifier, TokenError, type Person } from "./clerk.ts";
 import {
   answerWithin, AT, agentHashOf, agentsView, agentView, base64urlBytes, bearerOf, CALL_DEADLINE_MS, checkProtocol, CLEANUP_INTERVAL_MS, contactsView, DAY, DIRECTORY, FIRST_AGENT, fullAddress,
-  HttpError, json, keysOf, LIMITS, NoAnswer, OUTBOX_SCHEMA, outboxOn, parseAgent, parseDevice, parseEmail, parseWord, pathOf, personView, readJson, replyOf, olderRelayLeft, sha256Hex, signsIn,
+  HttpError, internalError, json, keysOf, LIMITS, NoAnswer, OUTBOX_SCHEMA, outboxOn, parseAgent, parseDevice, parseEmail, parseWord, pathOf, personView, readJson, replyOf, olderRelayLeft, sha256Hex, signsIn,
   updateRequired, type AccountFacts, type AccountId, type Agent, type Directory, type FormerAgent, type Copy, type Mailboxes, type OwnAgent, type PublicAgent,
   type PublicKeys, type RelayOptions, type Sql, type SqlValue, type Statement,
 } from "./core.ts";
@@ -1590,7 +1590,8 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     throw new HttpError(404, "not_found");
   }
 
-  const waitUntil = opts.waitUntil ?? ((work: Promise<unknown>) => void work.catch((e: unknown) => console.error("relay: the copies that go after an answer were not sent:", e instanceof Error ? e.message : e)));
+  const keep = opts.waitUntil ?? (() => {});
+  const waitUntil = (work: Promise<unknown>) => keep(work.catch((e: unknown) => internalError("the copies that go after an answer were not sent", e)));
 
   sql.tx(() => {
     for (const { id } of sql.all<{ id: string }>("SELECT id FROM accounts WHERE id NOT IN (SELECT account FROM copy_versions)")) queueNewCopies([id], { others: false });

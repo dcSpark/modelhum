@@ -3,7 +3,7 @@ import installScript from "../../install.sh";
 import windowsInstallScript from "../../install.ps1";
 import { clerkFromPublishableKey } from "./clerk.ts";
 import {
-  LIMITS, pathOf, SOCKET_PATH, socketRefusal, type AccountId, type ChannelChange, type Delivery, type Directory, type Copy, type Mailbox,
+  internalError, LIMITS, pathOf, SOCKET_PATH, socketRefusal, type AccountId, type ChannelChange, type Delivery, type Directory, type Copy, type Mailbox,
   type Mailboxes, type Outgoing, type Receipt, type Sql, type SqlValue, type Watcher, type Watchers,
 } from "./core.ts";
 import { createDirectory, prepareDirectory } from "./directory.ts";
@@ -199,7 +199,7 @@ export class MailboxObject extends DurableObject<Env> implements MailboxCalls {
    * run, and setAlarm is not one: https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#transactionsync
    */
   private setAlarmAfterTransaction(at: number): void {
-    queueMicrotask(() => void this.ctx.storage.setAlarm(at).catch((e: unknown) => console.error(`relay: the mailbox of ${this.account} set no alarm:`, e instanceof Error ? e.message : e)));
+    queueMicrotask(() => void this.ctx.storage.setAlarm(at).catch((e: unknown) => internalError(`the mailbox of ${this.account} set no alarm`, e)));
   }
 
   move() {

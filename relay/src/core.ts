@@ -344,7 +344,7 @@ export function outboxOn<A>(sql: Sql, carrier: Carrier<A>, { now = Date.now, wak
       try {
         answer = await answerWithin(carrier.carry(owner, entry), CALL_DEADLINE_MS);
       } catch (e) {
-        console.error(`relay: a call to the mailbox of ${target} failed, and it waits for the next attempt with the calls after it:`, e instanceof Error ? e.message : e);
+        internalError(`a call to the mailbox of ${target} failed, and it waits for the next attempt with the calls after it`, e);
         return false;
       }
       // Cleanup can remove an entry while an attempt carries it, and SQLite then gives its seq to the next
@@ -596,9 +596,24 @@ export function json(status: number, body: object): Response {
   });
 }
 
+export type Report = (error: unknown, where: string) => void;
+
+let report: Report = () => {};
+
+/** Gives each internal error to `to` also, after the relay prints it. A host that sends errors nowhere never calls this. */
+export function reportInternalErrorsTo(to: Report): void {
+  report = to;
+}
+
+/** Prints an error that the relay answers with 500 or drops, and reports it. */
+export function internalError(where: string, e: unknown): void {
+  console.error(`relay: ${where}:`, e instanceof Error ? e.message : e);
+  report(e, where);
+}
+
 export function replyOf(e: unknown): Reply {
   if (e instanceof HttpError) return { status: e.status, body: { error: e.code, ...(e.detail ? { detail: e.detail } : {}) } };
-  console.error("relay: internal error:", e instanceof Error ? e.message : e);
+  internalError("internal error", e);
   return { status: 500, body: { error: "internal" } };
 }
 
