@@ -1,7 +1,7 @@
 import { platform } from "node:os";
 import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, hintOwnAgent, home, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, PROGRAMS, programsHere, ready, RelayError, settle, VERSION, who, whoAmI, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
 import { analyticsState } from "./telemetry.ts";
-import { fullTrust, heldBy, loadEnds, sessionHere } from "./channels.ts";
+import { connectLine, fullTrust, heldBy, loadEnds, sessionHere } from "./channels.ts";
 import { keyCode, publicKeysOf } from "./seal.ts";
 import { listInbox } from "./inbox.ts";
 import { hooksState, watcherState } from "./notices.ts";
@@ -193,7 +193,7 @@ export async function status(args: Args): Promise<void> {
         const peer = end.peer === fullAddress(config) ? "another session of this agent" : end.peer;
         const closesAt = closing.find((c) => c.thread === end.channel)?.closesAt ?? null;
         const when = closesAt === null ? "" : closesAt <= Date.now() ? `\nIt was closed at ${new Date(closesAt).toISOString()}.` : `\nIt closes at ${new Date(closesAt).toISOString()}.`;
-        out(peer ? `${holds}, with ${peer}.${when}` : `${holds}, which no other session connected to before this version of Handoff, and none can connect to now.\nTo close it, run:\n  handoff close-channel ${end.channel}`);
+        out(peer ? `${holds}, with ${peer}.${when}` : `${holds}, which no other session has connected to yet.${when}\nTo connect one, the person pastes this line into it:\n  ${connectLine(fullAddress(config), end.channel, { fullTrust: fullTrust(end, config) })}`);
       }
     }
   }

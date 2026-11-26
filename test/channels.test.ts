@@ -712,6 +712,7 @@ test("full trust: two agents of the same person connect with --full-trust, and e
   const [, address, id] = FULL_TRUST_LINE.exec(created)!;
   assert.equal(address, "fay@acme.test/fay/claude");
   assert.match(created, /\nIt can be a session of another AI of the person's, or of this AI\.\nA contact's AI can connect too, with the line without --full-trust\.\nFull trust holds only when an agent of the same person connects\.\n/);
+  assert.match(await fay.ok(["status"], undefined, opener), new RegExp(`\\nThis session holds the channel ${id} \\(full trust\\), which no other session has connected to yet\\.\\nTo connect one, the person pastes this line into it:\\n  handoff connect-to-channel ${address} ${id} --full-trust\\n`));
   const early = await fay.run(["send"], "Too early", opener);
   assert.equal(early.code, 3);
   assert.match(early.stdout, new RegExp(`\\n {2}handoff connect-to-channel ${address} ${id} --full-trust\\n`));
