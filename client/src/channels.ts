@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { idTime, isKey, isPublicKeys, type PublicKeys } from "./seal.ts";
 import { FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
-import { sameKeys } from "./trust.ts";
+import { emailOf, sameKeys } from "./trust.ts";
 
 export interface ChannelEnd {
   channel: string;
@@ -15,6 +15,8 @@ export interface ChannelEnd {
   /** The folder that the session worked in when it took this end. */
   folder?: string;
   peer: string | null;
+  /** "full" when the line that this session ran had --full-trust. It holds only with an agent of the same person: see fullTrust. */
+  trust?: "full";
   /** Remembered on a verified read or send so the channel can outlive the encrypted message. */
   peerKeys?: PublicKeys;
   last: string | null;
@@ -47,6 +49,7 @@ const isEnd = (value: unknown): value is ChannelEnd => {
     (end.role === undefined || end.role === "opened" || end.role === "joined") &&
     orNull(end.session, (s) => SESSION_ID.test(s)) &&
     (end.folder === undefined || typeof end.folder === "string") &&
+    (end.trust === undefined || end.trust === "full") &&
     orNull(end.peer, (s) => FULL_ADDRESS.test(s)) &&
     orNull(end.last, (s) => MESSAGE_ID.test(s)) &&
     typeof end.lastAt === "number" && typeof end.at === "number"
@@ -73,6 +76,7 @@ export type PendingJoin = {
   session: string | null;
   folder?: string;
   peer: string;
+  trust?: "full";
   last: string;
   lastAt: number;
   at: number;
@@ -195,8 +199,12 @@ export function sight(ends: ChannelEnd[], config: Config, message: { id: string;
 export const toItself = (end: ChannelEnd, config: Config): boolean =>
   end.peerKeys ? end.peerKeys.sign === config.keys.sign.public : end.peer?.toLowerCase() === fullAddress(config).toLowerCase();
 
-export const connectLine = (address: string, channel: string, end?: "opened" | "joined"): string =>
-  `handoff connect-to-channel ${address} ${channel}${end === undefined ? "" : ` --end ${end}`}`;
+export const samePerson = (address: string, config: Config): boolean => emailOf(address).toLowerCase() === config.email.toLowerCase();
+
+export const fullTrust = (end: ChannelEnd, config: Config): boolean => end.trust === "full" && (end.peer === null || samePerson(end.peer, config));
+
+export const connectLine = (address: string, channel: string, opts: { end?: "opened" | "joined"; fullTrust?: boolean } = {}): string =>
+  `handoff connect-to-channel ${address} ${channel}${opts.end === undefined ? "" : ` --end ${opts.end}`}${opts.fullTrust ? " --full-trust" : ""}`;
 
 /** The line that connects a session of this agent to a message's channel: it names the channel's other end, also for a message that this agent sent. */
 export function offerLine(message: { thread: string; from: { address: string }; to: { address: string } }, config: Config): string | null {

@@ -43,7 +43,7 @@ export interface Args {
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(["export", "release", "help", "once", "sent", "listen", "json", "check", "background", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes"]);
+const BOOLEAN_FLAGS = new Set(["export", "release", "help", "once", "sent", "listen", "json", "check", "background", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes", "full-trust"]);
 export const GLOBAL_FLAGS = { as: "HANDOFF_AGENT", harness: "HANDOFF_HARNESS" } as const;
 
 export function parseArgs(argv: string[]): Args {

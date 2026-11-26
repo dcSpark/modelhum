@@ -179,7 +179,7 @@ test("A-21: two sessions talk on a channel with no --to, and the other sessions 
   assert.equal(existsSync(definition), true, "send starts the watcher");
   rmSync(definition);
   const connected = await pia.ok(["connect-to-channel", address!, id!], undefined, codex("codex-a"));
-  assert.equal(connected, `Connected to the channel ${id}, with pia@acme.test/pia/claude.\nThis session holds this end.\n\nOn this channel, handoff send with no --to goes to the other end.\n1 message on it waits for this session.\nTo read it, run:\n  handoff inbox\n`);
+  assert.equal(connected, `Connected to the channel ${id}, with pia@acme.test/pia/claude.\nThis session holds this end.\nThis end has normal trust.\n\nOn this channel, handoff send with no --to goes to the other end.\n1 message on it waits for this session.\nTo read it, run:\n  handoff inbox\n`);
   assert.equal(existsSync(definition), true, "connect-to-channel starts the watcher");
   assert.equal(wrapped(await pia.ok(["read", first], undefined, codex("codex-a"))), "From Claude, first");
 
@@ -211,7 +211,7 @@ test("A-21: two sessions talk on a channel with no --to, and the other sessions 
   // A message that waits on the channel is for the session that the end moves to.
   const waits = messageId(await pia.ok(["send"], "While the end moves", codex("codex-a")));
   const moved = await pia.ok(["connect-to-channel", "pia@acme.test/pia/codex", id!], undefined, claude("claude-b"));
-  assert.equal(moved, `Moved this agent's end of the channel ${id} to this session.\nThis session holds this end.\nIt talks with pia@acme.test/pia/codex.\n`);
+  assert.equal(moved, `Moved this agent's end of the channel ${id} to this session.\nThis session holds this end.\nThis end has normal trust.\nIt talks with pia@acme.test/pia/codex.\n`);
   assert.match(await pia.ok(["inbox"], undefined, claude("claude-b")), new RegExp(`^1 unread message:\\n {2}${waits}  .*  channel ${id}  re ${messageId(fromCodex)}\\n`));
   assert.equal(wrapped(await pia.ok(["read", waits], undefined, claude("claude-b"))), "While the end moves");
   assert.equal(await pia.ok(["inbox"], undefined, claude("claude-a")), "No unread messages.\n");
@@ -310,7 +310,7 @@ test("A-21: two sessions of one agent, such as two Claude Code sessions, talk on
       `- The session that joined it, with 1 message waiting:\n    handoff connect-to-channel ${address} ${id} --end joined\n`,
   );
   const tookOver = await kai.ok(["connect-to-channel", address!, id!, "--end", "joined"], undefined, claude("third"));
-  assert.match(tookOver, new RegExp(`^Moved the end of the channel ${id} that joined it to this session\\.\\nThis session holds this end\\.\\nIt talks with another session of this agent\\.\\nIts waiting messages are now for this session\\.\\n\\nTo list them, run:\\n  handoff inbox\\n$`));
+  assert.match(tookOver, new RegExp(`^Moved the end of the channel ${id} that joined it to this session\\.\\nThis session holds this end\\.\\nThis end has normal trust\\.\\nIt talks with another session of this agent\\.\\nIts waiting messages are now for this session\\.\\n\\nTo list them, run:\\n  handoff inbox\\n$`));
   assert.match(await kai.ok(["inbox"], undefined, claude("third")), new RegExp(`^1 unread message:\\n {2}${waits}  .*  channel ${id}  `));
   assert.equal(await kai.ok(["inbox"], undefined, claude("right")), "No unread messages.\nLeft out 1 message on a channel that another session of this agent holds.\n");
   const fromThird = messageId(await kai.ok(["send"], "From the session that took over", claude("third")));
@@ -736,7 +736,7 @@ test("A-21: a message to another person opens a channel that the sending session
   assert.match(wrong.stdout + wrong.stderr, /for ugo@acme\.test\/ugo\/claude, which is Claude Code on this computer\.\n.*Paste the line into a session of Claude Code\./s);
 
   const given = /^ {4}(handoff connect-to-channel .*)$/m.exec(waits)![1]!;
-  assert.match(await ugo.ok(given.split(" ").slice(1), undefined, claude("ugo-1")), new RegExp(`^Connected to the channel ${id}, with tia@acme\\.test/tia/claude\\.\nThis session holds this end\\.\n\nOn this channel, handoff send with no --to goes to the other end\\.\n1 message on it waits for this session\\.\n`));
+  assert.match(await ugo.ok(given.split(" ").slice(1), undefined, claude("ugo-1")), new RegExp(`^Connected to the channel ${id}, with tia@acme\\.test/tia/claude\\.\nThis session holds this end\\.\nThis end has normal trust\\.\n\nOn this channel, handoff send with no --to goes to the other end\\.\n1 message on it waits for this session\\.\n`));
   const connected = await ugo.ok(["inbox"], undefined, claude("ugo-1"));
   assert.match(connected, new RegExp(`^1 unread message:\n {2}${messageId(sent)}  from tia@acme\\.test/tia/claude .*  channel ${id}\n\nTo read one, run:\n  handoff read <message-id>\n$`));
 
