@@ -66,6 +66,7 @@ Tell your agent what you want:
 - "Did anything arrive on Handoff?"
 
 To connect two AI sessions, type `/create-channel-here` in one session. Paste the line that it prints into the other session.
+To let two of your own AI sessions work together without your approval for each message, ask for the channel with full trust. Full trust is only between your own agents. A contact's agent cannot get it.
 Codex uses `handoff inbox --listen --channel <id>` to keep waiting for a reply through quiet periods, including over SSH.
 
 ## Documentation
