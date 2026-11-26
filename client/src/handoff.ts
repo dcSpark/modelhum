@@ -719,7 +719,7 @@ function holding(agent: string, session: string | null): string {
   return `Every session of ${agent} on this machine holds this end, because ${program ? (PROGRAMS[program] ?? program) : "the program that runs this"} gives handoff no session id.`;
 }
 
-const trustLine = (end: ChannelEnd | undefined, config: Config): string => (end && fullTrust(end, config) ? "This end has full trust." : "This end has normal trust.");
+const trustLine = (end: ChannelEnd | undefined, config: Config): string => (end && fullTrust(end, config) ? "\nThis end has full trust." : "");
 
 const trustHere = (config: Config, channel: string, session: string | null): string => trustLine(endFor(loadEnds(), channel, config, session), config);
 
@@ -860,7 +860,7 @@ async function connectToChannel(args: Args): Promise<void> {
     if (own.length > 1) {
       if (pick === undefined) return askWhichEnd(config, me, channel, own);
       await updateEnds((ends) => void Object.assign(endsOf(ends, channel, config)[pick === "opened" ? 0 : 1]!, { session, folder: folderHere(), at: Date.now(), ...trusted }));
-      out(`Moved the end of the channel ${channel} that ${pick === "opened" ? "opened it" : "joined it"} to this session.\n${holding(config.agent, session)}\n${trustHere(config, channel, session)}`);
+      out(`Moved the end of the channel ${channel} that ${pick === "opened" ? "opened it" : "joined it"} to this session.\n${holding(config.agent, session)}${trustHere(config, channel, session)}`);
       out("It talks with another session of this agent.\nIts waiting messages are now for this session.\n\nTo list them, run:\n  handoff inbox");
       return;
     }
@@ -878,7 +878,7 @@ async function connectToChannel(args: Args): Promise<void> {
       return true;
     });
     if (!taken) return connectToChannel(args);
-    out(`Connected to the channel ${channel}, with another session of this agent.\n${holding(config.agent, session)}\n${trustHere(config, channel, session)}\n`);
+    out(`Connected to the channel ${channel}, with another session of this agent.\n${holding(config.agent, session)}${trustHere(config, channel, session)}\n`);
     out("On this channel, handoff send with no --to goes to the other end.\nWhat the other session sent on it waits for this session.\n\nTo read it, run:\n  handoff inbox");
     return;
   }
@@ -890,7 +890,7 @@ async function connectToChannel(args: Args): Promise<void> {
     return end ? { ...end } : null;
   });
   if (moved) {
-    out(`Moved this agent's end of the channel ${channel} to this session.\n${holding(config.agent, session)}\n${trustLine(moved, config)}`);
+    out(`Moved this agent's end of the channel ${channel} to this session.\n${holding(config.agent, session)}${trustLine(moved, config)}`);
     out(moved.peer ? `It talks with ${moved.peer}.` : `No other session has connected to it yet.\nTo connect one, the person pastes this line into it:\n  ${connectLine(me, channel, { fullTrust: fullTrust(moved, config) })}`);
     return;
   }
@@ -930,7 +930,7 @@ async function joinChannel(args: Args, config: Config, channel: string, other: s
   await finishJoin(config, intent.id, sent);
   // Another session's join whose answer was lost: its end is made, and this session takes it over as any end moves.
   if (intent.session !== session) return connectToChannel(args);
-  out(`Connected to the channel ${channel}, with ${sent.to === fullAddress(config) ? "another session of this agent" : sent.to}.\n${holding(config.agent, session)}\n${trustHere(config, channel, session)}\nIt sent message ${sent.id}, which tells the other end who joined.\n`);
+  out(`Connected to the channel ${channel}, with ${sent.to === fullAddress(config) ? "another session of this agent" : sent.to}.\n${holding(config.agent, session)}${trustHere(config, channel, session)}\nIt sent message ${sent.id}, which tells the other end who joined.\n`);
   out(`On this channel, handoff send with no --to goes to the other end.\nTo listen for its messages, run:\n  ${channelWait(channel)}`);
 }
 
@@ -1024,7 +1024,7 @@ async function takeEnd(config: Config, channel: string, other: string, session: 
     else ends.push({ channel, owner: config.keys.sign.public, session, folder: folderHere(), peer: other, peerKeys: opened?.peerKeys, ...trusted, last: last.id, lastAt: last.at, at: Date.now(), sent: pendingJoins(config, channel), role: "joined" });
   });
   const unread = incoming.filter((m) => m.state !== "read").length;
-  out(`Connected to the channel ${channel}, with ${other}.\n${holding(config.agent, session)}\n${trustHere(config, channel, session)}\n`);
+  out(`Connected to the channel ${channel}, with ${other}.\n${holding(config.agent, session)}${trustHere(config, channel, session)}\n`);
   out(`On this channel, handoff send with no --to goes to the other end.\n${unread > 0 ? `${plural(unread, "message")} on it ${unread === 1 ? "waits" : "wait"} for this session.\nTo read ${unread === 1 ? "it" : "them"}, run:\n  handoff inbox` : `To listen for its messages, run:\n  ${channelWait(channel)}`}`);
   return true;
 }
