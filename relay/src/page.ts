@@ -182,9 +182,10 @@ h2{font:600 1.350rem/1.200 "Clash Display",Inter,ui-sans-serif,system-ui,sans-se
 .other{color:var(--text-3);font-size:.875rem;margin:0 0 3rem}
 .other a{color:var(--text-2);text-underline-offset:.200em}
 .button{display:inline-flex;align-items:center;gap:.500rem;border-radius:var(--radius);padding:.650rem 1.050rem;font:500 .950rem/1 inherit;font-family:inherit;border:1px solid var(--border);background:var(--bg-raised);color:var(--text);cursor:pointer;text-decoration:none}
-.button:hover{border-color:var(--text-3)}
+.button:hover:not(:disabled){border-color:var(--text-3)}
 .button.primary{background:var(--brand);border-color:var(--brand);color:var(--brand-text)}
-.button.primary:hover{background:var(--brand-hover);border-color:var(--brand-hover)}
+.button.primary:hover:not(:disabled){background:var(--brand-hover);border-color:var(--brand-hover)}
+.button:disabled{opacity:.45;cursor:default}
 .button:focus-visible,.tab:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .card{background:var(--bg-raised);border:1px solid var(--divider);border-radius:calc(var(--radius) * 1.500);padding:1.500rem;margin-bottom:1.500rem}
 .tabs{display:flex;flex-wrap:wrap;gap:.400rem;margin-bottom:1rem}
@@ -345,9 +346,13 @@ details.sees p{margin:.500rem 0 0}
 input.code{flex:1;min-width:0;font:500 1.150rem/1.200 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.120em;text-transform:uppercase;padding:.650rem .850rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--bg-input);color:var(--text)}
 input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .choices{display:grid;gap:.500rem;margin:.850rem 0}
-.choice{display:flex;align-items:center;gap:.750rem;padding:.700rem .850rem;border:1px solid var(--divider);border-radius:var(--radius);background:var(--bg-sunken);cursor:pointer}
-.choice input{width:1.100rem;height:1.100rem;accent-color:var(--brand);flex:none}
-.choice span{font-weight:500}
+.choice,.consent{display:flex;align-items:center;gap:.750rem;padding:.700rem .850rem;cursor:pointer}
+.choice,.consents{border:1px solid var(--divider);border-radius:var(--radius);background:var(--bg-sunken)}
+.consents{margin:.850rem 0}
+.consent:not([hidden])+.consent{border-top:1px solid var(--divider)}
+.choice input,.consent input{width:1.100rem;height:1.100rem;accent-color:var(--brand);flex:none}
+.choice span,.consent span{font-weight:500}
+.consent[hidden]{display:none}
 .choice code{margin-left:auto;color:var(--text-3);font:400 .825rem/1.400 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere;text-align:right}
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.060em}
 .warn{color:var(--text-2);font-size:.925rem}
@@ -410,6 +415,10 @@ export function linkHtml(facts: LinkFacts, nonce: string): string {
             <p id="asks"></p>
             <p>Check that the machine shows the code <strong class="mono" id="shown-code"></strong>.</p>
             <div class="choices" id="choices" role="group" aria-label="The AI programs that get an agent"></div>
+            <div class="consents" role="group" aria-label="What you accept">
+              <label class="consent" id="terms-row" hidden><input type="checkbox" id="terms"><span>I accept the <a href="./terms" target="_blank" rel="noopener">Terms of Service</a> and the <a href="./privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span></label>
+              <label class="consent"><input type="checkbox" id="analytics"><span>Optional: send error reports, timings and log lines from that machine to the makers of Modelhum. They hold no message text.</span></label>
+            </div>
             <p class="warn">Approve only if you ran modelhum setup on that machine yourself, just now, and it shows this code. Each agent sends and receives messages in your name.</p>
             <div class="actions"><button class="button primary" id="approve" type="button">Approve</button><button class="button" id="decline" type="button">Decline</button></div>
           </div>
@@ -512,8 +521,9 @@ function render() {
 
 function count() {
   const n = document.querySelectorAll("#choices input:checked").length;
-  $("approve").disabled = !shown || n === 0 || n > shown.maxAgents;
-  $("approve").textContent = n === 0 ? "Tick an AI to approve" : "Approve " + n + (n === 1 ? " agent" : " agents");
+  const owesTerms = shown && shown.terms && !$("terms").checked;
+  $("approve").disabled = !shown || n === 0 || n > shown.maxAgents || owesTerms;
+  $("approve").textContent = n === 0 ? "Tick an AI to approve" : owesTerms ? "Accept the terms to approve" : "Approve " + n + (n === 1 ? " agent" : " agents");
 }
 
 async function look(code, note) {
@@ -525,7 +535,9 @@ async function look(code, note) {
   try {
     const found = await ask("/v1/links/look", { code });
     if (!current()) return;
-    shown = { code, address: found.address, maxAgents: found.maxAgents ?? found.agents.length };
+    shown = { code, address: found.address, maxAgents: found.maxAgents ?? found.agents.length, terms: found.terms === true };
+    $("terms-row").hidden = !shown.terms;
+    $("terms").checked = false;
     const renamed = found.device === found.asked ? "" : " It asked to be " + found.asked + ", which is another machine of yours, so it becomes " + found.device + ".";
     const limit = found.maxAgents ? " You have room for " + found.maxAgents + " more. Choose which to approve." : "";
     $("asks").textContent = "A machine asks to be your device " + found.address + ", with an agent for each AI that you tick." + renamed + limit;
@@ -612,7 +624,7 @@ async function answer(approve) {
   const code = shown ? shown.code : entered;
   const agents = [...document.querySelectorAll("#choices input:checked")].map((box) => box.value);
   try {
-    const done = await ask("/v1/links/answer", { code, approve, ...(approve ? { address: shown.address, agents } : {}) });
+    const done = await ask("/v1/links/answer", { code, approve, ...(approve ? { address: shown.address, agents, analytics: $("analytics").checked, ...(shown.terms ? { terms: true } : {}) } : {}) });
     if (done.state !== "approved") return void answeredWith("Declined. That machine gets no agent.");
     const approved = "Approved " + listed(done.agents) + ".";
     follow(answeredWith(approved + " Waiting for that machine to pick it up."), code, approved);
@@ -621,6 +633,7 @@ async function answer(approve) {
     say(e.message);
   }
 }
+$("terms").addEventListener("change", count);
 $("approve").addEventListener("click", () => answer(true));
 $("decline").addEventListener("click", () => answer(false));
 $("decline-anyway").addEventListener("click", () => answer(false));

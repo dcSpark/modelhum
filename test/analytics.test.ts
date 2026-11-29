@@ -37,8 +37,8 @@ for (const [i, c] of cases.entries()) {
   });
 }
 
-test("analytics.json: a home folder that does not exist yet means on", () => {
-  assert.equal(analyticsOn(join(scratch, "not-made")), true);
+test("analytics.json: a home folder that does not exist yet means off", () => {
+  assert.equal(analyticsOn(join(scratch, "not-made")), false);
 });
 
 const { machine } = relayAndMachines();
@@ -56,7 +56,7 @@ const tokenIn = (printed: string) => /--invite (hi_[A-Za-z0-9_-]{22}\.[0-9A-HJKM
 
 test("modelhum analytics says the state, and on and off change it, the same way each time", async () => {
   const ana = machine("ana");
-  assert.equal(await ana.ok(["analytics"]), NO_ADDRESS);
+  assert.equal(await ana.ok(["analytics"]), OFF);
   assert.equal(existsSync(join(ana.home, "analytics.json")), false, "alone, it changes nothing");
 
   for (const _ of [1, 2]) {
@@ -102,6 +102,7 @@ test("modelhum analytics takes on, off or nothing", async () => {
 
 test("modelhum setup ends with the notice only when it made this computer ready and this run sends analytics", async () => {
   const fay = machine("fay");
+  await fay.ok(["analytics", "on"]);
   const failed = await fay.run(["setup", "--email", "not an email"], undefined, withAddress());
   assert.notEqual(failed.code, 0);
   assert.doesNotMatch(failed.stdout + failed.stderr, /analytics/);
@@ -118,6 +119,7 @@ test("modelhum setup ends with the notice only when it made this computer ready 
   assert.match(added, /^Added the agent fay@acme\.test\/fay\/codex\.\n[\s\S]*\nCancelled the invite, because this machine did not need it\.\n$/);
 
   const kim = machine("kim");
+  await kim.ok(["analytics", "on"]);
   const asking = kim.start(["setup", "--invite", tokenIn(await fay.ok(["agents", "invite"])), "--harness", "grok"], undefined, withAddress());
   await fay.ok(["agents", "approve", (await waitingJoin(fay)).id]);
   const joined = await asking.done;
@@ -126,16 +128,24 @@ test("modelhum setup ends with the notice only when it made this computer ready 
   assert.ok(joined.stdout.endsWith(`\n${NOTICE}`), joined.stdout);
 
   const gil = machine("gil");
+  await gil.ok(["analytics", "on"]);
   assert.doesNotMatch(await gil.ok(["setup", "--email", "gil@acme.test", "--name", "Gil"]), /analytics/, "with no Sentry address, it sends nothing to tell of");
 
   const hap = machine("hap");
-  await hap.ok(["analytics", "off"]);
-  assert.doesNotMatch(await hap.ok(["setup", "--email", "hap@acme.test", "--name", "Hap"], undefined, withAddress()), /analytics/);
+  const unasked = await hap.ok(["setup", "--email", "hap@acme.test", "--name", "Hap"], undefined, withAddress());
+  assert.ok(unasked.endsWith("\nAnalytics is off for this computer.\nWith analytics on, Modelhum sends error reports, timings and log lines to its makers. They hold no message text.\n\nTo turn it on, the person runs in a terminal:\n  modelhum analytics on\n"), unasked);
+  assert.equal(existsSync(join(hap.home, "analytics.json")), false, "with no terminal, setup makes no choice for the person");
+
+  const ivy = machine("ivy");
+  await ivy.ok(["analytics", "off"]);
+  assert.doesNotMatch(await ivy.ok(["setup", "--email", "ivy@acme.test", "--name", "Ivy"], undefined, withAddress()), /analytics/);
 });
 
 test("modelhum analytics, modelhum status and modelhum logs say each of the three states", async () => {
   const dee = machine("dee");
   await dee.ok(["setup", "--email", "dee@acme.test", "--name", "Dee"]);
+  for (const extra of [withAddress(), {}]) assert.equal(await dee.ok(["analytics"], undefined, extra), OFF, "off until the person turns it on");
+  await dee.ok(["analytics", "on"]);
   const states = [
     { extra: withAddress(), said: SENDS, json: { on: true, sends: true }, status: "on", logs: "on" },
     { extra: {}, said: NO_ADDRESS, json: { on: true, sends: false }, status: "on, but this build of Modelhum sends nothing", logs: "on, but this build sends nothing" },

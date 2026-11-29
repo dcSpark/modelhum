@@ -1,6 +1,8 @@
 import { DurableObject, type DurableObjectNamespace, type DurableObjectState, type HibernatableWebSocket, type R2Bucket } from "cloudflare:workers";
 import installScript from "../../install.sh";
 import windowsInstallScript from "../../install.ps1";
+import privacy from "../../legal/privacy-policy.md";
+import terms from "../../legal/terms-of-service.md";
 import { clerkFromPublishableKey } from "./clerk.ts";
 import {
   internalError, LIMITS, pathOf, reportInternalErrorsTo, SOCKET_PATH, socketRefusal, type AccountId, type ChannelChange, type Delivery, type Directory, type Copy,
@@ -35,6 +37,8 @@ interface Env extends SentryEnv {
   MODELHUM_INSTALL_COMMAND?: string;
   MODELHUM_CLERK_PUBLISHABLE_KEY?: string;
   MODELHUM_CLERK_AUDIENCE?: string;
+  /** "on" for the relay that Shinkai Foundation runs, whose Terms of Service and Privacy Policy the documents in legal/ are. */
+  MODELHUM_TERMS?: string;
 }
 
 // A Durable Object is reached only through the Worker's binding, so a mailbox object may trust a
@@ -104,6 +108,7 @@ class RelayObjectBase extends DurableObject<Env> implements DirectoryCalls {
           installScript,
           windowsInstallScript,
           downloads: env.DOWNLOADS !== undefined,
+          legal: env.MODELHUM_TERMS === "on" ? { terms, privacy } : undefined,
           version: set(env.MODELHUM_RELAY_VERSION),
           clerk: set(env.MODELHUM_CLERK_PUBLISHABLE_KEY) ? clerkFromPublishableKey(env.MODELHUM_CLERK_PUBLISHABLE_KEY!, set(env.MODELHUM_CLERK_AUDIENCE)) : undefined,
         },

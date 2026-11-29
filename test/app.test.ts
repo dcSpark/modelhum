@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { AppModel, channelList, channelMine, closeVerb, findChannel, here, isOlder, menuLines, menuList, sideAI } from "../app/src/model.ts";
+import { AppModel, canApprove, channelList, channelMine, closeVerb, findChannel, here, isOlder, menuLines, menuList, sideAI } from "../app/src/model.ts";
 import type { ChannelEnd, ClientStatus, Conversation, JoinRequest, Side } from "../app/src/types.ts";
 import type { Tray } from "../app/src/backend.ts";
 import { doInNode, fakeClerk, standIn, windowBuilt, windowServer, type WindowServer } from "./app-backend.ts";
@@ -817,7 +817,7 @@ test("settings: the switches change this computer through the client", { skip },
 const analyticsChoice = (who: Machine) => JSON.parse(readFileSync(join(who.home, "analytics.json"), "utf8")) as unknown;
 
 test("settings: the analytics switch keeps the person's choice in analytics.json, through the client", { skip }, async () => {
-  assert.deepEqual((await press(ana, anaToken(), "show")).analytics, { on: true, sends: false });
+  assert.deepEqual((await press(ana, anaToken(), "show")).analytics, { on: false, sends: false }, "off until the person turns it on");
   const off = await press(ana, anaToken(), "analytics", "off");
   assert.deepEqual([off.analytics, analyticsChoice(ana)], [{ on: false, sends: false }, { off: true }]);
   const on = await run(ana, anaToken(), ["--do", "analytics", "on"], { CLAUDECODE: "1" });
@@ -1200,6 +1200,33 @@ test("the person's own sign-in is not used at a relay the app was not built for"
   const seen = await press(ana, "", "show");
   assert.deepEqual([seen.signedIn, seen.relayHasSignIn], [false, true]);
   assert.match(seen.signInRefused, /^This app signs people in only at /);
+});
+
+const withTerms = relayAndMachines({ clerk, legal: { terms: "# Terms\n", privacy: "# Privacy\n" } });
+
+test("sign-in: on a relay with terms, the app approves this computer only after the person accepts them, and keeps their choice for analytics", { skip }, async () => {
+  const uma = withTerms.machine("uma");
+  mkdirSync(join(uma.userHome, ".claude"), { recursive: true });
+  const service = fakeClerk();
+  const model = new AppModel(standIn(environment(uma, ""), { mode: "window", section: null, action: null }, { clerk: service, builtInRelay: withTerms.relay.url }));
+  try {
+    await model.start();
+    await model.setUpHere();
+    assert.equal(await model.clerk!.verify(await model.clerk!.sendCode("uma@acme.test"), service.CODE), true);
+    await until(() => model.state.approval !== null, "this computer's request, after sign-in");
+    const pending = () => model.state.approval!;
+    assert.deepEqual([pending().request.terms, pending().acceptsTerms, pending().analytics, canApprove(pending())], [true, false, false, false]);
+    model.consent({ analytics: true });
+    assert.equal(canApprove(pending()), false, "analytics is no acceptance of the terms");
+    model.consent({ acceptsTerms: true });
+    assert.equal(canApprove(pending()), true);
+    await model.answerHere(true);
+    assert.equal(model.state.problem, null);
+    assert.deepEqual(model.agentRows.map((agent) => [agent.address, agent.here]), [["uma@acme.test/uma/claude", true]]);
+    assert.deepEqual(analyticsChoice(uma), { off: false });
+  } finally {
+    model.stop();
+  }
 });
 
 // The app's own sign-in screen works through Clerk's API, which a stand-in answers here

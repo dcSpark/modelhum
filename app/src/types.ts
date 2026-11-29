@@ -364,9 +364,11 @@ export interface LinkRequest {
   agents: { agent: string; program: string | null; address: string }[];
   /** How many of them the person can still approve, when the account has room for fewer than all. */
   maxAgents: number | null;
+  /** True while the person has not accepted the relay's Terms of Service and Privacy Policy, which the approval then carries. */
+  terms: boolean | null;
 }
 
-export const linkRequest = shape<LinkRequest>({ address: text, device: text, asked: text, agents: list(shape({ agent: text, program: maybe(text), address: text })), maxAgents: maybe(count) });
+export const linkRequest = shape<LinkRequest>({ address: text, device: text, asked: text, agents: list(shape({ agent: text, program: maybe(text), address: text })), maxAgents: maybe(count), terms: maybe(flag) });
 
 /**
  * The invite that the client on this computer made for the line in Add an AI (rule A-13), as

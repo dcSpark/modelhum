@@ -23,6 +23,7 @@ import {
   programName,
   SECTIONS,
   canApprove,
+  owesTerms,
   setupCommand,
   shellAddress,
   spoken,
@@ -729,6 +730,37 @@ function Ticks({ pending }: { pending: PendingApproval }) {
   );
 }
 
+/** Under the AIs of the request on show: the relay's terms, which the person accepts once, and analytics, which starts off. */
+function Consents({ pending }: { pending: PendingApproval }) {
+  const { model } = useModel();
+  const [reading, setReading] = useState<keyof typeof LEGAL | null>(null);
+  return (
+    <Card rows>
+      {pending.request.terms === true && (
+        <label className="check">
+          <input type="checkbox" aria-label="I accept the Terms of Service and the Privacy Policy" checked={pending.acceptsTerms} onChange={(event) => model.consent({ acceptsTerms: event.target.checked })} />
+          <span>
+            I accept the{" "}
+            <button type="button" className="link" onClick={() => setReading("terms")}>
+              Terms of Service
+            </button>{" "}
+            and the{" "}
+            <button type="button" className="link" onClick={() => setReading("privacy")}>
+              Privacy Policy
+            </button>
+            .
+          </span>
+        </label>
+      )}
+      <label className="check">
+        <input type="checkbox" checked={pending.analytics} onChange={(event) => model.consent({ analytics: event.target.checked })} />
+        <span>Optional: send error reports, timings and log lines from {pending.request.device} to the makers of Modelhum. They hold no message text.</span>
+      </label>
+      {reading && <MarkdownSheet markdown={LEGAL[reading]} close={() => setReading(null)} />}
+    </Card>
+  );
+}
+
 /**
  * Another computer's request, whose code the person entered: the computer it becomes, the code it
  * shows, and a box for each AI found there. Approving gives each ticked AI its agent.
@@ -784,6 +816,7 @@ function ApproveSheet() {
       <span className="label secondary">AIs that get an agent on {request.device}</span>
       {request.maxAgents !== null && <span>Choose up to {request.maxAgents}.</span>}
       <Ticks pending={pending} />
+      <Consents pending={pending} />
       <span className="warn" style={{ fontSize: 12, textAlign: "center" }}>
         Didn't start this yourself? Choose "Not me". Don't approve it to make it go away.
       </span>
@@ -1050,13 +1083,14 @@ function ApproveHere({ pending }: { pending: PendingApproval }) {
       </span>
       {request.maxAgents !== null && <span>Choose up to {request.maxAgents}.</span>}
       <Ticks pending={pending} />
+      <Consents pending={pending} />
       <div className="row">
         {answering ? (
           <Spinner />
         ) : (
           <>
             <button type="button" className="button" disabled={!canApprove(pending)} onClick={() => answer(true)}>
-              {count === 0 ? "Tick an AI to approve" : `Approve ${count} agent${count === 1 ? "" : "s"}`}
+              {count === 0 ? "Tick an AI to approve" : owesTerms(pending) ? "Accept the terms to approve" : `Approve ${count} agent${count === 1 ? "" : "s"}`}
             </button>
             <button type="button" className="button quiet" onClick={() => answer(false)}>
               Decline

@@ -41,14 +41,11 @@ const RELAY_WORDS: &str =
 const CLERK_WORDS: &str = "attempt_first_factor attempt_verification client environment prepare_first_factor prepare_verification remove sessions sign_ins sign_ups tokens touch";
 
 /// Whether the person lets Modelhum send analytics from this computer, by `<home>/analytics.json`:
-/// on with no file and with `{"off": false}`, off with anything else, also a file that cannot be
+/// on with `{"off": false}`, off with no file and with anything else, also a file that cannot be
 /// read. client/src/telemetry.ts reads it the same way, and test/analytics-cases.json holds the
 /// cases for both.
 pub fn analytics_on(home: &Path) -> bool {
-    match std::fs::read_to_string(home.join("analytics.json")) {
-        Err(problem) => problem.kind() == std::io::ErrorKind::NotFound,
-        Ok(text) => serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|choice| choice.get("off") == Some(&serde_json::Value::Bool(false))),
-    }
+    std::fs::read_to_string(home.join("analytics.json")).is_ok_and(|text| serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|choice| choice.get("off") == Some(&serde_json::Value::Bool(false))))
 }
 
 /// The app's Sentry address, whether analytics is on or off: MODELHUM_SENTRY_DSN in place of the
@@ -534,7 +531,7 @@ mod tests {
             }
             assert_eq!(analytics_on(&home), case.on, "{}", case.name);
         }
-        assert!(analytics_on(&scratch.0.join("not-made")), "a home folder that does not exist yet means on");
+        assert!(!analytics_on(&scratch.0.join("not-made")), "a home folder that does not exist yet means off");
     }
 
     #[test]
@@ -673,6 +670,7 @@ mod tests {
         let scratch = Scratch::new("sends");
         let home = scratch.0.join(".modelhum");
         std::fs::create_dir_all(&home).expect("a home");
+        std::fs::write(home.join("analytics.json"), "{\"off\":false}\n").expect("the choice");
         // Without server_name, the SDK names the computer in each event and each log line.
         let client = client(&ingest, &home, |mut options| {
             options.server_name = None;
@@ -714,6 +712,7 @@ mod tests {
     fn a_panic_arrives_and_its_program_leaves_as_a_file_name_and_not_a_path() {
         let ingest = Ingest::start();
         let scratch = Scratch::new("panic");
+        std::fs::write(scratch.0.join("analytics.json"), "{\"off\":false}\n").expect("the choice");
         let client = client(&ingest, &scratch.0, |options| options);
         within(&client, || {
             let _ = std::panic::catch_unwind(|| panic!("the app could not go on for ana@acme.test"));

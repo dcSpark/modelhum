@@ -90,7 +90,7 @@ jobs:
             echo "::notice::Not deployed. Add the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, then run this workflow again."
             exit 0
           fi
-          set -- deploy --outdir dist --var "MODELHUM_RELAY_VERSION:${GITHUB_SHA::7}"
+          set -- deploy --outdir dist --var "MODELHUM_RELAY_VERSION:${GITHUB_SHA::7}" --var "MODELHUM_TERMS:on"
           if [ -n "$MODELHUM_CLERK_PUBLISHABLE_KEY" ]; then set -- "$@" --var "MODELHUM_CLERK_PUBLISHABLE_KEY:$MODELHUM_CLERK_PUBLISHABLE_KEY"; fi
           if [ -n "$MODELHUM_RELAY_SENTRY_DSN" ]; then set -- "$@" --var "MODELHUM_SENTRY_DSN:$MODELHUM_RELAY_SENTRY_DSN"; fi
           npx --yes "wrangler@$WRANGLER_VERSION" "$@"

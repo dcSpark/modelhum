@@ -18,6 +18,11 @@ export interface RelayOptions {
   /** The installer for Windows, in PowerShell. When set, the relay serves it at /install.ps1, and says how to run it next to the install command. */
   windowsInstallScript?: string;
   downloads?: boolean;
+  /**
+   * The Terms of Service and the Privacy Policy of whoever runs this relay, as Markdown. When set, the relay
+   * serves them at /terms and /privacy, and a person accepts them once, when they approve a machine.
+   */
+  legal?: { terms: string; privacy: string };
   version?: string;
   now?: () => number;
   maxWaitMs?: number;

@@ -50,7 +50,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS link_requests (
      code_hash TEXT PRIMARY KEY, poll_hash TEXT NOT NULL UNIQUE,
      agents TEXT NOT NULL, device TEXT NOT NULL, chosen INTEGER NOT NULL, machine TEXT NOT NULL,
-     expires_at INTEGER NOT NULL, answer TEXT, account TEXT, placed TEXT, collected TEXT, caller TEXT)`,
+     expires_at INTEGER NOT NULL, answer TEXT, account TEXT, placed TEXT, collected TEXT, caller TEXT, analytics INTEGER)`,
   `CREATE TABLE IF NOT EXISTS link_misses (account TEXT NOT NULL, at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS contact_requests (
      id TEXT PRIMARY KEY, from_account TEXT NOT NULL, to_email TEXT NOT NULL,
@@ -81,6 +81,7 @@ interface Account {
   email: string;
   name: string;
   verified_at?: number | null;
+  terms_at?: number | null;
 }
 
 const AGENT_COLUMNS = "id, account, device, name, created_at, old, identity_default, device_default, sign_key, box_key, machine";
@@ -129,6 +130,7 @@ interface LinkRow {
   account: string | null;
   placed: string | null;
   collected: string | null;
+  analytics: number | null;
 }
 
 interface AskedAgent {
@@ -305,9 +307,10 @@ export function prepareDirectory(sql: Sql, steps = Infinity): boolean {
   for (const column of ["sign_key", "box_key", "machine"]) {
     if (!has(`SELECT ${column} FROM agents LIMIT 1`)) sql.run(`ALTER TABLE agents ADD COLUMN ${column} TEXT`);
   }
-  for (const [column, type] of [["verified_at", "INTEGER"], ["clerk_sub", "TEXT"]] as const) {
+  for (const [column, type] of [["verified_at", "INTEGER"], ["clerk_sub", "TEXT"], ["terms_at", "INTEGER"]] as const) {
     if (!has(`SELECT ${column} FROM accounts LIMIT 1`)) sql.run(`ALTER TABLE accounts ADD COLUMN ${column} ${type}`);
   }
+  if (!has("SELECT analytics FROM link_requests LIMIT 1")) sql.run("ALTER TABLE link_requests ADD COLUMN analytics INTEGER");
   if (has("SELECT kind FROM messages LIMIT 1")) {
     sql.tx(() => {
       sql.run("DELETE FROM messages WHERE sealed IS NOT NULL");
@@ -360,8 +363,8 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   const dropCopyCallsUpTo = (target: AccountId, version: number) =>
     sql.run("DELETE FROM outbox WHERE owner = ? AND target = ? AND json_extract(call, '$.copyVersion') <= ?", DIRECTORY, target, version);
 
-  const accountByEmail = (email: string) => sql.all<Account>("SELECT id, email, name, verified_at FROM accounts WHERE email = ?", email)[0];
-  const accountById = (id: string) => sql.all<Account>("SELECT id, email, name, verified_at FROM accounts WHERE id = ?", id)[0];
+  const accountByEmail = (email: string) => sql.all<Account>("SELECT id, email, name, verified_at, terms_at FROM accounts WHERE email = ?", email)[0];
+  const accountById = (id: string) => sql.all<Account>("SELECT id, email, name, verified_at, terms_at FROM accounts WHERE id = ?", id)[0];
 
   const agentsOf = (account: string) => agentsOfAccount(sql, account);
 
@@ -1048,6 +1051,8 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
 
   const deviceAddress = (email: string, device: string) => `${email}/${device}`;
 
+  const owesTerms = (me: Account) => opts.legal !== undefined && (accountById(me.id)?.terms_at ?? null) === null;
+
   function lookAtLink(call: Call): Response {
     const me = authenticatePerson(call);
     bodyOf(call);
@@ -1065,14 +1070,16 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       asked: link.device,
       agents: available.map((a) => ({ agent: a.agent, program: a.program, address: fullAddress(me.email, { device, name: a.agent }) })),
       ...(places < available.length ? { maxAgents: places } : {}),
+      ...(owesTerms(me) ? { terms: true } : {}),
       expires: link.expires_at,
     });
   }
 
   function answerLink(call: Call): Response {
     const me = authenticatePerson(call);
-    const { approve, address, agents } = bodyOf(call);
+    const { approve, address, agents, terms, analytics } = bodyOf(call);
     if (typeof approve !== "boolean") throw new HttpError(400, "bad_answer", "approve is true or false");
+    if (analytics !== undefined && typeof analytics !== "boolean") throw new HttpError(400, "bad_answer", "analytics is true or false");
     const link = linkFor(call, me);
     if (!approve) {
       sql.run("UPDATE link_requests SET answer = 'declined' WHERE code_hash = ?", link.code_hash);
@@ -1084,10 +1091,14 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     const device = placeLink(me, link, chosen.map((a) => a.agent));
     const placed = deviceAddress(me.email, device);
     if (address !== placed) throw new HttpError(409, "address_changed", `the machine would now be ${placed}, which is not what you were shown. Look at it again before you approve`);
-    sql.run(
-      "UPDATE link_requests SET answer = 'approved', account = ?, placed = ?, agents = ?, expires_at = ? WHERE code_hash = ?",
-      me.id, device, JSON.stringify(chosen), now() + LIMITS.linkMinutes * 60_000, link.code_hash,
-    );
+    if (owesTerms(me) && terms !== true) throw new HttpError(400, "terms_not_accepted", "accept the Terms of Service and the Privacy Policy of this relay before you approve a machine; they are at /terms and /privacy");
+    sql.tx(() => {
+      if (terms === true) sql.run("UPDATE accounts SET terms_at = COALESCE(terms_at, ?) WHERE id = ?", now(), me.id);
+      sql.run(
+        "UPDATE link_requests SET answer = 'approved', account = ?, placed = ?, agents = ?, expires_at = ?, analytics = ? WHERE code_hash = ?",
+        me.id, device, JSON.stringify(chosen), now() + LIMITS.linkMinutes * 60_000, analytics === undefined ? null : Number(analytics), link.code_hash,
+      );
+    });
     return json(200, { state: "approved", address: placed, agents: chosen.map((a) => fullAddress(me.email, { device, name: a.agent })) });
   }
 
@@ -1113,7 +1124,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     const account = accountById(link.account!)!;
     const tokens = fresh(call).tokens;
     const approved = (agents: (ReturnType<typeof agentView> & { token: string })[]) =>
-      json(201, { state: "approved", email: account.email, name: account.name, device: agents[0]!.device, agents });
+      json(201, { state: "approved", email: account.email, name: account.name, device: agents[0]!.device, agents, ...(link.analytics === null ? {} : { analytics: link.analytics === 1 }) });
     if (link.answer === "collected") {
       const there = (JSON.parse(link.collected!) as string[]).flatMap((id) => sql.all<Agent>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE id = ?`, id));
       if (there.length === 0) throw gone;
@@ -1328,6 +1339,11 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     });
   }
 
+  function legalText(text: string | undefined): Response {
+    if (text === undefined) throw new HttpError(404, "not_found");
+    return new Response(text, { status: 200, headers: { "content-type": "text/markdown; charset=utf-8", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'" } });
+  }
+
   function installer(url: URL, windows: boolean): Response {
     let script = windows ? opts.windowsInstallScript : opts.installScript;
     if (script === undefined) throw new HttpError(404, "not_found");
@@ -1507,7 +1523,10 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //                              Only available agent names are offered. maxAgents limits how many can be selected when fewer places remain.
   //                              address is the device's. asked is the device the machine asked
   //                              for, device the one it gets.
-  //   POST /v1/links/answer      person  { code: CODE, approve: boolean, address?, agents? } -> { state: "approved", address, agents: [address] } | { state: "declined" }
+  //   POST /v1/links/answer      person  { code: CODE, approve: boolean, address?, agents?, terms?: true, analytics?: boolean } -> { state: "approved", address, agents: [address] } | { state: "declined" }
+  //                              On a relay with Terms of Service, the person's first approval carries terms: true,
+  //                              and look says terms: true until then. analytics is the person's choice for that
+  //                              machine, which the machine learns when it collects.
   //                              An approval names the device address that /look showed, and the
   //                              agents the person ticked. 409 address_changed when the machine
   //                              would get another device by now.
@@ -1556,6 +1575,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (method === "GET" && path === "/install.ps1") return installer(url, true);
     if (method === "GET" && path === "/v1/config") return config(url);
     if (method === "GET" && path === "/link") return linkPage(url);
+    if (method === "GET" && (path === "/terms" || path === "/privacy")) return legalText(path === "/terms" ? opts.legal?.terms : opts.legal?.privacy);
     if (path.startsWith("/v1/")) checkProtocol(request, call.bearer);
     if (method === "GET" && path === "/v1/person") return personProfile(call);
     if (method === "POST" && path === "/v1/accounts") return createAccount(call);
