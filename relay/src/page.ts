@@ -356,6 +356,8 @@ input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .choice code{margin-left:auto;color:var(--text-3);font:400 .825rem/1.400 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere;text-align:right}
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.060em}
 .warn{color:var(--text-2);font-size:.925rem}
+.plain{background:none;border:0;padding:0;color:var(--text-2);font:inherit;font-size:.925rem;text-decoration:underline;text-underline-offset:.200em;cursor:pointer}
+.plain:hover{color:var(--text)}
 .done-list{margin:0 0 .500rem;padding-left:1.250rem;color:var(--text-2)}
 .link-button{border:0;background:none;padding:0;color:var(--text-3);font:inherit;text-decoration:underline;cursor:pointer}
 #message{min-height:1.500em;margin:1rem 0 0}
@@ -424,6 +426,13 @@ export function linkHtml(facts: LinkFacts, nonce: string): string {
           </div>
           <p id="message" role="status" aria-live="polite"></p>
           <div class="actions" id="cannot" hidden><button class="button" id="decline-anyway" type="button">Decline this request</button></div>
+          <div id="fresh" hidden>
+            <p><button class="plain" id="fresh-ask" type="button"></button></p>
+            <div id="fresh-confirm" hidden>
+              <p class="warn" id="fresh-says"></p>
+              <div class="actions"><button class="button primary" id="fresh-yes" type="button"></button><button class="button" id="fresh-no" type="button">Cancel</button></div>
+            </div>
+          </div>
         </div>
       </div>
     </li>
@@ -517,7 +526,39 @@ function render() {
   }
   only("code-form");
   $("code").focus();
+  return offerFresh();
 }
+
+// A person whose account has agents can remove all of them, to set machines up again from nothing.
+async function offerFresh() {
+  $("fresh").hidden = true;
+  $("fresh-confirm").hidden = true;
+  if (answered || !window.Clerk.session) return;
+  const response = await fetch("/v1/agents", { headers: { authorization: "Bearer " + (await window.Clerk.session.getToken()) } }).catch(() => null);
+  if (!response || !response.ok) return;
+  const agents = (await response.json()).agents;
+  if (answered || !agents.length) return;
+  const n = agents.length + (agents.length === 1 ? " agent" : " agents");
+  const devices = [...new Set(agents.map((agent) => agent.device))];
+  $("fresh-ask").textContent = "Remove my " + n + " and start fresh";
+  $("fresh-says").textContent = "Every agent on " + devices.join(", ") + " leaves your account and stops working. What they had not read can no longer be read by anyone. You set each machine up again. Your account and your contacts stay. This cannot be undone.";
+  $("fresh-yes").textContent = "Remove " + n;
+  $("fresh").hidden = false;
+}
+$("fresh-ask").addEventListener("click", () => { $("fresh-confirm").hidden = false; });
+$("fresh-no").addEventListener("click", () => { $("fresh-confirm").hidden = true; });
+$("fresh-yes").addEventListener("click", async () => {
+  $("fresh-yes").disabled = true;
+  try {
+    await ask("/v1/agents/remove-all", {});
+    if (entered) await look(entered, "");
+    else { say("Your agents are removed."); await offerFresh(); }
+  } catch (e) {
+    say(e.message);
+  } finally {
+    $("fresh-yes").disabled = false;
+  }
+});
 
 function count() {
   const n = document.querySelectorAll("#choices input:checked").length;
@@ -567,6 +608,7 @@ async function look(code, note) {
     say(e.message);
     $("cannot").hidden = !CANNOT.includes(e.code);
   }
+  await offerFresh();
 }
 
 $("code-form").addEventListener("submit", (event) => {

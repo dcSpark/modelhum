@@ -1198,6 +1198,16 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     return json(200, { state: "removed" });
   }
 
+  /** The person starts fresh: every agent of the account goes, on all of its devices, with the invites that wait. The account and its contacts stay. */
+  function removeAllAgents(call: Call): Response {
+    const me = authenticatePerson(call);
+    bodyOf(call);
+    const gone = agentsOf(me.id);
+    removeAgents(me, gone);
+    sql.tx(() => dropInvites("account = ?", me.id));
+    return json(200, { state: "removed", agents: gone.length });
+  }
+
   function requestContact(call: Call): Response {
     const me = authenticateEither(call);
     const email = parseEmail(bodyOf(call).email);
@@ -1440,6 +1450,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //   GET  /v1/agents/invites    either  -> { invites: [{ id, device, expires, made }] }   the invites that wait
   //   POST /v1/agents/invites/cancel either { id } -> { state: "cancelled" }   404 no_such_invite
   //   POST /v1/agents/remove     either  { device, agent } -> { state: "removed" }
+  //   POST /v1/agents/remove-all person  {} -> { state: "removed", agents: n }   every agent of the account, on all devices
   //   POST /v1/agents/rename     either  { device, agent, to } -> { state: "renamed", ...AGENT }
   //   POST /v1/agents/default    either  { device, agent } -> { state: "default", ...AGENT }   the email now reaches it
   //   POST /v1/agents/move       agent   { device, machine: MACHINE } -> { state: "moved", ...AGENT }
@@ -1582,6 +1593,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (method === "GET" && path === "/v1/agents") return listAgents(call);
     if (method === "POST" && path === "/v1/agents") return createAgent(call);
     if (method === "POST" && path === "/v1/agents/remove") return removeAgent(call);
+    if (method === "POST" && path === "/v1/agents/remove-all") return removeAllAgents(call);
     if (method === "POST" && path === "/v1/agents/rename") return renameAgent(call);
     if (method === "POST" && path === "/v1/agents/default") return setDefault(call, "identity");
     if (method === "POST" && path === "/v1/agents/move") return moveAgent(call);

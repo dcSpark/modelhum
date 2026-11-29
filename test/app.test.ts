@@ -1448,3 +1448,29 @@ test("updates: the app finds a newer release and has the client install it", { s
   await ivy.ok(["setup", "--email", "ivy@acme.test", "--name", "Ivy"]);
   assert.match((await press(ivy, "", "check-updates")).update, /^failed: The relay at \S+ does not hold Modelhum's releases/);
 });
+
+test("start fresh: a signed-in person removes every agent of their account, from the approve step and from a computer that is set up", { skip }, async () => {
+  const token = person("vera@acme.test", "Vera");
+  const old = machine("vera-old");
+  await setUp(old, token, "claude", { CLAUDECODE: "1" });
+  const laptop = machine("vera-new");
+  mkdirSync(join(laptop.userHome, ".claude"), { recursive: true });
+  const model = new AppModel(standIn(environment(laptop, token), { mode: "window", section: null, action: null }));
+  try {
+    await model.start();
+    await until(() => model.state.approval !== null, "this computer's request, on show");
+    assert.deepEqual(model.agentsToStartFreshFrom.map((agent) => agent.address), ["vera@acme.test/vera-old/claude"]);
+
+    await model.startFresh();
+    assert.deepEqual([model.state.problem, model.agentsToStartFreshFrom, model.state.startingFresh], [null, [], false]);
+    assert.equal(model.state.approval!.request.address, "vera@acme.test/vera-new", "the request of this computer is on show again");
+    await model.answerHere(true);
+    assert.deepEqual(model.agentsToStartFreshFrom.map((agent) => [agent.address, agent.here]), [["vera@acme.test/vera-new/claude", true]]);
+
+    await model.startFresh();
+    assert.deepEqual([model.state.problem, model.state.status?.setUp, model.agentsToStartFreshFrom], [null, false, []]);
+    assert.equal(model.state.approval!.request.address, "vera@acme.test/vera-new", "the computer asks again, with no agent left on the account");
+  } finally {
+    model.stop();
+  }
+});
