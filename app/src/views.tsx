@@ -22,6 +22,7 @@ import {
   routes,
   programName,
   SECTIONS,
+  selectionLimit,
   canApprove,
   owesTerms,
   setupCommand,
@@ -1090,7 +1091,7 @@ function ApproveHere({ pending }: { pending: PendingApproval }) {
         ) : (
           <>
             <button type="button" className="button" disabled={!canApprove(pending)} onClick={() => answer(true)}>
-              {count === 0 ? "Tick an AI to approve" : owesTerms(pending) ? "Accept the terms to approve" : `Approve ${count} agent${count === 1 ? "" : "s"}`}
+              {count === 0 ? "Tick an AI to approve" : count > selectionLimit(pending.request) ? `Choose up to ${selectionLimit(pending.request)} to approve` : owesTerms(pending) ? "Accept the terms to approve" : `Approve ${count} agent${count === 1 ? "" : "s"}`}
             </button>
             <button type="button" className="button quiet" onClick={() => answer(false)}>
               Decline

@@ -1211,9 +1211,8 @@ test("sign-in: on a relay with terms, the app approves this computer only after 
   const model = new AppModel(standIn(environment(uma, ""), { mode: "window", section: null, action: null }, { clerk: service, builtInRelay: withTerms.relay.url }));
   try {
     await model.start();
-    await model.setUpHere();
     assert.equal(await model.clerk!.verify(await model.clerk!.sendCode("uma@acme.test"), service.CODE), true);
-    await until(() => model.state.approval !== null, "this computer's request, after sign-in");
+    await until(() => model.state.approval !== null, "this computer's request, on show after sign-in with no button pressed");
     const pending = () => model.state.approval!;
     assert.deepEqual([pending().request.terms, pending().acceptsTerms, pending().analytics, canApprove(pending())], [true, false, false, false]);
     model.consent({ analytics: true });
