@@ -17,7 +17,10 @@
 #     that runs this
 # It needs no administrator rights, writes nothing outside ~\.modelhum, those skills folders, and
 # the app's entry in the Start menu, changes Claude Code's and Codex's settings only through
-# their own commands, and starts nothing that keeps running.
+# their own commands, and starts nothing that keeps running, but the app in place of a Handoff app.
+# Where Handoff is, as Modelhum was named up to 0.27.0, it stops the Handoff watcher and app,
+# removes the Handoff plugins from Claude Code and Codex with their commands, and leaves the files
+# of Handoff. Where the Handoff app opened at login, the Modelhum app does so from now on.
 #
 #   irm <relay address>/install.ps1 | iex
 #
@@ -502,6 +505,33 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
       Write-Output "The background watcher still runs the old version."
       Write-Output "To restart it, run:"
       Write-Output "  $client watch install"
+    }
+    # Up to 0.27.0 Modelhum was named Handoff. A Handoff client cannot use the relay any more, and
+    # this script is what its update runs, so the update cannot change it in place. Stopping
+    # Handoff comes last, because an update that the Handoff app started can end with the app.
+    $oldHome = if ($env:HANDOFF_HOME) { $env:HANDOFF_HOME } else { Join-Path $UserHome ".handoff" }
+    $old = Join-Path $oldHome "bin\handoff.exe"
+    if (Test-Path -LiteralPath $old) {
+      Write-Output ""
+      Write-Output "Modelhum replaces Handoff on this machine."
+      Write-Output "Handoff cannot use the relay any more, so its watcher and its app are stopped, and its plugins are removed."
+      Write-Output "The files of Handoff stay in $oldHome. They hold its keys and messages."
+      if (-not (Test-Path -LiteralPath (Join-Path $Dir "config.json"))) { Write-Output "Modelhum does not use them, so set this machine up again as the steps above say." }
+      $quietly = { param([string]$program, [string[]]$step) try { & $program @step *> $null } catch { } }
+      if (Get-Command claude -ErrorAction SilentlyContinue) {
+        & $quietly "claude" @("plugin", "uninstall", "handoff@handoff")
+        & $quietly "claude" @("plugin", "marketplace", "remove", "handoff")
+      }
+      if (Get-Command codex -ErrorAction SilentlyContinue) {
+        & $quietly "codex" @("plugin", "remove", "handoff@handoff")
+        & $quietly "codex" @("plugin", "marketplace", "remove", "handoff")
+      }
+      if ($app -and $run -and $run.Handoff) {
+        & $quietly $client @("app", "install")
+        if ($LASTEXITCODE -eq 0) { Write-Output "The Modelhum app opens at login now, as the Handoff app did." }
+      }
+      & $quietly $old @("watch", "stop")
+      & $quietly $old @("app", "uninstall")
     }
     # With UAC on, a program that a PowerShell run as administrator starts also runs as
     # administrator, and Windows keeps programs that run as the person from reaching it. The Start

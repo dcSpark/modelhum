@@ -114,6 +114,19 @@ try {
   if (-not $antigravity.ok -or -not (Test-Path -LiteralPath (Join-Path $home11 ".gemini\config\skills\modelhum\SKILL.md")) -or (Test-Path -LiteralPath (Join-Path $home11 ".claude\skills"))) { Fail "Antigravity did not get the skill where it reads it, alone" }
   Write-Output "ok: Antigravity gets the skill in ~\.gemini\config\skills"
 
+  # A machine that has Handoff, as Modelhum was named up to 0.27.0. whoami.exe stands in for its
+  # client: it takes no such arguments, changes nothing, and the installer does not need its answer.
+  if ($antigravity.said -match "Handoff") { Fail "an install on a machine without Handoff spoke of Handoff" }
+  $home12 = New-Folder (Join-Path $work "home12")
+  $oldBin = New-Folder (Join-Path $home12 ".handoff\bin")
+  Copy-Item -LiteralPath (Join-Path $env:SystemRoot "System32\whoami.exe") -Destination (Join-Path $oldBin "handoff.exe")
+  Set-Content -LiteralPath (Join-Path $home12 ".handoff\keys.json") -Value "{}"
+  $overHandoff = Install $home12 $release
+  if (-not $overHandoff.ok) { Fail "the install next to Handoff did not finish: $($overHandoff.said)" }
+  if ($overHandoff.said -notmatch "(?m)^Modelhum replaces Handoff on this machine\.\r?$") { Fail "the install next to Handoff did not say that Modelhum replaces it: $($overHandoff.said)" }
+  if (-not (Test-Path -LiteralPath (Join-Path $home12 ".handoff\keys.json"))) { Fail "the install removed the files of Handoff" }
+  Write-Output "ok: an install next to Handoff says that Modelhum replaces it, and leaves its files"
+
   # An invite that is not one (an old code too), a program or a name that is not one, and a name
   # without -Join are refused before anything is downloaded.
   $home10 = Join-Path $work "home10"
