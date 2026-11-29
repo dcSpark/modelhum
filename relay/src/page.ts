@@ -523,7 +523,7 @@ function count() {
   const n = document.querySelectorAll("#choices input:checked").length;
   const owesTerms = shown && shown.terms && !$("terms").checked;
   $("approve").disabled = !shown || n === 0 || n > shown.maxAgents || owesTerms;
-  $("approve").textContent = n === 0 ? "Tick an AI to approve" : owesTerms ? "Accept the terms to approve" : "Approve " + n + (n === 1 ? " agent" : " agents");
+  $("approve").textContent = n === 0 ? "Tick an AI to approve" : shown && n > shown.maxAgents ? "Choose up to " + shown.maxAgents + " to approve" : owesTerms ? "Accept the terms to approve" : "Approve " + n + (n === 1 ? " agent" : " agents");
 }
 
 async function look(code, note) {

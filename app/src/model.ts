@@ -910,6 +910,8 @@ export class AppModel {
   clerk: ClerkSignIn | null = null;
   /** Whether the person pressed Set up before signing in, so that it goes on once they have. */
   private setUpAfterSignIn = false;
+  /** Whether this run showed the person what this computer asks for without their press. It does so one time, so a request that they decline stays declined. */
+  private showedSetUpUnasked = false;
   private pluginReviewShown = false;
   /** Whether this app opened the installed one, after it saw that the client was updated. */
   private reopening = false;
@@ -1367,10 +1369,17 @@ export class AppModel {
     await this.loadJoins();
     this.lastRefresh = new Date().toISOString();
     this.saveState();
-    if (this.state.signedIn && this.setUpAfterSignIn) {
+    if (this.state.signedIn && (this.setUpAfterSignIn || this.showsSetUpUnasked())) {
       this.setUpAfterSignIn = false;
+      this.showedSetUpUnasked = true;
       await this.setUpHere();
     }
+  }
+
+  /** A signed-in person on a computer that is not set up sees what it asks for at once, with no button to press first. A run that does one action does only that. */
+  private showsSetUpUnasked(): boolean {
+    const status = this.state.status;
+    return !this.showedSetUpUnasked && this.launch.action === null && this.state.onboarding && this.relayHasSignIn && status !== null && !status.setUp && this.state.approval === null;
   }
 
   // ---- what the app keeps for a look into a problem ----

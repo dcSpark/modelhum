@@ -42,7 +42,7 @@ test("a custom sign-in relay enrolls the selected agent when only one slot remai
     await eventually(() => page.run<boolean>(shown("#approve")), "the partial selection");
     assert.deepEqual(await page.run('[...document.querySelectorAll("#choices input")].map(box => [box.value,box.checked])'), [["claude", true], ["codex", false]]);
     await page.run('document.querySelector("#choices input[value=codex]").click()');
-    assert.equal(await page.run('document.querySelector("#approve").disabled'), true);
+    assert.deepEqual([await page.run(text("#approve")), await page.run('document.querySelector("#approve").disabled')], ["Choose up to 1 to approve", true]);
     await page.run('document.querySelector("#choices input[value=claude]").click()');
     await page.run('document.querySelector("#approve").click()');
     await eventually(() => page.run<boolean>(shown("#approved")), "approval on the chosen relay");
