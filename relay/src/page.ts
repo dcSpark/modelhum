@@ -182,9 +182,10 @@ h2{font:600 1.350rem/1.200 "Clash Display",Inter,ui-sans-serif,system-ui,sans-se
 .other{color:var(--text-3);font-size:.875rem;margin:0 0 3rem}
 .other a{color:var(--text-2);text-underline-offset:.200em}
 .button{display:inline-flex;align-items:center;gap:.500rem;border-radius:var(--radius);padding:.650rem 1.050rem;font:500 .950rem/1 inherit;font-family:inherit;border:1px solid var(--border);background:var(--bg-raised);color:var(--text);cursor:pointer;text-decoration:none}
-.button:hover{border-color:var(--text-3)}
+.button:hover:not(:disabled){border-color:var(--text-3)}
 .button.primary{background:var(--brand);border-color:var(--brand);color:var(--brand-text)}
-.button.primary:hover{background:var(--brand-hover);border-color:var(--brand-hover)}
+.button.primary:hover:not(:disabled){background:var(--brand-hover);border-color:var(--brand-hover)}
+.button:disabled{opacity:.45;cursor:default}
 .button:focus-visible,.tab:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .card{background:var(--bg-raised);border:1px solid var(--divider);border-radius:calc(var(--radius) * 1.500);padding:1.500rem;margin-bottom:1.500rem}
 .tabs{display:flex;flex-wrap:wrap;gap:.400rem;margin-bottom:1rem}
@@ -345,7 +346,10 @@ details.sees p{margin:.500rem 0 0}
 input.code{flex:1;min-width:0;font:500 1.150rem/1.200 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.120em;text-transform:uppercase;padding:.650rem .850rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--bg-input);color:var(--text)}
 input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .choices{display:grid;gap:.500rem;margin:.850rem 0}
-.choice,.consent{display:flex;align-items:center;gap:.750rem;padding:.700rem .850rem;border:1px solid var(--divider);border-radius:var(--radius);background:var(--bg-sunken);cursor:pointer}
+.choice,.consent{display:flex;align-items:center;gap:.750rem;padding:.700rem .850rem;cursor:pointer}
+.choice,.consents{border:1px solid var(--divider);border-radius:var(--radius);background:var(--bg-sunken)}
+.consents{margin:.850rem 0}
+.consent:not([hidden])+.consent{border-top:1px solid var(--divider)}
 .choice input,.consent input{width:1.100rem;height:1.100rem;accent-color:var(--brand);flex:none}
 .choice span,.consent span{font-weight:500}
 .consent[hidden]{display:none}
@@ -411,7 +415,7 @@ export function linkHtml(facts: LinkFacts, nonce: string): string {
             <p id="asks"></p>
             <p>Check that the machine shows the code <strong class="mono" id="shown-code"></strong>.</p>
             <div class="choices" id="choices" role="group" aria-label="The AI programs that get an agent"></div>
-            <div class="choices" role="group" aria-label="What you accept">
+            <div class="consents" role="group" aria-label="What you accept">
               <label class="consent" id="terms-row" hidden><input type="checkbox" id="terms"><span>I accept the <a href="./terms" target="_blank" rel="noopener">Terms of Service</a> and the <a href="./privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span></label>
               <label class="consent"><input type="checkbox" id="analytics"><span>Optional: send error reports, timings and log lines from that machine to the makers of Modelhum. They hold no message text.</span></label>
             </div>
