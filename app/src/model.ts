@@ -846,6 +846,8 @@ export interface State {
   joinsProblem: string | null;
   /** Whether Restore to factory settings is under way. */
   resetting: boolean;
+  /** Whether the removal of all of the account's agents is under way. */
+  startingFresh: boolean;
   /**
    * Whether the setup screen fills the window. It does from the start on a computer that is not
    * set up, and stays until the person presses Done, also once the computer is set up.
@@ -901,6 +903,7 @@ export class AppModel {
     joins: [],
     joinsProblem: null,
     resetting: false,
+    startingFresh: false,
     onboarding: false,
     signInRefused: null,
     feedback: null,
@@ -1568,6 +1571,35 @@ export class AppModel {
       await this.sessionChanged();
     } finally {
       this.set({ resetting: false });
+    }
+  }
+
+  /** The agents that go when the person starts fresh: all of the account's, on every computer. Only a signed-in person can remove them all. */
+  get agentsToStartFreshFrom(): AgentRow[] {
+    return this.state.signedIn ? this.agentRows : [];
+  }
+
+  /**
+   * Removes every agent of the person's account, on all of its computers, so that the person sets
+   * computers up again from nothing. The account and its contacts stay, and so does the sign-in.
+   * A computer that is set up forgets its setup first, as the client does it. Then the relay
+   * removes what is left with the person's sign-in. When the client cannot reset, nothing changes.
+   */
+  async startFresh(): Promise<void> {
+    this.set({ startingFresh: true });
+    try {
+      if (this.state.status?.setUp === true) {
+        const reset = await this.json(resetDone, ["reset", "--yes", "--json"]);
+        if (!reset.ok) return this.set({ problem: problemText(reset.why, this.platform) });
+      }
+      await this.request("/v1/agents/remove-all", "POST", {});
+      this.showedSetUpUnasked = false;
+      this.set({ approval: null, accountAgents: [], conversations: [], channels: [], messages: [], selectedThread: null, section: "devices", onboarding: true });
+    } catch (problem) {
+      this.set({ problem: said(problem) });
+    } finally {
+      this.set({ startingFresh: false });
+      await this.refresh();
     }
   }
 

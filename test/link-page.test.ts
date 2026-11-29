@@ -22,6 +22,7 @@ const openedFor = (who: ReturnType<typeof machine>) => until(() => {
   return existsSync(file) && readFileSync(file, "utf8").trim().split("\n")[0];
 }, "the page that setup opens");
 
+const pageShows = (page: { run<T>(expression: string): Promise<T> }, selector: string) => page.run<boolean>(shown(selector));
 const stateOf = (step: string) => `document.querySelector("#step-${step}").dataset.state`;
 
 test("a custom sign-in relay enrolls the selected agent when only one slot remains", { skip }, async () => {
@@ -138,6 +139,52 @@ test("in a browser, a relay with terms approves a machine only after the person 
     assert.equal(done.code, 0, done.stderr);
     assert.equal(readFileSync(join(tess.home, "analytics.json"), "utf8"), '{"off":false}\n');
     assert.deepEqual(page.problems, [], "the page threw nothing, and the browser refused nothing that it loads");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("in a browser, a person whose account has no room removes all their agents, and then approves the machine", { skip }, async () => {
+  const browser = await launch(chrome!);
+  try {
+    clerkScript.as("nell@acme.test", "Nell");
+    const signInAt = async (address: string) => {
+      const page = await browser.open(address);
+      await eventually(() => page.run<boolean>(shown("#stand-in-sign-in")), "the sign-in");
+      await page.run(`document.querySelector("#stand-in-sign-in").click()`);
+      return page;
+    };
+    const old = limited.machine("nell-old");
+    const first = old.start(["setup"], undefined, { CLAUDECODE: "1" });
+    await until(() => CODE_SHOWN.exec(first.output().stdout)?.[1], "the code");
+    const before = await signInAt(await openedFor(old));
+    await eventually(() => pageShows(before, "#confirm"), "what the first machine asks");
+    assert.equal(await before.run(shown("#fresh")), false, "an account with no agent has nothing to remove");
+    await before.run(`document.querySelector("#approve").click()`);
+    assert.equal((await first.done).code, 0);
+    await before.close();
+
+    const laptop = limited.machine("nell-new");
+    const second = laptop.start(["setup"], undefined, { CLAUDECODE: "1" });
+    await until(() => CODE_SHOWN.exec(second.output().stdout)?.[1], "the code");
+    const page = await signInAt(await openedFor(laptop));
+    await eventually(() => pageShows(page, "#fresh"), "the way to start fresh");
+    assert.match(await page.run(text("#message")), /at most 1 agents/);
+    assert.equal(await page.run(text("#fresh-ask")), "Remove my 1 agent and start fresh");
+    assert.equal(await page.run(shown("#fresh-confirm")), false, "nothing is removed before the person confirms");
+    await page.run(`document.querySelector("#fresh-ask").click()`);
+    assert.match(await page.run(text("#fresh-says")), /^Every agent on nell-old leaves your account and stops working\..* This cannot be undone\.$/);
+    assert.equal(await page.run(text("#fresh-yes")), "Remove 1 agent");
+    await page.picture("fresh-1-confirm");
+    await page.run(`document.querySelector("#fresh-yes").click()`);
+    await eventually(() => pageShows(page, "#confirm"), "what the machine asks, now that the account has room");
+    assert.equal(await page.run(shown("#fresh")), false);
+    await page.picture("fresh-2-room");
+    await page.run(`document.querySelector("#approve").click()`);
+    assert.equal((await second.done).code, 0);
+    assert.deepEqual(Object.keys(laptop.config().agents), ["claude"]);
+    assert.equal(page.problems.length, 1, "the page threw nothing");
+    assert.match(page.problems[0]!, /409 \(Conflict\).*\/v1\/links\/look/, "the one answer that the relay refused is the look with no room");
   } finally {
     await browser.close();
   }

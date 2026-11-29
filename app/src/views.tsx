@@ -285,6 +285,7 @@ function Devices() {
         {model.devices.map((device) => (
           <DeviceSection key={device.name} device={device} change={setChange} />
         ))}
+        {state.status?.setUp === true && <StartFresh card />}
         {/* The client makes these changes as one of this computer's agents, and there is none yet. */}
         {!model.hasAgentHere && model.devices.length > 0 && <span className="tertiary">Once {here(platform)} is set up, you can rename your AIs here and choose which one each address reaches.</span>}
       </div>
@@ -1048,6 +1049,7 @@ function ThisComputerSetup() {
         <button type="button" className="button start" onClick={() => void model.setUpHere()}>
           Set up {here(platform)}
         </button>
+        <StartFresh />
       </>
     );
   }
@@ -1099,7 +1101,56 @@ function ApproveHere({ pending }: { pending: PendingApproval }) {
           </>
         )}
       </div>
+      {pending.thisComputer && <StartFresh />}
     </>
+  );
+}
+
+/**
+ * For a signed-in person whose account has agents: removes all of them, on every computer, after a
+ * question that names the computers. An account with no agent shows nothing.
+ */
+function StartFresh({ card = false }: { card?: boolean }) {
+  const { model, state } = useModel();
+  const [asking, setAsking] = useState(false);
+  const agents = model.agentsToStartFreshFrom;
+  if (agents.length === 0) return null;
+  const count = `${agents.length} agent${agents.length === 1 ? "" : "s"}`;
+  const devices = [...new Set(agents.map((agent) => agent.device))];
+  const question = asking && (
+    <Question
+      title={`Remove your ${count} and start fresh?`}
+      text={`Every agent on ${spoken(devices)} leaves your account and stops working. What they had not read can no longer be read by anyone. You set each computer up again. Your account and your contacts stay. This cannot be undone.`}
+      danger
+      confirm={{ title: `Remove ${count}`, run: () => void model.startFresh() }}
+      close={() => setAsking(false)}
+    />
+  );
+  if (!card) {
+    return (
+      <div className="row">
+        {state.startingFresh && <Spinner />}
+        <button type="button" className="link" disabled={state.startingFresh} onClick={() => setAsking(true)}>
+          Remove my {count} and start fresh…
+        </button>
+        {question}
+      </div>
+    );
+  }
+  return (
+    <Card>
+      <div className="row" style={{ gap: 12 }}>
+        <div className="column fill" style={{ gap: 2 }}>
+          <span className="label">Start fresh</span>
+          <span className="secondary">Removes your {count} on all your computers. Your account and your contacts stay.</span>
+        </div>
+        {state.startingFresh && <Spinner />}
+        <button type="button" className="button quiet danger-text" disabled={state.startingFresh} onClick={() => setAsking(true)}>
+          Remove all…
+        </button>
+      </div>
+      {question}
+    </Card>
   );
 }
 
