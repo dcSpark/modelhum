@@ -162,7 +162,7 @@ export function endFor(ends: ChannelEnd[], channel: string, config: Config, sess
 export const heldBy = (ends: ChannelEnd[], config: Config, session: string | null): ChannelEnd[] =>
   ends.filter((end) => ownsEnd(end, config) && (end.session === null || end.session === session));
 
-/** Who looks: the person, at a terminal or in the Handoff app, or a session of an AI program, whose id is null when the program gives none. */
+/** Who looks: the person, at a terminal or in the Modelhum app, or a session of an AI program, whose id is null when the program gives none. */
 export type Viewer = "person" | { session: string | null };
 
 /** Whether the person runs this command themself: no AI program runs it, also when --harness none names none. */
@@ -204,7 +204,7 @@ export const samePerson = (address: string, config: Config): boolean => emailOf(
 export const fullTrust = (end: ChannelEnd, config: Config): boolean => end.trust === "full" && (end.peer === null || samePerson(end.peer, config));
 
 export const connectLine = (address: string, channel: string, opts: { end?: "opened" | "joined"; fullTrust?: boolean } = {}): string =>
-  `handoff connect-to-channel ${address} ${channel}${opts.end === undefined ? "" : ` --end ${opts.end}`}${opts.fullTrust ? " --full-trust" : ""}`;
+  `modelhum connect-to-channel ${address} ${channel}${opts.end === undefined ? "" : ` --end ${opts.end}`}${opts.fullTrust ? " --full-trust" : ""}`;
 
 /** The line that connects a session of this agent to a message's channel: it names the channel's other end, also for a message that this agent sent. */
 export function offerLine(message: { thread: string; from: { address: string }; to: { address: string } }, config: Config): string | null {

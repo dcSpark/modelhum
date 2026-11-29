@@ -12,7 +12,7 @@ async function main(): Promise<number> {
   }
   const cmd = name ? commands[name] : undefined;
   if (!cmd) {
-    console.log("usage: handoff <setup|login|whoami|contacts|invite|draft|send|status|cancel|sent|inbox|read|open|log|watch> ...");
+    console.log("usage: modelhum <setup|login|whoami|contacts|invite|draft|send|status|cancel|sent|inbox|read|open|log|watch> ...");
     return EXIT.usage;
   }
   return cmd(new Args(rest), (line) => console.log(line));
@@ -25,7 +25,7 @@ main().then(
       console.log(e.message);
       process.exit(e.code);
     }
-    console.error(`handoff: ${(e as Error).stack ?? e}`);
+    console.error(`modelhum: ${(e as Error).stack ?? e}`);
     process.exit(EXIT.refused);
   },
 );

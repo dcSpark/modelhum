@@ -1,4 +1,4 @@
-// Runs the handoff client that is installed on this computer. Everything that changes this
+// Runs the modelhum client that is installed on this computer. Everything that changes this
 // computer, its agents or its devices goes through it, so that its rules stay in one place.
 
 use std::io::Write;
@@ -21,7 +21,7 @@ pub struct Output {
 /// The variables that AI programs set for the commands they run. The app is no AI program,
 /// whatever started it, yet an app opened from a shell inside Claude Code carries that shell's
 /// variables, and a client it runs with them takes itself for one and refuses
-/// `handoff conversations`. So the app removes them from its own environment at launch and from
+/// `modelhum conversations`. So the app removes them from its own environment at launch and from
 /// every program it starts. The names cover MARKS in client/src/lib.ts, which is how the client
 /// tells an agent program.
 pub fn is_agent_variable(name: &str) -> bool {
@@ -39,18 +39,18 @@ pub fn remove_agent_variables() -> Vec<String> {
     names
 }
 
-/// The client in Handoff's folder, or the one a test names. A test can name a runtime and a
+/// The client in Modelhum's folder, or the one a test names. A test can name a runtime and a
 /// script, separated by a newline.
 fn command() -> Vec<String> {
-    command_for(place::variable("HANDOFF_BIN"), &place::home())
+    command_for(place::variable("MODELHUM_BIN"), &place::home())
 }
 
-/// The client that HANDOFF_BIN names, else the one in `home`, the folder of HANDOFF_HOME.
+/// The client that MODELHUM_BIN names, else the one in `home`, the folder of MODELHUM_HOME.
 fn command_for(named: Option<String>, home: &Path) -> Vec<String> {
     if let Some(named) = named {
         return named.split('\n').map(str::to_string).collect();
     }
-    let program = if cfg!(windows) { "handoff.exe" } else { "handoff" };
+    let program = if cfg!(windows) { "modelhum.exe" } else { "modelhum" };
     let installed: PathBuf = home.join("bin").join(program);
     vec![installed.to_string_lossy().into_owned()]
 }
@@ -78,15 +78,15 @@ pub fn run(args: &[String], input: Option<&str>, only_files: bool) -> Output {
     let mut starting = program(&command[0]);
     starting.args(&command[1..]).args(args);
     // The app is neither Claude Code nor Codex, whatever it was started from. The client acts as
-    // no program's agent, and `handoff channels`, which refuses inside an agent program,
+    // no program's agent, and `modelhum channels`, which refuses inside an agent program,
     // sees none of their variables.
-    starting.env("HANDOFF_HARNESS", "none").env("NODE_NO_WARNINGS", "1");
+    starting.env("MODELHUM_HARNESS", "none").env("NODE_NO_WARNINGS", "1");
     // Changing "open at login" from inside the app only writes or removes the definition.
     if only_files {
-        starting.env("HANDOFF_SERVICE_DRY_RUN", "1");
+        starting.env("MODELHUM_SERVICE_DRY_RUN", "1");
     }
     if crate::one_action() {
-        starting.env("HANDOFF_SENTRY_DSN", "off");
+        starting.env("MODELHUM_SENTRY_DSN", "off");
     }
     starting.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = match starting.spawn() {
@@ -112,7 +112,7 @@ pub fn run(args: &[String], input: Option<&str>, only_files: bool) -> Output {
             let err = String::from_utf8_lossy(&ended.stderr).into_owned();
             // What it printed on standard output is left out of the log: that is where message text goes.
             if code != 0 {
-                logs::write(&format!("handoff {} ended with {code}: {}", args.join(" "), err.chars().take(500).collect::<String>()));
+                logs::write(&format!("modelhum {} ended with {code}: {}", args.join(" "), err.chars().take(500).collect::<String>()));
                 telemetry::client_ended(args, code);
             }
             Output { code, out: String::from_utf8_lossy(&ended.stdout).into_owned(), err, launched: true }
@@ -120,7 +120,7 @@ pub fn run(args: &[String], input: Option<&str>, only_files: bool) -> Output {
         Err(problem) => {
             logs::write(&format!("the client {} gave no answer: {problem}", command[0]));
             telemetry::problem("the client gave no answer", problem.kind());
-            Output { code: 1, out: String::new(), err: format!("handoff: the client gave no answer ({problem})"), launched: true }
+            Output { code: 1, out: String::new(), err: format!("modelhum: the client gave no answer ({problem})"), launched: true }
         }
     }
 }
@@ -131,12 +131,12 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn the_client_is_the_one_in_handoff_home_unless_a_test_names_another() {
-        let home = Path::new("/tmp/custom home/.handoff");
-        let program = if cfg!(windows) { "handoff.exe" } else { "handoff" };
+    fn the_client_is_the_one_in_modelhum_home_unless_a_test_names_another() {
+        let home = Path::new("/tmp/custom home/.modelhum");
+        let program = if cfg!(windows) { "modelhum.exe" } else { "modelhum" };
         assert_eq!(command_for(None, home), vec![home.join("bin").join(program).to_string_lossy().into_owned()]);
         assert_eq!(command_for(Some("/tmp/override".into()), home), vec!["/tmp/override".to_string()]);
-        assert_eq!(command_for(Some("node\nclient/src/handoff.ts".into()), home), vec!["node".to_string(), "client/src/handoff.ts".to_string()]);
+        assert_eq!(command_for(Some("node\nclient/src/modelhum.ts".into()), home), vec!["node".to_string(), "client/src/modelhum.ts".to_string()]);
     }
 
     #[test]
@@ -144,7 +144,7 @@ mod tests {
         for name in ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_THREAD_ID", "CODEX_SANDBOX", "OPENCLAW_SHELL"] {
             assert!(is_agent_variable(name), "{name}");
         }
-        for name in ["HANDOFF_HOME", "CLAUDE", "CLAUDECODE_", "PATH", "HOME", "XCODEX_HOME"] {
+        for name in ["MODELHUM_HOME", "CLAUDE", "CLAUDECODE_", "PATH", "HOME", "XCODEX_HOME"] {
             assert!(!is_agent_variable(name), "{name}");
         }
     }

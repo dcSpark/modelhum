@@ -63,18 +63,18 @@ const SCHEMA = [
 
 const OWN_COPY_TRIES = 3;
 
-export const INSTALLER_DOWNLOADS_LINE = 'DOWNLOADS="${HANDOFF_DOWNLOADS:-}"';
+export const INSTALLER_DOWNLOADS_LINE = 'DOWNLOADS="${MODELHUM_DOWNLOADS:-}"';
 
-export const INSTALLER_RELAY_LINE = 'RELAY="${HANDOFF_RELAY:-}"';
+export const INSTALLER_RELAY_LINE = 'RELAY="${MODELHUM_RELAY:-}"';
 
-export const INSTALLER_SIGN_IN_LINE = 'SIGN_IN_RELAY="${HANDOFF_SIGN_IN_RELAY:-}"';
+export const INSTALLER_SIGN_IN_LINE = 'SIGN_IN_RELAY="${MODELHUM_SIGN_IN_RELAY:-}"';
 
 /** The same two lines of install.ps1, the installer for Windows. */
-export const WINDOWS_INSTALLER_DOWNLOADS_LINE = '$Downloads = if ($env:HANDOFF_DOWNLOADS) { $env:HANDOFF_DOWNLOADS } else { "" }';
+export const WINDOWS_INSTALLER_DOWNLOADS_LINE = '$Downloads = if ($env:MODELHUM_DOWNLOADS) { $env:MODELHUM_DOWNLOADS } else { "" }';
 
-export const WINDOWS_INSTALLER_RELAY_LINE = '$Relay = if ($env:HANDOFF_RELAY) { $env:HANDOFF_RELAY } else { "" }';
+export const WINDOWS_INSTALLER_RELAY_LINE = '$Relay = if ($env:MODELHUM_RELAY) { $env:MODELHUM_RELAY } else { "" }';
 
-export const WINDOWS_INSTALLER_SIGN_IN_LINE = '$SignInRelay = if ($env:HANDOFF_SIGN_IN_RELAY) { $env:HANDOFF_SIGN_IN_RELAY } else { "" }';
+export const WINDOWS_INSTALLER_SIGN_IN_LINE = '$SignInRelay = if ($env:MODELHUM_SIGN_IN_RELAY) { $env:MODELHUM_SIGN_IN_RELAY } else { "" }';
 
 interface Account {
   id: string;
@@ -215,7 +215,7 @@ const numbered = (name: string, n: number) => (n === 1 ? name : `${name.slice(0,
 
 function parseMachine(raw: unknown): string {
   if (typeof raw !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(raw)) {
-    throw new HttpError(400, "bad_machine", "machine is the id that handoff made for this machine, of letters, digits, - and _");
+    throw new HttpError(400, "bad_machine", "machine is the id that modelhum made for this machine, of letters, digits, - and _");
   }
   return raw;
 }
@@ -525,10 +525,10 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   }
 
   function authenticate(call: Call): Me {
-    if (call.agentHash === null) throw new HttpError(401, "unauthorized", "run handoff setup first");
+    if (call.agentHash === null) throw new HttpError(401, "unauthorized", "run modelhum setup first");
     const agent = sql.all<Agent>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE token_hash = ?`, call.agentHash)[0];
     const account = agent ? accountById(agent.account) : undefined;
-    if (!agent || !account) throw new HttpError(401, "unauthorized", "this relay does not know your token; run handoff setup again");
+    if (!agent || !account) throw new HttpError(401, "unauthorized", "this relay does not know your token; run modelhum setup again");
     call.asker = account.id as AccountId;
     return { ...account, agent };
   }
@@ -575,7 +575,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   }
 
   function authenticatePerson(call: Call): Caller {
-    if (call.bearer.startsWith("hk_")) throw new HttpError(403, "person_only", "this is for the person, signed in to the Handoff app; an agent's token does not open it");
+    if (call.bearer.startsWith("hk_")) throw new HttpError(403, "person_only", "this is for the person, signed in to the Modelhum app; an agent's token does not open it");
     return personFor(call);
   }
 
@@ -634,7 +634,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
 
   function createAccount(call: Call): Response {
     if (verifyPerson) {
-      throw new HttpError(403, "sign_in_required", "this relay makes accounts when a person signs in. Run handoff setup without an email, and the person signs in in the Handoff app or in a browser. Or use an invite code from a machine that is already set up.");
+      throw new HttpError(403, "sign_in_required", "this relay makes accounts when a person signs in. Run modelhum setup without an email, and the person signs in in the Modelhum app or in a browser. Or use an invite code from a machine that is already set up.");
     }
     const body = bodyOf(call);
     if (opts.joinCode && body.joinCode !== opts.joinCode) {
@@ -758,21 +758,21 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   }
 
   function inviteDevice(call: Call): Response {
-    if (signsIn(call)) throw new HttpError(403, "agent_only", "an invite is made by one of the person's agents, whose keys sign the approval of the computer that joins with it: handoff agents invite");
+    if (signsIn(call)) throw new HttpError(403, "agent_only", "an invite is made by one of the person's agents, whose keys sign the approval of the computer that joins with it: modelhum agents invite");
     const me = authenticate(call);
     const body = bodyOf(call);
     const id = body.id;
     if (typeof id !== "string" || !INVITE_ID.test(id)) throw new HttpError(400, "bad_id", "id is the invite's id: the SHA-256 of the secret that the client made, in lower-case hex");
     const device = body.device === undefined || body.device === null ? null : parseDevice(body.device);
     const minutes = inviteMinutesIn(body);
-    if (!keysOf(me.agent)) throw new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet, and its keys sign the approval of the computer that joins. Run: handoff update");
+    if (!keysOf(me.agent)) throw new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet, and its keys sign the approval of the computer that joins. Run: modelhum update");
     if (device !== null && deviceExists(me.id, device)) {
-      throw new HttpError(409, "device_taken", `this identity has a device named ${device} already, and a device is one machine. Name the new machine something else: handoff agents invite <name>`);
+      throw new HttpError(409, "device_taken", `this identity has a device named ${device} already, and a device is one machine. Name the new machine something else: modelhum agents invite <name>`);
     }
     if (remainingPlaces(me.id) < 1) throw tooManyAgents();
     const others = openInvites(me.id).filter((i) => device === null || i.device !== device);
     if (others.length >= agentLimit) {
-      throw new HttpError(409, "too_many_invites", `this identity has ${others.length} invites that wait to be used, which is as many as it may have. Cancel one first: handoff agents invites`);
+      throw new HttpError(409, "too_many_invites", `this identity has ${others.length} invites that wait to be used, which is as many as it may have. Cancel one first: modelhum agents invites`);
     }
     if (sql.all("SELECT code_hash FROM agent_invites WHERE code_hash = ?", id).length > 0) throw new HttpError(409, "invite_taken", "an invite has this id already; the client makes a new secret for each invite");
     const made = now();
@@ -808,7 +808,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   function cancelInvite(call: Call): Response {
     const me = authenticateEither(call);
     const id = bodyOf(call).id;
-    if (typeof id !== "string" || !INVITE_ID.test(id)) throw new HttpError(400, "bad_id", "id is the id of an invite, as handoff agents invites lists it");
+    if (typeof id !== "string" || !INVITE_ID.test(id)) throw new HttpError(400, "bad_id", "id is the id of an invite, as modelhum agents invites lists it");
     if (!openInvites(me.id).some((i) => i.code_hash === id)) throw new HttpError(404, "no_such_invite", "no invite with that id waits to be used");
     sql.tx(() => dropInvites("account = ? AND code_hash = ?", me.id, id));
     return json(200, { state: "cancelled" });
@@ -839,7 +839,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (sql.all("SELECT id FROM agents WHERE sign_key = ?", sign).length > 0) throw new HttpError(409, "keys_taken", "another agent has these keys; a computer makes keys of its own for each agent");
   };
 
-  const badInvite = () => new HttpError(403, "bad_invite", "this invite is not valid any more: it was used, cancelled, or ran out. Ask the person for a new line, which the Handoff app makes under Add an AI, or handoff agents invite on a machine that is set up.");
+  const badInvite = () => new HttpError(403, "bad_invite", "this invite is not valid any more: it was used, cancelled, or ran out. Ask the person for a new line, which the Modelhum app makes under Add an AI, or modelhum agents invite on a machine that is set up.");
 
   function requestJoin(call: Call): Response {
     const body = bodyOf(call);
@@ -863,7 +863,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     // setup stopped, and its new request takes the place of the one before.
     const waiting = sql.all<JoinRow>("SELECT * FROM join_requests WHERE invite = ? AND state = 'waiting' AND expires_at >= ?", id, now());
     if (waiting.some((j) => j.machine !== machine)) {
-      throw new HttpError(409, "join_waiting", "another computer asked to join with this invite already, and waits for the person. They decline it in the Handoff app, or with handoff agents decline, if it is not theirs.");
+      throw new HttpError(409, "join_waiting", "another computer asked to join with this invite already, and waits for the person. They decline it in the Modelhum app, or with modelhum agents decline, if it is not theirs.");
     }
     const join = newId("join", now());
     const expires = Math.min(invite.expires_at ?? Infinity, now() + LIMITS.joinLongestMinutes * 60_000);
@@ -921,7 +921,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
 
   function waitingJoin(me: Account, raw: unknown): JoinRow {
     const join = typeof raw === "string" && JOIN_ID.test(raw) ? sql.all<JoinRow>("SELECT * FROM join_requests WHERE id = ? AND account = ? AND expires_at >= ?", raw, me.id, now())[0] : undefined;
-    if (!join || join.state === "approved") throw new HttpError(404, "no_such_join", "no request to join this account waits with that id; handoff agents joins lists those that do");
+    if (!join || join.state === "approved") throw new HttpError(404, "no_such_join", "no request to join this account waits with that id; modelhum agents joins lists those that do");
     if (join.state !== "waiting") throw new HttpError(409, "answered", `this request was ${join.state} already`);
     return join;
   }
@@ -956,7 +956,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       throw new HttpError(403, "not_maker", `the invite was made by ${maker ? fullAddress(me.email, maker) : "another agent"}, whose keys sign its approval. Approve it on that agent's machine.`);
     }
     const keys = keysOf(me.agent);
-    if (!keys) throw new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet. Run: handoff update");
+    if (!keys) throw new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet. Run: modelhum update");
     if (call.signedBy !== keys.sign) throw new HttpError(403, "bad_signature", "signature is not this agent's Ed25519 signature of statement, by the keys that the relay holds for it");
     const statement = approvalIn(body.statement, join, me.email);
     admit(me, join.device, [join.agent], join.machine);
@@ -997,7 +997,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   }
 
   function requestLink(call: Call): Response {
-    if (!verifyPerson) throw new HttpError(403, "no_sign_in", "this relay has no sign-in, so a machine sets itself up with handoff setup --email");
+    if (!verifyPerson) throw new HttpError(403, "no_sign_in", "this relay has no sign-in, so a machine sets itself up with modelhum setup --email");
     const body = bodyOf(call);
     const agents = askedAgents(body.agents);
     const device = deviceIn(body);
@@ -1026,7 +1026,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     const link = call.linkHash === null ? undefined : sql.all<LinkRow>("SELECT * FROM link_requests WHERE code_hash = ? AND expires_at >= ?", call.linkHash, now())[0];
     if (!link) {
       sql.run("INSERT INTO link_misses (account, at) VALUES (?, ?)", me.id, now());
-      throw new HttpError(404, "no_such_code", `no machine waits with this code. Check it against what handoff setup shows. A code works for ${LIMITS.linkMinutes} minutes.`);
+      throw new HttpError(404, "no_such_code", `no machine waits with this code. Check it against what modelhum setup shows. A code works for ${LIMITS.linkMinutes} minutes.`);
     }
     if (link.answer !== null) throw new HttpError(409, "answered", `this code was ${link.answer} already`);
     return link;
@@ -1339,9 +1339,9 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
         if (opts.downloads) script = script.replace(WINDOWS_INSTALLER_DOWNLOADS_LINE, () => instead(WINDOWS_INSTALLER_DOWNLOADS_LINE, `${base}${DOWNLOAD_PREFIX}`));
         if (opts.clerk) script = script.replace(WINDOWS_INSTALLER_SIGN_IN_LINE, () => instead(WINDOWS_INSTALLER_SIGN_IN_LINE, base));
       } else {
-        script = script.replace(INSTALLER_RELAY_LINE, () => `RELAY="\${HANDOFF_RELAY:-${base}}"`);
-        if (opts.downloads) script = script.replace(INSTALLER_DOWNLOADS_LINE, () => `DOWNLOADS="\${HANDOFF_DOWNLOADS:-${base}${DOWNLOAD_PREFIX}}"`);
-        if (opts.clerk) script = script.replace(INSTALLER_SIGN_IN_LINE, () => `SIGN_IN_RELAY="\${HANDOFF_SIGN_IN_RELAY:-${base}}"`);
+        script = script.replace(INSTALLER_RELAY_LINE, () => `RELAY="\${MODELHUM_RELAY:-${base}}"`);
+        if (opts.downloads) script = script.replace(INSTALLER_DOWNLOADS_LINE, () => `DOWNLOADS="\${MODELHUM_DOWNLOADS:-${base}${DOWNLOAD_PREFIX}}"`);
+        if (opts.clerk) script = script.replace(INSTALLER_SIGN_IN_LINE, () => `SIGN_IN_RELAY="\${MODELHUM_SIGN_IN_RELAY:-${base}}"`);
       }
     }
     const [type, name] = windows ? ["text/plain; charset=utf-8", "install.ps1"] : ["text/x-shellscript; charset=utf-8", "install.sh"];
@@ -1390,7 +1390,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //             a message from before encryption, which stays in the clear until it is deleted.
   //
   // Every request under /v1/ but /v1/config, except one with the person's sign-in, carries the
-  // header handoff-protocol: 4, and every answer carries it back. A request without it is from an
+  // header modelhum-protocol: 4, and every answer carries it back. A request without it is from an
   // older client, and is answered 426 update_required before
   // anything is read or changed for it. So is a body from the app that names no device, and a
   // send with its text in the clear.

@@ -1,5 +1,5 @@
 ---
-title: "Sending a handoff, first draft"
+title: "Sending a modelhum, first draft"
 config:
   markdownAutoWrap: false
   state:
@@ -50,7 +50,7 @@ stateDiagram-v2
     state "Waiting for your approval" as r1s8
     state "You approved" as r1s9
     state "You approved, nothing went<br/>out" as r1s10
-    r1s0 --> r1s8 : the agent runs handoff send
+    r1s0 --> r1s8 : the agent runs modelhum send
     r1s1 --> r1s0 : the agent writes the draft
     r1s7 --> r1s6 : the CLI sends
     r1s8 --> r1s7 : the agent approves through the<br/>page link or a fake terminal

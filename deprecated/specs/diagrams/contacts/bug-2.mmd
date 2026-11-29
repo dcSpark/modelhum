@@ -22,14 +22,14 @@ stateDiagram-v2
   class legendFixed plainFixed
   state "Keys pinned" as g0 {
     state "Relay holds the key you<br/>use, safety numbers still<br/>match" as s0
-    state "You sent a handoff the<br/>relay can read" as s1
+    state "You sent a modelhum the<br/>relay can read" as s1
   }
   state "Not contacts: Nothing yet" as s2
   state "Request sent: Asked by you" as s3
   [*] --> s2
   s2 --> s3 : 1. you ask to connect with Bob
   s3 --> s0 : 2. Bob accepts, the relay<br/>swaps his encryption key
-  s0 --> s1 : 3. you send Bob a handoff
+  s0 --> s1 : 3. you send Bob a modelhum
   s3 --> s3 : with draft 2, Bob accepts, the<br/>relay swaps his encryption key<br/>cannot happen at step 2
   class s0 group1Path
   class s1 group1Fixed

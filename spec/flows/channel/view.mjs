@@ -24,8 +24,8 @@ const otherSession = (v) => {
 const otherAI = (v) => {
   if (v.other === "claude") return "A second Claude Code session";
   if (!v.outdated) return "Codex, up to date";
-  if (!v.toldOld) return "Codex, its Handoff older than the relay";
-  return v.auto ? "Codex, its Handoff updating itself" : "Codex, told to run handoff update";
+  if (!v.toldOld) return "Codex, its Modelhum older than the relay";
+  return v.auto ? "Codex, its Modelhum updating itself" : "Codex, told to run modelhum update";
 };
 
 export const state = (v) => ({
@@ -38,18 +38,18 @@ export const state = (v) => ({
 export const step = (action, from) => {
   switch (action) {
     case "YouOpenAChannel": return "you type /open-channel";
-    case "YouPasteTheLine": return from.outdated ? `you paste the line into the other session, and the relay refuses its Handoff [automatic updates ${from.auto ? "on" : "off"}]` : "you paste the line into the other session";
-    case "ItUpdates": return from.auto ? "its Handoff updates itself in the background" : "it runs handoff update";
+    case "YouPasteTheLine": return from.outdated ? `you paste the line into the other session, and the relay refuses its Modelhum [automatic updates ${from.auto ? "on" : "off"}]` : "you paste the line into the other session";
+    case "ItUpdates": return from.auto ? "its Modelhum updates itself in the background" : "it runs modelhum update";
     case "AThirdSessionPastesTheLine": return "you paste the line into a third Claude Code session";
     case "TheFirstAIWrites": return "your AI writes a message and shows it to you";
     case "YouSayNoToIt": return "you say no";
     case "YouSayYesToIt": return "you say yes, and it is sent";
-    case "TheOtherSessionIsTold": return "a notice or handoff wait tells the other session";
+    case "TheOtherSessionIsTold": return "a notice or modelhum wait tells the other session";
     case "ItReadsIt": return "it reads it";
     case "ItWritesAReply": return "it writes a reply and shows it to you";
     case "YouSayNoToTheReply": return "you say no";
     case "YouSayYesToTheReply": return "you say yes, and it is sent";
-    case "TheFirstSessionIsTold": return "a notice or handoff wait tells your first session";
+    case "TheFirstSessionIsTold": return "a notice or modelhum wait tells your first session";
     case "ItReadsTheReply": return "it reads the reply";
     case "TheOtherSessionEnds": return "the other session ends";
     case "ANewSessionPastesTheLine": return "you paste the line into a new session of that AI";

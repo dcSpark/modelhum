@@ -1,8 +1,8 @@
 #!/bin/sh
 #   sh notarize.sh <path> [<path> ...]
 #
-# Has Apple notarize the Handoff app and the client in one submission, and attaches Apple's ticket
-# to each app. Each has to be signed with a Developer ID: build it with HANDOFF_SIGNING_IDENTITY
+# Has Apple notarize the Modelhum app and the client in one submission, and attaches Apple's ticket
+# to each app. Each has to be signed with a Developer ID: build it with MODELHUM_SIGNING_IDENTITY
 # set (see build-app.sh and build-client.sh). A single program cannot carry a ticket, so macOS
 # gets the client's from Apple when it first checks a downloaded copy. Apple is reached with an
 # Apple ID, as in dcSpark's other apps:

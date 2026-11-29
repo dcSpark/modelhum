@@ -1,8 +1,8 @@
-export const title = "Installing Handoff and setting it up";
+export const title = "Installing Modelhum and setting it up";
 
 const thisMac = (v) => {
   switch (v.mac) {
-    case "none": return "No Handoff";
+    case "none": return "No Modelhum";
     case "asked": return "The AI shows the install command, and waits for your yes";
     case "checking": return "Checking every file of the release";
     case "refused": return "Stopped: a file failed its check, nothing installed";
@@ -14,21 +14,21 @@ const thisMac = (v) => {
   }
 };
 
-const has = (v, ai) => (v.agents.includes(ai) ? "Has the skills and its agent" : v.skills.includes(ai) ? "Has the skills" : "No Handoff");
+const has = (v, ai) => (v.agents.includes(ai) ? "Has the skills and its agent" : v.skills.includes(ai) ? "Has the skills" : "No Modelhum");
 
 const codex = (v) => {
   if (v.mac === "waiting") return v.ticked.includes("codex") ? "Has the skills, ticked on the page" : "Has the skills, unticked on the page";
   return has(v, "codex");
 };
 
-const another = (v) => (v.later === "none" ? "Not installed" : v.agents.includes("other") ? "Has the skills and its agent" : "Installed, no Handoff");
+const another = (v) => (v.later === "none" ? "Not installed" : v.agents.includes("other") ? "Has the skills and its agent" : "Installed, no Modelhum");
 
 export const state = (v) => ({
   "This Mac": thisMac(v),
   "Claude Code": has(v, "claude"),
   Codex: codex(v),
   "An AI installed later, such as Grok": another(v),
-  "The relay": v.relayOld ? "Older than this Handoff" : "Up to date",
+  "The relay": v.relayOld ? "Older than this Modelhum" : "Up to date",
 });
 
 export const step = (action, from) => {

@@ -12,7 +12,7 @@ import { joinWith, messageId, PROTOCOL_HEADER, relayAndMachines, until } from ".
 
 const { relay, machine } = relayAndMachines();
 const withSignIn = relayAndMachines({ clerk });
-const skipSignIn = process.env.HANDOFF_TEST_RELAY ? "needs the test's own relay, with sign-in" : false;
+const skipSignIn = process.env.MODELHUM_TEST_RELAY ? "needs the test's own relay, with sign-in" : false;
 
 const ANA = "ana@tidy.test/ana/main";
 const BOB = "bob@tidy.test/bob/main";
@@ -26,7 +26,7 @@ const ana = machine("ana");
 const bob = machine("bob");
 const list = async () => JSON.parse(await ana.ok(["channels", "--json"])) as Listed;
 const inThread = (thread: string, who = ana) => who.ok(["channels", thread, "--json"]).then((text) => JSON.parse(text) as Thread);
-/** The devices of a person, as handoff status lists them with their agents. */
+/** The devices of a person, as modelhum status lists them with their agents. */
 const devicesOf = async (who: ReturnType<typeof machine>) => [...new Set((JSON.parse(await who.ok(["status", "--json"])) as { agents: { device: string }[] }).agents.map((a) => a.device))];
 
 test("P-16: a person marks a held message read, and deletes messages and conversations from this machine's view", async () => {
@@ -45,7 +45,7 @@ test("P-16: a person marks a held message read, and deletes messages and convers
   for (const action of ["mark-read", "delete"]) {
     const refused = await ana.run(["channels", action, thread, "--json"], undefined, { CLAUDECODE: "1" });
     assert.equal(refused.code, 3, refused.stdout);
-    assert.match(refused.stderr, new RegExp(`^handoff: an AI cannot run handoff channels ${action}\\.\\nOnly the person puts away unread or held messages, in the Handoff app or in a terminal\\.\\n$`));
+    assert.match(refused.stderr, new RegExp(`^modelhum: an AI cannot run modelhum channels ${action}\\.\\nOnly the person puts away unread or held messages, in the Modelhum app or in a terminal\\.\\n$`));
   }
   assert.match(await ana.ok(["inbox"]), new RegExp(forged), "it is still unread");
 
@@ -87,7 +87,7 @@ test("P-16: a person marks a held message read, and deletes messages and convers
 
 /** What the installer puts in the state folder, which a reset keeps. */
 function installed(who: ReturnType<typeof machine>): string[] {
-  const files = [join(who.home, "bin", "handoff"), join(who.home, "SKILL.md"), join(who.home, "logs", "client.log")];
+  const files = [join(who.home, "bin", "modelhum"), join(who.home, "SKILL.md"), join(who.home, "logs", "client.log")];
   for (const file of files) {
     mkdirSync(join(file, ".."), { recursive: true });
     writeFileSync(file, "installed\n");
@@ -95,15 +95,15 @@ function installed(who: ReturnType<typeof machine>): string[] {
   return files;
 }
 
-/** The background watcher's definition, as handoff notices on writes it on this system. */
+/** The background watcher's definition, as modelhum notices on writes it on this system. */
 const serviceFile = (who: ReturnType<typeof machine>) =>
-  process.platform === "darwin" ? join(who.userHome, "Library", "LaunchAgents", "io.dcspark.handoff.watch.plist") : join(who.userHome, ".config", "systemd", "user", "handoff-watch.service");
+  process.platform === "darwin" ? join(who.userHome, "Library", "LaunchAgents", "io.dcspark.modelhum.watch.plist") : join(who.userHome, ".config", "systemd", "user", "modelhum-watch.service");
 // No test starts or stops a real service.
-const dry = { HANDOFF_SERVICE_DRY_RUN: "1" };
+const dry = { MODELHUM_SERVICE_DRY_RUN: "1" };
 
 const answers = async (token: string, path: string) => (await fetch(`${relay.url}${path}`, { headers: { authorization: `Bearer ${token}`, ...PROTOCOL_HEADER } })).status;
 
-test("A-22: handoff reset removes this machine's device on the relay, forgets its setup, keeps what was installed, and the machine joins again under its name", async () => {
+test("A-22: modelhum reset removes this machine's device on the relay, forgets its setup, keeps what was installed, and the machine joins again under its name", async () => {
   const [cleo, away] = [machine("cleo"), machine("cleo-away")];
   await cleo.ok(["setup", "--email", "cleo@tidy.test"]);
   await cleo.ok(["agents", "add", "codex"]);
@@ -121,10 +121,10 @@ test("A-22: handoff reset removes this machine's device on the relay, forgets it
 
   const asked = await cleo.run(["reset"]);
   assert.equal(asked.code, 1);
-  assert.match(asked.stderr, /^handoff: handoff reset removes this machine's device and its agents from the relay\.\nThis machine then forgets its agents, keys and channels\.\nThe client and the Handoff app stay\.\n\nTo continue, run:\n {2}handoff reset --yes\n$/);
+  assert.match(asked.stderr, /^modelhum: modelhum reset removes this machine's device and its agents from the relay\.\nThis machine then forgets its agents, keys and channels\.\nThe client and the Modelhum app stay\.\n\nTo continue, run:\n {2}modelhum reset --yes\n$/);
   const inAgent = await cleo.run(["reset", "--yes"], undefined, { CODEX_THREAD_ID: "t" });
   assert.equal(inAgent.code, 3);
-  assert.match(inAgent.stderr, /^handoff: an AI cannot run handoff reset\.\nThe person runs it in a terminal, or uses Restore to factory settings in the Handoff app\.\n$/);
+  assert.match(inAgent.stderr, /^modelhum: an AI cannot run modelhum reset\.\nThe person runs it in a terminal, or uses Restore to factory settings in the Modelhum app\.\n$/);
   assert.ok(existsSync(join(cleo.home, "config.json")), "nothing changed");
 
   const done = JSON.parse(await cleo.ok(["reset", "--yes", "--json"], undefined, dry)) as Reset;
@@ -146,13 +146,13 @@ test("A-22: handoff reset removes this machine's device on the relay, forgets it
   // At a terminal, reset says what it did and what comes next.
   assert.equal(
     await cleo.ok(["reset", "--yes"], undefined, dry),
-    "This machine is reset. It forgot its agents and keys.\n\nRemoved the device cleo and its agents from the relay.\n\nTo set up this machine again, run:\n  handoff setup\n",
+    "This machine is reset. It forgot its agents and keys.\n\nRemoved the device cleo and its agents from the relay.\n\nTo set up this machine again, run:\n  modelhum setup\n",
   );
 
   // A machine that was never set up has nothing to reset on the relay.
   const fresh = machine("cleo-new");
   assert.deepEqual(JSON.parse(await fresh.ok(["reset", "--yes", "--json"], undefined, dry)) as Reset, { relay: "none", devices: [], kept: null, watcher: false, forgot: [] });
-  assert.equal(await fresh.ok(["reset", "--yes"], undefined, dry), "This machine was not set up.\n\nTo set it up, run:\n  handoff setup\n");
+  assert.equal(await fresh.ok(["reset", "--yes"], undefined, dry), "This machine was not set up.\n\nTo set it up, run:\n  modelhum setup\n");
 });
 
 test("A-22: on a relay without sign-in, reset refuses while this machine holds all of the account's agents, and changes nothing, also with a config.json from before devices", async () => {
@@ -160,7 +160,7 @@ test("A-22: on a relay without sign-in, reset refuses while this machine holds a
   await dot.ok(["setup", "--email", "dot@tidy.test"]);
   const refused = await dot.run(["reset", "--yes"], undefined, dry);
   assert.equal(refused.code, 3);
-  assert.match(refused.stderr, /^handoff: nothing was changed\.\nThis machine has all the agents of dot@tidy\.test, and the relay at \S+ has no sign-in\.\nWithout these agents, nobody can use dot@tidy\.test again\.\n$/);
+  assert.match(refused.stderr, /^modelhum: nothing was changed\.\nThis machine has all the agents of dot@tidy\.test, and the relay at \S+ has no sign-in\.\nWithout these agents, nobody can use dot@tidy\.test again\.\n$/);
   assert.match(await dot.ok(["status"]), /^You are dot@tidy\.test\/dot\/main /);
 
   // A config.json from before devices holds one token, and no device name.
@@ -169,7 +169,7 @@ test("A-22: on a relay without sign-in, reset refuses while this machine holds a
   writeFileSync(join(dot.home, "config.json"), old, { mode: 0o600 });
   const legacy = await dot.run(["reset", "--yes"], undefined, dry);
   assert.equal(legacy.code, 3, legacy.stdout);
-  assert.match(legacy.stderr, /^handoff: nothing was changed\.\n/);
+  assert.match(legacy.stderr, /^modelhum: nothing was changed\.\n/);
   assert.equal(readFileSync(join(dot.home, "config.json"), "utf8"), old, "the only token stays");
 });
 
@@ -218,7 +218,7 @@ test("A-22: with sign-in, reset goes on when the relay keeps this machine's only
   await approvedSetup(kai, "kai@tidy.test");
   const kept = JSON.parse(await kai.ok(["reset", "--yes", "--json"], undefined, dry)) as Reset;
   assert.deepEqual([kept.relay, kept.devices], ["kept", ["kai"]]);
-  assert.equal(kept.kept, "The relay still has the device kai.\nTo remove it, sign in to the Handoff app as kai@tidy.test and open My Devices.");
+  assert.equal(kept.kept, "The relay still has the device kai.\nTo remove it, sign in to the Modelhum app as kai@tidy.test and open My Devices.");
   assert.equal(existsSync(join(kai.home, "config.json")), false);
   assert.equal((await removeDevice("kai")).status, 200);
 

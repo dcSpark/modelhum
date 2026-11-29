@@ -45,12 +45,12 @@ export const groupColors = {
 const STEPS = {
 	WriteDraft: "the agent writes the draft",
 	RewriteDraft: "the draft and its hash are rewritten",
-	OpenPage: "the agent runs handoff send",
+	OpenPage: "the agent runs modelhum send",
 	PersonClicksSend: "you approve the send",
 	AgentPostsSend: "the agent approves through the page link or a fake terminal",
 	ProcessSends: "the CLI sends",
 	ProcessDies: "the confirmation process dies",
-	ReportFailure: "handoff status reports the failed send",
+	ReportFailure: "modelhum status reports the failed send",
 };
 export function step(action, before, after) {
 	return STEPS[action] ?? action;

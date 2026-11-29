@@ -1,5 +1,5 @@
 ---
-title: "Hearing about a handoff, bug 8"
+title: "Hearing about a modelhum, bug 8"
 config:
   markdownAutoWrap: false
   state:
@@ -30,15 +30,15 @@ stateDiagram-v2
     state "Session busy" as s4
     state "Session idle, waiter armed" as s5
   }
-  state "No handoff yet: No session<br/>open" as s6
+  state "No modelhum yet: No session<br/>open" as s6
   state "On the relay, watcher<br/>crashed: No session open" as s7
   [*] --> s6
-  s6 --> s0 : 1. a colleague sends you a<br/>handoff
+  s6 --> s0 : 1. a colleague sends you a<br/>modelhum
   s0 --> s7 : 2. the watcher crashes
   s0 --> s2 : 4. you open a session
   s7 --> s0 : 3. the watcher restarts
   s2 --> s1 : 5. you send a prompt
-  s1 --> s4 : 6. the agent runs handoff<br/>inbox first
+  s1 --> s4 : 6. the agent runs modelhum<br/>inbox first
   s4 --> s5 : 7. the agent finishes its turn
   s0 --> s3 : with draft 2, you open a<br/>session
   class s6 group0Path

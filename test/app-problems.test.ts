@@ -7,7 +7,7 @@ import { eventually, findChrome, launch, type Browser } from "./browser.ts";
 import { BIN, BIN_ARGS, relayAndMachines } from "./harness.ts";
 
 const chrome = findChrome();
-const skip = process.env.HANDOFF_TEST_RELAY ? "needs the tests' own relay" : chrome === null ? "no Chrome on this machine" : !windowBuilt() ? "the window is not built: (cd app && npm ci && npm run build)" : false;
+const skip = process.env.MODELHUM_TEST_RELAY ? "needs the tests' own relay" : chrome === null ? "no Chrome on this machine" : !windowBuilt() ? "the window is not built: (cd app && npm ci && npm run build)" : false;
 
 const { machine } = relayAndMachines();
 let browser: Promise<Browser> | null = null;
@@ -29,7 +29,7 @@ test("a throw, a promise that nothing waits for, and an error in drawing reach t
   const problems: WindowProblem[] = [];
   browser ??= launch(chrome!);
   served ??= windowServer();
-  const env = machine("ana").env({ HANDOFF_BIN: [BIN, ...BIN_ARGS].join("\n") });
+  const env = machine("ana").env({ MODELHUM_BIN: [BIN, ...BIN_ARGS].join("\n") });
   const page = await (await browser).open((await served).page(env, "settings", null, { problems }), { width: 1040, height: 680 });
   await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), "the window", 60_000);
 

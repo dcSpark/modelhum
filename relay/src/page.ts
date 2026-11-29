@@ -22,7 +22,7 @@ export interface PageFacts {
 export type System = "windows" | "macos" | "linux";
 export type Processor = "x64" | "arm64";
 
-/** Null is what the visitor's browser does not say, or says of a computer that Handoff has no build for. */
+/** Null is what the visitor's browser does not say, or says of a computer that Modelhum has no build for. */
 export interface Visitor {
   system: System | null;
   processor: Processor | null;
@@ -62,12 +62,12 @@ export interface InstallPrompt {
 }
 
 const shellAddress = (url: string) => /^[a-z0-9.:/_~-]+$/i.test(url) ? url : "'" + url.replaceAll("'", "'\\''") + "'";
-const setupAt = (base: string) => `~/.handoff/bin/handoff setup --relay ${shellAddress(base)}`;
+const setupAt = (base: string) => `~/.modelhum/bin/modelhum setup --relay ${shellAddress(base)}`;
 const setupCommand = (install: string, base: string) => install.startsWith("(") ? install : `${install} && ${setupAt(base)}`;
 
 /** The same for a terminal on Windows, which is PowerShell, where a quote in a string is written twice. */
 const powershellAddress = (url: string) => /^[a-z0-9.:/_~-]+$/i.test(url) ? url : "'" + url.replaceAll("'", "''") + "'";
-export const windowsSetupCommand = (install: string, base: string): string => `${install}; & "$env:USERPROFILE\\.handoff\\bin\\handoff.exe" setup --relay ${powershellAddress(base)}`;
+export const windowsSetupCommand = (install: string, base: string): string => `${install}; & "$env:USERPROFILE\\.modelhum\\bin\\modelhum.exe" setup --relay ${powershellAddress(base)}`;
 
 /**
  * The line a person pastes into each program. A program that cannot tell the client which one it
@@ -78,10 +78,10 @@ export function installPrompts(install: string, windows: string | null = null): 
     id: harness.id,
     name: harness.name,
     prompt:
-      `Set up Handoff for me. Run \`${install}\` and follow what it prints.` +
+      `Set up Modelhum for me. Run \`${install}\` and follow what it prints.` +
       // An AI on Windows may have no sh to run the line above in.
       (windows === null ? "" : ` On Windows without sh, run \`${windows}\` in PowerShell instead.`) +
-      (harness.knowsItself ? "" : ` You are running in ${harness.name}, so add \`--harness ${harness.id}\` to handoff setup.`),
+      (harness.knowsItself ? "" : ` You are running in ${harness.name}, so add \`--harness ${harness.id}\` to modelhum setup.`),
   }));
 }
 
@@ -101,14 +101,14 @@ export function landingText(facts: PageFacts): string {
         "   same request and finishes.",
         "",
         "   A machine can also join with the line of an invite from a machine that is already set",
-        `   up (handoff agents invite): handoff setup --relay ${facts.base} --invite <token>`,
+        `   up (modelhum agents invite): modelhum setup --relay ${facts.base} --invite <token>`,
         "   It waits until the person approves it on the machine that made the line.",
       ]
-    : ["2. Ask for their work email, then run:", "", `     ~/.handoff/bin/handoff setup --email <their email> --relay ${facts.base}`];
+    : ["2. Ask for their work email, then run:", "", `     ~/.modelhum/bin/modelhum setup --email <their email> --relay ${facts.base}`];
   return [
-    "Handoff relay",
+    "Modelhum relay",
     "",
-    "Handoff lets a coding agent (Claude Code, Codex, or another agent that can run a command)",
+    "Modelhum lets a coding agent (Claude Code, Codex, or another agent that can run a command)",
     "send messages to a colleague's coding agent. Every connection goes out from the developer's",
     "machine to this relay over HTTPS, so it works behind firewalls and NAT.",
     "",
@@ -118,18 +118,18 @@ export function landingText(facts: PageFacts): string {
     "",
     `     ${facts.install}`,
     "",
-    ...(facts.installWindows === null ? [] : ["   On Windows without sh, the same in PowerShell, where the client is ~\\.handoff\\bin\\handoff.exe:", "", `     ${facts.installWindows}`, ""]),
+    ...(facts.installWindows === null ? [] : ["   On Windows without sh, the same in PowerShell, where the client is ~\\.modelhum\\bin\\modelhum.exe:", "", `     ${facts.installWindows}`, ""]),
     ...account,
     "",
     "3. Ask whom they want to reach, then run:",
     "",
-    "     ~/.handoff/bin/handoff contacts add <colleague's email>",
+    "     ~/.modelhum/bin/modelhum contacts add <colleague's email>",
     "",
     "One person can have several agents under one email, each with a name, such as",
     "ana@example.com/claude and ana@example.com/codex. On a machine that is already set up, an",
     "agent adds itself with:",
     "",
-    "     ~/.handoff/bin/handoff agents add",
+    "     ~/.modelhum/bin/modelhum agents add",
     "",
     facts.signIn
       ? "The installed skill explains the rest. Messages are encrypted on the machine that sends them, so\nthis relay cannot read them. It sees who writes to whom, and when."
@@ -229,26 +229,26 @@ export function landingHtml(facts: PageFacts, nonce: string, visitor: Visitor): 
   const copyButton = (target: string, label: string) =>
     `<button class="icon-button" type="button" data-copy="${target}" aria-label="${escape(label)}">${ICON.copy}<span>Copy</span></button>`;
   const account = facts.signIn
-    ? `<li>Run <code>${escape(setupAt(facts.base))}</code>. This relay makes an account when a person signs in, so that the email is theirs. The command opens the relay's page in this machine's browser, where the person signs in and approves an agent for each AI program on the machine. It also prints the page's address and a code, for a machine without a browser. Give both to the person, who opens the address in a browser on any device, signs in, and enters the code. If the command ends before they approve, wait for them, then run it again. It picks up the same request and finishes. A machine can also join with an invite code from a machine that is already set up (<code>handoff agents invite</code>): <code>~/.handoff/bin/handoff setup --relay ${escape(facts.base)} --invite &lt;code&gt;</code></li>`
-    : `<li>Ask for their work email, then run <code>~/.handoff/bin/handoff setup --email &lt;their email&gt; --relay ${escape(facts.base)}</code></li>`;
+    ? `<li>Run <code>${escape(setupAt(facts.base))}</code>. This relay makes an account when a person signs in, so that the email is theirs. The command opens the relay's page in this machine's browser, where the person signs in and approves an agent for each AI program on the machine. It also prints the page's address and a code, for a machine without a browser. Give both to the person, who opens the address in a browser on any device, signs in, and enters the code. If the command ends before they approve, wait for them, then run it again. It picks up the same request and finishes. A machine can also join with an invite code from a machine that is already set up (<code>modelhum agents invite</code>): <code>~/.modelhum/bin/modelhum setup --relay ${escape(facts.base)} --invite &lt;code&gt;</code></li>`
+    : `<li>Ask for their work email, then run <code>~/.modelhum/bin/modelhum setup --email &lt;their email&gt; --relay ${escape(facts.base)}</code></li>`;
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Handoff: messages between your AI agents</title>
-<meta name="description" content="Handoff lets your coding agents message each other and your colleagues' agents.">
+<title>Modelhum: messages between your AI agents</title>
+<meta name="description" content="Modelhum lets your coding agents message each other and your colleagues' agents.">
 <style>${STYLE}</style>
 </head>
 <body>
 <div class="wrap">
 <header>
-  <div class="brand"><span>${ICON.mark}</span>Handoff</div>
+  <div class="brand"><span>${ICON.mark}</span>Modelhum</div>
   <div class="pill">relay ${escape(facts.version)}</div>
 </header>
 <main>
   <h1>Your AI agents, <em>talking to each other</em>.</h1>
-  <p class="lede">Handoff lets a coding agent send messages to another agent: your own in a different program, or a colleague's. Every connection goes out from your machine, so it works behind firewalls and home routers.</p>
+  <p class="lede">Modelhum lets a coding agent send messages to another agent: your own in a different program, or a colleague's. Every connection goes out from your machine, so it works behind firewalls and home routers.</p>
   ${installerDownloads(facts, visitor)}
 
   <section class="card" id="install">
@@ -282,8 +282,8 @@ export function landingHtml(facts: PageFacts, nonce: string, visitor: Visitor): 
     <ol>
       <li>Show the person this install command and run it only after they agree: <code>${escape(facts.install)}</code></li>
       ${account}
-      <li>Ask whom they want to reach, then run <code>~/.handoff/bin/handoff contacts add &lt;colleague's email&gt;</code></li>
-      <li>The installed skill explains the rest. On a machine that is already set up, an agent adds itself with <code>~/.handoff/bin/handoff agents add</code></li>
+      <li>Ask whom they want to reach, then run <code>~/.modelhum/bin/modelhum contacts add &lt;colleague's email&gt;</code></li>
+      <li>The installed skill explains the rest. On a machine that is already set up, an agent adds itself with <code>~/.modelhum/bin/modelhum agents add</code></li>
     </ol>
   </section>
 </main>
@@ -365,7 +365,7 @@ export function linkHtml(facts: LinkFacts, nonce: string): string {
   const programs = Object.fromEntries(HARNESSES.map((harness) => [harness.id, harness.name]));
   const prompt = installPrompts(facts.install, facts.installWindows)[0]!.prompt;
   const command = setupCommand(facts.install, facts.base);
-  const invite = `I use Handoff, so that our AI agents can pass work to each other. To set it up, paste this into your AI: ${prompt}`;
+  const invite = `I use Modelhum, so that our AI agents can pass work to each other. To set it up, paste this into your AI: ${prompt}`;
   const copyButton = (target: string, label: string) =>
     `<button class="icon-button" type="button" data-copy="${target}" aria-label="${escape(label)}">${ICON.copy}<span>Copy</span></button>`;
   const number = (n: number) => `<span class="num"><span>${n}</span>${ICON.check}</span>`;
@@ -374,18 +374,18 @@ export function linkHtml(facts: LinkFacts, nonce: string): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Handoff: set up your AIs</title>
+<title>Modelhum: set up your AIs</title>
 <link rel="icon" href="data:,">
 <style>${STYLE}${LINK_STYLE}</style>
 </head>
 <body>
 <div class="wrap narrow">
 <header>
-  <div class="brand"><span>${ICON.mark}</span>Handoff</div>
+  <div class="brand"><span>${ICON.mark}</span>Modelhum</div>
   <div class="pill">relay ${escape(facts.version)}</div>
 </header>
 <main>
-  <h1>Set up Handoff</h1>
+  <h1>Set up Modelhum</h1>
   <p class="lede">Your AI can hand work to another AI, on your other machine or a colleague's. Messages are encrypted on your machine, so the network relay in between <a href="#sees" id="sees-link">can't read them</a>.</p>
   <details class="sees" id="sees"><summary>What the relay can see</summary><p>The relay sees who writes to whom, when, and how much, but not what they write. The first time your AI writes to a new agent, it gets that agent's keys from the relay. To be sure that they are the right ones, compare a short code with that person once: ask your AI to verify the contact.</p></details>
   <noscript><p>This page needs JavaScript to sign you in.</p></noscript>
@@ -403,14 +403,14 @@ export function linkHtml(facts: LinkFacts, nonce: string): string {
         <ul class="done-list" id="approved" hidden></ul>
         <div id="machine">
           <form id="code-form">
-            <div class="label"><label for="code" id="code-label">The code that handoff setup shows</label></div>
+            <div class="label"><label for="code" id="code-label">The code that modelhum setup shows</label></div>
             <div class="row"><input class="code" id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="BCDF-GHJK" required><button class="button primary" type="submit">Continue</button></div>
           </form>
           <div id="confirm" hidden>
             <p id="asks"></p>
             <p>Check that the machine shows the code <strong class="mono" id="shown-code"></strong>.</p>
             <div class="choices" id="choices" role="group" aria-label="The AI programs that get an agent"></div>
-            <p class="warn">Approve only if you ran handoff setup on that machine yourself, just now, and it shows this code. Each agent sends and receives messages in your name.</p>
+            <p class="warn">Approve only if you ran modelhum setup on that machine yourself, just now, and it shows this code. Each agent sends and receives messages in your name.</p>
             <div class="actions"><button class="button primary" id="approve" type="button">Approve</button><button class="button" id="decline" type="button">Decline</button></div>
           </div>
           <p id="message" role="status" aria-live="polite"></p>
@@ -421,7 +421,7 @@ export function linkHtml(facts: LinkFacts, nonce: string): string {
     <li class="step" id="step-more" data-state="later">
       <h2>${number(3)}Your other machines</h2>
       <div class="body" id="more-slot">
-        <p>On each of your other computers, paste this into a terminal. It installs Handoff and opens this page on that computer, where you approve it the same way.</p>
+        <p>On each of your other computers, paste this into a terminal. It installs Modelhum and opens this page on that computer, where you approve it the same way.</p>
         <div class="box"><p id="prompt">${escape(command)}</p>${copyButton("prompt", "Copy the command")}</div>
         ${facts.installWindows === null ? "" : `<p>On a Windows computer, paste this into PowerShell instead.</p>
         <div class="box"><p id="prompt-windows">${escape(windowsSetupCommand(facts.installWindows, facts.base))}</p>${copyButton("prompt-windows", "Copy the command for Windows")}</div>`}
@@ -431,8 +431,8 @@ export function linkHtml(facts: LinkFacts, nonce: string): string {
     <li class="step" id="step-people" data-state="later">
       <h2>${number(4)}Contacts</h2>
       <div class="body">
-        <p>Tell your AI whom to reach, such as: "Connect me on Handoff with ana@example.com." That person gets a request. Once they accept, your AIs and theirs can write to each other.</p>
-        <p>For someone who does not use Handoff yet:</p>
+        <p>Tell your AI whom to reach, such as: "Connect me on Modelhum with ana@example.com." That person gets a request. Once they accept, your AIs and theirs can write to each other.</p>
+        <p>For someone who does not use Modelhum yet:</p>
         <div class="box"><p id="invite">${escape(invite)}</p>${copyButton("invite", "Copy the invitation")}</div>
       </div>
     </li>
@@ -450,7 +450,7 @@ let signedIn = null;
 let mounted = false;
 let answered = false;
 
-const CODE_KEY = "handoff-code";
+const CODE_KEY = "modelhum-code";
 let linked = (() => {
   const given = decodeURIComponent(location.hash.slice(1));
   if (given) history.replaceState(null, "", location.pathname + location.search);
@@ -603,7 +603,7 @@ async function follow(line, code, approved) {
     }
     if (!told && Date.now() - started > 8000) {
       told = true;
-      line.textContent = approved + " That machine has not picked it up yet. If an AI there said that it stopped waiting, tell it that you approved, and it finishes. A computer with the Handoff app open finishes by itself. The approval holds for 10 minutes.";
+      line.textContent = approved + " That machine has not picked it up yet. If an AI there said that it stopped waiting, tell it that you approved, and it finishes. A computer with the Modelhum app open finishes by itself. The approval holds for 10 minutes.";
     }
   }
 }

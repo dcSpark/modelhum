@@ -11,7 +11,7 @@ use crate::place;
 fn toast(text: &str, section: &str) -> windows::core::Result<()> {
     let page = XmlDocument::new()?;
     page.LoadXml(&HSTRING::from(format!(
-        "<toast launch=\"{}://{section}\" activationType=\"protocol\"><visual><binding template=\"ToastGeneric\"><text>Handoff</text><text></text></binding></visual></toast>",
+        "<toast launch=\"{}://{section}\" activationType=\"protocol\"><visual><binding template=\"ToastGeneric\"><text>Modelhum</text><text></text></binding></visual></toast>",
         place::SCHEME
     )))?;
     // The text goes in as text, never as markup.

@@ -1,8 +1,8 @@
-// `handoff reset` puts this machine back to how the installer left it (rule A-22). Restore to
-// factory settings in the Handoff app runs it, then signs the person out and shows the setup
+// `modelhum reset` puts this machine back to how the installer left it (rule A-22). Restore to
+// factory settings in the Modelhum app runs it, then signs the person out and shows the setup
 // screen again.
 //
-//   handoff reset --yes [--json]
+//   modelhum reset --yes [--json]
 //     { "relay": "removed" | "gone" | "kept" | "none", "devices": ["studio"], "kept": string | null,
 //       "watcher": boolean, "forgot": ["config.json", …] }
 //
@@ -32,7 +32,7 @@ import { serviceInstalled, stopService } from "./notices.ts";
  */
 const SETUP_STATE = ["config.json", "keys.json", "channels.json", "channels.lock", "opened.json", "opened.lock", "link.json", "invites.json", "answered.json", "join.json", "watch.json", "relay-check.json", "active-session", "sessions", "deleted.json", "deleted.lock"];
 
-const WHAT = "handoff reset removes this machine's device and its agents from the relay.\nThis machine then forgets its agents, keys and channels.\nThe client and the Handoff app stay.";
+const WHAT = "modelhum reset removes this machine's device and its agents from the relay.\nThis machine then forgets its agents, keys and channels.\nThe client and the Modelhum app stay.";
 
 type Removal = { relay: "removed" | "gone" | "kept"; devices: string[]; kept: string | null };
 
@@ -59,7 +59,7 @@ async function keptForThePerson(stored: Stored, devices: string[]): Promise<Remo
   return {
     relay: "kept",
     devices,
-    kept: `The relay still has the ${devices.length === 1 ? "device" : "devices"} ${named}.\nTo remove ${devices.length === 1 ? "it" : "them"}, sign in to the Handoff app as ${stored.email} and open My Devices.`,
+    kept: `The relay still has the ${devices.length === 1 ? "device" : "devices"} ${named}.\nTo remove ${devices.length === 1 ? "it" : "them"}, sign in to the Modelhum app as ${stored.email} and open My Devices.`,
   };
 }
 
@@ -87,11 +87,11 @@ async function removeDevices(stored: Stored): Promise<Removal> {
 
 export async function reset(args: Args): Promise<void> {
   only(args, ["yes", "json"]);
-  if (args.positional.length > 0) throw new Exit(EXIT.usage, "usage: handoff reset --yes [--json]");
+  if (args.positional.length > 0) throw new Exit(EXIT.usage, "usage: modelhum reset --yes [--json]");
   if (markedBy() !== null || harness() !== null) {
-    throw new Exit(EXIT.refused, "an AI cannot run handoff reset.\nThe person runs it in a terminal, or uses Restore to factory settings in the Handoff app.");
+    throw new Exit(EXIT.refused, "an AI cannot run modelhum reset.\nThe person runs it in a terminal, or uses Restore to factory settings in the Modelhum app.");
   }
-  if (flag(args, "yes") !== "true") throw new Exit(EXIT.usage, `${WHAT}\n\nTo continue, run:\n  handoff reset --yes`);
+  if (flag(args, "yes") !== "true") throw new Exit(EXIT.usage, `${WHAT}\n\nTo continue, run:\n  modelhum reset --yes`);
   const json = flag(args, "json") === "true";
 
   const done = await locked(async () => {
@@ -104,10 +104,10 @@ export async function reset(args: Args): Promise<void> {
   });
 
   if (json) return out(JSON.stringify(done, null, 2));
-  if (done.forgot.length === 0) return out("This machine was not set up.\n\nTo set it up, run:\n  handoff setup");
+  if (done.forgot.length === 0) return out("This machine was not set up.\n\nTo set it up, run:\n  modelhum setup");
   out("This machine is reset. It forgot its agents and keys.\n");
   if (done.relay === "removed") out(`Removed the device ${done.devices.join(" and ")} and its agents from the relay.\n`);
   else if (done.relay === "gone") out("The relay no longer had this machine's agents.\n");
   else if (done.kept) out(`${done.kept}\n`);
-  out("To set up this machine again, run:\n  handoff setup");
+  out("To set up this machine again, run:\n  modelhum setup");
 }

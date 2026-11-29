@@ -5,14 +5,14 @@
   <!-- What the build adds to the app's Info.plist on macOS. The app starts in the menu bar, with
        no place in the Dock, which is also how it shows a notification. It takes a place in the
        Dock by itself for as long as its window is open (in_the_dock in src/main.rs). Addresses
-       that start with io.dcspark.handoff:// open it, which is how a sign-in service comes back.
+       that start with io.dcspark.modelhum:// open it, which is how a sign-in service comes back.
        A relay on this computer, as a developer runs one, is reached without TLS. -->
   <key>LSUIElement</key><true/>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>
-      <key>CFBundleURLName</key><string>io.dcspark.handoff.callback</string>
-      <key>CFBundleURLSchemes</key><array><string>io.dcspark.handoff</string></array>
+      <key>CFBundleURLName</key><string>io.dcspark.modelhum.callback</string>
+      <key>CFBundleURLSchemes</key><array><string>io.dcspark.modelhum</string></array>
     </dict>
   </array>
   <key>NSAppTransportSecurity</key>

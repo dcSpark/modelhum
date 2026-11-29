@@ -1,5 +1,5 @@
 ---
-title: "Hearing about a handoff, draft 2"
+title: "Hearing about a modelhum, draft 2"
 config:
   markdownAutoWrap: false
   state:
@@ -23,21 +23,21 @@ stateDiagram-v2
   class legendGroup3 group3
   state "At the same time" as regions {
     [*] --> r0s0
-    state "No handoff yet" as r0s0
-    state "No handoff yet, watcher<br/>crashed" as r0s1
+    state "No modelhum yet" as r0s0
+    state "No modelhum yet, watcher<br/>crashed" as r0s1
     state "On the relay" as r0s2
     state "On the relay, watcher<br/>crashed" as r0s3
     state "Read" as r0s4
     state "Stored and announced" as r0s5
-    r0s0 --> r0s2 : a colleague sends you a<br/>handoff
+    r0s0 --> r0s2 : a colleague sends you a<br/>modelhum
     r0s0 --> r0s1 : the watcher crashes
-    r0s1 --> r0s3 : a colleague sends you a<br/>handoff
+    r0s1 --> r0s3 : a colleague sends you a<br/>modelhum
     r0s1 --> r0s0 : the watcher restarts
-    r0s2 --> r0s5 : the agent runs handoff inbox,<br/>which stores and announces it<br/>[when Session busy]
+    r0s2 --> r0s5 : the agent runs modelhum inbox,<br/>which stores and announces it<br/>[when Session busy]
     %% when r1s1
     r0s2 --> r0s3 : the watcher crashes
     r0s2 --> r0s5 : the watcher stores and<br/>announces it
-    r0s3 --> r0s5 : the agent runs handoff inbox,<br/>which stores and announces it<br/>[when Session busy]
+    r0s3 --> r0s5 : the agent runs modelhum inbox,<br/>which stores and announces it<br/>[when Session busy]
     %% when r1s1
     r0s3 --> r0s2 : the watcher restarts
     r0s5 --> r0s4 : you read it in another session

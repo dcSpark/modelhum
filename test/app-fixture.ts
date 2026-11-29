@@ -10,7 +10,7 @@ import { eventually, findChrome, launch } from "./browser.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { BIN, BIN_ARGS, messageId, PROTOCOL_HEADER, threadId } from "./harness.ts";
 
-const root = mkdtempSync(join(tmpdir(), "handoff-app-"));
+const root = mkdtempSync(join(tmpdir(), "modelhum-app-"));
 const sql = sqliteSql(join(root, "relay.db"));
 
 const before = serve({ sql });
@@ -39,22 +39,22 @@ function machine(device: string) {
   const env = {
     PATH: process.env.PATH,
     HOME: userHome,
-    HANDOFF_HOME: home,
-    HANDOFF_DEVICE: device,
-    HANDOFF_RELAY: address,
-    HANDOFF_OPEN_FILE: join(root, `${device}-asked.log`),
-    HANDOFF_NOTIFY_LOG: join(root, `${device}-notifications.log`),
+    MODELHUM_HOME: home,
+    MODELHUM_DEVICE: device,
+    MODELHUM_RELAY: address,
+    MODELHUM_OPEN_FILE: join(root, `${device}-asked.log`),
+    MODELHUM_NOTIFY_LOG: join(root, `${device}-notifications.log`),
     // A send starts the watcher as a service of the person's own login session, under the name
     // that their real watcher has, so the fixture only writes its definition, as test/harness.ts does.
-    HANDOFF_SERVICE_DRY_RUN: "1",
-    HANDOFF_AUTO_UPDATE: "off",
-    HANDOFF_SENTRY_DSN: "off",
+    MODELHUM_SERVICE_DRY_RUN: "1",
+    MODELHUM_AUTO_UPDATE: "off",
+    MODELHUM_SENTRY_DSN: "off",
     NODE_NO_WARNINGS: "1",
   };
   const run = (agent: string | null, args: string[], stdin = "", extra: Record<string, string> = {}, cwd?: string): Promise<string> =>
     new Promise((resolve, reject) => {
       const child = execFile(BIN, [...BIN_ARGS, ...(agent ? ["--as", agent] : []), ...args], { cwd, env: { ...env, ...extra } as NodeJS.ProcessEnv, encoding: "utf8" }, (error, out, err) =>
-        error ? reject(new Error(`handoff ${args.join(" ")} on ${device}: ${err}${out}`)) : resolve(out),
+        error ? reject(new Error(`modelhum ${args.join(" ")} on ${device}: ${err}${out}`)) : resolve(out),
       );
       child.stdin!.end(stdin);
     });
@@ -129,7 +129,7 @@ const sessionFolder = (folder: string) => {
   mkdirSync(at, { recursive: true });
   return at;
 };
-const connectLine = /\n {2}handoff connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n/;
+const connectLine = /\n {2}modelhum connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n/;
 await pause();
 const review = await studio.run(null, ["send", "--to", "codex", "--title", "Review the retry worker"], "Please review the retry worker in billing/retry.ts before the flag goes on for the first tenant.", claudeSession("review"), sessionFolder("billing"));
 const [, channelAt, channelId] = connectLine.exec(review)!;
@@ -149,7 +149,7 @@ if (folder === undefined) {
   // The window as Ana has it on her computer, drawn in headless Chrome with a stand-in for the program around it.
   const chrome = findChrome();
   if (chrome === null || !windowBuilt()) {
-    console.error(chrome === null ? "the pictures need Chrome, and found none (HANDOFF_CHROME names it)" : "the pictures need the window built: npm run build, in app");
+    console.error(chrome === null ? "the pictures need Chrome, and found none (MODELHUM_CHROME names it)" : "the pictures need the window built: npm run build, in app");
     process.exit(1);
   }
   mkdirSync(folder, { recursive: true });
@@ -159,7 +159,7 @@ if (folder === undefined) {
   const browser = await launch(chrome);
   const served = await windowServer();
   const size = { width: 1040, height: 680 };
-  const asAna = { ...studio.env, HANDOFF_APP_PERSON_TOKEN: ana.token, HANDOFF_BIN: bin };
+  const asAna = { ...studio.env, MODELHUM_APP_PERSON_TOKEN: ana.token, MODELHUM_BIN: bin };
   const ready = (page: Awaited<ReturnType<typeof browser.open>>) => eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), "the window", 60_000);
   const save = async (page: Awaited<ReturnType<typeof browser.open>>, name: string) => {
     await new Promise((resolve) => setTimeout(resolve, 200));
@@ -184,11 +184,11 @@ if (folder === undefined) {
   await eventually(() => addAI.run<boolean>(`document.body.textContent.includes("--join hi_")`), "the line with its code");
   await save(addAI, "add-an-ai");
   // A computer that is not set up, signed in, with its request on show to approve.
-  const setup = await browser.open(served.page({ ...fresh.env, HANDOFF_APP_PERSON_TOKEN: person("ana@example.com", "Ana Pérez"), HANDOFF_BIN: bin }, null, ["set-up-here"]), size);
+  const setup = await browser.open(served.page({ ...fresh.env, MODELHUM_APP_PERSON_TOKEN: person("ana@example.com", "Ana Pérez"), MODELHUM_BIN: bin }, null, ["set-up-here"]), size);
   await ready(setup);
   await save(setup, "setup");
   // The app's own sign-in screen, with a stand-in for the sign-in service.
-  const signIn = await browser.open(served.page({ ...machine("guest").env, HANDOFF_BIN: bin }, null, null, { clerk: fakeClerk(), builtInRelay: address }, "window"), size);
+  const signIn = await browser.open(served.page({ ...machine("guest").env, MODELHUM_BIN: bin }, null, null, { clerk: fakeClerk(), builtInRelay: address }, "window"), size);
   await ready(signIn);
   await signIn.run(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Sign in").click()`);
   await save(signIn, "sign-in");

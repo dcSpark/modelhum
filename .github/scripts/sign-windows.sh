@@ -36,5 +36,5 @@ java -jar "$work/jsign.jar" \
   --certfile "$work/certificate.pem" \
   --tsmode RFC3161 \
   --tsaurl http://timestamp.globalsign.com/tsa/r6advanced1 \
-  --name Handoff \
+  --name Modelhum \
   "$@"

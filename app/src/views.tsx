@@ -59,7 +59,7 @@ export function Root() {
       )}
       {state.signingIn && <SignInSheet />}
       {state.feedback !== null && <FeedbackSheet form={state.feedback} />}
-      {state.problem !== null && state.loaded && <Question title="Handoff could not do that" text={state.problem} close={() => model.set({ problem: null })} />}
+      {state.problem !== null && state.loaded && <Question title="Modelhum could not do that" text={state.problem} close={() => model.set({ problem: null })} />}
       {state.notice !== null && <Question title="One more step" text={state.notice} close={() => void model.closeNotice()} />}
     </>
   );
@@ -102,7 +102,7 @@ function Sidebar() {
     <nav className="sidebar">
       <div className="brand">
         <BrandMark />
-        Handoff
+        Modelhum
       </div>
       {SECTIONS.map((section) => (
         // The FAQ is not in the list, so Welcome, which opens it, stays lit.
@@ -151,7 +151,7 @@ function Onboarding() {
         <BrandMark size={40} />
         <div className="column" style={{ gap: 6, paddingBottom: 4 }}>
           <h1 className="display" style={{ fontSize: 26 }}>
-            Set up Handoff
+            Set up Modelhum
           </h1>
           <span className="secondary">
             Your AI can hand work to another AI, on your other computer or a colleague's. Messages are encrypted on {here(model.platform)}, so the relay in between can't read them.
@@ -181,7 +181,7 @@ function StepCard({ number, step, state }: { number: number; step: OnboardingSte
         if (state === "done") return line(app.email ? `Signed in as ${app.email}.` : "Signed in.");
         return (
           <>
-            {line("Sign in with your work email. Handoff knows you by it.")}
+            {line("Sign in with your work email. Modelhum knows you by it.")}
             {model.canSignIn ? (
               <button type="button" className="button start" onClick={() => model.set({ signingIn: true })}>
                 Sign in
@@ -205,7 +205,7 @@ function StepCard({ number, step, state }: { number: number; step: OnboardingSte
         if (state === "later") return line(`Once ${here(platform)} is set up, connect with the people you work with.`);
         return (
           <>
-            {line('Tell your AI whom to reach, such as: "Connect me on Handoff with ana@example.com." Or send them a request here.')}
+            {line('Tell your AI whom to reach, such as: "Connect me on Modelhum with ana@example.com." Or send them a request here.')}
             <ConnectField />
           </>
         );
@@ -261,7 +261,7 @@ function Devices() {
           </button>
         </div>
         {state.joins.length > 0 && <JoinsCard />}
-        {state.joinsProblem !== null && <span className="small tertiary as-written">Handoff could not list the computers that ask to join: {state.joinsProblem}</span>}
+        {state.joinsProblem !== null && <span className="small tertiary as-written">Modelhum could not list the computers that ask to join: {state.joinsProblem}</span>}
         {state.approvedElsewhere !== null && (
           <div className="told">
             <span className="secondary">{state.approvedElsewhere}</span>
@@ -509,7 +509,7 @@ function AddDeviceSheet() {
           <SheetStep number={1} title="Run this in a terminal on the other computer" current>
             <SetupCommand install={install} oneLine />
             <span className="tertiary" style={{ fontSize: 12 }}>
-              It installs Handoff and opens a page on that computer, where you approve it.
+              It installs Modelhum and opens a page on that computer, where you approve it.
             </span>
           </SheetStep>
           <SheetStep number={2} title="No browser on it, as over SSH? Enter the code it shows.">
@@ -524,7 +524,7 @@ function AddDeviceSheet() {
 }
 
 /**
- * Adding an AI to the computer on show: one line to paste into any AI that Handoff knows, on this
+ * Adding an AI to the computer on show: one line to paste into any AI that Modelhum knows, on this
  * computer or another one, and on this computer the AIs installed here that one click connects.
  */
 /** The computers that ask to join with a line from Add an AI, each with what the person can do about it here (rule A-13). */
@@ -633,7 +633,7 @@ function AddAISheet() {
         Add an AI
       </h2>
       <span className="secondary">
-        Paste this into the AI, on {name} or another computer. It installs Handoff and gives the AI its own address{state.email ? ` under ${state.email}` : ""}. A computer that is not one of yours yet asks to join, and you approve it here, in My Devices.
+        Paste this into the AI, on {name} or another computer. It installs Modelhum and gives the AI its own address{state.email ? ` under ${state.email}` : ""}. A computer that is not one of yours yet asks to join, and you approve it here, in My Devices.
       </span>
       <WorksWith />
       {!model.hasAgentHere && (
@@ -970,7 +970,7 @@ function ThisComputerSetup() {
     return (
       <>
         <span className="secondary">
-          Handoff's command-line client is not on {here(platform)} yet. Install it in a terminal, then set {here(platform)} up here.
+          Modelhum's command-line client is not on {here(platform)} yet. Install it in a terminal, then set {here(platform)} up here.
         </span>
         {state.config?.install && <CopyBox text={state.config.install.command} />}
       </>
@@ -1009,7 +1009,7 @@ function ThisComputerSetup() {
     return (
       <>
         <span className="secondary">
-          {found.length === 0 ? `No AI was found on ${here(platform)}. Setting it up gives it one agent, and an AI you install later shows up here.` : `Handoff found ${spoken(found)} on ${here(platform)}. Each AI you approve gets its own address.`}
+          {found.length === 0 ? `No AI was found on ${here(platform)}. Setting it up gives it one agent, and an AI you install later shows up here.` : `Modelhum found ${spoken(found)} on ${here(platform)}. Each AI you approve gets its own address.`}
         </span>
         <button type="button" className="button start" onClick={() => void model.setUpHere()}>
           Set up {here(platform)}
@@ -1080,7 +1080,7 @@ function AddComputer() {
   if (!install) return <span className="tertiary">The relay could not be reached, so the line for another computer is not shown.</span>;
   return (
     <>
-      <span className="secondary">On each of your other computers, paste this into a terminal. It installs Handoff and opens a page on that computer, where you approve it.</span>
+      <span className="secondary">On each of your other computers, paste this into a terminal. It installs Modelhum and opens a page on that computer, where you approve it.</span>
       <SetupCommand install={install} />
       <span className="secondary">A computer without a browser, as over SSH, shows a code instead. Enter it here to approve that computer.</span>
       {pending && !pending.thisComputer ? (
@@ -1164,7 +1164,7 @@ function Settings() {
     <Page title="Settings">
       {state.clientProblem && (
         <Card>
-          <span className="label">The handoff client gave no answer</span>
+          <span className="label">The modelhum client gave no answer</span>
           <span className="warn">{problemText(state.clientProblem, platform)}</span>
         </Card>
       )}
@@ -1185,7 +1185,7 @@ function Settings() {
             )}
           </div>
         ) : (
-          <span className="secondary">Handoff is not set up on {here(platform)} yet.</span>
+          <span className="secondary">Modelhum is not set up on {here(platform)} yet.</span>
         )}
         {!state.signedIn && model.canSignIn && (
           <button type="button" className="button start" style={{ alignSelf: "flex-start" }} onClick={() => model.set({ signingIn: true })}>
@@ -1224,17 +1224,17 @@ function Settings() {
           ))}
         {state.noticesOff && status?.watcher.service === true && (
           <div className="row">
-            <span className="warn">Notifications for Handoff are switched off in the system's settings, so a new message shows only as a number in the tray.</span>
+            <span className="warn">Notifications for Modelhum are switched off in the system's settings, so a new message shows only as a number in the tray.</span>
             <span className="spacer" />
             <button type="button" className="button quiet" onClick={() => void model.backend.openNoticeSettings()}>
               Open the settings
             </button>
           </div>
         )}
-        <Switch label="Open Handoff at login" on={status?.menu.atLogin ?? false} change={(on) => void model.setOpenAtLogin(on)} />
+        <Switch label="Open Modelhum at login" on={status?.menu.atLogin ?? false} change={(on) => void model.setOpenAtLogin(on)} />
         {state.loginItemOff && status?.menu.atLogin === true && (
           <div className="row">
-            <span className="warn">Handoff is switched off in Login Items in System Settings, so it does not open at login. Switch it on there, under Allow in the Background.</span>
+            <span className="warn">Modelhum is switched off in Login Items in System Settings, so it does not open at login. Switch it on there, under Allow in the Background.</span>
             <span className="spacer" />
             <button type="button" className="button quiet" onClick={() => void model.backend.openLoginItems()}>
               Open Login Items
@@ -1253,7 +1253,7 @@ function Settings() {
 
       <Card>
         <span className="label">Logs</span>
-        <span className="secondary">When something goes wrong, export a report for whoever helps you. It says what Handoff on {here(platform)} did, and has none of your messages, tokens or keys.</span>
+        <span className="secondary">When something goes wrong, export a report for whoever helps you. It says what Modelhum on {here(platform)} did, and has none of your messages, tokens or keys.</span>
         <div className="row">
           {state.exportedLogs !== null && (
             <MiddleCut className="mono select" title={state.exportedLogs} text={state.exportedLogs} />
@@ -1277,22 +1277,22 @@ function Settings() {
             <>
               <span className="secondary">
                 {!status.analytics.on
-                  ? `Handoff sends no error reports, timings or log lines from ${here(platform)}.`
+                  ? `Modelhum sends no error reports, timings or log lines from ${here(platform)}.`
                   : status.analytics.sends
-                    ? "Handoff sends error reports, timings and log lines to its makers, through Sentry in the United States."
-                    : `The handoff client on ${here(platform)} has no address for Sentry, so it sends no error reports, timings or log lines.`}
+                    ? "Modelhum sends error reports, timings and log lines to its makers, through Sentry in the United States."
+                    : `The modelhum client on ${here(platform)} has no address for Sentry, so it sends no error reports, timings or log lines.`}
               </span>
               <Switch label={`Send analytics from ${here(platform)}`} on={status.analytics.on} change={(on) => void model.setAnalytics(on)} />
             </>
           ) : (
-            <span className="secondary">The handoff client on {here(platform)} is too old for this setting. To change it, update Handoff.</span>
+            <span className="secondary">The modelhum client on {here(platform)} is too old for this setting. To change it, update Modelhum.</span>
           )}
         </Card>
       )}
 
       <Card>
         <span className="label">Feedback</span>
-        <FeedbackOffer lead="Write to the makers of Handoff about a problem or an idea." />
+        <FeedbackOffer lead="Write to the makers of Modelhum about a problem or an idea." />
       </Card>
 
       <Card>
@@ -1337,21 +1337,21 @@ function UpdateLine({ state, mine }: { state: UpdateState; mine: string }) {
   const { model } = useModel();
   switch (state.kind) {
     case "unknown":
-      return <span className="secondary">Handoff {mine}</span>;
+      return <span className="secondary">Modelhum {mine}</span>;
     case "checking":
-      return <span className="secondary">Handoff {mine}. Looking for a newer release…</span>;
+      return <span className="secondary">Modelhum {mine}. Looking for a newer release…</span>;
     case "current":
-      return <span className="secondary">{state.latest === mine ? `Handoff ${mine} is the latest release.` : `Handoff ${mine}. The latest release is ${state.latest}, so there is nothing to update.`}</span>;
+      return <span className="secondary">{state.latest === mine ? `Modelhum ${mine} is the latest release.` : `Modelhum ${mine}. The latest release is ${state.latest}, so there is nothing to update.`}</span>;
     case "available":
       return (
         <span>
-          Handoff {state.latest} is out. {here(model.platform, true)} has {mine}.
+          Modelhum {state.latest} is out. {here(model.platform, true)} has {mine}.
         </span>
       );
     case "installing":
-      return <span className="secondary">Installing Handoff {state.latest}. The app reopens when it is done.</span>;
+      return <span className="secondary">Installing Modelhum {state.latest}. The app reopens when it is done.</span>;
     case "installed":
-      return <span className="secondary">Handoff {state.latest} is installed. Reopening…</span>;
+      return <span className="secondary">Modelhum {state.latest} is installed. Reopening…</span>;
     case "failed":
       return <span className="warn select">{state.why}</span>;
   }

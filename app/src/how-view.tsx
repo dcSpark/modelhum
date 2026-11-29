@@ -12,7 +12,7 @@ import "./how.css";
 /** A line in a chat. `earlier` is one from before this step, drawn without the step's highlight. */
 type Line = ({ who: "you" | "ai" | "note"; body: ReactNode } | { who: "notice"; title: ReactNode; text?: ReactNode }) & { earlier?: boolean };
 
-/** The one screen of a step: an AI chat, a page in the browser, or the Handoff app, on a computer. */
+/** The one screen of a step: an AI chat, a page in the browser, or the Modelhum app, on a computer. */
 type Screen =
   | { kind: "chat"; place: string; program: string; session?: string; lines: Line[] }
   | { kind: "browser"; place: string; page: ReactNode }
@@ -29,7 +29,7 @@ interface Step {
   result: ReactNode;
 }
 
-/** The AI that the person picks: the one on this computer in Set up Handoff, the laptop's in Add your other computer. */
+/** The AI that the person picks: the one on this computer in Set up Modelhum, the laptop's in Add your other computer. */
 type PickerKey = "here" | "laptop";
 
 interface Guide {
@@ -150,7 +150,7 @@ const glyph = (path: ReactNode) => (
   </svg>
 );
 
-/** Codex runs Handoff only in a thread with Full access (docs/reference.md, "Codex and its sandbox"). */
+/** Codex runs Modelhum only in a thread with Full access (docs/reference.md, "Codex and its sandbox"). */
 const fullAccess = (program: string) => (program === "codex" ? " Use a Codex thread with Full access." : "");
 
 function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
@@ -159,12 +159,12 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
   const mine = `this ${f.computer}`;
   const yours = `Your ${f.computer}`;
   const laptop = "Your laptop";
-  const channelLine = `handoff connect-to-channel ${f.me}/${f.device}/claude thr_01JD8Q3W7KX4…`;
+  const channelLine = `modelhum connect-to-channel ${f.me}/${f.device}/claude thr_01JD8Q3W7KX4…`;
   const them = nameOf(f.contact);
   const theirs = `${them}'s computer`;
   const theirAddress = `${f.contact}/${deviceOf(f.contact)}/codex`;
   const seen = f.programs.length > 0 ? f.programs : ["claude", "codex"];
-  const installed = (where: string): Line[] => [ai(`This downloads and installs Handoff on ${where}. Run it?`), you("Yes")];
+  const installed = (where: string): Line[] => [ai(`This downloads and installs Modelhum on ${where}. Run it?`), you("Yes")];
   const createChannel: Line[] = [
     you("/create-channel-here"),
     ai(
@@ -184,8 +184,8 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
   );
   return [
     {
-      name: "Set up Handoff",
-      about: "Put Handoff on a computer, with one line that you paste into your AI.",
+      name: "Set up Modelhum",
+      about: "Put Modelhum on a computer, with one line that you paste into your AI.",
       icon: glyph(<path d="M12 3.5v11m-4.5-4.5 4.5 4.5 4.5-4.5M4.5 19.5h15" />),
       picker: "here",
       steps: [
@@ -197,8 +197,8 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
             </>
           ),
           paste: { kind: "install" },
-          screen: { kind: "chat", place: yours, program: mac, lines: [you(f.installLine(mac) ?? "Set up Handoff for me."), ...installed("this computer")] },
-          result: "Your AI installs Handoff and opens your browser.",
+          screen: { kind: "chat", place: yours, program: mac, lines: [you(f.installLine(mac) ?? "Set up Modelhum for me."), ...installed("this computer")] },
+          result: "Your AI installs Modelhum and opens your browser.",
         },
         {
           label: "Sign in",
@@ -208,15 +208,15 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
         },
         {
           label: "Approve",
-          say: "Untick any AI that may not use Handoff. Then click Approve.",
+          say: "Untick any AI that may not use Modelhum. Then click Approve.",
           screen: { kind: "browser", place: yours, page: <ApprovePage owner={f.me} device={f.device} programs={[...new Set([mac, ...seen])]} /> },
-          result: "Your AI says that Handoff is ready. If it stopped waiting, tell it that you approved.",
+          result: "Your AI says that Modelhum is ready. If it stopped waiting, tell it that you approved.",
         },
         {
           label: "If you use Codex",
           say: CODEX_HOOK_REVIEW,
           screen: { kind: "chat", place: yours, program: "codex", lines: [note("Review hooks")] },
-          result: "Codex hears about new messages. Use Handoff in a Codex thread with Full access.",
+          result: "Codex hears about new messages. Use Modelhum in a Codex thread with Full access.",
         },
         {
           label: "Ready",
@@ -225,7 +225,7 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
             kind: "chat",
             place: yours,
             program: mac,
-            lines: [earlier(ai(`Installed. Sign in and approve ${mine} in your browser.`)), earlier(note("Waiting for you to approve…")), ai(`Ready. ${programName(mac)} on ${mine} is on Handoff. Who do you want to reach?`)],
+            lines: [earlier(ai(`Installed. Sign in and approve ${mine} in your browser.`)), earlier(note("Waiting for you to approve…")), ai(`Ready. ${programName(mac)} on ${mine} is on Modelhum. Who do you want to reach?`)],
           },
           result: "Next, link two AIs or add a contact.",
         },
@@ -301,14 +301,14 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
             </>
           ),
           paste: { kind: "install" },
-          screen: { kind: "chat", place: laptop, program: lap, lines: [you(f.installLine(lap) ?? "Set up Handoff for me."), ...installed("this laptop")] },
+          screen: { kind: "chat", place: laptop, program: lap, lines: [you(f.installLine(lap) ?? "Set up Modelhum for me."), ...installed("this laptop")] },
           result: "Your laptop's browser opens.",
         },
         {
           label: "Approve the laptop",
           say: "In the laptop's browser, sign in. Then click Approve.",
           screen: { kind: "browser", place: laptop, page: <ApprovePage owner={f.me} device="laptop" programs={[lap]} /> },
-          result: "Your laptop is on Handoff. If you use Codex there, follow the hook review step in Set up Handoff on your laptop.",
+          result: "Your laptop is on Modelhum. If you use Codex there, follow the hook review step in Set up Modelhum on your laptop.",
         },
         {
           label: "Open a channel",
@@ -334,25 +334,25 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
         {
           label: "Ask your AI",
           say: "Type their email. Then copy this to your AI.",
-          paste: { kind: "email", sentence: (email) => `Connect me on Handoff with ${email}.` },
+          paste: { kind: "email", sentence: (email) => `Connect me on Modelhum with ${email}.` },
           screen: {
             kind: "chat",
             place: yours,
             program: "claude",
-            lines: [you(`Connect me on Handoff with ${f.contact}.`), ai(`I sent ${them} a request. You can send messages when they accept. If ${them} does not use Handoff yet, send them the setup line.`)],
+            lines: [you(`Connect me on Modelhum with ${f.contact}.`), ai(`I sent ${them} a request. You can send messages when they accept. If ${them} does not use Modelhum yet, send them the setup line.`)],
           },
           result: `Your AI sends ${them} a request.`,
         },
         {
-          label: "No Handoff yet?",
-          say: `If ${them} does not have Handoff, send them this line. They paste it into their AI.`,
+          label: "No Modelhum yet?",
+          say: `If ${them} does not have Modelhum, send them this line. They paste it into their AI.`,
           paste: { kind: "install" },
-          screen: { kind: "chat", place: theirs, program: "codex", lines: [you(f.installLine("claude") ?? "Set up Handoff for me."), ...installed("this computer")] },
-          result: `${them}'s AI sets up Handoff. Then ${them} sees your request.`,
+          screen: { kind: "chat", place: theirs, program: "codex", lines: [you(f.installLine("claude") ?? "Set up Modelhum for me."), ...installed("this computer")] },
+          result: `${them}'s AI sets up Modelhum. Then ${them} sees your request.`,
         },
         {
           label: "They accept",
-          say: `${them} accepts your request, in the Handoff app or when they tell their AI.`,
+          say: `${them} accepts your request, in the Modelhum app or when they tell their AI.`,
           screen: { kind: "app", place: theirs, section: "Contacts", page: <PersonCard email={f.me} /> },
           result: `Your AIs and ${them}'s can send messages.`,
         },
@@ -413,7 +413,7 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
             place: theirs,
             program: "codex",
             lines: [
-              notice(`1 new message from "${f.me}/${f.device}/claude"`, "Connect an AI session to it in Handoff"),
+              notice(`1 new message from "${f.me}/${f.device}/claude"`, "Connect an AI session to it in Modelhum"),
               you(`Take ${f.first}'s message.`),
               ai(`I connected to ${f.first}'s channel. It is the backfill migration. 2024 is skipped on purpose. The retry test is still to do. Do you want me to do it?`),
             ],
@@ -460,7 +460,7 @@ function ScreenView({ screen }: { screen: Screen }) {
               <div key={index} className={`how-line notice ${now}`}>
                 <BrandMark size={22} />
                 <div>
-                  <div className="tertiary small">Handoff</div>
+                  <div className="tertiary small">Modelhum</div>
                   {line.title}
                   {line.text && <div className="tertiary">{line.text}</div>}
                 </div>
@@ -496,11 +496,11 @@ function ScreenView({ screen }: { screen: Screen }) {
     );
     body = screen.page;
   } else {
-    name = `Handoff, ${screen.section}`;
+    name = `Modelhum, ${screen.section}`;
     head = (
       <>
         <BrandMark size={20} />
-        <b>Handoff</b>
+        <b>Modelhum</b>
         <span className="tertiary">· {screen.section}</span>
       </>
     );

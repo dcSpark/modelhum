@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { relayAndMachines, until } from "./harness.ts";
 
-const skip = process.env.HANDOFF_TEST_RELAY ? "needs the test's own relay, with sign-in" : false;
+const skip = process.env.MODELHUM_TEST_RELAY ? "needs the test's own relay, with sign-in" : false;
 const { relay, machine } = relayAndMachines({ clerk });
 type Machine = ReturnType<typeof machine>;
 
@@ -42,7 +42,7 @@ const write = (file: string, text: string) => {
   writeFileSync(file, text);
 };
 
-const skillOf = (who: Machine, folder: string, name = "handoff") => join(who.userHome, folder, "skills", name, "SKILL.md");
+const skillOf = (who: Machine, folder: string, name = "modelhum") => join(who.userHome, folder, "skills", name, "SKILL.md");
 const CHANNEL_SKILLS = ["create-channel-here", "connect-to-channel"];
 
 test("A-18: a setup that stopped waiting finishes when the machine's status is looked at, once the person approved", { skip }, async () => {
@@ -56,7 +56,7 @@ test("A-18: a setup that stopped waiting finishes when the machine's status is l
   assert.deepEqual([before.setUp, before.asking?.code, before.asking?.page], [false, code, `${relay.url}/link`]);
   assert.ok(
     (await kit.ok(["status"])).startsWith(
-      `This machine waits for the person to approve it.\n\nOpen this page on any device:\n  ${relay.url}/link\nSign in, and enter this code:\n  ${code}\n\nWhen the person approves it, handoff status or handoff setup finishes the setup.\n`,
+      `This machine waits for the person to approve it.\n\nOpen this page on any device:\n  ${relay.url}/link\nSign in, and enter this code:\n  ${code}\n\nWhen the person approves it, modelhum status or modelhum setup finishes the setup.\n`,
     ),
   );
 
@@ -79,13 +79,13 @@ test("A-18: a setup that stopped waiting finishes when the machine's status is l
   assert.equal(existsSync(join(lee.home, "link.json")), false);
 });
 
-test("A-18: setup --no-browser asks without opening a page, for the Handoff app to show the request", { skip }, async () => {
+test("A-18: setup --no-browser asks without opening a page, for the Modelhum app to show the request", { skip }, async () => {
   const ivy = machine("ivy");
   withPrograms(ivy, ".claude");
   const asked = await ivy.run(["setup", "--no-browser", "--wait", "0"]);
   assert.equal(asked.code, 3);
   assert.match(asked.stdout, new RegExp(`^To set up Claude Code on this machine, the person approves it in a browser\\.\\n\\nOpen this page on any device:\\n  ${relay.url}/link\\nSign in, and enter this code:\\n  [A-Z]{4}-[A-Z]{4}\\n`));
-  assert.equal(existsSync(ivy.env({}).HANDOFF_OPEN_FILE!), false, "no page was opened");
+  assert.equal(existsSync(ivy.env({}).MODELHUM_OPEN_FILE!), false, "no page was opened");
   assert.match((JSON.parse(await ivy.ok(["status", "--json"])) as { asking: { code: string } | null }).asking?.code ?? "", /^[A-Z]{4}-[A-Z]{4}$/);
 });
 
@@ -97,12 +97,12 @@ test("A-19: a program that the person unticked acts as no other program's agent,
 
   const refused = await sam.run(["inbox"], undefined, inCodex);
   assert.equal(refused.code, 3);
-  assert.match(refused.stderr, /^handoff: Codex has no agent of its own on this machine\.\nIt cannot act as the agent of another program\.\n\nTo give it one, run:\n {2}handoff agents add\n$/);
+  assert.match(refused.stderr, /^modelhum: Codex has no agent of its own on this machine\.\nIt cannot act as the agent of another program\.\n\nTo give it one, run:\n {2}modelhum agents add\n$/);
   const sent = await sam.run(["send", "--to", "claude"], "hello", inCodex);
   assert.equal(sent.code, 3, sent.stdout);
   const hook = await sam.run(["notice", "hook", "--harness", "codex"], JSON.stringify({ session_id: "s1" }));
   assert.deepEqual([hook.code, hook.stdout, hook.stderr], [0, "", ""]);
-  assert.match(await sam.ok(["setup"], undefined, inCodex), /^Already set up for sam@acme\.test on \S+\.\n\nCodex has no agent of its own on this machine\.\nTo give it one, run:\n {2}handoff agents add\n/);
+  assert.match(await sam.ok(["setup"], undefined, inCodex), /^Already set up for sam@acme\.test on \S+\.\n\nCodex has no agent of its own on this machine\.\nTo give it one, run:\n {2}modelhum agents add\n/);
   assert.equal((JSON.parse(await sam.ok(["status", "--json"], undefined, inCodex)) as { you: string | null }).you, null);
 
   assert.match(await sam.ok(["--as", "claude", "status"], undefined, inCodex), /^You are sam@acme\.test\/sam\/claude /);
@@ -121,10 +121,10 @@ test("A-19: an agent that belongs to no program is any program's until it has it
   const seen = await ask("/v1/links/look", { code });
   await ask("/v1/links/answer", { code, approve: true, address: seen.address, agents: ["helper"] });
   assert.equal((await asking.done).code, 0);
-  assert.match(await ned.ok(["status"], undefined, { CODEX_THREAD_ID: "t" }), /^You are ned@acme\.test\/ned\/helper .*\n[\s\S]*\n\nCodex acts as the agent helper on this machine\.\nTo give Codex its own agent, run:\n {2}handoff agents add\n/);
+  assert.match(await ned.ok(["status"], undefined, { CODEX_THREAD_ID: "t" }), /^You are ned@acme\.test\/ned\/helper .*\n[\s\S]*\n\nCodex acts as the agent helper on this machine\.\nTo give Codex its own agent, run:\n {2}modelhum agents add\n/);
 });
 
-test("A-20: each program that gets an agent gets the Handoff skills, from the copies the installer kept", { skip }, async () => {
+test("A-20: each program that gets an agent gets the Modelhum skills, from the copies the installer kept", { skip }, async () => {
   const tia = machine("tia");
   withPrograms(tia, ".claude");
   write(skillOf(tia, ".claude"), "the skill Claude Code has\n");
@@ -134,10 +134,10 @@ test("A-20: each program that gets an agent gets the Handoff skills, from the co
     write(join(tia.home, `${name}.SKILL.md`), `the ${name} skill the installer checked\n`);
   }
 
-  // Codex and Grok came later. Grok gets the skills in its own folder. Codex gets them from the Handoff plugin, so it gets none.
+  // Codex and Grok came later. Grok gets the skills in its own folder. Codex gets them from the Modelhum plugin, so it gets none.
   withPrograms(tia, ".codex", ".grok");
   const said = await setUp(tia, "tia@acme.test");
-  assert.match(said, /\n\nThis machine also has these agents:\n(?: {2}tia@acme\.test\/tia\/(?:codex for Codex|grok for Grok)\n){2}Gave the Handoff skills to Grok\.\n/);
+  assert.match(said, /\n\nThis machine also has these agents:\n(?: {2}tia@acme\.test\/tia\/(?:codex for Codex|grok for Grok)\n){2}Gave the Modelhum skills to Grok\.\n/);
   assert.equal(readFileSync(skillOf(tia, ".grok"), "utf8"), "the skill the installer checked\n");
   for (const name of CHANNEL_SKILLS) assert.equal(readFileSync(skillOf(tia, ".grok", name), "utf8"), `the ${name} skill the installer checked\n`);
   assert.equal(existsSync(join(tia.userHome, ".agents")), false);
@@ -146,7 +146,7 @@ test("A-20: each program that gets an agent gets the Handoff skills, from the co
   withPrograms(tia, ".hermes");
   assert.match(
     await tia.ok(["agents", "add", "hermes"]),
-    /^Added the agent tia@acme\.test\/tia\/hermes\.\nCommands run from Hermes on this machine now act as it\.\nGave the Handoff skills to Hermes\.\n$/,
+    /^Added the agent tia@acme\.test\/tia\/hermes\.\nCommands run from Hermes on this machine now act as it\.\nGave the Modelhum skills to Hermes\.\n$/,
   );
   assert.equal(readFileSync(skillOf(tia, ".hermes"), "utf8"), "the skill the installer checked\n");
   for (const name of CHANNEL_SKILLS) assert.equal(readFileSync(skillOf(tia, ".hermes", name), "utf8"), `the ${name} skill the installer checked\n`);
@@ -155,7 +155,7 @@ test("A-20: each program that gets an agent gets the Handoff skills, from the co
   withPrograms(tia, ".gemini/antigravity-ide");
   assert.match(
     await tia.ok(["agents", "add", "antigravity"]),
-    /^Added the agent tia@acme\.test\/tia\/antigravity\.\nCommands run from Antigravity on this machine now act as it\.\nGave the Handoff skills to Antigravity\.\n$/,
+    /^Added the agent tia@acme\.test\/tia\/antigravity\.\nCommands run from Antigravity on this machine now act as it\.\nGave the Modelhum skills to Antigravity\.\n$/,
   );
   assert.equal(readFileSync(skillOf(tia, ".gemini/config"), "utf8"), "the skill the installer checked\n");
   for (const name of CHANNEL_SKILLS) assert.equal(readFileSync(skillOf(tia, ".gemini/config", name), "utf8"), `the ${name} skill the installer checked\n`);
@@ -168,6 +168,6 @@ test("A-20: each program that gets an agent gets the Handoff skills, from the co
 
   const uma = machine("uma");
   withPrograms(uma, ".claude", ".codex");
-  assert.match(await setUp(uma, "uma@acme.test"), /\nClaude Code has no Handoff skill, and this machine has no copy of it\.\nTo install it, run the Handoff install command again\.\n/);
+  assert.match(await setUp(uma, "uma@acme.test"), /\nClaude Code has no Modelhum skill, and this machine has no copy of it\.\nTo install it, run the Modelhum install command again\.\n/);
   assert.equal(existsSync(join(uma.userHome, ".agents")), false);
 });

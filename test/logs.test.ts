@@ -23,14 +23,14 @@ test("a command that fails leaves a line in client.log, with nothing of the mess
   assert.doesNotMatch(clientLog(), /CANARY|PROMPT-CAN/);
 });
 
-test("handoff logs reports this machine and the app's logs, and never a token or a key", async () => {
+test("modelhum logs reports this machine and the app's logs, and never a token or a key", async () => {
   const { token, keys } = pia.config().agents.main!;
   mkdirSync(logsOf(pia.home), { recursive: true });
-  writeFileSync(join(logsOf(pia.home), "app.log"), "2026-11-18T10:00:00Z launch: Handoff dev, removed agent variables: CLAUDECODE\n");
+  writeFileSync(join(logsOf(pia.home), "app.log"), "2026-11-18T10:00:00Z launch: Modelhum dev, removed agent variables: CLAUDECODE\n");
   writeFileSync(join(logsOf(pia.home), "app-state.json"), '{ "section": "conversations" }\n');
 
   const report = await pia.ok(["logs"], undefined, { CLAUDECODE: "1" });
-  for (const part of ["## This machine", "## Handoff app processes", "## app-state.json", "## app.log", "## client.log", `HANDOFF_HOME: ${pia.home}`, "set up: yes"]) {
+  for (const part of ["## This machine", "## Modelhum app processes", "## app-state.json", "## app.log", "## client.log", `MODELHUM_HOME: ${pia.home}`, "set up: yes"]) {
     assert.ok(report.includes(part), `the report has ${part}:\n${report}`);
   }
   assert.match(report, /removed agent variables: CLAUDECODE/);
@@ -39,10 +39,10 @@ test("handoff logs reports this machine and the app's logs, and never a token or
   for (const secret of [token, keys.sign.private, keys.box.private]) assert.ok(!report.includes(secret), "the report holds no token and no private key");
 });
 
-test("handoff logs --export writes the report to Downloads, or to the logs folder without one", async () => {
+test("modelhum logs --export writes the report to Downloads, or to the logs folder without one", async () => {
   const inLogs = (await pia.ok(["logs", "--export"])).trim();
   assert.equal(join(inLogs, ".."), logsOf(pia.home));
-  assert.match(inLogs, /handoff-logs-\d{8}-\d{6}\.txt$/);
+  assert.match(inLogs, /modelhum-logs-\d{8}-\d{6}\.txt$/);
   assert.match(readFileSync(inLogs, "utf8"), /## This machine/);
 
   mkdirSync(join(pia.userHome, "Downloads"));

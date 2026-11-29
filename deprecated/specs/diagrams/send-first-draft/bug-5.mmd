@@ -1,5 +1,5 @@
 ---
-title: "Sending a handoff, first draft, bug 5"
+title: "Sending a modelhum, first draft, bug 5"
 config:
   markdownAutoWrap: false
   state:
@@ -39,7 +39,7 @@ stateDiagram-v2
   state "Before the draft: Nothing<br/>drafted" as s5
   [*] --> s5
   s5 --> s0 : 1. the agent writes the draft
-  s0 --> s1 : 2. the agent runs handoff send
+  s0 --> s1 : 2. the agent runs modelhum send
   s1 --> s3 : 3. the draft and its hash are<br/>rewritten
   s3 --> s4 : 4. you approve the send
   s4 --> s2 : 5. the CLI sends

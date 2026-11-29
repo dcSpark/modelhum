@@ -14,11 +14,11 @@
   ],
   "cases": [
     {
-      "name": "an event: the exception value loses an email, Handoff's folder, a token and an account id, and the event loses the computer's name and the user",
+      "name": "an event: the exception value loses an email, Modelhum's folder, a token and an account id, and the event loses the computer's name and the user",
       "places": {
         "userHome": "/Users/ana",
-        "handoffHome": "/Users/ana/.handoff",
-        "relay": "https://relay.handoff.test"
+        "modelhumHome": "/Users/ana/.modelhum",
+        "relay": "https://relay.modelhum.test"
       },
       "in": [
         {
@@ -37,7 +37,7 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
+          "release": "modelhum-client@0.24.0",
           "server_name": "anas-macbook",
           "user": {
             "id": "acc_01JDQ8Z3V5W6X7Y8Z9A0B1C2D3",
@@ -52,7 +52,7 @@
             "values": [
               {
                 "type": "TypeError",
-                "value": "ana@acme.test could not open /Users/ana/.handoff/keys.json with hk_Ab3_Ab3_Ab3_Ab3_Ab3_Ab3_Ab3_Ab3_Ab3_Ab3_x9Z for acc_01JDQ8Z3V5W6X7Y8Z9A0B1C2D3",
+                "value": "ana@acme.test could not open /Users/ana/.modelhum/keys.json with hk_Ab3_Ab3_Ab3_Ab3_Ab3_Ab3_Ab3_Ab3_Ab3_Ab3_x9Z for acc_01JDQ8Z3V5W6X7Y8Z9A0B1C2D3",
                 "stacktrace": {
                   "frames": [
                     {
@@ -89,7 +89,7 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
+          "release": "modelhum-client@0.24.0",
           "tags": {
             "command": "agents",
             "exit": "2"
@@ -98,7 +98,7 @@
             "values": [
               {
                 "type": "TypeError",
-                "value": "<email> could not open <handoff-home>/keys.json with <secret> for <account>",
+                "value": "<email> could not open <modelhum-home>/keys.json with <secret> for <account>",
                 "stacktrace": {
                   "frames": [
                     {
@@ -123,8 +123,8 @@
       "name": "a SyntaxError loses its value, which can quote the text it read",
       "places": {
         "userHome": "/Users/ana",
-        "handoffHome": "/Users/ana/.handoff",
-        "relay": "https://relay.handoff.test"
+        "modelhumHome": "/Users/ana/.modelhum",
+        "relay": "https://relay.modelhum.test"
       },
       "in": [
         {
@@ -143,7 +143,7 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
+          "release": "modelhum-client@0.24.0",
           "exception": {
             "values": [
               {
@@ -171,7 +171,7 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
+          "release": "modelhum-client@0.24.0",
           "exception": {
             "values": [
               {
@@ -187,8 +187,8 @@
       "name": "an exception value over 300 characters is cut to 300",
       "places": {
         "userHome": "/Users/ana",
-        "handoffHome": "/Users/ana/.handoff",
-        "relay": "https://relay.handoff.test"
+        "modelhumHome": "/Users/ana/.modelhum",
+        "relay": "https://relay.modelhum.test"
       },
       "in": [
         {
@@ -207,7 +207,7 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
+          "release": "modelhum-client@0.24.0",
           "exception": {
             "values": [
               {
@@ -235,7 +235,7 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
+          "release": "modelhum-client@0.24.0",
           "exception": {
             "values": [
               {
@@ -251,8 +251,8 @@
       "name": "a span loses the user agent, the server's and the client's addresses, the query and the user, and its address loses the query",
       "places": {
         "userHome": "/Users/ana",
-        "handoffHome": "/Users/ana/.handoff",
-        "relay": "https://relay.handoff.test"
+        "modelhumHome": "/Users/ana/.modelhum",
+        "relay": "https://relay.modelhum.test"
       },
       "in": [
         {
@@ -285,7 +285,7 @@
                   "type": "string"
                 },
                 "url.full": {
-                  "value": "https://relay.handoff.test/v1/keys?address=ana%40acme.test",
+                  "value": "https://relay.modelhum.test/v1/keys?address=ana%40acme.test",
                   "type": "string"
                 },
                 "url.query": {
@@ -293,11 +293,11 @@
                   "type": "string"
                 },
                 "user_agent.original": {
-                  "value": "handoff/0.24.0 (darwin)",
+                  "value": "modelhum/0.24.0 (darwin)",
                   "type": "string"
                 },
                 "server.address": {
-                  "value": "relay.handoff.test",
+                  "value": "relay.modelhum.test",
                   "type": "string"
                 },
                 "client.address": {
@@ -348,7 +348,7 @@
                   "type": "string"
                 },
                 "url.full": {
-                  "value": "https://relay.handoff.test/v1/keys",
+                  "value": "https://relay.modelhum.test/v1/keys",
                   "type": "string"
                 }
               }
@@ -361,8 +361,8 @@
       "name": "a log line loses the computer's name in server.address, and its body loses an email",
       "places": {
         "userHome": "/Users/ana",
-        "handoffHome": "/Users/ana/.handoff",
-        "relay": "https://relay.handoff.test"
+        "modelhumHome": "/Users/ana/.modelhum",
+        "relay": "https://relay.modelhum.test"
       },
       "in": [
         {
@@ -392,7 +392,7 @@
                   "type": "string"
                 },
                 "sentry.release": {
-                  "value": "handoff-relay@1a2b3c4",
+                  "value": "modelhum-relay@1a2b3c4",
                   "type": "string"
                 }
               }
@@ -424,7 +424,7 @@
               "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
               "attributes": {
                 "sentry.release": {
-                  "value": "handoff-relay@1a2b3c4",
+                  "value": "modelhum-relay@1a2b3c4",
                   "type": "string"
                 }
               }
@@ -437,8 +437,8 @@
       "name": "an address on another server becomes <url>, and one on the built-in relay keeps its origin and path",
       "places": {
         "userHome": "/Users/ana",
-        "handoffHome": "/Users/ana/.handoff",
-        "relay": "https://relay.handoff.test"
+        "modelhumHome": "/Users/ana/.modelhum",
+        "relay": "https://relay.modelhum.test"
       },
       "in": [
         {
@@ -457,8 +457,8 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
-          "message": "fetch https://relay.handoff.test/v1/me?token=abc failed, then http://127.0.0.1:8787/v1/me and wss://other.test/ws?x=1"
+          "release": "modelhum-client@0.24.0",
+          "message": "fetch https://relay.modelhum.test/v1/me?token=abc failed, then http://127.0.0.1:8787/v1/me and wss://other.test/ws?x=1"
         }
       ],
       "out": [
@@ -478,17 +478,17 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
-          "message": "fetch https://relay.handoff.test/v1/me failed, then <url> and <url>"
+          "release": "modelhum-client@0.24.0",
+          "message": "fetch https://relay.modelhum.test/v1/me failed, then <url> and <url>"
         }
       ]
     },
     {
-      "name": "the home folders of any person become ~, and Handoff's folder becomes <handoff-home>",
+      "name": "the home folders of any person become ~, and Modelhum's folder becomes <modelhum-home>",
       "places": {
         "userHome": "/Users/ana",
-        "handoffHome": "/Users/ana/.handoff",
-        "relay": "https://relay.handoff.test"
+        "modelhumHome": "/Users/ana/.modelhum",
+        "relay": "https://relay.modelhum.test"
       },
       "in": [
         {
@@ -507,8 +507,8 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
-          "message": "/Users/bob/x, /home/carol/y, C:\\Users\\Dan\\z, /Users/ana/.handoff/logs/client.log, /Users/ana/projects, /Users/anabel/q"
+          "release": "modelhum-client@0.24.0",
+          "message": "/Users/bob/x, /home/carol/y, C:\\Users\\Dan\\z, /Users/ana/.modelhum/logs/client.log, /Users/ana/projects, /Users/anabel/q"
         }
       ],
       "out": [
@@ -528,8 +528,8 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
-          "message": "~/x, ~/y, ~\\z, <handoff-home>/logs/client.log, ~/projects, ~/q"
+          "release": "modelhum-client@0.24.0",
+          "message": "~/x, ~/y, ~\\z, <modelhum-home>/logs/client.log, ~/projects, ~/q"
         }
       ]
     },
@@ -552,8 +552,8 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
-          "message": "/Users/ana/x at https://relay.handoff.test/v1/me"
+          "release": "modelhum-client@0.24.0",
+          "message": "/Users/ana/x at https://relay.modelhum.test/v1/me"
         }
       ],
       "out": [
@@ -573,7 +573,7 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
+          "release": "modelhum-client@0.24.0",
           "message": "~/x at <url>"
         }
       ]
@@ -582,8 +582,8 @@
       "name": "secrets: a bearer token, a JWT, a token's hash, an agent's token, an invite and a link's poll token",
       "places": {
         "userHome": "/Users/ana",
-        "handoffHome": "/Users/ana/.handoff",
-        "relay": "https://relay.handoff.test"
+        "modelhumHome": "/Users/ana/.modelhum",
+        "relay": "https://relay.modelhum.test"
       },
       "in": [
         {
@@ -602,7 +602,7 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
+          "release": "modelhum-client@0.24.0",
           "message": "Bearer abc.def-ghi refused; eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJhbmEifQ.c2lnbmF0dXJl; a3f1a3f1a3f1a3f1a3f1a3f1a3f1a3f1a3f1a3f1a3f1a3f1a3f1a3f1a3f1a3f1; hk_Ab3_Ab3_Ab3_Ab3_Ab3_Ab3_Ab3_Ab3_Ab3_Ab3_x9Z; hi_Kq2Kq2Kq2Kq2Kq2Kq2Kq2a.0123456789ABCDEF; hl_Zy7-Zy7-Zy7-Zy7-Zy7-Zy7-Zy7-Zy7-Zy7-Zy7-q1W"
         }
       ],
@@ -623,7 +623,7 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
+          "release": "modelhum-client@0.24.0",
           "message": "Bearer <secret> refused; <secret>; <secret>; <secret>; <secret>; <secret>"
         }
       ]
@@ -632,8 +632,8 @@
       "name": "the request of an event keeps its address and method, and loses its headers, cookies, query and data",
       "places": {
         "userHome": "/Users/ana",
-        "handoffHome": "/Users/ana/.handoff",
-        "relay": "https://relay.handoff.test"
+        "modelhumHome": "/Users/ana/.modelhum",
+        "relay": "https://relay.modelhum.test"
       },
       "in": [
         {
@@ -652,9 +652,9 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
+          "release": "modelhum-client@0.24.0",
           "request": {
-            "url": "https://relay.handoff.test/v1/keys?address=ana%40acme.test",
+            "url": "https://relay.modelhum.test/v1/keys?address=ana%40acme.test",
             "method": "GET",
             "headers": {
               "authorization": "Bearer hk_Ab3_Ab3_Ab3_Ab3_Ab3_Ab3_Ab3_Ab3_Ab3_Ab3_x9Z",
@@ -688,9 +688,9 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
+          "release": "modelhum-client@0.24.0",
           "request": {
-            "url": "https://relay.handoff.test/v1/keys",
+            "url": "https://relay.modelhum.test/v1/keys",
             "method": "GET"
           }
         }
@@ -700,8 +700,8 @@
       "name": "the envelope header keeps its DSN, and an item with no length gets none",
       "places": {
         "userHome": "/Users/ana",
-        "handoffHome": "/Users/ana/.handoff",
-        "relay": "https://relay.handoff.test"
+        "modelhumHome": "/Users/ana/.modelhum",
+        "relay": "https://relay.modelhum.test"
       },
       "in": [
         {
@@ -710,8 +710,8 @@
           "trace": {
             "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
             "public_key": "0123456789abcdef0123456789abcdef",
-            "release": "handoff-client@0.24.0",
-            "transaction": "handoff agents"
+            "release": "modelhum-client@0.24.0",
+            "transaction": "modelhum agents"
           }
         },
         {
@@ -721,7 +721,7 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
+          "release": "modelhum-client@0.24.0",
           "message": "for ana@acme.test"
         }
       ],
@@ -732,8 +732,8 @@
           "trace": {
             "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
             "public_key": "0123456789abcdef0123456789abcdef",
-            "release": "handoff-client@0.24.0",
-            "transaction": "handoff agents"
+            "release": "modelhum-client@0.24.0",
+            "transaction": "modelhum agents"
           }
         },
         {
@@ -743,17 +743,17 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
+          "release": "modelhum-client@0.24.0",
           "message": "for <email>"
         }
       ]
     },
     {
-      "name": "a Handoff address leaves as one placeholder in each of its three forms",
+      "name": "a Modelhum address leaves as one placeholder in each of its three forms",
       "places": {
         "userHome": "/Users/ana",
-        "handoffHome": "/Users/ana/.handoff",
-        "relay": "https://relay.handoff.test"
+        "modelhumHome": "/Users/ana/.modelhum",
+        "relay": "https://relay.modelhum.test"
       },
       "in": [
         {
@@ -772,7 +772,7 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
+          "release": "modelhum-client@0.24.0",
           "message": "no agent at hal@acme.test, hal@acme.test/hal-cloud or hal@acme.test/hal-cloud/grok"
         }
       ],
@@ -793,17 +793,17 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
+          "release": "modelhum-client@0.24.0",
           "message": "no agent at <email>, <email> or <email>"
         }
       ]
     },
     {
-      "name": "a Handoff address inside a sentence loses its device and agent, and the sentence keeps its full stop",
+      "name": "a Modelhum address inside a sentence loses its device and agent, and the sentence keeps its full stop",
       "places": {
         "userHome": "/Users/ana",
-        "handoffHome": "/Users/ana/.handoff",
-        "relay": "https://relay.handoff.test"
+        "modelhumHome": "/Users/ana/.modelhum",
+        "relay": "https://relay.modelhum.test"
       },
       "in": [
         {
@@ -822,7 +822,7 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
+          "release": "modelhum-client@0.24.0",
           "message": "Sent to hal@acme.test/hal-cloud/grok. It waits for hal@acme.test/hal-cloud, then for hal@acme.test."
         }
       ],
@@ -843,17 +843,17 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
+          "release": "modelhum-client@0.24.0",
           "message": "Sent to <email>. It waits for <email>, then for <email>."
         }
       ]
     },
     {
-      "name": "a Handoff address in the path of an address on the built-in relay leaves as one placeholder, also when it is encoded and the path goes on",
+      "name": "a Modelhum address in the path of an address on the built-in relay leaves as one placeholder, also when it is encoded and the path goes on",
       "places": {
         "userHome": "/Users/ana",
-        "handoffHome": "/Users/ana/.handoff",
-        "relay": "https://relay.handoff.test"
+        "modelhumHome": "/Users/ana/.modelhum",
+        "relay": "https://relay.modelhum.test"
       },
       "in": [
         {
@@ -872,8 +872,8 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
-          "message": "fetch https://relay.handoff.test/v1/inbox/hal@acme.test/hal-cloud/grok failed, then https://relay.handoff.test/v1/inbox/hal%40acme.test/hal-cloud/grok/read"
+          "release": "modelhum-client@0.24.0",
+          "message": "fetch https://relay.modelhum.test/v1/inbox/hal@acme.test/hal-cloud/grok failed, then https://relay.modelhum.test/v1/inbox/hal%40acme.test/hal-cloud/grok/read"
         }
       ],
       "out": [
@@ -893,8 +893,8 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
-          "message": "fetch https://relay.handoff.test/v1/inbox/<email> failed, then https://relay.handoff.test/v1/inbox/<email>/read"
+          "release": "modelhum-client@0.24.0",
+          "message": "fetch https://relay.modelhum.test/v1/inbox/<email> failed, then https://relay.modelhum.test/v1/inbox/<email>/read"
         }
       ]
     },
@@ -902,8 +902,8 @@
       "name": "text after an email address, a file path and an address on another server lose no more than before",
       "places": {
         "userHome": "/Users/ana",
-        "handoffHome": "/Users/ana/.handoff",
-        "relay": "https://relay.handoff.test"
+        "modelhumHome": "/Users/ana/.modelhum",
+        "relay": "https://relay.modelhum.test"
       },
       "in": [
         {
@@ -922,8 +922,8 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
-          "message": "from ana@acme.test to the relay; ana@acme.test/Notes.txt; ana@acme.test/notes.txt; ana@acme.test/a-folder-name-of-more-than-24/x; /opt/handoff/bin/handoff at src/lib.ts:431; https://other.test/u/hal@acme.test/hal-cloud/grok"
+          "release": "modelhum-client@0.24.0",
+          "message": "from ana@acme.test to the relay; ana@acme.test/Notes.txt; ana@acme.test/notes.txt; ana@acme.test/a-folder-name-of-more-than-24/x; /opt/modelhum/bin/modelhum at src/lib.ts:431; https://other.test/u/hal@acme.test/hal-cloud/grok"
         }
       ],
       "out": [
@@ -943,8 +943,8 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
-          "message": "from <email> to the relay; <email>/Notes.txt; <email>/notes.txt; <email>/a-folder-name-of-more-than-24/x; /opt/handoff/bin/handoff at src/lib.ts:431; <url>"
+          "release": "modelhum-client@0.24.0",
+          "message": "from <email> to the relay; <email>/Notes.txt; <email>/notes.txt; <email>/a-folder-name-of-more-than-24/x; /opt/modelhum/bin/modelhum at src/lib.ts:431; <url>"
         }
       ]
     },
@@ -952,8 +952,8 @@
       "name": "a dsn key in a payload is scrubbed as any other key, because only the envelope header keeps its DSN",
       "places": {
         "userHome": "/Users/ana",
-        "handoffHome": "/Users/ana/.handoff",
-        "relay": "https://relay.handoff.test"
+        "modelhumHome": "/Users/ana/.modelhum",
+        "relay": "https://relay.modelhum.test"
       },
       "in": [
         {
@@ -972,7 +972,7 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
+          "release": "modelhum-client@0.24.0",
           "message": "init",
           "extra": {
             "dsn": "https://0123456789abcdef0123456789abcdef@sentry.example.test/2",
@@ -999,7 +999,7 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "node",
           "level": "error",
-          "release": "handoff-client@0.24.0",
+          "release": "modelhum-client@0.24.0",
           "message": "init",
           "extra": {
             "dsn": "<url>",
@@ -1014,8 +1014,8 @@
       "name": "a payload with line breaks inside, which its length marks off",
       "places": {
         "userHome": "/Users/ana",
-        "handoffHome": "/Users/ana/.handoff",
-        "relay": "https://relay.handoff.test"
+        "modelhumHome": "/Users/ana/.modelhum",
+        "relay": "https://relay.modelhum.test"
       },
       "raw": "{\"event_id\":\"9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e\",\"sent_at\":\"2026-11-25T10:00:00.000Z\",\"sdk\":{\"name\":\"sentry.javascript.core\",\"version\":\"11.17.0\"}}\n{\"type\":\"event\",\"length\":36}\n{\n  \"message\": \"for ana@acme.test\"\n}\n{\"type\":\"event\"}\n{\"message\":\"second\"}\n",
       "out": [
@@ -1046,8 +1046,8 @@
       "name": "an item whose payload is not JSON is left out",
       "places": {
         "userHome": "/Users/ana",
-        "handoffHome": "/Users/ana/.handoff",
-        "relay": "https://relay.handoff.test"
+        "modelhumHome": "/Users/ana/.modelhum",
+        "relay": "https://relay.modelhum.test"
       },
       "raw": "{\"event_id\":\"9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e\",\"sent_at\":\"2026-11-25T10:00:00.000Z\",\"sdk\":{\"name\":\"sentry.javascript.core\",\"version\":\"11.17.0\"}}\n{\"type\":\"attachment\",\"length\":5,\"filename\":\"/Users/ana/a.txt\"}\nhello\n{\"type\":\"event\"}\n{\"message\":\"kept\"}\n",
       "out": [
@@ -1086,8 +1086,8 @@
       "name": "a span of the relay loses the requester's time zone, which Cloudflare derives from the IP address",
       "places": {
         "userHome": "/Users/ana",
-        "handoffHome": "/Users/ana/.handoff",
-        "relay": "https://relay.handoff.test"
+        "modelhumHome": "/Users/ana/.modelhum",
+        "relay": "https://relay.modelhum.test"
       },
       "in": [
         {
@@ -1176,8 +1176,8 @@
       "name": "an event of the relay loses the culture context, which holds the requester's time zone",
       "places": {
         "userHome": "/Users/ana",
-        "handoffHome": "/Users/ana/.handoff",
-        "relay": "https://relay.handoff.test"
+        "modelhumHome": "/Users/ana/.modelhum",
+        "relay": "https://relay.modelhum.test"
       },
       "in": [
         {
@@ -1196,7 +1196,7 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "javascript",
           "level": "error",
-          "release": "handoff-relay@558f1c6",
+          "release": "modelhum-relay@558f1c6",
           "contexts": {
             "culture": {
               "timezone": "Europe/Berlin"
@@ -1221,7 +1221,7 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "javascript",
           "level": "error",
-          "release": "handoff-relay@558f1c6",
+          "release": "modelhum-relay@558f1c6",
           "contexts": {}
         }
       ]
@@ -1230,8 +1230,8 @@
       "name": "the other contexts of an event stay when the culture context goes",
       "places": {
         "userHome": "/Users/ana",
-        "handoffHome": "/Users/ana/.handoff",
-        "relay": "https://relay.handoff.test"
+        "modelhumHome": "/Users/ana/.modelhum",
+        "relay": "https://relay.modelhum.test"
       },
       "in": [
         {
@@ -1250,7 +1250,7 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "javascript",
           "level": "error",
-          "release": "handoff-relay@558f1c6",
+          "release": "modelhum-relay@558f1c6",
           "contexts": {
             "trace": {
               "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
@@ -1286,7 +1286,7 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "javascript",
           "level": "error",
-          "release": "handoff-relay@558f1c6",
+          "release": "modelhum-relay@558f1c6",
           "contexts": {
             "trace": {
               "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
@@ -1307,8 +1307,8 @@
       "name": "the breadcrumbs of an event do not leave, at the top or deeper, because a line that the relay printed can quote what it could not read",
       "places": {
         "userHome": "/Users/ana",
-        "handoffHome": "/Users/ana/.handoff",
-        "relay": "https://relay.handoff.test"
+        "modelhumHome": "/Users/ana/.modelhum",
+        "relay": "https://relay.modelhum.test"
       },
       "in": [
         {
@@ -1327,7 +1327,7 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "javascript",
           "level": "error",
-          "release": "handoff-relay@558f1c6",
+          "release": "modelhum-relay@558f1c6",
           "exception": {
             "values": [
               {
@@ -1378,7 +1378,7 @@
           "event_id": "9f0c0e7e1c2d4b5a8f3e2d1c0b9a8f7e",
           "platform": "javascript",
           "level": "error",
-          "release": "handoff-relay@558f1c6",
+          "release": "modelhum-relay@558f1c6",
           "exception": {
             "values": [
               {

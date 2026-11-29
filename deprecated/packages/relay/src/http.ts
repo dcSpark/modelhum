@@ -12,7 +12,7 @@ import {
   toB64,
   type AccountId,
   type DeviceId,
-} from "@handoff/protocol";
+} from "@modelhum/protocol";
 
 export class HttpError extends Error {
   readonly status: number;

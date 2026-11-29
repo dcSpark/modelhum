@@ -11,10 +11,10 @@ import type { FileStore } from "../relay/src/downloads.ts";
 import { atOf, newId, sealMessage, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
 import { serve, sqliteSql } from "../relay/src/node.ts";
 
-export const PROTOCOL_HEADER = { "handoff-protocol": "4" };
+export const PROTOCOL_HEADER = { "modelhum-protocol": "4" };
 
-const SOURCE = join(import.meta.dirname, "../client/src/handoff.ts");
-export const [BIN, BIN_ARGS]: [string, string[]] = process.env.HANDOFF_BIN ? [process.env.HANDOFF_BIN, []] : [process.execPath, [SOURCE]];
+const SOURCE = join(import.meta.dirname, "../client/src/modelhum.ts");
+export const [BIN, BIN_ARGS]: [string, string[]] = process.env.MODELHUM_BIN ? [process.env.MODELHUM_BIN, []] : [process.execPath, [SOURCE]];
 const IN_A_TERMINAL = ["-I", "-c", "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))"];
 
 export interface Run {
@@ -62,11 +62,11 @@ export async function until<T>(check: () => T | null | undefined | false, what: 
 function windows(name: string, userHome: string): Record<string, string | undefined> {
   if (process.platform !== "win32") return {};
   const kept = Object.fromEntries(["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "TEMP", "TMP", "ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].map((variable) => [variable, process.env[variable]]));
-  return { ...kept, USERPROFILE: userHome, APPDATA: join(userHome, "AppData", "Roaming"), HANDOFF_WINDOWS_RUN_KEY: `HKCU\\Software\\dcSpark\\HandoffTests\\${process.pid}-${name}` };
+  return { ...kept, USERPROFILE: userHome, APPDATA: join(userHome, "AppData", "Roaming"), MODELHUM_WINDOWS_RUN_KEY: `HKCU\\Software\\dcSpark\\ModelhumTests\\${process.pid}-${name}` };
 }
 
 export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: FileStore, [bin, binArgs]: [string, string[]] = [BIN, BIN_ARGS]) {
-  const root = mkdtempSync(join(tmpdir(), "handoff-test-"));
+  const root = mkdtempSync(join(tmpdir(), "modelhum-test-"));
   const sql = sqliteSql(join(root, "relay.db"));
   const { server, relay: local } = serve({ sql, ...options }, files);
   const openSockets = new Set<Duplex>();
@@ -74,7 +74,7 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
     openSockets.add(socket);
     socket.on("close", () => openSockets.delete(socket));
   });
-  const external = process.env.HANDOFF_TEST_RELAY !== undefined;
+  const external = process.env.MODELHUM_TEST_RELAY !== undefined;
   const relay = {
     url: "",
     root,
@@ -87,8 +87,8 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
   const running = new Set<Running>();
 
   before(async () => {
-    if (process.env.HANDOFF_TEST_RELAY) {
-      relay.url = process.env.HANDOFF_TEST_RELAY;
+    if (process.env.MODELHUM_TEST_RELAY) {
+      relay.url = process.env.MODELHUM_TEST_RELAY;
       return;
     }
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -112,17 +112,17 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
       PATH: process.env.PATH,
       HOME: userHome,
       ...windows(name, userHome),
-      HANDOFF_HOME: home,
-      HANDOFF_DEVICE: name,
-      HANDOFF_RELAY: relay.url,
-      HANDOFF_NOTIFY_LOG: join(root, `${name}-notifications.log`),
-      HANDOFF_OPEN_FILE: join(root, `${name}-asked.log`),
+      MODELHUM_HOME: home,
+      MODELHUM_DEVICE: name,
+      MODELHUM_RELAY: relay.url,
+      MODELHUM_NOTIFY_LOG: join(root, `${name}-notifications.log`),
+      MODELHUM_OPEN_FILE: join(root, `${name}-asked.log`),
       // A service, such as the watcher that hooks install starts, is written and never started,
       // so no test leaves a process running on the computer it runs on.
-      HANDOFF_SERVICE_DRY_RUN: "1",
+      MODELHUM_SERVICE_DRY_RUN: "1",
       // No command of a test starts an update in the background, except in auto-update.test.ts.
-      HANDOFF_AUTO_UPDATE: "off",
-      HANDOFF_SENTRY_DSN: "off",
+      MODELHUM_AUTO_UPDATE: "off",
+      MODELHUM_SENTRY_DSN: "off",
       NODE_NO_WARNINGS: "1",
       ...extra,
     });
@@ -165,7 +165,7 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
     };
     const ok = async (args: string[], stdin?: string, extra: Record<string, string> = {}, cwd?: string): Promise<string> => {
       const result = await run(args, stdin, extra, cwd);
-      assert.equal(result.code, 0, `handoff ${args.join(" ")} failed: ${result.stderr}${result.stdout}`);
+      assert.equal(result.code, 0, `modelhum ${args.join(" ")} failed: ${result.stderr}${result.stdout}`);
       return result.stdout;
     };
     const config = () => JSON.parse(readFileSync(join(home, "config.json"), "utf8")) as StoredConfig;
@@ -235,7 +235,7 @@ export const messageId = (text: string) => /msg_[0-9A-Z]{26}/.exec(text)![0];
 export const threadId = (text: string) => /thr_[0-9A-Z]{26}/.exec(text)![0];
 
 export function wrapped(output: string): string {
-  const m = /-----BEGIN HANDOFF CONTENT ([0-9a-f]{8})-----\n([\s\S]*)\n-----END HANDOFF CONTENT \1-----/.exec(output);
+  const m = /-----BEGIN MODELHUM CONTENT ([0-9a-f]{8})-----\n([\s\S]*)\n-----END MODELHUM CONTENT \1-----/.exec(output);
   assert.ok(m, `no wrapped content in:\n${output}`);
   return m[2]!;
 }

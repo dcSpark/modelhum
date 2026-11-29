@@ -1,5 +1,5 @@
 ---
-title: "Sending a handoff"
+title: "Sending a modelhum"
 config:
   markdownAutoWrap: false
   state:
@@ -56,8 +56,8 @@ stateDiagram-v2
   [*] --> s20
   s20 --> s0 : the agent writes the draft
   s0 --> s9 : the draft and its hash are<br/>rewritten
-  s0 --> s6 : the agent runs handoff send
-  s9 --> s17 : the agent runs handoff send
+  s0 --> s6 : the agent runs modelhum send
+  s9 --> s17 : the agent runs modelhum send
   s6 --> s17 : the draft and its hash are<br/>rewritten
   s6 --> s5 : the agent approves through the<br/>page link or a fake terminal
   s6 --> s1 : the confirmation process dies
@@ -75,8 +75,8 @@ stateDiagram-v2
   s18 --> s19 : the confirmation process dies
   s18 --> s13 : the CLI sends
   s18 --> s14 : with draft 2, the CLI sends
-  s8 --> s2 : with draft 2, handoff status<br/>reports the failed send
-  s19 --> s11 : with draft 2, handoff status<br/>reports the failed send
+  s8 --> s2 : with draft 2, modelhum status<br/>reports the failed send
+  s19 --> s11 : with draft 2, modelhum status<br/>reports the failed send
   s6 --> s6 : with draft 2, the agent<br/>approves through the page link<br/>or a fake terminal cannot<br/>happen at step 3 of bug 1
   s17 --> s17 : with draft 2, the agent<br/>approves through the page link<br/>or a fake terminal cannot<br/>happen at step 4 of bug 3
   class s20 group0

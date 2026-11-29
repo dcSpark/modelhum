@@ -117,7 +117,7 @@ export interface WaitingJoin extends JoinRequest {
 }
 
 /**
- * What handoff agents joins says of a request, with `held` the secret that this machine keeps
+ * What modelhum agents joins says of a request, with `held` the secret that this machine keeps
  * for a line, if any: true when the proof checks with it, so the request is the line holder's,
  * false when it does not, so it is not the person's AI, and null when this machine holds no
  * secret for the request's invite, which another machine made or which ran out or was used.
@@ -130,7 +130,7 @@ export function verify(held: string | undefined, request: JoinRequest, proof: st
 /** Whether this machine shows a request for the person to answer: one that the person has not answered here, under that id. */
 export const shows = (answered: ReadonlySet<string>, join: string): boolean => !answered.has(join);
 
-/** Whether handoff agents approve signs for a request: one that this machine shows, whose proof checks with the secret it holds. */
+/** Whether modelhum agents approve signs for a request: one that this machine shows, whose proof checks with the secret it holds. */
 export const approvable = (held: string | undefined, answered: ReadonlySet<string>, join: WaitingJoin): boolean => shows(answered, join.id) && verify(held, join, join.proof) === true;
 
 // ---- the approval --------------------------------------------------------------------------

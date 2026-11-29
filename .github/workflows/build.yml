@@ -1,6 +1,6 @@
 name: Build
 
-# Builds the handoff client and the Handoff app for one system or several, tests on each runner
+# Builds the modelhum client and the Modelhum app for one system or several, tests on each runner
 # what that runner can run, and keeps the client and the packed app as files of the run. CI
 # calls it for every push and pull request that touches the app, and Release calls it for a tag.
 #
@@ -21,7 +21,7 @@ name: Build
 #
 #   - on the Mac, the Rust toolchain, cargo's downloads, what cargo built, and npm's cache, in
 #     the runner's own tool folder (.github/actions/rust)
-#   - for the container, its image, and in the Docker volume handoff-build-cache the same for
+#   - for the container, its image, and in the Docker volume modelhum-build-cache the same for
 #     each target, with Tauri's tools and Microsoft's files for Windows. Docker keeps both,
 #     also for a runner that is itself a container and uses the Docker of the machine it is on
 #   - the client's Bun, which setup-bun keeps in GitHub's cache
@@ -55,11 +55,11 @@ on:
         type: string
         default: ""
       client-dsn:
-        description: The Sentry DSN for the client's build, given to it as HANDOFF_CLIENT_SENTRY_DSN. Without one, the client has no Sentry address
+        description: The Sentry DSN for the client's build, given to it as MODELHUM_CLIENT_SENTRY_DSN. Without one, the client has no Sentry address
         type: string
         default: ""
       app-dsn:
-        description: The Sentry DSN for the app's build, given to it as HANDOFF_APP_SENTRY_DSN. Without one, the app has no Sentry address
+        description: The Sentry DSN for the app's build, given to it as MODELHUM_APP_SENTRY_DSN. Without one, the app has no Sentry address
         type: string
         default: ""
       sign:
@@ -82,7 +82,7 @@ permissions:
   id-token: write
 
 env:
-  HANDOFF_SENTRY_DSN: "off"
+  MODELHUM_SENTRY_DSN: "off"
 
 jobs:
   build:
@@ -100,10 +100,10 @@ jobs:
         shell: bash -e "{0}"
     env:
       TARGET: ${{ matrix.target }}
-      HANDOFF_VERSION: ${{ inputs.version }}
-      HANDOFF_DEFAULT_RELAY: ${{ inputs.relay }}
-      HANDOFF_CLIENT_SENTRY_DSN: ${{ inputs.client-dsn }}
-      HANDOFF_APP_SENTRY_DSN: ${{ inputs.app-dsn }}
+      MODELHUM_VERSION: ${{ inputs.version }}
+      MODELHUM_DEFAULT_RELAY: ${{ inputs.relay }}
+      MODELHUM_CLIENT_SENTRY_DSN: ${{ inputs.client-dsn }}
+      MODELHUM_APP_SENTRY_DSN: ${{ inputs.app-dsn }}
       # "yes" when this is the macOS app, signing was asked for, and the repository has the Apple certificate.
       APPLE_SIGNING: ${{ inputs.sign && startsWith(matrix.target, 'darwin-') && secrets.APPLE_CERTIFICATE != '' && 'yes' || 'no' }}
       # "yes" when this is the Windows app, signing was asked for, and the repository has the EV certificate.
@@ -164,9 +164,9 @@ jobs:
           esac
           # The client is one program. The app is packed as its system's installer takes it.
           case "$TARGET" in
-            darwin-*) client="handoff-$TARGET"; app="Handoff-$TARGET.zip"; built=dist/Handoff.app; program=dist/Handoff.app/Contents/MacOS/Handoff ;;
-            linux-*) client="handoff-$TARGET"; app="Handoff-$TARGET.AppImage"; built=dist/Handoff; program=dist/Handoff ;;
-            windows-*) client="handoff-$TARGET.exe"; app="Handoff-$TARGET.zip"; built=dist/Handoff.exe; program=dist/Handoff.exe ;;
+            darwin-*) client="modelhum-$TARGET"; app="Modelhum-$TARGET.zip"; built=dist/Modelhum.app; program=dist/Modelhum.app/Contents/MacOS/Modelhum ;;
+            linux-*) client="modelhum-$TARGET"; app="Modelhum-$TARGET.AppImage"; built=dist/Modelhum; program=dist/Modelhum ;;
+            windows-*) client="modelhum-$TARGET.exe"; app="Modelhum-$TARGET.zip"; built=dist/Modelhum.exe; program=dist/Modelhum.exe ;;
           esac
           {
             echo "TRIPLE=$triple"
@@ -179,7 +179,7 @@ jobs:
         if: startsWith(matrix.target, 'darwin-')
         with:
           targets: ${{ env.TRIPLE }}
-      # Sets HANDOFF_SIGNING_IDENTITY, which the client's and the app's builds sign with.
+      # Sets MODELHUM_SIGNING_IDENTITY, which the client's and the app's builds sign with.
       - name: Put the Apple certificate in a keychain
         if: env.APPLE_SIGNING == 'yes'
         run: sh .github/scripts/import-apple-certificate.sh
@@ -189,15 +189,15 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
       - name: Build the client
         run: |
-          if [ -n "$HANDOFF_VERSION" ] && [ -z "$HANDOFF_DEFAULT_RELAY" ]; then
+          if [ -n "$MODELHUM_VERSION" ] && [ -z "$MODELHUM_DEFAULT_RELAY" ]; then
             echo "::warning::No default relay was given, so this client has the one that the source names."
           fi
           sh build-client.sh "$TARGET" "dist/$CLIENT"
-      - name: Build the Handoff app
+      - name: Build the Modelhum app
         env:
           # npm's cache on the Mac, whose home stays as it is: in the runner's tool folder, kept.
-          npm_config_cache: ${{ runner.tool_cache }}/handoff-npm
-          HANDOFF_BUILD_CACHE: handoff-build-cache
+          npm_config_cache: ${{ runner.tool_cache }}/modelhum-npm
+          MODELHUM_BUILD_CACHE: modelhum-build-cache
         run: |
           case "$TARGET" in
             darwin-*)
@@ -214,14 +214,14 @@ jobs:
         if: hashFiles('.github/scripts/sentry-upload.sh') != ''
         env:
           HOME: ${{ runner.temp }}/home
-          npm_config_cache: ${{ runner.tool_cache }}/handoff-npm
+          npm_config_cache: ${{ runner.tool_cache }}/modelhum-npm
         run: sh .github/scripts/sentry-upload.sh check "$APP_PROGRAM" dist/symbols
       # Before the app's tests start the app. Once it has run, macOS App Management can stop the
       # runner, which lacks that permission, from writing Apple's ticket into it: stapler then
       # fails with "Error 73". The tests then run the app that a release packs, ticket included.
-      - name: Have Apple notarize the Handoff app and the client
+      - name: Have Apple notarize the Modelhum app and the client
         if: env.APPLE_SIGNING == 'yes'
-        run: sh notarize.sh dist/Handoff.app "dist/$CLIENT"
+        run: sh notarize.sh dist/Modelhum.app "dist/$CLIENT"
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
@@ -258,7 +258,7 @@ jobs:
       - name: Run the app's own Rust tests
         if: matrix.target == 'linux-x64'
         env:
-          HANDOFF_BUILD_CACHE: handoff-build-cache
+          MODELHUM_BUILD_CACHE: modelhum-build-cache
         run: sh app/build/container.sh --run sh -c "cd app && npm ci --no-audit --no-fund && npm run build && cd .. && cargo test --release --manifest-path app/src-tauri/Cargo.toml"
       - name: Check that the client runs
         if: matrix.native
@@ -269,56 +269,56 @@ jobs:
         if: inputs.client-tests && matrix.native
         run: node --test --test-reporter=spec test/client.test.ts test/notices.test.ts test/signin.test.ts test/update.test.ts test/telemetry.test.ts
         env:
-          HANDOFF_BIN: ${{ github.workspace }}/dist/${{ env.CLIENT }}
+          MODELHUM_BIN: ${{ github.workspace }}/dist/${{ env.CLIENT }}
       # These start the built app. On Linux they run in the build container, on a display that
       # nobody looks at. The Mac's screen may be somebody's, so there they run only when the
-      # repository variable HANDOFF_APP_TESTS_ON_OWN_MAC is "yes", and AGENTS.md says why.
+      # repository variable MODELHUM_APP_TESTS_ON_OWN_MAC is "yes", and AGENTS.md says why.
       - name: Run the app's tests against the built app
-        if: matrix.native && (startsWith(matrix.target, 'linux-') || runner.environment == 'github-hosted' || vars.HANDOFF_APP_TESTS_ON_OWN_MAC == 'yes')
+        if: matrix.native && (startsWith(matrix.target, 'linux-') || runner.environment == 'github-hosted' || vars.MODELHUM_APP_TESTS_ON_OWN_MAC == 'yes')
         # A start of the app is ended after a minute, so a run that takes longer is stuck.
         timeout-minutes: 20
         env:
-          HANDOFF_APP_TESTS: "1"
-          HANDOFF_BUILD_CACHE: handoff-build-cache
+          MODELHUM_APP_TESTS: "1"
+          MODELHUM_BUILD_CACHE: modelhum-build-cache
         run: |
           case "$TARGET" in
-            linux-*) HANDOFF_APP=/work/dist/Handoff sh app/build/container.sh --run sh app/build/app-tests.sh ;;
-            *) HANDOFF_APP="$PWD/$BUILT_APP" node --test --test-reporter=spec test/app.test.ts ;;
+            linux-*) MODELHUM_APP=/work/dist/Modelhum sh app/build/container.sh --run sh app/build/app-tests.sh ;;
+            *) MODELHUM_APP="$PWD/$BUILT_APP" node --test --test-reporter=spec test/app.test.ts ;;
           esac
       - name: Say that the app's tests did not run
-        if: matrix.native && startsWith(matrix.target, 'darwin-') && runner.environment != 'github-hosted' && vars.HANDOFF_APP_TESTS_ON_OWN_MAC != 'yes'
-        run: echo "::warning::The app was built, and its tests did not run, because they start the real app on this Mac's screen. To run them here, set the repository variable HANDOFF_APP_TESTS_ON_OWN_MAC to yes."
+        if: matrix.native && startsWith(matrix.target, 'darwin-') && runner.environment != 'github-hosted' && vars.MODELHUM_APP_TESTS_ON_OWN_MAC != 'yes'
+        run: echo "::warning::The app was built, and its tests did not run, because they start the real app on this Mac's screen. To run them here, set the repository variable MODELHUM_APP_TESTS_ON_OWN_MAC to yes."
       - name: Check the installer
         if: matrix.native
         run: |
           case "$TARGET" in
-            darwin-*) sh test/install-check.sh "dist/$CLIENT" dist/Handoff.app ;;
-            linux-*) sh test/install-check.sh "dist/$CLIENT" dist/Handoff.AppImage ;;
+            darwin-*) sh test/install-check.sh "dist/$CLIENT" dist/Modelhum.app ;;
+            linux-*) sh test/install-check.sh "dist/$CLIENT" dist/Modelhum.AppImage ;;
           esac
 
       # ---- what a release ships ----
 
-      # The release is the one that the app reports: handoff-app@<version> in app/src-tauri/src/telemetry.rs.
+      # The release is the one that the app reports: modelhum-app@<version> in app/src-tauri/src/telemetry.rs.
       - name: Send the app's debug information and the window's source maps to Sentry
         if: inputs.app-dsn != '' && hashFiles('.github/scripts/sentry-upload.sh') != ''
         env:
           HOME: ${{ runner.temp }}/home
-          npm_config_cache: ${{ runner.tool_cache }}/handoff-npm
+          npm_config_cache: ${{ runner.tool_cache }}/modelhum-npm
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
         run: |
           sh .github/scripts/sentry-upload.sh debug-files modelhum-app dist/symbols
-          sh .github/scripts/sentry-upload.sh sourcemaps modelhum-app "handoff-app@${HANDOFF_VERSION:-dev}" dist/sourcemaps
-      - name: Pack the Handoff app
+          sh .github/scripts/sentry-upload.sh sourcemaps modelhum-app "modelhum-app@${MODELHUM_VERSION:-dev}" dist/sourcemaps
+      - name: Pack the Modelhum app
         run: |
           case "$TARGET" in
-            darwin-*) ditto -c -k --keepParent dist/Handoff.app "dist/$APP_FILE" ;;
-            linux-*) cp dist/Handoff.AppImage "dist/$APP_FILE" ;;
+            darwin-*) ditto -c -k --keepParent dist/Modelhum.app "dist/$APP_FILE" ;;
+            linux-*) cp dist/Modelhum.AppImage "dist/$APP_FILE" ;;
             # In the build container, which has zip, as a runner need not.
-            windows-*) HANDOFF_BUILD_CACHE=handoff-build-cache sh app/build/container.sh --run sh -c "cd dist && zip -q -X \"$APP_FILE\" Handoff.exe" ;;
+            windows-*) MODELHUM_BUILD_CACHE=modelhum-build-cache sh app/build/container.sh --run sh -c "cd dist && zip -q -X \"$APP_FILE\" Modelhum.exe" ;;
           esac
       - uses: actions/upload-artifact@v7
         with:
-          name: handoff-${{ matrix.target }}
+          name: modelhum-${{ matrix.target }}
           # The client, and the app as its system's installer takes it.
           path: |
             dist/${{ env.CLIENT }}
@@ -326,10 +326,10 @@ jobs:
           retention-days: ${{ inputs.keep-days }}
           if-no-files-found: error
       # The Mac keeps its folders, and its account's keychains, from job to job. A built
-      # Handoff.app left there is one that macOS can start in place of an installed one.
+      # Modelhum.app left there is one that macOS can start in place of an installed one.
       - name: Take the built app and the certificate off this machine
         if: always() && startsWith(matrix.target, 'darwin-')
         run: |
-          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$PWD/dist/Handoff.app" > /dev/null 2>&1 || true
-          rm -rf dist/Handoff.app "$CARGO_TARGET_DIR/$TRIPLE/release/bundle/macos/Handoff.app"
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$PWD/dist/Modelhum.app" > /dev/null 2>&1 || true
+          rm -rf dist/Modelhum.app "$CARGO_TARGET_DIR/$TRIPLE/release/bundle/macos/Modelhum.app"
           security delete-keychain "$RUNNER_TEMP/signing.keychain-db" > /dev/null 2>&1 || true

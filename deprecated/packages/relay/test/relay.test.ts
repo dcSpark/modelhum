@@ -1,7 +1,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { generateDeviceKeys, openEnvelope, parseEmail, RelayError, UntrustedResponse, type Envelope } from "@handoff/protocol";
-import { SoftAuthenticator } from "@handoff/protocol/testing";
+import { generateDeviceKeys, openEnvelope, parseEmail, RelayError, UntrustedResponse, type Envelope } from "@modelhum/protocol";
+import { SoftAuthenticator } from "@modelhum/protocol/testing";
 import { briefing, codeFor, connect, enrollBody, signUp, startRelay } from "./helpers.ts";
 
 const relay = await startRelay({ maxWaitMs: 2000 });
@@ -37,7 +37,7 @@ test("MVP-ID-2: requests must be signed, fresh, and not replayed", async () => {
   assert.equal((await relay.client.call("GET", "/v1/me")).status, 401, "unsigned");
   const stranger = relay.client.withDevice({ id: ana.device, signSecret: generateDeviceKeys().signSecret });
   assert.equal((await stranger.call("GET", "/v1/me")).status, 401, "signed by another key");
-  const { RelayClient } = await import("@handoff/protocol");
+  const { RelayClient } = await import("@modelhum/protocol");
   const keys = (relay.client as unknown as { o: { responseKeys: Uint8Array[] } }).o.responseKeys;
   const late = new RelayClient({ baseUrl: relay.url, responseKeys: keys, device: { id: ana.device, signSecret: ana.keys.signSecret }, now: () => Date.now() - 301_000 });
   await assert.rejects(late.call("GET", "/v1/me"), "a request 301 seconds old is refused (its signed answer is stale too)");
@@ -61,7 +61,7 @@ test("MVP-NET-4: a response altered in transit is refused", async () => {
     const text = (await res.text()).replace("ana3", "eve3");
     return new Response(text, { status: res.status, headers: res.headers });
   };
-  const { RelayClient } = await import("@handoff/protocol");
+  const { RelayClient } = await import("@modelhum/protocol");
   const evil = new RelayClient({ baseUrl: relay.url, responseKeys: [], fetch: tampering });
   await assert.rejects(evil.call("GET", "/v1/version"), UntrustedResponse);
   const keysOk = (relay.client as unknown as { o: { responseKeys: Uint8Array[] } }).o.responseKeys;

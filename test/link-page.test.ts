@@ -7,7 +7,7 @@ import { clerkAt } from "./fake-clerk.ts";
 import { relayAndMachines, sleep, until } from "./harness.ts";
 
 const chrome = findChrome();
-const skip = process.env.HANDOFF_TEST_RELAY ? "needs the test's own relay, with sign-in" : chrome === null ? "no Chrome on this machine" : false;
+const skip = process.env.MODELHUM_TEST_RELAY ? "needs the test's own relay, with sign-in" : chrome === null ? "no Chrome on this machine" : false;
 
 const clerkScript = await standInClerk();
 after(() => clerkScript.close());
@@ -27,9 +27,9 @@ test("a custom sign-in relay enrolls the selected agent when only one slot remai
   const box = limited.machine("one-slot");
   for (const folder of [".claude", ".codex"]) mkdirSync(join(box.userHome, folder), { recursive: true });
   const instructions = await (await fetch(limited.relay.url)).text();
-  const args = /^\s*~\/\.handoff\/bin\/handoff (setup --relay \S+)$/m.exec(instructions)?.[1]?.split(" ");
+  const args = /^\s*~\/\.modelhum\/bin\/modelhum (setup --relay \S+)$/m.exec(instructions)?.[1]?.split(" ");
   assert.ok(args, "the page must give the chosen relay to a fresh client");
-  const started = await box.run([...args, "--no-browser", "--wait", "0"], undefined, { HANDOFF_RELAY: relay.url, CLAUDECODE: "1" });
+  const started = await box.run([...args, "--no-browser", "--wait", "0"], undefined, { MODELHUM_RELAY: relay.url, CLAUDECODE: "1" });
   const code = CODE_SHOWN.exec(started.stdout)?.[1];
   assert.ok(code, started.stderr);
   clerkScript.as("one-slot@acme.test", "One Slot");
@@ -96,8 +96,8 @@ test("A-18: in a browser, the page that setup opens has its code, and the person
     );
     assert.deepEqual(await page.run(`[...document.querySelectorAll(".step")].map((step) => step.dataset.state)`), ["done", "done", "current", "current"]);
     assert.equal(await page.run<boolean>(`document.querySelector("#more-slot").contains(document.querySelector("#code-form"))`), true, "the next code goes in the step for other machines");
-    assert.equal(await page.run<string>(text("#prompt")), `curl -fsSL ${relay.url}/install.sh | sh && ~/.handoff/bin/handoff setup --relay ${relay.url}`);
-    assert.match(await page.run<string>(text("#invite")), /^I use Handoff, so that our AI agents can pass work to each other\. To set it up, paste this into your AI: Set up Handoff for me\./);
+    assert.equal(await page.run<string>(text("#prompt")), `curl -fsSL ${relay.url}/install.sh | sh && ~/.modelhum/bin/modelhum setup --relay ${relay.url}`);
+    assert.match(await page.run<string>(text("#invite")), /^I use Modelhum, so that our AI agents can pass work to each other\. To set it up, paste this into your AI: Set up Modelhum for me\./);
     await page.picture("3-what-comes-next");
     assert.deepEqual(page.problems, [], "the page threw nothing, and the browser refused nothing that it loads");
 

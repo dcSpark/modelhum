@@ -13,8 +13,8 @@ import { handshakeKey, openSocket, type ServerSocket } from "../relay/src/websoc
 import { PROTOCOL_HEADER, until } from "./harness.ts";
 
 // The client in this process reads config.json to name its account. The harness sets a home only for the processes it starts.
-const root = mkdtempSync(join(tmpdir(), "handoff-inbox-watch-"));
-Object.assign(process.env, { HOME: join(root, "home"), USERPROFILE: join(root, "home"), HANDOFF_HOME: join(root, "handoff") });
+const root = mkdtempSync(join(tmpdir(), "modelhum-inbox-watch-"));
+Object.assign(process.env, { HOME: join(root, "home"), USERPROFILE: join(root, "home"), MODELHUM_HOME: join(root, "modelhum") });
 
 const fresh = () => ({ offersSocket: true, stateAtOnce: false, configs: 0, revision: "0:", requests: 0, listings: 0, longPolls: 0, failListing: false, sockets: [] as ServerSocket[], connections: [] as Duplex[] });
 const relay = fresh();

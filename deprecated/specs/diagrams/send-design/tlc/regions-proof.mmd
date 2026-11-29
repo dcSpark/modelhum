@@ -23,8 +23,8 @@ stateDiagram-v2
   [*] --> p0
   p0 --> p1 : the agent writes the draft
   p1 --> p8 : the draft and its hash are rewritten
-  p1 --> p5 : the agent runs handoff send
-  p8 --> p12 : the agent runs handoff send
+  p1 --> p5 : the agent runs modelhum send
+  p8 --> p12 : the agent runs modelhum send
   p5 --> p12 : the draft and its hash are rewritten
   p5 --> p2 : the confirmation process dies
   p5 --> p6 : you approve the send
@@ -34,5 +34,5 @@ stateDiagram-v2
   p6 --> p7 : the confirmation process dies
   p13 --> p11 : the CLI sends
   p13 --> p14 : the confirmation process dies
-  p7 --> p3 : handoff status reports the failed send
-  p14 --> p10 : handoff status reports the failed send
+  p7 --> p3 : modelhum status reports the failed send
+  p14 --> p10 : modelhum status reports the failed send

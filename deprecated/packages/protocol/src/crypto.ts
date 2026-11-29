@@ -24,7 +24,7 @@ export function verify(signature: Uint8Array, message: Uint8Array, signPublic: U
   return sodium.crypto_sign_verify_detached(signature, message, signPublic);
 }
 
-const boxKeyMessage = (boxPublic: Uint8Array) => concat(utf8("handoff box key v1"), boxPublic);
+const boxKeyMessage = (boxPublic: Uint8Array) => concat(utf8("modelhum box key v1"), boxPublic);
 export const signBoxKey = (boxPublic: Uint8Array, signSecret: Uint8Array) => sign(boxKeyMessage(boxPublic), signSecret);
 export const verifyBoxKey = (sig: Uint8Array, boxPublic: Uint8Array, signPublic: Uint8Array) =>
   boxPublic.length === sodium.crypto_box_PUBLICKEYBYTES && verify(sig, boxKeyMessage(boxPublic), signPublic);

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <!-- The Handoff app's icon: a rounded tile in the brand colour with two arrows that pass each
+  <!-- The Modelhum app's icon: a rounded tile in the brand colour with two arrows that pass each
        other, the same idea as the app's item in the tray. The arrows are drawn here, line by
        line, and are not taken from a symbol font. `npm run icons` in app makes every size from it. -->
   <defs>

@@ -23,7 +23,7 @@ const askedBy = (method: string, path: string): "agent" | "agent or person" | nu
 const REMEMBERED_TOKENS = 10_000;
 
 /** The header in which a client may name its account, so that the edge asks the directory nothing (rule S-5). */
-export const ACCOUNT_HEADER = "handoff-account";
+export const ACCOUNT_HEADER = "modelhum-account";
 
 const ACCOUNT_ID = /^acc_[0-9A-HJKMNP-TV-Z]{26}$/;
 

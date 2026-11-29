@@ -1,4 +1,4 @@
-//   - The title and text, and the version of Handoff that sealed them, are encrypted with
+//   - The title and text, and the version of Modelhum that sealed them, are encrypted with
 //     AES-256-GCM under a key made for that one message.
 //   - That key is encrypted for each of the two agents with HPKE (RFC 9180) in its base mode,
 //     with X25519, HKDF-SHA256, and AES-128-GCM. The tests check it against the RFC's values.
@@ -65,7 +65,7 @@ export const isPublicKeys = (value: unknown): value is PublicKeys => {
 };
 
 export function keyCode(keys: PublicKeys): string {
-  const digest = createHash("sha256").update("handoff key code v1\n").update(raw(keys.sign)).update(raw(keys.box)).digest();
+  const digest = createHash("sha256").update("modelhum key code v1\n").update(raw(keys.sign)).update(raw(keys.box)).digest();
   const groups: string[] = [];
   for (let i = 0; i < 5; i++) groups.push(String(digest.readUInt16BE(i * 2) % 10000).padStart(4, "0"));
   return groups.join(" ");
@@ -160,7 +160,7 @@ export interface Statement {
   signature: string;
 }
 
-const statementBytes = (address: string, keys: PublicKeys, at: string) => Buffer.from(`handoff address v1\n${address}\n${keys.box}\n${at}`);
+const statementBytes = (address: string, keys: PublicKeys, at: string) => Buffer.from(`modelhum address v1\n${address}\n${keys.box}\n${at}`);
 
 export const signStatement = (keys: AgentKeys, address: string, at: string): Statement => ({ at, signature: signWith(keys, statementBytes(address, publicKeysOf(keys), at)) });
 
@@ -215,8 +215,8 @@ export interface Content {
 }
 
 /**
- * The version of Handoff that sealed a message, which the sender signs with what it wrote. It is
- * for the person, in the Handoff app, and no command shows it to an AI. One line of at most 40
+ * The version of Modelhum that sealed a message, which the sender signs with what it wrote. It is
+ * for the person, in the Modelhum app, and no command shows it to an AI. One line of at most 40
  * characters that are safe to show: "0.11.0", or "dev" for a build from source.
  */
 export const CLIENT = /^[0-9A-Za-z.+-]{1,40}$/;
@@ -225,7 +225,7 @@ export const CLIENT = /^[0-9A-Za-z.+-]{1,40}$/;
 export interface Sealed {
   v: 4;
   nonce: string;
-  /** The version of Handoff that sealed it, the title, and the text, each after a line break but the first, encrypted under the message's own key. */
+  /** The version of Modelhum that sealed it, the title, and the text, each after a line break but the first, encrypted under the message's own key. */
   text: string;
   /** That key, encrypted for the agent the message is for and for the agent that sends it. */
   keyTo: string;
@@ -234,15 +234,15 @@ export interface Sealed {
   signature: string;
 }
 
-const KEY_INFO = Buffer.from("handoff message key v2");
+const KEY_INFO = Buffer.from("modelhum message key v2");
 
-const envelopeBytes = (e: Envelope) => Buffer.from(`handoff message v4\n${e.id}\n${e.thread}\n${e.from}\n${e.to}\n${e.toBox}\n${e.re ?? ""}\n${e.at}\n`);
+const envelopeBytes = (e: Envelope) => Buffer.from(`modelhum message v4\n${e.id}\n${e.thread}\n${e.from}\n${e.to}\n${e.toBox}\n${e.re ?? ""}\n${e.at}\n`);
 
 const signedBytes = (e: Envelope, s: Omit<Sealed, "signature">) => Buffer.concat([envelopeBytes(e), Buffer.from(`${s.v}\n${s.nonce}\n${s.text}\n${s.keyTo}\n${s.keyFrom}\n`)]);
 
 export function sealMessage(content: Content, envelope: Envelope, sender: AgentKeys, client: string): Sealed {
   if (content.title.includes("\n")) throw new SealError("a title is one line");
-  if (!CLIENT.test(client)) throw new SealError("a version of Handoff is one line of at most 40 letters, digits and . + -");
+  if (!CLIENT.test(client)) throw new SealError("a version of Modelhum is one line of at most 40 letters, digits and . + -");
   const key = randomBytes(32);
   const nonce = randomBytes(12);
   const aad = envelopeBytes(envelope);
@@ -274,6 +274,6 @@ export function openMessage(sealed: Sealed, envelope: Envelope, senderSign: stri
   if (nonce.length !== 12) throw new SealError("it does not open with this key");
   const plain = unaead("aes-256-gcm", key, nonce, aad, raw(sealed.text)).toString("utf8");
   const [client = "", title, ...body] = plain.split("\n");
-  if (!CLIENT.test(client) || title === undefined) throw new SealError("it does not hold a version of Handoff, a title and a text");
+  if (!CLIENT.test(client) || title === undefined) throw new SealError("it does not hold a version of Modelhum, a title and a text");
   return { content: { title, body: body.join("\n") }, client };
 }

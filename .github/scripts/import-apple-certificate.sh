@@ -53,5 +53,5 @@ if [ -z "$identity" ]; then
   echo "::error::The keychain holds no valid Developer ID Application identity. The list above says what it holds."
   exit 1
 fi
-echo "HANDOFF_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
+echo "MODELHUM_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
 echo "The certificate is in place."

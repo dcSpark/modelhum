@@ -26,7 +26,7 @@ State 1: <Initial predicate>
 /\ stale = FALSE
 /\ arrived = FALSE
 
-State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+State 2: <ModelhumArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
 /\ pending = FALSE
 /\ heard = 0
 /\ onRelay = TRUE
@@ -147,7 +147,7 @@ State 1: <Initial predicate>
 /\ stale = FALSE
 /\ arrived = FALSE
 
-State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+State 2: <ModelhumArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
 /\ pending = FALSE
 /\ heard = 0
 /\ onRelay = TRUE
@@ -268,7 +268,7 @@ State 1: <Initial predicate>
 /\ stale = FALSE
 /\ arrived = FALSE
 
-State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+State 2: <ModelhumArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
 /\ pending = FALSE
 /\ heard = 0
 /\ onRelay = TRUE
@@ -406,7 +406,7 @@ State 1: <Initial predicate>
 /\ stale = FALSE
 /\ arrived = FALSE
 
-State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+State 2: <ModelhumArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
 /\ pending = FALSE
 /\ heard = 0
 /\ onRelay = TRUE
@@ -544,7 +544,7 @@ State 1: <Initial predicate>
 /\ stale = FALSE
 /\ arrived = FALSE
 
-State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+State 2: <ModelhumArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
 /\ pending = FALSE
 /\ heard = 0
 /\ onRelay = TRUE
@@ -699,7 +699,7 @@ State 1: <Initial predicate>
 /\ stale = FALSE
 /\ arrived = FALSE
 
-State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+State 2: <ModelhumArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
 /\ pending = FALSE
 /\ heard = 0
 /\ onRelay = TRUE
@@ -854,7 +854,7 @@ State 1: <Initial predicate>
 /\ stale = FALSE
 /\ arrived = FALSE
 
-State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+State 2: <ModelhumArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
 /\ pending = FALSE
 /\ heard = 0
 /\ onRelay = TRUE
@@ -1009,7 +1009,7 @@ State 1: <Initial predicate>
 /\ stale = FALSE
 /\ arrived = FALSE
 
-State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+State 2: <ModelhumArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
 /\ pending = FALSE
 /\ heard = 0
 /\ onRelay = TRUE
@@ -1164,7 +1164,7 @@ State 1: <Initial predicate>
 /\ stale = FALSE
 /\ arrived = FALSE
 
-State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+State 2: <ModelhumArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
 /\ pending = FALSE
 /\ heard = 0
 /\ onRelay = TRUE
@@ -1319,7 +1319,7 @@ State 1: <Initial predicate>
 /\ stale = FALSE
 /\ arrived = FALSE
 
-State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+State 2: <ModelhumArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
 /\ pending = FALSE
 /\ heard = 0
 /\ onRelay = TRUE
@@ -1474,7 +1474,7 @@ State 1: <Initial predicate>
 /\ stale = FALSE
 /\ arrived = FALSE
 
-State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+State 2: <ModelhumArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
 /\ pending = FALSE
 /\ heard = 0
 /\ onRelay = TRUE
@@ -1646,7 +1646,7 @@ State 1: <Initial predicate>
 /\ stale = FALSE
 /\ arrived = FALSE
 
-State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+State 2: <ModelhumArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
 /\ pending = FALSE
 /\ heard = 0
 /\ onRelay = TRUE
@@ -1818,7 +1818,7 @@ State 1: <Initial predicate>
 /\ stale = FALSE
 /\ arrived = FALSE
 
-State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+State 2: <ModelhumArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
 /\ pending = FALSE
 /\ heard = 0
 /\ onRelay = TRUE
@@ -1990,7 +1990,7 @@ State 1: <Initial predicate>
 /\ stale = FALSE
 /\ arrived = FALSE
 
-State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+State 2: <ModelhumArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
 /\ pending = FALSE
 /\ heard = 0
 /\ onRelay = TRUE
@@ -2162,7 +2162,7 @@ State 1: <Initial predicate>
 /\ stale = FALSE
 /\ arrived = FALSE
 
-State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+State 2: <ModelhumArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
 /\ pending = FALSE
 /\ heard = 0
 /\ onRelay = TRUE
@@ -2351,7 +2351,7 @@ State 1: <Initial predicate>
 /\ stale = FALSE
 /\ arrived = FALSE
 
-State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+State 2: <ModelhumArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
 /\ pending = FALSE
 /\ heard = 0
 /\ onRelay = TRUE
@@ -2540,7 +2540,7 @@ State 1: <Initial predicate>
 /\ stale = FALSE
 /\ arrived = FALSE
 
-State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+State 2: <ModelhumArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
 /\ pending = FALSE
 /\ heard = 0
 /\ onRelay = TRUE
@@ -2729,7 +2729,7 @@ State 1: <Initial predicate>
 /\ stale = FALSE
 /\ arrived = FALSE
 
-State 2: <HandoffArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
+State 2: <ModelhumArrives line 38, col 3 to line 40, col 114 of module NoticeFirstDraft>
 /\ pending = FALSE
 /\ heard = 0
 /\ onRelay = TRUE

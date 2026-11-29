@@ -8,7 +8,7 @@
 
 As a developer, I review answers that need a person before they leave, so nothing goes out that a grant or a pack change should stop.
 
-- AC1: Answers in review mode, for new contacts, without citations, or that fail a scan wait in `handoff review`.
+- AC1: Answers in review mode, for new contacts, without citations, or that fail a scan wait in `modelhum review`.
 - AC2: An answer whose grant I revoked, or whose cited section I removed, while it was being written waits for me instead of leaving.
 - AC3: Approving a queued answer needs my passkey.
 

@@ -1,5 +1,5 @@
 ---
-title: "Updating Handoff on a computer"
+title: "Updating Modelhum on a computer"
 ---
 stateDiagram-v2
   state "Legend" as legend {
@@ -14,20 +14,20 @@ stateDiagram-v2
   s1: Older than the relay accepts
   s2: Updating itself in the background
   s3: Updating, because you asked
-  s4: The relay refused it, and the AI was told to run handoff update
+  s4: The relay refused it, and the AI was told to run modelhum update
   s5: Up to date, the AI hears of it when a session starts
   s6: Up to date, the app still runs the old version
   s7: Up to date
   [*] --> s0
   [*] --> s1
-  s0 --> s3: you run handoff update, or press Update in the app
+  s0 --> s3: you run modelhum update, or press Update in the app
   s0 --> s2: an AI session starts, 6 hours or more after the last look
-  s1 --> s4: the relay refuses a handoff command [automatic updates off]
-  s1 --> s3: you run handoff update, or press Update in the app
-  s1 --> s2: the relay refuses a handoff command [automatic updates on] or an AI session starts, 6 hours or more after the last look
+  s1 --> s4: the relay refuses a modelhum command [automatic updates off]
+  s1 --> s3: you run modelhum update, or press Update in the app
+  s1 --> s2: the relay refuses a modelhum command [automatic updates on] or an AI session starts, 6 hours or more after the last look
   s2 --> s0: the installer fails, and puts the old version back
   s3 --> s0: the installer fails, and puts the old version back
-  s4 --> s3: you run handoff update, or press Update in the app
+  s4 --> s3: you run modelhum update, or press Update in the app
   s2 --> s1: the installer fails, and puts the old version back
   s3 --> s1: the installer fails, and puts the old version back
   s2 --> s5: the installer puts the new client in place

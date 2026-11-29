@@ -17,9 +17,9 @@ const WINDOWS_INSTALLER = readFileSync(new URL("../install.ps1", import.meta.url
 
 const store = memoryStore({
   latest: "v1.2.3\n",
-  "v1.2.3/checksums.txt": "abc  handoff-darwin-arm64\n",
-  "v1.2.3/handoff-darwin-arm64": new Uint8Array([1, 2, 3, 4]),
-  "v1.2.3/Handoff-darwin-arm64.zip": new Uint8Array([9]),
+  "v1.2.3/checksums.txt": "abc  modelhum-darwin-arm64\n",
+  "v1.2.3/modelhum-darwin-arm64": new Uint8Array([1, 2, 3, 4]),
+  "v1.2.3/Modelhum-darwin-arm64.zip": new Uint8Array([9]),
   "v1.2.2/checksums.txt": "older\n",
   "secret.txt": "not served",
   "v1.2.3/sub/deep.txt": "not served",
@@ -32,20 +32,20 @@ test("downloads: the newest release and a named release are served, with what a 
 
   const sums = (await ask("/download/latest/checksums.txt"))!;
   assert.deepEqual(
-    [sums.status, await sums.text(), sums.headers.get("content-type"), sums.headers.get("x-handoff-release"), sums.headers.get("cache-control")],
-    [200, "abc  handoff-darwin-arm64\n", "text/plain; charset=utf-8", "v1.2.3", "no-store"],
+    [sums.status, await sums.text(), sums.headers.get("content-type"), sums.headers.get("x-modelhum-release"), sums.headers.get("cache-control")],
+    [200, "abc  modelhum-darwin-arm64\n", "text/plain; charset=utf-8", "v1.2.3", "no-store"],
   );
 
-  const client = (await ask("/download/v1.2.3/handoff-darwin-arm64"))!;
+  const client = (await ask("/download/v1.2.3/modelhum-darwin-arm64"))!;
   assert.deepEqual([...new Uint8Array(await client.arrayBuffer())], [1, 2, 3, 4]);
   assert.deepEqual(
     ["content-type", "content-length", "content-disposition", "cache-control", "x-content-type-options"].map((name) => client.headers.get(name)),
-    ["application/octet-stream", "4", 'attachment; filename="handoff-darwin-arm64"', "public, max-age=3600", "nosniff"],
+    ["application/octet-stream", "4", 'attachment; filename="modelhum-darwin-arm64"', "public, max-age=3600", "nosniff"],
   );
-  assert.equal((await ask("/download/v1.2.3/Handoff-darwin-arm64.zip"))!.headers.get("content-type"), "application/zip");
+  assert.equal((await ask("/download/v1.2.3/Modelhum-darwin-arm64.zip"))!.headers.get("content-type"), "application/zip");
   assert.equal(await (await ask("/download/v1.2.2/checksums.txt"))!.text(), "older\n");
 
-  const head = (await ask("/download/v1.2.3/handoff-darwin-arm64", "HEAD"))!;
+  const head = (await ask("/download/v1.2.3/modelhum-darwin-arm64", "HEAD"))!;
   assert.deepEqual([head.status, head.headers.get("content-length"), await head.text()], [200, "4", ""]);
 });
 
@@ -92,18 +92,18 @@ test("downloads: a relay that has the release files points the installer it serv
   };
 
   const withFiles = await served({ downloads: true, publicUrl: "https://relay.example.com/" });
-  assert.ok(withFiles.script.includes('\nDOWNLOADS="${HANDOFF_DOWNLOADS:-https://relay.example.com/download}"\n'));
+  assert.ok(withFiles.script.includes('\nDOWNLOADS="${MODELHUM_DOWNLOADS:-https://relay.example.com/download}"\n'));
   assert.equal(withFiles.script.length, INSTALLER.length + "https://relay.example.com/download".length + "https://relay.example.com".length);
   assert.equal(withFiles.config.downloads, "https://relay.example.com/download");
   assert.equal((await served({ downloads: true })).config.downloads, "https://relay.test/download");
 
   const without = await served({ publicUrl: "https://relay.example.com" });
-  assert.ok(without.script.includes('RELAY="${HANDOFF_RELAY:-https://relay.example.com}"'));
+  assert.ok(without.script.includes('RELAY="${MODELHUM_RELAY:-https://relay.example.com}"'));
   assert.equal(without.config.downloads, null);
 
   assert.equal(INSTALLER.split(INSTALLER_SIGN_IN_LINE).length, 2, "the installer has the line for a sign-in relay, once");
   const signIn = await served({ clerk, publicUrl: "https://relay.example.com" });
-  assert.ok(signIn.script.includes('\nSIGN_IN_RELAY="${HANDOFF_SIGN_IN_RELAY:-https://relay.example.com}"\n'));
+  assert.ok(signIn.script.includes('\nSIGN_IN_RELAY="${MODELHUM_SIGN_IN_RELAY:-https://relay.example.com}"\n'));
   assert.ok(signIn.script.includes(`\n${INSTALLER_DOWNLOADS_LINE}\n`), "and it has no release files, so that line stays");
   const both = await served({ clerk, downloads: true, publicUrl: "https://relay.example.com" });
   assert.equal(both.script.length, INSTALLER.length + "https://relay.example.com/download".length + 2 * "https://relay.example.com".length);
@@ -126,16 +126,16 @@ test("downloads: the installer for Windows gets the same addresses, and the rela
   };
 
   const both = await served({ clerk, downloads: true, publicUrl: "https://relay.example.com" });
-  assert.ok(both.script.includes('\n  $Downloads = if ($env:HANDOFF_DOWNLOADS) { $env:HANDOFF_DOWNLOADS } else { "https://relay.example.com/download" }\n'));
-  assert.ok(both.script.includes('\n  $Relay = if ($env:HANDOFF_RELAY) { $env:HANDOFF_RELAY } else { "https://relay.example.com" }\n'));
-  assert.ok(both.script.includes('\n  $SignInRelay = if ($env:HANDOFF_SIGN_IN_RELAY) { $env:HANDOFF_SIGN_IN_RELAY } else { "https://relay.example.com" }\n'));
+  assert.ok(both.script.includes('\n  $Downloads = if ($env:MODELHUM_DOWNLOADS) { $env:MODELHUM_DOWNLOADS } else { "https://relay.example.com/download" }\n'));
+  assert.ok(both.script.includes('\n  $Relay = if ($env:MODELHUM_RELAY) { $env:MODELHUM_RELAY } else { "https://relay.example.com" }\n'));
+  assert.ok(both.script.includes('\n  $SignInRelay = if ($env:MODELHUM_SIGN_IN_RELAY) { $env:MODELHUM_SIGN_IN_RELAY } else { "https://relay.example.com" }\n'));
   assert.equal(both.script.length, WINDOWS_INSTALLER.length + "https://relay.example.com/download".length + 2 * "https://relay.example.com".length, "nothing else in it changes");
   // The app and each AI are told the command for PowerShell next to the one for sh.
   assert.equal(both.install.windows, "irm https://relay.example.com/install.ps1 | iex");
   assert.ok(both.install.prompts.every((p) => p.prompt.includes("Run `curl -fsSL https://relay.example.com/install.sh | sh` and follow what it prints. On Windows without sh, run `irm https://relay.example.com/install.ps1 | iex` in PowerShell instead.")));
 
   const plain = (await served({ publicUrl: "https://relay.example.com" })).script;
-  assert.equal(plain, WINDOWS_INSTALLER.replace(WINDOWS_INSTALLER_RELAY_LINE, '$Relay = if ($env:HANDOFF_RELAY) { $env:HANDOFF_RELAY } else { "https://relay.example.com" }'), "a relay without release files or sign-in puts in only its own address");
+  assert.equal(plain, WINDOWS_INSTALLER.replace(WINDOWS_INSTALLER_RELAY_LINE, '$Relay = if ($env:MODELHUM_RELAY) { $env:MODELHUM_RELAY } else { "https://relay.example.com" }'), "a relay without release files or sign-in puts in only its own address");
   // The address goes into a script. One that could run something there is left out.
   for (const publicUrl of ["https://relay.example.com/$(calc)", 'https://relay.example.com/";calc;"', "https://relay.example.com/`calc`", "https://relay.example.com/a b"]) {
     assert.equal((await served({ clerk, downloads: true, publicUrl })).script, WINDOWS_INSTALLER, publicUrl);
@@ -145,15 +145,15 @@ test("downloads: the installer for Windows gets the same addresses, and the rela
   const without = await served({ windowsInstallScript: undefined });
   assert.deepEqual([without.status, without.install.windows], [404, null]);
   assert.ok(without.install.prompts.every((p) => !p.prompt.includes("Windows")));
-  assert.equal((await served({ installCommand: "brew install handoff" })).install.windows, null);
+  assert.equal((await served({ installCommand: "brew install modelhum" })).install.windows, null);
 });
 
 const os = process.platform === "darwin" ? "darwin" : "linux";
 const arch = process.arch === "arm64" ? "arm64" : "x64";
-const asset = `handoff-${os}-${arch}`;
+const asset = `modelhum-${os}-${arch}`;
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
-const root = mkdtempSync(join(tmpdir(), "handoff-downloads-"));
+const root = mkdtempSync(join(tmpdir(), "modelhum-downloads-"));
 const sql = sqliteSql(join(root, "relay.db"));
 const { server } = serve({ sql, installScript: INSTALLER }, folderStore(join(root, "files")));
 let url = "";
@@ -173,7 +173,7 @@ function install(home: string, env: Record<string, string> = {}): Promise<{ code
     execFile(
       "sh",
       ["-c", `curl -fsSL ${url}/install.sh | sh`],
-      { env: { PATH: process.env.PATH ?? "", HOME: join(root, home), HANDOFF_REPO: "handoff-test/none", ...env }, timeout: 60_000 },
+      { env: { PATH: process.env.PATH ?? "", HOME: join(root, home), MODELHUM_REPO: "modelhum-test/none", ...env }, timeout: 60_000 },
       (error, stdout, stderr) => resolve({ code: error ? ((error as { code?: number }).code ?? 1) : 0, out: stdout + stderr }),
     );
   });
@@ -197,44 +197,44 @@ after(async () => {
 test("downloads: the relay's one line installs the newest release from the relay itself", async () => {
   const done = await install("home-latest");
   assert.equal(done.code, 0, done.out);
-  assert.match(done.out, /Installed handoff 9\.9\.9 at /);
-  assert.equal(readFileSync(join(root, "home-latest", ".handoff", "bin", "handoff"), "utf8"), "#!/bin/sh\necho 9.9.9\n");
-  assert.equal(readFileSync(join(root, "home-latest", ".claude", "skills", "handoff", "SKILL.md"), "utf8"), "# The skill of v9.9.9\n");
-  assert.equal(readFileSync(join(root, "home-latest", ".handoff", "SKILL.md"), "utf8"), "# The skill of v9.9.9\n", "the installer keeps the skill it checked (rule A-20)");
-  assert.equal(/\nTo set up this machine, run:\n {2}\S+\/handoff setup --email <your email> --relay (\S+)\n\nThen, to add a contact, run:\n/.exec(done.out)?.[1], url);
+  assert.match(done.out, /Installed modelhum 9\.9\.9 at /);
+  assert.equal(readFileSync(join(root, "home-latest", ".modelhum", "bin", "modelhum"), "utf8"), "#!/bin/sh\necho 9.9.9\n");
+  assert.equal(readFileSync(join(root, "home-latest", ".claude", "skills", "modelhum", "SKILL.md"), "utf8"), "# The skill of v9.9.9\n");
+  assert.equal(readFileSync(join(root, "home-latest", ".modelhum", "SKILL.md"), "utf8"), "# The skill of v9.9.9\n", "the installer keeps the skill it checked (rule A-20)");
+  assert.equal(/\nTo set up this machine, run:\n {2}\S+\/modelhum setup --email <your email> --relay (\S+)\n\nThen, to add a contact, run:\n/.exec(done.out)?.[1], url);
 });
 
 test("downloads: the installer ends with the steps that work on the relay, and with none on a machine that is set up", async () => {
-  const signIn = await install("home-sign-in", { HANDOFF_SIGN_IN_RELAY: "https://relay.example.com" });
+  const signIn = await install("home-sign-in", { MODELHUM_SIGN_IN_RELAY: "https://relay.example.com" });
   assert.equal(signIn.code, 0, signIn.out);
-  assert.match(signIn.out, /\nTo set up this machine, run:\n {2}\S+\/handoff setup --relay https:\/\/relay\.example\.com\nIt opens the relay's page in this machine's browser\.\nThere you sign in and approve an agent for each AI program on this machine\.\nOver SSH, it shows an address and a code instead\.\nOpen the address in a browser on any device, sign in, and enter the code\.\n\nThen, to add a contact, run:\n/);
+  assert.match(signIn.out, /\nTo set up this machine, run:\n {2}\S+\/modelhum setup --relay https:\/\/relay\.example\.com\nIt opens the relay's page in this machine's browser\.\nThere you sign in and approve an agent for each AI program on this machine\.\nOver SSH, it shows an address and a code instead\.\nOpen the address in a browser on any device, sign in, and enter the code\.\n\nThen, to add a contact, run:\n/);
   assert.doesNotMatch(signIn.out, /setup --email <your email>\n/, "the step that this relay refuses is not offered");
 
-  mkdirSync(join(root, "home-update", ".handoff"), { recursive: true });
-  writeFileSync(join(root, "home-update", ".handoff", "config.json"), "{}");
-  const update = await install("home-update", { HANDOFF_SIGN_IN_RELAY: "https://relay.example.com" });
+  mkdirSync(join(root, "home-update", ".modelhum"), { recursive: true });
+  writeFileSync(join(root, "home-update", ".modelhum", "config.json"), "{}");
+  const update = await install("home-update", { MODELHUM_SIGN_IN_RELAY: "https://relay.example.com" });
   assert.equal(update.code, 0, update.out);
-  assert.match(update.out, /Installed handoff 9\.9\.9 at [\s\S]*\nThis machine is already set up\.\nTo give an AI on it its own agent, run:\n {2}\S+\/handoff agents add\n/);
+  assert.match(update.out, /Installed modelhum 9\.9\.9 at [\s\S]*\nThis machine is already set up\.\nTo give an AI on it its own agent, run:\n {2}\S+\/modelhum agents add\n/);
   assert.doesNotMatch(update.out, /To set up this machine|Then, to add a contact/);
 });
 
 test("downloads: a named release is installed, and one the relay does not have is not", async () => {
-  const older = await install("home-older", { HANDOFF_VERSION: "v9.9.8" });
+  const older = await install("home-older", { MODELHUM_VERSION: "v9.9.8" });
   assert.equal(older.code, 0, older.out);
-  assert.match(older.out, /Installed handoff 9\.9\.8 at /);
+  assert.match(older.out, /Installed modelhum 9\.9\.8 at /);
 
-  const missing = await install("home-missing", { HANDOFF_VERSION: "v1.0.0" });
+  const missing = await install("home-missing", { MODELHUM_VERSION: "v1.0.0" });
   assert.notEqual(missing.code, 0);
   assert.match(missing.out, new RegExp(`could not find the release's files[\\s\\S]*\\nLooked at ${url}/download\\n`));
-  assert.equal(existsSync(join(root, "home-missing", ".handoff")), false, "nothing was installed");
+  assert.equal(existsSync(join(root, "home-missing", ".modelhum")), false, "nothing was installed");
 });
 
 test("downloads: a file that does not match the release's checksums is not installed", async () => {
   publish("v9.9.7");
   writeFileSync(join(root, "files", "v9.9.7", asset), "#!/bin/sh\necho something else\n");
   chmodSync(join(root, "files", "v9.9.7", asset), 0o755);
-  const done = await install("home-tampered", { HANDOFF_VERSION: "v9.9.7" });
+  const done = await install("home-tampered", { MODELHUM_VERSION: "v9.9.7" });
   assert.notEqual(done.code, 0);
   assert.match(done.out, /does not match the release's checksum\.\nNothing was installed\.\n/);
-  assert.equal(existsSync(join(root, "home-tampered", ".handoff")), false);
+  assert.equal(existsSync(join(root, "home-tampered", ".modelhum")), false);
 });

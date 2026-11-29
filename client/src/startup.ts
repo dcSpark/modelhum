@@ -1,4 +1,4 @@
-// What starts at login on this machine: the watcher, and the Handoff app. Each system has its
+// What starts at login on this machine: the watcher, and the Modelhum app. Each system has its
 // own way to say so, and none of them needs more rights than the person has.
 //
 //   macOS    a launchd agent, in ~/Library/LaunchAgents
@@ -8,8 +8,8 @@
 //            desktop look then
 //   Windows  a value under the person's Run key in the registry
 //
-// With HANDOFF_SERVICE_DRY_RUN set, a definition is written or removed and nothing is started
-// or stopped. The Handoff app changes "open at login" that way, and so do the tests.
+// With MODELHUM_SERVICE_DRY_RUN set, a definition is written or removed and nothing is started
+// or stopped. The Modelhum app changes "open at login" that way, and so do the tests.
 
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, rmSync } from "node:fs";
@@ -32,13 +32,13 @@ export interface AtLogin {
   uninstall(): boolean;
 }
 
-const WATCH_LABEL = "io.dcspark.handoff.watch";
-const WATCH_UNIT = "handoff-watch.service";
-const APP_LABEL = "io.dcspark.handoff.menu";
-const APP_ENTRY = "io.dcspark.handoff.desktop";
+const WATCH_LABEL = "io.dcspark.modelhum.watch";
+const WATCH_UNIT = "modelhum-watch.service";
+const APP_LABEL = "io.dcspark.modelhum.menu";
+const APP_ENTRY = "io.dcspark.modelhum.desktop";
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-const dry = () => Boolean(process.env.HANDOFF_SERVICE_DRY_RUN);
+const dry = () => Boolean(process.env.MODELHUM_SERVICE_DRY_RUN);
 const uid = () => process.getuid?.() ?? userInfo().uid;
 
 /** Runs a command of the system's that starts or stops something. A dry run starts and stops nothing. */
@@ -65,7 +65,7 @@ const xml = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").re
 
 /** A launchd agent's definition. `more` are the keys that differ between the watcher and the app. */
 function launchdPlist(label: string, command: string[], more: string): string {
-  const env = process.env.HANDOFF_HOME ? `  <key>EnvironmentVariables</key>\n  <dict>\n    <key>HANDOFF_HOME</key>\n    <string>${xml(process.env.HANDOFF_HOME)}</string>\n  </dict>\n` : "";
+  const env = process.env.MODELHUM_HOME ? `  <key>EnvironmentVariables</key>\n  <dict>\n    <key>MODELHUM_HOME</key>\n    <string>${xml(process.env.MODELHUM_HOME)}</string>\n  </dict>\n` : "";
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -154,9 +154,9 @@ const configHome = () => process.env.XDG_CONFIG_HOME || join(homedir(), ".config
 
 function systemdUnit(command: string[]): string {
   const quote = (part: string) => `"${part.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
-  const env = process.env.HANDOFF_HOME ? `Environment=${quote(`HANDOFF_HOME=${process.env.HANDOFF_HOME}`)}\n` : "";
+  const env = process.env.MODELHUM_HOME ? `Environment=${quote(`MODELHUM_HOME=${process.env.MODELHUM_HOME}`)}\n` : "";
   return `[Unit]
-Description=Handoff watcher: learns about new messages and shows a notification
+Description=Modelhum watcher: learns about new messages and shows a notification
 After=network-online.target
 
 [Service]
@@ -203,7 +203,7 @@ const desktopQuote = (part: string) => `"${part.replace(/[\\"`$]/g, (c) => (c ==
 /** An entry that the desktop starts when the person logs in. It is not stopped by removing it. */
 function autostart(entry: string, name: string, command: string[]): AtLogin {
   const file = join(configHome(), "autostart", entry);
-  const home = process.env.HANDOFF_HOME ? `env ${desktopQuote(`HANDOFF_HOME=${process.env.HANDOFF_HOME}`)} ` : "";
+  const home = process.env.MODELHUM_HOME ? `env ${desktopQuote(`MODELHUM_HOME=${process.env.MODELHUM_HOME}`)} ` : "";
   return {
     where: file,
     installed: () => existsSync(file),
@@ -224,7 +224,7 @@ function autostart(entry: string, name: string, command: string[]): AtLogin {
 // ---- Windows -------------------------------------------------------------------------------
 
 /** The person's own programs that Windows starts at login. A test names another key, so that it leaves this one alone. */
-const runKey = () => process.env.HANDOFF_WINDOWS_RUN_KEY || "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const runKey = () => process.env.MODELHUM_WINDOWS_RUN_KEY || "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const registry = (args: string[]) => spawnSync("reg", args, { stdio: "ignore", windowsHide: true }).status === 0;
 /** A part of a command line as Windows reads one. A file's path holds no quote, so quoting it is enough. */
 const windowsQuote = (part: string) => (/^[A-Za-z0-9_.:\\/-]+$/.test(part) ? part : `"${part}"`);
@@ -267,7 +267,7 @@ export function watcherAtLogin(command: string[], log: string, stop: () => void)
   if (platform() === "win32") {
     // The watcher is a console program. conhost --headless runs it without a console window, and
     // cmd sends what it prints to the log. cmd /s /c takes the line between the outer quotes as it is.
-    const home = process.env.HANDOFF_HOME ? `set "HANDOFF_HOME=${process.env.HANDOFF_HOME}" && ` : "";
+    const home = process.env.MODELHUM_HOME ? `set "MODELHUM_HOME=${process.env.MODELHUM_HOME}" && ` : "";
     const line = `conhost.exe --headless cmd.exe /d /s /c "${home}${watch.map(windowsQuote).join(" ")} >> ${windowsQuote(log)} 2>&1"`;
     const now = () => {
       if (dry()) return;
@@ -276,28 +276,28 @@ export function watcherAtLogin(command: string[], log: string, stop: () => void)
       startApart(watch, output);
       closeSync(output);
     };
-    return runValue("HandoffWatch", line, now, stop);
+    return runValue("ModelhumWatch", line, now, stop);
   }
-  throw new Exit(EXIT.refused, "the background watcher works only on macOS, Linux and Windows.\nOn other systems, keep handoff watch open in a terminal.");
+  throw new Exit(EXIT.refused, "the background watcher works only on macOS, Linux and Windows.\nOn other systems, keep modelhum watch open in a terminal.");
 }
 
-/** The Handoff app, opened at login in the tray only. `program` is the app's program on this machine. */
+/** The Modelhum app, opened at login in the tray only. `program` is the app's program on this machine. */
 export function appAtLogin(program: string): AtLogin {
   const background = [program, "--background"];
   if (platform() === "darwin") return launchd(APP_LABEL, () => launchdPlist(APP_LABEL, background, "  <key>ProcessType</key>\n  <string>Interactive</string>\n"));
-  if (platform() === "win32") return runValue("Handoff", windowsAppLine(background, process.env.HANDOFF_HOME), () => startApart(background));
-  return autostart(APP_ENTRY, "Handoff", background);
+  if (platform() === "win32") return runValue("Modelhum", windowsAppLine(background, process.env.MODELHUM_HOME), () => startApart(background));
+  return autostart(APP_ENTRY, "Modelhum", background);
 }
 
 /**
- * The Run key's line for the app. A HANDOFF_HOME that this shell has, and the person's own
+ * The Run key's line for the app. A MODELHUM_HOME that this shell has, and the person's own
  * environment may not, goes with it, as launchd's and the desktop's entries carry it: cmd sets it,
  * conhost --headless keeps cmd's window from showing, and start hands the app on, so cmd ends at once.
  */
 export function windowsAppLine(command: string[], home: string | undefined): string {
   const app = command.map(windowsQuote).join(" ");
-  return home ? `conhost.exe --headless cmd.exe /d /s /c "set "HANDOFF_HOME=${home}" && start "" ${app}"` : app;
+  return home ? `conhost.exe --headless cmd.exe /d /s /c "set "MODELHUM_HOME=${home}" && start "" ${app}"` : app;
 }
 
-/** Starts the Handoff app with its window, apart from this command. */
+/** Starts the Modelhum app with its window, apart from this command. */
 export const openApp = (program: string): void => startApart([program]);

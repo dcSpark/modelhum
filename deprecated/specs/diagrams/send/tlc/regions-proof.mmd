@@ -29,8 +29,8 @@ stateDiagram-v2
   [*] --> p0
   p0 --> p1 : the agent writes the draft
   p1 --> p10 : the draft and its hash are rewritten
-  p1 --> p7 : the agent runs handoff send
-  p10 --> p18 : the agent runs handoff send
+  p1 --> p7 : the agent runs modelhum send
+  p10 --> p18 : the agent runs modelhum send
   p7 --> p18 : the draft and its hash are rewritten
   p7 --> p6 : the agent approves through the page link or a fake terminal
   p7 --> p2 : the confirmation process dies
@@ -48,7 +48,7 @@ stateDiagram-v2
   p19 --> p20 : the confirmation process dies
   p19 --> p14 : the CLI sends
   p19 --> p15 : with draft 2, the CLI sends
-  p9 --> p3 : with draft 2, handoff status reports the failed send
-  p20 --> p12 : with draft 2, handoff status reports the failed send
+  p9 --> p3 : with draft 2, modelhum status reports the failed send
+  p20 --> p12 : with draft 2, modelhum status reports the failed send
   p7 --> p7 : with draft 2, the agent approves through the page link or a fake terminal cannot happen at step 3 of bug 1
   p18 --> p18 : with draft 2, the agent approves through the page link or a fake terminal cannot happen at step 4 of bug 3

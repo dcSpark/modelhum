@@ -29,7 +29,7 @@ export interface Approval {
 }
 
 export const approvalChallenge = (a: ApprovedAction): Uint8Array =>
-  sha256(concat(utf8("handoff approval v1"), utf8(canonicalJson(a))));
+  sha256(concat(utf8("modelhum approval v1"), utf8(canonicalJson(a))));
 
 export function newApprovedAction(
   action: ApprovalAction,

@@ -1,8 +1,8 @@
 {
-  "name": "@handoff/relay",
+  "name": "@modelhum/relay",
   "version": "0.0.1",
   "private": true,
   "type": "module",
   "exports": { ".": "./src/relay.ts" },
-  "dependencies": { "@handoff/protocol": "0.0.1" }
+  "dependencies": { "@modelhum/protocol": "0.0.1" }
 }

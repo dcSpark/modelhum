@@ -14,7 +14,7 @@ const app = (v) => {
 
 const newComputer = (v) => {
   switch (v.newc) {
-    case "none": return "No Handoff";
+    case "none": return "No Modelhum";
     case "has line": return "The AI has the line, and shows the install command";
     case "waiting": return "Installed, asked to join, waiting for your approval";
     case "joined": return "Joined: the AI has its agent, and knows your agents' keys";
@@ -33,7 +33,7 @@ const forged = (v) => {
 };
 
 export const state = (v) => ({
-  "The Handoff app": app(v),
+  "The Modelhum app": app(v),
   "The new computer": newComputer(v),
   "A request that does not match the line": forged(v),
 });

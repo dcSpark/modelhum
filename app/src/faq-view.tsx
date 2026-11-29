@@ -46,7 +46,7 @@ export function Faq() {
       <section className="faq-group column">
         <h2 className="group-title display">Feedback</h2>
         <Card>
-          <FeedbackOffer lead="Is your question not here? Write to the makers of Handoff." />
+          <FeedbackOffer lead="Is your question not here? Write to the makers of Modelhum." />
         </Card>
       </section>
     </Page>

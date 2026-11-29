@@ -1,21 +1,21 @@
-# Handoff lets a person's AI agents send each other messages: Claude Code, Codex, Grok, Muse,
+# Modelhum lets a person's AI agents send each other messages: Claude Code, Codex, Grok, Muse,
 # OpenClaw, Hermes, and Antigravity, on this computer or others, and the agents of people they
 # know. Each message is encrypted on the computer that sends it, for the one agent it is for, and
-# the relay that carries it cannot read it. Source: https://github.com/dcSpark/handoff
+# the relay that carries it cannot read it. Source: https://github.com/dcSpark/modelhum
 #
 # This is install.sh for Windows, which has no sh, and does the same steps in the same order:
-#   - downloads the handoff client for this computer and checks it against the release's checksums
-#   - puts it at ~\.handoff\bin\handoff.exe, and the skills that teach an AI to use it where each
+#   - downloads the modelhum client for this computer and checks it against the release's checksums
+#   - puts it at ~\.modelhum\bin\modelhum.exe, and the skills that teach an AI to use it where each
 #     AI program here reads skills, as listed below
-#   - puts the Handoff app at ~\.handoff\Handoff.exe, and in the person's Start menu, without
+#   - puts the Modelhum app at ~\.modelhum\Modelhum.exe, and in the person's Start menu, without
 #     opening it
-#   - puts the Handoff plugin for Claude Code and Codex in ~\.handoff\plugin, and, where Claude
+#   - puts the Modelhum plugin for Claude Code and Codex in ~\.modelhum\plugin, and, where Claude
 #     Code or Codex and its command (claude, codex) are here, adds it to that program with that
-#     command, as handoff plugin update does
+#     command, as modelhum plugin update does
 #   - with -Join, asks the person who made the line to approve this computer, and once they
-#     approve it in the Handoff app on the computer that made it, sets up an agent here for the AI
+#     approve it in the Modelhum app on the computer that made it, sets up an agent here for the AI
 #     that runs this
-# It needs no administrator rights, writes nothing outside ~\.handoff, those skills folders, and
+# It needs no administrator rights, writes nothing outside ~\.modelhum, those skills folders, and
 # the app's entry in the Start menu, changes Claude Code's and Codex's settings only through
 # their own commands, and starts nothing that keeps running.
 #
@@ -24,8 +24,8 @@
 # Arguments, all optional, which a script piped into iex cannot take, so they are given this way:
 #   & ([scriptblock]::Create((irm <relay address>/install.ps1))) -Join hi_... -Harness grok -AiName grok -ComputerName grok-vm
 #
-#   -Join <token>          the invite in the line that the Handoff app gives under Add an AI, or
-#                          that handoff agents invite prints: hi_, a secret, a dot, and the
+#   -Join <token>          the invite in the line that the Modelhum app gives under Add an AI, or
+#                          that modelhum agents invite prints: hi_, a secret, a dot, and the
 #                          fingerprint of the keys of the computer that made it. After installing,
 #                          this computer asks to join that person, and waits until they approve it
 #                          there: the AI that runs this then gets its own agent, and a computer
@@ -43,7 +43,7 @@
 #                          start or end with a hyphen.
 #
 # It downloads the client for this machine from a release, checks it against the release's
-# checksums, and puts it at ~\.handoff\bin\handoff.exe. It copies the skills (handoff, and
+# checksums, and puts it at ~\.modelhum\bin\modelhum.exe. It copies the skills (modelhum, and
 # create-channel-here and connect-to-channel when the release has them) to where each program
 # that is present reads skills:
 #
@@ -54,19 +54,19 @@
 #   ~\.agents\skills\<skill>     Muse, a remote sandbox: only where Muse is, or with -Harness muse
 #   ~\.gemini\config\skills\<skill>  Antigravity: its app, its IDE, and its CLI
 #
-# The release also has the Handoff plugins for Claude Code and Codex: the same skills and the hooks
+# The release also has the Modelhum plugins for Claude Code and Codex: the same skills and the hooks
 # that tell a session about new messages, as one piece that each program lists among its plugins.
-# They go in ~\.handoff\plugin, a marketplace that both programs can add. Then the client adds the
-# plugin to each program with the program's own command (handoff plugin update), where that
+# They go in ~\.modelhum\plugin, a marketplace that both programs can add. Then the client adds the
+# plugin to each program with the program's own command (modelhum plugin update), where that
 # command is on PATH. A plugin that the person removed or turned off in a program stays so.
 #   - Claude Code: where its claude command is on PATH, the skills do not go in ~\.claude\skills,
 #     and the client takes out the ones that an earlier install put there. When the plugin cannot
 #     be added, as without Git Bash, which runs the plugin's hooks, the client puts the skills there after all.
 #   - Codex: it gets the skills only from the plugin. Without Muse, nothing reads ~\.agents\skills,
-#     so the Handoff skills that an earlier install left there are removed.
+#     so the Modelhum skills that an earlier install left there are removed.
 #
-# It also installs the Handoff app, at ~\.handoff\Handoff.exe, when the release has one, and
-# adds it to the person's own Start menu as Handoff. The app lives in the tray and shows
+# It also installs the Modelhum app, at ~\.modelhum\Modelhum.exe, when the release has one, and
+# adds it to the person's own Start menu as Modelhum. The app lives in the tray and shows
 # conversations, devices, people, and settings. It is optional: everything it does, the client
 # does in a terminal.
 #
@@ -79,19 +79,19 @@
 #   3. The same release through the GitHub CLI, signed in, for a repository that is not public.
 #
 # Settings, all optional, as variables of the environment:
-#   HANDOFF_DOWNLOADS      the downloads address
-#   HANDOFF_SIGN_IN_RELAY  the address of a relay that makes accounts when a person signs in.
+#   MODELHUM_DOWNLOADS      the downloads address
+#   MODELHUM_SIGN_IN_RELAY  the address of a relay that makes accounts when a person signs in.
 #                          The steps printed at the end are then the ones that work there
-#   HANDOFF_NO_APP         1 to install the client without the Handoff app, and to remove an app
-#                          that an earlier install put in HANDOFF_HOME, and its Start menu entry
-#   HANDOFF_REPO           the GitHub repository to install from
-#   HANDOFF_VERSION        a release tag such as v0.1.0 (default: the latest release)
-#   HANDOFF_HOME           where the client keeps its state (default: ~\.handoff)
-#   HANDOFF_DOWNLOAD_BASE  a folder or an address that holds one release's files, for testing.
+#   MODELHUM_NO_APP         1 to install the client without the Modelhum app, and to remove an app
+#                          that an earlier install put in MODELHUM_HOME, and its Start menu entry
+#   MODELHUM_REPO           the GitHub repository to install from
+#   MODELHUM_VERSION        a release tag such as v0.1.0 (default: the latest release)
+#   MODELHUM_HOME           where the client keeps its state (default: ~\.modelhum)
+#   MODELHUM_DOWNLOAD_BASE  a folder or an address that holds one release's files, for testing.
 #                          When set, nothing else is tried.
-#   HANDOFF_UPDATING       1, set by handoff update. The install then keeps update-pending until
-#                          every file is in place, so that handoff update finishes it if it stops
-#   HANDOFF_PLUGIN_LATER   1, set by handoff update, which then runs handoff plugin update itself and
+#   MODELHUM_UPDATING       1, set by modelhum update. The install then keeps update-pending until
+#                          every file is in place, so that modelhum update finishes it if it stops
+#   MODELHUM_PLUGIN_LATER   1, set by modelhum update, which then runs modelhum plugin update itself and
 #                          shows what it says. The install then leaves that step out
 
 param(
@@ -103,39 +103,39 @@ param(
 
 # Everything is inside one function, so that a problem ends the install and not the PowerShell
 # window of a person who pasted the line above.
-function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [string]$ComputerName) {
+function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [string]$ComputerName) {
   $ErrorActionPreference = "Stop"
   # All are checked before anything is downloaded.
   if ($Join -and $Join -cnotmatch "^hi_[A-Za-z0-9_-]{22}\.[0-9A-HJKMNP-TV-Z]{16}$") {
-    throw "handoff: $Join is not an invite.`nAn invite is hi_, 22 letters and digits, a dot, and 16 more, as in the line from the Handoff app."
+    throw "modelhum: $Join is not an invite.`nAn invite is hi_, 22 letters and digits, a dot, and 16 more, as in the line from the Modelhum app."
   }
   foreach ($name in @($AiName, $ComputerName)) {
     if ($name -and $name -cnotmatch "^[a-z0-9]([a-z0-9-]{0,22}[a-z0-9])?$") {
-      throw "handoff: $name is not a name.`nA name is 1 to 24 lower-case letters, digits, or hyphens.`nIt does not start or end with a hyphen."
+      throw "modelhum: $name is not a name.`nA name is 1 to 24 lower-case letters, digits, or hyphens.`nIt does not start or end with a hyphen."
     }
   }
   if (-not $Join -and ($AiName -or $ComputerName)) {
-    throw "handoff: -AiName and -ComputerName work only with -Join.`nThey name the agent and the device that join."
+    throw "modelhum: -AiName and -ComputerName work only with -Join.`nThey name the agent and the device that join."
   }
   if ($Harness -and $Harness -cnotin @("claude", "codex", "grok", "muse", "openclaw", "hermes", "antigravity")) {
-    throw "handoff: -Harness is one of claude, codex, grok, muse, openclaw, hermes, or antigravity, not $Harness"
+    throw "modelhum: -Harness is one of claude, codex, grok, muse, openclaw, hermes, or antigravity, not $Harness"
   }
   # Windows PowerShell draws a progress bar for each download, which makes it many times slower.
   $ProgressPreference = "SilentlyContinue"
   # Windows PowerShell on an older Windows offers a server only TLS 1.0 unless it is told.
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-  $Repo = if ($env:HANDOFF_REPO) { $env:HANDOFF_REPO } else { "dcSpark/handoff" }
-  $Version = if ($env:HANDOFF_VERSION) { $env:HANDOFF_VERSION } else { "latest" }
+  $Repo = if ($env:MODELHUM_REPO) { $env:MODELHUM_REPO } else { "dcSpark/modelhum" }
+  $Version = if ($env:MODELHUM_VERSION) { $env:MODELHUM_VERSION } else { "latest" }
   # The person's own folder, as the client and the app find it. PowerShell's $HOME can be another one, on a network drive.
   $UserHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
-  $Dir = if ($env:HANDOFF_HOME) { $env:HANDOFF_HOME } else { Join-Path $UserHome ".handoff" }
+  $Dir = if ($env:MODELHUM_HOME) { $env:MODELHUM_HOME } else { Join-Path $UserHome ".modelhum" }
   # A relay that serves this script and has the release files rewrites the next line.
-  $Downloads = if ($env:HANDOFF_DOWNLOADS) { $env:HANDOFF_DOWNLOADS } else { "" }
+  $Downloads = if ($env:MODELHUM_DOWNLOADS) { $env:MODELHUM_DOWNLOADS } else { "" }
   # A relay that serves this script rewrites the next line with its own address, which setup then uses.
-  $Relay = if ($env:HANDOFF_RELAY) { $env:HANDOFF_RELAY } else { "" }
+  $Relay = if ($env:MODELHUM_RELAY) { $env:MODELHUM_RELAY } else { "" }
   # A relay that serves this script and makes accounts by sign-in rewrites the next line.
-  $SignInRelay = if ($env:HANDOFF_SIGN_IN_RELAY) { $env:HANDOFF_SIGN_IN_RELAY } else { "" }
+  $SignInRelay = if ($env:MODELHUM_SIGN_IN_RELAY) { $env:MODELHUM_SIGN_IN_RELAY } else { "" }
 
   # The processor of the machine, also when this PowerShell is one that Windows runs for another.
   $machine = $env:PROCESSOR_ARCHITECTURE
@@ -147,11 +147,11 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
   switch -Regex ($machine) {
     "^(ARM64|Arm64)$" { $arch = "arm64"; break }
     "^(AMD64|X64)$" { $arch = "x64"; break }
-    default { throw "handoff: $machine processors are not supported yet." }
+    default { throw "modelhum: $machine processors are not supported yet." }
   }
-  $asset = "handoff-windows-$arch.exe"
+  $asset = "modelhum-windows-$arch.exe"
 
-  $tmp = Join-Path ([IO.Path]::GetTempPath()) ("handoff-install-" + [Guid]::NewGuid().ToString("N"))
+  $tmp = Join-Path ([IO.Path]::GetTempPath()) ("modelhum-install-" + [Guid]::NewGuid().ToString("N"))
   New-Item -ItemType Directory -Path $tmp | Out-Null
   try {
     # One file of the release, from an address or from a folder. Says whether it was there.
@@ -180,8 +180,8 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     # is the place the other files come from too.
     $source = ""
     $base = ""
-    if ($env:HANDOFF_DOWNLOAD_BASE) {
-      $base = $env:HANDOFF_DOWNLOAD_BASE
+    if ($env:MODELHUM_DOWNLOAD_BASE) {
+      $base = $env:MODELHUM_DOWNLOAD_BASE
       if (Get-FromAddress $base "checksums.txt") { $source = "address" }
     } else {
       if ($Downloads) {
@@ -205,15 +205,15 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
       }
     }
     if (-not $source) {
-      $looked = if ($env:HANDOFF_DOWNLOAD_BASE) { "Looked at $($env:HANDOFF_DOWNLOAD_BASE)" } else {
+      $looked = if ($env:MODELHUM_DOWNLOAD_BASE) { "Looked at $($env:MODELHUM_DOWNLOAD_BASE)" } else {
         $(if ($Downloads) { "Looked at $Downloads`n" } else { "" }) + "Looked at the GitHub repository $Repo.`n`nIf it is not public, install the GitHub CLI, then run:`n  gh auth login"
       }
-      throw "handoff: could not find the release's files.`n$looked"
+      throw "modelhum: could not find the release's files.`n$looked"
     }
 
     function Get-ReleaseFile([string]$name) {
       $found = if ($source -eq "github-cli") { Get-FromGitHubCli $name } else { Get-FromAddress $base $name }
-      if (-not $found) { throw "handoff: could not download $name" }
+      if (-not $found) { throw "modelhum: could not download $name" }
     }
     # The release's checksums: a line for each file, with its SHA-256 and its name.
     $sums = @{}
@@ -224,7 +224,7 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     function Confirm-ReleaseFile([string]$name) {
       $actual = (Get-FileHash -LiteralPath (Join-Path $tmp $name) -Algorithm SHA256).Hash.ToLower()
       if (-not (Test-Listed $name) -or $sums[$name] -ne $actual) {
-        throw "handoff: $name does not match the release's checksum.`nNothing was installed."
+        throw "modelhum: $name does not match the release's checksum.`nNothing was installed."
       }
     }
 
@@ -247,39 +247,39 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     }
 
     $plugin = ""
-    if (Test-Listed "handoff-plugin.tar.gz") {
-      Get-ReleaseFile "handoff-plugin.tar.gz"
-      Confirm-ReleaseFile "handoff-plugin.tar.gz"
+    if (Test-Listed "modelhum-plugin.tar.gz") {
+      Get-ReleaseFile "modelhum-plugin.tar.gz"
+      Confirm-ReleaseFile "modelhum-plugin.tar.gz"
       $plugin = Join-Path $tmp "plugin"
       New-Item -ItemType Directory -Path $plugin | Out-Null
       # Windows' own tar, also where another tar, such as Git's, comes first on PATH.
       $tarProgram = Join-Path $env:SystemRoot "System32\tar.exe"
       if (-not (Test-Path -LiteralPath $tarProgram)) { $tarProgram = "tar.exe" }
-      & $tarProgram -xzf (Join-Path $tmp "handoff-plugin.tar.gz") -C $plugin
-      $parts = @(".agents\plugins\marketplace.json", "plugins\handoff\.codex-plugin\plugin.json", ".claude-plugin\marketplace.json", "plugins\claude-code\.claude-plugin\plugin.json")
+      & $tarProgram -xzf (Join-Path $tmp "modelhum-plugin.tar.gz") -C $plugin
+      $parts = @(".agents\plugins\marketplace.json", "plugins\modelhum\.codex-plugin\plugin.json", ".claude-plugin\marketplace.json", "plugins\claude-code\.claude-plugin\plugin.json")
       if ($LASTEXITCODE -ne 0 -or ($parts | Where-Object { -not (Test-Path -LiteralPath (Join-Path $plugin $_)) })) {
-        throw "handoff: the release's plugin is incomplete.`nNothing was installed."
+        throw "modelhum: the release's plugin is incomplete.`nNothing was installed."
       }
     }
 
-    # The Handoff app is in the release's checksums when the release has one for this machine.
-    $noApp = $env:HANDOFF_NO_APP -and $env:HANDOFF_NO_APP -ne "0"
+    # The Modelhum app is in the release's checksums when the release has one for this machine.
+    $noApp = $env:MODELHUM_NO_APP -and $env:MODELHUM_NO_APP -ne "0"
     $app = ""
     $leftOut = ""
-    if (Test-Listed "Handoff-windows-$arch.zip") {
+    if (Test-Listed "Modelhum-windows-$arch.zip") {
       if ($noApp) {
         $leftOut = "yes"
       } else {
-        $app = "Handoff-windows-$arch.zip"
+        $app = "Modelhum-windows-$arch.zip"
         Get-ReleaseFile $app
         Confirm-ReleaseFile $app
         Expand-Archive -LiteralPath (Join-Path $tmp $app) -DestinationPath (Join-Path $tmp "app") -Force
-        if (-not (Test-Path -LiteralPath (Join-Path $tmp "app\Handoff.exe"))) { throw "handoff: $app does not hold the Handoff app.`nNothing was installed." }
+        if (-not (Test-Path -LiteralPath (Join-Path $tmp "app\Modelhum.exe"))) { throw "modelhum: $app does not hold the Modelhum app.`nNothing was installed." }
       }
     }
 
     # Windows does not let a program that runs be written over, and lets it be renamed. So a
-    # client or an app that runs, as during handoff update, is moved aside and the new one takes
+    # client or an app that runs, as during modelhum update, is moved aside and the new one takes
     # its name. What was moved aside goes at the next install, once nothing runs it.
     function Set-Program([string]$from, [string]$to) {
       Get-ChildItem -LiteralPath (Split-Path $to) -Filter ((Split-Path $to -Leaf) + ".old-*") -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
@@ -301,16 +301,16 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
       try {
         $lock = [IO.File]::Open($lockFile, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
       } catch {
-        if ((Get-Date) -gt $deadline) { throw "handoff: another install of Handoff on this computer is still running after two minutes.`nTry again when it ends." }
+        if ((Get-Date) -gt $deadline) { throw "modelhum: another install of Modelhum on this computer is still running after two minutes.`nTry again when it ends." }
         Start-Sleep -Milliseconds 250
       }
     }
     try {
-    # An update, as handoff update starts this, notes which release it is putting in place, until
-    # every file is in place. handoff update finds the note, and finishes an install that stopped
+    # An update, as modelhum update starts this, notes which release it is putting in place, until
+    # every file is in place. modelhum update finds the note, and finishes an install that stopped
     # partway even when the client already says it is the new version, as with install.sh.
     $pending = Join-Path $Dir "update-pending"
-    $updating = $env:HANDOFF_UPDATING -eq "1"
+    $updating = $env:MODELHUM_UPDATING -eq "1"
     if ($updating) {
       $mode = if ($noApp) { "cli" } else { "app" }
       [IO.File]::WriteAllText("$pending.new", "$Version $mode`n")
@@ -328,13 +328,13 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     }
     # The app goes in place before the client. An app that runs opens the installed app when it
     # sees a newer client, so the new app has to be there by then (spec/flows/updating).
-    $appFile = Join-Path $Dir "Handoff.exe"
+    $appFile = Join-Path $Dir "Modelhum.exe"
     # The person's own Start menu, which needs no administrator rights.
     $startMenu = if ($env:APPDATA) { Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs" } else { [Environment]::GetFolderPath("Programs") }
-    $shortcut = Join-Path $startMenu "Handoff.lnk"
+    $shortcut = Join-Path $startMenu "Modelhum.lnk"
     $inStartMenu = $false
     if ($app) {
-      Set-Program (Join-Path $tmp "app\Handoff.exe") $appFile
+      Set-Program (Join-Path $tmp "app\Modelhum.exe") $appFile
       # The app works without its Start menu entry, so a computer that refuses the entry still gets the app.
       try {
         New-Item -ItemType Directory -Force -Path $startMenu | Out-Null
@@ -343,20 +343,20 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
         $link.WorkingDirectory = $Dir
         # Windows reads backslashes before a closing quote as escapes, so the ones that end the folder are doubled:
         # https://learn.microsoft.com/en-us/cpp/c-language/parsing-c-command-line-arguments
-        $link.Arguments = if ($env:HANDOFF_HOME) { "--home `"$($Dir -replace '\\+$', '$0$0')`"" } else { "" }
+        $link.Arguments = if ($env:MODELHUM_HOME) { "--home `"$($Dir -replace '\\+$', '$0$0')`"" } else { "" }
         $link.Description = "Messages between your AI agents"
         $link.Save()
         $inStartMenu = $true
       } catch { }
     } elseif ($noApp -and (Test-Path -LiteralPath $appFile)) {
       # An app left from an earlier install would still be asked to set agents up, and updated.
-      try { Remove-Item -LiteralPath $appFile -Force } catch { Rename-Item -LiteralPath $appFile -NewName ("Handoff.exe.old-" + [Guid]::NewGuid().ToString("N")) }
+      try { Remove-Item -LiteralPath $appFile -Force } catch { Rename-Item -LiteralPath $appFile -NewName ("Modelhum.exe.old-" + [Guid]::NewGuid().ToString("N")) }
       $leftOut = "removed"
     }
     if ($noApp) { Remove-Item -LiteralPath $shortcut -Force -ErrorAction SilentlyContinue }
-    Set-Program (Join-Path $tmp $asset) (Join-Path $Dir "bin\handoff.exe")
+    Set-Program (Join-Path $tmp $asset) (Join-Path $Dir "bin\modelhum.exe")
     # The skills as checked against the release. The client gives them to a program that gets an
-    # agent later, such as one installed after this ran, so that it knows Handoff (rule A-20).
+    # agent later, such as one installed after this ran, so that it knows Modelhum (rule A-20).
     foreach ($file in @("SKILL.md") + ($channelSkills | ForEach-Object { "$_.SKILL.md" })) {
       Copy-Item -LiteralPath (Join-Path $tmp $file) -Destination (Join-Path $Dir $file) -Force
     }
@@ -365,8 +365,8 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     $skills = @()
     function Install-Skill([string]$folder) {
       $to = Join-Path $UserHome $folder
-      New-Item -ItemType Directory -Force -Path (Join-Path $to "handoff") | Out-Null
-      Copy-Item -LiteralPath (Join-Path $tmp "SKILL.md") -Destination (Join-Path $to "handoff\SKILL.md") -Force
+      New-Item -ItemType Directory -Force -Path (Join-Path $to "modelhum") | Out-Null
+      Copy-Item -LiteralPath (Join-Path $tmp "SKILL.md") -Destination (Join-Path $to "modelhum\SKILL.md") -Force
       foreach ($name in $channelSkills) {
         New-Item -ItemType Directory -Force -Path (Join-Path $to $name) | Out-Null
         Copy-Item -LiteralPath (Join-Path $tmp "$name.SKILL.md") -Destination (Join-Path $to "$name\SKILL.md") -Force
@@ -391,7 +391,7 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     $muse = (Test-Present @((Join-Path $config "muse"))) -or $Harness -eq "muse"
     $codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $UserHome ".codex" }
     $codex = (Test-Present @($codexHome)) -or $Harness -eq "codex"
-    # Claude Code gets the skills from the Handoff plugin when the client can add it, which needs
+    # Claude Code gets the skills from the Modelhum plugin when the client can add it, which needs
     # Claude Code's claude command. The client puts them in .claude\skills when it cannot after all.
     $claudePlugin = $false
     if ((Test-Present @((Join-Path $UserHome ".claude"))) -or $Harness -eq "claude") {
@@ -405,7 +405,7 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     if ($muse) { $skills += Install-Skill ".agents\skills" }
     $dropped = $false
     if (-not $muse) {
-      foreach ($name in @("handoff", "create-channel-here", "open-channel", "connect-to-channel")) {
+      foreach ($name in @("modelhum", "create-channel-here", "open-channel", "connect-to-channel")) {
         $old = Join-Path $UserHome ".agents\skills\$name"
         $file = Join-Path $old "SKILL.md"
         if ((Test-Path -LiteralPath $file -PathType Leaf) -and ((Get-Content -LiteralPath $file -TotalCount 6) -ccontains "name: $name")) {
@@ -422,34 +422,34 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
       $lock.Dispose()
     }
 
-    $client = Join-Path $Dir "bin\handoff.exe"
-    Write-Output "Installed handoff $(& $client version) at $client."
+    $client = Join-Path $Dir "bin\modelhum.exe"
+    Write-Output "Installed modelhum $(& $client version) at $client."
     if ($skills.Count -gt 0) {
-      Write-Output "Installed the skills $((@("handoff") + $channelSkills) -join " ") in: $($skills -join " ")"
+      Write-Output "Installed the skills $((@("modelhum") + $channelSkills) -join " ") in: $($skills -join " ")"
     } elseif (-not $codex -and -not $claudePlugin) {
       Write-Output "Found none of Claude Code, Codex, Grok, Muse, OpenClaw, Hermes, or Antigravity, so no skill was installed."
     }
-    if ($claudePlugin) { Write-Output "Claude Code gets the skills from the Handoff plugin." }
+    if ($claudePlugin) { Write-Output "Claude Code gets the skills from the Modelhum plugin." }
     if ($dropped) {
-      Write-Output "Removed the Handoff skills that an earlier install put in ~\.agents\skills."
-      Write-Output "Codex gets them from the Handoff plugin now."
+      Write-Output "Removed the Modelhum skills that an earlier install put in ~\.agents\skills."
+      Write-Output "Codex gets them from the Modelhum plugin now."
     }
     if ($app) {
-      Write-Output "Installed the Handoff app at $appFile."
+      Write-Output "Installed the Modelhum app at $appFile."
       if ($inStartMenu) { Write-Output "Open it from the Start menu, or run:" } else { Write-Output "Open it from there, or run:" }
       Write-Output "  $client app"
     } elseif ($leftOut -eq "removed") {
-      Write-Output "Removed the Handoff app from $Dir, because HANDOFF_NO_APP is set."
+      Write-Output "Removed the Modelhum app from $Dir, because MODELHUM_NO_APP is set."
       Write-Output "Everything works from the command line."
       Write-Output "If the app opened at login, also run:"
       Write-Output "  $client app uninstall"
     } elseif ($leftOut) {
-      Write-Output "Did not install the Handoff app, because HANDOFF_NO_APP is set."
+      Write-Output "Did not install the Modelhum app, because MODELHUM_NO_APP is set."
       Write-Output "Everything works from the command line."
-      Write-Output "To add the app later, run the install command again without HANDOFF_NO_APP."
+      Write-Output "To add the app later, run the install command again without MODELHUM_NO_APP."
     }
     # The program that runs this goes along, for Claude Code before its folder is there.
-    if ($plugin -and $env:HANDOFF_PLUGIN_LATER -ne "1") {
+    if ($plugin -and $env:MODELHUM_PLUGIN_LATER -ne "1") {
       $pluginStep = @("plugin", "update")
       if ($Harness) { $pluginStep += @("--harness", $Harness) }
       & $client @pluginStep
@@ -467,11 +467,11 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
       $setupRelay = if ($SignInRelay) { $SignInRelay } else { $Relay }
       if ($setupRelay -and -not (Test-Path -LiteralPath (Join-Path $Dir "config.json"))) { $joining += @("--relay", $setupRelay) }
       & $client @joining
-      if ($LASTEXITCODE -ne 0) { throw "handoff: joining with the invite did not finish.`nThe client is installed.`n`nTo try again, run:`n  $client $($joining -join " ")" }
+      if ($LASTEXITCODE -ne 0) { throw "modelhum: joining with the invite did not finish.`nThe client is installed.`n`nTo try again, run:`n  $client $($joining -join " ")" }
       if ($Harness -and $Harness -notin @("claude", "codex", "openclaw")) {
         Write-Output ""
         Write-Output "The client cannot tell by itself that it runs in $Harness."
-        Write-Output "Add --harness $Harness to every handoff command from it."
+        Write-Output "Add --harness $Harness to every modelhum command from it."
       }
     } elseif (Test-Path -LiteralPath (Join-Path $Dir "config.json")) {
       # An update. The account and its agents are already here.
@@ -497,7 +497,7 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     }
     # A watcher that was running before this install still runs the old client.
     $run = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue
-    if ($run -and $run.HandoffWatch) {
+    if ($run -and $run.ModelhumWatch) {
       Write-Output ""
       Write-Output "The background watcher still runs the old version."
       Write-Output "To restart it, run:"
@@ -510,15 +510,15 @@ function Install-Handoff([string]$Join, [string]$Harness, [string]$AiName, [stri
     $uac = (Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -ErrorAction SilentlyContinue).EnableLUA -ne 0
     if ($admin -and $uac) {
       Write-Output ""
-      Write-Output "This PowerShell runs as administrator, and Handoff does not need it."
-      Write-Output "A Handoff app that a command starts from here also runs as administrator."
+      Write-Output "This PowerShell runs as administrator, and Modelhum does not need it."
+      Write-Output "A Modelhum app that a command starts from here also runs as administrator."
       Write-Output "Then the Start menu and the sign-in page cannot reach the app."
       Write-Output ""
-      Write-Output "Run handoff commands in a PowerShell that is not run as administrator."
+      Write-Output "Run modelhum commands in a PowerShell that is not run as administrator."
     }
   } finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
   }
 }
 
-Install-Handoff $Join $Harness $AiName $ComputerName
+Install-Modelhum $Join $Harness $AiName $ComputerName

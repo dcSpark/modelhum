@@ -18,7 +18,7 @@ use serde::Deserialize;
 use crate::scrub::{Places, Scrub};
 use crate::{client, logs, net, place};
 
-const BUILT_IN: Option<&str> = option_env!("HANDOFF_APP_SENTRY_DSN");
+const BUILT_IN: Option<&str> = option_env!("MODELHUM_APP_SENTRY_DSN");
 const EXIT_FLUSH: Duration = Duration::from_millis(500);
 const PANIC_FLUSH: Duration = Duration::from_secs(1);
 const SAID_AGAIN_AFTER: Duration = Duration::from_secs(60 * 60);
@@ -30,9 +30,9 @@ const FEEDBACK_CHARACTERS: usize = 4_000;
 
 const TRACE_RATE: f32 = 0.1;
 const TRACE_RATES: [(&str, f32); 6] =
-    [("handoff status", 0.0), ("handoff channels", 0.01), ("handoff agents", 0.01), ("relay GET /v1/person", 0.01), ("relay GET /v1/contacts", 0.01), ("clerk POST /client/sessions/:id/tokens", 0.01)];
+    [("modelhum status", 0.0), ("modelhum channels", 0.01), ("modelhum agents", 0.01), ("relay GET /v1/person", 0.01), ("relay GET /v1/contacts", 0.01), ("clerk POST /client/sessions/:id/tokens", 0.01)];
 
-// The client's commands, as `main` in client/src/handoff.ts has them.
+// The client's commands, as `main` in client/src/modelhum.ts has them.
 const CLIENT_COMMANDS: &str = "agents analytics app channels close-channel connect-to-channel contacts create-channel-here default devices help inbox logs notice notices plugin read reset send setup status update version watch";
 // The words of the relay's routes, as ROUTE_WORDS in client/src/telemetry.ts has them, and those that only the app asks.
 const RELAY_WORDS: &str =
@@ -40,7 +40,7 @@ const RELAY_WORDS: &str =
 // The words of the paths of Clerk's Frontend API that app/src/signin.ts asks.
 const CLERK_WORDS: &str = "attempt_first_factor attempt_verification client environment prepare_first_factor prepare_verification remove sessions sign_ins sign_ups tokens touch";
 
-/// Whether the person lets Handoff send analytics from this computer, by `<home>/analytics.json`:
+/// Whether the person lets Modelhum send analytics from this computer, by `<home>/analytics.json`:
 /// on with no file and with `{"off": false}`, off with anything else, also a file that cannot be
 /// read. client/src/telemetry.ts reads it the same way, and test/analytics-cases.json holds the
 /// cases for both.
@@ -51,12 +51,12 @@ pub fn analytics_on(home: &Path) -> bool {
     }
 }
 
-/// The app's Sentry address, whether analytics is on or off: HANDOFF_SENTRY_DSN in place of the
+/// The app's Sentry address, whether analytics is on or off: MODELHUM_SENTRY_DSN in place of the
 /// one the build put in. `off`, and any value that is not an address on 127.0.0.1 or localhost,
 /// give none, so that the variable sends to no other server. test/sentry-dsn-cases.json holds the
 /// cases, which client/src/telemetry.ts passes too.
 pub fn address() -> Option<Dsn> {
-    address_of(std::env::var_os("HANDOFF_SENTRY_DSN"), BUILT_IN)
+    address_of(std::env::var_os("MODELHUM_SENTRY_DSN"), BUILT_IN)
 }
 
 fn address_of(variable: Option<OsString>, built_in: Option<&str>) -> Option<Dsn> {
@@ -90,14 +90,14 @@ fn chosen(mode: &str, address: Option<Dsn>) -> Option<ClientOptions> {
     }
     let places = Places {
         user_home: Some(place::user_home().to_string_lossy().into_owned()),
-        handoff_home: Some(place::home().to_string_lossy().into_owned()),
+        modelhum_home: Some(place::home().to_string_lossy().into_owned()),
         relay: Some(place::built_in_relay().to_string()),
     };
     Some(options(address?, place::home(), places))
 }
 
 fn release() -> String {
-    format!("handoff-app@{}", place::version())
+    format!("modelhum-app@{}", place::version())
 }
 
 fn environment() -> &'static str {
@@ -114,7 +114,7 @@ fn options(dsn: Dsn, home: PathBuf, places: Places) -> ClientOptions {
     let mut options = ClientOptions::new()
         .release(release())
         .environment(environment())
-        .server_name("handoff-app")
+        .server_name("modelhum-app")
         .send_default_pii(false)
         .max_breadcrumbs(0)
         .traces_sampler(trace_rate)
@@ -181,9 +181,9 @@ pub fn flush() {
 
 /// Where the feedback form sends, whether analytics is on or off. A run with --do, which is a
 /// test's, takes no address from the build, so it reaches only the local ingest that
-/// HANDOFF_SENTRY_DSN names, or nothing.
+/// MODELHUM_SENTRY_DSN names, or nothing.
 pub fn feedback_address(one_action: bool) -> Option<Dsn> {
-    feedback_address_of(std::env::var_os("HANDOFF_SENTRY_DSN"), BUILT_IN, one_action)
+    feedback_address_of(std::env::var_os("MODELHUM_SENTRY_DSN"), BUILT_IN, one_action)
 }
 
 fn feedback_address_of(variable: Option<OsString>, built_in: Option<&str>, one_action: bool) -> Option<Dsn> {
@@ -197,19 +197,19 @@ fn feedback_address_of(variable: Option<OsString>, built_in: Option<&str>, one_a
 /// app's version and the operating system, and nothing else.
 pub async fn send_feedback(to: Option<Dsn>, message: &str, email: Option<&str>) -> Result<(), String> {
     let envelope = feedback_envelope(message, email, sentry::types::random_uuid(), SystemTime::now())?;
-    let to = to.ok_or("This Handoff app has no address to send feedback to. Send your message by email to contact@shinkai.com.")?;
+    let to = to.ok_or("This Modelhum app has no address to send feedback to. Send your message by email to contact@shinkai.com.")?;
     let sending = net::client()
         .post(to.envelope_api_url().as_str())
         .header("content-type", "application/x-sentry-envelope")
-        .header("x-sentry-auth", to.to_auth(Some(&format!("handoff-app/{}", place::version()))).to_string())
+        .header("x-sentry-auth", to.to_auth(Some(&format!("modelhum-app/{}", place::version()))).to_string())
         .body(envelope);
     match sending.send().await {
-        Err(_) => Err("Handoff could not connect to Sentry. Make sure that this computer is connected to the internet, then send the message again.".into()),
+        Err(_) => Err("Modelhum could not connect to Sentry. Make sure that this computer is connected to the internet, then send the message again.".into()),
         Ok(answer) if answer.status().is_success() => Ok(()),
         Ok(answer) => {
             let status = answer.status().as_u16();
             Err(if status == 429 {
-                "Sentry takes no more messages from Handoff at this time. Try again later.".into()
+                "Sentry takes no more messages from Modelhum at this time. Try again later.".into()
             } else {
                 format!("Sentry did not accept the message (HTTP status {status}). Try again later, or send your message by email to contact@shinkai.com.")
             })
@@ -283,7 +283,7 @@ pub fn launched(mode: &'static str) {
 /// The log line that a client command failed. It names the command and its exit code, and not
 /// its arguments or what it printed, which can hold names.
 pub fn client_ended(args: &[String], code: i32) {
-    log(LogLevel::Warn, format!("handoff {} ended with {code}", command(args)));
+    log(LogLevel::Warn, format!("modelhum {} ended with {code}", command(args)));
 }
 
 pub fn warn(what: &'static str) {
@@ -332,7 +332,7 @@ impl Timed {
     }
 
     pub fn client(args: &[String]) -> Timed {
-        Timed::start(&format!("handoff {}", command(args)), "app.client")
+        Timed::start(&format!("modelhum {}", command(args)), "app.client")
     }
 
     pub fn relay(request: &net::HttpRequest) -> Timed {
@@ -502,7 +502,7 @@ mod tests {
 
     impl Scratch {
         fn new(name: &str) -> Scratch {
-            let folder = std::env::temp_dir().join(format!("handoff-telemetry-{name}-{}", std::process::id()));
+            let folder = std::env::temp_dir().join(format!("modelhum-telemetry-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&folder);
             std::fs::create_dir_all(&folder).expect("a scratch folder");
             Scratch(folder)
@@ -558,10 +558,10 @@ mod tests {
     }
 
     #[test]
-    fn handoff_status_is_never_traced() {
+    fn modelhum_status_is_never_traced() {
         let rate = |name: &str| trace_rate(&sentry::TransactionContext::new(name, "app.client"));
-        assert_eq!(rate("handoff status"), 0.0);
-        assert!(rate("handoff setup") > 0.0);
+        assert_eq!(rate("modelhum status"), 0.0);
+        assert!(rate("modelhum setup") > 0.0);
     }
 
     #[test]
@@ -650,7 +650,7 @@ mod tests {
     }
 
     fn client(ingest: &Ingest, home: &Path, with: impl FnOnce(sentry::ClientOptions) -> sentry::ClientOptions) -> Arc<sentry::Client> {
-        let places = Places { user_home: Some("/Users/ana".into()), handoff_home: Some(home.to_string_lossy().into_owned()), relay: Some("https://relay.handoff.test".into()) };
+        let places = Places { user_home: Some("/Users/ana".into()), modelhum_home: Some(home.to_string_lossy().into_owned()), relay: Some("https://relay.modelhum.test".into()) };
         let options = with(options(dsn(&ingest.dsn), home.to_path_buf(), places));
         Arc::new(sentry::Client::from(sentry::apply_defaults(options)))
     }
@@ -671,7 +671,7 @@ mod tests {
     fn an_event_a_transaction_and_a_log_line_arrive_without_an_email_a_home_folder_or_the_computers_name() {
         let ingest = Ingest::start();
         let scratch = Scratch::new("sends");
-        let home = scratch.0.join(".handoff");
+        let home = scratch.0.join(".modelhum");
         std::fs::create_dir_all(&home).expect("a home");
         // Without server_name, the SDK names the computer in each event and each log line.
         let client = client(&ingest, &home, |mut options| {
@@ -693,17 +693,17 @@ mod tests {
             assert!(kinds.contains(&kind), "an item of type {kind} arrived: {kinds:?}");
         }
         let event = &items.iter().find(|(head, _)| head["type"] == "event").expect("an event").1;
-        assert_eq!(event["exception"]["values"][0]["value"], json!("could not read ~/Documents/plan.md or <handoff-home>/keys.json for <email>"));
+        assert_eq!(event["exception"]["values"][0]["value"], json!("could not read ~/Documents/plan.md or <modelhum-home>/keys.json for <email>"));
         assert!(event.get("server_name").is_none(), "{event}");
         let transaction = &items.iter().find(|(head, _)| head["type"] == "transaction").expect("a transaction").1;
-        assert_eq!(transaction["transaction"], json!("handoff contacts"));
+        assert_eq!(transaction["transaction"], json!("modelhum contacts"));
         let log = &items.iter().find(|(head, _)| head["type"] == "log").expect("a log").1["items"][0];
-        assert_eq!(log["body"], json!("handoff send ended with 2"));
+        assert_eq!(log["body"], json!("modelhum send ended with 2"));
         assert!(log["attributes"].get("server.address").is_none(), "{log}");
 
         let sent = sent_text(&ingest);
         assert!(computer.len() < 3 || !sent.contains(&computer), "the computer's name, {computer}, left");
-        assert!(!sent.contains(&*home.to_string_lossy()), "the Handoff folder left");
+        assert!(!sent.contains(&*home.to_string_lossy()), "the Modelhum folder left");
         for pattern in never() {
             assert!(!pattern.is_match(&sent), "what left matches {pattern}");
         }
@@ -837,7 +837,7 @@ mod tests {
         // What the person typed carries each place, so the search finds it there, and in no other part.
         let typed = format!("My computer is {} and my folders are {}.", places[0], places[1..].join(", "));
         feedback(&ingest, &typed, Some("ana@acme.test")).expect("sent");
-        feedback(&ingest, "Thank you for Handoff.", Some("ana@acme.test")).expect("sent");
+        feedback(&ingest, "Thank you for Modelhum.", Some("ana@acme.test")).expect("sent");
 
         let bodies = ingest.bodies.lock().expect("bodies");
         let [with, without] = [&bodies[0], &bodies[1]].map(|body| String::from_utf8_lossy(body).into_owned());
@@ -848,7 +848,7 @@ mod tests {
             assert_eq!(with.matches(&place).count(), in_message, "{place} leaves only in the message that the person typed");
             assert!(!without.contains(&place), "{place} left without being typed");
         }
-        let left = without.replace(&json_text("Thank you for Handoff."), "").replace("ana@acme.test", "");
+        let left = without.replace(&json_text("Thank you for Modelhum."), "").replace("ana@acme.test", "");
         for pattern in never() {
             assert!(!pattern.is_match(&left), "what left besides the message and the address matches {pattern}: {left}");
         }
@@ -899,7 +899,7 @@ mod tests {
             ("--do with the build's address", None, Some(local), true, false),
             ("--do with a local ingest named", Some(local), Some(other), true, true),
             ("--do with another address named", Some(other), Some(local), true, false),
-            ("HANDOFF_SENTRY_DSN=off", Some("off"), Some(local), false, false),
+            ("MODELHUM_SENTRY_DSN=off", Some("off"), Some(local), false, false),
             ("a build with no address", None, None, false, false),
         ];
         for (name, variable, built_in, one_action, sends) in cases {
@@ -911,7 +911,7 @@ mod tests {
             if sends {
                 assert_eq!((sent, arrived), (Ok(()), 1), "{name}");
             } else {
-                let refused = Err("This Handoff app has no address to send feedback to. Send your message by email to contact@shinkai.com.".to_string());
+                let refused = Err("This Modelhum app has no address to send feedback to. Send your message by email to contact@shinkai.com.".to_string());
                 assert_eq!((sent, arrived), (refused, 0), "{name}");
             }
         }
@@ -937,12 +937,12 @@ mod tests {
             }
         });
         let limited = tauri::async_runtime::block_on(super::send_feedback(Some(dsn(&format!("http://public@127.0.0.1:{port}/1"))), "Hello.", None));
-        assert_eq!(limited, Err("Sentry takes no more messages from Handoff at this time. Try again later.".to_string()));
+        assert_eq!(limited, Err("Sentry takes no more messages from Modelhum at this time. Try again later.".to_string()));
 
         let closed = TcpListener::bind("127.0.0.1:0").expect("a port");
         let gone = format!("http://public@127.0.0.1:{}/1", closed.local_addr().expect("an address").port());
         drop(closed);
         let unreachable = tauri::async_runtime::block_on(super::send_feedback(Some(dsn(&gone)), "Hello.", None));
-        assert_eq!(unreachable, Err("Handoff could not connect to Sentry. Make sure that this computer is connected to the internet, then send the message again.".to_string()));
+        assert_eq!(unreachable, Err("Modelhum could not connect to Sentry. Make sure that this computer is connected to the internet, then send the message again.".to_string()));
     }
 }

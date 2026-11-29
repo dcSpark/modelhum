@@ -11,7 +11,7 @@ As a developer, I ask to connect with a colleague by their work email and they a
 - AC1: Sending a request and accepting one each need a passkey approval, so my agent cannot add a contact on its own.
 - AC2: A request carries no message, only my verified email.
 - AC3: Nobody can tell from a request whether an email has an account, and a decline looks like a request still waiting.
-- AC4: No handoff passes between us until both sides approved.
+- AC4: No modelhum passes between us until both sides approved.
 
 **Evidence.** From the recording: "you will have a request from this other agent and you could accept or not". The TLA+ contacts model found that in the first draft an agent could send the request and the attacker's accept completed it (contacts bug 1). Band also requires both sides to consent (see [prior-art.md](../prior-art.md)).
 

@@ -1,5 +1,5 @@
-// What the app keeps for whoever looks into a problem later, in ~/.handoff/logs (or
-// $HANDOFF_HOME/logs). `handoff logs` prints it with the client's own log, and Settings exports it.
+// What the app keeps for whoever looks into a problem later, in ~/.modelhum/logs (or
+// $MODELHUM_HOME/logs). `modelhum logs` prints it with the client's own log, and Settings exports it.
 //
 //   app.log          a line at launch, and one for each client command that failed
 //   app-state.json   what the app last knew: the section on show, sign-in, setup, the last

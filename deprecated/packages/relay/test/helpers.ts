@@ -24,8 +24,8 @@ import {
   type Envelope,
   type Payload,
   type PeerKeys,
-} from "@handoff/protocol";
-import { SoftAuthenticator } from "@handoff/protocol/testing";
+} from "@modelhum/protocol";
+import { SoftAuthenticator } from "@modelhum/protocol/testing";
 import { openDb } from "../src/db.ts";
 import { createRelay } from "../src/relay.ts";
 import type { Mail } from "../src/mail.ts";
@@ -47,7 +47,7 @@ export async function startRelay(opts: { maxWaitMs?: number } = {}): Promise<Tes
   const now = () => Date.now() + clock.offset;
   const { server } = createRelay({
     db,
-    key: { id: (await import("@handoff/protocol")).responseKeyId(keys.signPublic), publicKey: keys.signPublic, secretKey: keys.signSecret },
+    key: { id: (await import("@modelhum/protocol")).responseKeyId(keys.signPublic), publicKey: keys.signPublic, secretKey: keys.signSecret },
     mail: (m) => mail.push(m),
     now,
     maxWaitMs: opts.maxWaitMs,

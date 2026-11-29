@@ -1,4 +1,4 @@
-# US-22 · Use Handoff across my company
+# US-22 · Use Modelhum across my company
 
 **Phase.** V1
 

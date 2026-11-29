@@ -18,18 +18,18 @@ flow() {
 		--map "$map" --title "$title, draft 2" --out "$out/$name-design" --png $extra
 }
 
-flow send SendFirstDraft Send "Sending a handoff" \
+flow send SendFirstDraft Send "Sending a modelhum" \
 	OnlyYouApprove,SentWhatYouSaw,ToldWhenSendFails
-flow deliver DeliverFirstDraft Deliver "Getting a handoff to the relay" \
+flow deliver DeliverFirstDraft Deliver "Getting a modelhum to the relay" \
 	DeliveredOnce,StatusTellsTheTruth
-flow receive ReceiveFirstDraft Receive "What you see after a colleague sends you a handoff" \
+flow receive ReceiveFirstDraft Receive "What you see after a colleague sends you a modelhum" \
 	HeldStaysHidden,WrapperOnly,OnlyYouRelease,SenderToldWhy,NoFalseReject
 flow contacts ContactsFirstDraft Contacts "Becoming contacts and trusting keys" \
 	ContactNeedsYou,OnlyBobReads,NoUnconfirmedDevice,NothingDropped
 flow answer AutoAnswerFirstDraft AutoAnswer "Answering from a pack while you are away (v1)" \
 	OnlyYourGrants,RevokeStopsAnswers,RemovedStaysOut
 
-flow notice NoticeFirstDraft Notice "Hearing about a handoff" \
+flow notice NoticeFirstDraft Notice "Hearing about a modelhum" \
 	YouHearAboutIt,IdleSessionCanWake,ToldOnlyOnce,NoStaleNotice --cover
 
 python3 -I "$here/write_readme.py"

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the Handoff app in the build container (app/build/Dockerfile), on a machine that has
+# Builds the Modelhum app in the build container (app/build/Dockerfile), on a machine that has
 # Docker and none of what the build needs. CI builds the Linux app this way, on dcSpark's own
 # Linux runners.
 #
@@ -8,19 +8,19 @@
 #
 # target is linux-x64 or linux-arm64, which is this machine's processor, or windows-x64 or
 # windows-arm64, which Linux builds with cargo-xwin. The app lands in outdir (default dist) as
-# build-app.sh puts it there. HANDOFF_VERSION, HANDOFF_DEFAULT_RELAY and HANDOFF_APP_SENTRY_DSN
+# build-app.sh puts it there. MODELHUM_VERSION, MODELHUM_DEFAULT_RELAY and MODELHUM_APP_SENTRY_DSN
 # are passed on.
 #
 # --run runs a command in the same container instead, in a copy of the repository, such as the
-# app's tests against what was built. HANDOFF_APP_TESTS, HANDOFF_APP, HANDOFF_SCREENSHOTS and
-# HANDOFF_SENTRY_DSN are passed on, and the copy's dist folder comes back into this one's
+# app's tests against what was built. MODELHUM_APP_TESTS, MODELHUM_APP, MODELHUM_SCREENSHOTS and
+# MODELHUM_SENTRY_DSN are passed on, and the copy's dist folder comes back into this one's
 # afterwards.
 #
 # The repository goes into the container with docker cp, and dist comes back the same way, not
 # through a shared folder: Docker can run on another machine than this script, as it does for a
 # CI runner that is itself a container, and then a folder of this machine is not there.
 #
-# HANDOFF_BUILD_CACHE names a Docker volume that keeps cargo's downloads and what it built, npm's
+# MODELHUM_BUILD_CACHE names a Docker volume that keeps cargo's downloads and what it built, npm's
 # cache, Tauri's tools, and the files of Microsoft's that a Windows build needs, from one build to
 # the next. Each target has its own build folder in it. Without it they go in a volume that is
 # removed afterwards.
@@ -58,13 +58,13 @@ if ! command -v docker > /dev/null; then
 fi
 
 sum=$(if command -v sha256sum > /dev/null; then sha256sum; else shasum -a 256; fi < "$root/app/build/Dockerfile" | cut -c1-12)
-image="handoff-app-build:$sum"
+image="modelhum-app-build:$sum"
 if ! docker image inspect "$image" > /dev/null 2>&1; then
   docker build --tag "$image" "$root/app/build"
 fi
 
-run="handoff-build-$$-$(date +%s)"
-cache="${HANDOFF_BUILD_CACHE:-}"
+run="modelhum-build-$$-$(date +%s)"
+cache="${MODELHUM_BUILD_CACHE:-}"
 made=""
 if [ -z "$cache" ]; then
   cache="$run"
@@ -87,13 +87,13 @@ docker create --init --name "$run" --workdir /work \
   --env CARGO_TARGET_DIR="/cache/target/$target" \
   --env XWIN_CACHE_DIR="/cache/xwin/$target" \
   --env npm_config_cache=/cache/npm \
-  --env HANDOFF_VERSION \
-  --env HANDOFF_DEFAULT_RELAY \
-  --env HANDOFF_APP_SENTRY_DSN \
-  --env HANDOFF_APP_TESTS \
-  --env HANDOFF_APP \
-  --env HANDOFF_SCREENSHOTS \
-  --env HANDOFF_SENTRY_DSN \
+  --env MODELHUM_VERSION \
+  --env MODELHUM_DEFAULT_RELAY \
+  --env MODELHUM_APP_SENTRY_DSN \
+  --env MODELHUM_APP_TESTS \
+  --env MODELHUM_APP \
+  --env MODELHUM_SCREENSHOTS \
+  --env MODELHUM_SENTRY_DSN \
   --entrypoint sh \
   "$image" -c 'mkdir -p "$HOME" && exec "$@"' sh "$@" > /dev/null
 # The repository, without git's folder and what is installed or built in it, which the container

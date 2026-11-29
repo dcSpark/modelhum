@@ -1,8 +1,8 @@
 {
-  "name": "@handoff/cli",
+  "name": "@modelhum/cli",
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "bin": { "handoff": "./src/main.ts" },
-  "dependencies": { "@handoff/protocol": "0.0.1" }
+  "bin": { "modelhum": "./src/main.ts" },
+  "dependencies": { "@modelhum/protocol": "0.0.1" }
 }

@@ -14,7 +14,7 @@ const left = claude("left");
 const right = codex("right");
 const other = claude("other");
 const line = (text: string) => {
-  const match = /handoff connect-to-channel (\S+) (thr_\w+)/.exec(text);
+  const match = /modelhum connect-to-channel (\S+) (thr_\w+)/.exec(text);
   assert.ok(match);
   return [match[1]!, match[2]!] as const;
 };
@@ -38,7 +38,7 @@ test("the reader sees a message on its channel behind a whole page of another se
 
   await m.ok(["watch", "--once"]);
   const notice = await m.ok(["notice", "hook", "--harness", "claude"], JSON.stringify({ session_id: "other", hook_event_name: "UserPromptSubmit" }));
-  assert.match(notice, new RegExp(`^Handoff notice: 1 new message from "pages@example\\.test/pages/codex", on this session's channel ${mine}\\.\\n`));
+  assert.match(notice, new RegExp(`^Modelhum notice: 1 new message from "pages@example\\.test/pages/codex", on this session's channel ${mine}\\.\\n`));
   for (const args of [["inbox"], ["inbox", "--wait", "1"]]) {
     assert.match(await m.ok(args, undefined, other), new RegExp(direct));
   }
@@ -86,7 +86,7 @@ test("a terminal does not send on a channel between two sessions of its agent he
   await m.ok(["read", messageId(opened)], undefined, other);
   const refused = await m.run(["send", "--channel", channel], "From the terminal");
   assert.deepEqual([refused.code, refused.stdout], [3, ""]);
-  assert.equal(refused.stderr, `handoff: the channel ${channel} is between two sessions of claude on this machine.\nSend from one of those two sessions.\n`);
+  assert.equal(refused.stderr, `modelhum: the channel ${channel} is between two sessions of claude on this machine.\nSend from one of those two sessions.\n`);
   assert.equal((await m.ok(["inbox", "--sent"])).match(/msg_\w{26}/g)?.length, 1, "nothing more was sent");
   assert.match(await m.ok(["send"], "From the left session", left), new RegExp(`on the channel ${channel}\\.`));
 });

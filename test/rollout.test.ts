@@ -17,7 +17,7 @@ const BEFORE = "c94899e2e36a5e35e61382d6233a7e3e7c05e61a";
 function oldTree(): string | null {
   const repo = join(import.meta.dirname, "..");
   if (spawnSync("git", ["cat-file", "-e", `${BEFORE}^{commit}`], { cwd: repo }).status !== 0) return null;
-  const dir = mkdtempSync(join(tmpdir(), "handoff-before-devices-"));
+  const dir = mkdtempSync(join(tmpdir(), "modelhum-before-devices-"));
   const tar = spawnSync("git", ["archive", "--format=tar", BEFORE, "lite"], { cwd: repo, maxBuffer: 256 * 1024 * 1024 });
   assert.equal(tar.status, 0, tar.stderr?.toString());
   assert.equal(spawnSync("tar", ["-x", "-C", dir], { input: tar.stdout }).status, 0);
@@ -26,6 +26,8 @@ function oldTree(): string | null {
 }
 
 const OLD = oldTree();
+// The code from before devices had the product's earlier name, and reads its settings under it.
+const namedAsBefore = (env: Record<string, string | undefined>) => Object.fromEntries(Object.entries(env).map(([name, value]) => [name.replace(/^MODELHUM_/, "HANDOFF_"), value]));
 const skip = OLD ? false : `needs commit ${BEFORE.slice(0, 7)}, the code from before devices: git fetch --depth=1 origin ${BEFORE}`;
 
 type Which = "old" | "new";
@@ -47,7 +49,7 @@ const stop = (server: Server) => new Promise<void>((resolve) => {
 });
 
 async function world(options: Partial<RelayOptions> = {}) {
-  const root = mkdtempSync(join(tmpdir(), "handoff-rollout-"));
+  const root = mkdtempSync(join(tmpdir(), "modelhum-rollout-"));
   const file = join(root, "relay.db");
   let hosted: (Hosted & { url: string }) | null = null;
   const state: { hook: Hook | null } = { hook: null };
@@ -91,20 +93,20 @@ async function world(options: Partial<RelayOptions> = {}) {
     const env = (extra: Record<string, string>) => ({
       PATH: process.env.PATH,
       HOME: userHome,
-      HANDOFF_HOME: home,
-      HANDOFF_DEVICE: computer,
-      HANDOFF_RELAY: url,
-      HANDOFF_NOTIFY_LOG: join(root, `${name}-notifications.log`),
-      HANDOFF_OPEN_FILE: join(root, `${name}-asked.log`),
-      HANDOFF_APP: join(root, "no-app"),
-      HANDOFF_SERVICE_DRY_RUN: "1",
+      MODELHUM_HOME: home,
+      MODELHUM_DEVICE: computer,
+      MODELHUM_RELAY: url,
+      MODELHUM_NOTIFY_LOG: join(root, `${name}-notifications.log`),
+      MODELHUM_OPEN_FILE: join(root, `${name}-asked.log`),
+      MODELHUM_APP: join(root, "no-app"),
+      MODELHUM_SERVICE_DRY_RUN: "1",
       NODE_NO_WARNINGS: "1",
       ...extra,
     });
     const run = (which: Which, args: string[], stdin = "", extra: Record<string, string> = {}) =>
       new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
         const [program, first] = which === "old" ? [process.execPath, [join(OLD!, "lite/client/src/handoff.ts")]] : [BIN, BIN_ARGS];
-        const child = spawn(program, [...first, ...args], { env: env(extra), stdio: ["pipe", "pipe", "pipe"] });
+        const child = spawn(program, [...first, ...args], { env: which === "old" ? namedAsBefore(env(extra)) : env(extra), stdio: ["pipe", "pipe", "pipe"] });
         let [stdout, stderr] = ["", ""];
         child.stdout.setEncoding("utf8").on("data", (d) => (stdout += d));
         child.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
@@ -114,7 +116,7 @@ async function world(options: Partial<RelayOptions> = {}) {
       });
     const ok = async (which: Which, args: string[], stdin?: string, extra?: Record<string, string>) => {
       const result = await run(which, args, stdin, extra);
-      assert.equal(result.code, 0, `${which} handoff ${args.join(" ")}: ${result.stderr}${result.stdout}`);
+      assert.equal(result.code, 0, `${which} modelhum ${args.join(" ")}: ${result.stderr}${result.stdout}`);
       return result.stdout;
     };
     const configText = () => readFileSync(join(home, "config.json"), "utf8");
@@ -154,7 +156,7 @@ test("old clients: each command of a client from before devices is told to updat
   ];
   for (const args of asking) {
     const { stdout, stderr } = await bob.run("old", args, "some text\n");
-    assert.match(stdout + stderr, /this copy of handoff is from before that\. Run: handoff update/, args.join(" "));
+    assert.match(stdout + stderr, /this copy of modelhum is from before that\. Run: modelhum update/, args.join(" "));
     assert.doesNotMatch(stdout + stderr, /\[object Object\]|undefined|sent before the relay/, args.join(" "));
   }
   for (const args of [["version"], ["help"], ["hooks", "status"], ["menu"], ["update", "--check"]]) {
@@ -219,7 +221,7 @@ test("A-9: a device named like an agent from before devices is that agent's mach
 
   const chosen = await a.run("new", ["setup", "--device", "macbook-pro"]);
   assert.equal(chosen.code, 3);
-  assert.match(chosen.stderr, /another machine is already the device macbook-pro\.\n\nTo choose another name, run:\n {2}handoff setup --device <name>\n$/);
+  assert.match(chosen.stderr, /another machine is already the device macbook-pro\.\n\nTo choose another name, run:\n {2}modelhum setup --device <name>\n$/);
   assert.equal(a.config().device, undefined);
   assert.match(await a.ok("new", ["status"]), /^You are nico@acme\.test\/macbook-pro-2\/claude /, "the computer's name is numbered instead");
   assert.match(await b.ok("new", ["--as", "codex", "status"]), /^You are nico@acme\.test\/macbook-pro\/codex /);
@@ -232,13 +234,13 @@ test("the new client on a relay that has not been updated says so and changes no
   await w.use("old");
   await ana.ok("old", ["setup", "--email", "ana@acme.test", "--agent", "claude"]);
   const file = ana.configText();
-  const notYet = `handoff: the relay at ${w.url} is older than this version of handoff.\nTry again when the relay is updated.\n`;
+  const notYet = `modelhum: the relay at ${w.url} is older than this version of modelhum.\nTry again when the relay is updated.\n`;
   for (const args of [["inbox"], ["status", "--key"], ["contacts"], ["send", "--to", "ana@acme.test", "--new-agent"]]) {
     const result = await ana.run("new", args, "some text\n");
     assert.deepEqual([result.code, result.stderr], [2, notYet], args.join(" "));
   }
   const status = JSON.parse(await ana.ok("new", ["status", "--json"])) as { setUp: boolean; problem: string };
-  assert.deepEqual([status.setUp, status.problem], [true, notYet.slice("handoff: ".length, -1)]);
+  assert.deepEqual([status.setUp, status.problem], [true, notYet.slice("modelhum: ".length, -1)]);
   assert.equal(ana.configText(), file, "config.json is as the client from before left it");
   const fresh = await cai.run("new", ["setup", "--email", "cai@acme.test"]);
   assert.deepEqual([fresh.code, fresh.stderr], [2, notYet]);
@@ -249,7 +251,7 @@ test("the new client on a relay that has not been updated says so and changes no
 });
 
 test("upgrade: mail to the person from before devices stays with the agents that could read it, and what nobody read reaches the default agent, or the next agent of a person who had none", { skip }, async () => {
-  const file = join(mkdtempSync(join(tmpdir(), "handoff-rollout-")), "relay.db");
+  const file = join(mkdtempSync(join(tmpdir(), "modelhum-rollout-")), "relay.db");
   let clock = Date.UTC(2026, 10, 1);
   const now = () => (clock += 1000);
   const caller = (relay: { handle(request: Request): Promise<Response> }) => async (method: string, path: string, token?: string, body?: object) => {

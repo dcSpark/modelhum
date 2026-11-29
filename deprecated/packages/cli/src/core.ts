@@ -22,7 +22,7 @@ import {
   type Envelope,
   type PeerKeys,
   type ContactRequestsResponse,
-} from "@handoff/protocol";
+} from "@modelhum/protocol";
 import { audit, readConfig, readKeys, readStore, withLock, writeStore, type Config } from "./home.ts";
 import type { InboundMessage, PinnedContact, StoreData } from "./model.ts";
 import { responseKeysFor } from "./relays.ts";
@@ -52,7 +52,7 @@ export function session(): Session {
   const config = readConfig();
   const keys = readKeys();
   if (!config?.account || !config.device || !config.passkey || !config.email || !keys) {
-    throw new Exit(EXIT.person, "not signed in: run handoff setup --email <your work email>");
+    throw new Exit(EXIT.person, "not signed in: run modelhum setup --email <your work email>");
   }
   return {
     config: config as Required<Config>,
@@ -77,7 +77,7 @@ export async function relay<T>(p: Promise<T>): Promise<T> {
     return await p;
   } catch (e) {
     if (e instanceof RelayError) {
-      if (e.code === "revoked") throw new Exit(EXIT.person, "this device was revoked: run handoff setup to sign in again");
+      if (e.code === "revoked") throw new Exit(EXIT.person, "this device was revoked: run modelhum setup to sign in again");
       throw new Exit(e.status === 403 || e.status === 409 ? EXIT.refused : EXIT.network, `relay refused: ${e.code}${e.body.reason ? ` (${String(e.body.reason)})` : ""}`);
     }
     if (e instanceof Exit) throw e;

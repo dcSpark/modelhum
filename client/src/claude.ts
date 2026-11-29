@@ -3,7 +3,7 @@
 // under extraKnownMarketplaces in settings.json, and `claude plugin install <key>` puts true under
 // enabledPlugins and records the install in plugins/installed_plugins.json. Turning a plugin off
 // writes false, and removing it takes the key out of both files and keeps the marketplace.
-// A copy of a skill in ~/.claude/skills would show next to the plugin's /handoff:<skill>, and take
+// A copy of a skill in ~/.claude/skills would show next to the plugin's /modelhum:<skill>, and take
 // its short name /<skill>.
 // This file imports nothing of the client but codex.ts, so that lib.ts and notices.ts can both use it.
 
@@ -64,7 +64,7 @@ export const claudePluginOn = (): string | null => {
 };
 
 // open-channel is a skill of earlier versions, which a loose copy may still have.
-const SKILL_NAMES = ["handoff", "create-channel-here", "connect-to-channel", "open-channel"];
+const SKILL_NAMES = ["modelhum", "create-channel-here", "connect-to-channel", "open-channel"];
 
 export function tidyClaudeSkills(): string | null {
   if (!claudePluginOn()) return null;

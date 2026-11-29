@@ -5,27 +5,27 @@ config:
     useMaxWidth: false
 ---
 stateDiagram-v2
-  state "Bob changed devices | Bob's handoff waits for you" as p0
+  state "Bob changed devices | Bob's modelhum waits for you" as p0
   state "Bob changed devices | Contacts" as p1
-  state "Bob changed devices | You sent a handoff" as p2
-  state "Keys pinned | Bob's handoff arrived" as p3
+  state "Bob changed devices | You sent a modelhum" as p2
+  state "Keys pinned | Bob's modelhum arrived" as p3
   state "Keys pinned | Contacts" as p4
-  state "Keys pinned | Handoffs flow both ways" as p5
-  state "Keys pinned | You sent a handoff" as p6
+  state "Keys pinned | Modelhums flow both ways" as p5
+  state "Keys pinned | You sent a modelhum" as p6
   state "Not contacts | Nothing yet" as p7
   state "Request sent | Asked by you" as p8
   [*] --> p7
   p7 --> p8 : you ask to connect with Bob
   p8 --> p4 : Bob accepts
   p4 --> p1 : Bob logs in on a new device
-  p4 --> p6 : you send Bob a handoff
-  p1 --> p0 : Bob sends you a handoff
+  p4 --> p6 : you send Bob a modelhum
+  p1 --> p0 : Bob sends you a modelhum
   p1 --> p4 : you confirm Bob's new device
   p6 --> p2 : Bob logs in on a new device
   p0 --> p3 : you confirm Bob's new device
-  p4 --> p3 : Bob sends you a handoff
-  p2 --> p0 : Bob sends you a handoff
+  p4 --> p3 : Bob sends you a modelhum
+  p2 --> p0 : Bob sends you a modelhum
   p2 --> p6 : you confirm Bob's new device
-  p3 --> p5 : you send Bob a handoff
-  p6 --> p5 : Bob sends you a handoff
+  p3 --> p5 : you send Bob a modelhum
+  p6 --> p5 : Bob sends you a modelhum
   p0 --> p5 : you confirm Bob's new device

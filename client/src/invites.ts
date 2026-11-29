@@ -90,7 +90,7 @@ const noteAnswered = (id: string): Promise<void> =>
     writeAtomic(answeredPath(), `${JSON.stringify(kept, null, 2)}\n`, 0o600);
   });
 
-/** What `handoff agents invite --json` prints, and the app puts in the line under Add an AI. */
+/** What `modelhum agents invite --json` prints, and the app puts in the line under Add an AI. */
 export interface MadeInvite {
   token: string;
   id: string;
@@ -119,7 +119,7 @@ export async function makeInvite(config: Config, device: string | undefined, min
 
 // ---- the requests that wait, on the account's machines -------------------------------------
 
-/** What `handoff agents joins --json` lists for each request, and the app shows. */
+/** What `modelhum agents joins --json` lists for each request, and the app shows. */
 export interface JoinView {
   id: string;
   device: string;
@@ -177,7 +177,7 @@ export async function approveJoin(machine: Machine, asking: Config, id: string, 
   const done = answered();
   if (!shows(done, id)) throw new Exit(EXIT.refused, `this machine already answered ${id}.\nNothing was approved.`);
   const join = (await waitingJoins(asking)).find((j) => j.id === id);
-  if (!join) throw new Exit(EXIT.refused, `no request to join has the id ${id}.\n\nTo list the requests that wait, run:\n  handoff agents joins`);
+  if (!join) throw new Exit(EXIT.refused, `no request to join has the id ${id}.\n\nTo list the requests that wait, run:\n  modelhum agents joins`);
   const kept = keptInvites()[join.invite];
   const verified = verify(kept?.secret, join, join.proof);
   if (verified === null) {
@@ -189,17 +189,17 @@ export async function approveJoin(machine: Machine, asking: Config, id: string, 
   if (!approvable(kept!.secret, done, join)) {
     throw new Exit(
       EXIT.refused,
-      `${id} does not match the line that this machine made.\nWhoever asked does not hold the line, so it is likely not your AI.\nNothing was approved.\n\nTo decline it, run:\n  handoff agents decline ${id}`,
+      `${id} does not match the line that this machine made.\nWhoever asked does not hold the line, so it is likely not your AI.\nNothing was approved.\n\nTo decline it, run:\n  modelhum agents decline ${id}`,
     );
   }
   if (seen !== undefined && digits(seen) !== digits(keyCode(join.keys))) {
     throw new Exit(
       EXIT.refused,
-      `the keys that ${id} asks with now have the key code ${keyCode(join.keys)}.\nThat is not the code that you were shown.\nNothing was approved.\n\nTo look at the request again, run:\n  handoff agents joins`,
+      `the keys that ${id} asks with now have the key code ${keyCode(join.keys)}.\nThat is not the code that you were shown.\nNothing was approved.\n\nTo look at the request again, run:\n  modelhum agents joins`,
     );
   }
   if (!machine.agents[kept!.agent]) {
-    throw new Exit(EXIT.refused, `the agent that made this invite, ${kept!.agent}, is no longer on this machine.\nOnly its keys can sign the approval.\n\nTo make a new invite, run:\n  handoff agents invite`);
+    throw new Exit(EXIT.refused, `the agent that made this invite, ${kept!.agent}, is no longer on this machine.\nOnly its keys can sign the approval.\n\nTo make a new invite, run:\n  modelhum agents invite`);
   }
   const maker = identity(machine, kept!.agent);
   // The agents of this machine, whose keys it made, at the addresses the relay gives them now,
@@ -276,7 +276,7 @@ const numbered = (name: string, n: number) => (n === 1 ? name : `${name.slice(0,
 /** The request that this computer makes, as join.json holds it. */
 const requestFor = (p: Pending): JoinRequest => requestOf({ secret: "", fingerprint: p.fingerprint, invite: p.invite }, p, publicKeysOf(p.keys));
 
-const NEW_LINE = "Ask the person for a new line.\nThey make one in the Handoff app under Add an AI, or on a machine that is set up with:\n  handoff agents invite";
+const NEW_LINE = "Ask the person for a new line.\nThey make one in the Modelhum app under Add an AI, or on a machine that is set up with:\n  modelhum agents invite";
 
 /** Asks the relay to join with the line, as the device asked for, or, for a name that the computer gave and another machine has, that name with -2, -3 and so on (rule A-15). */
 async function ask(p: Pending, line: Line, chosen: boolean): Promise<Pending> {
@@ -309,9 +309,9 @@ async function ask(p: Pending, line: Line, chosen: boolean): Promise<Pending> {
           );
         }
         case "join_waiting":
-          throw new Exit(EXIT.refused, "another computer already asked to join with this line, and waits for the person.\n\nTell the person.\nIf that computer is not theirs, they decline it in the Handoff app.\nThen this computer can ask.");
+          throw new Exit(EXIT.refused, "another computer already asked to join with this line, and waits for the person.\n\nTell the person.\nIf that computer is not theirs, they decline it in the Modelhum app.\nThen this computer can ask.");
         case "too_many_agents":
-          throw new Exit(EXIT.refused, "the person's account already has as many agents as it can have.\n\nTell the person.\nThey remove one in the Handoff app, or on a machine that is set up with:\n  handoff agents remove <agent>\nThen run this again.");
+          throw new Exit(EXIT.refused, "the person's account already has as many agents as it can have.\n\nTell the person.\nThey remove one in the Modelhum app, or on a machine that is set up with:\n  modelhum agents remove <agent>\nThen run this again.");
         default:
           throw e;
       }
@@ -328,7 +328,7 @@ async function poll(p: Pending): Promise<Poll> {
     const answer = await api<{ state?: unknown }>(p.relay, "POST", "/v1/joins/poll", { body: { id: p.join, machine: p.machine } });
     if (answer.state === "approved") return { state: "approved", answer };
     if (answer.state === "waiting" || answer.state === "declined" || answer.state === "expired") return { state: answer.state };
-    throw new Exit(EXIT.network, "the relay answered the request to join in a form that this version of handoff does not know.");
+    throw new Exit(EXIT.network, "the relay answered the request to join in a form that this version of modelhum does not know.");
   } catch (e) {
     if (e instanceof RelayError && e.code === "no_such_join") return { state: "gone" };
     throw e;
@@ -360,7 +360,7 @@ export async function joinWithLine(relay: string, line: Line, asked: Asked, wait
     first = null;
     p = await ask(p, line, asked.chosen);
   }
-  out(`Asked ${p.email} to approve this computer, ${p.device}, as ${p.agent}.\nThey approve it in the Handoff app on the computer that made the line.\n\nWaiting for the person to approve...`);
+  out(`Asked ${p.email} to approve this computer, ${p.device}, as ${p.agent}.\nThey approve it in the Modelhum app on the computer that made the line.\n\nWaiting for the person to approve...`);
   const until = Date.now() + wait * 1000;
   const joining = p;
   const keepWaiting = throughOutages<Poll>({ state: "waiting" });
@@ -379,7 +379,7 @@ export async function joinWithLine(relay: string, line: Line, asked: Asked, wait
     if (Date.now() >= until) {
       throw new Exit(
         EXIT.refused,
-        `nobody approved this computer within ${wait} seconds.\nThe request still waits.\n\nThe person approves it on the computer that made the line, in the Handoff app or with handoff agents approve.\nThen run the same line again, and it finishes the setup.`,
+        `nobody approved this computer within ${wait} seconds.\nThe request still waits.\n\nThe person approves it on the computer that made the line, in the Modelhum app or with modelhum agents approve.\nThen run the same line again, and it finishes the setup.`,
       );
     }
     await sleep(Math.min(POLL_MS, Math.max(0, until - Date.now())));
@@ -394,7 +394,7 @@ async function finish(p: Pending, answer: unknown): Promise<void> {
     throw new Exit(
       EXIT.refused,
       `the approval did not come from the machine that made the line.\nIts ${checked.why} does not hold.\nNothing was saved on this computer.\n\n` +
-        `Tell the person.\nThe relay may have added this computer as the device ${p.device}.\nThey remove it in the Handoff app, or on a machine that is set up with:\n  handoff devices remove ${p.device}`,
+        `Tell the person.\nThe relay may have added this computer as the device ${p.device}.\nThey remove it in the Modelhum app, or on a machine that is set up with:\n  modelhum devices remove ${p.device}`,
     );
   }
   // What the statement lists, as it lists it, and nothing that only the relay said (rule P-20).
@@ -404,6 +404,6 @@ async function finish(p: Pending, answer: unknown): Promise<void> {
     { [checked.agent]: { token: checked.token, keys: p.keys, ...(p.program ? { for: p.program } : {}) } },
   );
   out(`Ready. You are ${who({ email: checked.email, name: checked.name, address: checked.address })} on ${p.relay}.\n`);
-  out("To give another AI on this machine its own agent, run:\n  handoff agents add\n");
+  out("To give another AI on this machine its own agent, run:\n  modelhum agents add\n");
   out(NEXT);
 }

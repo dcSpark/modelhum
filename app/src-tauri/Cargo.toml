@@ -1,9 +1,9 @@
 [package]
-name = "handoff-app"
+name = "modelhum-app"
 version = "0.0.0"
 edition = "2021"
 publish = false
-description = "The Handoff app: an item in the tray and one window."
+description = "The Modelhum app: an item in the tray and one window."
 license = "MIT OR Apache-2.0"
 # The files of the package, named here so that cargo walks the folder for them instead of asking
 # git, whose files a CI runner may not let it read ("Could not read repository exclude").

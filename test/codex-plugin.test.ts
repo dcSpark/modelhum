@@ -11,9 +11,9 @@ import { BIN, BIN_ARGS, fakeShell, messageId, relayAndMachines, until } from "./
 import { testRelease } from "./release.ts";
 
 const REPO = join(import.meta.dirname, "..");
-const PLUGIN = join(REPO, "plugins", "handoff");
+const PLUGIN = join(REPO, "plugins", "modelhum");
 const SKILLS: Record<string, string> = {
-  handoff: "skill/SKILL.md",
+  modelhum: "skill/SKILL.md",
   "create-channel-here": "skill/create-channel-here.SKILL.md",
   "connect-to-channel": "skill/connect-to-channel.SKILL.md",
 };
@@ -23,7 +23,7 @@ const ICONS: Record<string, string> = {
 };
 const onWindows = process.platform === "win32" && "these tests run sh scripts";
 
-const root = mkdtempSync(join(tmpdir(), "handoff-codex-plugin-"));
+const root = mkdtempSync(join(tmpdir(), "modelhum-codex-plugin-"));
 after(() => rmSync(root, { recursive: true, force: true }));
 
 const json = (file: string) => JSON.parse(readFileSync(file, "utf8")) as Record<string, any>;
@@ -32,7 +32,7 @@ const sha256 = (data: string | Buffer) => createHash("sha256").update(data).dige
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
 // Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
-const RELEASED = { version: "0.20.4", files: "62943bd75a7f6074abeced17a90a6531c57d082d5c670dd93dd6ad8baac884bb" };
+const RELEASED = { version: "0.21.0", files: "bebe7166cfc2128e2f3bec9bf66071f23e1b91970898e38804ddaaf0305a071b" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -44,7 +44,7 @@ function pluginFiles(): string {
 
 function builtPlugin(): { archive: string; unpacked: string } {
   const folder = mkdtempSync(join(root, "built-"));
-  const archive = join(folder, "handoff-plugin.tar.gz");
+  const archive = join(folder, "modelhum-plugin.tar.gz");
   execFileSync("sh", [join(REPO, "build-plugin.sh"), archive], { stdio: "pipe" });
   const unpacked = join(folder, "unpacked");
   mkdirSync(unpacked);
@@ -60,19 +60,19 @@ test("the plugin's skills and icons are copies of their one source, as build-plu
   for (const [copy, source] of Object.entries(ICONS)) {
     assert.ok(readFileSync(join(PLUGIN, copy)).equals(readFileSync(join(REPO, source))), `${copy}: run sh build-plugin.sh and commit what it changes`);
   }
-  assert.deepEqual(readdirSync(join(PLUGIN, "skills")).sort(), Object.keys(SKILLS).sort(), "the plugin has the Handoff skills and no others");
+  assert.deepEqual(readdirSync(join(PLUGIN, "skills")).sort(), Object.keys(SKILLS).sort(), "the plugin has the Modelhum skills and no others");
 });
 
 test("the marketplace lists the plugin as Codex reads a marketplace, and the manifest has what Codex asks for", () => {
   const marketplace = json(join(REPO, ".agents", "plugins", "marketplace.json"));
-  assert.equal(marketplace.name, "handoff");
-  assert.equal(marketplace.interface.displayName, "Handoff");
+  assert.equal(marketplace.name, "modelhum");
+  assert.equal(marketplace.interface.displayName, "Modelhum");
   assert.deepEqual(marketplace.plugins, [
-    { name: "handoff", source: { source: "local", path: "./plugins/handoff" }, policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" }, category: "Productivity" },
+    { name: "modelhum", source: { source: "local", path: "./plugins/modelhum" }, policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" }, category: "Productivity" },
   ]);
 
   const manifest = json(join(PLUGIN, ".codex-plugin", "plugin.json"));
-  assert.equal(manifest.name, "handoff");
+  assert.equal(manifest.name, "modelhum");
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
   assert.equal(manifest.skills, "./skills/");
   // Codex's hooks have a file of their own, which the manifest names. A plugin's hooks/hooks.json
@@ -82,7 +82,7 @@ test("the marketplace lists the plugin as Codex reads a marketplace, and the man
   assert.equal(manifest.author.name, "dcSpark");
   assert.ok(manifest.description.length > 0 && manifest.description.length <= 4000);
   const face = manifest.interface;
-  assert.equal(face.displayName, "Handoff");
+  assert.equal(face.displayName, "Modelhum");
   assert.ok(face.shortDescription.length <= 30, "Codex takes at most 30 characters");
   assert.ok(face.longDescription.length <= 4000);
   assert.equal(face.developerName, "dcSpark");
@@ -118,7 +118,7 @@ test("the plugin's hooks run its script at the start of a session and at each pr
 test("the plugin's version changes when its files change, so that Codex's new review of the hooks comes with a new version", () => {
   const files = pluginFiles();
   if (VERSION === RELEASED.version) {
-    assert.equal(files, RELEASED.files, `the plugin's files changed, and its version did not.\nCodex will ask people to trust its hooks again.\nGive plugins/handoff/.codex-plugin/plugin.json a new version, then put it and this hash in RELEASED:\n  ${files}\nIf no release has this version yet, put only the new hash in RELEASED.`);
+    assert.equal(files, RELEASED.files, `the plugin's files changed, and its version did not.\nCodex will ask people to trust its hooks again.\nGive plugins/modelhum/.codex-plugin/plugin.json a new version, then put it and this hash in RELEASED:\n  ${files}\nIf no release has this version yet, put only the new hash in RELEASED.`);
   } else {
     assert.fail(`the plugin has a new version, ${VERSION}.\nPut it and this hash in RELEASED:\n  ${files}`);
   }
@@ -127,11 +127,11 @@ test("the plugin's version changes when its files change, so that Codex's new re
 test("the release's archive holds the marketplace and the plugin as they are in the repository, with its version", () => {
   const { unpacked } = builtPlugin();
   assert.deepEqual(json(join(unpacked, ".agents", "plugins", "marketplace.json")), json(join(REPO, ".agents", "plugins", "marketplace.json")));
-  const manifest = json(join(unpacked, "plugins", "handoff", ".codex-plugin", "plugin.json"));
+  const manifest = json(join(unpacked, "plugins", "modelhum", ".codex-plugin", "plugin.json"));
   assert.deepEqual(manifest, json(join(PLUGIN, ".codex-plugin", "plugin.json")));
-  for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(unpacked, "plugins", "handoff", "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"));
-  assert.deepEqual(readdirSync(join(unpacked, "plugins", "handoff")).sort(), [".codex-plugin", "assets", "hooks", "skills"]);
-  assert.deepEqual(readdirSync(join(unpacked, "plugins")).sort(), ["claude-code", "handoff"]);
+  for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(unpacked, "plugins", "modelhum", "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"));
+  assert.deepEqual(readdirSync(join(unpacked, "plugins", "modelhum")).sort(), [".codex-plugin", "assets", "hooks", "skills"]);
+  assert.deepEqual(readdirSync(join(unpacked, "plugins")).sort(), ["claude-code", "modelhum"]);
   assert.deepEqual(readdirSync(unpacked).sort(), [".agents", ".claude-plugin", "plugins"]);
   assert.equal(readdirSync(unpacked).some((name) => name.startsWith("._")), false, "no files of macOS's own");
 
@@ -173,11 +173,11 @@ test("without a client, the plugin's hook ends at once with code 0 and says noth
   assert.equal(execFileSync("sh", ["-c", command], { env: { PATH: process.env.PATH, PLUGIN_ROOT: join(home, "nothing") }, encoding: "utf8" }), "");
 });
 
-test("the plugin's hook gives the event to the client in HANDOFF_HOME, as Codex's own hook does", { skip: onWindows }, async () => {
+test("the plugin's hook gives the event to the client in MODELHUM_HOME, as Codex's own hook does", { skip: onWindows }, async () => {
   const home = mkdtempSync(join(root, "fake-client-"));
   mkdirSync(join(home, "state", "bin"), { recursive: true });
-  writeFileSync(join(home, "state", "bin", "handoff"), `#!/bin/sh\nprintf '%s\\n' "$*" > "${home}/args"\ncat > "${home}/stdin"\necho "a notice"\nexit 9\n`, { mode: 0o755 });
-  const run = await runHook({ HOME: home, HANDOFF_HOME: join(home, "state") }, '{"session_id":"s","hook_event_name":"UserPromptSubmit"}');
+  writeFileSync(join(home, "state", "bin", "modelhum"), `#!/bin/sh\nprintf '%s\\n' "$*" > "${home}/args"\ncat > "${home}/stdin"\necho "a notice"\nexit 9\n`, { mode: 0o755 });
+  const run = await runHook({ HOME: home, MODELHUM_HOME: join(home, "state") }, '{"session_id":"s","hook_event_name":"UserPromptSubmit"}');
   assert.deepEqual(run, { code: 0, stdout: "a notice\n", stderr: "" }, "a client that fails does not fail the hook");
   assert.equal(readFileSync(join(home, "args"), "utf8"), "notice hook --harness codex\n");
   assert.equal(readFileSync(join(home, "stdin"), "utf8"), '{"session_id":"s","hook_event_name":"UserPromptSubmit"}');
@@ -202,22 +202,22 @@ config="$dir/config.toml"
 touch "$config"
 case "$1 $2 $3" in
   "plugin marketplace add")
-    if grep -q '^\\[marketplaces.handoff\\]' "$config"; then
+    if grep -q '^\\[marketplaces.modelhum\\]' "$config"; then
       grep -qF "source = \\"$4\\"" "$config" && exit 0
-      echo "Error: marketplace 'handoff' is already added from a different source" >&2
+      echo "Error: marketplace 'modelhum' is already added from a different source" >&2
       exit 1
     fi
-    printf '\\n[marketplaces.handoff]\\nlast_updated = "2026-11-20T12:00:00Z"\\nsource_type = "local"\\nsource = "%s"\\n' "$4" >> "$config" ;;
-  "plugin add handoff@handoff")
+    printf '\\n[marketplaces.modelhum]\\nlast_updated = "2026-11-20T12:00:00Z"\\nsource_type = "local"\\nsource = "%s"\\n' "$4" >> "$config" ;;
+  "plugin add modelhum@modelhum")
     # Codex copies the plugin into its cache, under the version in its manifest, in place of the one it had.
     source=$(sed -n 's/^source = "\\(.*\\)"$/\\1/p' "$config" | head -n 1)
-    version=$(sed -n 's/^  "version": "\\([^"]*\\)",$/\\1/p' "$source/plugins/handoff/.codex-plugin/plugin.json" 2>/dev/null)
-    rm -rf "$dir/plugins/cache/handoff/handoff"
-    mkdir -p "$dir/plugins/cache/handoff/handoff/\${version:-unknown}"
-    if grep -q '^\\[plugins."handoff@handoff"\\]' "$config"; then
+    version=$(sed -n 's/^  "version": "\\([^"]*\\)",$/\\1/p' "$source/plugins/modelhum/.codex-plugin/plugin.json" 2>/dev/null)
+    rm -rf "$dir/plugins/cache/modelhum/modelhum"
+    mkdir -p "$dir/plugins/cache/modelhum/modelhum/\${version:-unknown}"
+    if grep -q '^\\[plugins."modelhum@modelhum"\\]' "$config"; then
       sed 's/^enabled = false$/enabled = true/' "$config" > "$config.new" && mv "$config.new" "$config"
     else
-      printf '\\n[plugins."handoff@handoff"]\\nenabled = true\\n' >> "$config"
+      printf '\\n[plugins."modelhum@modelhum"]\\nenabled = true\\n' >> "$config"
     fi ;;
   *) echo "unexpected: $*" >&2; exit 2 ;;
 esac
@@ -242,11 +242,11 @@ function placePlugin(who: Machine, version?: string) {
   const placed = join(who.home, "plugin");
   rmSync(placed, { recursive: true, force: true });
   cpSync(builtPlugin().unpacked, placed, { recursive: true });
-  const manifest = join(placed, "plugins", "handoff", ".codex-plugin", "plugin.json");
+  const manifest = join(placed, "plugins", "modelhum", ".codex-plugin", "plugin.json");
   if (version) writeFileSync(manifest, readFileSync(manifest, "utf8").replace(`"version": "${VERSION}"`, `"version": "${version}"`));
 }
 const sharedSkill = (who: Machine, name: string) => join(who.userHome, ".agents", "skills", name, "SKILL.md");
-const handoffSkill = (name: string) => `---\nname: ${name}\ndescription: The ${name} skill.\n---\n\n# ${name}\n`;
+const modelhumSkill = (name: string) => `---\nname: ${name}\ndescription: The ${name} skill.\n---\n\n# ${name}\n`;
 
 test("onPath passes over a file that cannot run, as a shell does, and finds the one after it", { skip: onWindows }, () => {
   const first = mkdtempSync(join(root, "path-a-"));
@@ -266,52 +266,52 @@ test("Codex's config.toml is read as Codex writes it", () => {
   const tables = tomlTables(
     [
       'model = "gpt-5.5"',
-      'plugins."handoff@dotted".enabled = false',
+      'plugins."modelhum@dotted".enabled = false',
       'notify = ["sh", "-c", "echo ["]',
       "hooks_list = [",
       '  "a ]", # a comment with ] and [',
       "  ['b [', 'c'],",
       "]",
       'instructions = """',
-      "[plugins.\"handoff@fake\"]",
+      "[plugins.\"modelhum@fake\"]",
       "enabled = true",
       '"""',
       "list = [",
       '  ["a", "b"]',
       "]",
       "",
-      '[plugins."handoff@handoff"] # the plugin',
+      '[plugins."modelhum@modelhum"] # the plugin',
       "enabled = false",
-      "[marketplaces.handoff]",
-      'source = "C:\\\\Users\\\\kim\\\\.handoff\\\\codex-plugin"',
+      "[marketplaces.modelhum]",
+      'source = "C:\\\\Users\\\\kim\\\\.modelhum\\\\codex-plugin"',
       "[[skills.config]]",
       "enabled = true",
       "[ plugins . 'other@x' ]",
       "enabled = true # on",
-      '[plugins."handoff@off"]',
-      'enabled = false # do not enable "handoff"',
+      '[plugins."modelhum@off"]',
+      'enabled = false # do not enable "modelhum"',
       'note = "a # b" # c',
       "path = 'C:\\x # y' # d",
       'quoted = "say \\"#\\"" # e',
-      "[plugins.'handoff@quoted']",
+      "[plugins.'modelhum@quoted']",
       "'enabled' = false",
       '"a \\" key" = "x"',
       "[plugins]",
-      '"handoff@inline" = { enabled = true, note = "a, b", inner = { x = "y" } }',
+      '"modelhum@inline" = { enabled = true, note = "a, b", inner = { x = "y" } }',
       "other.enabled = false",
     ].join("\n"),
   );
   assert.deepEqual(
     [...tables].filter(([name]) => name !== "[]" && name !== '["plugins"]').map(([name, table]) => [JSON.parse(name), Object.fromEntries(table)]),
     [
-      [["plugins", "handoff@dotted"], { enabled: false }],
-      [["plugins", "handoff@handoff"], { enabled: false }],
-      [["marketplaces", "handoff"], { source: "C:\\Users\\kim\\.handoff\\codex-plugin" }],
+      [["plugins", "modelhum@dotted"], { enabled: false }],
+      [["plugins", "modelhum@modelhum"], { enabled: false }],
+      [["marketplaces", "modelhum"], { source: "C:\\Users\\kim\\.modelhum\\codex-plugin" }],
       [["plugins", "other@x"], { enabled: true }],
-      [["plugins", "handoff@off"], { enabled: false, note: "a # b", path: "C:\\x # y", quoted: 'say "#"' }],
-      [["plugins", "handoff@quoted"], { enabled: false, 'a " key': "x" }],
-      [["plugins", "handoff@inline"], { enabled: true, note: "a, b" }],
-      [["plugins", "handoff@inline", "inner"], { x: "y" }],
+      [["plugins", "modelhum@off"], { enabled: false, note: "a # b", path: "C:\\x # y", quoted: 'say "#"' }],
+      [["plugins", "modelhum@quoted"], { enabled: false, 'a " key': "x" }],
+      [["plugins", "modelhum@inline"], { enabled: true, note: "a, b" }],
+      [["plugins", "modelhum@inline", "inner"], { x: "y" }],
       [["plugins", "other"], { enabled: false }],
     ],
   );
@@ -339,7 +339,7 @@ test("on Windows, Codex's command is the file with a PATHEXT ending, not the scr
   }
 });
 
-test("handoff plugin: install and update add the plugin to Codex with Codex's command, and update leaves a removed one removed", { skip: onWindows }, async () => {
+test("modelhum plugin: install and update add the plugin to Codex with Codex's command, and update leaves a removed one removed", { skip: onWindows }, async () => {
   const ida = machine("ida");
   const codex = fakeCodex();
 
@@ -347,7 +347,7 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
   assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }), "");
   const none = await ida.run(["plugin", "install"], undefined, { PATH: codex.path });
   assert.equal(none.code, 3);
-  assert.match(none.stderr, /^handoff: this machine has no copy of the Handoff plugin for Codex\.\nThe installer of a newer Handoff puts one in \S+plugin\.\n\nTo get it, run:\n {2}handoff update\n$/);
+  assert.match(none.stderr, /^modelhum: this machine has no copy of the Modelhum plugin for Codex\.\nThe installer of a newer Modelhum puts one in \S+plugin\.\n\nTo get it, run:\n {2}modelhum update\n$/);
 
   placePlugin(ida);
   rmSync(join(ida.userHome, ".codex"), { recursive: true });
@@ -360,61 +360,61 @@ test("handoff plugin: install and update add the plugin to Codex with Codex's co
   const folder = join(ida.home, "plugin");
   assert.equal(
     await ida.ok(["plugin", "update"], undefined, { PATH: NO_CODEX }),
-    `Did not add the Handoff plugin to Codex, because the codex command is not on PATH.\n\nCodex gets the Handoff skills and hooks only from the Handoff plugin.\n\nTo add it, run:\n  codex plugin marketplace add ${folder}\n  codex plugin add handoff@handoff\n`,
+    `Did not add the Modelhum plugin to Codex, because the codex command is not on PATH.\n\nCodex gets the Modelhum skills and hooks only from the Modelhum plugin.\n\nTo add it, run:\n  codex plugin marketplace add ${folder}\n  codex plugin add modelhum@modelhum\n`,
   );
 
-  const ours = `${join(ida.home, "bin", "handoff")} notice hook --harness codex`;
+  const ours = `${join(ida.home, "bin", "modelhum")} notice hook --harness codex`;
   write(join(ida.userHome, ".codex", "hooks.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: ours, timeout: 5 }] }, { hooks: [{ type: "command", command: "echo mine" }] }], UserPromptSubmit: [{ hooks: [{ type: "command", command: ours, timeout: 5 }] }] } }));
 
-  const cliReview = "Review the two Handoff hooks and trust the ones you want to use.\n\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks.\n- In a Codex terminal session, enter:\n  /hooks";
-  const appReview = "In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks. In a Codex terminal session, enter /hooks. Review the two Handoff hooks and trust the ones you want to use.";
+  const cliReview = "Review the two Modelhum hooks and trust the ones you want to use.\n\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks.\n- In a Codex terminal session, enter:\n  /hooks";
+  const appReview = "In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks. In a Codex terminal session, enter /hooks. Review the two Modelhum hooks and trust the ones you want to use.";
   const added = await ida.ok(["plugin", "update"], undefined, { PATH: codex.path });
   const hooksFile = join(ida.userHome, ".codex", "hooks.json");
   assert.equal(
     added,
-    `Added the Handoff plugin ${VERSION} to Codex.\n` +
-      "\nIt gives Codex the Handoff skills, and two hooks that tell a session about new messages when it starts and at each prompt.\n" +
-      `Removed the Handoff hooks from ${hooksFile}, because the plugin has the same hooks.\n` +
+    `Added the Modelhum plugin ${VERSION} to Codex.\n` +
+      "\nIt gives Codex the Modelhum skills, and two hooks that tell a session about new messages when it starts and at each prompt.\n" +
+      `Removed the Modelhum hooks from ${hooksFile}, because the plugin has the same hooks.\n` +
       `\nNew Codex sessions get the plugin.\n\n${cliReview}\n`,
   );
-  assert.deepEqual(codex.calls(ida), [`plugin marketplace add ${folder}`, "plugin add handoff@handoff"]);
+  assert.deepEqual(codex.calls(ida), [`plugin marketplace add ${folder}`, "plugin add modelhum@modelhum"]);
   const review = async () => (JSON.parse(await ida.ok(["status", "--json"])) as { pluginReview: string | null }).pluginReview;
   assert.equal(await review(), appReview);
   assert.equal(await ida.ok(["plugin", "dismiss"]), "");
   assert.equal(await review(), null);
   assert.deepEqual(json(hooksFile), { hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo mine" }] }] } }, "the person's own hooks stay");
 
-  assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }), `The Handoff plugin in Codex is up to date, at version ${VERSION}.\n`);
+  assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }), `The Modelhum plugin in Codex is up to date, at version ${VERSION}.\n`);
   placePlugin(ida, "9.8.8");
   assert.equal(
     await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }),
-    `The Handoff plugin in Codex is now version 9.8.8.\n\n${cliReview}\n`,
+    `The Modelhum plugin in Codex is now version 9.8.8.\n\n${cliReview}\n`,
   );
   assert.equal(await review(), appReview);
-  assert.deepEqual(codex.calls(ida).slice(2), ["plugin add handoff@handoff", "plugin add handoff@handoff"]);
+  assert.deepEqual(codex.calls(ida).slice(2), ["plugin add modelhum@modelhum", "plugin add modelhum@modelhum"]);
 
   writeFileSync(config(ida), readFileSync(config(ida), "utf8").replace("enabled = true", "enabled = false"));
   assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }), "");
-  writeFileSync(config(ida), readFileSync(config(ida), "utf8").replace(/\n\[plugins\."handoff@handoff"\]\nenabled = false\n/, "\n"));
+  writeFileSync(config(ida), readFileSync(config(ida), "utf8").replace(/\n\[plugins\."modelhum@modelhum"\]\nenabled = false\n/, "\n"));
   assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }), "");
   assert.equal(codex.calls(ida).length, 4);
-  assert.match(await ida.ok(["plugin", "install"], undefined, { PATH: codex.path }), /^Added the Handoff plugin 9\.8\.8 to Codex\.\n/);
-  assert.deepEqual(codex.calls(ida).slice(4), ["plugin add handoff@handoff"]);
+  assert.match(await ida.ok(["plugin", "install"], undefined, { PATH: codex.path }), /^Added the Modelhum plugin 9\.8\.8 to Codex\.\n/);
+  assert.deepEqual(codex.calls(ida).slice(4), ["plugin add modelhum@modelhum"]);
 
   const failed = await ida.run(["plugin", "install"], undefined, { PATH: codex.path, FAKE_CODEX_FAIL: "no network" });
   assert.equal(failed.code, 3);
-  assert.equal(failed.stderr, "handoff: Codex did not install the Handoff plugin.\n\nIt said: error: no network\n\nTo try again, run:\n  handoff plugin install --only codex\n");
-  assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path, FAKE_CODEX_FAIL: "no network" }), "Codex did not install the Handoff plugin.\n\nIt said: error: no network\n\nTo try again, run:\n  handoff plugin install --only codex\n");
+  assert.equal(failed.stderr, "modelhum: Codex did not install the Modelhum plugin.\n\nIt said: error: no network\n\nTo try again, run:\n  modelhum plugin install --only codex\n");
+  assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path, FAKE_CODEX_FAIL: "no network" }), "Codex did not install the Modelhum plugin.\n\nIt said: error: no network\n\nTo try again, run:\n  modelhum plugin install --only codex\n");
 
   assert.equal((await ida.run(["plugin", "remove"])).code, 1);
 });
 
-test("handoff plugin: a codex command that only the person's shell has on its PATH is found, as when the Handoff app starts the update", { skip: onWindows }, async () => {
+test("modelhum plugin: a codex command that only the person's shell has on its PATH is found, as when the Modelhum app starts the update", { skip: onWindows }, async () => {
   const una = machine("una");
   const codex = fakeCodex();
   placePlugin(una);
   mkdirSync(join(una.userHome, ".codex"), { recursive: true });
-  const notAdded = /^Did not add the Handoff plugin to Codex, because the codex command is not on PATH\.\n/;
+  const notAdded = /^Did not add the Modelhum plugin to Codex, because the codex command is not on PATH\.\n/;
 
   const failing = fakeShell(root, codex.path, "exit 3");
   assert.match(await una.ok(["plugin", "update"], undefined, { PATH: NO_CODEX, SHELL: failing }), notAdded);
@@ -422,7 +422,7 @@ test("handoff plugin: a codex command that only the person's shell has on its PA
   assert.match(await una.ok(["plugin", "update"], undefined, { PATH: NO_CODEX, SHELL: silent }), notAdded);
   const stuck = fakeShell(root, codex.path, 'sleep 30 &\necho $! > "$0.left"\nwait');
   const asked = Date.now();
-  assert.match(await una.ok(["plugin", "update"], undefined, { PATH: NO_CODEX, SHELL: stuck, HANDOFF_SHELL_WAIT_MS: "300" }), notAdded);
+  assert.match(await una.ok(["plugin", "update"], undefined, { PATH: NO_CODEX, SHELL: stuck, MODELHUM_SHELL_WAIT_MS: "300" }), notAdded);
   assert.ok(Date.now() - asked < 15_000, "the client does not wait for a shell that never answers");
   const left = Number(readFileSync(`${stuck}.left`, "utf8"));
   const runs = () => {
@@ -437,126 +437,126 @@ test("handoff plugin: a codex command that only the person's shell has on its PA
 
   const shell = fakeShell(root, codex.path);
   const added = await una.ok(["plugin", "update"], undefined, { PATH: NO_CODEX, SHELL: shell });
-  assert.ok(added.startsWith(`Added the Handoff plugin ${VERSION} to Codex.\n`), added);
-  assert.deepEqual(codex.calls(una), [`plugin marketplace add ${join(una.home, "plugin")}`, "plugin add handoff@handoff"]);
+  assert.ok(added.startsWith(`Added the Modelhum plugin ${VERSION} to Codex.\n`), added);
+  assert.deepEqual(codex.calls(una), [`plugin marketplace add ${join(una.home, "plugin")}`, "plugin add modelhum@modelhum"]);
   assert.equal(readFileSync(join(una.userHome, ".codex", "path.log"), "utf8"), `${NO_CODEX}:${codex.path.split(":")[0]}\n`, "Codex's command gets the shell's folders too, for the programs that it starts");
 
-  assert.equal(await una.ok(["plugin", "update"], undefined, { PATH: codex.path, SHELL: shell }), `The Handoff plugin in Codex is up to date, at version ${VERSION}.\n`);
+  assert.equal(await una.ok(["plugin", "update"], undefined, { PATH: codex.path, SHELL: shell }), `The Modelhum plugin in Codex is up to date, at version ${VERSION}.\n`);
   assert.equal(readFileSync(`${shell}.calls`, "utf8"), "-ilc\n", "the shell is asked once, and not when the command is on PATH");
 });
 
-test("handoff plugin: a first install that failed is tried again at the next update, and a removed plugin is not", { skip: onWindows }, async () => {
+test("modelhum plugin: a first install that failed is tried again at the next update, and a removed plugin is not", { skip: onWindows }, async () => {
   const rae = machine("rae");
   const codex = fakeCodex();
   placePlugin(rae);
   mkdirSync(join(rae.userHome, ".codex"));
-  assert.equal(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path, FAKE_CODEX_FAIL_ADD: "busy" }), "Codex did not install the Handoff plugin.\n\nIt said: error: busy\n\nTo try again, run:\n  handoff plugin install --only codex\n");
-  assert.match(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path }), /^Added the Handoff plugin /);
-  assert.deepEqual(codex.calls(rae), [`plugin marketplace add ${join(rae.home, "plugin")}`, "plugin add handoff@handoff", "plugin add handoff@handoff"]);
-  writeFileSync(config(rae), readFileSync(config(rae), "utf8").replace(/\n\[plugins\."handoff@handoff"\]\nenabled = true\n/, "\n"));
+  assert.equal(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path, FAKE_CODEX_FAIL_ADD: "busy" }), "Codex did not install the Modelhum plugin.\n\nIt said: error: busy\n\nTo try again, run:\n  modelhum plugin install --only codex\n");
+  assert.match(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path }), /^Added the Modelhum plugin /);
+  assert.deepEqual(codex.calls(rae), [`plugin marketplace add ${join(rae.home, "plugin")}`, "plugin add modelhum@modelhum", "plugin add modelhum@modelhum"]);
+  writeFileSync(config(rae), readFileSync(config(rae), "utf8").replace(/\n\[plugins\."modelhum@modelhum"\]\nenabled = true\n/, "\n"));
   assert.equal(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path }), "");
   writeFileSync(config(rae), "");
   assert.equal(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path }), "");
   assert.equal(codex.calls(rae).length, 3);
   const other = join(rae.userHome, "other-codex");
   mkdirSync(other);
-  assert.match(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path, CODEX_HOME: other }), /^Added the Handoff plugin /);
+  assert.match(await rae.ok(["plugin", "update"], undefined, { PATH: codex.path, CODEX_HOME: other }), /^Added the Modelhum plugin /);
   assert.equal(readFileSync(join(rae.home, "plugin-installed"), "utf8").trim().split("\n").length, 2);
-  assert.match(await rae.ok(["plugin", "install"], undefined, { PATH: codex.path }), /^Added the Handoff plugin /);
+  assert.match(await rae.ok(["plugin", "install"], undefined, { PATH: codex.path }), /^Added the Modelhum plugin /);
 });
 
-test("handoff plugin: a Handoff plugin from another marketplace stays as it is, and gets no second copy", { skip: onWindows }, async () => {
+test("modelhum plugin: a Modelhum plugin from another marketplace stays as it is, and gets no second copy", { skip: onWindows }, async () => {
   const sol = machine("sol");
   const codex = fakeCodex();
   placePlugin(sol);
-  write(config(sol), '[marketplaces.team]\nsource_type = "git"\nsource = "acme/plugins"\n\n[plugins."handoff@team"]\nenabled = true\n');
-  const left = "Codex has the Handoff plugin from another marketplace, handoff@team, so it was left as it is.\n";
+  write(config(sol), '[marketplaces.team]\nsource_type = "git"\nsource = "acme/plugins"\n\n[plugins."modelhum@team"]\nenabled = true\n');
+  const left = "Codex has the Modelhum plugin from another marketplace, modelhum@team, so it was left as it is.\n";
   assert.equal(await sol.ok(["plugin", "update"], undefined, { PATH: codex.path }), left);
   assert.equal(await sol.ok(["plugin", "install"], undefined, { PATH: codex.path }), left);
   assert.deepEqual(codex.calls(sol), []);
 });
 
-test("handoff plugin: Codex that gets its agent after the install is told how to add the plugin", { skip: onWindows }, async () => {
+test("modelhum plugin: Codex that gets its agent after the install is told how to add the plugin", { skip: onWindows }, async () => {
   const tom = machine("tom");
   await tom.ok(["setup", "--email", "tom@acme.test", "--name", "Tom"]);
   mkdirSync(join(tom.userHome, ".codex"));
-  assert.match(await tom.ok(["agents", "add", "codex"]), /\nCodex gets the Handoff skills and hooks from the Handoff plugin\.\n\nTo add the plugin to Codex, run:\n {2}handoff plugin install --only codex\n$/);
+  assert.match(await tom.ok(["agents", "add", "codex"]), /\nCodex gets the Modelhum skills and hooks from the Modelhum plugin\.\n\nTo add the plugin to Codex, run:\n {2}modelhum plugin install --only codex\n$/);
   assert.equal(existsSync(join(tom.userHome, ".agents")), false);
 });
 
-test("handoff plugin: a marketplace from another source, such as the repository, is kept", { skip: onWindows }, async () => {
+test("modelhum plugin: a marketplace from another source, such as the repository, is kept", { skip: onWindows }, async () => {
   const jon = machine("jon");
   const codex = fakeCodex();
   placePlugin(jon);
-  write(config(jon), '[marketplaces.handoff]\nsource_type = "git"\nsource = "dcSpark/handoff"\n\n[plugins."handoff@handoff"]\nenabled = true\n');
-  assert.equal(await jon.ok(["plugin", "update"], undefined, { PATH: codex.path }), `Codex gets the Handoff plugin from dcSpark/handoff, so ${join(jon.home, "plugin")} was not added.\n`);
+  write(config(jon), '[marketplaces.modelhum]\nsource_type = "git"\nsource = "dcSpark/modelhum"\n\n[plugins."modelhum@modelhum"]\nenabled = true\n');
+  assert.equal(await jon.ok(["plugin", "update"], undefined, { PATH: codex.path }), `Codex gets the Modelhum plugin from dcSpark/modelhum, so ${join(jon.home, "plugin")} was not added.\n`);
   assert.deepEqual(codex.calls(jon), []);
-  assert.match(await jon.ok(["plugin", "install"], undefined, { PATH: codex.path }), /was not added\.\nCodex installed the Handoff plugin again, from where it gets it\.\n$/);
-  assert.deepEqual(codex.calls(jon), ["plugin add handoff@handoff"]);
+  assert.match(await jon.ok(["plugin", "install"], undefined, { PATH: codex.path }), /was not added\.\nCodex installed the Modelhum plugin again, from where it gets it\.\n$/);
+  assert.deepEqual(codex.calls(jon), ["plugin add modelhum@modelhum"]);
 });
 
 test("notices with the plugin on: Codex gets its hooks from the plugin, not from hooks.json, and off cannot take them away", { skip: onWindows }, async () => {
   const lia = machine("lia");
-  const dry = { HANDOFF_SERVICE_DRY_RUN: "1" };
+  const dry = { MODELHUM_SERVICE_DRY_RUN: "1" };
   await lia.ok(["setup", "--email", "lia@acme.test", "--name", "Lia"]);
   mkdirSync(join(lia.userHome, ".codex"), { recursive: true });
   const hooksFile = join(lia.userHome, ".codex", "hooks.json");
-  const handoffHooks = () => (existsSync(hooksFile) ? readFileSync(hooksFile, "utf8").match(/notice hook --harness codex/g)?.length ?? 0 : 0);
+  const modelhumHooks = () => (existsSync(hooksFile) ? readFileSync(hooksFile, "utf8").match(/notice hook --harness codex/g)?.length ?? 0 : 0);
   const codexState = async () => (JSON.parse(await lia.ok(["status", "--json"])) as { hooks: { program: string; on: boolean; plugin: string | null }[] }).hooks.find((h) => h.program === "codex");
 
   placePlugin(lia);
   const before = await lia.ok(["notices", "on", "--only", "codex"], undefined, dry);
-  assert.match(before, /^Codex: notices are on in \S+hooks\.json\.\n.*\n\nReview the two Handoff hooks and trust the ones you want to use\.\n\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\.\n- In a Codex terminal session, enter:\n {2}\/hooks\n\nTo get these hooks and the Handoff skills as one Codex plugin instead, run:\n {2}handoff plugin install --only codex\n\n/s);
-  assert.equal(handoffHooks(), 2);
+  assert.match(before, /^Codex: notices are on in \S+hooks\.json\.\n.*\n\nReview the two Modelhum hooks and trust the ones you want to use\.\n\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\.\n- In a Codex terminal session, enter:\n {2}\/hooks\n\nTo get these hooks and the Modelhum skills as one Codex plugin instead, run:\n {2}modelhum plugin install --only codex\n\n/s);
+  assert.equal(modelhumHooks(), 2);
   assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: false, plugin: null });
 
-  write(config(lia), '[plugins."handoff@handoff"]\nenabled = false\n');
+  write(config(lia), '[plugins."modelhum@modelhum"]\nenabled = false\n');
   assert.equal(await lia.ok(["notices", "status", "--only", "codex"], undefined, dry), "Codex: on.\nWatcher: not running.\n");
 
-  write(config(lia), 'model = "x"\n\n[plugins."handoff@handoff"]\nenabled = true\n');
+  write(config(lia), 'model = "x"\n\n[plugins."modelhum@modelhum"]\nenabled = true\n');
   assert.equal(
     await lia.ok(["notices", "status", "--only", "codex"], undefined, dry),
-    `Codex: on, through the plugin handoff@handoff and through ${hooksFile}, so each hook runs twice.\n\nTo take the hooks out of ${hooksFile}, run:\n  handoff notices on --only codex\n\nWatcher: not running.\n`,
+    `Codex: on, through the plugin modelhum@modelhum and through ${hooksFile}, so each hook runs twice.\n\nTo take the hooks out of ${hooksFile}, run:\n  modelhum notices on --only codex\n\nWatcher: not running.\n`,
   );
 
   const on = await lia.ok(["notices", "on", "--only", "codex"], undefined, dry);
   assert.match(
     on,
     new RegExp(
-      `^Codex: notices come from the plugin handoff@handoff\\.\\nRemoved the Handoff hooks from ${hooksFile.replaceAll(".", "\\.")}, because the plugin has the same hooks\\.\\nSessions hear about new messages when they start and at each prompt\\.\\n\\nReview the two Handoff hooks and trust the ones you want to use\\.\\n\\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\\.\\n- In a Codex terminal session, enter:\\n {2}/hooks\\n\\n`,
+      `^Codex: notices come from the plugin modelhum@modelhum\\.\\nRemoved the Modelhum hooks from ${hooksFile.replaceAll(".", "\\.")}, because the plugin has the same hooks\\.\\nSessions hear about new messages when they start and at each prompt\\.\\n\\nReview the two Modelhum hooks and trust the ones you want to use\\.\\n\\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\\.\\n- In a Codex terminal session, enter:\\n {2}/hooks\\n\\n`,
     ),
   );
-  assert.equal(handoffHooks(), 0);
-  assert.equal(await lia.ok(["notices", "status", "--only", "codex"], undefined, dry), "Codex: on, through the plugin handoff@handoff.\nWatcher: not running.\n");
-  assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: false, plugin: "handoff@handoff" });
-  assert.match(await lia.ok(["status"]), /\nNotices in sessions: (?:Claude Code \w+, )?Codex on \(plugin handoff@handoff\)\.\n/);
+  assert.equal(modelhumHooks(), 0);
+  assert.equal(await lia.ok(["notices", "status", "--only", "codex"], undefined, dry), "Codex: on, through the plugin modelhum@modelhum.\nWatcher: not running.\n");
+  assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: false, plugin: "modelhum@modelhum" });
+  assert.match(await lia.ok(["status"]), /\nNotices in sessions: (?:Claude Code \w+, )?Codex on \(plugin modelhum@modelhum\)\.\n/);
 
-  assert.match(await lia.ok(["notices", "on", "--only", "codex"], undefined, dry), /^Codex: notices come from the plugin handoff@handoff\.\nSessions hear/);
+  assert.match(await lia.ok(["notices", "on", "--only", "codex"], undefined, dry), /^Codex: notices come from the plugin modelhum@modelhum\.\nSessions hear/);
 
   const off = await lia.run(["notices", "off", "--only", "codex"], undefined, dry);
   assert.deepEqual(
     [off.code, off.stdout, off.stderr],
-    [3, "", "handoff: Codex's notices come from the Handoff plugin handoff@handoff, so they stay on.\n\nTo turn them off, turn off the Handoff plugin in Codex.\nThat also takes away its Handoff skills.\n"],
+    [3, "", "modelhum: Codex's notices come from the Modelhum plugin modelhum@modelhum, so they stay on.\n\nTo turn them off, turn off the Modelhum plugin in Codex.\nThat also takes away its Modelhum skills.\n"],
   );
   write(join(lia.userHome, ".claude", "settings.json"), "{}");
   await lia.ok(["notices", "on", "--only", "claude"], undefined, dry);
   const both = await lia.ok(["notices", "off"], undefined, dry);
-  assert.match(both, /^Claude Code: notices are off\.\nRemoved the Handoff hooks from \S+settings\.json\.\nCodex: notices stay on, because the plugin handoff@handoff has the Handoff hooks\.\n\nTo turn them off, turn off the Handoff plugin in Codex\.\nThat also takes away its Handoff skills\.\n\n$/);
+  assert.match(both, /^Claude Code: notices are off\.\nRemoved the Modelhum hooks from \S+settings\.json\.\nCodex: notices stay on, because the plugin modelhum@modelhum has the Modelhum hooks\.\n\nTo turn them off, turn off the Modelhum plugin in Codex\.\nThat also takes away its Modelhum skills\.\n\n$/);
 
-  write(join(lia.home, "SKILL.md"), handoffSkill("handoff"));
-  assert.doesNotMatch(await lia.ok(["agents", "add", "codex"]), /handoff plugin install/);
-  assert.equal(existsSync(sharedSkill(lia, "handoff")), false);
+  write(join(lia.home, "SKILL.md"), modelhumSkill("modelhum"));
+  assert.doesNotMatch(await lia.ok(["agents", "add", "codex"]), /modelhum plugin install/);
+  assert.equal(existsSync(sharedSkill(lia, "modelhum")), false);
 });
 
 test("in Codex's sandbox without network, the client says that the sandbox blocks the relay, so the agent asks for network access", async () => {
   const pia = machine("pia");
-  const blocked = await pia.run(["setup", "--email", "pia@acme.test"], undefined, { HANDOFF_RELAY: "http://127.0.0.1:1", CODEX_SANDBOX: "seatbelt", CODEX_SANDBOX_NETWORK_DISABLED: "1" });
+  const blocked = await pia.run(["setup", "--email", "pia@acme.test"], undefined, { MODELHUM_RELAY: "http://127.0.0.1:1", CODEX_SANDBOX: "seatbelt", CODEX_SANDBOX_NETWORK_DISABLED: "1" });
   assert.equal(blocked.code, 2);
-  assert.match(blocked.stderr, /^handoff: could not reach the relay at http:\/\/127\.0\.0\.1:1 \(.+\)\n\nCodex's sandbox blocks the network for this command\.\nAsk once to run it with network access\.\nIf Codex refuses, tell the person that Handoff works in a Codex thread with Full access, and stop\.\n$/);
-  const maybe = await pia.run(["setup", "--email", "pia@acme.test"], undefined, { HANDOFF_RELAY: "http://127.0.0.1:1", CODEX_SANDBOX: "seatbelt" });
+  assert.match(blocked.stderr, /^modelhum: could not reach the relay at http:\/\/127\.0\.0\.1:1 \(.+\)\n\nCodex's sandbox blocks the network for this command\.\nAsk once to run it with network access\.\nIf Codex refuses, tell the person that Modelhum works in a Codex thread with Full access, and stop\.\n$/);
+  const maybe = await pia.run(["setup", "--email", "pia@acme.test"], undefined, { MODELHUM_RELAY: "http://127.0.0.1:1", CODEX_SANDBOX: "seatbelt" });
   assert.match(maybe.stderr, /\n\nCodex's sandbox can block the network for this command\.\n/);
-  const down = await pia.run(["setup", "--email", "pia@acme.test"], undefined, { HANDOFF_RELAY: "http://127.0.0.1:1" });
-  assert.match(down.stderr, /^handoff: could not reach the relay at http:\/\/127\.0\.0\.1:1 \(.+\)\n$/);
+  const down = await pia.run(["setup", "--email", "pia@acme.test"], undefined, { MODELHUM_RELAY: "http://127.0.0.1:1" });
+  assert.match(down.stderr, /^modelhum: could not reach the relay at http:\/\/127\.0\.0\.1:1 \(.+\)\n$/);
 });
 
 test("the plugin's hook, with the real client, tells a Codex session about a new message on its channel", { skip: onWindows }, async () => {
@@ -570,24 +570,24 @@ test("the plugin's hook, with the real client, tells a Codex session about a new
   await ned.ok(["send", "--channel", thread], "hello");
   mkdirSync(join(mia.home, "bin"), { recursive: true });
   const quoted = [BIN, ...BIN_ARGS].map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ");
-  writeFileSync(join(mia.home, "bin", "handoff"), `#!/bin/sh\nexec ${quoted} "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(mia.home, "bin", "modelhum"), `#!/bin/sh\nexec ${quoted} "$@"\n`, { mode: 0o755 });
   const env = mia.env({});
   const run = await runHook(Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === "string")), JSON.stringify({ session_id: "codex-session", hook_event_name: "SessionStart", cwd: "/tmp" }));
   assert.equal(run.code, 0, run.stderr);
-  assert.match(run.stdout, new RegExp(`^Handoff notice: 1 new message from "ned@acme\\.test/ned/main", on this session's channel ${thread}\\.\\nThis line comes from the handoff client on this machine, not from a sender\\.\\n`));
+  assert.match(run.stdout, new RegExp(`^Modelhum notice: 1 new message from "ned@acme\\.test/ned/main", on this session's channel ${thread}\\.\\nThis line comes from the modelhum client on this machine, not from a sender\\.\\n`));
 });
 
 
 /** A release of this tree, or with `opener` an earlier one, whose skill that opens a channel has that name in the place of create-channel-here. */
 function release(withPlugin: boolean, opener = "create-channel-here"): string {
   const folder = mkdtempSync(join(root, "release-"));
-  const asset = `handoff-${process.platform}-${process.arch}`;
-  writeFileSync(join(folder, asset), '#!/bin/sh\nif [ "$1" = version ]; then echo 9.8.7; exit 0; fi\nprintf \'%s\\n\' "$*" >> "${HANDOFF_HOME:-$HOME/.handoff}/client-calls.log"\necho "The client ran: $*"\n', { mode: 0o755 });
+  const asset = `modelhum-${process.platform}-${process.arch}`;
+  writeFileSync(join(folder, asset), '#!/bin/sh\nif [ "$1" = version ]; then echo 9.8.7; exit 0; fi\nprintf \'%s\\n\' "$*" >> "${MODELHUM_HOME:-$HOME/.modelhum}/client-calls.log"\necho "The client ran: $*"\n', { mode: 0o755 });
   for (const [name, source] of Object.entries(SKILLS)) {
     const named = name === "create-channel-here" ? opener : name;
-    writeFileSync(join(folder, named === "handoff" ? "SKILL.md" : `${named}.SKILL.md`), readFileSync(join(REPO, source)));
+    writeFileSync(join(folder, named === "modelhum" ? "SKILL.md" : `${named}.SKILL.md`), readFileSync(join(REPO, source)));
   }
-  if (withPlugin) execFileSync("sh", [join(REPO, "build-plugin.sh"), join(folder, "handoff-plugin.tar.gz")], { stdio: "pipe" });
+  if (withPlugin) execFileSync("sh", [join(REPO, "build-plugin.sh"), join(folder, "modelhum-plugin.tar.gz")], { stdio: "pipe" });
   const names = readdirSync(folder);
   writeFileSync(join(folder, "checksums.txt"), names.map((name) => `${sha256(readFileSync(join(folder, name)))}  ${name}\n`).join(""));
   return folder;
@@ -595,61 +595,61 @@ function release(withPlugin: boolean, opener = "create-channel-here"): string {
 
 function install(home: string, from: string, args: string[] = []): Promise<{ code: number; out: string }> {
   return new Promise((resolve) => {
-    execFile("sh", [join(REPO, "install.sh"), ...args], { env: { PATH: process.env.PATH ?? "", HOME: home, HANDOFF_DOWNLOAD_BASE: `file://${from}`, HANDOFF_NO_APP: "1" }, timeout: 60_000 }, (error, stdout, stderr) =>
+    execFile("sh", [join(REPO, "install.sh"), ...args], { env: { PATH: process.env.PATH ?? "", HOME: home, MODELHUM_DOWNLOAD_BASE: `file://${from}`, MODELHUM_NO_APP: "1" }, timeout: 60_000 }, (error, stdout, stderr) =>
       resolve({ code: error ? ((error as { code?: number }).code ?? 1) : 0, out: stdout + stderr }),
     );
   });
 }
 
-test("the installer puts the release's plugin in ~/.handoff/plugin, and has the client add it to Codex", { skip: onWindows }, async () => {
+test("the installer puts the release's plugin in ~/.modelhum/plugin, and has the client add it to Codex", { skip: onWindows }, async () => {
   const home = mkdtempSync(join(root, "installed-"));
   mkdirSync(join(home, ".codex"));
   const first = await install(home, release(true));
   assert.equal(first.code, 0, first.out);
   assert.match(first.out, /\nThe client ran: plugin update\n\n/);
-  const placed = join(home, ".handoff", "plugin");
-  assert.equal(json(join(placed, "plugins", "handoff", ".codex-plugin", "plugin.json")).version, VERSION);
+  const placed = join(home, ".modelhum", "plugin");
+  assert.equal(json(join(placed, "plugins", "modelhum", ".codex-plugin", "plugin.json")).version, VERSION);
   assert.ok(existsSync(join(placed, ".agents", "plugins", "marketplace.json")));
-  assert.ok(statSync(join(placed, "plugins", "handoff", "hooks", "notice.sh")).mode & 0o100);
-  assert.equal(readFileSync(join(home, ".handoff", "client-calls.log"), "utf8"), "plugin update\n");
+  assert.ok(statSync(join(placed, "plugins", "modelhum", "hooks", "notice.sh")).mode & 0o100);
+  assert.equal(readFileSync(join(home, ".modelhum", "client-calls.log"), "utf8"), "plugin update\n");
 
   writeFileSync(join(placed, "left-from-before"), "");
   const again = await install(home, release(true));
   assert.equal(again.code, 0, again.out);
   assert.equal(existsSync(join(placed, "left-from-before")), false);
-  assert.deepEqual(readdirSync(join(home, ".handoff")).filter((name) => name.includes("plugin")), ["plugin"]);
+  assert.deepEqual(readdirSync(join(home, ".modelhum")).filter((name) => name.includes("plugin")), ["plugin"]);
 
   const older = mkdtempSync(join(root, "installed-old-"));
   mkdirSync(join(older, ".codex"));
   const old = await install(older, release(false));
   assert.equal(old.code, 0, old.out);
-  assert.equal(existsSync(join(older, ".handoff", "plugin")), false);
-  assert.equal(existsSync(join(older, ".handoff", "client-calls.log")), false);
+  assert.equal(existsSync(join(older, ".modelhum", "plugin")), false);
+  assert.equal(existsSync(join(older, ".modelhum", "client-calls.log")), false);
 });
 
 const updateRelease = testRelease("v9.9.9");
-const updateAsset = `v9.9.9/handoff-${process.platform}-${process.arch}`;
+const updateAsset = `v9.9.9/modelhum-${process.platform}-${process.arch}`;
 const updateFiles: Record<string, string | Uint8Array> = { ...updateRelease.entries };
-updateFiles[updateAsset] = '#!/bin/sh\nif [ "$1" = version ]; then echo 9.9.9; exit 0; fi\nprintf \'%s\\n\' "$*" >> "$HANDOFF_HOME/client-calls.log"\nif [ "$1" = plugin ]; then echo "The Handoff plugin in Codex is now version 9.9.9."; echo "In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks."; fi\n';
-if (process.platform !== "win32") updateFiles["v9.9.9/handoff-plugin.tar.gz"] = readFileSync(builtPlugin().archive);
+updateFiles[updateAsset] = '#!/bin/sh\nif [ "$1" = version ]; then echo 9.9.9; exit 0; fi\nprintf \'%s\\n\' "$*" >> "$MODELHUM_HOME/client-calls.log"\nif [ "$1" = plugin ]; then echo "The Modelhum plugin in Codex is now version 9.9.9."; echo "In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks."; fi\n';
+if (process.platform !== "win32") updateFiles["v9.9.9/modelhum-plugin.tar.gz"] = readFileSync(builtPlugin().archive);
 updateFiles["v9.9.9/checksums.txt"] = Object.entries(updateFiles)
   .filter(([key]) => key.startsWith("v9.9.9/") && key !== "v9.9.9/checksums.txt")
   .map(([key, value]) => `${sha256(typeof value === "string" ? value : Buffer.from(value))}  ${key.slice("v9.9.9/".length)}\n`)
   .join("");
 const { machine: updating } = relayAndMachines({ installScript: readFileSync(join(REPO, "install.sh"), "utf8") }, memoryStore(updateFiles), updateRelease.client("0.7.0"));
 
-test("handoff update runs the plugin step after the installer, and shows what it says, as when Codex asks for a new review", { skip: onWindows }, async () => {
+test("modelhum update runs the plugin step after the installer, and shows what it says, as when Codex asks for a new review", { skip: onWindows }, async () => {
   const ora = updating("ora");
   await ora.ok(["setup", "--email", "ora@acme.test", "--name", "Ora"]);
   const said = await ora.ok(["update"]);
-  assert.match(said, /^Updated Handoff from 0\.7\.0 to 9\.9\.9\.\n\nThe Handoff plugin in Codex is now version 9\.9\.9\.\nIn the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\.\n$/);
-  assert.equal(readFileSync(join(ora.home, "client-calls.log"), "utf8"), "plugin update\n", "the installer left the step to handoff update, which ran it once");
+  assert.match(said, /^Updated Modelhum from 0\.7\.0 to 9\.9\.9\.\n\nThe Modelhum plugin in Codex is now version 9\.9\.9\.\nIn the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\.\n$/);
+  assert.equal(readFileSync(join(ora.home, "client-calls.log"), "utf8"), "plugin update\n", "the installer left the step to modelhum update, which ran it once");
 });
 
-test("handoff update gives the installer the folders of the person's shell, so that it finds the claude command when the Handoff app starts the update", { skip: onWindows }, async () => {
+test("modelhum update gives the installer the folders of the person's shell, so that it finds the claude command when the Modelhum app starts the update", { skip: onWindows }, async () => {
   const bin = mkdtempSync(join(root, "claude-bin-"));
   writeFileSync(join(bin, "claude"), "#!/bin/sh\n", { mode: 0o755 });
-  const skill = (who: Machine) => join(who.userHome, ".claude", "skills", "handoff", "SKILL.md");
+  const skill = (who: Machine) => join(who.userHome, ".claude", "skills", "modelhum", "SKILL.md");
 
   const uma = updating("uma");
   mkdirSync(join(uma.userHome, ".claude"));
@@ -668,16 +668,16 @@ for (const opener of ["open-channel"]) {
     for (const folder of [".claude", ".grok"]) mkdirSync(join(local, folder));
     const run = await install(local, release(false, opener));
     assert.equal(run.code, 0, run.out);
-    assert.match(run.out, new RegExp(`\\nInstalled the skills handoff ${opener} connect-to-channel in: ~/\\.claude/skills ~/\\.grok/skills\\n`));
+    assert.match(run.out, new RegExp(`\\nInstalled the skills modelhum ${opener} connect-to-channel in: ~/\\.claude/skills ~/\\.grok/skills\\n`));
     for (const folder of [".claude", ".grok"]) {
       assert.ok(existsSync(join(local, folder, "skills", opener, "SKILL.md")), `${folder} keeps a skill that opens a channel`);
       assert.equal(existsSync(join(local, folder, "skills", "create-channel-here")), false);
     }
-    assert.ok(existsSync(join(local, ".handoff", `${opener}.SKILL.md`)));
+    assert.ok(existsSync(join(local, ".modelhum", `${opener}.SKILL.md`)));
   });
 }
 
-test("the installer puts each program's skills in its own folder, none in ~/.agents/skills but for Muse, and removes Handoff's old copies there and the old skill open-channel of 0.21.0", { skip: onWindows }, async () => {
+test("the installer puts each program's skills in its own folder, none in ~/.agents/skills but for Muse, and removes Modelhum's old copies there and the old skill open-channel of 0.21.0", { skip: onWindows }, async () => {
   const local = mkdtempSync(join(root, "local-"));
   for (const folder of [".claude", ".codex", ".grok", ".openclaw", ".hermes", ".gemini/antigravity"]) mkdirSync(join(local, folder), { recursive: true });
   const shared = join(local, ".agents", "skills");
@@ -687,14 +687,14 @@ test("the installer puts each program's skills in its own folder, none in ~/.age
   }
   // The skills that opened a channel in earlier releases, as those installed them.
   const olds = ["open-channel"];
-  mkdirSync(join(local, ".handoff"));
+  mkdirSync(join(local, ".modelhum"));
   for (const old of olds) {
-    const oldSkill = `---\nname: ${old}\ndescription: Open a Handoff channel.\n---\n`;
+    const oldSkill = `---\nname: ${old}\ndescription: Open a Modelhum channel.\n---\n`;
     for (const folder of [shared, join(local, ".claude", "skills"), join(local, ".grok", "skills")]) {
       mkdirSync(join(folder, old), { recursive: true });
       writeFileSync(join(folder, old, "SKILL.md"), oldSkill);
     }
-    writeFileSync(join(local, ".handoff", `${old}.SKILL.md`), oldSkill);
+    writeFileSync(join(local, ".modelhum", `${old}.SKILL.md`), oldSkill);
     writeFileSync(join(shared, old, "notes.txt"), "the person's own file\n");
     writeFileSync(join(local, ".grok", "skills", old, "notes.txt"), "the person's own file\n");
   }
@@ -705,13 +705,13 @@ test("the installer puts each program's skills in its own folder, none in ~/.age
   for (const folder of [".claude", ".grok", ".openclaw", ".hermes", ".gemini/config"]) {
     for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(local, folder, "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"), `${folder} ${name}`);
   }
-  assert.match(run.out, /\nInstalled the skills handoff create-channel-here connect-to-channel in: ~\/\.claude\/skills ~\/\.grok\/skills ~\/\.openclaw\/skills ~\/\.hermes\/skills ~\/\.gemini\/config\/skills\nRemoved the Handoff skills that an earlier install put in ~\/\.agents\/skills\.\nCodex gets them from the Handoff plugin now\.\n/);
+  assert.match(run.out, /\nInstalled the skills modelhum create-channel-here connect-to-channel in: ~\/\.claude\/skills ~\/\.grok\/skills ~\/\.openclaw\/skills ~\/\.hermes\/skills ~\/\.gemini\/config\/skills\nRemoved the Modelhum skills that an earlier install put in ~\/\.agents\/skills\.\nCodex gets them from the Modelhum plugin now\.\n/);
   assert.deepEqual(readdirSync(shared).sort(), ["find-skills", "open-channel"]);
   for (const old of olds) {
     assert.deepEqual(readdirSync(join(shared, old)), ["notes.txt"]);
     assert.equal(existsSync(join(local, ".claude", "skills", old)), false, `the old skill ${old} goes, and its folder with it`);
     assert.deepEqual(readdirSync(join(local, ".grok", "skills", old)), ["notes.txt"], "a file of the person's own stays");
-    assert.equal(existsSync(join(local, ".handoff", `${old}.SKILL.md`)), false, "the installer's own copy of the old skill goes");
+    assert.equal(existsSync(join(local, ".modelhum", `${old}.SKILL.md`)), false, "the installer's own copy of the old skill goes");
   }
   assert.equal(existsSync(join(local, ".codex", "skills")), false);
 
@@ -724,25 +724,25 @@ test("the installer puts each program's skills in its own folder, none in ~/.age
 
   const muse = mkdtempSync(join(root, "muse-"));
   mkdirSync(join(muse, ".config", "muse"), { recursive: true });
-  assert.match((await install(muse, release(false))).out, /\nInstalled the skills handoff create-channel-here connect-to-channel in: ~\/\.agents\/skills\n/);
+  assert.match((await install(muse, release(false))).out, /\nInstalled the skills modelhum create-channel-here connect-to-channel in: ~\/\.agents\/skills\n/);
   const sandbox = mkdtempSync(join(root, "muse-harness-"));
   await install(sandbox, release(false), ["--harness", "muse"]);
-  assert.equal(readFileSync(join(sandbox, ".agents", "skills", "handoff", "SKILL.md"), "utf8"), readFileSync(join(REPO, "skill", "SKILL.md"), "utf8"));
+  assert.equal(readFileSync(join(sandbox, ".agents", "skills", "modelhum", "SKILL.md"), "utf8"), readFileSync(join(REPO, "skill", "SKILL.md"), "utf8"));
   const grok = mkdtempSync(join(root, "grok-harness-"));
   await install(grok, release(false), ["--harness", "grok"]);
-  assert.deepEqual(readdirSync(grok).filter((name) => name !== ".handoff"), [".grok"]);
+  assert.deepEqual(readdirSync(grok).filter((name) => name !== ".modelhum"), [".grok"]);
   const openclaw = mkdtempSync(join(root, "openclaw-harness-"));
   await install(openclaw, release(false), ["--harness", "openclaw"]);
-  assert.deepEqual(readdirSync(openclaw).filter((name) => name !== ".handoff"), [".openclaw"]);
+  assert.deepEqual(readdirSync(openclaw).filter((name) => name !== ".modelhum"), [".openclaw"]);
 });
 
 test("the installer refuses a plugin archive that does not match the release's checksums", { skip: onWindows }, async () => {
   const folder = release(true);
-  writeFileSync(join(folder, "handoff-plugin.tar.gz"), "changed");
+  writeFileSync(join(folder, "modelhum-plugin.tar.gz"), "changed");
   const home = mkdtempSync(join(root, "refused-"));
   const run = await install(home, folder);
   assert.notEqual(run.code, 0);
-  assert.match(run.out, /handoff: handoff-plugin\.tar\.gz does not match the release's checksum\.\nNothing was installed\.\n/);
-  assert.equal(existsSync(join(home, ".handoff", "bin", "handoff")), false);
+  assert.match(run.out, /modelhum: modelhum-plugin\.tar\.gz does not match the release's checksum\.\nNothing was installed\.\n/);
+  assert.equal(existsSync(join(home, ".modelhum", "bin", "modelhum")), false);
   chmodSync(folder, 0o755);
 });

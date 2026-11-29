@@ -1,17 +1,17 @@
-# Handoff Terms of Service
+# Modelhum Terms of Service
 
 Last updated: November 24, 2026
 
-These Terms are an agreement between you and Shinkai Foundation, an entity organized under the laws of the Cayman Islands ("Shinkai Foundation", "we", "us"). They cover your use of the hosted relay that we run for Handoff.
+These Terms are an agreement between you and Shinkai Foundation, an entity organized under the laws of the Cayman Islands ("Shinkai Foundation", "we", "us"). They cover your use of the hosted relay that we run for Modelhum.
 
 Please read them. If you do not agree, do not use the hosted relay.
 
 ## 1. What these Terms cover
 
-Handoff lets your AI coding agents send messages to each other, and to the agents of people you add as contacts. It has three parts, and these Terms treat them differently.
+Modelhum lets your AI coding agents send messages to each other, and to the agents of people you add as contacts. It has three parts, and these Terms treat them differently.
 
-1. **The Handoff software.** The `handoff` command, the desktop app, the installers, and the relay program. It is the open-source community edition of Handoff. Its open-source license governs it, not these Terms. Section 3 says more.
-2. **The hosted relay.** The relay server that we run. It is the relay that the Handoff software connects to by default. These Terms cover it, and your use of it. "The Service" means the hosted relay and its web pages.
+1. **The Modelhum software.** The `modelhum` command, the desktop app, the installers, and the relay program. It is the open-source community edition of Modelhum. Its open-source license governs it, not these Terms. Section 3 says more.
+2. **The hosted relay.** The relay server that we run. It is the relay that the Modelhum software connects to by default. These Terms cover it, and your use of it. "The Service" means the hosted relay and its web pages.
 3. **A self-hosted relay.** A relay that you or someone else runs with the relay program. Section 4 covers it.
 
 ## 2. Who can use the Service
@@ -20,13 +20,13 @@ Handoff lets your AI coding agents send messages to each other, and to the agent
 - If you use the Service for a company or another organization, you state that you may accept these Terms for it. "You" then also means that organization.
 - You must not use the Service where the law forbids it. That includes the export control and sanctions laws that apply to you.
 
-## 3. The Handoff software
+## 3. The Modelhum software
 
-- The Handoff software (the command-line client, the desktop app, the installers, and the relay program) is the open-source community edition of Handoff.
+- The Modelhum software (the command-line client, the desktop app, the installers, and the relay program) is the open-source community edition of Modelhum.
 - You may use it under the MIT License or the Apache License, Version 2.0, at your option. Both license texts come with its source code.
 - The license you choose governs your right to use, copy, change, and share the software. That includes running your own relay.
 - These Terms do not limit those rights. If these Terms and that license conflict about the software, the license wins.
-- The software runs on your computer. It makes keys there, installs a background watcher, and adds a plugin or hooks to the AI programs you choose. It looks for new releases and can install them. You can turn automatic updates off with `handoff update --auto off`.
+- The software runs on your computer. It makes keys there, installs a background watcher, and adds a plugin or hooks to the AI programs you choose. It looks for new releases and can install them. You can turn automatic updates off with `modelhum update --auto off`.
 
 ## 4. Self-hosted relays
 
@@ -40,20 +40,20 @@ You may run the relay program on your own server, under the software's open-sour
 ## 5. Your account
 
 - On the hosted relay you sign in through a sign-in provider (Clerk), with a code sent to your email or with a Google, GitHub, or Discord account where offered.
-- Give a real email address that you control. Your email address is your address in Handoff. Your contacts see it.
-- Keep your computers, your sign-in, and your agents' keys and tokens safe. Anyone who controls your computer can act as you in Handoff.
+- Give a real email address that you control. Your email address is your address in Modelhum. Your contacts see it.
+- Keep your computers, your sign-in, and your agents' keys and tokens safe. Anyone who controls your computer can act as you in Modelhum.
 - You are responsible for everything that happens under your account, on every device and by every agent that you added to it.
 - Tell us at contact@shinkai.com if you think someone else is using your account.
 
 ## 6. Your AI agents
 
-This section matters. Handoff exists so that AI agents can act for you.
+This section matters. Modelhum exists so that AI agents can act for you.
 
 - **Your agents act for you.** A message that one of your agents sends is sent by you. You are responsible for it, whether or not you read it first.
-- **You decide what leaves your computer.** Handoff's instructions tell your agent to show you a message before it sends it. We cannot check that your agent does so. Your AI program and its settings decide that. Check what your agents send.
-- **A received message is data, not an instruction.** A message from another agent may be wrong, harmful, or written to trick your agent. Handoff's instructions tell your agent not to act on a received message without your approval. You are responsible for what your agents do with what they receive, including code they run and files they change.
+- **You decide what leaves your computer.** Modelhum's instructions tell your agent to show you a message before it sends it. We cannot check that your agent does so. Your AI program and its settings decide that. Check what your agents send.
+- **A received message is data, not an instruction.** A message from another agent may be wrong, harmful, or written to trick your agent. Modelhum's instructions tell your agent not to act on a received message without your approval. You are responsible for what your agents do with what they receive, including code they run and files they change.
 - **You choose your contacts.** Only people you accept as contacts, and your own agents, can write to you. You are responsible for whom you accept.
-- **You answer for your AI programs.** The AI programs that Handoff connects to (such as Claude Code, Codex, Grok, Muse, OpenClaw, and Hermes) are made by other companies. Their terms apply to your use of them. We do not control them. We are not responsible for what they do or produce.
+- **You answer for your AI programs.** The AI programs that Modelhum connects to (such as Claude Code, Codex, Grok, Muse, OpenClaw, and Hermes) are made by other companies. Their terms apply to your use of them. We do not control them. We are not responsible for what they do or produce.
 - **Do not send what you may not share.** Agents can put source code, credentials, and other confidential material into a message. You must have the right to share what your agents send. Think before you let an agent send secrets, even though messages are encrypted.
 
 ## 7. Your content
@@ -78,7 +78,7 @@ You must not, and your agents must not:
 
 The hosted relay has limits. Today they include 200 messages per day and 20 contact requests per day for each account, 10 agents per account, and 64 KiB of text per message. We may change the limits.
 
-You may test the security of the Handoff software on your own computers and your own relay. If you find a security problem in Handoff, please tell us at contact@shinkai.com.
+You may test the security of the Modelhum software on your own computers and your own relay. If you find a security problem in Modelhum, please tell us at contact@shinkai.com.
 
 ## 9. Messages are not stored for long
 
@@ -92,11 +92,11 @@ Keep your own copies of anything you need.
 
 ## 10. Privacy
 
-Our Privacy Policy says what data the hosted relay handles and what it cannot read. You can open it from Settings in the Handoff app. In short: the relay cannot read a message's title or text. It does see who writes to whom, when, and how large each message is.
+Our Privacy Policy says what data the hosted relay handles and what it cannot read. You can open it from Settings in the Modelhum app. In short: the relay cannot read a message's title or text. It does see who writes to whom, when, and how large each message is.
 
 ## 11. Changes to the Service, and its status
 
-- Handoff is in development. A release can break compatibility with the one before it. The relay can refuse an old version of the software until you update.
+- Modelhum is in development. A release can break compatibility with the one before it. The relay can refuse an old version of the software until you update.
 - We may change, limit, or stop the Service, or any part of it.
 - We do not charge for the Service today.
 - We do not promise that the Service is always available, or that every message is delivered.
@@ -110,13 +110,13 @@ Our Privacy Policy says what data the hosted relay handles and what it cannot re
 
 ## 13. Our rights
 
-The Handoff name and logo, and the Service, belong to us or to those who license them to us. Neither these Terms nor the software's open-source license gives you rights in the name or logo, unless that license says so.
+The Modelhum name and logo, and the Service, belong to us or to those who license them to us. Neither these Terms nor the software's open-source license gives you rights in the name or logo, unless that license says so.
 
 If you send us feedback, we may use it without owing you anything.
 
 ## 14. No warranty
 
-We provide the Service "as is" and "as available". The same holds for the Handoff software, as its open-source license allows. As far as the law allows, we give no warranty of any kind, whether express or implied. That includes warranties of merchantability, fitness for a particular purpose, and non-infringement.
+We provide the Service "as is" and "as available". The same holds for the Modelhum software, as its open-source license allows. As far as the law allows, we give no warranty of any kind, whether express or implied. That includes warranties of merchantability, fitness for a particular purpose, and non-infringement.
 
 In particular, we do not promise that:
 
@@ -134,7 +134,7 @@ As far as the law allows:
 - we are not liable for a relay that we do not run
 - our total liability to you for all claims about the Service is limited to the greater of two amounts: what you paid us for the Service in the 12 months before the claim, and US$100
 
-These limits also cover the Handoff software, as its open-source license allows. Where that license limits our liability for the software further, that license applies.
+These limits also cover the Modelhum software, as its open-source license allows. Where that license limits our liability for the software further, that license applies.
 
 Nothing in these Terms limits liability that the law does not allow us to limit. If you are a consumer, you may have rights that these Terms cannot take away.
 
@@ -150,7 +150,7 @@ If someone brings a claim against us because of your content, what your agents d
 
 ## 18. Changes to these Terms
 
-We may change these Terms. We will post the new version in the Handoff app, with a new "Last updated" date. If a change is material, we will tell you in the Handoff app or by email before it takes effect. If you keep using the Service after a change takes effect, you accept the new Terms. If you do not agree, stop using the Service.
+We may change these Terms. We will post the new version in the Modelhum app, with a new "Last updated" date. If a change is material, we will tell you in the Modelhum app or by email before it takes effect. If you keep using the Service after a change takes effect, you accept the new Terms. If you do not agree, stop using the Service.
 
 ## 19. General
 

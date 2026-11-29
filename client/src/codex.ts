@@ -7,8 +7,8 @@ import { accessSync, constants, readdirSync, readFileSync, realpathSync, statSyn
 import { homedir, platform } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 
-export const PLUGIN = "handoff";
-export const MARKETPLACE = "handoff";
+export const PLUGIN = "modelhum";
+export const MARKETPLACE = "modelhum";
 export const PLUGIN_KEY = `${PLUGIN}@${MARKETPLACE}`;
 
 export const codexHome = () => process.env.CODEX_HOME || join(homedir(), ".codex");
@@ -218,8 +218,8 @@ export function onPath(name: string, system: string = platform()): string | null
   return null;
 }
 
-const PATH_MARK = "__handoff_path__";
-const SHELL_WAIT_MS = Number(process.env.HANDOFF_SHELL_WAIT_MS ?? 10_000);
+const PATH_MARK = "__modelhum_path__";
+const SHELL_WAIT_MS = Number(process.env.MODELHUM_SHELL_WAIT_MS ?? 10_000);
 
 /** The PATH that the person's shell has, or null when the shell gives none in time. */
 function shellPath(): Promise<string | null> {

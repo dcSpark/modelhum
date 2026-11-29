@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { scrub } from "./scrub.ts";
 import type { Connection } from "./sentry.ts";
 
-declare const HANDOFF_CLIENT_SENTRY_DSN: string | undefined;
+declare const MODELHUM_CLIENT_SENTRY_DSN: string | undefined;
 
-const BUILT_IN_DSN = typeof HANDOFF_CLIENT_SENTRY_DSN === "string" && HANDOFF_CLIENT_SENTRY_DSN !== "" ? HANDOFF_CLIENT_SENTRY_DSN : null;
+const BUILT_IN_DSN = typeof MODELHUM_CLIENT_SENTRY_DSN === "string" && MODELHUM_CLIENT_SENTRY_DSN !== "" ? MODELHUM_CLIENT_SENTRY_DSN : null;
 
 export const analyticsFile = (home: string) => join(home, "analytics.json");
 
@@ -39,12 +39,12 @@ function localIngest(dsn: string): URL | null {
 }
 
 export function sentryAddress(environment: NodeJS.ProcessEnv = process.env, builtIn = BUILT_IN_DSN): { dsn: string | null; said: string } {
-  const variable = environment.HANDOFF_SENTRY_DSN;
+  const variable = environment.MODELHUM_SENTRY_DSN;
   if (variable === undefined) return builtIn === null ? { dsn: null, said: "none in this build" } : { dsn: builtIn, said: `${URL.parse(builtIn)?.host ?? "not a URL"}, built in` };
-  if (variable === "off") return { dsn: null, said: "none, because HANDOFF_SENTRY_DSN is off" };
+  if (variable === "off") return { dsn: null, said: "none, because MODELHUM_SENTRY_DSN is off" };
   const local = localIngest(variable);
-  if (local) return { dsn: variable, said: `${local.host}, from HANDOFF_SENTRY_DSN` };
-  return { dsn: null, said: "none, because HANDOFF_SENTRY_DSN is not off or a local address" };
+  if (local) return { dsn: variable, said: `${local.host}, from MODELHUM_SENTRY_DSN` };
+  return { dsn: null, said: "none, because MODELHUM_SENTRY_DSN is not off or a local address" };
 }
 
 const TRACE_RATES: Record<string, number> = { notice: 0, watch: 0, version: 0, help: 0, analytics: 0, status: 0, channels: 0.01, inbox: 0.01 };
@@ -139,8 +139,8 @@ export async function timed(method: string, path: string, fetching: () => Promis
 function reportOf(failure: Failure, harness: string): Report | null {
   if (failure.kind === "usage") return null;
   const relay = failure.kind === "relay" ? ` ${failure.status} ${/^[a-z][a-z0-9_]{0,39}$/.test(failure.error) ? failure.error : "other"}` : "";
-  const line = `handoff ${failure.command} exit=${failure.exit} ${failure.kind}${relay}`;
-  const attributes = { "handoff.command": failure.command, "handoff.exit": failure.exit, "handoff.failure": failure.kind, "handoff.harness": harness };
+  const line = `modelhum ${failure.command} exit=${failure.exit} ${failure.kind}${relay}`;
+  const attributes = { "modelhum.command": failure.command, "modelhum.exit": failure.exit, "modelhum.failure": failure.kind, "modelhum.harness": harness };
   if (failure.kind === "unexpected") return { level: "error", line, attributes, error: { thrown: failure.thrown, tags: { command: failure.command, exit: String(failure.exit), harness } } };
   if (failure.kind !== "relay") return { level: "info", line, attributes, error: null };
   return { level: failure.status >= 500 ? "warn" : "info", line, attributes: { ...attributes, "http.response.status_code": failure.status }, error: null };
@@ -149,7 +149,7 @@ function reportOf(failure: Failure, harness: string): Report | null {
 async function deliver(url: string, body: string | Uint8Array): Promise<Delivered> {
   const now = run;
   if (now === null || analyticsState(now.home) !== "sends") return {};
-  const clean = scrub(body, { userHome: homedir(), handoffHome: now.home, relay: now.relay });
+  const clean = scrub(body, { userHome: homedir(), modelhumHome: now.home, relay: now.relay });
   if (clean === null) return {};
   const response = await fetch(url, { method: "POST", body: clean, signal: AbortSignal.timeout(SEND_MS) });
   return { statusCode: response.status, headers: { "x-sentry-rate-limits": response.headers.get("x-sentry-rate-limits"), "retry-after": response.headers.get("retry-after") } };
@@ -160,7 +160,7 @@ async function connect(now: Run): Promise<Connection | null> {
   if (dsn === null || analyticsState(now.home, dsn) !== "sends") return null;
   try {
     const sentry = await import("./sentry.ts");
-    return sentry.connect({ dsn, release: `handoff-client@${now.version}`, environment: /^\d+\.\d+\.\d+$/.test(now.version) ? "production" : "development", rand: now.rand, deliver });
+    return sentry.connect({ dsn, release: `modelhum-client@${now.version}`, environment: /^\d+\.\d+\.\d+$/.test(now.version) ? "production" : "development", rand: now.rand, deliver });
   } catch {
     return null;
   }
@@ -198,7 +198,7 @@ export async function finish(): Promise<void> {
     if (sentry === null) return;
     if (traces) {
       now.traced = true;
-      sentry.trace({ name: `handoff ${now.command}`, start: now.start, end: Date.now(), rate: now.rand < now.rate ? now.rate : 1, requests: now.requests });
+      sentry.trace({ name: `modelhum ${now.command}`, start: now.start, end: Date.now(), rate: now.rand < now.rate ? now.rate : 1, requests: now.requests });
     }
     await sentry.flush(FLUSH_MS);
   })().catch(() => {});

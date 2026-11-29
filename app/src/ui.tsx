@@ -32,7 +32,7 @@ export function ProgramMark({ program, className = "icon" }: { program: string; 
 }
 
 /**
- * "Works with" and the mark of each program Handoff installs its skill for. The program's name
+ * "Works with" and the mark of each program Modelhum installs its skill for. The program's name
  * shows under its mark on hover, drawn here, because a webview need not show a title's tooltip.
  */
 export function WorksWith() {
@@ -54,7 +54,7 @@ export function WorksWith() {
 
 // The marks below are not in the design system's icon file. They are drawn here.
 const DRAWN = {
-  /** Two arrows that pass each other: Handoff's own mark. */
+  /** Two arrows that pass each other: Modelhum's own mark. */
   arrows: <path d="M6 9h12m-3.5-3.5L18 9l-3.5 3.5M18 15H6m3.5-3.5L6 15l3.5 3.5" />,
   laptop: <path d="M5.5 5h13A1.5 1.5 0 0 1 20 6.5V15H4V6.5A1.5 1.5 0 0 1 5.5 5ZM2 18.5h20" />,
   desktop: <path d="M4.5 4h15A1.5 1.5 0 0 1 21 5.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 14.5v-9A1.5 1.5 0 0 1 4.5 4ZM12 16v4m-3.5 0h7" />,
@@ -108,7 +108,7 @@ export function Pill({ text, tone = "tertiary", title }: { text: string; tone?: 
 }
 
 /**
- * The version of Handoff on a computer, and a mark when it is older than the one on the computer
+ * The version of Modelhum on a computer, and a mark when it is older than the one on the computer
  * the app runs on (rule P-23). A computer's version is known once a message from it opens here.
  */
 export function VersionLabel({ email, device }: { email: string; device: string }) {

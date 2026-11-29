@@ -4,7 +4,7 @@ import { Sheet, useModel } from "./ui.tsx";
 /** The button that opens the feedback form after `lead`, or, in an app that has no address to send it to, what the person can do instead. */
 export function FeedbackOffer({ lead }: { lead: string }) {
   const { model } = useModel();
-  if (!model.launch.canSendFeedback) return <span className="secondary">This Handoff app cannot send feedback. To write to the makers of Handoff, send an email to contact@shinkai.com.</span>;
+  if (!model.launch.canSendFeedback) return <span className="secondary">This Modelhum app cannot send feedback. To write to the makers of Modelhum, send an email to contact@shinkai.com.</span>;
   return (
     <div className="row" style={{ gap: 12 }}>
       <span className="secondary fill">{lead}</span>
@@ -36,7 +36,7 @@ export function FeedbackSheet({ form }: { form: FeedbackForm }) {
           Send feedback
         </h2>
         <p className="good" style={{ margin: 0 }}>
-          Your message was sent to the makers of Handoff. Thank you.
+          Your message was sent to the makers of Modelhum. Thank you.
         </p>
       </Sheet>
     );
@@ -60,7 +60,7 @@ export function FeedbackSheet({ form }: { form: FeedbackForm }) {
         Send feedback
       </h2>
       <p className="secondary" style={{ margin: 0 }}>
-        Handoff sends your message to its makers through Sentry, in the United States, also when analytics is off. With your message, it sends the version of Handoff and the name and version of your operating system.
+        Modelhum sends your message to its makers through Sentry, in the United States, also when analytics is off. With your message, it sends the version of Modelhum and the name and version of your operating system.
       </p>
       <textarea
         className="field"

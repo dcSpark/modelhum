@@ -3,7 +3,7 @@ description: >
   The tests that drive the relay's page in headless Chrome skip themselves, and do not fail, on a
   machine that has no Chrome. GitHub's image has one. dcSpark's own runners need not. So where
   the tests would find none, this step fetches Chrome for Testing into the runner's own tool
-  folder, once, and names it in HANDOFF_CHROME. It fails when it cannot, so that no run passes
+  folder, once, and names it in MODELHUM_CHROME. It fails when it cannot, so that no run passes
   with those tests left out. It needs node.
 runs:
   using: composite
@@ -29,4 +29,4 @@ runs:
         for other in "$(dirname "$kept")"/*/; do
           if [ "${other%/}" != "$kept" ]; then rm -rf "$other"; fi
         done
-        echo "HANDOFF_CHROME=$chrome" >> "$GITHUB_ENV"
+        echo "MODELHUM_CHROME=$chrome" >> "$GITHUB_ENV"

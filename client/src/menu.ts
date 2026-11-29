@@ -9,7 +9,7 @@ import { pluginReview } from "./plugin.ts";
 import { finishApproved, type Waiting } from "./link.ts";
 import { appAtLogin, openApp } from "./startup.ts";
 
-/** Whether the Handoff app opens at login. A system without a way to say so has no such thing. */
+/** Whether the Modelhum app opens at login. A system without a way to say so has no such thing. */
 function opensAtLogin(): boolean {
   try {
     return appAtLogin(appProgram() ?? "").installed();
@@ -19,7 +19,7 @@ function opensAtLogin(): boolean {
 }
 
 /**
- * What `handoff status --json` prints. The Handoff app reads it to know this machine.
+ * What `modelhum status --json` prints. The Modelhum app reads it to know this machine.
  *
  *   device      this machine's device name. On a machine that is not set up, the name it would
  *               take, which is the device the app makes this machine's first agent on.
@@ -56,8 +56,8 @@ interface Status {
   watcher: { running: boolean; service: boolean };
   menu: { available: boolean; atLogin: boolean };
   /**
-   * on: the person lets Handoff send error reports, timings and log lines from this computer.
-   * sends: on, and this build of Handoff has an address for Sentry, so it sends them.
+   * on: the person lets Modelhum send error reports, timings and log lines from this computer.
+   * sends: on, and this build of Modelhum has an address for Sentry, so it sends them.
    */
   analytics: { on: boolean; sends: boolean };
 }
@@ -144,13 +144,13 @@ async function gather(): Promise<Status> {
 
 export async function status(args: Args): Promise<void> {
   only(args, ["json", "key"]);
-  if (args.positional.length > 0) throw new Exit(EXIT.usage, "usage: handoff status [--key] [--json]");
+  if (args.positional.length > 0) throw new Exit(EXIT.usage, "usage: modelhum status [--key] [--json]");
   // Rule P-10: the code of this agent's keys, which a contact's machine compares with its own.
   if (flag(args, "key") === "true") {
     const config = await ready();
     const address = fullAddress(config);
     out(`The key code of ${address} is ${keyCode(publicKeysOf(config.keys))}.\n`);
-    out(`To see the code that a contact's machine has for this agent, run this there:\n  handoff contacts verify ${address}`);
+    out(`To see the code that a contact's machine has for this agent, run this there:\n  modelhum contacts verify ${address}`);
     out("If the two codes are the same, the relay gave out the right keys.");
     return;
   }
@@ -163,7 +163,7 @@ export async function status(args: Args): Promise<void> {
     if (s.asking) {
       out(`This machine waits for the person to approve it.\n`);
       out(`Open this page on any device:\n  ${s.asking.page}\nSign in, and enter this code:\n  ${s.asking.code}\n`);
-      out("When the person approves it, handoff status or handoff setup finishes the setup.");
+      out("When the person approves it, modelhum status or modelhum setup finishes the setup.");
     }
     else out(NOT_SET_UP);
   } else {
@@ -199,8 +199,8 @@ export async function status(args: Args): Promise<void> {
   }
   out(`\nNotices in sessions: ${s.hooks.filter((h) => h.present).map((h) => `${h.name} ${h.on ? `on${h.plugin ? ` (plugin ${h.plugin})` : ""}` : "off"}`).join(", ") || "neither Claude Code nor Codex is on this machine"}.`);
   out(`Watcher: ${s.watcher.running ? "running" : "not running"}${s.watcher.service ? ", starts at login" : ""}.`);
-  out(`Analytics: ${!s.analytics.on ? "off" : s.analytics.sends ? "on" : "on, but this build of Handoff sends nothing"}.`);
-  if (s.setUp && reached) out("\nTo change which agent an address reaches, run:\n  handoff default <address> <agent>");
+  out(`Analytics: ${!s.analytics.on ? "off" : s.analytics.sends ? "on" : "on, but this build of Modelhum sends nothing"}.`);
+  if (s.setUp && reached) out("\nTo change which agent an address reaches, run:\n  modelhum default <address> <agent>");
   if (stored) hintOwnAgent(stored, s.you && s.agents.some((a) => a.here && a.name === s.you) ? s.you : null);
 }
 
@@ -211,22 +211,22 @@ export async function menu(args: Args): Promise<void> {
   only(args, []);
   const [action, ...extra] = args.positional;
   if (extra.length > 0 || (action !== undefined && !["install", "uninstall"].includes(action))) {
-    throw new Exit(EXIT.usage, "usage: handoff app, or handoff app install|uninstall");
+    throw new Exit(EXIT.usage, "usage: modelhum app, or modelhum app install|uninstall");
   }
   const program = appProgram();
   if (action === "uninstall") {
     const existed = appAtLogin(program ?? "").uninstall();
     // launchd closes the app with its agent. Elsewhere the app runs on until the person quits it.
-    const closed = platform() === "darwin" ? "The Handoff app is closed and no longer opens at login." : "The Handoff app no longer opens at login.";
-    return out(existed ? closed : "The Handoff app was not set to open at login.");
+    const closed = platform() === "darwin" ? "The Modelhum app is closed and no longer opens at login." : "The Modelhum app no longer opens at login.";
+    return out(existed ? closed : "The Modelhum app was not set to open at login.");
   }
-  if (!program) throw new Exit(EXIT.refused, "the Handoff app is not installed on this machine.\nTo get it, run the Handoff install command again.");
+  if (!program) throw new Exit(EXIT.refused, "the Modelhum app is not installed on this machine.\nTo get it, run the Modelhum install command again.");
   if (action === "install") {
     const atLogin = appAtLogin(program);
-    const note = await atLogin.install("The Handoff app");
+    const note = await atLogin.install("The Modelhum app");
     if (note) return out(note);
-    return out(`The Handoff app is in ${tray()}, and opens at login (${atLogin.where}).\n\nTo remove it, run:\n  handoff app uninstall`);
+    return out(`The Modelhum app is in ${tray()}, and opens at login (${atLogin.where}).\n\nTo remove it, run:\n  modelhum app uninstall`);
   }
   openApp(program);
-  out("The Handoff app is open.\n\nTo open it at every login, run:\n  handoff app install");
+  out("The Modelhum app is open.\n\nTo open it at every login, run:\n  modelhum app install");
 }

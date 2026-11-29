@@ -135,7 +135,7 @@ NothingFromAFailedCheck == mac \in {"none", "asked", "checking", "refused"} => s
 
 AgentOnlyWithYourYes == agents \subseteq approved
 
-EveryAgentKnowsHandoff == agents \subseteq skills
+EveryAgentKnowsModelhum == agents \subseteq skills
 
 NothingOnAnOlderRelay == relayOld => agents = {}
 ====

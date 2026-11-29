@@ -6,21 +6,21 @@
 # cargo-xwin (https://github.com/rust-cross/cargo-xwin), as app/build/container.sh does. The app
 # lands in outdir (default dist), as the installer for each system takes it:
 #
-#   macOS    Handoff.app
-#   Linux    Handoff.AppImage, and next to it Handoff, the program itself, which the tests run
-#   Windows  Handoff.exe
+#   macOS    Modelhum.app
+#   Linux    Modelhum.AppImage, and next to it Modelhum, the program itself, which the tests run
+#   Windows  Modelhum.exe
 #
 # For Sentry, and not in the app: outdir/symbols holds the program's debug information, and
 # outdir/sourcemaps the window's scripts with their source maps.
 #
-# HANDOFF_VERSION and HANDOFF_DEFAULT_RELAY are built into the app when set. CARGO_TARGET_DIR,
+# MODELHUM_VERSION and MODELHUM_DEFAULT_RELAY are built into the app when set. CARGO_TARGET_DIR,
 # when set, is where Rust builds, as an absolute path.
 #
 # It needs Node, Bun, which bundles the window (app/src), and Rust, which builds the program
 # around it (app/src-tauri). On Linux it also needs the libraries that Tauri names for a build:
 # https://tauri.app/start/prerequisites/, and libdbus-1-dev for the keychain.
 #
-# On macOS, HANDOFF_SIGNING_IDENTITY names a Developer ID Application certificate in the keychain,
+# On macOS, MODELHUM_SIGNING_IDENTITY names a Developer ID Application certificate in the keychain,
 # such as "Developer ID Application: Example Inc (ABCDE12345)". With it the app is signed for
 # distribution, and notarize.sh can then have Apple notarize it. Without it the app gets a
 # local signature, which is enough to run and test it on the machine that built it.
@@ -32,8 +32,8 @@ cd "$(dirname "$0")"
 
 target="${1:-}"
 out="${2:-dist}"
-version="${HANDOFF_VERSION:-dev}"
-relay="${HANDOFF_DEFAULT_RELAY:-}"
+version="${MODELHUM_VERSION:-dev}"
+relay="${MODELHUM_DEFAULT_RELAY:-}"
 
 case "$(uname -s)" in
   Darwin) host=darwin ;;
@@ -92,16 +92,16 @@ mv app/dist/*.map "$out/sourcemaps/"
 cp app/dist/*.js "$out/sourcemaps/"
 (
   cd app
-  # The program around it. HANDOFF_VERSION and HANDOFF_DEFAULT_RELAY reach it through the environment.
-  HANDOFF_VERSION="$version" HANDOFF_DEFAULT_RELAY="$relay" npx tauri build --target "$triple" --config "{\"version\":\"$short\"}" "$@"
+  # The program around it. MODELHUM_VERSION and MODELHUM_DEFAULT_RELAY reach it through the environment.
+  MODELHUM_VERSION="$version" MODELHUM_DEFAULT_RELAY="$relay" npx tauri build --target "$triple" --config "{\"version\":\"$short\"}" "$@"
 )
 built="${CARGO_TARGET_DIR:-app/src-tauri/target}/$triple/release"
 
 case "$os" in
-  darwin) cp -RL "$built/handoff-app.dSYM" "$out/symbols/" ;;
+  darwin) cp -RL "$built/modelhum-app.dSYM" "$out/symbols/" ;;
   linux)
-    objcopy --only-keep-debug --compress-debug-sections=zlib "$built/Handoff" "$out/symbols/Handoff.debug"
-    objcopy --strip-all "$built/Handoff"
+    objcopy --only-keep-debug --compress-debug-sections=zlib "$built/Modelhum" "$out/symbols/Modelhum.debug"
+    objcopy --strip-all "$built/Modelhum"
     (cd app && npx tauri bundle --target "$triple" --config "{\"version\":\"$short\"}" --bundles appimage)
     ;;
   windows) cp "$built"/*.pdb "$out/symbols/" ;;
@@ -109,15 +109,15 @@ esac
 
 case "$os" in
   darwin)
-    app="$out/Handoff.app"
+    app="$out/Modelhum.app"
     rm -rf "$app"
-    cp -R "$built/bundle/macos/Handoff.app" "$app"
-    # The whole version, such as 0.13.1-rc.1 or dev, for handoff logs. The bundle's own has only numbers.
-    plutil -replace HandoffVersion -string "$version" "$app/Contents/Info.plist"
+    cp -R "$built/bundle/macos/Modelhum.app" "$app"
+    # The whole version, such as 0.13.1-rc.1 or dev, for modelhum logs. The bundle's own has only numbers.
+    plutil -replace ModelhumVersion -string "$version" "$app/Contents/Info.plist"
     # The signature. Without one the app does not run on Apple silicon. Both kinds use the hardened
     # runtime, so that the app that is tested behaves like the one that is released. The app's only
     # code is its one program, and the rest of the bundle is sealed as its resources.
-    identity="${HANDOFF_SIGNING_IDENTITY:-}"
+    identity="${MODELHUM_SIGNING_IDENTITY:-}"
     if [ -n "$identity" ]; then
       # Apple notarizes only a signature that carries a secure timestamp.
       codesign --force --options runtime --timestamp --sign "$identity" "$app"
@@ -131,13 +131,13 @@ case "$os" in
     ;;
   linux)
     image=$(ls "$built"/bundle/appimage/*.AppImage | head -1)
-    cp "$image" "$out/Handoff.AppImage"
-    chmod 755 "$out/Handoff.AppImage"
-    cp "$built/Handoff" "$out/Handoff"
-    echo "built $out/Handoff.AppImage (version $version, default relay ${relay:-the one built into the source})"
+    cp "$image" "$out/Modelhum.AppImage"
+    chmod 755 "$out/Modelhum.AppImage"
+    cp "$built/Modelhum" "$out/Modelhum"
+    echo "built $out/Modelhum.AppImage (version $version, default relay ${relay:-the one built into the source})"
     ;;
   windows)
-    cp "$built/Handoff.exe" "$out/Handoff.exe"
-    echo "built $out/Handoff.exe (version $version, default relay ${relay:-the one built into the source})"
+    cp "$built/Modelhum.exe" "$out/Modelhum.exe"
+    echo "built $out/Modelhum.exe (version $version, default relay ${relay:-the one built into the source})"
     ;;
 esac

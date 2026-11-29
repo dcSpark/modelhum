@@ -8,7 +8,7 @@
 #   code     the typecheck, the tests, and the client binary
 #   models   every history of each model, and its random histories
 #   replay   the models' histories against the code
-#   app      the Handoff app, built for each system
+#   app      the Modelhum app, built for each system
 #
 # A file that no rule below knows needs every job. So a new folder is checked in full until
 # someone says here what it belongs to. With "all" as its argument, it reads nothing and says

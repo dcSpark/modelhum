@@ -32,8 +32,8 @@ function appVersion(): string {
   const app = dirname(dirname(dirname(program)));
   const plist = read(join(app, "Contents", "Info.plist")) ?? "";
   const key = (name: string) => new RegExp(`<key>${name}</key>\\s*<string>([^<]*)</string>`).exec(plist)?.[1];
-  // build-app.sh writes the whole version as HandoffVersion. The bundle's own has only numbers.
-  return `${key("HandoffVersion") ?? key("CFBundleShortVersionString") ?? "unknown"} at ${app}`;
+  // build-app.sh writes the whole version as ModelhumVersion. The bundle's own has only numbers.
+  return `${key("ModelhumVersion") ?? key("CFBundleShortVersionString") ?? "unknown"} at ${app}`;
 }
 
 function system(): string {
@@ -41,13 +41,13 @@ function system(): string {
   return `${platform()} ${release()} ${arch()}${mac ? ` (macOS ${mac})` : ""}`;
 }
 
-/** The names of the variables in a process's environment that matter here: an AI program's, and Handoff's own. */
+/** The names of the variables in a process's environment that matter here: an AI program's, and Modelhum's own. */
 function variablesOf(names: string[]): string[] {
   const agent = names.filter((name) => AGENT_VARIABLE.test(name));
-  const ours = names.filter((name) => name.startsWith("HANDOFF_"));
+  const ours = names.filter((name) => name.startsWith("MODELHUM_"));
   return [
     `  agent variables: ${agent.join(", ") || "none"}${agent.length > 0 ? ". An app that carries them is taken for an AI, and its client commands refuse what is only for a person." : ""}`,
-    `  HANDOFF_ variables: ${ours.join(", ") || "none"}`,
+    `  MODELHUM_ variables: ${ours.join(", ") || "none"}`,
   ];
 }
 
@@ -55,15 +55,15 @@ function variablesOf(names: string[]): string[] {
 function appProcesses(): string[] {
   const found: string[] = [];
   if (platform() === "win32") {
-    for (const line of run("tasklist", ["/FI", "IMAGENAME eq Handoff.exe", "/FO", "CSV", "/NH"]).split("\n")) {
-      const m = /^"Handoff\.exe","(\d+)"/.exec(line.trim());
-      if (m) found.push(`pid ${m[1]}, Handoff.exe`);
+    for (const line of run("tasklist", ["/FI", "IMAGENAME eq Modelhum.exe", "/FO", "CSV", "/NH"]).split("\n")) {
+      const m = /^"Modelhum\.exe","(\d+)"/.exec(line.trim());
+      if (m) found.push(`pid ${m[1]}, Modelhum.exe`);
     }
     return found.length > 0 ? found : ["none running"];
   }
   // macOS names a process by its program's whole path. Linux names it by the program's file
-  // alone, which is Handoff inside an AppImage too.
-  const isApp = (program: string) => (platform() === "darwin" ? program.endsWith("/Handoff.app/Contents/MacOS/Handoff") : program === "Handoff");
+  // alone, which is Modelhum inside an AppImage too.
+  const isApp = (program: string) => (platform() === "darwin" ? program.endsWith("/Modelhum.app/Contents/MacOS/Modelhum") : program === "Modelhum");
   for (const line of run("ps", ["-axww", "-o", "pid=,lstart=,comm="]).split("\n")) {
     const m = /^\s*(\d+)\s+(\S+ \S+ +\d+ [\d:]+ \d+)\s+(.*)$/.exec(line);
     if (!m || !isApp(m[3]!)) continue;
@@ -91,14 +91,14 @@ function report(): string {
   const watcher = watcherState();
   const hooks = hooksState().map((h) => `${h.name}: ${!h.present ? "not on this machine" : h.on ? `on${h.plugin ? `, through the plugin ${h.plugin}` : ""}${h.wake ? ", wakes idle sessions" : ""}` : "off"}`);
   return [
-    `Handoff logs, ${new Date().toISOString()}`,
+    `Modelhum logs, ${new Date().toISOString()}`,
     "Nothing here is a message, a title, a token or a key.",
     "",
     "## This machine",
     `client: ${VERSION}, run as ${selfCommand().join(" ")}`,
     `app: ${appVersion()}`,
     `system: ${system()}`,
-    `HANDOFF_HOME: ${home()}`,
+    `MODELHUM_HOME: ${home()}`,
     `set up: ${existsSync(configPath()) ? "yes, config.json is there (it is not read)" : "no, there is no config.json"}`,
     `hooks: ${hooks.join("; ")}`,
     `watcher: ${watcher.running ? "running" : "not running"}, ${watcher.service ? "installed as a background service" : "not installed as a background service"}`,
@@ -106,7 +106,7 @@ function report(): string {
     `analytics: ${{ off: "off", sends: "on", "no-address": "on, but this build sends nothing" }[analyticsState(home())]}`,
     `Sentry address: ${sentryAddress().said}`,
     "",
-    "## Handoff app processes",
+    "## Modelhum app processes",
     ...appProcesses(),
     "",
     "## app-state.json (what the app last knew)",
@@ -130,14 +130,14 @@ function exportFile(): string {
   const downloads = join(homedir(), "Downloads");
   const folder = existsSync(downloads) ? downloads : logsFolder();
   mkdirSync(folder, { recursive: true });
-  return join(folder, `handoff-logs-${stamp}.txt`);
+  return join(folder, `modelhum-logs-${stamp}.txt`);
 }
 
 export async function logs(args: Args): Promise<void> {
   only(args, ["export"]);
   const exported = flag(args, "export");
   const [named, ...extra] = args.positional;
-  if (extra.length > 0 || (named !== undefined && exported !== "true")) throw new Exit(EXIT.usage, "usage: handoff logs [--export [<file>]]");
+  if (extra.length > 0 || (named !== undefined && exported !== "true")) throw new Exit(EXIT.usage, "usage: modelhum logs [--export [<file>]]");
   if (exported === undefined) return out(report());
   const file = exported === "true" ? (named ?? exportFile()) : exported;
   writeFileSync(file, report(), { mode: 0o600 });

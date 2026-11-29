@@ -10,7 +10,7 @@ import { startIngest, type Ingest } from "./ingest.ts";
 const WRANGLER = `wrangler@${process.env.WRANGLER_VERSION ?? "4.160.0"}`;
 const CONFIG = new URL("./sentry-worker/wrangler.jsonc", import.meta.url).pathname;
 const NEVER = (JSON.parse(readFileSync(new URL("./scrub-cases.json", import.meta.url), "utf8")) as { never: string[] }).never.map((pattern) => new RegExp(pattern));
-const run = process.env.HANDOFF_TEST_WRANGLER === "1";
+const run = process.env.MODELHUM_TEST_WRANGLER === "1";
 
 const freePort = () =>
   new Promise<number>((resolve) => {
@@ -31,15 +31,15 @@ const output: string[] = [];
 before(async () => {
   if (!run) return;
   ingest = await startIngest();
-  state = mkdtempSync(join(tmpdir(), "handoff-sentry-worker-"));
+  state = mkdtempSync(join(tmpdir(), "modelhum-sentry-worker-"));
   const home = join(state, "home");
   mkdirSync(home);
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;
   wrangler = spawn(
     "npx",
-    ["--yes", WRANGLER, "dev", "--config", CONFIG, "--port", String(port), "--ip", "127.0.0.1", "--show-interactive-dev-session=false", "--persist-to", state, "--var", `HANDOFF_SENTRY_DSN:${ingest.dsn}`, "--var", "HANDOFF_SENTRY_TRACES:0"],
-    { detached: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, HOME: home, HANDOFF_HOME: join(home, ".handoff"), WRANGLER_SEND_METRICS: "false" } },
+    ["--yes", WRANGLER, "dev", "--config", CONFIG, "--port", String(port), "--ip", "127.0.0.1", "--show-interactive-dev-session=false", "--persist-to", state, "--var", `MODELHUM_SENTRY_DSN:${ingest.dsn}`, "--var", "MODELHUM_SENTRY_TRACES:0"],
+    { detached: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, HOME: home, MODELHUM_HOME: join(home, ".modelhum"), WRANGLER_SEND_METRICS: "false" } },
   );
   for (const stream of [wrangler.stdout!, wrangler.stderr!]) stream.on("data", (chunk: Buffer) => output.push(chunk.toString()));
   for (let tries = 0; ; tries++) {
@@ -81,7 +81,7 @@ async function eventsOf(path: string): Promise<{ status: number; body: unknown; 
   return { status: response.status, body, got: events().slice(before) };
 }
 
-const skip = !run && "set HANDOFF_TEST_WRANGLER=1 to run a local Worker";
+const skip = !run && "set MODELHUM_TEST_WRANGLER=1 to run a local Worker";
 
 test("a throw in the Worker's fetch gives one event", { skip }, async () => {
   const { status, got } = await eventsOf("/worker-throws");

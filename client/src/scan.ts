@@ -47,7 +47,7 @@ const SECRET_RULES: Rule[] = [
   { rule: "openai-key", re: /\bsk-(?:proj-)?[A-Za-z0-9]{32,}\b/g },
   { rule: "stripe-key", re: /\b(?:sk|rk)_live_[A-Za-z0-9]{20,}\b/g },
   { rule: "google-api-key", re: /\bAIza[0-9A-Za-z_-]{35}\b/g },
-  { rule: "handoff-token", re: /\bhk_[A-Za-z0-9_-]{43}\b/g },
+  { rule: "modelhum-token", re: /\bhk_[A-Za-z0-9_-]{43}\b/g },
   { rule: "jwt", re: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g },
   { rule: "env-credential", re: /^\s*(?:export\s+)?[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|APIKEY|PRIVATE_KEY|ACCESS_KEY|CREDENTIALS?)[A-Z0-9_]*\s*=\s*['"]?[^\s'"$<{][^\s'"]{7,}/g },
 ];

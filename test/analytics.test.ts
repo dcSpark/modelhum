@@ -9,12 +9,12 @@ import { startIngest, type Ingest } from "./ingest.ts";
 
 const SENDS =
   "Analytics is on for this computer.\n" +
-  "Handoff sends error reports, timings and log lines to its makers, through Sentry in the United States.\n" +
+  "Modelhum sends error reports, timings and log lines to its makers, through Sentry in the United States.\n" +
   "They do not contain message text, titles, file contents, email addresses or the path of your home folder.\n\n" +
-  "To turn it off, run:\n  handoff analytics off\n";
-const NO_ADDRESS = "Analytics is on for this computer.\nThis build of Handoff has no address for Sentry, so it sends nothing.\n\nTo turn it off, run:\n  handoff analytics off\n";
-const OFF = "Analytics is off for this computer.\nHandoff sends no error reports, timings or log lines from this computer.\n\nTo turn it on, run:\n  handoff analytics on\n";
-const REFUSED = "handoff: an AI cannot turn analytics on.\nOnly the person can turn it on, in the Handoff app or in a terminal.\n";
+  "To turn it off, run:\n  modelhum analytics off\n";
+const NO_ADDRESS = "Analytics is on for this computer.\nThis build of Modelhum has no address for Sentry, so it sends nothing.\n\nTo turn it off, run:\n  modelhum analytics off\n";
+const OFF = "Analytics is off for this computer.\nModelhum sends no error reports, timings or log lines from this computer.\n\nTo turn it on, run:\n  modelhum analytics on\n";
+const REFUSED = "modelhum: an AI cannot turn analytics on.\nOnly the person can turn it on, in the Modelhum app or in a terminal.\n";
 
 interface Case {
   name: string;
@@ -24,7 +24,7 @@ interface Case {
 }
 
 const cases = JSON.parse(readFileSync(join(import.meta.dirname, "analytics-cases.json"), "utf8")) as Case[];
-const scratch = mkdtempSync(join(tmpdir(), "handoff-analytics-"));
+const scratch = mkdtempSync(join(tmpdir(), "modelhum-analytics-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 for (const [i, c] of cases.entries()) {
@@ -49,12 +49,12 @@ before(async () => {
   ingest = await startIngest();
 });
 after(() => ingest.close());
-const withAddress = () => ({ HANDOFF_SENTRY_DSN: ingest.dsn });
+const withAddress = () => ({ MODELHUM_SENTRY_DSN: ingest.dsn });
 
-const NOTICE = "\nHandoff sends error reports, timings and log lines to its makers.\nTo turn this off, run:\n  handoff analytics off\n";
+const NOTICE = "\nModelhum sends error reports, timings and log lines to its makers.\nTo turn this off, run:\n  modelhum analytics off\n";
 const tokenIn = (printed: string) => /--invite (hi_[A-Za-z0-9_-]{22}\.[0-9A-HJKMNP-TV-Z]{16})/.exec(printed)![1]!;
 
-test("handoff analytics says the state, and on and off change it, the same way each time", async () => {
+test("modelhum analytics says the state, and on and off change it, the same way each time", async () => {
   const ana = machine("ana");
   assert.equal(await ana.ok(["analytics"]), NO_ADDRESS);
   assert.equal(existsSync(join(ana.home, "analytics.json")), false, "alone, it changes nothing");
@@ -74,7 +74,7 @@ test("handoff analytics says the state, and on and off change it, the same way e
 
 test("an AI can turn analytics off and see it, and only the person can turn it on", async () => {
   const bea = machine("bea");
-  const sessions: Record<string, string>[] = [{ CLAUDECODE: "1" }, { CODEX_THREAD_ID: "t" }, { HANDOFF_HARNESS: "hermes" }];
+  const sessions: Record<string, string>[] = [{ CLAUDECODE: "1" }, { CODEX_THREAD_ID: "t" }, { MODELHUM_HARNESS: "hermes" }];
   for (const ai of sessions) {
     assert.equal(await bea.ok(["analytics", "off"], undefined, ai), OFF);
     assert.equal(await bea.ok(["analytics"], undefined, ai), OFF);
@@ -86,11 +86,11 @@ test("an AI can turn analytics off and see it, and only the person can turn it o
   assert.equal(named.code, 3);
   assert.equal(choice(bea.home), '{"off":true}\n');
 
-  const asTheApp = { HANDOFF_HARNESS: "none" };
+  const asTheApp = { MODELHUM_HARNESS: "none" };
   assert.equal(await bea.ok(["analytics", "on"], undefined, asTheApp), NO_ADDRESS);
 });
 
-test("handoff analytics takes on, off or nothing", async () => {
+test("modelhum analytics takes on, off or nothing", async () => {
   const cid = machine("cid");
   for (const args of [["maybe"], ["on", "off"], ["--json"]]) {
     const wrong = await cid.run(["analytics", ...args]);
@@ -100,7 +100,7 @@ test("handoff analytics takes on, off or nothing", async () => {
   assert.equal(existsSync(join(cid.home, "analytics.json")), false);
 });
 
-test("handoff setup ends with the notice only when it made this computer ready and this run sends analytics", async () => {
+test("modelhum setup ends with the notice only when it made this computer ready and this run sends analytics", async () => {
   const fay = machine("fay");
   const failed = await fay.run(["setup", "--email", "not an email"], undefined, withAddress());
   assert.notEqual(failed.code, 0);
@@ -133,12 +133,12 @@ test("handoff setup ends with the notice only when it made this computer ready a
   assert.doesNotMatch(await hap.ok(["setup", "--email", "hap@acme.test", "--name", "Hap"], undefined, withAddress()), /analytics/);
 });
 
-test("handoff analytics, handoff status and handoff logs say each of the three states", async () => {
+test("modelhum analytics, modelhum status and modelhum logs say each of the three states", async () => {
   const dee = machine("dee");
   await dee.ok(["setup", "--email", "dee@acme.test", "--name", "Dee"]);
   const states = [
     { extra: withAddress(), said: SENDS, json: { on: true, sends: true }, status: "on", logs: "on" },
-    { extra: {}, said: NO_ADDRESS, json: { on: true, sends: false }, status: "on, but this build of Handoff sends nothing", logs: "on, but this build sends nothing" },
+    { extra: {}, said: NO_ADDRESS, json: { on: true, sends: false }, status: "on, but this build of Modelhum sends nothing", logs: "on, but this build sends nothing" },
   ];
   for (const { extra, said, json, status, logs } of states) {
     assert.equal(await dee.ok(["analytics"], undefined, extra), said);
@@ -156,9 +156,9 @@ test("handoff analytics, handoff status and handoff logs say each of the three s
   }
 });
 
-test("handoff reset keeps the choice", async () => {
+test("modelhum reset keeps the choice", async () => {
   const eli = machine("eli");
   await eli.ok(["analytics", "off"]);
-  await eli.ok(["reset", "--yes"], undefined, { HANDOFF_SERVICE_DRY_RUN: "1" });
+  await eli.ok(["reset", "--yes"], undefined, { MODELHUM_SERVICE_DRY_RUN: "1" });
   assert.equal(choice(eli.home), '{"off":true}\n');
 });

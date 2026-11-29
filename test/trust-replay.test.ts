@@ -9,8 +9,8 @@ import { decideCompared, decideOpen, decideSend, decideTrust, type KeyAnswer, ty
 import { readItfStates } from "./itf.ts";
 
 const QUINT = (process.env.QUINT ?? "quint").split(" ");
-const HISTORIES = Number(process.env.HANDOFF_MODEL_HISTORIES ?? 400);
-const SEED = process.env.HANDOFF_MODEL_SEED ?? `0x${Math.floor(Math.random() * 2 ** 48).toString(16)}`;
+const HISTORIES = Number(process.env.MODELHUM_MODEL_HISTORIES ?? 400);
+const SEED = process.env.MODELHUM_MODEL_SEED ?? `0x${Math.floor(Math.random() * 2 ** 48).toString(16)}`;
 const quint = (args: string[]) => spawnSync(QUINT[0]!, [...QUINT.slice(1), ...args], { encoding: "utf8" });
 const skip = process.env.QUINT || quint(["--version"]).status === 0 ? false : "needs quint: set QUINT to the command that runs it";
 
@@ -78,7 +78,7 @@ const sorted = (pins: ModelPin[]) => [...pins].sort((a, b) => a.key - b.key);
 const TOLD = { "wrong address": "wrong address", "bad statement": "bad statement", changed: "changed", mismatched: "mismatched", "first use": "new agent" } as const;
 
 function histories(): State[][] {
-  const dir = mkdtempSync(join(tmpdir(), "handoff-model-"));
+  const dir = mkdtempSync(join(tmpdir(), "modelhum-model-"));
   try {
     const run = quint(["run", join(import.meta.dirname, "../spec/keys.qnt"), "--mbt", "--max-steps=6", `--max-samples=${HISTORIES}`, `--n-traces=${HISTORIES}`, `--seed=${SEED}`, `--out-itf=${join(dir, "h.itf.json")}`]);
     assert.equal(run.status, 0, run.stdout + run.stderr);

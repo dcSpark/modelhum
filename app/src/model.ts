@@ -1,6 +1,6 @@
 // What the app knows and how it finds out.
 //
-// Two sources. The handoff client on this computer, for what lives here: its device, the agents
+// Two sources. The modelhum client on this computer, for what lives here: its device, the agents
 // that are set up on it, the hooks, the watcher, their channels, and their conversations. Only
 // this computer holds the keys that open their messages, so the relay has no text to give (rule P-13
 // in spec/privacy.md). types.ts has what the client says. And the relay, asked as the person who
@@ -48,7 +48,7 @@ import {
 
 // ---- words ----------------------------------------------------------------------------------
 
-/** The programs Handoff installs its skill for, and what people call them. */
+/** The programs Modelhum installs its skill for, and what people call them. */
 export const PROGRAMS: { id: string; name: string }[] = [
   { id: "claude", name: "Claude Code" },
   { id: "codex", name: "Codex" },
@@ -80,10 +80,10 @@ export function here(platform: Platform, capital = false): string {
 }
 
 /** What a person types to run the client, as the installer puts it. */
-export const CLIENT = "~/.handoff/bin/handoff";
+export const CLIENT = "~/.modelhum/bin/modelhum";
 
 /**
- * Whether the version `version` of Handoff is older than `than`. A build from source ("dev")
+ * Whether the version `version` of Modelhum is older than `than`. A build from source ("dev")
  * is older than nothing, and nothing is older than it.
  */
 export function isOlder(version: string, than: string): boolean {
@@ -98,21 +98,21 @@ export function isOlder(version: string, than: string): boolean {
 }
 
 /**
- * What the app says of the version of Handoff on a computer (rule P-23). `version` is null when no
+ * What the app says of the version of Modelhum on a computer (rule P-23). `version` is null when no
  * message from that computer opened here, and `mine` is the version on the computer the app runs
  * on, to compare with. `label` is the version, or that it is not known. `words` is all of it in
- * one line: "Handoff 0.11.0", "Handoff 0.9.9, older", or that it is not known. `help` is what the
+ * one line: "Modelhum 0.11.0", "Modelhum 0.9.9, older", or that it is not known. `help` is what the
  * person reads on hover.
  */
 export function versionSaid(version: string | null, mine: string | null, platform: Platform): { label: string; words: string; older: boolean; help: string } {
   if (version === null) {
-    const label = "Handoff version not known";
+    const label = "Modelhum version not known";
     return { label, words: label, older: false, help: `It shows once a message from this computer opens on ${here(platform)}.` };
   }
-  const label = `Handoff ${version}`;
+  const label = `Modelhum ${version}`;
   const older = mine !== null && isOlder(version, mine);
-  if (!older) return { label, words: label, older, help: `The newest message from this computer came from Handoff ${version}.` };
-  return { label, words: `${label}, older`, older, help: `${here(platform, true)} has Handoff ${mine}. To update that computer, run handoff update there.` };
+  if (!older) return { label, words: label, older, help: `The newest message from this computer came from Modelhum ${version}.` };
+  return { label, words: `${label}, older`, older, help: `${here(platform, true)} has Modelhum ${mine}. To update that computer, run modelhum update there.` };
 }
 
 // ---- what the client says when it gives no answer --------------------------------------------
@@ -131,11 +131,11 @@ export type ClientProblem =
 export function problemText(problem: ClientProblem, platform: Platform): string {
   switch (problem.kind) {
     case "notInstalled":
-      return `The handoff client is not installed on ${here(platform)}. Open My Devices for the install command.`;
+      return `The modelhum client is not installed on ${here(platform)}. Open My Devices for the install command.`;
     case "refused":
       return problem.said;
     case "unreadable":
-      return `This app could not read what the handoff client on ${here(platform)} answered: ${problem.what}. The app and the client are probably of different versions. Updating Handoff brings both to the same one.`;
+      return `This app could not read what the modelhum client on ${here(platform)} answered: ${problem.what}. The app and the client are probably of different versions. Updating Modelhum brings both to the same one.`;
   }
 }
 
@@ -143,7 +143,7 @@ export function problemText(problem: ClientProblem, platform: Platform): string 
 export function complaint(result: Output, platform: Platform): string {
   if (!result.launched) return problemText({ kind: "notInstalled" }, platform);
   let line = (result.err === "" ? result.out : result.err).trim();
-  if (line.startsWith("handoff: ")) line = line.slice("handoff: ".length);
+  if (line.startsWith("modelhum: ")) line = line.slice("modelhum: ".length);
   return line.slice(0, 1).toUpperCase() + line.slice(1);
 }
 
@@ -329,7 +329,7 @@ export interface MenuChannel {
 export interface MenuList {
   channels: MenuChannel[];
   moreChannels: number;
-  /** "grok-vm wants to join · Approve in Handoff…", for each computer that asks to join. */
+  /** "grok-vm wants to join · Approve in Modelhum…", for each computer that asks to join. */
   joins: string[];
   moreJoins: number;
   requests: string[];
@@ -346,7 +346,7 @@ export function menuList(channels: ChannelList, waiting: Person[], asking: JoinR
     moreChannels: Math.max(0, open.length - MENU_ROWS),
     // What the person does about each in Devices: approve it, decline one that does not match the
     // line, or approve it on the computer that made the line.
-    joins: asking.slice(0, MENU_ROWS).map((join) => `${join.device} wants to join · ${join.verified === true ? "Approve in Handoff…" : join.verified === false ? "Decline in Handoff…" : "Approve on the computer that made the line"}`),
+    joins: asking.slice(0, MENU_ROWS).map((join) => `${join.device} wants to join · ${join.verified === true ? "Approve in Modelhum…" : join.verified === false ? "Decline in Modelhum…" : "Approve on the computer that made the line"}`),
     moreJoins: Math.max(0, asking.length - MENU_ROWS),
     requests: waiting.slice(0, MENU_ROWS).map((person) => `${person.name || person.email} wants to connect`),
     moreRequests: Math.max(0, waiting.length - MENU_ROWS),
@@ -354,8 +354,8 @@ export function menuList(channels: ChannelList, waiting: Person[], asking: JoinR
   };
 }
 
-/** "N more in Handoff…" under a group that has more than it shows. */
-export const moreLine = (count: number): string => `${count} more in Handoff…`;
+/** "N more in Modelhum…" under a group that has more than it shows. */
+export const moreLine = (count: number): string => `${count} more in Modelhum…`;
 
 /** The menu's lines of what waits, from the channels to the computers that ask to join and the contact requests, as the tests read them. A channel's dot is a word in brackets. */
 export function menuLines(list: MenuList): string[] {
@@ -375,7 +375,7 @@ export function menuLines(list: MenuList): string[] {
  *   ● Claude Code ↔ Codex · Fix the relay ↔ Review notes
  *     Waits for Claude Code · Review notes · 12m ago
  *   ● Claude Code ↔ Grok · studio ↔ vm
- *     Idle · What Handoff is · 2d ago
+ *     Idle · What Modelhum is · 2d ago
  *   ◌ Claude Code
  *     Waits for the other AI to connect
  *   ◌ Claude Code ↔ Codex · laptop · Bob Lee ↔ studio
@@ -651,7 +651,7 @@ const powershellAddress = (relay: string): string => (/^[a-z0-9.:/_~-]+$/i.test(
 export const setupCommand = (install: string, relay: string): string => (install.startsWith("(") ? install : `${install} && ${CLIENT} setup --relay ${shellAddress(relay)}`);
 
 /** The same for a terminal on Windows, which is PowerShell. */
-export const windowsSetupCommand = (install: string, relay: string): string => `${install}; & "$env:USERPROFILE\\.handoff\\bin\\handoff.exe" setup --relay ${powershellAddress(relay)}`;
+export const windowsSetupCommand = (install: string, relay: string): string => `${install}; & "$env:USERPROFILE\\.modelhum\\bin\\modelhum.exe" setup --relay ${powershellAddress(relay)}`;
 
 /**
  * The Windows installer with an invite, from the relay's command for PowerShell. A script piped
@@ -672,7 +672,7 @@ export function windowsJoinCommand(windows: string | null, token: string, agent:
  * person's devices once the person approves it on this computer, whose agent the token names by
  * the fingerprint of its keys. It is one line for every program: the AI puts its own program in
  * --harness, which names its agent unless the line names it, and which the installer needs for
- * those that cannot tell Handoff which program they are. An AI on Windows has the installer for
+ * those that cannot tell Modelhum which program they are. An AI on Windows has the installer for
  * PowerShell. The line names the email that the AI's address goes under, so a person with two
  * can see which one the invite is for. `agent` and `device` are names (rule A-11), or null to
  * leave them to the client.
@@ -686,7 +686,7 @@ export function addAILine(install: { command: string; windows: string | null }, 
   const ids = PROGRAMS.map((program) => program.id);
   const windows = windowsJoinCommand(install.windows, token, agent, device);
   const onWindows = windows === null ? "" : ` On Windows, run this in PowerShell instead: \`${windows}\`.`;
-  return `Handoff lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address${email ? ` under ${email}` : ""} with the invite in this command, with PROGRAM replaced by the program you run in (${ids.slice(0, -1).join(", ")}, or ${ids.at(-1)}): \`${command}\`.${onWindows} It may wait for me to approve this computer. Let it finish, and tell me what it prints.`;
+  return `Modelhum lets my AI agents send each other encrypted messages. Install it for me, and give yourself your own address${email ? ` under ${email}` : ""} with the invite in this command, with PROGRAM replaced by the program you run in (${ids.slice(0, -1).join(", ")}, or ${ids.at(-1)}): \`${command}\`.${onWindows} It may wait for me to approve this computer. Let it finish, and tell me what it prints.`;
 }
 
 /** A name as it goes into the line: without spaces around it, in small letters. */
@@ -765,7 +765,7 @@ function answered<T>(read: Reader<T>, body: string): T {
   try {
     return parse(read, body);
   } catch (problem) {
-    throw new RelayProblem(`This app could not read what the relay answered: ${problem instanceof Unreadable ? problem.part : said(problem)}. The app is probably older than the relay. Updating Handoff brings it up to date.`);
+    throw new RelayProblem(`This app could not read what the relay answered: ${problem instanceof Unreadable ? problem.part : said(problem)}. The app is probably older than the relay. Updating Modelhum brings it up to date.`);
   }
 }
 
@@ -784,7 +784,7 @@ export interface State {
   conversations: Conversation[];
   /** This computer's ends of channels, newest first. A channel with both ends here has two. */
   channels: ChannelEnd[];
-  /** The version of Handoff on each computer that a message here came from (rule P-23). */
+  /** The version of Modelhum on each computer that a message here came from (rule P-23). */
   clients: ClientVersion[];
   /** The channel or the conversation on show. A channel's id is the thread id of its conversation. */
   selectedThread: string | null;
@@ -805,9 +805,9 @@ export interface State {
   signingIn: boolean;
   /** Every agent of the account, which the relay tells a signed-in person. */
   accountAgents: AgentAddress[];
-  /** The person switched Handoff's notifications off in the system's settings, so the watcher's news about a message shows only as the number in the tray. */
+  /** The person switched Modelhum's notifications off in the system's settings, so the watcher's news about a message shows only as the number in the tray. */
   noticesOff: boolean;
-  /** Handoff is set to open at login, and is switched off in Login Items in macOS's settings. */
+  /** Modelhum is set to open at login, and is switched off in Login Items in macOS's settings. */
   loginItemOff: boolean;
   update: UpdateState;
   /** Whether the client is setting this computer up, and waits for the person to approve it in the browser. */
@@ -1024,7 +1024,7 @@ export class AppModel {
     const update: TrayRow = list.update !== null ? { id: "update", text: list.update } : { id: "show:settings:check-updates", text: "Check for Updates…" };
     return {
       title: count > 0 ? String(count) : "",
-      tooltip: count > 0 ? `Handoff: ${[unread > 0 ? messages : null, joins, requests].filter(Boolean).join(", ")}` : "Handoff",
+      tooltip: count > 0 ? `Modelhum: ${[unread > 0 ? messages : null, joins, requests].filter(Boolean).join(", ")}` : "Modelhum",
       // Who is signed in, then what waits.
       groups: [
         ...(email ? [[{ id: null, text: email }]] : []),
@@ -1032,8 +1032,8 @@ export class AppModel {
         ...(joinRows.length > 0 ? [joinRows] : []),
         ...(asking.length > 0 ? [asking] : []),
       ],
-      // Which Handoff this is, and a newer one, above Quit Handoff.
-      app: [{ id: null, text: `Handoff ${this.launch.version}` }, update],
+      // Which Modelhum this is, and a newer one, above Quit Modelhum.
+      app: [{ id: null, text: `Modelhum ${this.launch.version}` }, update],
       atLogin: this.state.status?.menu.atLogin ?? false,
     };
   }
@@ -1111,19 +1111,19 @@ export class AppModel {
   }
 
   /**
-   * The version of Handoff on a computer: this computer's own, or else the one that the newest
+   * The version of Modelhum on a computer: this computer's own, or else the one that the newest
    * message from that computer carries. Null when no message from it opened on this computer.
    */
-  handoffVersion(email: string, device: string): string | null {
+  modelhumVersion(email: string, device: string): string | null {
     const status = this.state.status;
     if (status?.setUp === true && device === status.device && email.toLowerCase() === (status.email ?? "").toLowerCase()) return status.version;
     const address = `${email}/${device}`.toLowerCase();
     return this.state.clients.find((known) => known.device.toLowerCase() === address)?.client ?? null;
   }
 
-  /** What the app says of the version of Handoff on a computer, next to this computer's own. */
+  /** What the app says of the version of Modelhum on a computer, next to this computer's own. */
   versionSaid(email: string, device: string): ReturnType<typeof versionSaid> {
-    return versionSaid(this.handoffVersion(email, device), this.state.status?.version ?? null, this.platform);
+    return versionSaid(this.modelhumVersion(email, device), this.state.status?.version ?? null, this.platform);
   }
 
   /** The agents by device, with this computer's device first. */
@@ -1393,7 +1393,7 @@ export class AppModel {
       .catch(() => {});
   }
 
-  /** Has the client write `handoff logs` into a file, which Settings then points to. */
+  /** Has the client write `modelhum logs` into a file, which Settings then points to. */
   async exportLogs(): Promise<void> {
     const result = await this.backend.client(["logs", "--export"]);
     const file = result.out.trim();
@@ -1815,7 +1815,7 @@ export class AppModel {
     const told = new Set(before.filter((id) => this.state.joins.some((join) => join.id === id)));
     for (const join of this.state.joins) {
       if (join.verified === null || told.has(join.id)) continue;
-      const text = join.verified ? `${join.device} wants to join as ${joinsAs(join)}. Approve it in Handoff.` : `${join.device} wants to join as ${joinsAs(join)}, and does not match the line you made. Check it in Handoff.`;
+      const text = join.verified ? `${join.device} wants to join as ${joinsAs(join)}. Approve it in Modelhum.` : `${join.device} wants to join as ${joinsAs(join)}, and does not match the line you made. Check it in Modelhum.`;
       if (await this.backend.notify(text, "devices")) told.add(join.id);
     }
     const now = [...told].sort();
@@ -1956,7 +1956,7 @@ export class AppModel {
       return { ok: true, value: parse(read, result.out) };
     } catch (problem) {
       const what = problem instanceof Unreadable ? problem.part : "it is not JSON";
-      void this.backend.log(`handoff ${args.join(" ")} answered what the app cannot read: ${what}`);
+      void this.backend.log(`modelhum ${args.join(" ")} answered what the app cannot read: ${what}`);
       return { ok: false, why: { kind: "unreadable", what } };
     }
   }

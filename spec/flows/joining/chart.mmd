@@ -14,7 +14,7 @@ stateDiagram-v2
   class lg2 teal
   class lg3 orange
   state "At the same time" as all {
-    state "The Handoff app" as r0 {
+    state "The Modelhum app" as r0 {
       s0: No line yet
       s1: Add an AI is open: AI name and computer name, both optional
       s2: Line copied, waiting for the AI to ask
@@ -33,7 +33,7 @@ stateDiagram-v2
     }
     --
     state "The new computer" as r1 {
-      s7: No Handoff
+      s7: No Modelhum
       s8: The AI has the line, and shows the install command
       s9: Installed, asked to join, waiting for your approval
       s10: Refused: the approval did not come from the line's computer, nothing saved
@@ -42,12 +42,12 @@ stateDiagram-v2
       s13: Stopped: you declined
       [*] --> s7
       s7 --> s8: you paste the line into the AI [once you copied it]
-      s8 --> s9: you say yes: it installs and asks to join [when The Handoff app is Line copied, waiting for the AI to ask]
-      s8 --> s11: you say yes: it installs and asks to join [when The Handoff app is The line ran out]
+      s8 --> s9: you say yes: it installs and asks to join [when The Modelhum app is Line copied, waiting for the AI to ask]
+      s8 --> s11: you say yes: it installs and asks to join [when The Modelhum app is The line ran out]
       s9 --> s10: the relay hands it an approval that the line's computer did not sign for it
-      s9 --> s12: your approval arrives, signed by the line's keys [when The Handoff app is You approved: the app signed the new computer's keys]
-      s9 --> s13: it is told you declined [when The Handoff app is You declined]
-      s9 --> s11: it is told the line ran out [when The Handoff app is The line ran out]
+      s9 --> s12: your approval arrives, signed by the line's keys [when The Modelhum app is You approved: the app signed the new computer's keys]
+      s9 --> s13: it is told you declined [when The Modelhum app is You declined]
+      s9 --> s11: it is told the line ran out [when The Modelhum app is The line ran out]
     }
     --
     state "A request that does not match the line" as r2 {

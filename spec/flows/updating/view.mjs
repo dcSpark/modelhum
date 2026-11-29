@@ -1,4 +1,4 @@
-export const title = "Updating Handoff on a computer";
+export const title = "Updating Modelhum on a computer";
 
 export const state = (v) => {
   if (v.client === "new") {
@@ -7,7 +7,7 @@ export const state = (v) => {
     return "Up to date";
   }
   if (v.updater !== "idle") return v.by === "auto" ? "Updating itself in the background" : "Updating, because you asked";
-  if (v.told === "runUpdate") return "The relay refused it, and the AI was told to run handoff update";
+  if (v.told === "runUpdate") return "The relay refused it, and the AI was told to run modelhum update";
   return v.cutOff ? "Older than the relay accepts" : "Older than the latest release";
 };
 
@@ -17,13 +17,13 @@ export const step = (action, from, to) => {
   switch (action) {
     case "ASessionStarts": return to.updater === "started" && from.updater === "idle" ? "an AI session starts, 6 hours or more after the last look" : "an AI session starts";
     case "SixHoursPass": return "6 hours pass";
-    case "ACommandIsRefused": return "the relay refuses a handoff command" + when(from);
-    case "YouRunHandoffUpdate": return "you run handoff update, or press Update in the app";
+    case "ACommandIsRefused": return "the relay refuses a modelhum command" + when(from);
+    case "YouRunModelhumUpdate": return "you run modelhum update, or press Update in the app";
     case "TheInstallerPutsTheApp": return "the installer puts the new app in place";
     case "TheInstallerPutsTheClient": return "the installer puts the new client in place";
     case "TheInstallerFails": return "the installer fails, and puts the old version back";
     case "TheAppSeesTheNewClient": return "the app sees the new client, and opens the new app";
-    case "Done": return "Handoff stays up to date";
+    case "Done": return "Modelhum stays up to date";
     default: return action;
   }
 };

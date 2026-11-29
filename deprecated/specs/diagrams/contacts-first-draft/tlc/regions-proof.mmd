@@ -5,16 +5,16 @@ config:
     useMaxWidth: false
 ---
 stateDiagram-v2
-  state "Bob changed devices | Bob's handoff was dropped" as p0
+  state "Bob changed devices | Bob's modelhum was dropped" as p0
   state "Bob changed devices | Contacts" as p1
-  state "Bob changed devices | You sent a handoff" as p2
+  state "Bob changed devices | You sent a modelhum" as p2
   state "Bob changed devices | You sent to a device you never confirmed" as p3
-  state "Bob changed devices | You sent to a device you never confirmed, and Bob's handoff was dropped" as p4
+  state "Bob changed devices | You sent to a device you never confirmed, and Bob's modelhum was dropped" as p4
   state "Keys pinned | A contact you never asked for" as p5
   state "Keys pinned | Contacts" as p6
   state "Keys pinned | Relay holds the key you use, safety numbers still match" as p7
-  state "Keys pinned | You sent a handoff" as p8
-  state "Keys pinned | You sent a handoff the relay can read" as p9
+  state "Keys pinned | You sent a modelhum" as p8
+  state "Keys pinned | You sent a modelhum the relay can read" as p9
   state "Not contacts | Nothing yet" as p10
   state "Request sent | Asked by the agent" as p11
   state "Request sent | Asked by you" as p12
@@ -25,11 +25,11 @@ stateDiagram-v2
   p12 --> p6 : Bob accepts
   p12 --> p7 : Bob accepts, the relay swaps his encryption key
   p6 --> p1 : Bob logs in on a new device
-  p6 --> p8 : you send Bob a handoff
-  p7 --> p9 : you send Bob a handoff
-  p1 --> p0 : Bob sends you a handoff
-  p1 --> p3 : you send Bob a handoff
+  p6 --> p8 : you send Bob a modelhum
+  p7 --> p9 : you send Bob a modelhum
+  p1 --> p0 : Bob sends you a modelhum
+  p1 --> p3 : you send Bob a modelhum
   p8 --> p2 : Bob logs in on a new device
-  p0 --> p4 : you send Bob a handoff
-  p3 --> p4 : Bob sends you a handoff
-  p2 --> p0 : Bob sends you a handoff
+  p0 --> p4 : you send Bob a modelhum
+  p3 --> p4 : Bob sends you a modelhum
+  p2 --> p0 : Bob sends you a modelhum

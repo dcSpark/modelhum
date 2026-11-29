@@ -2,12 +2,12 @@ FROM node:26-bookworm-slim
 
 ENV NODE_ENV=production \
     PORT=8080 \
-    HANDOFF_DB=/data/relay.db
+    MODELHUM_DB=/data/relay.db
 
 RUN install -d -o node -g node /data
-WORKDIR /opt/handoff/relay
+WORKDIR /opt/modelhum/relay
 COPY --chown=node:node relay/src ./src
-COPY --chown=node:node install.sh install.ps1 /opt/handoff/
+COPY --chown=node:node install.sh install.ps1 /opt/modelhum/
 
 USER node
 EXPOSE 8080

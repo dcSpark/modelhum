@@ -1,4 +1,4 @@
----- MODULE HandoffArchitecture ----
+---- MODULE ModelhumArchitecture ----
 
 VARIABLES anaSAgentClaudeCode, anaSCLIAndApprovalPage, relaySeesOnlyCiphertext, bobSCLIAndWatcher, bobSAgentClaudeCode
 vars == <<anaSAgentClaudeCode, anaSCLIAndApprovalPage, relaySeesOnlyCiphertext, bobSCLIAndWatcher, bobSAgentClaudeCode>>
@@ -31,7 +31,7 @@ TheAgentSavesACleanDraft ==
        \/ (anaSCLIAndApprovalPage \notin {"No draft"} /\ UNCHANGED anaSCLIAndApprovalPage)
     /\ UNCHANGED <<relaySeesOnlyCiphertext, bobSCLIAndWatcher, bobSAgentClaudeCode>>
 
-TheAgentRunsHandoffSend ==
+TheAgentRunsModelhumSend ==
     /\ (anaSAgentClaudeCode \in {"Briefing drafted"} \/ anaSCLIAndApprovalPage \in {"Draft scanned, stored encrypted"})
     /\ \/ (anaSAgentClaudeCode = "Briefing drafted" /\ anaSAgentClaudeCode' = "Waiting for Ana's approval")
        \/ (anaSAgentClaudeCode \notin {"Briefing drafted"} /\ UNCHANGED anaSAgentClaudeCode)
@@ -99,15 +99,15 @@ AHookTellsBobSSession ==
     /\ \/ (bobSAgentClaudeCode = "Unaware" /\ bobSCLIAndWatcher \in {"Stored, held for Bob", "Stored, readable"} /\ bobSAgentClaudeCode' = "Told who sent what, no text")
     /\ UNCHANGED <<anaSAgentClaudeCode, anaSCLIAndApprovalPage, relaySeesOnlyCiphertext, bobSCLIAndWatcher>>
 
-TheAgentTriesToReadAHeldHandoffAndGetsRuleNamesOnly ==
+TheAgentTriesToReadAHeldModelhumAndGetsRuleNamesOnly ==
     /\ \/ (bobSAgentClaudeCode = "Told who sent what, no text" /\ bobSCLIAndWatcher = "Stored, held for Bob" /\ bobSAgentClaudeCode' = "Told who sent what, no text")
     /\ UNCHANGED <<anaSAgentClaudeCode, anaSCLIAndApprovalPage, relaySeesOnlyCiphertext, bobSCLIAndWatcher>>
 
-BobAsksAndTheAgentRunsHandoffRead ==
+BobAsksAndTheAgentRunsModelhumRead ==
     /\ \/ (bobSAgentClaudeCode = "Told who sent what, no text" /\ bobSCLIAndWatcher = "Stored, readable" /\ bobSAgentClaudeCode' = "Read the briefing, wrapped")
     /\ UNCHANGED <<anaSAgentClaudeCode, anaSCLIAndApprovalPage, relaySeesOnlyCiphertext, bobSCLIAndWatcher>>
 
-Next == TheAgentSavesACleanDraft \/ TheAgentRunsHandoffSend \/ AnaRefusesOnThePage \/ TheAgentChecksTheStatus \/ TheScannerRefusesADraftWithASecret \/ TheAgentPostsItsOwnApprovalAndIsRefused \/ AnaApprovesWithHerPasskey \/ TheRelayAcceptsTheEnvelope \/ BobSWatcherFetchesTheEnvelope \/ BobSCLIAcknowledgesIt \/ TheScanIsClean \/ TheTripwireMatches \/ BobReleasesItWithHisPasskey \/ AHookTellsBobSSession \/ TheAgentTriesToReadAHeldHandoffAndGetsRuleNamesOnly \/ BobAsksAndTheAgentRunsHandoffRead
+Next == TheAgentSavesACleanDraft \/ TheAgentRunsModelhumSend \/ AnaRefusesOnThePage \/ TheAgentChecksTheStatus \/ TheScannerRefusesADraftWithASecret \/ TheAgentPostsItsOwnApprovalAndIsRefused \/ AnaApprovesWithHerPasskey \/ TheRelayAcceptsTheEnvelope \/ BobSWatcherFetchesTheEnvelope \/ BobSCLIAcknowledgesIt \/ TheScanIsClean \/ TheTripwireMatches \/ BobReleasesItWithHisPasskey \/ AHookTellsBobSSession \/ TheAgentTriesToReadAHeldModelhumAndGetsRuleNamesOnly \/ BobAsksAndTheAgentRunsModelhumRead
 
 Spec == Init /\ [][Next]_vars
 

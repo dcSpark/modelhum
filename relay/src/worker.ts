@@ -30,16 +30,16 @@ interface Env extends SentryEnv {
   RELAY: DurableObjectNamespace<DirectoryCalls>;
   MAILBOX: DurableObjectNamespace<MailboxCalls>;
   DOWNLOADS?: R2Bucket;
-  HANDOFF_JOIN_CODE?: string;
-  HANDOFF_PUBLIC_URL?: string;
-  HANDOFF_INSTALL_COMMAND?: string;
-  HANDOFF_CLERK_PUBLISHABLE_KEY?: string;
-  HANDOFF_CLERK_AUDIENCE?: string;
+  MODELHUM_JOIN_CODE?: string;
+  MODELHUM_PUBLIC_URL?: string;
+  MODELHUM_INSTALL_COMMAND?: string;
+  MODELHUM_CLERK_PUBLISHABLE_KEY?: string;
+  MODELHUM_CLERK_AUDIENCE?: string;
 }
 
 // A Durable Object is reached only through the Worker's binding, so a mailbox object may trust a
 // header that the Worker sets over the client's. A socket's upgrade reaches the object only by fetch.
-const TOKEN_HASH_HEADER = "handoff-token-hash";
+const TOKEN_HASH_HEADER = "modelhum-token-hash";
 
 const set = (value: string | undefined) => (value === undefined || value === "" ? undefined : value);
 
@@ -98,14 +98,14 @@ class RelayObjectBase extends DurableObject<Env> implements DirectoryCalls {
         {
           sql,
           waitUntil: (work) => ctx.waitUntil(work),
-          joinCode: set(env.HANDOFF_JOIN_CODE),
-          publicUrl: set(env.HANDOFF_PUBLIC_URL),
-          installCommand: set(env.HANDOFF_INSTALL_COMMAND),
+          joinCode: set(env.MODELHUM_JOIN_CODE),
+          publicUrl: set(env.MODELHUM_PUBLIC_URL),
+          installCommand: set(env.MODELHUM_INSTALL_COMMAND),
           installScript,
           windowsInstallScript,
           downloads: env.DOWNLOADS !== undefined,
-          version: set(env.HANDOFF_RELAY_VERSION),
-          clerk: set(env.HANDOFF_CLERK_PUBLISHABLE_KEY) ? clerkFromPublishableKey(env.HANDOFF_CLERK_PUBLISHABLE_KEY!, set(env.HANDOFF_CLERK_AUDIENCE)) : undefined,
+          version: set(env.MODELHUM_RELAY_VERSION),
+          clerk: set(env.MODELHUM_CLERK_PUBLISHABLE_KEY) ? clerkFromPublishableKey(env.MODELHUM_CLERK_PUBLISHABLE_KEY!, set(env.MODELHUM_CLERK_AUDIENCE)) : undefined,
         },
         mailboxObjects(env),
       );

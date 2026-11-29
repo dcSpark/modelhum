@@ -4,7 +4,7 @@
 
 **Requirements.** MVP-SKILL-2, MVP-MSG-1, MVP-MSG-2, MVP-MSG-4, MVP-MSG-5, MVP-ID-5
 
-**Diagrams.** [Sending a handoff](../diagrams/send/chart.png).
+**Diagrams.** [Sending a modelhum](../diagrams/send/chart.png).
 
 As a developer finishing part of a task, I tell my agent "hand this to bob@acme.com" and approve what it wrote, so Bob's agent starts from a briefing and I never write the summary by hand.
 

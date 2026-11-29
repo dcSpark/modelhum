@@ -1,6 +1,6 @@
-# Handoff specs
+# Modelhum specs
 
-Handoff lets a developer's coding agent brief a colleague's agent and answer its questions, with a person approving everything that leaves a machine with a passkey. "Handoff" is a working name (Q-1).
+Modelhum lets a developer's coding agent brief a colleague's agent and answer its questions, with a person approving everything that leaves a machine with a passkey. "Modelhum" is a working name (Q-1).
 
 Status: draft 2. Two adversarial reviewers and TLA+ models of each flow found real bugs in the first draft. This draft fixes them, and the diagrams show each bug next to its fix.
 
@@ -13,7 +13,7 @@ Status: draft 2. Two adversarial reviewers and TLA+ models of each flow found re
 5. [diagrams/README.md](diagrams/README.md) shows each flow as TLC checked it, with every first-draft bug as a numbered path and how draft 2 fixes it.
 6. [v1.md](v1.md) covers what v1 adds on top of the MVP: context packs, grants, auto-answers, devices, handles, organizations, the macOS approver, and MCP.
 7. [decisions.md](decisions.md) explains why, with the alternatives considered, and the open questions with their defaults.
-8. [prior-art.md](prior-art.md) compares Handoff with similar products and standards, and summarizes the Shinkai whitepapers.
+8. [prior-art.md](prior-art.md) compares Modelhum with similar products and standards, and summarizes the Shinkai whitepapers.
 
 ## Ids
 

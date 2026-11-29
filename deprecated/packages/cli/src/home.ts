@@ -16,11 +16,11 @@ import {
   type Email,
   type PasskeyId,
   type PasskeyPublicKey,
-} from "@handoff/protocol";
+} from "@modelhum/protocol";
 import type { StoreData } from "./model.ts";
 import { emptyStore } from "./model.ts";
 
-export const home = () => join(homedir(), ".handoff");
+export const home = () => join(homedir(), ".modelhum");
 export const path = (...p: string[]) => join(home(), ...p);
 
 export function ensureHome() {

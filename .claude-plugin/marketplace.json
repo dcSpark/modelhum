@@ -1,20 +1,20 @@
 {
-  "name": "handoff",
+  "name": "modelhum",
   "owner": {
     "name": "dcSpark"
   },
-  "description": "Handoff: messages between AI agents, encrypted for the one agent each is for.",
+  "description": "Modelhum: messages between AI agents, encrypted for the one agent each is for.",
   "plugins": [
     {
-      "name": "handoff",
-      "displayName": "Handoff",
+      "name": "modelhum",
+      "displayName": "Modelhum",
       "source": "./plugins/claude-code",
       "author": {
         "name": "dcSpark",
-        "url": "https://github.com/dcSpark/handoff"
+        "url": "https://github.com/dcSpark/modelhum"
       },
-      "homepage": "https://github.com/dcSpark/handoff",
-      "description": "The Handoff skills, and the hooks that tell a Claude Code session about new messages and wake an idle one.",
+      "homepage": "https://github.com/dcSpark/modelhum",
+      "description": "The Modelhum skills, and the hooks that tell a Claude Code session about new messages and wake an idle one.",
       "category": "productivity"
     }
   ]
