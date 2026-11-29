@@ -192,13 +192,19 @@ export interface PendingApproval {
   request: LinkRequest;
   ticked: string[];
   thisComputer: boolean;
+  /** The person ticked that they accept the relay's Terms of Service and Privacy Policy. */
+  acceptsTerms: boolean;
+  /** The person's choice for analytics on the computer that asks. It starts off. */
+  analytics: boolean;
 }
 
 /** How many AIs of a request the person can approve: all of them, unless the account has room for fewer. */
 export const selectionLimit = (request: LinkRequest): number => request.maxAgents ?? request.agents.length;
 
 /** Whether the request on show can be approved as it is ticked: with one AI at least, and no more than there is room for. */
-export const canApprove = (pending: PendingApproval): boolean => pending.ticked.length > 0 && pending.ticked.length <= selectionLimit(pending.request);
+export const owesTerms = (pending: PendingApproval): boolean => pending.request.terms === true && !pending.acceptsTerms;
+
+export const canApprove = (pending: PendingApproval): boolean => pending.ticked.length > 0 && pending.ticked.length <= selectionLimit(pending.request) && !owesTerms(pending);
 
 /**
  * What Devices shows over itself. One at a time, so two can never be on show together.
@@ -1651,7 +1657,7 @@ export class AppModel {
     try {
       const request = answered(linkRequest, await this.request("/v1/links/look", "POST", { code }));
       // All of its AIs are ticked, or as many as the account has room for.
-      this.set({ approval: { code, request, ticked: request.agents.slice(0, selectionLimit(request)).map((asked) => asked.agent), thisComputer } });
+      this.set({ approval: { code, request, ticked: request.agents.slice(0, selectionLimit(request)).map((asked) => asked.agent), thisComputer, acceptsTerms: false, analytics: false } });
     } catch (problem) {
       this.set({ problem: said(problem) });
     }
@@ -1665,6 +1671,12 @@ export class AppModel {
     this.set({ approval: { ...pending, ticked: on ? [...ticked, agent] : ticked } });
   }
 
+  /** Sets what the person ticked under the AIs of the request on show: the terms, and analytics. */
+  consent(ticked: Partial<Pick<PendingApproval, "acceptsTerms" | "analytics">>): void {
+    const pending = this.state.approval;
+    if (pending) this.set({ approval: { ...pending, ...ticked } });
+  }
+
   /**
    * Approves the request on show with the AIs the person ticked, or declines it. For this
    * computer, the look that follows collects what was approved, so it is set up when this returns.
@@ -1674,7 +1686,7 @@ export class AppModel {
     if (!pending) return;
     try {
       const body = approve
-        ? { code: pending.code, approve: true, address: pending.request.address, agents: pending.request.agents.map((asked) => asked.agent).filter((agent) => pending.ticked.includes(agent)) }
+        ? { code: pending.code, approve: true, address: pending.request.address, agents: pending.request.agents.map((asked) => asked.agent).filter((agent) => pending.ticked.includes(agent)), analytics: pending.analytics, ...(pending.request.terms === true ? { terms: true } : {}) }
         : { code: pending.code, approve: false };
       await this.request("/v1/links/answer", "POST", body);
       this.set({ approval: null });

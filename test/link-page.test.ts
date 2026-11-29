@@ -13,6 +13,7 @@ const clerkScript = await standInClerk();
 after(() => clerkScript.close());
 const { relay, machine } = relayAndMachines({ clerk: clerkAt(clerkScript.url), installScript: "#!/bin/sh\n" });
 const limited = relayAndMachines({ clerk: clerkAt(clerkScript.url), agentsPerAccount: 1 });
+const withTerms = relayAndMachines({ clerk: clerkAt(clerkScript.url), legal: { terms: "# Terms of this relay\n", privacy: "# Privacy on this relay\n" } });
 
 const CODE_SHOWN = /enter this code:\n  ([A-Z]{4}-[A-Z]{4})\n/;
 
@@ -82,6 +83,7 @@ test("A-18: in a browser, the page that setup opens has its code, and the person
       ["Codex", "kim@acme.test/kim/codex", true],
     ]);
     assert.equal(await page.run(text("#approve")), "Approve 2 agents");
+    assert.deepEqual([await page.run(shown("#terms-row")), await page.run(shown("#analytics")), await page.run("document.querySelector('#analytics').checked")], [false, true, false], "a relay with no terms asks for none, and analytics starts off");
     await page.picture("2-approve");
     await page.run(`for (const box of document.querySelectorAll(".choice input")) box.click()`);
     assert.deepEqual([await page.run(text("#approve")), await page.run("document.querySelector('#approve').disabled")], ["Tick an AI to approve", true]);
@@ -104,6 +106,38 @@ test("A-18: in a browser, the page that setup opens has its code, and the person
     const done = await setup.done;
     assert.equal(done.code, 0, done.stderr);
     assert.match(done.stdout, /\nReady\. You are kim@acme\.test\/kim\/claude \("Kim"\) on \S+\.\n\nThis machine also has these agents:\n {2}kim@acme\.test\/kim\/codex for Codex\n/);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("in a browser, a relay with terms approves a machine only after the person ticks that they accept them, and analytics is their choice", { skip }, async () => {
+  const browser = await launch(chrome!);
+  try {
+    clerkScript.as("tess@acme.test", "Tess");
+    const tess = withTerms.machine("tess");
+    const setup = tess.start(["setup"], undefined, { CLAUDECODE: "1" });
+    await until(() => CODE_SHOWN.exec(setup.output().stdout)?.[1], "the code");
+    const page = await browser.open(await openedFor(tess));
+    await eventually(() => page.run<boolean>(shown("#stand-in-sign-in")), "the sign-in");
+    await page.run(`document.querySelector("#stand-in-sign-in").click()`);
+    await eventually(() => page.run<boolean>(shown("#confirm")), "what the machine asks");
+    const approve = async () => [await page.run(text("#approve")), await page.run("document.querySelector('#approve').disabled")];
+    assert.equal(await page.run(text("#terms-row")), "I accept the Terms of Service and the Privacy Policy.");
+    assert.deepEqual(await page.run(`[...document.querySelectorAll("#terms-row a")].map((link) => link.href)`), [`${withTerms.relay.url}/terms`, `${withTerms.relay.url}/privacy`]);
+    assert.deepEqual([await page.run("document.querySelector('#terms').checked"), await page.run("document.querySelector('#analytics').checked")], [false, false]);
+    assert.deepEqual(await approve(), ["Accept the terms to approve", true]);
+    await page.picture("terms-1-not-accepted");
+    await page.run(`document.querySelector("#analytics").click()`);
+    assert.deepEqual(await approve(), ["Accept the terms to approve", true], "analytics is no acceptance of the terms");
+    await page.run(`document.querySelector("#terms").click()`);
+    assert.deepEqual(await approve(), ["Approve 1 agent", false]);
+    await page.picture("terms-2-accepted");
+    await page.run(`document.querySelector("#approve").click()`);
+    const done = await setup.done;
+    assert.equal(done.code, 0, done.stderr);
+    assert.equal(readFileSync(join(tess.home, "analytics.json"), "utf8"), '{"off":false}\n');
+    assert.deepEqual(page.problems, [], "the page threw nothing, and the browser refused nothing that it loads");
   } finally {
     await browser.close();
   }

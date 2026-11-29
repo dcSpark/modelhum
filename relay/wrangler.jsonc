@@ -35,6 +35,6 @@
     }
   },
   "r2_buckets": [{ "binding": "DOWNLOADS", "bucket_name": "handoff-downloads" }],
-  "rules": [{ "type": "Text", "globs": ["**/*.sh", "**/*.ps1"], "fallthrough": true }],
+  "rules": [{ "type": "Text", "globs": ["**/*.sh", "**/*.ps1", "**/*.md"], "fallthrough": true }],
   "vars": {}
 }

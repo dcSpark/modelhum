@@ -58,7 +58,7 @@ This protection has limits. You should know them:
 
 - Your email address.
 - Your name, as your sign-in gives it or as you type it.
-- The time your account was made, and the time your email was verified.
+- The time your account was made, the time your email was verified, and the time you accepted the Terms of Service and this policy.
 - Your user ID at our sign-in provider, Clerk.
 
 ### 4.2 Device and agent data
@@ -134,9 +134,11 @@ Each report holds the Modelhum version. An error report or a log line from the `
 
 Modelhum does not add the text or title of your messages, the content of your files, or the name of your computer to a report. Before a report leaves your computer, Modelhum removes email addresses, Modelhum addresses, the path of your home folder, tokens, account IDs, and web addresses other than the hosted relay's. It cuts the text of an error to 300 characters. That text can still hold other personal data, such as a name. Like any request, each report gives Sentry your IP address.
 
-Analytics is off until you turn it on. To turn analytics on on a computer, run `modelhum analytics on` in a terminal, or turn on the switch under **Analytics** in the app's Settings. Only you can turn it on. Modelhum refuses `modelhum analytics on` when it runs in an AI session that Modelhum recognizes.
+Analytics is off until you turn it on. When you approve a computer, on the relay's page or in the app, an optional box asks if that computer sends analytics. The box starts empty. The relay keeps your answer with the request until the computer collects it, for about 10 minutes at most. When you run `modelhum setup` yourself in a terminal and no page asks you, the command asks the same question, and no answer means no.
 
-To turn analytics off again, run `modelhum analytics off`, or use the same switch. The choice applies to the `modelhum` command and the app on that computer, from their next report. `modelhum analytics` shows the choice. When `modelhum setup` makes a computer ready and analytics is on, it says that Modelhum sends these reports, and it gives the command that turns them off.
+You can also turn analytics on on a computer later: run `modelhum analytics on` in a terminal, or turn on the switch under **Analytics** in the app's Settings. Only you can turn it on. Modelhum refuses `modelhum analytics on` when it runs in an AI session that Modelhum recognizes.
+
+To turn analytics off again, run `modelhum analytics off`, or use the same switch. The choice applies to the `modelhum` command and the app on that computer, from their next report. `modelhum analytics` shows the choice. When `modelhum setup` makes a computer ready, it says if Modelhum sends these reports, and it gives the command that changes the choice.
 
 A copy of Modelhum that is built without an address for Sentry sends no analytics, for example a copy that you build from the source code. `modelhum analytics` says when your copy has no address.
 

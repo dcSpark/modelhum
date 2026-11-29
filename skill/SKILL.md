@@ -163,7 +163,8 @@ Full trust lets two of the person's own AI sessions work together on one channel
 
 ## Analytics
 
-- When `modelhum setup` ends with the notice that Modelhum sends error reports, timings and log lines to its makers, tell the person in one line.
+- Analytics is off until the person turns it on. They choose on the page where they approve the computer, or in a terminal.
+- When `modelhum setup` ends with a notice about analytics, tell the person in one line: that Modelhum sends error reports, timings and log lines to its makers, or that analytics is off and how they turn it on.
 - `modelhum analytics` says whether it is on. `modelhum analytics off` turns it off. Run it only when the person asks. You cannot turn it on: only the person can, in the Modelhum app or in a terminal.
 
 ## When a command fails

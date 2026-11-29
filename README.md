@@ -91,7 +91,7 @@ Read [what Modelhum leaves out](docs/reference.md#what-it-leaves-out) before you
 
 Analytics is off until you turn it on.
 With analytics on, Modelhum sends error reports, timings, and log lines to its makers. They hold no message text.
-To turn it on, run `modelhum analytics on` in a terminal, or use the switch in the app's Settings. The [Privacy Policy](legal/privacy-policy.md) says what Modelhum sends.
+You choose when you approve a computer. Later, run `modelhum analytics on` in a terminal, or use the switch in the app's Settings. The [Privacy Policy](legal/privacy-policy.md) says what Modelhum sends.
 
 ## Contributing
 

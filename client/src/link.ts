@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { platform } from "node:os";
 import { join } from "node:path";
+import { chooseAnalytics } from "./analytics.ts";
 import { api, enrollLocked, Exit, EXIT, giveSkill, home, loadStored, locked, newMachineId, NEXT, out, PROGRAMS, RelayError, tellSkill, throughOutages, unmarked, who, writeAtomic, type NewAgents, type Stored } from "./lib.ts";
 
 export interface AskedAgent {
@@ -23,7 +24,8 @@ interface Link extends Asked {
   expires: number;
 }
 
-type Approved = { state: "approved"; email: string; name: string; device: string; agents: { agent: string; address: string; token: string }[] };
+/** analytics is what the person chose for this machine on the page where they approved it, when they chose there. */
+type Approved = { state: "approved"; email: string; name: string; device: string; agents: { agent: string; address: string; token: string }[]; analytics?: boolean };
 type Answer = { state: "waiting"; expires: number } | Approved | { state: "declined" };
 type Outcome = { state: "waiting"; expires: number } | { state: "done"; made: Approved; skills: ReturnType<typeof giveSkill> } | { state: "elsewhere" };
 
@@ -117,6 +119,7 @@ async function settleLink(link: Link, machine: string, ask: (link: Link) => Prom
         "To add an agent to this machine, run:\n  modelhum agents add",
     );
   }
+  if (typeof answer.analytics === "boolean") chooseAnalytics(answer.analytics);
   const skills = giveSkill(Object.values(agents).flatMap((agent) => (agent.for ? [agent.for] : [])));
   return { state: "done", made: answer, skills };
 }

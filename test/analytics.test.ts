@@ -132,7 +132,9 @@ test("modelhum setup ends with the notice only when it made this computer ready 
   assert.doesNotMatch(await gil.ok(["setup", "--email", "gil@acme.test", "--name", "Gil"]), /analytics/, "with no Sentry address, it sends nothing to tell of");
 
   const hap = machine("hap");
-  assert.doesNotMatch(await hap.ok(["setup", "--email", "hap@acme.test", "--name", "Hap"], undefined, withAddress()), /analytics/, "the person made no choice, so it sends nothing");
+  const unasked = await hap.ok(["setup", "--email", "hap@acme.test", "--name", "Hap"], undefined, withAddress());
+  assert.ok(unasked.endsWith("\nAnalytics is off for this computer.\nWith analytics on, Modelhum sends error reports, timings and log lines to its makers. They hold no message text.\n\nTo turn it on, the person runs in a terminal:\n  modelhum analytics on\n"), unasked);
+  assert.equal(existsSync(join(hap.home, "analytics.json")), false, "with no terminal, setup makes no choice for the person");
 
   const ivy = machine("ivy");
   await ivy.ok(["analytics", "off"]);

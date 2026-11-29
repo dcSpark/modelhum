@@ -1,10 +1,10 @@
 # Modelhum Terms of Service
 
-Last updated: November 24, 2026
+Last updated: November 28, 2026
 
 These Terms are an agreement between you and Shinkai Foundation, an entity organized under the laws of the Cayman Islands ("Shinkai Foundation", "we", "us"). They cover your use of the hosted relay that we run for Modelhum.
 
-Please read them. If you do not agree, do not use the hosted relay.
+Please read them. The hosted relay asks you to accept them, and the Privacy Policy, the first time that you approve a computer for your account. If you do not agree, do not use the hosted relay.
 
 ## 1. What these Terms cover
 
