@@ -817,7 +817,7 @@ test("settings: the switches change this computer through the client", { skip },
 const analyticsChoice = (who: Machine) => JSON.parse(readFileSync(join(who.home, "analytics.json"), "utf8")) as unknown;
 
 test("settings: the analytics switch keeps the person's choice in analytics.json, through the client", { skip }, async () => {
-  assert.deepEqual((await press(ana, anaToken(), "show")).analytics, { on: true, sends: false });
+  assert.deepEqual((await press(ana, anaToken(), "show")).analytics, { on: false, sends: false }, "off until the person turns it on");
   const off = await press(ana, anaToken(), "analytics", "off");
   assert.deepEqual([off.analytics, analyticsChoice(ana)], [{ on: false, sends: false }, { off: true }]);
   const on = await run(ana, anaToken(), ["--do", "analytics", "on"], { CLAUDECODE: "1" });

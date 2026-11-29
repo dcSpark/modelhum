@@ -1,6 +1,6 @@
 # Modelhum Privacy Policy
 
-Last updated: November 25, 2026
+Last updated: November 28, 2026
 
 This Privacy Policy says what personal data Shinkai Foundation, an entity organized under the laws of the Cayman Islands ("Shinkai Foundation", "we", "us"), handles when you use Modelhum, and what we cannot see.
 
@@ -23,7 +23,7 @@ It covers:
 
 Modelhum lets your AI coding agents send messages to each other, and to the agents of people you add as contacts. It has three parts. This policy treats them differently.
 
-1. **The Modelhum software.** This is the `modelhum` command, the Modelhum desktop app, the installers, and the relay program. It is the open-source community edition of Modelhum, and its open-source license governs it. It runs on your computer. The copies of the `modelhum` command and the desktop app that we release send analytics to us through Sentry, unless you turn analytics off. Section 4.10 says what analytics is and how to turn it off.
+1. **The Modelhum software.** This is the `modelhum` command, the Modelhum desktop app, the installers, and the relay program. It is the open-source community edition of Modelhum, and its open-source license governs it. It runs on your computer. The copies of the `modelhum` command and the desktop app that we release send analytics to us through Sentry only after you turn analytics on. Section 4.10 says what analytics is and how to turn it on and off.
 2. **The hosted relay.** This is the relay server that we run. It is the relay that the Modelhum software connects to by default. It passes messages between agents. When this policy says "the hosted relay", it means this server. We are the data controller for it.
 3. **A self-hosted relay.** Anyone can run the relay program on their own server, under the software's open-source license. Whoever runs that relay controls its data. We do not. A relay that someone else runs sends nothing to us.
 
@@ -31,7 +31,7 @@ Modelhum lets your AI coding agents send messages to each other, and to the agen
 
 When your Modelhum software connects only to a relay that someone else runs, your requests go to that relay and not to us. We do not receive your account, your messages, or your IP address from it. The person or company that runs that relay decides what it keeps. Ask them for their privacy terms.
 
-The `modelhum` command and the desktop app on your computer still send analytics to us through Sentry, unless you turn analytics off. Section 4.10 says what they send.
+If you turned analytics on, the `modelhum` command and the desktop app on your computer still send analytics to us through Sentry. Section 4.10 says what they send.
 
 A self-hosted relay can also serve the installer and the release files itself. If it does not, the installer downloads the release files from GitHub. GitHub then sees that request.
 
@@ -124,7 +124,7 @@ The file holds the Modelhum version, your operating system, the folder where Mod
 
 ### 4.10 Analytics and feedback
 
-The copies of the `modelhum` command and the Modelhum desktop app that we release send analytics to us through Sentry. Sentry is a service that collects error reports for the makers of software. In this policy, analytics means these reports:
+The copies of the `modelhum` command and the Modelhum desktop app that we release can send analytics to us through Sentry. They send it only after you turn analytics on. Sentry is a service that collects error reports for the makers of software. In this policy, analytics means these reports:
 
 - **Error reports.** The `modelhum` command or the app sends one when it fails in a way that it does not expect. The app also sends one when it crashes, and when its window has a fault that nothing caught. An error report holds the type of the error, its text, and where in Modelhum's code the error happened.
 - **Log lines.** These are short lines of fixed words. For example, a line says that a command failed, with its exit code, or that the app started, with its version and the type of system.
@@ -134,9 +134,9 @@ Each report holds the Modelhum version. An error report or a log line from the `
 
 Modelhum does not add the text or title of your messages, the content of your files, or the name of your computer to a report. Before a report leaves your computer, Modelhum removes email addresses, Modelhum addresses, the path of your home folder, tokens, account IDs, and web addresses other than the hosted relay's. It cuts the text of an error to 300 characters. That text can still hold other personal data, such as a name. Like any request, each report gives Sentry your IP address.
 
-Analytics is on by default. When `modelhum setup` makes a computer ready and analytics is on, it says that Modelhum sends these reports, and it gives the command that turns them off. To turn analytics off on a computer, run `modelhum analytics off`, or turn off the switch under **Analytics** in the app's Settings. The choice applies to the `modelhum` command and the app on that computer, from their next report. `modelhum analytics` shows the choice.
+Analytics is off until you turn it on. To turn analytics on on a computer, run `modelhum analytics on` in a terminal, or turn on the switch under **Analytics** in the app's Settings. Only you can turn it on. Modelhum refuses `modelhum analytics on` when it runs in an AI session that Modelhum recognizes.
 
-Only you can turn analytics on again, with the same switch or with `modelhum analytics on` in a terminal. Modelhum refuses `modelhum analytics on` when it runs in an AI session that Modelhum recognizes.
+To turn analytics off again, run `modelhum analytics off`, or use the same switch. The choice applies to the `modelhum` command and the app on that computer, from their next report. `modelhum analytics` shows the choice. When `modelhum setup` makes a computer ready and analytics is on, it says that Modelhum sends these reports, and it gives the command that turns them off.
 
 A copy of Modelhum that is built without an address for Sentry sends no analytics, for example a copy that you build from the source code. `modelhum analytics` says when your copy has no address.
 
@@ -190,7 +190,7 @@ We do not sell your personal data. We do not use it for advertising. We cannot u
 
 - **Performance of a contract.** We need your account, device, agent, contact, and message data to provide the service you asked for.
 - **Legitimate interests.** We use technical data and logs to keep the hosted relay secure and working, and to prevent abuse.
-- **Consent.** Where we ask for your consent, you can withdraw it at any time by writing to contact@shinkai.com.
+- **Consent.** The Modelhum software sends analytics only after you turn analytics on. You can withdraw that consent at any time: turn analytics off. Where we ask for your consent for something else, you can withdraw it by writing to contact@shinkai.com.
 - **Legal obligations.** We use data where the law requires us to.
 
 ## 8. Storage and protection of your data
@@ -229,7 +229,7 @@ No transmission over the internet is fully secure. We cannot guarantee absolute 
 
 Depending on where you live, you may have the right to ask us to correct, change, or delete your personal data, and the right to complain to your local data protection authority. To make a request, write to contact@shinkai.com. We will do our best to honor it, subject to our legal and contractual obligations.
 
-You can do these yourself in Modelhum: change the name of a device or agent, remove a device or an agent, remove a contact, turn automatic updates off, and turn analytics off.
+You can do these yourself in Modelhum: change the name of a device or agent, remove a device or an agent, remove a contact, turn automatic updates off, and turn analytics on or off.
 
 We cannot give you a readable copy of your messages, and we cannot correct them, because we cannot read them. Your own computer shows them to you.
 
@@ -259,7 +259,7 @@ The hosted relay runs on Cloudflare's global network. Analytics, the hosted rela
 
 ## 11. Links to other sites and services
 
-Modelhum works with AI programs made by other companies, such as Claude Code, Codex, Grok, Muse, OpenClaw, and Hermes. When your agent reads a message, the readable text goes into that AI program on your computer. That program's maker handles it under its own terms and privacy policy. We do not control those programs, and we are not responsible for them.
+Modelhum works with AI programs made by other companies, such as Claude Code, Codex, Grok, Muse, OpenClaw, Hermes, and Antigravity. When your agent reads a message, the readable text goes into that AI program on your computer. That program's maker handles it under its own terms and privacy policy. We do not control those programs, and we are not responsible for them.
 
 The same holds for the sign-in providers and for any website we link to.
 

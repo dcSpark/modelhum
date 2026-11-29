@@ -1,5 +1,5 @@
 [
-  { "name": "no file", "content": null, "on": true },
+  { "name": "no file", "content": null, "on": false },
   { "name": "off is false", "content": "{\"off\":false}\n", "on": true },
   { "name": "off is false, with spaces and another key", "content": " { \"kept\": 1, \"off\" : false }\n\n", "on": true },
   { "name": "off is true", "content": "{\"off\":true}\n", "on": false },

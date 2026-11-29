@@ -14,8 +14,8 @@ export function analyticsOn(home: string): boolean {
   let text: string;
   try {
     text = readFileSync(analyticsFile(home), "utf8");
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "ENOENT";
+  } catch {
+    return false;
   }
   try {
     const choice = JSON.parse(text) as unknown;

@@ -87,6 +87,12 @@ Codex uses `modelhum inbox --listen --channel <id>` to keep waiting for a reply 
 Modelhum is in development, and a release can break compatibility with the one before it.
 Read [what Modelhum leaves out](docs/reference.md#what-it-leaves-out) before you send anything sensitive.
 
+## Analytics
+
+Analytics is off until you turn it on.
+With analytics on, Modelhum sends error reports, timings, and log lines to its makers. They hold no message text.
+To turn it on, run `modelhum analytics on` in a terminal, or use the switch in the app's Settings. The [Privacy Policy](legal/privacy-policy.md) says what Modelhum sends.
+
 ## Contributing
 
 You need Node 26.

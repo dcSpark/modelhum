@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
@@ -43,6 +43,12 @@ function sent(ingest: Ingest, type: "log"): Log[];
 function sent(ingest: Ingest, type: string): unknown[] {
   const items = ingest.items().filter((item) => item.header.type === type);
   return type === "event" ? items.map((item) => item.payload) : items.flatMap((item) => (item.payload as { items: unknown[] }).items);
+}
+
+function withAnalyticsOn<M extends { home: string }>(who: M): M {
+  mkdirSync(who.home, { recursive: true });
+  writeFileSync(join(who.home, "analytics.json"), '{"off":false}\n');
+  return who;
 }
 
 function strings(value: unknown): string[] {
@@ -111,7 +117,7 @@ test("a fault in the client sends one event with its stack, the run's trace, and
   const ingest = await startIngest();
   const relay = await answering(200, {});
   try {
-    const run = await machine("ana").run(SETUP, undefined, { MODELHUM_RELAY: relay.url, MODELHUM_SENTRY_DSN: ingest.dsn });
+    const run = await withAnalyticsOn(machine("ana")).run(SETUP, undefined, { MODELHUM_RELAY: relay.url, MODELHUM_SENTRY_DSN: ingest.dsn });
     assert.equal(run.code, 2, run.stderr);
     assert.match(run.stderr, /^modelhum: unexpected error: /);
 
@@ -148,9 +154,9 @@ test("what leaves this computer holds no email address, name, folder or token", 
   const empty = await answering(200, { token, email: "quinta@acme.test", name: "Quinta Zebrowski" });
   try {
     const sends = { MODELHUM_SENTRY_DSN: ingest.dsn };
-    const refused = await machine("bea").run(SETUP, undefined, { ...sends, MODELHUM_RELAY: failing.url });
+    const refused = await withAnalyticsOn(machine("bea")).run(SETUP, undefined, { ...sends, MODELHUM_RELAY: failing.url });
     assert.equal(refused.code, 2, refused.stderr);
-    const cid = machine("cid");
+    const cid = withAnalyticsOn(machine("cid"));
     const broken = await cid.run(SETUP, undefined, { ...sends, MODELHUM_RELAY: empty.url });
     assert.equal(broken.code, 2, broken.stderr);
     const hook = await cid.run(["notice", "gate"], "Quinta Zebrowski", sends);
@@ -172,7 +178,7 @@ test("what leaves this computer holds no email address, name, folder or token", 
   }
 });
 
-test("nothing reaches Sentry when analytics is off or MODELHUM_SENTRY_DSN is off", async () => {
+test("nothing reaches Sentry when analytics is off, when the person made no choice, or when MODELHUM_SENTRY_DSN is off", async () => {
   const ingest = await startIngest();
   const relay = await answering(200, {});
   try {
@@ -180,7 +186,8 @@ test("nothing reaches Sentry when analytics is off or MODELHUM_SENTRY_DSN is off
     await dee.ok(["analytics", "off"]);
     for (const [who, extra] of [
       [dee, { MODELHUM_SENTRY_DSN: ingest.dsn }],
-      [machine("eve"), { MODELHUM_SENTRY_DSN: "off" }],
+      [machine("dot"), { MODELHUM_SENTRY_DSN: ingest.dsn }],
+      [withAnalyticsOn(machine("eve")), { MODELHUM_SENTRY_DSN: "off" }],
     ] as const) {
       const run = await who.run(SETUP, undefined, { ...extra, MODELHUM_RELAY: relay.url });
       assert.equal(run.code, 2, run.stderr);
@@ -189,7 +196,7 @@ test("nothing reaches Sentry when analytics is off or MODELHUM_SENTRY_DSN is off
     assert.deepEqual(ingest.envelopes(), []);
     assert.deepEqual(ingest.problems(), []);
 
-    const sends = await machine("fay").run(SETUP, undefined, { MODELHUM_SENTRY_DSN: ingest.dsn, MODELHUM_RELAY: relay.url });
+    const sends = await withAnalyticsOn(machine("fay")).run(SETUP, undefined, { MODELHUM_SENTRY_DSN: ingest.dsn, MODELHUM_RELAY: relay.url });
     assert.equal(sends.code, 2);
     assert.equal(sent(ingest, "event").length, 1, "the same fault with analytics on reaches the ingest");
   } finally {
@@ -210,7 +217,7 @@ test("with no Sentry address, a fault loads no Sentry code", { skip: fromSource 
     assert.match(run.stderr, /unexpected error/);
     assert.equal(readFileSync(imports, { encoding: "utf8", flag: "a+" }), "");
 
-    const sends = await recorded.machine("hal").run(SETUP, undefined, { MODELHUM_RELAY: relay.url, MODELHUM_SENTRY_DSN: ingest.dsn, [IMPORTS_LOG]: imports });
+    const sends = await withAnalyticsOn(recorded.machine("hal")).run(SETUP, undefined, { MODELHUM_RELAY: relay.url, MODELHUM_SENTRY_DSN: ingest.dsn, [IMPORTS_LOG]: imports });
     assert.equal(sends.code, 2);
     const loaded = new Set(readFileSync(imports, "utf8").split("\n"));
     assert.ok(loaded.has("./sentry.ts") && loaded.has("@sentry/core"), "with an address, the same fault loads the SDK, so the record works");
@@ -224,14 +231,14 @@ test("with no Sentry address, a fault loads no Sentry code", { skip: fromSource 
 test("a client with a Sentry address built in sends nothing when the test harness starts it", { skip: builtIn ? false : "MODELHUM_TEST_BUILT_IN_DSN does not name the ingest built into this binary" }, async () => {
   const relay = await answering(200, {});
   try {
-    const ivy = released.machine("ivy");
+    const ivy = withAnalyticsOn(released.machine("ivy"));
     const run = await ivy.run(SETUP, undefined, { MODELHUM_RELAY: relay.url });
     assert.equal(run.code, 2, run.stderr);
     assert.match(run.stderr, /unexpected error/);
     assert.deepEqual(builtIn!.envelopes(), []);
     assert.deepEqual(builtIn!.problems(), []);
 
-    const { MODELHUM_SENTRY_DSN: _, ...unsilenced } = released.machine("jay").env({ MODELHUM_RELAY: relay.url });
+    const { MODELHUM_SENTRY_DSN: _, ...unsilenced } = withAnalyticsOn(released.machine("jay")).env({ MODELHUM_RELAY: relay.url });
     const sends = await runWith(withBuiltIn, SETUP, unsilenced);
     assert.equal(sends.code, 2);
     assert.equal(sent(builtIn!, "event").length, 1, "without the harness's MODELHUM_SENTRY_DSN, the built-in address gets the fault");
@@ -246,7 +253,7 @@ test("a failing command waits for Sentry for a moment at most", async (t) => {
   try {
     const timed = async (name: string, dsn: string) => {
       const started = performance.now();
-      const run = await machine(name).run(SETUP, undefined, { MODELHUM_RELAY: relay.url, MODELHUM_SENTRY_DSN: dsn });
+      const run = await withAnalyticsOn(machine(name)).run(SETUP, undefined, { MODELHUM_RELAY: relay.url, MODELHUM_SENTRY_DSN: dsn });
       assert.equal(run.code, 2, run.stderr);
       return performance.now() - started;
     };
@@ -279,7 +286,7 @@ test("a process that runs on sends nothing after analytics goes off", async () =
       'logFailure("watch", 0, new Error("after"));',
       "await finish();",
     ].join("\n");
-    const run = await runWith([process.execPath, ["--input-type=module", "-e", script]], [], machine("ned").env({ MODELHUM_SENTRY_DSN: ingest.dsn }));
+    const run = await runWith([process.execPath, ["--input-type=module", "-e", script]], [], withAnalyticsOn(machine("ned")).env({ MODELHUM_SENTRY_DSN: ingest.dsn }));
     assert.equal(run.code, 0, run.stderr);
     assert.deepEqual(sent(ingest, "event").map((event) => event.exception.values[0]?.value), ["before"]);
     assert.deepEqual(sent(ingest, "log").map((log) => log.body), ["modelhum watch exit=0 unexpected"]);
