@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { generateDeviceKeys, fromB64, toB64, sha256Hex } from "@handoff/protocol";
+import { generateDeviceKeys, fromB64, toB64, sha256Hex } from "@modelhum/protocol";
 import { openDb } from "./db.ts";
 import { dirMailer } from "./mail.ts";
 import { createRelay } from "./relay.ts";
@@ -21,7 +21,7 @@ function loadKey(path: string): ResponseKey {
   return { id: sha256Hex(publicKey).slice(0, 16), publicKey, secretKey: fromB64(raw.secretKey) };
 }
 
-const key = loadKey(env("HANDOFF_RELAY_KEY_FILE"));
-const { server } = createRelay({ db: openDb(env("HANDOFF_DB")), key, mail: dirMailer(env("HANDOFF_DEV_MAIL_DIR")) });
-const port = Number(env("HANDOFF_PORT", "8080"));
+const key = loadKey(env("MODELHUM_RELAY_KEY_FILE"));
+const { server } = createRelay({ db: openDb(env("MODELHUM_DB")), key, mail: dirMailer(env("MODELHUM_DEV_MAIL_DIR")) });
+const port = Number(env("MODELHUM_PORT", "8080"));
 server.listen(port, () => console.log(`relay listening on ${port}, response key ${toB64(key.publicKey)}`));

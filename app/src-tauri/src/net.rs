@@ -36,7 +36,7 @@ pub(crate) fn client() -> &'static reqwest::Client {
             .timeout(Duration::from_secs(20))
             // An answer that sends the app elsewhere is not followed: a token goes only where it was meant to.
             .redirect(reqwest::redirect::Policy::none())
-            .user_agent(format!("Handoff/{}", place::version()))
+            .user_agent(format!("Modelhum/{}", place::version()))
             .build()
             .expect("an HTTP client with these settings can always be made")
     })
@@ -111,10 +111,10 @@ fn held() -> &'static Mutex<HashMap<String, Option<String>>> {
 }
 
 /// Where the keychain keeps a token. A developer can name another place for a build with
-/// HANDOFF_KEYCHAIN_SERVICE: on macOS a keychain entry belongs to the program that made it, and
+/// MODELHUM_KEYCHAIN_SERVICE: on macOS a keychain entry belongs to the program that made it, and
 /// a build that is signed locally is a new program each time.
 fn kept(host: &str) -> Result<keyring::Entry, keyring::Error> {
-    let service = place::variable("HANDOFF_KEYCHAIN_SERVICE").unwrap_or_else(|| place::IDENTIFIER.to_string());
+    let service = place::variable("MODELHUM_KEYCHAIN_SERVICE").unwrap_or_else(|| place::IDENTIFIER.to_string());
     keyring::Entry::new(&service, &format!("clerk-client:{host}"))
 }
 

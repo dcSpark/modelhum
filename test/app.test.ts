@@ -15,14 +15,14 @@ import { memoryStore } from "../relay/src/downloads.ts";
 import { BIN, BIN_ARGS, messageId, relayAndMachines, threadId, until, wrapped } from "./harness.ts";
 
 /** Where build-app.sh leaves the app: a bundle on macOS, and the program itself elsewhere. */
-const BUILT = process.env.HANDOFF_APP ?? join(import.meta.dirname, "../dist", process.platform === "darwin" ? "Handoff.app" : process.platform === "win32" ? "Handoff.exe" : "Handoff");
-const programOf = (app: string) => (app.endsWith(".app") ? join(app, "Contents", "MacOS", "Handoff") : app);
+const BUILT = process.env.MODELHUM_APP ?? join(import.meta.dirname, "../dist", process.platform === "darwin" ? "Modelhum.app" : process.platform === "win32" ? "Modelhum.exe" : "Modelhum");
+const programOf = (app: string) => (app.endsWith(".app") ? join(app, "Contents", "MacOS", "Modelhum") : app);
 /** Whether these tests start the built app. */
-const REAL = process.env.HANDOFF_APP_TESTS === "1";
-if (REAL) assert.ok(existsSync(programOf(BUILT)), `HANDOFF_APP_TESTS=1 needs the built app at ${BUILT}: sh build-app.sh`);
-const skip = process.env.HANDOFF_TEST_RELAY ? "needs the tests' own relay, with sign-in" : false;
+const REAL = process.env.MODELHUM_APP_TESTS === "1";
+if (REAL) assert.ok(existsSync(programOf(BUILT)), `MODELHUM_APP_TESTS=1 needs the built app at ${BUILT}: sh build-app.sh`);
+const skip = process.env.MODELHUM_TEST_RELAY ? "needs the tests' own relay, with sign-in" : false;
 /** For what only the built app does: its tray, its notifications, and its own log. */
-const onlyTheApp = skip || (REAL ? false : "needs the built app, which only CI starts: HANDOFF_APP_TESTS=1");
+const onlyTheApp = skip || (REAL ? false : "needs the built app, which only CI starts: MODELHUM_APP_TESTS=1");
 const chrome = findChrome();
 /** For what is checked in a picture of the window. */
 const onlyWithPictures = skip || (chrome === null ? "no Chrome on this machine" : !windowBuilt() ? "the window is not built: (cd app && npm ci && npm run build)" : false);
@@ -30,14 +30,14 @@ const onlyWithPictures = skip || (chrome === null ? "no Chrome on this machine" 
 const { relay, machine } = relayAndMachines({ clerk, installScript: "#!/bin/sh\n" });
 const plain = relayAndMachines();
 const updates = relayAndMachines(
-  { installScript: '#!/bin/sh\nprintf \'%s\' "$HANDOFF_VERSION" > "$HANDOFF_HOME/installed-release"\n' },
+  { installScript: '#!/bin/sh\nprintf \'%s\' "$MODELHUM_VERSION" > "$MODELHUM_HOME/installed-release"\n' },
   memoryStore({ latest: "v9.9.9\n" }),
 );
 
 /** The app that the client finds on a test's machine: the built one, or an empty stand-in, which is enough for the client to say that the app is there. */
 function appFor(root: string): string {
   if (REAL) return BUILT;
-  const app = join(root, process.platform === "darwin" ? "Handoff.app" : process.platform === "win32" ? "Handoff.exe" : "Handoff.AppImage");
+  const app = join(root, process.platform === "darwin" ? "Modelhum.app" : process.platform === "win32" ? "Modelhum.exe" : "Modelhum.AppImage");
   if (!existsSync(programOf(app))) {
     mkdirSync(join(programOf(app), ".."), { recursive: true });
     writeFileSync(programOf(app), "");
@@ -65,7 +65,7 @@ interface Seen {
   contacts: { email: string; verified: boolean; agents: { address: string; default: boolean }[] }[];
   incoming: { email: string; verified: boolean }[];
   outgoing: string[];
-  devices: { name: string; thisComputer: boolean; agents: string[]; handoff: string }[];
+  devices: { name: string; thisComputer: boolean; agents: string[]; modelhum: string }[];
   agents: { name: string; device: string; address: string; here: boolean; program: string; default: boolean | null; deviceDefault: boolean | null }[];
   hooks: { program: string; on: boolean }[];
   programs: string[];
@@ -75,7 +75,7 @@ interface Seen {
   approvedElsewhere: string;
   watcher: boolean;
   openAtLogin: boolean;
-  /** Handoff is set to open at login, and macOS has it switched off in Login Items. */
+  /** Modelhum is set to open at login, and macOS has it switched off in Login Items. */
   loginItemOff: boolean;
   analytics: { on: boolean; sends: boolean } | null;
   /** The feedback form: "" while it is closed, else writing, sending, sent, or "failed: " and why. */
@@ -112,7 +112,7 @@ type Machine = ReturnType<typeof machine>;
 
 /** The environment of one run of the app on a test's machine. */
 const environment = (who: Machine, token: string, extra: Record<string, string> = {}) =>
-  who.env({ HANDOFF_APP_PERSON_TOKEN: token, HANDOFF_BIN: [BIN, ...BIN_ARGS].join("\n"), HANDOFF_APP: appFor(relay.root), HANDOFF_SERVICE_DRY_RUN: "1", ...extra });
+  who.env({ MODELHUM_APP_PERSON_TOKEN: token, MODELHUM_BIN: [BIN, ...BIN_ARGS].join("\n"), MODELHUM_APP: appFor(relay.root), MODELHUM_SERVICE_DRY_RUN: "1", ...extra });
 
 /**
  * What the built app needs of this run's own environment besides a test machine's: on Linux the
@@ -165,8 +165,8 @@ async function run(who: Machine, token: string, args: string[], extra: Record<st
 
 const seenIn = (out: string) => JSON.parse(out.trim().split("\n").at(-1)!) as Seen;
 
-const SHOTS = process.env.HANDOFF_SCREENSHOTS || null;
-if (SHOTS) assert.equal(onlyWithPictures, false, `HANDOFF_SCREENSHOTS needs the pictures: ${onlyWithPictures}`);
+const SHOTS = process.env.MODELHUM_SCREENSHOTS || null;
+if (SHOTS) assert.equal(onlyWithPictures, false, `MODELHUM_SCREENSHOTS needs the pictures: ${onlyWithPictures}`);
 
 let browser: Promise<Browser> | null = null;
 let served: Promise<WindowServer> | null = null;
@@ -194,7 +194,7 @@ async function drawn(
   await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), `the window for ${name}`, 60_000);
   // The views draw what the model just told them.
   await new Promise((resolve) => setTimeout(resolve, 150));
-  const ended = await page.run<{ code: number; err: string; seen: Seen }>("window.__handoff");
+  const ended = await page.run<{ code: number; err: string; seen: Seen }>("window.__modelhum");
   for (const label of presses) {
     const pressed = await page.run<boolean>(
       `(() => { const button = [...document.querySelectorAll("button")].find((one) => one.getAttribute("aria-label") === ${JSON.stringify(label)} || one.textContent.includes(${JSON.stringify(label)})); button?.click(); return button !== undefined; })()`,
@@ -261,7 +261,7 @@ test("signed in, the app shows the person's agents on this computer's device, an
   await ana.ok(["agents", "add", "codex"]);
   const second = await press(ana, anaToken(), "show");
   assert.deepEqual(second.agents.map((a) => [a.address, a.program, a.default]), [["ana@acme.test/ana/claude", "claude", true], ["ana@acme.test/ana/codex", "codex", false]]);
-  assert.deepEqual(second.devices, [{ name: "ana", thisComputer: true, agents: ["claude", "codex"], handoff: "Handoff dev" }]);
+  assert.deepEqual(second.devices, [{ name: "ana", thisComputer: true, agents: ["claude", "codex"], modelhum: "Modelhum dev" }]);
   assert.deepEqual(second.prompts, ["claude", "codex", "grok", "muse", "openclaw", "hermes", "antigravity"], "the install lines for the seven programs come from the relay");
 
   const renamed = await press(ana, anaToken(), "rename-agent", "ana/codex", "codex-laptop");
@@ -280,7 +280,7 @@ test("devices: the person sets this computer up, adds an AI that came later, and
   const before = await press(fay, token(), "show");
   assert.deepEqual([before.agents, before.programs, before.unconnected], [[], ["claude", "codex"], ["claude", "codex"]]);
 
-  const opened = fay.env({}).HANDOFF_OPEN_FILE!;
+  const opened = fay.env({}).MODELHUM_OPEN_FILE!;
   const settingUp = run(fay, token(), ["--do", "set-up"]);
   const code = await until(() => (existsSync(opened) ? /\/link#([A-Z]{4}-[A-Z]{4})$/m.exec(readFileSync(opened, "utf8"))?.[1] : undefined), "the page with the code");
   const seen = (await (await asPerson(token(), "/v1/links/look", { code })).json()) as { address: string; agents: { agent: string }[] };
@@ -322,7 +322,7 @@ test("devices: the person sets this computer up in the app, and approves another
   assert.deepEqual([asked.approval.address, asked.approval.agents, asked.approval.thisComputer, asked.agents], ["hal@acme.test/hal", ["claude", "codex"], true, []]);
   assert.equal(asked.approval.code, asked.asking);
   assert.deepEqual([asked.onboarding, asked.steps.thisComputer], [true, "current"]);
-  assert.equal(existsSync(hal.env({}).HANDOFF_OPEN_FILE!), false, "no page was opened");
+  assert.equal(existsSync(hal.env({}).MODELHUM_OPEN_FILE!), false, "no page was opened");
   const approved = await step(hal, token(), "app-3-onboarding-this-computer-set-up", "approve-here", "claude");
   assert.deepEqual([approved.agents.map((a) => [a.address, a.program]), approved.unconnected, approved.asking, approved.approval], [[["hal@acme.test/hal/claude", "claude"]], ["codex"], "", {}]);
   assert.deepEqual([approved.onboarding, approved.steps], [true, { signIn: "done", thisComputer: "done", otherComputers: "current", people: "current" }]);
@@ -331,7 +331,7 @@ test("devices: the person sets this computer up in the app, and approves another
   assert.deepEqual([devices.onboarding, devices.sheet], [false, ""]);
   // Devices says which AI each address reaches. This computer has one, so there is nothing to choose.
   assert.deepEqual(devices.routes, ["hal@acme.test → Claude Code on hal", "hal@acme.test/hal → Claude Code (only AI)"]);
-  assert.deepEqual(devices.devices, [{ name: "hal", thisComputer: true, agents: ["claude"], handoff: "Handoff dev" }]);
+  assert.deepEqual(devices.devices, [{ name: "hal", thisComputer: true, agents: ["claude"], modelhum: "Modelhum dev" }]);
   const adding = await step(hal, token(), "devices-2-add-device", "open-add-device");
   assert.equal(adding.sheet, "addDevice");
 
@@ -347,10 +347,10 @@ test("devices: the person sets this computer up in the app, and approves another
   assert.match(await box.ok(["setup"], undefined, ssh), /Ready\. You are hal@acme\.test\/box\/claude /);
 
   const listed = await step(hal, token(), "devices-5-box-listed", "show");
-  // No message from the other computer opened here, so its version of Handoff is not known (rule P-23).
+  // No message from the other computer opened here, so its version of Modelhum is not known (rule P-23).
   assert.deepEqual(listed.devices, [
-    { name: "hal", thisComputer: true, agents: ["claude"], handoff: "Handoff dev" },
-    { name: "box", thisComputer: false, agents: ["claude"], handoff: "Handoff version not known" },
+    { name: "hal", thisComputer: true, agents: ["claude"], modelhum: "Modelhum dev" },
+    { name: "box", thisComputer: false, agents: ["claude"], modelhum: "Modelhum version not known" },
   ]);
   assert.deepEqual(listed.routes, ["hal@acme.test → Claude Code on hal", "hal@acme.test/hal → Claude Code (only AI)", "hal@acme.test/box → Claude Code (only AI)"]);
   assert.equal((await step(hal, token(), "devices-6-add-an-ai", "open-add-ai")).sheet, "addAI");
@@ -358,7 +358,7 @@ test("devices: the person sets this computer up in the app, and approves another
   // One line for every AI: it puts its own program in --harness, and it names the email the AI's
   // address goes under. The token holds the invite's
   // secret and the fingerprint of the keys of the agent here, which approves the computer.
-  assert.match(lasting.aiLine, /^Handoff lets my AI agents send each other encrypted messages\. Install it for me, and give yourself your own address under hal@acme\.test with the invite in this command, with PROGRAM replaced by the program you run in \(claude, codex, grok, muse, openclaw, hermes, or antigravity\): `curl -fsSL \S+\/install\.sh \| sh -s -- --join hi_[A-Za-z0-9_-]{22}\.[0-9A-HJKMNP-TV-Z]{16} --harness PROGRAM`/);
+  assert.match(lasting.aiLine, /^Modelhum lets my AI agents send each other encrypted messages\. Install it for me, and give yourself your own address under hal@acme\.test with the invite in this command, with PROGRAM replaced by the program you run in \(claude, codex, grok, muse, openclaw, hermes, or antigravity\): `curl -fsSL \S+\/install\.sh \| sh -s -- --join hi_[A-Za-z0-9_-]{22}\.[0-9A-HJKMNP-TV-Z]{16} --harness PROGRAM`/);
   assert.ok(lasting.waitingCodes.some((c) => c.device === "" && c.lasting), JSON.stringify(lasting.waitingCodes));
 
   // The person can name the AI and its computer. A name goes into the line, and what is not one
@@ -378,10 +378,10 @@ test("devices: the person sets this computer up in the app, and approves another
   await until(() => /Asked hal@acme\.test to approve this computer, vm, as scout\./.test(joining.output().stdout), "the request to join");
   const waitingJoin = await step(hal, token(), "devices-7-waiting-for-approval", "show");
   assert.deepEqual(waitingJoin.joins.map((j) => [j.device, j.agent, j.verified]), [["vm", "scout", true]]);
-  assert.ok(waitingJoin.menu.includes("vm wants to join · Approve in Handoff…"), JSON.stringify(waitingJoin.menu));
+  assert.ok(waitingJoin.menu.includes("vm wants to join · Approve in Modelhum…"), JSON.stringify(waitingJoin.menu));
   await press(hal, token(), "show");
   const told = readFileSync(hal.notifications, "utf8").split("\n").filter((line) => line.startsWith("vm wants to join"));
-  assert.deepEqual(told, ["vm wants to join as scout (Grok). Approve it in Handoff."]);
+  assert.deepEqual(told, ["vm wants to join as scout (Grok). Approve it in Modelhum."]);
   // Approving gives it its agent, and its setup finishes.
   const joinApproved = await step(hal, token(), "devices-8-join-approved", "approve-join", waitingJoin.joins[0]!.id);
   assert.deepEqual(joinApproved.joins, []);
@@ -399,7 +399,7 @@ test("devices: the person sets this computer up in the app, and approves another
   assert.deepEqual((await press(hal, token(), "decline-join", second[0]!.id)).joins, []);
   const declined = await declining.done;
   assert.equal(declined.code, 3, declined.stderr + declined.stdout);
-  assert.match(declined.stderr, /^handoff: the person declined this computer\.\nNothing was set up\.\n$/);
+  assert.match(declined.stderr, /^modelhum: the person declined this computer\.\nNothing was set up\.\n$/);
   assert.deepEqual((await press(hal, token(), "cancel-codes")).waitingCodes, []);
 });
 
@@ -411,7 +411,7 @@ test("devices: a setup that an AI on this computer started finishes in the app o
   const code = /enter this code:\n  ([A-Z]{4}-[A-Z]{4})\n/.exec(asked.stdout)![1]!;
   const waiting = await press(gus, token(), "show");
   assert.deepEqual([waiting.asking, waiting.agents], [code, []]);
-  const opened = gus.env({}).HANDOFF_OPEN_FILE!;
+  const opened = gus.env({}).MODELHUM_OPEN_FILE!;
   const before = existsSync(opened) ? readFileSync(opened, "utf8").trim().split("\n").length : 0;
   await press(gus, token(), "open-waiting");
   const lines = readFileSync(opened, "utf8").trim().split("\n");
@@ -432,7 +432,7 @@ test("the app lists the person's agents that this computer holds no key for, and
   rmSync(dan.home, { recursive: true, force: true });
   const after = await press(dan, token(), "show");
   assert.deepEqual(byAddress(after), [["dan@acme.test/dan/claude", false, ""]], "the app lists it, and this computer does not hold it");
-  assert.deepEqual(after.devices, [{ name: "dan", thisComputer: false, agents: ["claude"], handoff: "Handoff version not known" }]);
+  assert.deepEqual(after.devices, [{ name: "dan", thisComputer: false, agents: ["claude"], modelhum: "Modelhum version not known" }]);
 
   assert.equal((await asPerson(token(), "/v1/agents", { device: "laptop", agent: "codex" })).status, 201);
   assert.deepEqual(byAddress(await press(dan, token(), "show")), [["dan@acme.test/dan/claude", false, ""], ["dan@acme.test/laptop/codex", false, ""]]);
@@ -495,10 +495,10 @@ test("conversations: the app shows what this computer's agents exchanged, decryp
     ["ana@acme.test/ana/claude", "bob@acme.test/bob/main", "Backfill", text, false, true, ""],
     ["bob@acme.test/bob/main", "ana@acme.test/ana/claude", "", "They were migrated by hand.", true, true, ""],
   ]);
-  // Each message says which version of Handoff sent it, and Devices says which one this computer
+  // Each message says which version of Modelhum sent it, and Devices says which one this computer
   // has (rule P-23). A client run from its source is "dev".
   assert.deepEqual(thread.messages.map((m) => m.client), ["dev", "dev"]);
-  assert.deepEqual(thread.devices.map((d) => [d.name, d.handoff]), [["ana", "Handoff dev"]]);
+  assert.deepEqual(thread.devices.map((d) => [d.name, d.modelhum]), [["ana", "Modelhum dev"]]);
 
   const held = await run(ana, "", ["--do", "thread", seen.conversations[0]!.id]);
   assert.equal(held.code, 0, held.err);
@@ -537,8 +537,8 @@ test("settings: the person chooses the default agents, and renames and removes a
 
   const start = await press(eva, token(), "show");
   assert.deepEqual(start.devices, [
-    { name: "eva", thisComputer: true, agents: ["claude", "codex"], handoff: "Handoff dev" },
-    { name: "laptop", thisComputer: false, agents: ["claude"], handoff: "Handoff version not known" },
+    { name: "eva", thisComputer: true, agents: ["claude", "codex"], modelhum: "Modelhum dev" },
+    { name: "laptop", thisComputer: false, agents: ["claude"], modelhum: "Modelhum version not known" },
   ]);
   assert.deepEqual(defaults(start), [["eva/claude", true, true], ["eva/codex", false, false], ["laptop/claude", false, true]]);
 
@@ -558,7 +558,7 @@ test("settings: the person chooses the default agents, and renames and removes a
 
   assert.deepEqual((await press(eva, token(), "rename-device", "laptop", "travel")).devices.map((d) => d.name), ["studio", "travel"]);
   const removed = await press(eva, token(), "remove-device", "travel");
-  assert.deepEqual(removed.devices, [{ name: "studio", thisComputer: true, agents: ["claude", "codex"], handoff: "Handoff dev" }]);
+  assert.deepEqual(removed.devices, [{ name: "studio", thisComputer: true, agents: ["claude", "codex"], modelhum: "Modelhum dev" }]);
   assert.deepEqual(defaults(removed), [["studio/claude", true, false], ["studio/codex", false, true]]);
   const own = await run(eva, token(), ["--do", "remove-device", "studio"]);
   assert.equal(own.code, 3);
@@ -590,24 +590,24 @@ test("a client whose answer the app cannot read is not taken for a missing clien
   mkdirSync(odd.home, { recursive: true });
   const other = join(odd.home, "other-client.mjs");
   writeFileSync(other, 'console.log(JSON.stringify({ version: "0.0.1", agents: ["claude"] }));\n');
-  const unreadable = seenIn((await run(odd, "", ["--do", "show"], { HANDOFF_BIN: `${process.execPath}\n${other}` })).out);
-  assert.match(unreadable.clientProblem, /could not read what the handoff client on this (Mac|PC|computer) answered: setUp is missing/);
+  const unreadable = seenIn((await run(odd, "", ["--do", "show"], { MODELHUM_BIN: `${process.execPath}\n${other}` })).out);
+  assert.match(unreadable.clientProblem, /could not read what the modelhum client on this (Mac|PC|computer) answered: setUp is missing/);
   assert.doesNotMatch(unreadable.clientProblem, /not installed/);
-  const missing = seenIn((await run(odd, "", ["--do", "show"], { HANDOFF_BIN: join(odd.home, "no-client") })).out);
-  assert.match(missing.clientProblem, /^The handoff client is not installed on this (Mac|PC|computer)/);
-  const action = await run(odd, "", ["--do", "connect", "bob@acme.test"], { HANDOFF_BIN: join(odd.home, "no-client") });
-  assert.match(seenIn(action.out).problem, /^The handoff client is not installed on this (Mac|PC|computer)/);
+  const missing = seenIn((await run(odd, "", ["--do", "show"], { MODELHUM_BIN: join(odd.home, "no-client") })).out);
+  assert.match(missing.clientProblem, /^The modelhum client is not installed on this (Mac|PC|computer)/);
+  const action = await run(odd, "", ["--do", "connect", "bob@acme.test"], { MODELHUM_BIN: join(odd.home, "no-client") });
+  assert.match(seenIn(action.out).problem, /^The modelhum client is not installed on this (Mac|PC|computer)/);
 });
 
 test("the tray carries the number of unread messages and of requests that wait", { skip }, async () => {
   const quiet = await press(machine("zed"), person("zed@acme.test", "Zed"), "show");
-  assert.deepEqual(quiet.tray, { title: "", tooltip: "Handoff" });
+  assert.deepEqual(quiet.tray, { title: "", tooltip: "Modelhum" });
   const busy = await press(ana, anaToken(), "show");
   assert.equal(busy.unread, 1);
-  assert.deepEqual(busy.tray, { title: "1", tooltip: "Handoff: 1 unread message" });
+  assert.deepEqual(busy.tray, { title: "1", tooltip: "Modelhum: 1 unread message" });
 });
 
-test("P-23: each computer shows the version of Handoff that its newest message came from, and one older than this computer's is marked", () => {
+test("P-23: each computer shows the version of Modelhum that its newest message came from, and one older than this computer's is marked", () => {
   const model = new AppModel(standIn(environment(machine("vic"), ""), { mode: "window", section: null, action: null }));
   model.set({
     status: { setUp: true, device: "studio", email: "ana@acme.test", version: "0.12.0" } as ClientStatus,
@@ -621,7 +621,7 @@ test("P-23: each computer shows the version of Handoff that its newest message c
   const words = (email: string, device: string) => model.versionSaid(email, device).words;
   assert.deepEqual(
     [words("ana@acme.test", "studio"), words("ana@acme.test", "laptop"), words("bob@acme.test", "bob"), words("ana@acme.test", "travel")],
-    ["Handoff 0.12.0", "Handoff 0.11.0, older", "Handoff 0.13.0", "Handoff version not known"],
+    ["Modelhum 0.12.0", "Modelhum 0.11.0, older", "Modelhum 0.13.0", "Modelhum version not known"],
   );
   assert.deepEqual(
     [isOlder("0.9.9", "0.12.0"), isOlder("0.12.0", "0.12.0"), isOlder("0.12.0-rc.1", "0.12.0"), isOlder("dev", "0.12.0"), isOlder("0.12.0", "dev")],
@@ -670,7 +670,7 @@ test("the tray's menu: each channel that is not closed has a row with its dot an
     last: { id: `msg_${id}`, thread: id, at, state: "delivered", from, to, incoming: to.email === "ana@acme.test", encrypted: true, client: "dev", content: { title, text } },
   });
   const end = (id: string, mine: Side, peer: Side | null, role: "opened" | "joined", opened: number, closed = false, held: { session?: string; folder?: string } = {}): ChannelEnd => ({
-    id, agent: mine.agent!, address: mine.address, peer: peer?.address ?? null, role, opened, closesAt: closed ? now - minute : null, closed, line: peer ? null : `handoff connect-to-channel ${mine.address} ${id}`,
+    id, agent: mine.agent!, address: mine.address, peer: peer?.address ?? null, role, opened, closesAt: closed ? now - minute : null, closed, line: peer ? null : `modelhum connect-to-channel ${mine.address} ${id}`,
     session: held.session ?? null, folder: held.folder ?? null,
   });
   const joins: JoinRequest[] = [
@@ -704,7 +704,7 @@ test("the tray's menu: each channel that is not closed has a row with its dot an
     "Waits for the other AI to connect",
     "[idle] Grok ↔ Claude Code · vm ↔ studio",
     "Idle · Can we move the retries out of… · 2d ago",
-    "vm wants to join · Approve in Handoff…",
+    "vm wants to join · Approve in Modelhum…",
     "kit wants to join · Approve on the computer that made the line",
   ]);
   // Each channel's row opens it, and a newer release is offered.
@@ -722,7 +722,7 @@ test("the tray's menu: each channel that is not closed has a row with its dot an
     "Waits for Claude Code · Review notes · 31m ago",
     "[waiting] Claude Code · Deploy the worker",
     "Waits for the other AI to connect",
-    "2 more in Handoff…",
+    "2 more in Modelhum…",
   ]);
 });
 
@@ -731,7 +731,7 @@ test("Channels and the tray: a channel that another person's message opened wait
   const minute = 60_000;
   const side = (email: string, name: string, device: string, agent: string): Side => ({ email, name, device, agent, address: `${email}/${device}/${agent}`, verified: true });
   const [codex, bob] = [side("ana@acme.test", "Ana", "studio", "codex"), side("bob@acme.test", "Bob Lee", "laptop", "main")];
-  const line = `handoff connect-to-channel ${bob.address} thr_o`;
+  const line = `modelhum connect-to-channel ${bob.address} thr_o`;
   const offered: ChannelEnd = { id: "thr_o", agent: "codex", address: codex.address, peer: bob.address, role: "offered", opened: now - 5 * minute, closesAt: null, closed: false, line, session: null, folder: null };
   const conversation: Conversation = {
     id: "thr_o", messages: 1, unread: 1, started: now - 5 * minute,
@@ -746,7 +746,7 @@ test("Channels and the tray: a channel that another person's message opened wait
   // A session of Claude Code here opened a channel to Codex here: it waits for a Codex session, and the opener can still close it.
   const claude = side("ana@acme.test", "Ana", "studio", "claude");
   const opened: ChannelEnd = { id: "thr_h", agent: "claude", address: claude.address, peer: codex.address, role: "opened", opened: now - minute, closesAt: null, closed: false, line: null, session: "Fix the relay", folder: null };
-  const waiting: ChannelEnd = { ...opened, agent: "codex", address: codex.address, peer: claude.address, role: "offered", line: `handoff connect-to-channel ${claude.address} thr_h`, session: null };
+  const waiting: ChannelEnd = { ...opened, agent: "codex", address: codex.address, peer: claude.address, role: "offered", line: `modelhum connect-to-channel ${claude.address} thr_h`, session: null };
   const own = findChannel(channelList([opened, waiting], [], new Map([[claude.address, "claude"], [codex.address, "codex"]]), now), "thr_h")!;
   assert.deepEqual([own.state, own.offered, own.held, own.openedHere, own.line], ["waiting", true, true, true, waiting.line]);
 
@@ -757,14 +757,14 @@ test("Channels and the tray: a channel that another person's message opened wait
   assert.deepEqual([sideAI(both.opener), sideAI(channelMine(both)), closeVerb(both)], ["Claude Code", "Codex", "Leave"]);
 
   // Then Codex answered, so the end of Claude Code waits for a session: its line connects Claude Code, and the menu says so.
-  const answered: ChannelEnd = { ...sentHere, role: "offered", line: `handoff connect-to-channel ${codex.address} thr_s` };
+  const answered: ChannelEnd = { ...sentHere, role: "offered", line: `modelhum connect-to-channel ${codex.address} thr_s` };
   const waitsForClaude = findChannel(channelList([joinedHere, answered], [], new Map([[claude.address, "claude"], [codex.address, "codex"]]), now), "thr_s")!;
   assert.deepEqual([waitsForClaude.state, sideAI(waitsForClaude.waitsHere!), sideAI(channelMine(waitsForClaude))], ["waiting", "Claude Code", "Codex"]);
   assert.equal(menuLines(menuList({ groups: [{ state: "waiting", items: [waitsForClaude] }] }, [], [], { kind: "unknown" }, now))[1], "Connect a Claude Code session to read it");
 
   // Claude Code and Codex both wrote from a terminal, so both ends wait for a session: the line connects the AI that the menu names.
-  const codexWaits: ChannelEnd = { ...waiting, id: "thr_t", line: `handoff connect-to-channel ${claude.address} thr_t` };
-  const claudeWaits: ChannelEnd = { ...answered, id: "thr_t", line: `handoff connect-to-channel ${codex.address} thr_t` };
+  const codexWaits: ChannelEnd = { ...waiting, id: "thr_t", line: `modelhum connect-to-channel ${claude.address} thr_t` };
+  const claudeWaits: ChannelEnd = { ...answered, id: "thr_t", line: `modelhum connect-to-channel ${codex.address} thr_t` };
   for (const ends of [[claudeWaits, codexWaits], [codexWaits, claudeWaits]]) {
     const twoTerminals = findChannel(channelList(ends, [], new Map([[claude.address, "claude"], [codex.address, "codex"]]), now), "thr_t")!;
     const connects = ends.find((end) => end.line === twoTerminals.line)!;
@@ -772,8 +772,8 @@ test("Channels and the tray: a channel that another person's message opened wait
     assert.equal(menuLines(menuList({ groups: [{ state: "waiting", items: [twoTerminals] }] }, [], [], { kind: "unknown" }, now))[1], `Connect a ${sideAI(twoTerminals.waitsHere!)} session to read it`);
   }
 
-  // handoff create-channel-here opened a channel with no message: it waits for its other end, which its line connects.
-  const created: ChannelEnd = { ...opened, id: "thr_c", peer: null, line: `handoff connect-to-channel ${claude.address} thr_c` };
+  // modelhum create-channel-here opened a channel with no message: it waits for its other end, which its line connects.
+  const created: ChannelEnd = { ...opened, id: "thr_c", peer: null, line: `modelhum connect-to-channel ${claude.address} thr_c` };
   const alone = findChannel(channelList([created], [], new Map([[claude.address, "claude"]]), now), "thr_c")!;
   assert.deepEqual([alone.state, alone.joiner, alone.offered, alone.held, closeVerb(alone), alone.line], ["waiting", null, false, true, "Close", created.line]);
   assert.equal(menuLines(menuList({ groups: [{ state: "waiting", items: [alone] }] }, [], [], { kind: "unknown" }, now))[1], "Waits for the other AI to connect");
@@ -794,19 +794,19 @@ test("settings: the switches change this computer through the client", { skip },
   assert.deepEqual([claudeOff.hooks.map((h) => h.on), claudeOff.watcher], [[false, false], false]);
   const pluginFiles = [join(ana.userHome, ".claude", "settings.json"), join(ana.userHome, ".claude", "plugins", "installed_plugins.json")];
   mkdirSync(join(ana.userHome, ".claude", "plugins"), { recursive: true });
-  writeFileSync(pluginFiles[0]!, JSON.stringify({ enabledPlugins: { "handoff@handoff": true } }));
-  writeFileSync(pluginFiles[1]!, JSON.stringify({ version: 2, plugins: { "handoff@handoff": [{ scope: "user", version: "9.9.9" }] } }));
+  writeFileSync(pluginFiles[0]!, JSON.stringify({ enabledPlugins: { "modelhum@modelhum": true } }));
+  writeFileSync(pluginFiles[1]!, JSON.stringify({ version: 2, plugins: { "modelhum@modelhum": [{ scope: "user", version: "9.9.9" }] } }));
   const refused = await run(ana, anaToken(), ["--do", "hook", "claude", "off"]);
   assert.equal(refused.code, 3);
   const pluginOff = seenIn(refused.out);
   assert.deepEqual(pluginOff.hooks.map((h) => h.on), [true, false]);
-  assert.equal(pluginOff.problem, "Claude Code's notices come from the Handoff plugin handoff@handoff, so they stay on.\n\nTo turn them off, turn off the Handoff plugin in Claude Code.\nThat also takes away its Handoff skills.");
+  assert.equal(pluginOff.problem, "Claude Code's notices come from the Modelhum plugin modelhum@modelhum, so they stay on.\n\nTo turn them off, turn off the Modelhum plugin in Claude Code.\nThat also takes away its Modelhum skills.");
   for (const file of pluginFiles) rmSync(file);
   const atLogin = await press(ana, anaToken(), "open-at-login", "on");
   assert.equal(atLogin.openAtLogin, true);
   // macOS has not been asked about this test's definition, so nothing switched it off.
   assert.equal(atLogin.loginItemOff, false);
-  assert.match(await ana.ok(["status"], undefined, { HANDOFF_APP: BUILT }), /Watcher: /);
+  assert.match(await ana.ok(["status"], undefined, { MODELHUM_APP: BUILT }), /Watcher: /);
   assert.equal((await press(ana, anaToken(), "open-at-login", "off")).openAtLogin, false);
 
   assert.deepEqual((await press(ana, anaToken(), "remove-agent", "ana/claude")).agents.map((a) => a.address), ["ana@acme.test/ana/codex"]);
@@ -839,10 +839,10 @@ test("Settings says what analytics does in each state, and asks for an update wh
   served ??= windowServer();
   const { platform } = await standIn(environment(ana, ""), { mode: "picture", section: null, action: null }).launch();
   const said = {
-    off: `Handoff sends no error reports, timings or log lines from ${here(platform)}.`,
-    noAddress: `The handoff client on ${here(platform)} has no address for Sentry, so it sends no error reports, timings or log lines.`,
-    sends: "Handoff sends error reports, timings and log lines to its makers, through Sentry in the United States.",
-    tooOld: `The handoff client on ${here(platform)} is too old for this setting. To change it, update Handoff.`,
+    off: `Modelhum sends no error reports, timings or log lines from ${here(platform)}.`,
+    noAddress: `The modelhum client on ${here(platform)} has no address for Sentry, so it sends no error reports, timings or log lines.`,
+    sends: "Modelhum sends error reports, timings and log lines to its makers, through Sentry in the United States.",
+    tooOld: `The modelhum client on ${here(platform)} is too old for this setting. To change it, update Modelhum.`,
   };
   const open = async (name: string, url: string) => {
     const page = await (await browser!).open(url, { width: 1040, height: 680 });
@@ -869,7 +869,7 @@ test("Settings says what analytics does in each state, and asks for an update wh
     assert.deepEqual(analyticsChoice(ana), { off: false });
     await off.close();
 
-    const sends = await open("settings-analytics-sends", (await served).page(environment(ana, anaToken(), { HANDOFF_SENTRY_DSN: ingest.dsn }), "settings", ["show"]));
+    const sends = await open("settings-analytics-sends", (await served).page(environment(ana, anaToken(), { MODELHUM_SENTRY_DSN: ingest.dsn }), "settings", ["show"]));
     await shows(sends, "settings-analytics-sends", "sends", true);
     await flip(sends);
     await shows(sends, "settings-analytics-turned-off", "off", false);
@@ -904,18 +904,18 @@ test("feedback: the form sends what the person typed, also with analytics off, a
   const refusing = await startIngest({ answer: 503 });
   try {
     const message = 'The list is "empty" after sign-in, in /Users/kim/Documents.\nWrite to me at kim@acme.test.';
-    const sent = await run(kim, token(), ["--do", "feedback", message, " kim@acme.test "], { HANDOFF_SENTRY_DSN: ingest.dsn });
+    const sent = await run(kim, token(), ["--do", "feedback", message, " kim@acme.test "], { MODELHUM_SENTRY_DSN: ingest.dsn });
     assert.equal(sent.code, 0, sent.err + sent.out);
     assert.equal(seenIn(sent.out).feedback, "sent");
     assert.deepEqual(ingest.items().map((item) => item.header), [{ type: "feedback" }], "with analytics off, the feedback arrives, and nothing else");
     assert.deepEqual(feedbackOf(ingest.items()[0]!), { message, contact_email: "kim@acme.test" }, "the message as typed, and the address");
 
-    const refused = await run(kim, token(), ["--do", "feedback", "Hello."], { HANDOFF_SENTRY_DSN: refusing.dsn });
+    const refused = await run(kim, token(), ["--do", "feedback", "Hello."], { MODELHUM_SENTRY_DSN: refusing.dsn });
     assert.match(seenIn(refused.out).feedback, /^failed: Sentry did not accept the message \(HTTP status 503\)\. Try again later/);
 
     for (const address of ["off", "https://key@sentry.example.test/7"]) {
-      const none = await run(kim, token(), ["--do", "feedback", "Hello."], { HANDOFF_SENTRY_DSN: address });
-      assert.deepEqual([none.code, seenIn(none.out).feedback], [0, ""], `HANDOFF_SENTRY_DSN=${address}: the app opens no form that cannot send`);
+      const none = await run(kim, token(), ["--do", "feedback", "Hello."], { MODELHUM_SENTRY_DSN: address });
+      assert.deepEqual([none.code, seenIn(none.out).feedback], [0, ""], `MODELHUM_SENTRY_DSN=${address}: the app opens no form that cannot send`);
     }
     assert.equal(ingest.items().length, 1);
   } finally {
@@ -942,7 +942,7 @@ test("Settings and the end of the FAQ open one feedback form, which says whether
   /** The card in Settings or at the end of the FAQ that offers the form: its text, and whether it has the button. */
   const offer = (page: Page) =>
     page.run<{ text: string; button: boolean }>(`(() => {
-      const card = [...document.querySelectorAll(".card")].find((one) => one.innerText.includes("makers of Handoff"));
+      const card = [...document.querySelectorAll(".card")].find((one) => one.innerText.includes("makers of Modelhum"));
       card?.scrollIntoView({ block: "center" });
       return { text: card?.innerText ?? "", button: [...(card?.querySelectorAll("button") ?? [])].some((one) => one.textContent === "Send feedback…") };
     })()`);
@@ -970,17 +970,17 @@ test("Settings and the end of the FAQ open one feedback form, which says whether
     assert.ok(await press(page, "Read the FAQ", false), "Welcome has Read the FAQ");
     await eventually(async () => (await offer(page)).text !== "", "the end of the FAQ");
   };
-  const intro = "Handoff sends your message to its makers through Sentry, in the United States, also when analytics is off.";
-  const cannot = "This Handoff app cannot send feedback. To write to the makers of Handoff, send an email to contact@shinkai.com.";
+  const intro = "Modelhum sends your message to its makers through Sentry, in the United States, also when analytics is off.";
+  const cannot = "This Modelhum app cannot send feedback. To write to the makers of Modelhum, send an email to contact@shinkai.com.";
   const message = 'The list is "empty" after sign-in.\nCan you help?';
-  const withIngest = (dsn: string) => environment(ana, anaToken(), { HANDOFF_SENTRY_DSN: dsn });
+  const withIngest = (dsn: string) => environment(ana, anaToken(), { MODELHUM_SENTRY_DSN: dsn });
   const ingest = await startIngest();
   const silent = await startIngest({ answer: "never" });
   const refusing = await startIngest({ answer: 503 });
   try {
     const settings = await open("feedback-settings", withIngest(ingest.dsn), "settings");
     const card = await offer(settings);
-    assert.deepEqual([card.text.includes("Write to the makers of Handoff about a problem or an idea."), card.button], [true, true], card.text);
+    assert.deepEqual([card.text.includes("Write to the makers of Modelhum about a problem or an idea."), card.button], [true, true], card.text);
     await picture(settings, "feedback-1-settings-card");
     assert.ok(await press(settings, "Send feedback…"));
     const empty = await formWhen(settings, "the form, from Settings");
@@ -991,7 +991,7 @@ test("Settings and the end of the FAQ open one feedback form, which says whether
     await typeIn(settings, "[role=dialog] input[type=email]", "ana@acme.test");
     assert.deepEqual((await form(settings))!.buttons, [["Cancel", false], ["Send", false]]);
     assert.ok(await press(settings, "Send"));
-    const sent = await formWhen(settings, "the form to say that the message was sent", (shown) => shown.text.includes("Your message was sent to the makers of Handoff."));
+    const sent = await formWhen(settings, "the form to say that the message was sent", (shown) => shown.text.includes("Your message was sent to the makers of Modelhum."));
     assert.deepEqual(sent.buttons, [["Done", false]]);
     await picture(settings, "feedback-3-form-sent");
     assert.deepEqual(ingest.items().map(feedbackOf), [{ message, contact_email: "ana@acme.test" }]);
@@ -1003,7 +1003,7 @@ test("Settings and the end of the FAQ open one feedback form, which says whether
     const faq = await open("feedback-faq", withIngest(silent.dsn), "welcome");
     await toFaq(faq);
     const end = await offer(faq);
-    assert.deepEqual([end.text.includes("Is your question not here? Write to the makers of Handoff."), end.button], [true, true], end.text);
+    assert.deepEqual([end.text.includes("Is your question not here? Write to the makers of Modelhum."), end.button], [true, true], end.text);
     await picture(faq, "feedback-4-faq-end");
     assert.ok(await press(faq, "Send feedback…"));
     const fromFaq = await formWhen(faq, "the form, from the FAQ");
@@ -1047,8 +1047,8 @@ test("Settings and the end of the FAQ open one feedback form, which says whether
   }
 });
 
-test("after an update, the app shows what the Handoff plugin asks of the person in Codex, until they close it", { skip }, async () => {
-  const oldReview = "Codex asks for a new review of the plugin's hooks after each change to the plugin. Open Codex, run /hooks, and trust the two Handoff hooks again.";
+test("after an update, the app shows what the Modelhum plugin asks of the person in Codex, until they close it", { skip }, async () => {
+  const oldReview = "Codex asks for a new review of the plugin's hooks after each change to the plugin. Open Codex, run /hooks, and trust the two Modelhum hooks again.";
   mkdirSync(ana.home, { recursive: true });
   writeFileSync(join(ana.home, "plugin-review"), `${oldReview}\n`);
   assert.match((await press(ana, anaToken(), "show")).notice, /desktop app, open a local Codex chat, then go to Settings > Hooks\. In a Codex terminal session, enter \/hooks\./);
@@ -1060,15 +1060,15 @@ test("after an update, the app shows what the Handoff plugin asks of the person 
 test("How To Use It lists the guides, and shows one step at a time with what to paste", { skip: onlyWithPictures }, async () => {
   const list = await drawn(ana, anaToken(), "how-guides", "how", ["show"]);
   assert.equal(list.code, 0, list.err);
-  for (const name of ["Set up Handoff", "Make two AIs talk", "Add your other computer", "Add an external contact", "Message a contact"]) assert.ok(list.text.includes(name), `How To Use It offers: ${name}`);
-  assert.match(list.text, /Done on this (Mac|PC|computer)/, "Set up Handoff is done on a computer that is set up");
-  assert.match(list.text, /Start here[\s\S]*Set up Handoff[\s\S]*Make two AIs talk[\s\S]*Optional[\s\S]*Add your other computer/i, "the first two guides come first, and the other three are optional");
+  for (const name of ["Set up Modelhum", "Make two AIs talk", "Add your other computer", "Add an external contact", "Message a contact"]) assert.ok(list.text.includes(name), `How To Use It offers: ${name}`);
+  assert.match(list.text, /Done on this (Mac|PC|computer)/, "Set up Modelhum is done on a computer that is set up");
+  assert.match(list.text, /Start here[\s\S]*Set up Modelhum[\s\S]*Make two AIs talk[\s\S]*Optional[\s\S]*Add your other computer/i, "the first two guides come first, and the other three are optional");
 
-  const setUp = await drawn(ana, anaToken(), "how-set-up", "how", ["show"], {}, ["Set up Handoff"]);
+  const setUp = await drawn(ana, anaToken(), "how-set-up", "how", ["show"], {}, ["Set up Modelhum"]);
   assert.match(setUp.text, /Step 1 of 5/);
-  assert.match(setUp.text, /Set up Handoff for me\. Run `curl -fsSL \S+\/install\.sh \| sh`/, "the first step gives the relay's install line");
+  assert.match(setUp.text, /Set up Modelhum for me\. Run `curl -fsSL \S+\/install\.sh \| sh`/, "the first step gives the relay's install line");
 
-  const hooks = await drawn(ana, anaToken(), "how-codex-hooks", "how", ["show"], {}, ["Set up Handoff", "Next", "Next", "Next"]);
+  const hooks = await drawn(ana, anaToken(), "how-codex-hooks", "how", ["show"], {}, ["Set up Modelhum", "Next", "Next", "Next"]);
   assert.match(hooks.text, /desktop app, open a local Codex chat, then go to Settings > Hooks\. In a Codex terminal session, enter \/hooks\./);
   assert.doesNotMatch(hooks.text, /^\/hooks$/m, "the desktop guide has no command to copy into a chat");
 
@@ -1077,7 +1077,7 @@ test("How To Use It lists the guides, and shows one step at a time with what to 
   assert.ok(linked.text.includes("Your AI gives you a connection line."), "a step says what happens after it");
 
   const contact = await drawn(ana, anaToken(), "how-contact", "how", ["show"], {}, ["Add an external contact"]);
-  assert.ok(contact.text.includes("Connect me on Handoff with bob@example.com."), "adding a contact gives the sentence for the AI");
+  assert.ok(contact.text.includes("Connect me on Modelhum with bob@example.com."), "adding a contact gives the sentence for the AI");
 
   const answered = await drawn(ana, anaToken(), "how-message", "how", ["show"], {}, ["Message a contact", "Next", "Next", "Next"]);
   assert.match(answered.text, /Step 4 of 4/);
@@ -1136,7 +1136,7 @@ test("the window draws each section, and the sign-in screen", { skip: onlyWithPi
     assert.equal(seen.section, section);
     assert.ok(picture.length > 20_000, `${section} is more than an empty window`);
     assert.deepEqual(nav.slice(0, 2), ["Welcome", "How To Use It"]);
-    if (section === "devices") assert.match(text, /Handoff dev/);
+    if (section === "devices") assert.match(text, /Modelhum dev/);
   }
   // A run for a picture uses nobody's sign-in, and its sign-in screen says so.
   const refused = await drawn(machine("sol"), "", "sign-in-refused", "channels", ["sign-in"]);
@@ -1160,14 +1160,14 @@ test("Escape closes the visible notice and Return accepts the error underneath a
   writeFileSync(join(who.home, "plugin-review"), "Review the plugin.");
   browser ??= launch(chrome!);
   served ??= windowServer();
-  const url = (await served).page(environment(who, "", { HANDOFF_RELAY: "http://127.0.0.1:1" }), null, null);
+  const url = (await served).page(environment(who, "", { MODELHUM_RELAY: "http://127.0.0.1:1" }), null, null);
   const page = await (await browser).open(url);
   try {
     await eventually(() => page.run<boolean>('document.querySelectorAll("[role=alertdialog]").length === 2'), "the notice and error");
     const visible = () => page.run<string>('document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest(".scrim")?.querySelector("h2")?.textContent');
     assert.equal(await visible(), "One more step");
     await page.run('window.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape"}))');
-    await eventually(() => visible().then((title) => title === "Handoff could not do that"), "the error to be revealed");
+    await eventually(() => visible().then((title) => title === "Modelhum could not do that"), "the error to be revealed");
     await page.run('document.activeElement.blur(); document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true}))');
     await eventually(() => page.run<boolean>('!document.querySelector("[role=alertdialog]")'), "Return to dismiss the message");
   } finally {
@@ -1241,12 +1241,12 @@ test("sign-in: a person signs in on the app's own screen, by emailed code or thr
     assert.deepEqual(model.agentRows.map((agent) => agent.address), ["ivo@acme.test/ivo/claude"]);
 
     // A service signs the person in on its own page, in the browser, and comes back through the app's address.
-    const opened = ivo.env({}).HANDOFF_OPEN_FILE!;
+    const opened = ivo.env({}).MODELHUM_OPEN_FILE!;
     await model.clerk!.withProvider("github");
     const page = readFileSync(opened, "utf8").trim().split("\n").at(-1)!;
-    assert.match(page, /^https:\/\/accounts\.service\.test\/sign-in\?attempt=sia_\d+&back=io\.dcspark\.handoff%3A%2F%2Fcallback$/);
+    assert.match(page, /^https:\/\/accounts\.service\.test\/sign-in\?attempt=sia_\d+&back=io\.dcspark\.modelhum%3A%2F%2Fcallback$/);
     assert.equal(await model.clerk!.callback("https://evil.example/callback?rotating_token_nonce=n1"), false, "only the app's own address finishes a sign-in");
-    assert.equal(await model.clerk!.callback("io.dcspark.handoff://callback?rotating_token_nonce=n1"), true);
+    assert.equal(await model.clerk!.callback("io.dcspark.modelhum://callback?rotating_token_nonce=n1"), true);
     await until(() => model.state.signedIn && model.state.email === "pre@acme.test", "the person who came back from the service");
     let down = true;
     let relayOffline = true;
@@ -1275,7 +1275,7 @@ test("sign-in: a person signs in on the app's own screen, by emailed code or thr
     } finally {
       later.stop();
     }
-    assert.equal(await model.clerk!.callback("io.dcspark.handoff://callback?rotating_token_nonce=n1"), false, "the way back works once");
+    assert.equal(await model.clerk!.callback("io.dcspark.modelhum://callback?rotating_token_nonce=n1"), false, "the way back works once");
 
     // Someone with an account signs in with a code, and no account is made.
     await model.signOut();
@@ -1301,7 +1301,7 @@ test("channels: the app groups this computer's channels, closes one, and removes
   // Lea has Claude Code and Codex, and each of their sessions is named, as in test/channels.test.ts.
   const claude = (session: string) => ({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session });
   const codex = (session: string) => ({ CODEX_THREAD_ID: session });
-  const line = /\n {2}handoff connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n/;
+  const line = /\n {2}modelhum connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n/;
   const lea = plain.machine("lea");
   await lea.ok(["setup", "--email", "lea@acme.test", "--name", "Lea"], undefined, claude("setup"));
   await lea.ok(["agents", "add"], undefined, codex("setup"));
@@ -1367,12 +1367,12 @@ test("an app opened from inside an AI is no AI: it shows the conversations, and 
 
   const logs = join(kim.home, "logs");
   // The app says at launch which variables it removed. That line is the built app's own.
-  if (REAL) assert.match(readFileSync(join(logs, "app.log"), "utf8"), /launch: Handoff \S+, pid \d+, .*removed agent variables: CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, CODEX_THREAD_ID\n/);
+  if (REAL) assert.match(readFileSync(join(logs, "app.log"), "utf8"), /launch: Modelhum \S+, pid \d+, .*removed agent variables: CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, CODEX_THREAD_ID\n/);
   const state = JSON.parse(readFileSync(join(logs, "app-state.json"), "utf8")) as { setUp: boolean; signedIn: boolean; lastRefresh: string };
   assert.deepEqual([state.setUp, state.signedIn, typeof state.lastRefresh], [true, false, "string"]);
   assert.equal(join(seen.exportedLogs, ".."), logs);
   const exported = readFileSync(seen.exportedLogs, "utf8");
-  assert.match(exported, /## Handoff app processes/);
+  assert.match(exported, /## Modelhum app processes/);
   assert.ok(!exported.includes(kim.config().agents.main!.token), "the export holds no token");
 });
 
@@ -1383,13 +1383,13 @@ test("the watcher's notification is shown by the app", { skip: onlyTheApp }, asy
   await gus.ok(["setup", "--email", "gus@acme.test", "--name", "Gus"]);
   await gus.ok(["contacts", "add", "fay@acme.test"]);
   const trace = join(fay.home, "trace.log");
-  await fay.ok(["watch", "--once"], undefined, { HANDOFF_APP: BUILT, HANDOFF_TRACE_FILE: trace });
+  await fay.ok(["watch", "--once"], undefined, { MODELHUM_APP: BUILT, MODELHUM_TRACE_FILE: trace });
   assert.equal(readFileSync(fay.notifications, "utf8"), "1 new contact request\n");
   assert.match(readFileSync(trace, "utf8"), /^notify: written to /);
 
   const bare = await run(fay, "", ["--notify"]);
   assert.equal(bare.code, 1);
-  assert.match(bare.err, /usage: Handoff --notify <text>/);
+  assert.match(bare.err, /usage: Modelhum --notify <text>/);
 });
 
 // The relays of this test serve an installer that is a line of sh, which Windows does not run.
@@ -1420,5 +1420,5 @@ test("updates: the app finds a newer release and has the client install it", { s
 
   const ivy = plain.machine("ivy");
   await ivy.ok(["setup", "--email", "ivy@acme.test", "--name", "Ivy"]);
-  assert.match((await press(ivy, "", "check-updates")).update, /^failed: The relay at \S+ does not hold Handoff's releases/);
+  assert.match((await press(ivy, "", "check-updates")).update, /^failed: The relay at \S+ does not hold Modelhum's releases/);
 });

@@ -1,8 +1,8 @@
 ---
-title: "One handoff through the Handoff architecture"
+title: "One modelhum through the Modelhum architecture"
 ---
 stateDiagram-v2
-  state "Handoff MVP" as Arch {
+  state "Modelhum MVP" as Arch {
     state "Ana's agent (Claude Code)" as AnaAgent {
       state "Working with Ana" as a0
       state "Briefing drafted" as a1
@@ -10,7 +10,7 @@ stateDiagram-v2
       state "Told Ana it went out" as a3
       [*] --> a0
       a0 --> a1 : the agent saves a clean draft
-      a1 --> a2 : the agent runs handoff send
+      a1 --> a2 : the agent runs modelhum send
       a2 --> a1 : Ana refuses on the page
       a2 --> a3 : the agent checks the status [when the relay has it]
       %% when r1, r2, r3
@@ -25,7 +25,7 @@ stateDiagram-v2
       [*] --> c0
       c0 --> c0 : the scanner refuses a draft with a secret
       c0 --> c1 : the agent saves a clean draft
-      c1 --> c2 : the agent runs handoff send
+      c1 --> c2 : the agent runs modelhum send
       c2 --> c2 : the agent posts its own approval and is refused
       c2 --> c1 : Ana refuses on the page
       c2 --> c3 : Ana approves with her passkey
@@ -62,18 +62,18 @@ stateDiagram-v2
       state "Told who sent what, no text" as g1
       state "Read the briefing, wrapped" as g2
       [*] --> g0
-      g0 --> g1 : a hook tells Bob's session [when a handoff is stored]
+      g0 --> g1 : a hook tells Bob's session [when a modelhum is stored]
       %% when b2, b3
-      g1 --> g1 : the agent tries to read a held handoff and gets rule names only [when held]
+      g1 --> g1 : the agent tries to read a held modelhum and gets rule names only [when held]
       %% when b3
-      g1 --> g2 : Bob asks and the agent runs handoff read [when readable]
+      g1 --> g2 : Bob asks and the agent runs modelhum read [when readable]
       %% when b2
     }
   }
   [*] --> Arch
-  %% never QueuedBeforeApproval: Ciphertext queued for Bob's device & Approval page open, envelope sealed -- The relay never holds a handoff while Ana's approval page is still open.
-  %% never QueuedFromDraft: Ciphertext queued for Bob's device & Draft scanned, stored encrypted -- The relay never holds a handoff Ana has not approved.
-  %% never AgentReadsHeld: Read the briefing, wrapped & Stored, held for Bob -- Bob's agent never reads a handoff that is held for Bob.
-  %% never NoticeBeforeCheck: Told who sent what, no text & Checking signature and approval against Ana's pinned keys -- Bob's session never hears about a handoff before his CLI has checked it.
-  %% never NoticeBeforeFetch: Told who sent what, no text & Nothing yet -- Bob's session never hears about a handoff his CLI does not have.
+  %% never QueuedBeforeApproval: Ciphertext queued for Bob's device & Approval page open, envelope sealed -- The relay never holds a modelhum while Ana's approval page is still open.
+  %% never QueuedFromDraft: Ciphertext queued for Bob's device & Draft scanned, stored encrypted -- The relay never holds a modelhum Ana has not approved.
+  %% never AgentReadsHeld: Read the briefing, wrapped & Stored, held for Bob -- Bob's agent never reads a modelhum that is held for Bob.
+  %% never NoticeBeforeCheck: Told who sent what, no text & Checking signature and approval against Ana's pinned keys -- Bob's session never hears about a modelhum before his CLI has checked it.
+  %% never NoticeBeforeFetch: Told who sent what, no text & Nothing yet -- Bob's session never hears about a modelhum his CLI does not have.
   %% never ToldSentButNot: Told Ana it went out & Nothing stored -- Ana's agent never tells her it went out while the relay has nothing.

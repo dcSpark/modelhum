@@ -57,9 +57,9 @@ Next == System \/ YouSendAgain
 Spec == Init /\ [][Next]_vars
 Settled == ~ENABLED System
 
-\* Your colleague gets each handoff once, however often the CLI retries.
+\* Your colleague gets each modelhum once, however often the CLI retries.
 DeliveredOnce == copies <= 1
 
-\* handoff status never says a send failed while the relay holds that message.
+\* modelhum status never says a send failed while the relay holds that message.
 StatusTellsTheTruth == status \in {"failed", "not sent"} => relay = "empty"
 ====

@@ -1,6 +1,6 @@
 ---- MODULE Message ----
 \* Nico's AI session writes to Guille, another person. The message opens a channel, which Nico's
-\* session holds. Guille is notified, and Handoff shows him the line that connects a session.
+\* session holds. Guille is notified, and Modelhum shows him the line that connects a session.
 \* No session of Guille's sees the message until he pastes the line into a session of the AI
 \* that the message went to. Another AI's session says which AI to paste it into. The session
 \* that took the line reads the message and answers on the channel, and only Nico's sending

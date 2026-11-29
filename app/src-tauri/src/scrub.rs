@@ -4,13 +4,13 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-/// Folders of the person's own that become `~` and `<handoff-home>`, and the relay whose
+/// Folders of the person's own that become `~` and `<modelhum-home>`, and the relay whose
 /// addresses may leave with their origin and path. As `Places` in client/src/scrub.ts.
 #[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Places {
     pub user_home: Option<String>,
-    pub handoff_home: Option<String>,
+    pub modelhum_home: Option<String>,
     pub relay: Option<String>,
 }
 
@@ -45,7 +45,7 @@ pub struct Scrub {
 impl Scrub {
     pub fn new(places: &Places) -> Scrub {
         let long = |place: &Option<String>| place.clone().filter(|place| place.encode_utf16().count() > 1);
-        let named = [(long(&places.handoff_home), "<handoff-home>"), (long(&places.user_home), "~")].into_iter().filter_map(|(place, to)| Some((place?, to))).collect();
+        let named = [(long(&places.modelhum_home), "<modelhum-home>"), (long(&places.user_home), "~")].into_iter().filter_map(|(place, to)| Some((place?, to))).collect();
         let relay = places.relay.as_deref().and_then(|relay| url::Url::parse(relay).ok()).map(|url| url.origin().ascii_serialization());
         Scrub { named, relay }
     }
@@ -372,16 +372,16 @@ pub(crate) mod tests {
     #[test]
     fn a_debug_image_leaves_with_its_file_name_and_not_its_path() {
         let event = json!({ "debug_meta": { "images": [
-            { "type": "macho", "name": "/Users/ana/Applications/Handoff.app/Contents/MacOS/Handoff", "debug_file": "/Users/ana/x/Handoff.dSYM" },
-            { "type": "pe", "code_file": "C:\\Users\\ana\\.handoff\\Handoff.exe" },
+            { "type": "macho", "name": "/Users/ana/Applications/Modelhum.app/Contents/MacOS/Modelhum", "debug_file": "/Users/ana/x/Modelhum.dSYM" },
+            { "type": "pe", "code_file": "C:\\Users\\ana\\.modelhum\\Modelhum.exe" },
             { "type": "elf", "name": "/usr/lib/libc.so.6" }
         ] } });
         let left = Scrub::new(&Places::default()).envelope(format!("{{}}\n{{\"type\":\"event\"}}\n{event}\n").as_bytes()).expect("it leaves");
         assert_eq!(
             parse(&left).1[0].1["debug_meta"]["images"],
             json!([
-                { "type": "macho", "name": "Handoff", "debug_file": "Handoff.dSYM" },
-                { "type": "pe", "code_file": "Handoff.exe" },
+                { "type": "macho", "name": "Modelhum", "debug_file": "Modelhum.dSYM" },
+                { "type": "pe", "code_file": "Modelhum.exe" },
                 { "type": "elf", "name": "libc.so.6" }
             ])
         );

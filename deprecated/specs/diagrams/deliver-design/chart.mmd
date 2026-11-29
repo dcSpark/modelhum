@@ -1,5 +1,5 @@
 ---
-title: "Getting a handoff to the relay, draft 2"
+title: "Getting a modelhum to the relay, draft 2"
 config:
   markdownAutoWrap: false
   state:
@@ -35,8 +35,8 @@ stateDiagram-v2
   s3 --> s5 : the retry reaches the relay
   s3 --> s4 : the CLI process dies
   s2 --> s0 : you approve the draft again
-  s1 --> s0 : handoff status resumes the<br/>send
-  s4 --> s3 : handoff status resumes the<br/>send
+  s1 --> s0 : modelhum status resumes the<br/>send
+  s4 --> s3 : modelhum status resumes the<br/>send
   class s0 group0
   class s1 group0
   class s2 group2

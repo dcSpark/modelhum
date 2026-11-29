@@ -49,7 +49,7 @@ jobs:
         run: node --test --test-reporter=spec test/relay.test.ts test/downloads.test.ts test/relay-imports.test.ts test/relay-internal-errors.test.ts
       - name: Check what a Worker with the relay's Sentry options sends for each kind of fault
         env:
-          HANDOFF_TEST_WRANGLER: "1"
+          MODELHUM_TEST_WRANGLER: "1"
         run: node --test --test-reporter=spec test/sentry-worker.test.ts
       - name: Run the end-to-end tests against the relay on the local Workers runtime
         run: |
@@ -62,7 +62,7 @@ jobs:
           printf 'checksums of v9.9.9\n' > "$RUNNER_TEMP/checksums.txt"
           (cd relay && npx --yes "wrangler@$WRANGLER_VERSION" r2 object put handoff-downloads/latest --file "$RUNNER_TEMP/latest" --local)
           (cd relay && npx --yes "wrangler@$WRANGLER_VERSION" r2 object put handoff-downloads/v9.9.9/checksums.txt --file "$RUNNER_TEMP/checksums.txt" --local)
-          (cd relay && npx --yes "wrangler@$WRANGLER_VERSION" dev --port "$port" --ip 127.0.0.1 --show-interactive-dev-session=false --test-scheduled --var "HANDOFF_SENTRY_DSN:http://public@127.0.0.1:$ingest/1" --var HANDOFF_SENTRY_TRACES:1 > "$RUNNER_TEMP/wrangler.log" 2>&1 &)
+          (cd relay && npx --yes "wrangler@$WRANGLER_VERSION" dev --port "$port" --ip 127.0.0.1 --show-interactive-dev-session=false --test-scheduled --var "MODELHUM_SENTRY_DSN:http://public@127.0.0.1:$ingest/1" --var MODELHUM_SENTRY_TRACES:1 > "$RUNNER_TEMP/wrangler.log" 2>&1 &)
           if ! curl --fail --silent --retry 90 --retry-delay 1 --retry-connrefused "http://127.0.0.1:$port/healthz"; then
             cat "$RUNNER_TEMP/wrangler.log"
             exit 1
@@ -71,9 +71,9 @@ jobs:
           test "$(curl --fail --silent "http://127.0.0.1:$port/download/latest")" = v9.9.9
           test "$(curl --fail --silent "http://127.0.0.1:$port/download/latest/checksums.txt")" = "checksums of v9.9.9"
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:$port/download/v9.9.9/missing")" = 404
-          curl --fail --silent "http://127.0.0.1:$port/install.sh" | grep --quiet --fixed-strings "HANDOFF_DOWNLOADS:-http://127.0.0.1:$port/download}"
+          curl --fail --silent "http://127.0.0.1:$port/install.sh" | grep --quiet --fixed-strings "MODELHUM_DOWNLOADS:-http://127.0.0.1:$port/download}"
           curl --fail --silent "http://127.0.0.1:$port/install.ps1" | grep --quiet --fixed-strings "else { \"http://127.0.0.1:$port/download\" }"
-          HANDOFF_TEST_RELAY="http://127.0.0.1:$port" node --test --test-reporter=spec test/client.test.ts test/notices.test.ts
+          MODELHUM_TEST_RELAY="http://127.0.0.1:$port" node --test --test-reporter=spec test/client.test.ts test/notices.test.ts
           node test/relay-sentry-check.ts "$RUNNER_TEMP/envelopes.jsonl"
       - name: Deploy to Cloudflare Workers
         id: deploy
@@ -82,30 +82,30 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          HANDOFF_JOIN_CODE: ${{ secrets.HANDOFF_JOIN_CODE }}
-          HANDOFF_CLERK_PUBLISHABLE_KEY: ${{ vars.HANDOFF_CLERK_PUBLISHABLE_KEY }}
-          HANDOFF_RELAY_SENTRY_DSN: ${{ vars.HANDOFF_RELAY_SENTRY_DSN }}
+          MODELHUM_JOIN_CODE: ${{ secrets.HANDOFF_JOIN_CODE }}
+          MODELHUM_CLERK_PUBLISHABLE_KEY: ${{ vars.MODELHUM_CLERK_PUBLISHABLE_KEY }}
+          MODELHUM_RELAY_SENTRY_DSN: ${{ vars.MODELHUM_RELAY_SENTRY_DSN }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "::notice::Not deployed. Add the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, then run this workflow again."
             exit 0
           fi
-          set -- deploy --outdir dist --var "HANDOFF_RELAY_VERSION:${GITHUB_SHA::7}"
-          if [ -n "$HANDOFF_CLERK_PUBLISHABLE_KEY" ]; then set -- "$@" --var "HANDOFF_CLERK_PUBLISHABLE_KEY:$HANDOFF_CLERK_PUBLISHABLE_KEY"; fi
-          if [ -n "$HANDOFF_RELAY_SENTRY_DSN" ]; then set -- "$@" --var "HANDOFF_SENTRY_DSN:$HANDOFF_RELAY_SENTRY_DSN"; fi
+          set -- deploy --outdir dist --var "MODELHUM_RELAY_VERSION:${GITHUB_SHA::7}"
+          if [ -n "$MODELHUM_CLERK_PUBLISHABLE_KEY" ]; then set -- "$@" --var "MODELHUM_CLERK_PUBLISHABLE_KEY:$MODELHUM_CLERK_PUBLISHABLE_KEY"; fi
+          if [ -n "$MODELHUM_RELAY_SENTRY_DSN" ]; then set -- "$@" --var "MODELHUM_SENTRY_DSN:$MODELHUM_RELAY_SENTRY_DSN"; fi
           npx --yes "wrangler@$WRANGLER_VERSION" "$@"
           echo "deployed=yes" >> "$GITHUB_OUTPUT"
-          if [ -n "$HANDOFF_JOIN_CODE" ]; then
-            printf '%s' "$HANDOFF_JOIN_CODE" | npx --yes "wrangler@$WRANGLER_VERSION" secret put HANDOFF_JOIN_CODE
+          if [ -n "$MODELHUM_JOIN_CODE" ]; then
+            printf '%s' "$MODELHUM_JOIN_CODE" | npx --yes "wrangler@$WRANGLER_VERSION" secret put MODELHUM_JOIN_CODE
           fi
       # dist holds the Worker as the deploy sent it, with its source map. The release is the one that
-      # the Worker reports: handoff-relay@<HANDOFF_RELAY_VERSION> in relay/src/sentry.ts.
+      # the Worker reports: modelhum-relay@<MODELHUM_RELAY_VERSION> in relay/src/sentry.ts.
       - name: Send the relay's source map to Sentry
-        if: steps.deploy.outputs.deployed == 'yes' && vars.HANDOFF_RELAY_SENTRY_DSN != ''
+        if: steps.deploy.outputs.deployed == 'yes' && vars.MODELHUM_RELAY_SENTRY_DSN != ''
         working-directory: relay
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-        run: sh ../.github/scripts/sentry-upload.sh sourcemaps modelhum-relay "handoff-relay@${GITHUB_SHA::7}" dist
+        run: sh ../.github/scripts/sentry-upload.sh sourcemaps modelhum-relay "modelhum-relay@${GITHUB_SHA::7}" dist
 
   image:
     name: Check the container image
@@ -131,8 +131,8 @@ jobs:
           echo "DOCKER_CONFIG=$RUNNER_TEMP/docker" >> "$GITHUB_ENV"
       - name: Build the image and check that it answers
         run: |
-          name="handoff-relay-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          image="handoff-relay:candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          name="modelhum-relay-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          image="modelhum-relay:candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           trap 'docker rm -fv "$name" > /dev/null 2>&1 || true; docker rmi "$image" > /dev/null 2>&1 || true' EXIT
           docker build --platform "$PLATFORM" -t "$image" -f relay/Dockerfile .
           files="$RUNNER_TEMP/image-releases"
@@ -141,7 +141,7 @@ jobs:
           cp install.sh "$files/v1.0.0/install.sh"
           chmod 755 "$files" "$files/v1.0.0"
           chmod 644 "$files/latest" "$files/v1.0.0/install.sh"
-          docker run -d --platform "$PLATFORM" --name "$name" -p 127.0.0.1::8080 -e HANDOFF_DOWNLOADS_DIR=/releases -v /releases "$image"
+          docker run -d --platform "$PLATFORM" --name "$name" -p 127.0.0.1::8080 -e MODELHUM_DOWNLOADS_DIR=/releases -v /releases "$image"
           # The daemon and the job can have different host filesystems.
           docker cp "$files/." "$name:/releases"
           port=$(docker port "$name" 8080/tcp | head -n 1 | sed 's/.*://')

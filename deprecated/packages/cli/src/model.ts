@@ -9,7 +9,7 @@ import type {
   PayloadKind,
   PublicDevice,
   ThreadId,
-} from "@handoff/protocol";
+} from "@modelhum/protocol";
 
 export interface PinnedContact {
   account: AccountId;

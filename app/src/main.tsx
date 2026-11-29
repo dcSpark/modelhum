@@ -24,14 +24,14 @@ declare global {
   interface Window {
     __TAURI_INTERNALS__?: unknown;
     /** What a run for a picture ended with: the action's exit code, and what the app then knows. */
-    __handoff?: { code: number; err: string; seen: Record<string, unknown> };
+    __modelhum?: { code: number; err: string; seen: Record<string, unknown> };
   }
 }
 
 function backend(): Backend {
   if (window.__TAURI_INTERNALS__ !== undefined) return tauriBackend;
   const run = new URLSearchParams(location.search).get("backend");
-  if (run === null) throw new Error("This page is the Handoff app's window. It is opened by the app.");
+  if (run === null) throw new Error("This page is the Modelhum app's window. It is opened by the app.");
   return bridgeBackend(run);
 }
 
@@ -56,7 +56,7 @@ async function start(): Promise<void> {
       const { code, out, err } = ending(model, done);
       await around.finish(code, out, err);
     } else {
-      window.__handoff = { ...done, seen: seen(model) };
+      window.__modelhum = { ...done, seen: seen(model) };
     }
   }
   document.documentElement.dataset.ready = "1";

@@ -1,5 +1,5 @@
 // Channels: the channels between AI sessions of this computer's agents, grouped by how they
-// stand. Each conversation is a channel (rule A-21). Handoff is no place to chat, so
+// stand. Each conversation is a channel (rule A-21). Modelhum is no place to chat, so
 // the screen is for what is connected, what waits, and what closes. The messages stay reachable
 // as each channel's record of what happened on it.
 //
@@ -62,7 +62,7 @@ export function Channels() {
     </>
   );
 
-  if (state.clientProblem) return <Empty icon="warning" title="The handoff client gave no answer" text={problemText(state.clientProblem, platform)} />;
+  if (state.clientProblem) return <Empty icon="warning" title="The modelhum client gave no answer" text={problemText(state.clientProblem, platform)} />;
   if (!model.hasAgentHere) {
     return (
       <Empty
@@ -293,7 +293,7 @@ async function copy(text: string): Promise<boolean> {
 /** Copies a connect line, and when it cannot, shows the line so that the person copies it by hand. */
 async function copyOrSay(line: string, model: AppModel): Promise<boolean> {
   const copied = await copy(line);
-  if (!copied) model.set({ problem: `Handoff could not copy the connect line. Select it here and copy it:\n\n${line}` });
+  if (!copied) model.set({ problem: `Modelhum could not copy the connect line. Select it here and copy it:\n\n${line}` });
   return copied;
 }
 
@@ -354,7 +354,7 @@ function DetailPanel({ children }: { children: ReactNode }) {
 /**
  * One end in the detail's header: its AI's mark and name, its computer, the session that holds it
  * and that session's folder for an end here, whose it is for someone else's, and the version of
- * Handoff on its computer (rule P-23).
+ * Modelhum on its computer (rule P-23).
  */
 function EndView({ mark, name, computer, session = null, folder = null, owner, email, address }: { mark: ReactNode; name: string; computer: string; session?: string | null; folder?: string | null; owner: string | null; email: string; address: string }) {
   return (
@@ -562,7 +562,7 @@ function progress(message: Message): { text: string; tone: "accent" | "tertiary"
   return { text: "Waiting", tone: "tertiary" };
 }
 
-/** A message on the timeline: its title or first line, who sent it to whom, the version of Handoff that sent it (rule P-23), and whether it was read. Clicked, it opens to all of its text. */
+/** A message on the timeline: its title or first line, who sent it to whom, the version of Modelhum that sent it (rule P-23), and whether it was read. Clicked, it opens to all of its text. */
 function MessageEntry({ message }: { message: Message }) {
   const [open, setOpen] = useState(false);
   const held = "held" in message.content;
@@ -584,7 +584,7 @@ function MessageEntry({ message }: { message: Message }) {
           </span>
           <Pill text={mark.text} tone={mark.tone} />
         </span>
-        <MiddleCut className="secondary" style={{ fontSize: 12 }} text={`${sideName(message.from, message)} → ${sideName(message.to, message)}${message.client !== null ? ` · Handoff ${message.client}` : ""}`} />
+        <MiddleCut className="secondary" style={{ fontSize: 12 }} text={`${sideName(message.from, message)} → ${sideName(message.to, message)}${message.client !== null ? ` · Modelhum ${message.client}` : ""}`} />
       </button>
       {open && (
         <div className="message-whole column">
@@ -601,7 +601,7 @@ function MessageEntry({ message }: { message: Message }) {
           )}
           <span className="small tertiary">
             {when(message.at)}
-            {message.encrypted ? "" : " · Not encrypted: sent before Handoff encrypted messages."}
+            {message.encrypted ? "" : " · Not encrypted: sent before Modelhum encrypted messages."}
           </span>
         </div>
       )}
@@ -617,7 +617,7 @@ function HeldReason({ why }: { why: string }) {
       <button type="button" className="why secondary" onClick={() => setOpen(!open)} aria-expanded={open}>
         {open ? "Hide" : "Why?"}
       </button>
-      {open && <span className="small tertiary select as-written">Handoff held it because {why}.</span>}
+      {open && <span className="small tertiary select as-written">Modelhum held it because {why}.</span>}
     </>
   );
 }

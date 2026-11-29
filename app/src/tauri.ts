@@ -29,7 +29,7 @@ export const tauriBackend: Backend = {
   reopen: () => invoke("reopen"),
   finish: (code, out, err) => invoke("finish", { code, out, err }),
   listen: (heard) =>
-    void listen<AppEvent>("handoff", (event) => heard(event.payload)).then(async () => {
+    void listen<AppEvent>("modelhum", (event) => heard(event.payload)).then(async () => {
       // What arrived before the window listened, as a click on a notification that opened the app.
       for (const event of await invoke<AppEvent[]>("listening")) heard(event);
     }),

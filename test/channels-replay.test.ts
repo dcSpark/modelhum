@@ -8,8 +8,8 @@ import { messageId, relayAndMachines } from "./harness.ts";
 import { readItfStates } from "./itf.ts";
 
 const QUINT = (process.env.QUINT ?? "quint").split(" ");
-const HISTORIES = Number(process.env.HANDOFF_MODEL_HISTORIES ?? 12);
-const SEED = process.env.HANDOFF_MODEL_SEED ?? `0x${Math.floor(Math.random() * 2 ** 48).toString(16)}`;
+const HISTORIES = Number(process.env.MODELHUM_MODEL_HISTORIES ?? 12);
+const SEED = process.env.MODELHUM_MODEL_SEED ?? `0x${Math.floor(Math.random() * 2 ** 48).toString(16)}`;
 const STEPS = 8;
 const AT_ONCE = 4;
 const quint = (args: string[]) => spawnSync(QUINT[0]!, [...QUINT.slice(1), ...args], { encoding: "utf8" });
@@ -36,7 +36,7 @@ const SPEC = join(import.meta.dirname, "../spec/channels.qnt");
 const ANSWERS = ["created", "connected", "moved", "choose", "already", "no_channel", "wrong_line", "taken", "sent", "waiting", "usage", "read", "mine", "hidden", "offered", "other_agent", "both_here"];
 
 function histories(): State[][] {
-  const dir = mkdtempSync(join(tmpdir(), "handoff-model-"));
+  const dir = mkdtempSync(join(tmpdir(), "modelhum-model-"));
   try {
     const run = quint([
       "run", SPEC, "--mbt", "--step=anyLength", `--max-steps=${STEPS}`,
@@ -50,7 +50,7 @@ function histories(): State[][] {
 }
 
 function endingIn(answer: string): State[] {
-  const dir = mkdtempSync(join(tmpdir(), "handoff-model-"));
+  const dir = mkdtempSync(join(tmpdir(), "modelhum-model-"));
   try {
     const run = quint([
       // Some answers, such as choose, need three steps that few random histories take. The search stops at the first one.

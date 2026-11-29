@@ -2,7 +2,7 @@
 // (src-tauri), reached through tauri.ts. The tests stand in for it: test/app-backend.ts runs the
 // same model in Node, and serves this interface to a page in headless Chrome through bridge.ts.
 //
-// The window itself only draws. Running the handoff client, asking the relay, keeping the
+// The window itself only draws. Running the modelhum client, asking the relay, keeping the
 // person's sign-in, the tray, notifications and files are all behind this.
 
 export type Platform = "macos" | "windows" | "linux";
@@ -24,13 +24,13 @@ export interface Launch {
   section: string | null;
   /** The action after --do, and its values. */
   action: string[] | null;
-  /** HANDOFF_RELAY, which stands in for the relay this computer uses. */
+  /** MODELHUM_RELAY, which stands in for the relay this computer uses. */
   relay: string | null;
-  /** HANDOFF_APP_PERSON_TOKEN: a token given from outside, which is how the tests stand in for a signed-in person. */
+  /** MODELHUM_APP_PERSON_TOKEN: a token given from outside, which is how the tests stand in for a signed-in person. */
   personToken: string | null;
   /**
    * Whether the feedback form has an address to send to: the one that the build put in, or a
-   * local ingest that HANDOFF_SENTRY_DSN names. A run with --do takes only a local ingest.
+   * local ingest that MODELHUM_SENTRY_DSN names. A run with --do takes only a local ingest.
    */
   canSendFeedback: boolean;
 }
@@ -61,8 +61,8 @@ export interface TrayRow {
 /**
  * What the tray shows. `title` is the number next to the icon, which macOS has room for, or "".
  * `tooltip` says the same in words, for the systems that show no title. `groups` are the menu's
- * groups between Open Handoff and its own actions, each after a separator: who is signed in, and
- * what waits for the person. `app` are the rows above Quit Handoff: the version and the update.
+ * groups between Open Modelhum and its own actions, each after a separator: who is signed in, and
+ * what waits for the person. `app` are the rows above Quit Modelhum: the version and the update.
  * `atLogin` ticks Open at Login.
  */
 export interface Tray {
@@ -95,7 +95,7 @@ export interface WindowProblem {
 
 export interface Backend {
   launch(): Promise<Launch>;
-  /** Runs the handoff client on this computer. With onlyFiles, a service is written or removed and not started or stopped. */
+  /** Runs the modelhum client on this computer. With onlyFiles, a service is written or removed and not started or stopped. */
   client(args: string[], options?: { input?: string; onlyFiles?: boolean }): Promise<Output>;
   /** A request to the relay. */
   http(request: { method: string; url: string; headers: Record<string, string>; body?: string }): Promise<HttpAnswer>;
@@ -107,7 +107,7 @@ export interface Backend {
   clerk(request: { publishableKey: string; method: string; path: string; query?: Record<string, string>; form?: Record<string, string> }): Promise<HttpAnswer>;
   /** Forgets the token that says which client this is, when the person signs out. */
   clerkForget(publishableKey: string): Promise<void>;
-  /** Opens an address in the person's browser. Under test it is written to HANDOFF_OPEN_FILE instead. */
+  /** Opens an address in the person's browser. Under test it is written to MODELHUM_OPEN_FILE instead. */
   open(url: string): Promise<void>;
   /** Shows a file in the system's file manager. */
   reveal(path: string): Promise<void>;
@@ -116,7 +116,7 @@ export interface Backend {
   /** Writes the problem to app.log, and sends it to Sentry when the app has an address and analytics is on. */
   report(problem: WindowProblem): Promise<void>;
   /**
-   * Sends what the person wrote in the feedback form to Handoff's makers through Sentry, also with
+   * Sends what the person wrote in the feedback form to Modelhum's makers through Sentry, also with
    * analytics off: the message as typed, the reply address unless it is empty, the app's version
    * and the operating system. When it is not sent, fails with what the person can do.
    */
@@ -125,23 +125,23 @@ export interface Backend {
   saveState(state: Record<string, unknown>): Promise<void>;
   /** Sets what the tray shows. */
   tray(shows: Tray): Promise<void>;
-  /** Has the system ask the person whether Handoff may show notifications, if it has not asked yet. */
+  /** Has the system ask the person whether Modelhum may show notifications, if it has not asked yet. */
   askForNotices(): Promise<void>;
-  /** Whether the person switched Handoff's notifications off in the system's settings. */
+  /** Whether the person switched Modelhum's notifications off in the system's settings. */
   noticesOff(): Promise<boolean>;
-  /** Opens the system's settings where Handoff's notifications are switched on and off. */
+  /** Opens the system's settings where Modelhum's notifications are switched on and off. */
   openNoticeSettings(): Promise<void>;
   /**
    * Shows a notification of the app's own, such as for a computer that asks to join, whose click
-   * opens the window on `section`. Under test it is written to HANDOFF_NOTIFY_LOG instead. Says
-   * whether it was handed over, or left out because the person switched Handoff's notifications
+   * opens the window on `section`. Under test it is written to MODELHUM_NOTIFY_LOG instead. Says
+   * whether it was handed over, or left out because the person switched Modelhum's notifications
    * off, which is theirs to decide.
    */
   notify(text: string, section: string): Promise<boolean>;
-  /** The ids that a notification of the app's own told the person about, kept in Handoff's folder, so that each is told once. */
+  /** The ids that a notification of the app's own told the person about, kept in Modelhum's folder, so that each is told once. */
   told(): Promise<string[]>;
   keepTold(ids: string[]): Promise<void>;
-  /** Handoff is set to open at login, and macOS keeps it from doing so until the person allows it in Login Items. Elsewhere false. */
+  /** Modelhum is set to open at login, and macOS keeps it from doing so until the person allows it in Login Items. Elsewhere false. */
   loginItemOff(): Promise<boolean>;
   /** Opens Login Items in System Settings, on macOS. */
   openLoginItems(): Promise<void>;

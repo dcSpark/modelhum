@@ -3,7 +3,7 @@
 \* the relay's tampering looks like to them. spec/joining.qnt checks the same rules against a
 \* relay that is held to no rule, in every history. This is the flow as the person lives it.
 \*
-\* In the Handoff app, the person opens Add an AI, may give the AI and the computer names, and
+\* In the Modelhum app, the person opens Add an AI, may give the AI and the computer names, and
 \* copies the line. It carries a secret and the fingerprint of the keys of the agent that made it.
 \* They paste it into the AI on the new computer, which shows the install command and runs it on
 \* their yes. The installer asks to join, with the new keys and a proof made with the secret. The

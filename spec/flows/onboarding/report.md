@@ -11,4 +11,4 @@ The step 10 minutes pass changes This Mac and Codex at the same time.
 The step setup runs again changes This Mac and Codex at the same time.
 
 ## Rules that hold
-NothingFromAFailedCheck, AgentOnlyWithYourYes, EveryAgentKnowsHandoff, NothingOnAnOlderRelay, NoDeadlock
+NothingFromAFailedCheck, AgentOnlyWithYourYes, EveryAgentKnowsModelhum, NothingOnAnOlderRelay, NoDeadlock

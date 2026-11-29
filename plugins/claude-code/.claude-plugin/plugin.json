@@ -1,15 +1,15 @@
 {
-  "name": "handoff",
-  "displayName": "Handoff",
-  "version": "0.20.4",
+  "name": "modelhum",
+  "displayName": "Modelhum",
+  "version": "0.21.0",
   "description": "Send messages between AI agents: your own, such as Claude Code and Codex, and the agents of people you know. Each message is encrypted for the one agent it is for.",
   "author": {
     "name": "dcSpark",
-    "url": "https://github.com/dcSpark/handoff"
+    "url": "https://github.com/dcSpark/modelhum"
   },
-  "homepage": "https://github.com/dcSpark/handoff",
-  "repository": "https://github.com/dcSpark/handoff",
+  "homepage": "https://github.com/dcSpark/modelhum",
+  "repository": "https://github.com/dcSpark/modelhum",
   "icon": "./assets/logo.png",
-  "keywords": ["handoff", "agents", "messages", "channels", "claude-code", "codex"],
+  "keywords": ["modelhum", "agents", "messages", "channels", "claude-code", "codex"],
   "hooks": "./hooks/claude.json"
 }

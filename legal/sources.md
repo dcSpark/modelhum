@@ -1,8 +1,8 @@
-# Sources for the Handoff legal documents
+# Sources for the Modelhum legal documents
 
-This file is a maintenance aid. The Handoff app does not show it. It maps each fact in the Privacy Policy and the Terms of Service to the code, so that a change in the code can be matched to the sentence it affects.
+This file is a maintenance aid. The Modelhum app does not show it. It maps each fact in the Privacy Policy and the Terms of Service to the code, so that a change in the code can be matched to the sentence it affects.
 
-Paths are relative to the Handoff repository, at commit `14c8eb2`. When a cited line changes, read the sentence it supports again.
+Paths are relative to the Modelhum repository, at commit `14c8eb2`. When a cited line changes, read the sentence it supports again.
 
 The rows about analytics and Sentry cite the code of pull requests #113 to #117, which are not on `main` yet. Each such row names its pull request. When those pull requests merge, read those rows again with the lines on `main`.
 
@@ -10,7 +10,7 @@ The rows about analytics and Sentry cite the code of pull requests #113 to #117,
 
 | Policy section | Claim | Support |
 | --- | --- | --- |
-| 1, 2, 4.10 | The `handoff` command and the app that we release send analytics to Sentry. A copy built with no Sentry address sends nothing | Release builds take the repository variables `HANDOFF_CLIENT_SENTRY_DSN` and `HANDOFF_APP_SENTRY_DSN`: `.github/workflows/release.yml:54-55` (#113). The client builds its address in only when the variable is set: `build-client.sh:19`, `:27` (#114). With no address the client loads no Sentry code: `client/src/telemetry.ts:158-167` (#114). The app starts no Sentry client with no address: `app/src-tauri/src/telemetry.rs:80-94` (#117). `handoff analytics` says when a build has no address: `client/src/analytics.ts:12` (#114) |
+| 1, 2, 4.10 | The `modelhum` command and the app that we release send analytics to Sentry. A copy built with no Sentry address sends nothing | Release builds take the repository variables `MODELHUM_CLIENT_SENTRY_DSN` and `MODELHUM_APP_SENTRY_DSN`: `.github/workflows/release.yml:54-55` (#113). The client builds its address in only when the variable is set: `build-client.sh:19`, `:27` (#114). With no address the client loads no Sentry code: `client/src/telemetry.ts:158-167` (#114). The app starts no Sentry client with no address: `app/src-tauri/src/telemetry.rs:80-94` (#117). `modelhum analytics` says when a build has no address: `client/src/analytics.ts:12` (#114) |
 | 1, 3 | A relay that someone else runs sends nothing to us | Only `relay/src/worker.ts` imports `relay/src/sentry.ts`, and `test/relay-imports.test.ts` fails on any npm import that `relay/src/main.ts` reaches (#115). The Worker sends only to the address that its deployer gives: `relay/src/sentry.ts:42`, `.github/workflows/relay.yml:94` (#115) |
 | 2, 4.10 | The client sends analytics whatever relay it uses | The choice and the address decide, and the relay does not: `client/src/telemetry.ts:30-33`, `:149-152` (#114) |
 | 1 | The hosted relay is the relay that the software connects to by default | `app/src/model.ts:843`, `app/src-tauri/src/place.rs:26`, `README.md:37` |
@@ -41,7 +41,7 @@ The rows about analytics and Sentry cite the code of pull requests #113 to #117,
 | 4.5 | The relay's own log lines only on failure, may hold an account ID | `relay/src/core.ts:347`, `:601`; `relay/src/move.ts:129`; `relay/src/worker.ts:202` |
 | 4.5 | The hosted relay sends error reports and the timings of some requests, and no log lines | Trace rate 0.05: `relay/src/sentry.ts:11`. No logs: `:45`. No breadcrumbs: `:46`. Internal errors reach Sentry through `internalError`: `relay/src/core.ts:604-618` (#115) |
 | 4.5 | What a relay report can hold: the kind of request, the path without the query, the size, the result, the step timings, the database statements without their values | The span attributes in the end-to-end run of #115 (4,042 posts): `http.request.method`, `url.path`, `http.request.body.size`, `http.response.status_code`, and `db.query.text` with `?` in place of each value |
-| 4.5 | The relay removes email addresses, Handoff addresses, account IDs, tokens and web addresses. It sends no IP address, header, User-Agent or time zone. It cuts error text to 300 characters | Data collection off: `relay/src/sentry.ts:13-26`. The scrub runs on each envelope: `relay/src/sentry.ts:33-38`, with `client/src/scrub.ts:7`, `:9`, `:11-17`, `:46` (#115). The relay gives the scrub no relay address, so every web address goes |
+| 4.5 | The relay removes email addresses, Modelhum addresses, account IDs, tokens and web addresses. It sends no IP address, header, User-Agent or time zone. It cuts error text to 300 characters | Data collection off: `relay/src/sentry.ts:13-26`. The scrub runs on each envelope: `relay/src/sentry.ts:33-38`, with `client/src/scrub.ts:7`, `:9`, `:11-17`, `:46` (#115). The relay gives the scrub no relay address, so every web address goes |
 | 4.5, 4.10 | The analytics choice does not change what the hosted relay sends | Nothing in `relay/` reads `analytics.json` or the word "analytics" (#115) |
 | 4.6 | Clerk sign-in; relay takes sub, email, email_verified, name | `relay/src/clerk.ts:99-102`, `relay/src/main.ts:12-14` |
 | 4.6 | Email code, Google, GitHub, Discord | `app/src/signin.ts:1-4`, `:17-21` |
@@ -53,17 +53,17 @@ The rows about analytics and Sentry cite the code of pull requests #113 to #117,
 | 4.8 | App sign-in token in the system keychain | `app/src/signin.ts:6-9`, `app/src-tauri/src/net.rs:112-157` |
 | 4.9 | Export logs runs on request, writes a local file, default Downloads | `app/src/views.tsx:1243-1258`, `app/src/model.ts:1384-1390`, `client/src/logs.ts:122-141` |
 | 4.9 | Contents of the export; no message, title, token, key | `client/src/logs.ts:88-120`, `app/src-tauri/src/logs.rs:1-8` |
-| 4.9 | May hold the user name in a folder path | `client/src/logs.ts:99` (`HANDOFF_HOME`) |
+| 4.9 | May hold the user name in a folder path | `client/src/logs.ts:99` (`MODELHUM_HOME`) |
 | 4.10 | Error reports: from the client for an unexpected failure only, from the app for a crash, a fault in the window, and a client that cannot start or answer | `client/src/telemetry.ts:139-147` (#114). `app/src-tauri/src/telemetry.rs:110` (panics), `:198-203`, `:293` (#117) |
 | 4.10 | Log lines of fixed words | Client: `client/src/telemetry.ts:142` (#114). App: `app/src-tauri/src/telemetry.rs:184-196` (#117) |
 | 4.10 | Timings for some runs, named by the command or the route | Client rates and names: `client/src/telemetry.ts:50-51`, `requestName` (#114). App: `app/src-tauri/src/telemetry.rs:28-29`, `route` (#117) |
-| 4.10 | The version in each report. The AI program in the client's error reports and log lines | `client/src/handoff.ts:1463`, `client/src/telemetry.ts:143-144`, `:163` (#114). `app/src-tauri/src/telemetry.rs:100` (#117) |
+| 4.10 | The version in each report. The AI program in the client's error reports and log lines | `client/src/modelhum.ts:1463`, `client/src/telemetry.ts:143-144`, `:163` (#114). `app/src-tauri/src/telemetry.rs:100` (#117) |
 | 4.10 | A report from the app can hold the computer's model and architecture, the operating system's name, version, build and kernel version, and the Rust version | `ContextIntegration`: `app/src-tauri/src/telemetry.rs:109` (#117). Measured on a Mac on 2026-11-25, for example the model `Mac16,5`. No computer name in that event |
-| 4.10 | Handoff does not add the computer's name. It removes email addresses, Handoff addresses, the home folder path, tokens, account IDs, and web addresses other than the hosted relay's. It cuts error text to 300 characters | `client/src/scrub.ts` (#115) and `app/src-tauri/src/scrub.rs` (#117) both run `test/scrub-cases.json`. The scrub deletes `server_name` and `server.address`: `client/src/scrub.ts:7`, `app/src-tauri/src/scrub.rs:17`. The client calls it at `client/src/telemetry.ts:152` with the hosted relay as the one kept address (#114). The app: `app/src-tauri/src/telemetry.rs:88-93`, `:140-148` (#117) |
-| 4.10 | Each report gives Sentry the IP address. Handoff does not put it in the report | The client and the app post each report to the Sentry address: `client/src/telemetry.ts:154` (#114), `app/src-tauri/src/telemetry.rs:148` (#117). No user data: `client/src/sentry.ts:37` (#114), `app/src-tauri/src/telemetry.rs:103` (#117) |
-| 4.10 | On by default. Off with `handoff analytics off` or the switch in Settings. In force from the next report | No file means on: `client/src/telemetry.ts:13-26` (#114), `app/src-tauri/src/telemetry.rs:44-49` (#117), `test/analytics-cases.json`. The command: `client/src/analytics.ts:16-26` (#114). The switch: `app/src/views.tsx:1271-1289` (#116). Each send reads the choice again: `client/src/telemetry.ts:151` (#114), `app/src-tauri/src/telemetry.rs:140` (#117) |
-| 4.10 | A setup that makes the computer ready says that analytics is on, with the command that turns it off | `client/src/handoff.ts:1467`, `client/src/analytics.ts:28-30` (#114) |
-| 4.10 | `handoff analytics on` is refused in an AI session that Handoff recognizes | `client/src/analytics.ts:20` (#114), `client/src/channels.ts:165` |
+| 4.10 | Modelhum does not add the computer's name. It removes email addresses, Modelhum addresses, the home folder path, tokens, account IDs, and web addresses other than the hosted relay's. It cuts error text to 300 characters | `client/src/scrub.ts` (#115) and `app/src-tauri/src/scrub.rs` (#117) both run `test/scrub-cases.json`. The scrub deletes `server_name` and `server.address`: `client/src/scrub.ts:7`, `app/src-tauri/src/scrub.rs:17`. The client calls it at `client/src/telemetry.ts:152` with the hosted relay as the one kept address (#114). The app: `app/src-tauri/src/telemetry.rs:88-93`, `:140-148` (#117) |
+| 4.10 | Each report gives Sentry the IP address. Modelhum does not put it in the report | The client and the app post each report to the Sentry address: `client/src/telemetry.ts:154` (#114), `app/src-tauri/src/telemetry.rs:148` (#117). No user data: `client/src/sentry.ts:37` (#114), `app/src-tauri/src/telemetry.rs:103` (#117) |
+| 4.10 | On by default. Off with `modelhum analytics off` or the switch in Settings. In force from the next report | No file means on: `client/src/telemetry.ts:13-26` (#114), `app/src-tauri/src/telemetry.rs:44-49` (#117), `test/analytics-cases.json`. The command: `client/src/analytics.ts:16-26` (#114). The switch: `app/src/views.tsx:1271-1289` (#116). Each send reads the choice again: `client/src/telemetry.ts:151` (#114), `app/src-tauri/src/telemetry.rs:140` (#117) |
+| 4.10 | A setup that makes the computer ready says that analytics is on, with the command that turns it off | `client/src/modelhum.ts:1467`, `client/src/analytics.ts:28-30` (#114) |
+| 4.10 | `modelhum analytics on` is refused in an AI session that Modelhum recognizes | `client/src/analytics.ts:20` (#114), `client/src/channels.ts:165` |
 | 4.10 | No advertising code | `git grep` for `gtag`, `googletagmanager`, `google-analytics`, `posthog`, `mixpanel`, `plausible`, `amplitude`, `datadog`, `fonts.googleapis` in `main` and in the branches of #114, #116 and #117 found nothing. Left out of the search: `deprecated`, lock files, `legal` |
 | 5 | Daily limits | `relay/src/core.ts:197-198`, `relay/src/mailbox.ts:541`, `relay/src/directory.ts:1212` |
 | 6 | What contacts see: email, name, agents with device and name, keys | `relay/src/core.ts:555-576`, `spec/privacy.md:25` (P-2) |
@@ -98,7 +98,7 @@ The code cannot confirm these. Shinkai Foundation decided them. Change them only
 | Contact address contact@shinkai.com | Both | The address in Shinkai's privacy policy, https://shinkai.com/privacy-policy |
 | "Last updated": November 25, 2026 for the Privacy Policy, November 24, 2026 for the Terms | Both, under the title | Change the date with every edit to a document |
 | The software is the open-source community edition. Its open-source license governs it. No license is named | Terms 1, 3, 4, 13, 14, 15, 19. Policy 1 | The repository has no license file yet, and `app/src-tauri/Cargo.toml:7` says `license = "UNLICENSED"`. Add the license file before the documents are published, and leave the license unnamed in the documents |
-| The hosted relay is "the relay that the Handoff software connects to by default". No address is named | Terms 1. Policy 1 | The default is set at `app/src/model.ts:843` and `app/src-tauri/src/place.rs:26` |
+| The hosted relay is "the relay that the Modelhum software connects to by default". No address is named | Terms 1. Policy 1 | The default is set at `app/src/model.ts:843` and `app/src-tauri/src/place.rs:26` |
 | Liability cap: the greater of what the person paid in the 12 months before the claim, and US$100 | Terms 15 | The code has no payment feature, which supports "We do not charge for the Service today" in Terms 11 |
 | Cayman Islands law and courts. 30 days to settle after writing to contact@shinkai.com. No arbitration, no class-action waiver | Terms 17 | |
 | Account deletion by email from the account's address, within 30 days | Terms 12. Policy 8 | A manual process. The relay has no route for it |
@@ -117,7 +117,7 @@ The code cannot confirm these. Shinkai Foundation decided them. Change them only
 
 All from https://shinkai.com/privacy-policy, shortened into plain sentences. The Terms of Service are new text. Shinkai has no terms to copy: https://shinkai.com/terms-of-service shows its privacy policy under that title.
 
-| Handoff Privacy Policy | Shinkai section |
+| Modelhum Privacy Policy | Shinkai section |
 | --- | --- |
 | Opening list of what the policy covers | Introduction |
 | 2. No collection on a self-hosted relay | 1 |

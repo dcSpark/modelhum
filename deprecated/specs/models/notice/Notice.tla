@@ -18,7 +18,7 @@ Init ==
 
 Tell == told' = told + 1 /\ stale' = (stale \/ read)
 
-HandoffArrives ==
+ModelhumArrives ==
   /\ ~arrived
   /\ arrived' = TRUE /\ onRelay' = TRUE
   /\ UNCHANGED <<pending, stored, announced, watcher, crashes, seq, open, busy, waiter, heard, told, stale, read>>
@@ -87,22 +87,22 @@ YouReadElsewhere ==
   /\ read' = TRUE
   /\ UNCHANGED <<pending, arrived, onRelay, stored, announced, watcher, crashes, seq, open, busy, waiter, heard, told, stale>>
 
-System == HandoffArrives \/ WatcherStores \/ WatcherAnnounces \/ AgentFetches \/ WatcherCrashes \/ WatcherRestarts \/ TurnEnds \/ WaiterWakes
+System == ModelhumArrives \/ WatcherStores \/ WatcherAnnounces \/ AgentFetches \/ WatcherCrashes \/ WatcherRestarts \/ TurnEnds \/ WaiterWakes
 Next == System \/ YouOpenSession \/ YouPrompt \/ YouInterrupt \/ YouReadElsewhere
 Spec == Init /\ [][Next]_vars
 Settled == ~ENABLED System
 
-\* Once things settle, you have heard about every handoff that reached your machine: a
+\* Once things settle, you have heard about every modelhum that reached your machine: a
 \* desktop notification or your session told you, unless you already read it.
 YouHearAboutIt == (Settled /\ stored /\ ~read) => (announced \/ told >= 1)
 
-\* Once things settle, an idle open session that has not heard about an unread handoff has
+\* Once things settle, an idle open session that has not heard about an unread modelhum has
 \* a waiter ready to wake it.
 IdleSessionCanWake == (Settled /\ open /\ ~busy /\ stored /\ ~read /\ told = 0) => waiter
 
-\* Your session hears about each handoff only once.
+\* Your session hears about each modelhum only once.
 ToldOnlyOnce == told <= 1
 
-\* Your session is never told about a handoff you already read.
+\* Your session is never told about a modelhum you already read.
 NoStaleNotice == ~stale
 ====

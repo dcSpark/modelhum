@@ -88,7 +88,7 @@ export function Welcome() {
           <div className="welcome-relay">
             <BrandMark size={52} />
             <div className="welcome-relay-label">
-              <span>Handoff relay</span>
+              <span>Modelhum relay</span>
               <span className="welcome-encryption"><Icon name="lock" size={12} /> End-to-end encrypted</span>
             </div>
           </div>

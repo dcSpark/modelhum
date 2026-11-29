@@ -58,7 +58,7 @@
     },
     {
       "n": 2,
-      "end": "Keys pinned: You sent a handoff the relay can read",
+      "end": "Keys pinned: You sent a modelhum the relay can read",
       "invariant": "OnlyBobReads",
       "rule": "What you send to Bob can be read only by Bob's own devices.",
       "cause": null,
@@ -66,7 +66,7 @@
       "modelSteps": 4,
       "counterexamples": 1,
       "lastSteps": [
-        "you send Bob a handoff"
+        "you send Bob a modelhum"
       ],
       "startsHere": false,
       "fix": "Request sent: Asked by you"
@@ -75,58 +75,58 @@
       "n": 3,
       "end": "Bob changed devices: You sent to a device you never confirmed",
       "invariant": "NoUnconfirmedDevice",
-      "rule": "You never seal a handoff to a device of Bob's that you have not confirmed.",
+      "rule": "You never seal a modelhum to a device of Bob's that you have not confirmed.",
       "cause": null,
       "readerSteps": 4,
       "modelSteps": 5,
       "counterexamples": 1,
       "lastSteps": [
-        "you send Bob a handoff"
+        "you send Bob a modelhum"
       ],
       "startsHere": false,
       "fix": "Bob changed devices: Contacts"
     },
     {
       "n": 4,
-      "end": "Bob changed devices: Bob's handoff was dropped",
+      "end": "Bob changed devices: Bob's modelhum was dropped",
       "invariant": "NothingDropped",
-      "rule": "A handoff from Bob is never dropped because he changed devices. It waits for you.",
+      "rule": "A modelhum from Bob is never dropped because he changed devices. It waits for you.",
       "cause": null,
       "readerSteps": 4,
       "modelSteps": 5,
       "counterexamples": 2,
       "lastSteps": [
-        "Bob sends you a handoff"
+        "Bob sends you a modelhum"
       ],
       "startsHere": false,
-      "fix": "Bob changed devices: Bob's handoff waits for you"
+      "fix": "Bob changed devices: Bob's modelhum waits for you"
     },
     {
       "n": 5,
-      "end": "Bob changed devices: You sent to a device you never confirmed, and Bob's handoff was dropped",
+      "end": "Bob changed devices: You sent to a device you never confirmed, and Bob's modelhum was dropped",
       "invariant": "NoUnconfirmedDevice",
-      "rule": "You never seal a handoff to a device of Bob's that you have not confirmed.",
+      "rule": "You never seal a modelhum to a device of Bob's that you have not confirmed.",
       "cause": null,
       "readerSteps": 5,
       "modelSteps": 6,
       "counterexamples": 1,
       "lastSteps": [
-        "you send Bob a handoff"
+        "you send Bob a modelhum"
       ],
       "startsHere": false,
-      "fix": "Bob changed devices: Bob's handoff waits for you"
+      "fix": "Bob changed devices: Bob's modelhum waits for you"
     },
     {
       "n": 6,
-      "end": "Bob changed devices: You sent to a device you never confirmed, and Bob's handoff was dropped",
+      "end": "Bob changed devices: You sent to a device you never confirmed, and Bob's modelhum was dropped",
       "invariant": "NothingDropped",
-      "rule": "A handoff from Bob is never dropped because he changed devices. It waits for you.",
+      "rule": "A modelhum from Bob is never dropped because he changed devices. It waits for you.",
       "cause": null,
       "readerSteps": 5,
       "modelSteps": 6,
       "counterexamples": 1,
       "lastSteps": [
-        "Bob sends you a handoff"
+        "Bob sends you a modelhum"
       ],
       "startsHere": false,
       "fix": "Bob changed devices: Contacts"

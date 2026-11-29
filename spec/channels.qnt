@@ -2,16 +2,16 @@
 
 // The channels of one computer, rule A-21 in addresses.md: five sessions of two agents here, and
 // far, an agent of another person on another computer. Each step is one command:
-//   create   handoff create-channel-here, in a session: it opens a channel with no message, which the session holds
-//   start    handoff send --to <any agent>, in a session: it opens a channel that the session holds
+//   create   modelhum create-channel-here, in a session: it opens a channel with no message, which the session holds
+//   start    modelhum send --to <any agent>, in a session: it opens a channel that the session holds
 //   post     the same at a terminal: it opens a channel that no end here holds
 //   arrive   far writes to an agent here: it opens a channel that no session here holds yet
-//   connect  handoff connect-to-channel <address> <channel> [--end opened|joined], in a session: it
+//   connect  modelhum connect-to-channel <address> <channel> [--end opened|joined], in a session: it
 //            takes an end and sends nothing, or on a channel with no message between the two agents
 //            it sends the first message, which joins it
-//   send     handoff send with no --to, in a session
-//   read     handoff read, in a session
-//   say      handoff send --channel at a terminal, as the agent that a message went to, far too
+//   send     modelhum send with no --to, in a session
+//   read     modelhum read, in a session
+//   say      modelhum send --channel at a terminal, as the agent that a message went to, far too
 
 module channels {
   pure val SESSIONS: str -> str = Map("c1" -> "claude", "c2" -> "claude", "c3" -> "claude", "x1" -> "codex", "x2" -> "codex")
@@ -91,7 +91,7 @@ module channels {
     },
   }
 
-  // handoff send --to <address> in a session: each new conversation opens a channel, which the
+  // modelhum send --to <address> in a session: each new conversation opens a channel, which the
   // session holds. The address is far, the other agent here, or the session's own agent.
   action start = all {
     made < CHANNELS.length(),
@@ -106,7 +106,7 @@ module channels {
     },
   }
 
-  // handoff --as <agent> send --to <address> at a terminal, which runs in no session: the
+  // modelhum --as <agent> send --to <address> at a terminal, which runs in no session: the
   // message opens a channel too, but no end here holds it, so the answer waits for a session.
   action post = all {
     made < CHANNELS.length(),
@@ -247,7 +247,7 @@ module channels {
     },
   }
 
-  // handoff --as <agent> send --channel <channel> at a terminal, which runs in no session: a
+  // modelhum --as <agent> send --channel <channel> at a terminal, which runs in no session: a
   // message on the channel of a message, from the agent that the message went to, which can be
   // far. The agent's end of the channel keeps its id when the agent has one end there. On a
   // channel between two sessions of the agent, the message would be for both, so it is refused.

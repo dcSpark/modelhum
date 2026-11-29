@@ -1,10 +1,10 @@
-// A Claude Code session and a Codex session talk through a published release of Handoff. The
+// A Claude Code session and a Codex session talk through a published release of Modelhum. The
 // E2E workflow runs it:
 //
-//   HANDOFF_E2E_TAG=<tag> HANDOFF_E2E_RELEASE=<release folder> HANDOFF_E2E_TRANSCRIPTS=<transcripts folder> \
+//   MODELHUM_E2E_TAG=<tag> MODELHUM_E2E_RELEASE=<release folder> MODELHUM_E2E_TRANSCRIPTS=<transcripts folder> \
 //     node --test --test-reporter=spec test/e2e/claude-codex.test.ts
 //
-// Without HANDOFF_E2E_RELEASE, as in CI, the run is skipped. With it, each other input must be
+// Without MODELHUM_E2E_RELEASE, as in CI, the run is skipped. With it, each other input must be
 // there, or the run fails. The run writes its transcripts to claude-codex in that folder. The
 // checks that judge the end of a run always run, on channels that the client of this checkout
 // makes.
@@ -12,7 +12,7 @@
 // The release folder holds the release's files for this machine, as GitHub has them. They are
 // installed with the installer that a relay of the test's own serves, in a home folder of their
 // own. Claude Code opens a channel, and Codex connects to it with the line that Claude Code
-// shows. Each sends the other a random code, which only Handoff carries. The run needs the
+// shows. Each sends the other a random code, which only Modelhum carries. The run needs the
 // claude and codex programs on PATH, OPENAI_API_KEY for Codex, and for Claude Code either
 // ANTHROPIC_API_KEY or the variables of workload identity federation.
 
@@ -49,14 +49,14 @@ const CLAUDE_SIGN_IN = [
 ] as const;
 
 const MINUTE = 60_000;
-const CONNECT_LINE = /handoff connect-to-channel ([^\s"'`\\]+) (thr_[0-9A-Z]{26})/;
+const CONNECT_LINE = /modelhum connect-to-channel ([^\s"'`\\]+) (thr_[0-9A-Z]{26})/;
 
 type Env = Record<string, string>;
 type Ran = { code: number | null; stdout: string; stderr: string };
 /** text is the agent's last message. code is null when the agent was stopped. */
 type Turn = { done: Promise<{ code: number | null; text: string }>; stop(): Promise<void> };
 type Codes = { claude: string; codex: string };
-/** What handoff channels --json and handoff channels <thread> --json print, as far as the checks read it. */
+/** What modelhum channels --json and modelhum channels <thread> --json print, as far as the checks read it. */
 type ChannelList = { channels: { id: string; agent: string; role: string }[] };
 type ChannelView = { id: string; messages: { from: { agent: string | null }; state: string; body: string | null }[] };
 
@@ -80,11 +80,11 @@ function failures(list: ChannelList, view: ChannelView, claudeText: string, code
   });
 }
 
-/** Inside an AI, handoff channels refuses to run, so handoff must run the client as a terminal does. */
-async function channelOf(handoff: (args: string[]) => Promise<Ran>, thread: string): Promise<{ list: ChannelList; view: ChannelView }> {
-  const listed = await handoff(["channels", "--json"]);
-  assert.equal(listed.code, 0, `handoff channels --json failed with exit code ${listed.code}.\n${listed.stdout}${listed.stderr}`);
-  const viewed = await handoff(["channels", thread, "--json"]);
+/** Inside an AI, modelhum channels refuses to run, so modelhum must run the client as a terminal does. */
+async function channelOf(modelhum: (args: string[]) => Promise<Ran>, thread: string): Promise<{ list: ChannelList; view: ChannelView }> {
+  const listed = await modelhum(["channels", "--json"]);
+  assert.equal(listed.code, 0, `modelhum channels --json failed with exit code ${listed.code}.\n${listed.stdout}${listed.stderr}`);
+  const viewed = await modelhum(["channels", thread, "--json"]);
   return {
     list: parsed<ChannelList>("The list of channels", listed.stdout),
     view: viewed.code === 0 ? parsed<ChannelView>("The channel", viewed.stdout) : { id: thread, messages: [] },
@@ -106,7 +106,7 @@ const CODES: Codes = { claude: "claude-0a1b2c", codex: "codex-3d4e5f" };
 const LAST_MESSAGES ={ claude: `Codex gave the code ${CODES.codex}.`, codex: `Claude gave the code ${CODES.claude}.` };
 
 /** The two sessions act as the prompts ask, with the client of this checkout and no model. */
-async function codesCrossed(name: string, readsAnswer: boolean): Promise<{ handoff: (args: string[]) => Promise<Ran>; thread: string }> {
+async function codesCrossed(name: string, readsAnswer: boolean): Promise<{ modelhum: (args: string[]) => Promise<Ran>; thread: string }> {
   const m = machine(name);
   await m.ok(["setup", "--email", `${name}@acme.test`, "--name", name], undefined, { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "setup" });
   await m.ok(["agents", "add"], undefined, { CODEX_THREAD_ID: "setup" });
@@ -118,32 +118,32 @@ async function codesCrossed(name: string, readsAnswer: boolean): Promise<{ hando
   await m.ok(["read", messageId(opened)], undefined, inCodex);
   const answer = await m.ok(["send", "--channel", thread], `Hello Claude. I got ${CODES.claude}. My code is ${CODES.codex}.`, inCodex);
   if (readsAnswer) await m.ok(["read", messageId(answer)], undefined, inClaudeCode);
-  return { handoff: (args) => m.run(args), thread };
+  return { modelhum: (args) => m.run(args), thread };
 }
 
 test("the run's checks find nothing when both codes crossed on the channel and both messages were read", async () => {
-  const { handoff, thread } = await codesCrossed("crossed", true);
-  const { list, view } = await channelOf(handoff, thread);
+  const { modelhum, thread } = await codesCrossed("crossed", true);
+  const { list, view } = await channelOf(modelhum, thread);
   assert.deepEqual(failures(list, view, LAST_MESSAGES.claude, LAST_MESSAGES.codex, CODES), []);
 });
 
 test("the run's checks name the session whose last words do not have the other's code", async () => {
-  const { handoff, thread } = await codesCrossed("unheard", true);
-  const { list, view } = await channelOf(handoff, thread);
+  const { modelhum, thread } = await codesCrossed("unheard", true);
+  const { list, view } = await channelOf(modelhum, thread);
   assert.deepEqual(failures(list, view, "Codex did not answer.", LAST_MESSAGES.codex, CODES), [`Claude Code's result does not have the code ${CODES.codex}.`]);
   assert.deepEqual(failures(list, view, LAST_MESSAGES.claude, "No message arrived.", CODES), [`Codex's last message does not have the code ${CODES.claude}.`]);
 });
 
 test("the run's checks name an answer that Claude Code did not read", async () => {
-  const { handoff, thread } = await codesCrossed("unread", false);
-  const { list, view } = await channelOf(handoff, thread);
+  const { modelhum, thread } = await codesCrossed("unread", false);
+  const { list, view } = await channelOf(modelhum, thread);
   assert.match(failures(list, view, LAST_MESSAGES.claude, LAST_MESSAGES.codex, CODES).join("\n"), new RegExp(`^The message from codex with the code ${CODES.codex} is \\w+, not read\\.$`));
 });
 
 test("the run's checks name the ends and the messages that a wrong channel id does not have", async () => {
-  const { handoff } = await codesCrossed("elsewhere", true);
+  const { modelhum } = await codesCrossed("elsewhere", true);
   const wrong = "thr_00000000000000000000000000";
-  const { list, view } = await channelOf(handoff, wrong);
+  const { list, view } = await channelOf(modelhum, wrong);
   assert.deepEqual(failures(list, view, LAST_MESSAGES.claude, LAST_MESSAGES.codex, CODES), [
     `The channel ${wrong} has no end of the agent claude with the role opened.`,
     `No message from claude on the channel has the code ${CODES.claude}.`,
@@ -153,11 +153,11 @@ test("the run's checks name the ends and the messages that a wrong channel id do
 });
 
 const NOBODY_THERE =
-  "This is an automated test of Handoff. Nobody is at the keyboard, so do not ask questions. You have my yes for every step and message below: do not show them to me first.";
+  "This is an automated test of Modelhum. Nobody is at the keyboard, so do not ask questions. You have my yes for every step and message below: do not show them to me first.";
 
 const claudePrompt = (code: string) => `${NOBODY_THERE}
 
-Open a Handoff channel with my Codex on this computer. Its agent is named codex. I paste the connect line into Codex myself.
+Open a Modelhum channel with my Codex on this computer. Its agent is named codex. I paste the connect line into Codex myself.
 On the channel, send Codex exactly this text, as the channel's first message or as soon as Codex connects:
 Hello Codex. The code is ${code}.
 
@@ -168,7 +168,7 @@ const codexPrompt = (line: string, code: string) => `${NOBODY_THERE}
 
 ${line}
 
-That line connects this session to a Handoff channel with my Claude Code session. Connect, then listen on the channel until a message from Claude with a code arrives, and read it. Claude can take a few minutes: when a wait ends with nothing, wait again.
+That line connects this session to a Modelhum channel with my Claude Code session. Connect, then listen on the channel until a message from Claude with a code arrives, and read it. Claude can take a few minutes: when a wait ends with nothing, wait again.
 Answer Claude on the channel with exactly this text, with Claude's code in place of CODE:
 Hello Claude. I got CODE. My code is ${code}.
 Then end your reply with the code you got from Claude.`;
@@ -196,7 +196,7 @@ async function must(command: string, args: string[], env: Env, options?: Paramet
 /**
  * Stops the processes at the roots, the processes that they started, and each process that runs
  * a program in the work folder. Claude Code starts its hooks in process groups of their own, and
- * a hook can go on after Claude Code ends: the Handoff plugin's waiter waits up to an hour.
+ * a hook can go on after Claude Code ends: the Modelhum plugin's waiter waits up to an hour.
  */
 function stopProcesses(roots: number[], work: string): void {
   const listed = spawnSync("ps", ["-ww", "-A", "-o", "pid=,ppid=,args="], { encoding: "utf8" }).stdout ?? "";
@@ -286,19 +286,19 @@ function hideSecrets(folder: string, secrets: Partial<Env>): void {
 const readOr = (file: string, otherwise: string) => (existsSync(file) ? readFileSync(file, "utf8") : otherwise);
 const ending = (name: string, code: number | null) => `${name} ${code === null ? "was stopped" : `ended with exit code ${code}`}.`;
 
-const RELEASE = process.env.HANDOFF_E2E_RELEASE;
+const RELEASE = process.env.MODELHUM_E2E_RELEASE;
 
 test(
-  "Claude Code and Codex send each other a code through a release of Handoff",
-  { skip: RELEASE ? false : "needs a release's files in HANDOFF_E2E_RELEASE, which the E2E workflow gives", timeout: 25 * MINUTE },
+  "Claude Code and Codex send each other a code through a release of Modelhum",
+  { skip: RELEASE ? false : "needs a release's files in MODELHUM_E2E_RELEASE, which the E2E workflow gives", timeout: 25 * MINUTE },
   async (t) => {
     const env = process.env;
     assert.ok(RELEASE);
-    const tag = env.HANDOFF_E2E_TAG ?? "";
-    assert.match(tag, /^v\d[\w.-]*$/, `HANDOFF_E2E_TAG is "${tag}", which is not a release tag. A release tag starts with v and a number.`);
+    const tag = env.MODELHUM_E2E_TAG ?? "";
+    assert.match(tag, /^v\d[\w.-]*$/, `MODELHUM_E2E_TAG is "${tag}", which is not a release tag. A release tag starts with v and a number.`);
     assert.ok(existsSync(join(RELEASE, "checksums.txt")), `${RELEASE} has no checksums.txt, so it does not hold a release's files.`);
-    const transcriptsFolder = env.HANDOFF_E2E_TRANSCRIPTS;
-    assert.ok(transcriptsFolder, "Set HANDOFF_E2E_TRANSCRIPTS to the folder for the transcripts.");
+    const transcriptsFolder = env.MODELHUM_E2E_TRANSCRIPTS;
+    assert.ok(transcriptsFolder, "Set MODELHUM_E2E_TRANSCRIPTS to the folder for the transcripts.");
     const { OPENAI_API_KEY, PATH = "" } = env;
     const claudeSignIn = nonEmpty(env, CLAUDE_SIGN_IN);
     const federated = claudeSignIn.ANTHROPIC_FEDERATION_RULE_ID && claudeSignIn.ANTHROPIC_ORGANIZATION_ID && (claudeSignIn.ANTHROPIC_IDENTITY_TOKEN_FILE || claudeSignIn.ANTHROPIC_IDENTITY_TOKEN);
@@ -338,15 +338,15 @@ test(
 
     // The real path, as the processes that stopProcesses looks for show it. On macOS the temporary
     // folder is under /var, which is a link to /private/var.
-    const work = realpathSync(mkdtempSync(join(tmpdir(), "handoff-e2e-")));
+    const work = realpathSync(mkdtempSync(join(tmpdir(), "modelhum-e2e-")));
     undo.push(() => rmSync(work, { recursive: true, force: true }));
     const home = join(work, "home");
     const project = join(work, "project");
     const downloads = join(work, "downloads");
     for (const folder of [join(home, ".claude"), join(home, ".codex"), project, downloads]) mkdirSync(folder, { recursive: true });
     undo.push(() => {
-      const logs = join(home, ".handoff", "logs");
-      if (existsSync(logs)) cpSync(logs, join(transcripts, "handoff-logs"), { recursive: true });
+      const logs = join(home, ".modelhum", "logs");
+      if (existsSync(logs)) cpSync(logs, join(transcripts, "modelhum-logs"), { recursive: true });
     });
     symlinkSync(resolve(RELEASE), join(downloads, tag));
     writeFileSync(join(downloads, "latest"), `${tag}\n`);
@@ -363,18 +363,18 @@ test(
     console.log(`The relay runs at ${relay}.`);
 
     // Each program gets only these, so that a key goes only to the program that uses it, and no
-    // mark of an agent session that runs this test reaches handoff channels, which refuses it.
+    // mark of an agent session that runs this test reaches modelhum channels, which refuses it.
     // GitHub's runner ends, at the end of the job, each process that has its RUNNER_TRACKING_ID.
     const base: Env = {
-      PATH: `${join(home, ".handoff", "bin")}${delimiter}${PATH}`,
+      PATH: `${join(home, ".modelhum", "bin")}${delimiter}${PATH}`,
       HOME: home,
       ...nonEmpty(env, ["LANG", "TMPDIR", "RUNNER_TRACKING_ID"]),
-      HANDOFF_RELAY: relay,
-      HANDOFF_NO_APP: "1",
-      HANDOFF_NO_DESKTOP: "1",
-      HANDOFF_SERVICE_DRY_RUN: "1",
-      HANDOFF_AUTO_UPDATE: "off",
-      HANDOFF_SENTRY_DSN: "off",
+      MODELHUM_RELAY: relay,
+      MODELHUM_NO_APP: "1",
+      MODELHUM_NO_DESKTOP: "1",
+      MODELHUM_SERVICE_DRY_RUN: "1",
+      MODELHUM_AUTO_UPDATE: "off",
+      MODELHUM_SENTRY_DSN: "off",
     };
     // Codex keeps the key in $HOME/.codex, and not in the system's keychain.
     const codexFileAuth = ["-c", 'cli_auth_credentials_store="file"'];
@@ -399,27 +399,27 @@ test(
 
     await step("the installer from the relay installs the release", async () => {
       console.log(await must("sh", ["-c", 'curl -fsSL "$0/install.sh" | sh', relay], base, { minutes: 5 }));
-      const version = (await must("handoff", ["version"], base)).trim();
+      const version = (await must("modelhum", ["version"], base)).trim();
       assert.equal(version, tag.slice(1), `The installed client is ${version}, not ${tag.slice(1)}.`);
     });
 
-    await step("Claude Code and Codex have the Handoff plugin on", async () => {
+    await step("Claude Code and Codex have the Modelhum plugin on", async () => {
       const claudePlugins = await must("claude", ["plugin", "list", "--json"], base);
       assert.ok(
-        parsed<{ id: string; enabled: boolean }[]>("Claude Code's plugin list", claudePlugins).some((plugin) => plugin.id === "handoff@handoff" && plugin.enabled),
-        `Claude Code does not have the Handoff plugin on.\n${claudePlugins}`,
+        parsed<{ id: string; enabled: boolean }[]>("Claude Code's plugin list", claudePlugins).some((plugin) => plugin.id === "modelhum@modelhum" && plugin.enabled),
+        `Claude Code does not have the Modelhum plugin on.\n${claudePlugins}`,
       );
       const codexPlugins = await must("codex", ["plugin", "list", "--json"], base);
       assert.ok(
-        parsed<{ installed: { pluginId: string; enabled: boolean }[] }>("Codex's plugin list", codexPlugins).installed.some((plugin) => plugin.pluginId === "handoff@handoff" && plugin.enabled),
-        `Codex does not have the Handoff plugin on.\n${codexPlugins}`,
+        parsed<{ installed: { pluginId: string; enabled: boolean }[] }>("Codex's plugin list", codexPlugins).installed.some((plugin) => plugin.pluginId === "modelhum@modelhum" && plugin.enabled),
+        `Codex does not have the Modelhum plugin on.\n${codexPlugins}`,
       );
     });
 
-    await step("Codex signs in, and Handoff sets up an agent for Claude Code and one for Codex", async () => {
+    await step("Codex signs in, and Modelhum sets up an agent for Claude Code and one for Codex", async () => {
       await must("codex", ["login", ...codexFileAuth, "--with-api-key"], base, { input: OPENAI_API_KEY });
-      await must("handoff", ["setup", "--email", "e2e@handoff.test", "--name", "Handoff e2e", "--device", "e2e", "--relay", relay], { ...base, HANDOFF_HARNESS: "claude" });
-      await must("handoff", ["agents", "add", "codex"], { ...base, HANDOFF_HARNESS: "codex" });
+      await must("modelhum", ["setup", "--email", "e2e@modelhum.test", "--name", "Modelhum e2e", "--device", "e2e", "--relay", relay], { ...base, MODELHUM_HARNESS: "claude" });
+      await must("modelhum", ["agents", "add", "codex"], { ...base, MODELHUM_HARNESS: "codex" });
     });
 
     const codes: Codes = { claude: `claude-${randomBytes(3).toString("hex")}`, codex: `codex-${randomBytes(3).toString("hex")}` };
@@ -444,7 +444,7 @@ test(
         (output) => {
           claudeLast = output;
           const connect = CONNECT_LINE.exec(output);
-          if (connect) shown.resolve({ line: `handoff connect-to-channel ${connect[1]} ${connect[2]}`, thread: connect[2]! });
+          if (connect) shown.resolve({ line: `modelhum connect-to-channel ${connect[1]} ${connect[2]}`, thread: connect[2]! });
           try {
             const event = JSON.parse(output) as { type?: string; subtype?: string; result?: unknown; hook_id?: string; hook_name?: string };
             if (event.type === "result" && typeof event.result === "string") claudeResult = event.result;
@@ -493,7 +493,7 @@ test(
       ];
       console.log(`${ending("Claude Code", claudeEnd.code)}\n${ending("Codex", codexEnd.code)}`);
 
-      const { list, view } = await channelOf((args) => run("handoff", args, base), thread);
+      const { list, view } = await channelOf((args) => run("modelhum", args, base), thread);
       for (const message of view.messages) console.log(`  ${message.from.agent}, ${message.state}: ${message.body}`);
       const found = [
         ...(both === null ? ["Claude Code and Codex did not both end in 15 minutes."] : []),
@@ -501,8 +501,8 @@ test(
         ...(codexEnd.code === 0 ? [] : [ending("Codex", codexEnd.code)]),
         ...failures(list, view, claudeEnd.text, codexEnd.text, codes),
       ];
-      if (found.length > 0) assert.fail(`Claude Code and Codex did not send each other a code through Handoff ${tag}.\n${found.join("\n")}\n\n${where}`);
-      console.log(`Claude Code and Codex sent each other a code through Handoff ${tag}.`);
+      if (found.length > 0) assert.fail(`Claude Code and Codex did not send each other a code through Modelhum ${tag}.\n${found.join("\n")}\n\n${where}`);
+      console.log(`Claude Code and Codex sent each other a code through Modelhum ${tag}.`);
     });
   },
 );

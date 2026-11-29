@@ -25,8 +25,8 @@ stateDiagram-v2
   class legendGroup2 group2
   class legendFixed plainFixed
   state "Bob changed devices" as g0 {
-    state "Bob's handoff waits for<br/>you" as s0
-    state "Bob's handoff was dropped" as s1
+    state "Bob's modelhum waits for<br/>you" as s0
+    state "Bob's modelhum was dropped" as s1
     state "Contacts" as s2
   }
   state "Keys pinned: Contacts" as s3
@@ -36,8 +36,8 @@ stateDiagram-v2
   s4 --> s5 : 1. you ask to connect with Bob
   s5 --> s3 : 2. Bob accepts
   s3 --> s2 : 3. Bob logs in on a new device
-  s2 --> s1 : 4. Bob sends you a handoff
-  s2 --> s0 : with draft 2, Bob sends you a<br/>handoff
+  s2 --> s1 : 4. Bob sends you a modelhum
+  s2 --> s0 : with draft 2, Bob sends you a<br/>modelhum
   class s0 group2Fixed
   class s1 group2Fixed
   class s2 group2Path

@@ -9,7 +9,7 @@ In the model, one step leads into this bug: "the agent lists your inbox".
 
 ## 2. On your machine and still on the relay: Ready to read, logged as rejected
 
-Rule broken: A handoff you already have is never logged as rejected.
+Rule broken: A modelhum you already have is never logged as rejected.
 In the model, one step leads into this bug: "your CLI fetches it again and logs it as rejected".
 
 0. Start: On the relay: Waiting for your inbox
@@ -36,7 +36,7 @@ In the model, one step leads into this bug: "14 days pass".
 
 ## 5. On your machine: Ready to read, agent read the raw file
 
-Rule broken: Your agent sees message text only inside the handoff wrapper.
+Rule broken: Your agent sees message text only inside the modelhum wrapper.
 In the model, one step leads into this bug: "the agent opens the message files".
 
 0. Start: On the relay: Waiting for your inbox
@@ -45,7 +45,7 @@ In the model, one step leads into this bug: "the agent opens the message files".
 
 ## 6. On your machine: Ready to read, logged as rejected, agent read the raw file
 
-Rule broken: Your agent sees message text only inside the handoff wrapper.
+Rule broken: Your agent sees message text only inside the modelhum wrapper.
 In the model, one step leads into this bug: "the agent opens the message files".
 
 0. Start: On the relay: Waiting for your inbox

@@ -1,5 +1,5 @@
 ---
-title: "Installing Handoff and setting it up"
+title: "Installing Modelhum and setting it up"
 ---
 stateDiagram-v2
   direction LR
@@ -13,7 +13,7 @@ stateDiagram-v2
   class lg2 teal
   state "At the same time" as all {
     state "This Mac" as r0 {
-      s0: No Handoff
+      s0: No Modelhum
       s1: The AI shows the install command, and waits for your yes
       s2: Checking every file of the release
       s3: Installed, not set up
@@ -31,7 +31,7 @@ stateDiagram-v2
       s2 --> s4: a file fails its check
       s3 --> s5: the AI runs setup [when The relay is Up to date]
       s4 --> s2: you install again
-      s3 --> s6: the AI runs setup [when The relay is Older than this Handoff]
+      s3 --> s6: the AI runs setup [when The relay is Older than this Modelhum]
       s5 --> s7: you approve
       s5 --> s8: you decline
       s5 --> s9: 10 minutes pass
@@ -41,7 +41,7 @@ stateDiagram-v2
     }
     --
     state "Claude Code" as r1 {
-      s10: No Handoff
+      s10: No Modelhum
       s11: Has the skills
       s12: Has the skills and its agent
       [*] --> s10
@@ -50,7 +50,7 @@ stateDiagram-v2
     }
     --
     state "Codex" as r2 {
-      s13: No Handoff
+      s13: No Modelhum
       s14: Has the skills
       s15: Has the skills, ticked on the page
       s16: Has the skills and its agent
@@ -69,7 +69,7 @@ stateDiagram-v2
     --
     state "An AI installed later, such as Grok" as r3 {
       s18: Not installed
-      s19: Installed, no Handoff
+      s19: Installed, no Modelhum
       s20: Has the skills and its agent
       [*] --> s18
       s18 --> s19: you install another AI [when This Mac is Set up and Claude Code is Has the skills and its agent and Codex is one of Has the skills, Has the skills and its agent and The relay is Up to date]
@@ -78,7 +78,7 @@ stateDiagram-v2
     --
     state "The relay" as r4 {
       s21: Up to date
-      s22: Older than this Handoff
+      s22: Older than this Modelhum
       [*] --> s21
       [*] --> s22
       s22 --> s21: whoever runs the relay updates it

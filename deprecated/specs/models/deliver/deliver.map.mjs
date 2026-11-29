@@ -30,7 +30,7 @@ const STEPS = {
 	RelayUnreachable: "the relay cannot be reached",
 	ProcessDies: "the CLI process dies",
 	StatusFallsBack: "10 minutes pass",
-	ResumeFromRecord: "handoff status resumes the send",
+	ResumeFromRecord: "modelhum status resumes the send",
 	YouSendAgain: "you approve the draft again",
 };
 export function step(action, before, after) {

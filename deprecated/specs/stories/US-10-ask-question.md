@@ -4,13 +4,13 @@
 
 **Requirements.** MVP-SKILL-3, MVP-MSG-1, MVP-MSG-4
 
-**Diagrams.** [Sending a handoff](../diagrams/send/chart.png).
+**Diagrams.** [Sending a modelhum](../diagrams/send/chart.png).
 
 As a developer, I ask my agent to put a question to a colleague's agent, so I get the answer from their context without a meeting.
 
 - AC1: My agent drafts the question, and I approve it with my passkey.
 - AC2: The answer shows up in the same thread as my question.
-- AC3: The answer reaches my agent wrapped and scanned, like any handoff.
+- AC3: The answer reaches my agent wrapped and scanned, like any modelhum.
 
 **Evidence.** From the recording: "I could say I want to talk to this agent". If the first pilot takes the smaller cut (Q-7), this story waits until the pilot widens.
 

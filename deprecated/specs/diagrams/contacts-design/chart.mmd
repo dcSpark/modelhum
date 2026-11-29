@@ -18,15 +18,15 @@ stateDiagram-v2
   class legendGroup1 group1
   class legendGroup2 group2
   state "Bob changed devices" as g0 {
-    state "Bob's handoff waits for<br/>you" as s0
+    state "Bob's modelhum waits for<br/>you" as s0
     state "Contacts" as s1
-    state "You sent a handoff" as s2
+    state "You sent a modelhum" as s2
   }
   state "Keys pinned" as g1 {
-    state "Bob's handoff arrived" as s3
+    state "Bob's modelhum arrived" as s3
     state "Contacts" as s4
-    state "Handoffs flow both ways" as s5
-    state "You sent a handoff" as s6
+    state "Modelhums flow both ways" as s5
+    state "You sent a modelhum" as s6
   }
   state "Not contacts: Nothing yet" as s7
   state "Request sent: Asked by you" as s8
@@ -34,16 +34,16 @@ stateDiagram-v2
   s7 --> s8 : you ask to connect with Bob
   s8 --> s4 : Bob accepts
   s4 --> s1 : Bob logs in on a new device
-  s4 --> s6 : you send Bob a handoff
-  s1 --> s0 : Bob sends you a handoff
+  s4 --> s6 : you send Bob a modelhum
+  s1 --> s0 : Bob sends you a modelhum
   s1 --> s4 : you confirm Bob's new device
   s6 --> s2 : Bob logs in on a new device
   s0 --> s3 : you confirm Bob's new device
-  s4 --> s3 : Bob sends you a handoff
-  s2 --> s0 : Bob sends you a handoff
+  s4 --> s3 : Bob sends you a modelhum
+  s2 --> s0 : Bob sends you a modelhum
   s2 --> s6 : you confirm Bob's new device
-  s3 --> s5 : you send Bob a handoff
-  s6 --> s5 : Bob sends you a handoff
+  s3 --> s5 : you send Bob a modelhum
+  s6 --> s5 : Bob sends you a modelhum
   s0 --> s5 : you confirm Bob's new device
   class s0 group2
   class s1 group2

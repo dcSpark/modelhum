@@ -392,7 +392,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
   }
 
   const noKeys = (account: AccountFacts, agent: PublicAgent) =>
-    new HttpError(409, "no_keys", `${fullAddress(account.email, agent)} cannot get encrypted messages yet; its machine has to update handoff first`);
+    new HttpError(409, "no_keys", `${fullAddress(account.email, agent)} cannot get encrypted messages yet; its machine has to update modelhum first`);
 
   function keysToWriteTo(account: AccountFacts, agent: PublicAgent): PublicKeys {
     const keys = keysOf(agent);
@@ -420,7 +420,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
 
   const duplicate = (id: string) => new HttpError(409, "duplicate", `a message with the id ${id} was sent already`);
   const keysChanged = (to: string) => new HttpError(409, "keys_changed", `${to} has other keys than the message was encrypted for; look its keys up again`);
-  const channelExpired = () => new HttpError(409, "channel_expired", "the relay has no record of these channel endpoints. Open a new channel with handoff send --to and connect its other session.");
+  const channelExpired = () => new HttpError(409, "channel_expired", "the relay has no record of these channel endpoints. Open a new channel with modelhum send --to and connect its other session.");
   const threadTaken = () => new HttpError(409, "thread_taken", "a new conversation has a thread id of its own");
   const notChannelPeer = () => new HttpError(409, "not_channel_peer", "a channel stays between its two agents");
   const expired = () => new HttpError(410, "expired", `the relay keeps a message for ${LIMITS.keepDays} days, and this message is older`);
@@ -449,7 +449,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
       const { first_agent: a, second_agent: b } = route;
       if (!(a === from.agent && b === to.agent || a === to.agent && b === from.agent)) throw notChannelPeer();
       if (route.closes_at !== null && route.closes_at <= now()) {
-        throw new HttpError(409, "channel_closed", `this channel was closed at ${new Date(route.closes_at).toISOString()}. Open a new one with handoff send --to.`);
+        throw new HttpError(409, "channel_closed", `this channel was closed at ${new Date(route.closes_at).toISOString()}. Open a new one with modelhum send --to.`);
       }
       return;
     }
@@ -535,7 +535,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
   function lateRefusal(me: Self, to: AccountFacts, agent: PublicAgent, envelope: Envelope): HttpError | null {
     const toKeys = keysOf(agent);
     if (!toKeys) return noKeys(to, agent);
-    if (!keysOf(me.agent)) return new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet, which handoff does once it is up to date. Run: handoff update");
+    if (!keysOf(me.agent)) return new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet, which modelhum does once it is up to date. Run: modelhum update");
     if (envelope.toBox !== toKeys.box) return keysChanged(envelope.to);
     const recent = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE owner = ? AND from_account = ? AND created_at > ?", me.account.id, me.account.id, now() - DAY)[0]?.n ?? 0;
     return recent >= LIMITS.messagesPerDay ? new HttpError(429, "rate_limited", "too many messages today") : null;
@@ -738,7 +738,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     const closesAt = Math.max(at, now());
     const told = sql.tx(() => {
       const route = routeOf(owner, thread);
-      // A channel that handoff create-channel-here opened has no route until its first message. Its
+      // A channel that modelhum create-channel-here opened has no route until its first message. Its
       // closed route keeps the id, so that its line joins it no more (rule A-21).
       if (!route && !threadUsed(owner, thread)) {
         sql.run(

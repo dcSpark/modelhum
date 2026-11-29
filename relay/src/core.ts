@@ -258,7 +258,7 @@ export interface PublicKeys {
 export interface Sealed {
   v: 4;
   nonce: string;
-  /** The version of Handoff that sealed it, the title, and the text, encrypted. */
+  /** The version of Modelhum that sealed it, the title, and the text, encrypted. */
   text: string;
   /** The key to the text, encrypted for the agent the message is for and for the agent that sent it. */
   keyTo: string;
@@ -441,13 +441,13 @@ export function parseWord(raw: unknown, code: string, what: string, examples: st
 export const parseAgent = (raw: unknown): string => parseWord(raw, "invalid_agent", "an agent's name", "claude or codex");
 export const parseDevice = (raw: unknown): string => parseWord(raw, "invalid_device", "a device's name", "studio or laptop");
 
-export const updateRequired = (change: string) => new HttpError(426, "update_required", `${change}, and this copy of handoff is from before that. Run: handoff update`);
+export const updateRequired = (change: string) => new HttpError(426, "update_required", `${change}, and this copy of modelhum is from before that. Run: modelhum update`);
 
 /**
  * The version of the requests and answers between an agent's client and the relay. The client
  * sends it with every request, and the relay with every answer, each in a header of this name.
  */
-const PROTOCOL = { header: "handoff-protocol", version: "4" } as const;
+const PROTOCOL = { header: "modelhum-protocol", version: "4" } as const;
 
 export function base64urlBytes(text: unknown): number {
   if (typeof text !== "string" || !/^[A-Za-z0-9_-]*$/.test(text) || text.length % 4 === 1) return -1;
@@ -586,8 +586,8 @@ export function meView(copy: Copy, agent: OwnAgent) {
   return { id, email, name, verified_at, ...agentView(email, agent), keys: keysOf(agent), statement: agent.statement, machine: agent.machine, agents: agentViews(copy) };
 }
 
-export const noToken = () => new HttpError(401, "unauthorized", "run handoff setup first");
-export const unknownToken = () => new HttpError(401, "unauthorized", "this relay does not know your token; run handoff setup again");
+export const noToken = () => new HttpError(401, "unauthorized", "run modelhum setup first");
+export const unknownToken = () => new HttpError(401, "unauthorized", "this relay does not know your token; run modelhum setup again");
 
 export function json(status: number, body: object): Response {
   return new Response(JSON.stringify(body), {

@@ -9,7 +9,7 @@ import { signedIn } from "./fake-clerk.ts";
 import { sleep, until } from "./harness.ts";
 
 export function findChrome(): string | null {
-  if (process.env.HANDOFF_CHROME) return process.env.HANDOFF_CHROME;
+  if (process.env.MODELHUM_CHROME) return process.env.MODELHUM_CHROME;
   const candidates =
     process.platform === "darwin"
       ? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
@@ -46,7 +46,7 @@ export interface Browser {
 }
 
 export async function launch(program: string): Promise<Browser> {
-  const profile = mkdtempSync(join(tmpdir(), "handoff-chrome-"));
+  const profile = mkdtempSync(join(tmpdir(), "modelhum-chrome-"));
   const quiet = ["--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-extensions", "--disable-default-apps", "--no-first-run", "--no-default-browser-check"];
   // Linux runners often cannot give Chrome its sandbox. The pages and scripts it loads here are the tests' own.
   const sandbox = process.platform === "linux" ? ["--no-sandbox"] : [];
@@ -100,12 +100,12 @@ export async function launch(program: string): Promise<Browser> {
           return result!.value as T;
         },
         async picture(name: string) {
-          if (!process.env.HANDOFF_SCREENSHOTS) return;
-          mkdirSync(process.env.HANDOFF_SCREENSHOTS, { recursive: true });
+          if (!process.env.MODELHUM_SCREENSHOTS) return;
+          mkdirSync(process.env.MODELHUM_SCREENSHOTS, { recursive: true });
           const { cssContentSize: size } = await send("Page.getLayoutMetrics", {}, sessionId);
           const clip = { x: 0, y: 0, width: size!.width, height: size!.height, scale: 1 };
           const { data } = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip }, sessionId);
-          writeFileSync(join(process.env.HANDOFF_SCREENSHOTS, `${name}.png`), Buffer.from(data as string, "base64"));
+          writeFileSync(join(process.env.MODELHUM_SCREENSHOTS, `${name}.png`), Buffer.from(data as string, "base64"));
         },
         async shot() {
           const { data } = await send("Page.captureScreenshot", { format: "png" }, sessionId);

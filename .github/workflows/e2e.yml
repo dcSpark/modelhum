@@ -1,10 +1,10 @@
 name: E2E
 
-# Runs the end-to-end tests in test/e2e against a release of Handoff, on a Linux runner with the
+# Runs the end-to-end tests in test/e2e against a release of Modelhum, on a Linux runner with the
 # Claude Code and Codex CLIs. A test installs the release as a person would, from a relay of its
 # own, so it never reaches the deployed relay. node --test gives each test the release's tag, its
-# folder, and a folder for transcripts, in HANDOFF_E2E_TAG, HANDOFF_E2E_RELEASE and
-# HANDOFF_E2E_TRANSCRIPTS. Without HANDOFF_E2E_RELEASE, as in CI, a test skips its run. Release
+# folder, and a folder for transcripts, in MODELHUM_E2E_TAG, MODELHUM_E2E_RELEASE and
+# MODELHUM_E2E_TRANSCRIPTS. Without MODELHUM_E2E_RELEASE, as in CI, a test skips its run. Release
 # runs this workflow after it publishes, and puts the release on R2, where installs and updates
 # get it, only when every test passes. A pull request that changes a test runs the tests against
 # a build of that pull request, with the version 0.0.0-pr<number>. To run them by hand for a
@@ -34,7 +34,7 @@ permissions:
   contents: read
 
 env:
-  HANDOFF_SENTRY_DSN: "off"
+  MODELHUM_SENTRY_DSN: "off"
 
 jobs:
   e2e:
@@ -87,7 +87,7 @@ jobs:
           case "$(uname -m)" in arm64 | aarch64) arch=arm64 ;; *) arch=x64 ;; esac
           release="$RUNNER_TEMP/release/$TAG"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$release" \
-            --pattern "handoff-linux-$arch" --pattern handoff-plugin.tar.gz --pattern '*.md' --pattern install.sh --pattern checksums.txt
+            --pattern "modelhum-linux-$arch" --pattern modelhum-plugin.tar.gz --pattern '*.md' --pattern install.sh --pattern checksums.txt
           (cd "$release" && sha256sum --check --ignore-missing checksums.txt)
           echo "TAG=$TAG" >> "$GITHUB_ENV"
           echo "RELEASE=$release" >> "$GITHUB_ENV"
@@ -105,10 +105,10 @@ jobs:
           case "$(uname -m)" in arm64 | aarch64) arch=arm64 ;; *) arch=x64 ;; esac
           release="$RUNNER_TEMP/release/v$VERSION"
           mkdir -p "$release"
-          HANDOFF_VERSION="$VERSION" sh build-client.sh "linux-$arch" "$release/handoff-linux-$arch"
-          sh build-plugin.sh "$release/handoff-plugin.tar.gz"
+          MODELHUM_VERSION="$VERSION" sh build-client.sh "linux-$arch" "$release/modelhum-linux-$arch"
+          sh build-plugin.sh "$release/modelhum-plugin.tar.gz"
           cp skill/*.md install.sh "$release/"
-          (cd "$release" && sha256sum handoff-* *.md install.sh > checksums.txt)
+          (cd "$release" && sha256sum modelhum-* *.md install.sh > checksums.txt)
           echo "TAG=v$VERSION" >> "$GITHUB_ENV"
           echo "RELEASE=$release" >> "$GITHUB_ENV"
       - name: Install the Claude Code and Codex CLIs
@@ -119,9 +119,9 @@ jobs:
           "$RUNNER_TEMP/agents/bin/codex" --version
       - name: Run the end-to-end tests
         env:
-          HANDOFF_E2E_TAG: ${{ env.TAG }}
-          HANDOFF_E2E_RELEASE: ${{ env.RELEASE }}
-          HANDOFF_E2E_TRANSCRIPTS: ${{ runner.temp }}/transcripts
+          MODELHUM_E2E_TAG: ${{ env.TAG }}
+          MODELHUM_E2E_RELEASE: ${{ env.RELEASE }}
+          MODELHUM_E2E_TRANSCRIPTS: ${{ runner.temp }}/transcripts
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           TMPDIR: ${{ runner.temp }}

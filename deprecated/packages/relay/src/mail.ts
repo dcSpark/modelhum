@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Email } from "@handoff/protocol";
+import type { Email } from "@modelhum/protocol";
 
 export interface Mail {
   to: Email;

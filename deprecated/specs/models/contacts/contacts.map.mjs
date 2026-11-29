@@ -12,12 +12,12 @@ function progress(v) {
 		return "Nothing yet";
 	}
 	if (v.requested === "agent") return "A contact you never asked for";
-	if (v.pinnedBox === "relay's") return v.sealedTo === "none" ? "Relay holds the key you use, safety numbers still match" : "You sent a handoff the relay can read";
-	if (v.sealedTo === "unconfirmed") return v.fromBob === "rejected" ? "You sent to a device you never confirmed, and Bob's handoff was dropped" : "You sent to a device you never confirmed";
-	if (v.fromBob === "rejected") return "Bob's handoff was dropped";
-	if (v.fromBob === "held") return "Bob's handoff waits for you";
-	if (v.fromBob === "shown") return v.sealedTo === "pinned" ? "Handoffs flow both ways" : "Bob's handoff arrived";
-	if (v.sealedTo === "pinned") return "You sent a handoff";
+	if (v.pinnedBox === "relay's") return v.sealedTo === "none" ? "Relay holds the key you use, safety numbers still match" : "You sent a modelhum the relay can read";
+	if (v.sealedTo === "unconfirmed") return v.fromBob === "rejected" ? "You sent to a device you never confirmed, and Bob's modelhum was dropped" : "You sent to a device you never confirmed";
+	if (v.fromBob === "rejected") return "Bob's modelhum was dropped";
+	if (v.fromBob === "held") return "Bob's modelhum waits for you";
+	if (v.fromBob === "shown") return v.sealedTo === "pinned" ? "Modelhums flow both ways" : "Bob's modelhum arrived";
+	if (v.sealedTo === "pinned") return "You sent a modelhum";
 	return "Contacts";
 }
 
@@ -38,8 +38,8 @@ const STEPS = {
 	BobAccepts: "Bob accepts",
 	BobAcceptsRelayLies: "Bob accepts, the relay swaps his encryption key",
 	BobChangesDevice: "Bob logs in on a new device",
-	YouSend: "you send Bob a handoff",
-	BobSends: "Bob sends you a handoff",
+	YouSend: "you send Bob a modelhum",
+	BobSends: "Bob sends you a modelhum",
 	YouTrustNewKey: "you confirm Bob's new device",
 };
 export function step(action, before, after) {

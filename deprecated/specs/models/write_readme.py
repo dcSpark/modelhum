@@ -9,17 +9,17 @@ FLOWS = [
 	{
 		"name": "send",
 		"assumes": "Draft 2 assumes the passkey check stops the agent from approving (its approve step is switched off), and that the CLI sends the bytes it showed. The model has no passkey enrollment step. MVP-ID-1 allows one passkey per account, added only at login.",
-		"title": "Sending a handoff",
+		"title": "Sending a modelhum",
 		"first": "SendFirstDraft",
 		"current": "Send",
 		"covers": "MVP-ID-5, MVP-MSG-2, MVP-MSG-3, and MVP-MSG-4",
-		"about": "How a handoff leaves the sender's machine: the agent writes a draft, the CLI opens the approval page, a person approves, and the CLI sends. The model lets the agent, or any process of the same OS user, rewrite the stored draft and approve through the page link or a pseudo-terminal.",
+		"about": "How a modelhum leaves the sender's machine: the agent writes a draft, the CLI opens the approval page, a person approves, and the CLI sends. The model lets the agent, or any process of the same OS user, rewrite the stored draft and approve through the page link or a pseudo-terminal.",
 		"leaves_out": "The network and retries (the delivery flow covers them), more than one draft, how a passkey works inside, and the lookalike-page attack (T-21), which no MVP control stops.",
 	},
 	{
 		"name": "deliver",
 		"assumes": "Draft 2 assumes the outbound record survives a crash, so a retry sends the same bytes.",
-		"title": "Getting a handoff to the relay",
+		"title": "Getting a modelhum to the relay",
 		"first": "DeliverFirstDraft",
 		"current": "Deliver",
 		"covers": "MVP-MSG-4, MVP-MSG-6, and MVP-MSG-8",
@@ -28,13 +28,13 @@ FLOWS = [
 	},
 	{
 		"name": "receive",
-		"assumes": "Draft 2 assumes the passkey check stops the agent from releasing a held handoff, that the encrypted store keeps the agent's disk searches from reading message text, and that the inbox prints no held titles. Those three agent steps are switched off.",
-		"title": "What you see after a colleague sends you a handoff",
+		"assumes": "Draft 2 assumes the passkey check stops the agent from releasing a held modelhum, that the encrypted store keeps the agent's disk searches from reading message text, and that the inbox prints no held titles. Those three agent steps are switched off.",
+		"title": "What you see after a colleague sends you a modelhum",
 		"first": "ReceiveFirstDraft",
 		"current": "Receive",
 		"covers": "MVP-ID-3, MVP-READ-1, MVP-READ-2, MVP-READ-4, MVP-READ-6, and MVP-READ-7",
-		"about": "One handoff on its way to you: the CLI fetches and scans it, holds it when the scan flags it, and lists it in your inbox. The model lets the agent list the inbox, open the message files, and post to the release page. You can also log in on a new device before the handoff arrives.",
-		"leaves_out": "A crash between storing and acknowledging (MVP-READ-2 covers it in text), more than one handoff, how accurate the scan is, and the v1 quarantined reader. The agent opens only clean messages' files, because opening a held one repeats the held-text bug.",
+		"about": "One modelhum on its way to you: the CLI fetches and scans it, holds it when the scan flags it, and lists it in your inbox. The model lets the agent list the inbox, open the message files, and post to the release page. You can also log in on a new device before the modelhum arrives.",
+		"leaves_out": "A crash between storing and acknowledging (MVP-READ-2 covers it in text), more than one modelhum, how accurate the scan is, and the v1 quarantined reader. The agent opens only clean messages' files, because opening a held one repeats the held-text bug.",
 	},
 	{
 		"name": "contacts",
@@ -43,7 +43,7 @@ FLOWS = [
 		"first": "ContactsFirstDraft",
 		"current": "Contacts",
 		"covers": "MVP-CON-1, MVP-CON-2, MVP-CON-4, MVP-READ-2, and the crypto section of mvp.md",
-		"about": "You and Bob becoming contacts, then Bob changing devices. The model lets the agent send the request, lets the relay hand you its own encryption key for Bob at the first key fetch, and lets both of you send a handoff.",
+		"about": "You and Bob becoming contacts, then Bob changing devices. The model lets the agent send the request, lets the relay hand you its own encryption key for Bob at the first key fetch, and lets both of you send a modelhum.",
 		"leaves_out": "Blocks, removal, request expiry, more than two devices, and comparing safety numbers, which in the first draft would not have caught the swapped key anyway. Each attack starts on its own path, so the chart shows each bug once.",
 	},
 	{
@@ -58,13 +58,13 @@ FLOWS = [
 	},
 	{
 		"name": "notice",
-		"title": "Hearing about a handoff",
+		"title": "Hearing about a modelhum",
 		"first": "NoticeFirstDraft",
 		"current": "Notice",
 		"assumes": "Draft 2 assumes the hooks run as documented, including that an `asyncRewake` hook that exits with code 2 wakes an idle session, and that a waiter does not time out while the session is idle. Prototype P5 checks both.",
 		"covers": "MVP-NET-3, MVP-NOTICE-1 to MVP-NOTICE-3, and MVP-SKILL-6",
-		"about": "One handoff and one Claude Code session, which you can open before or after the handoff arrives. The watcher can crash once, between storing the handoff and announcing it. The agent can fetch the inbox first. You can interrupt a turn with Esc, and you can read the handoff in another session. Here the first-draft model is the notice design as first proposed, before its review. The original first draft of the specs had only the session-start count, so an open session never heard about a new handoff.",
-		"leaves_out": "Several handoffs, several open sessions, the 10-second follow-up window, the 2-minute wake limit, waiter timeouts, the gate on reads after a wake (MVP-NOTICE-4), and how long each step takes.",
+		"about": "One modelhum and one Claude Code session, which you can open before or after the modelhum arrives. The watcher can crash once, between storing the modelhum and announcing it. The agent can fetch the inbox first. You can interrupt a turn with Esc, and you can read the modelhum in another session. Here the first-draft model is the notice design as first proposed, before its review. The original first draft of the specs had only the session-start count, so an open session never heard about a new modelhum.",
+		"leaves_out": "Several modelhums, several open sessions, the 10-second follow-up window, the 2-minute wake limit, waiter timeouts, the gate on reads after a wake (MVP-NOTICE-4), and how long each step takes.",
 	},
 ]
 
@@ -102,9 +102,9 @@ def sentence_list(items):
 
 
 lines = [
-	"# Handoff flow diagrams",
+	"# Modelhum flow diagrams",
 	"",
-	"These charts come from TLA+ models of each Handoff flow, checked by TLC with the [statechart](https://github.com/cursor/plugins/blob/main/pstack/skills/statechart/SKILL.md) skill. Each flow has a model of the first draft of the specs and a model of draft 2, in [models](../models). Each rule is one sentence that a reader can check, written as a TLA+ invariant. TLC explores every state the model can reach and reports each path into a state that breaks a rule.",
+	"These charts come from TLA+ models of each Modelhum flow, checked by TLC with the [statechart](https://github.com/cursor/plugins/blob/main/pstack/skills/statechart/SKILL.md) skill. Each flow has a model of the first draft of the specs and a model of draft 2, in [models](../models). Each rule is one sentence that a reader can check, written as a TLA+ invariant. TLC explores every state the model can reach and reports each path into a state that breaks a rule.",
 	"",
 	"This file is generated by `models/write_readme.py`. Run `models/build.sh` to regenerate the charts and this file.",
 	"",

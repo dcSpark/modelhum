@@ -7,7 +7,7 @@ import { after, test } from "node:test";
 import { messageId, PROTOCOL_HEADER, relayAndMachines, until } from "./harness.ts";
 
 const { relay, machine, server } = relayAndMachines();
-const ACCOUNT_HEADER = "handoff-account";
+const ACCOUNT_HEADER = "modelhum-account";
 const WRONG = `acc_${"0".repeat(26)}`;
 
 const bearer = (req: IncomingMessage) => /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1] ?? null;
@@ -37,7 +37,7 @@ function setAccountId(home: string, accountId: string | undefined): void {
   writeFileSync(file, JSON.stringify(stored));
 }
 
-test("each request with an agent's token, and the socket's upgrade, names the agent's account", { skip: process.env.HANDOFF_TEST_RELAY !== undefined && "the test reads the requests that reach the relay in Node" }, async () => {
+test("each request with an agent's token, and the socket's upgrade, names the agent's account", { skip: process.env.MODELHUM_TEST_RELAY !== undefined && "the test reads the requests that reach the relay in Node" }, async () => {
   const [ann, bo] = [machine("hann"), machine("hbo")];
   let waited = "";
   const seen = await requestsDuring(async () => {
@@ -65,7 +65,7 @@ test("each request with an agent's token, and the socket's upgrade, names the ag
   assert.deepEqual(withToken.filter((r) => r.account !== accounts.get(r.token!)).map((r) => r.what), []);
 });
 
-test("a config.json from before the account id asks GET /v1/me for it once, keeps it, and names no account until then", { skip: process.env.HANDOFF_TEST_RELAY !== undefined && "the test reads the requests that reach the relay in Node" }, async () => {
+test("a config.json from before the account id asks GET /v1/me for it once, keeps it, and names no account until then", { skip: process.env.MODELHUM_TEST_RELAY !== undefined && "the test reads the requests that reach the relay in Node" }, async () => {
   const cy = machine("hcy");
   await cy.ok(["setup", "--email", "hcy@acme.test"]);
   const id = cy.config().accountId!;

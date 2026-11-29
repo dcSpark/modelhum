@@ -112,7 +112,7 @@ export type OpenDecision =
   | {
       do: "show";
       content: Content;
-      /** The version of Handoff that sealed it, which its sender signed. It is for the person, not for an AI. */
+      /** The version of Modelhum that sealed it, which its sender signed. It is for the person, not for an AI. */
       client: string;
       envelope: Envelope;
       signedBy: Signer;

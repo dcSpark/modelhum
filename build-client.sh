@@ -3,7 +3,7 @@
 #
 # target is one of darwin-arm64, darwin-x64, linux-x64, linux-arm64, windows-x64, windows-arm64,
 # or empty for this machine. A program for Windows is named with .exe at its end.
-# HANDOFF_VERSION, HANDOFF_DEFAULT_RELAY and HANDOFF_CLIENT_SENTRY_DSN are built into the binary when set.
+# MODELHUM_VERSION, MODELHUM_DEFAULT_RELAY and MODELHUM_CLIENT_SENTRY_DSN are built into the binary when set.
 set -eu
 cd "$(dirname "$0")"
 if [ ! -d node_modules/@sentry/core ]; then npm ci --ignore-scripts --no-audit --no-fund; fi
@@ -13,18 +13,18 @@ case "${target:-$(uname -s)}" in
   windows-* | MINGW* | MSYS* | CYGWIN*) exe=.exe ;;
   *) exe="" ;;
 esac
-out="${2:-dist/handoff$exe}"
-version="${HANDOFF_VERSION:-dev}"
-relay="${HANDOFF_DEFAULT_RELAY:-}"
-dsn="${HANDOFF_CLIENT_SENTRY_DSN:-}"
+out="${2:-dist/modelhum$exe}"
+version="${MODELHUM_VERSION:-dev}"
+relay="${MODELHUM_DEFAULT_RELAY:-}"
+dsn="${MODELHUM_CLIENT_SENTRY_DSN:-}"
 
 # Without --minify-identifiers, and with the source map that --compile embeds, an error's stack
 # names the functions and the files under client/src.
-set -- build --compile --minify-syntax --minify-whitespace --sourcemap=linked client/src/handoff.ts --outfile "$out" --define "HANDOFF_VERSION=\"$version\""
-if [ -n "$relay" ]; then set -- "$@" --define "HANDOFF_DEFAULT_RELAY=\"$relay\""; fi
+set -- build --compile --minify-syntax --minify-whitespace --sourcemap=linked client/src/modelhum.ts --outfile "$out" --define "MODELHUM_VERSION=\"$version\""
+if [ -n "$relay" ]; then set -- "$@" --define "MODELHUM_DEFAULT_RELAY=\"$relay\""; fi
 sentry="no Sentry address"
 if [ -n "$dsn" ]; then
-  set -- "$@" --define "HANDOFF_CLIENT_SENTRY_DSN=\"$dsn\""
+  set -- "$@" --define "MODELHUM_CLIENT_SENTRY_DSN=\"$dsn\""
   sentry="with a Sentry address"
 fi
 if [ -n "$target" ]; then set -- "$@" --target "bun-$target"; fi
@@ -33,7 +33,7 @@ bun "$@"
 
 # Bun appends the program to its own signed binary, which leaves a signature that no longer
 # verifies. Apple silicon refuses to run such a binary on some machines, so sign it again.
-# HANDOFF_SIGNING_IDENTITY signs it for distribution, as build-app.sh does the app, and
+# MODELHUM_SIGNING_IDENTITY signs it for distribution, as build-app.sh does the app, and
 # notarize.sh can then have Apple notarize it. Both kinds use the hardened runtime, so the client
 # that is tested behaves like the one that is released. Under it, Bun's JavaScript engine stops at
 # start with "Ran out of executable memory" unless the signature has the allow-jit entitlement.
@@ -41,8 +41,8 @@ signed="not signed"
 case "${target:-$(uname -s)}" in
   darwin-* | Darwin)
     if command -v codesign >/dev/null 2>&1; then
-      set -- --force --options runtime --entitlements client/entitlements.plist --identifier io.dcspark.handoff.client
-      identity="${HANDOFF_SIGNING_IDENTITY:-}"
+      set -- --force --options runtime --entitlements client/entitlements.plist --identifier io.dcspark.modelhum.client
+      identity="${MODELHUM_SIGNING_IDENTITY:-}"
       if [ -n "$identity" ]; then
         # Apple notarizes only a signature that carries a secure timestamp.
         codesign "$@" --timestamp --sign "$identity" "$out"

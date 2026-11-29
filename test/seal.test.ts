@@ -87,7 +87,7 @@ test("a message is encrypted for the box key that its envelope names, and its te
   assert.throws(() => openMessage(sealMessage(content, forEve, ana, client), forEve, ana.sign.public, bob.box, "to"), SealError);
 });
 
-test("a message carries the version of Handoff that sealed it, as one short line that is safe to show", () => {
+test("a message carries the version of Modelhum that sealed it, as one short line that is safe to show", () => {
   for (const version of ["dev", "0.11.0", "1.2.3-rc.1+mac", "9".repeat(40)]) {
     assert.equal(openMessage(sealMessage(content, envelope, ana, version), envelope, ana.sign.public, bob.box, "to").client, version);
   }

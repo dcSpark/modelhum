@@ -16,7 +16,7 @@
 // It needs quint, which CI has. Without it the test is skipped. To run it here:
 //   QUINT="npx --yes @informalsystems/quint@0.33.1" node --test test/join-replay.test.ts
 // The histories come from a fixed seed, so each run replays the same ones. For others, or more:
-//   HANDOFF_MODEL_SEED=0x2a HANDOFF_MODEL_HISTORIES=40000 node --test test/join-replay.test.ts
+//   MODELHUM_MODEL_SEED=0x2a MODELHUM_MODEL_HISTORIES=40000 node --test test/join-replay.test.ts
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -30,8 +30,8 @@ import { newAgentKeys, signWith, type AgentKeys, type PublicKeys } from "../clie
 import type { Pins } from "../client/src/trust.ts";
 
 const QUINT = (process.env.QUINT ?? "quint").split(" ");
-const HISTORIES = Number(process.env.HANDOFF_MODEL_HISTORIES ?? 20000);
-const SEED = process.env.HANDOFF_MODEL_SEED ?? "0x6a6f696e";
+const HISTORIES = Number(process.env.MODELHUM_MODEL_HISTORIES ?? 20000);
+const SEED = process.env.MODELHUM_MODEL_SEED ?? "0x6a6f696e";
 // The model has no history longer than this.
 const STEPS = 8;
 const SPEC = join(import.meta.dirname, "../spec/joining.qnt");
@@ -147,7 +147,7 @@ function histories(dir: string): { file: string; name: string }[] {
 
 /** A history of the model that ends where `invariant` breaks: Quint's counterexample to it. */
 async function endingIn(invariant: string): Promise<State[]> {
-  const dir = mkdtempSync(join(tmpdir(), "handoff-model-"));
+  const dir = mkdtempSync(join(tmpdir(), "modelhum-model-"));
   try {
     const run = await quintAside(["run", SPEC, "--mbt", `--max-steps=${STEPS}`, "--max-samples=100000", `--invariant=${invariant}`, `--seed=${SEED}`, `--out-itf=${join(dir, "h.itf.json")}`]);
     assert.equal(run.status, 1, `the model gave no history in which ${invariant} breaks (seed ${SEED})\n${run.output}`);
@@ -279,7 +279,7 @@ function decide(each: Visit) {
     }
   });
   const writtenFor = (x: Waiting) => [...(written.get(keyOf({ join: x.join, mine: x.mine }))?.values() ?? [])].filter((st) => !x.signed.some((s) => keyOf(s) === keyOf(st)));
-  const dir = mkdtempSync(join(tmpdir(), "handoff-model-"));
+  const dir = mkdtempSync(join(tmpdir(), "modelhum-model-"));
   try {
     copyFileSync(SPEC, join(dir, "joining.qnt"));
     writeFileSync(join(dir, "replay.qnt"), evaluation({ asks: [...asks.values()], answers: [...answers.values()], waits: [...waits.values()].map((x) => ({ ...x, written: writtenFor(x) })) }));
@@ -500,7 +500,7 @@ function replay(states: State[], d: Model, w: World, checkedWaits: Set<string>, 
             if (picks.approve) {
               assert.ok(m.approvable, "the history approves what the model does not let the person approve");
               assert.equal(keyOf(after.signed.filter((st) => !before.signed.some((b) => keyOf(b) === keyOf(st)))), keyOf([m.statement]), "the history signs another statement than statementFor");
-              // What handoff agents approve posts to the relay.
+              // What modelhum agents approve posts to the relay.
               got.push(JSON.stringify({ id: shown.id, statement: text, signature: sign(m.statement, text) }));
               seen("approves");
             } else {
@@ -565,7 +565,7 @@ function replay(states: State[], d: Model, w: World, checkedWaits: Set<string>, 
 }
 
 test("P-17 to P-22: the client decides each step of the joining model's histories as the model does (spec/joining.qnt)", { skip, timeout: 10 * 60 * 1000 }, async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "handoff-model-"));
+  const dir = mkdtempSync(join(tmpdir(), "modelhum-model-"));
   try {
     const files = histories(dir);
     assert.equal(files.length, HISTORIES, "quint wrote fewer histories than asked for");

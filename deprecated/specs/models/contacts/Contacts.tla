@@ -80,9 +80,9 @@ ContactNeedsYou == contact => requested = "you"
 \* What you send to Bob can be read only by Bob's own devices.
 OnlyBobReads == sealedTo # "none" => pinnedBox = "real"
 
-\* You never seal a handoff to a device of Bob's that you have not confirmed.
+\* You never seal a modelhum to a device of Bob's that you have not confirmed.
 NoUnconfirmedDevice == sealedTo # "unconfirmed"
 
-\* A handoff from Bob is never dropped because he changed devices. It waits for you.
+\* A modelhum from Bob is never dropped because he changed devices. It waits for you.
 NothingDropped == fromBob # "rejected"
 ====

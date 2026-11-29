@@ -16,7 +16,7 @@ env:
   TAG: ${{ inputs.tag || github.ref_name }}
   # GitHub Actions does not pass this to build.yml and e2e.yml, which this workflow calls. Each sets its own:
   # https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations
-  HANDOFF_SENTRY_DSN: "off"
+  MODELHUM_SENTRY_DSN: "off"
 
 jobs:
   check:
@@ -27,14 +27,14 @@ jobs:
     steps:
       - id: tag
         env:
-          RELAY: ${{ vars.HANDOFF_RELAY_URL }}
+          RELAY: ${{ vars.MODELHUM_RELAY_URL }}
         run: |
           case "$TAG" in
             v[0-9]*) ;;
             *) echo "::error::$TAG is not a release tag. Release tags start with v and a number."; exit 1 ;;
           esac
           if [ -z "$RELAY" ]; then
-            echo "::warning::The repository variable HANDOFF_RELAY_URL is not set, so this release has no default relay."
+            echo "::warning::The repository variable MODELHUM_RELAY_URL is not set, so this release has no default relay."
           fi
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
@@ -50,9 +50,9 @@ jobs:
     with:
       ref: ${{ inputs.tag || github.ref_name }}
       version: ${{ needs.check.outputs.version }}
-      relay: ${{ vars.HANDOFF_RELAY_URL }}
-      client-dsn: ${{ vars.HANDOFF_CLIENT_SENTRY_DSN }}
-      app-dsn: ${{ vars.HANDOFF_APP_SENTRY_DSN }}
+      relay: ${{ vars.MODELHUM_RELAY_URL }}
+      client-dsn: ${{ vars.MODELHUM_CLIENT_SENTRY_DSN }}
+      app-dsn: ${{ vars.MODELHUM_APP_SENTRY_DSN }}
       sign: true
       client-tests: true
       keep-days: 30
@@ -93,14 +93,14 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: dist
-          pattern: handoff-*
+          pattern: modelhum-*
           merge-multiple: true
       - name: Add the skills, the Codex plugin, the installers, and checksums
         run: |
           cp skill/*.md install.sh install.ps1 dist/
-          sh build-plugin.sh dist/handoff-plugin.tar.gz
+          sh build-plugin.sh dist/modelhum-plugin.tar.gz
           cd dist
-          sha256sum handoff-* Handoff-* *.md install.sh install.ps1 > checksums.txt
+          sha256sum modelhum-* Modelhum-* *.md install.sh install.ps1 > checksums.txt
           cat checksums.txt
       - name: Publish
         run: |
@@ -108,7 +108,7 @@ jobs:
             v*) ;;
             *) echo "::error::$TAG is not a release tag. Release tags start with v."; exit 1 ;;
           esac
-          gh release create "$TAG" dist/* --title "Handoff $TAG" --generate-notes --verify-tag
+          gh release create "$TAG" dist/* --title "Modelhum $TAG" --generate-notes --verify-tag
         env:
           GH_TOKEN: ${{ github.token }}
 

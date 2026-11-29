@@ -1,6 +1,6 @@
 # Flows
 
-These are the flows of Handoff as a person lives them, each as a TLA+ model and the statechart drawn from it. They sit beside the Quint models in `spec/`, which check the rules against the code. Each folder holds:
+These are the flows of Modelhum as a person lives them, each as a TLA+ model and the statechart drawn from it. They sit beside the Quint models in `spec/`, which check the rules against the code. Each folder holds:
 
 - the model (`*.tla`) and the rules that TLC checks (`*.cfg`),
 - `view.mjs`, which names each state and step in the person's words,
@@ -10,13 +10,13 @@ These are the flows of Handoff as a person lives them, each as a TLA+ model and 
 
 ## Installing and setting up: [onboarding/](onboarding/)
 
-The person pastes the install line into Claude Code or Codex and says yes. The installer checks every file of the release, and one that fails stops it with nothing installed. Otherwise Claude Code and Codex get the skills `handoff`, `open-channel` and `connect-to-channel`. Setup opens the sign-in page, where the person approves an agent for each ticked AI, or declines, or lets the code run out. A relay older than this Handoff says so, and nothing changes until it is updated. An AI installed later gets its skills and agent from the app's Add, or from the line in Add an AI.
+The person pastes the install line into Claude Code or Codex and says yes. The installer checks every file of the release, and one that fails stops it with nothing installed. Otherwise Claude Code and Codex get the skills `modelhum`, `open-channel` and `connect-to-channel`. Setup opens the sign-in page, where the person approves an agent for each ticked AI, or declines, or lets the code run out. A relay older than this Modelhum says so, and nothing changes until it is updated. An AI installed later gets its skills and agent from the app's Add, or from the line in Add an AI.
 
-Rules, all of which hold: no AI gets skills from a release with a file that failed its check; an AI gets an agent only on the person's yes; every AI with an agent has the skills; nothing is set up on a relay older than this Handoff.
+Rules, all of which hold: no AI gets skills from a release with a file that failed its check; an AI gets an agent only on the person's yes; every AI with an agent has the skills; nothing is set up on a relay older than this Modelhum.
 
 ```mermaid
 ---
-title: "Installing Handoff and setting it up"
+title: "Installing Modelhum and setting it up"
 ---
 stateDiagram-v2
   direction LR
@@ -30,7 +30,7 @@ stateDiagram-v2
   class lg2 teal
   state "At the same time" as all {
     state "This Mac" as r0 {
-      s0: No Handoff
+      s0: No Modelhum
       s1: The AI shows the install command, and waits for your yes
       s2: Checking every file of the release
       s3: Installed, not set up
@@ -48,7 +48,7 @@ stateDiagram-v2
       s2 --> s4: a file fails its check
       s3 --> s5: the AI runs setup [when The relay is Up to date]
       s4 --> s2: you install again
-      s3 --> s6: the AI runs setup [when The relay is Older than this Handoff]
+      s3 --> s6: the AI runs setup [when The relay is Older than this Modelhum]
       s5 --> s7: you approve
       s5 --> s8: you decline
       s5 --> s9: 10 minutes pass
@@ -58,7 +58,7 @@ stateDiagram-v2
     }
     --
     state "Claude Code" as r1 {
-      s10: No Handoff
+      s10: No Modelhum
       s11: Has the skills
       s12: Has the skills and its agent
       [*] --> s10
@@ -67,7 +67,7 @@ stateDiagram-v2
     }
     --
     state "Codex" as r2 {
-      s13: No Handoff
+      s13: No Modelhum
       s14: Has the skills
       s15: Has the skills, ticked on the page
       s16: Has the skills and its agent
@@ -86,7 +86,7 @@ stateDiagram-v2
     --
     state "An AI installed later, such as Grok" as r3 {
       s18: Not installed
-      s19: Installed, no Handoff
+      s19: Installed, no Modelhum
       s20: Has the skills and its agent
       [*] --> s18
       s18 --> s19: you install another AI [when This Mac is Set up and Claude Code is Has the skills and its agent and Codex is one of Has the skills, Has the skills and its agent and The relay is Up to date]
@@ -95,7 +95,7 @@ stateDiagram-v2
     --
     state "The relay" as r4 {
       s21: Up to date
-      s22: Older than this Handoff
+      s22: Older than this Modelhum
       [*] --> s21
       [*] --> s22
       s22 --> s21: whoever runs the relay updates it
@@ -124,7 +124,7 @@ stateDiagram-v2
 
 ## A channel between two AI sessions: [channel/](channel/)
 
-The person types `/open-channel` in a Claude Code session, with the AI to talk to, and on their yes its first message opens the channel. They paste the line into a session of that AI: Codex, or a second Claude Code session. When the relay refuses a Codex whose Handoff is older than the relay, that Handoff updates itself in the background, or, with automatic updates off, Codex is told to run `handoff update`. Each message is shown to the person and sent only on their yes. The other session is told of it, reads it, and replies the same way, and the first session is told of the reply. A third Claude Code session that pastes the line is refused. When the other session ends, its messages wait, and a new session of that AI continues it: with Codex, the line moves Codex's end to the new session; with a second Claude Code session, both ends are Claude's, so the client lists the two ends with the messages that wait for each, and the person picks the one whose session ended.
+The person types `/open-channel` in a Claude Code session, with the AI to talk to, and on their yes its first message opens the channel. They paste the line into a session of that AI: Codex, or a second Claude Code session. When the relay refuses a Codex whose Modelhum is older than the relay, that Modelhum updates itself in the background, or, with automatic updates off, Codex is told to run `modelhum update`. Each message is shown to the person and sent only on their yes. The other session is told of it, reads it, and replies the same way, and the first session is told of the reply. A third Claude Code session that pastes the line is refused. When the other session ends, its messages wait, and a new session of that AI continues it: with Codex, the line moves Codex's end to the new session; with a second Claude Code session, both ends are Claude's, so the client lists the two ends with the messages that wait for each, and the person picks the one whose session ended.
 
 Rules, all of which hold: nothing is sent without the person's yes; a session is never told of its own message; no session but the two ends hears of a message; a new session can take the place of one that ended.
 
@@ -161,12 +161,12 @@ stateDiagram-v2
       s2 --> s3: your AI writes a message and shows it to you
       s3 --> s2: you say no
       s3 --> s4: you say yes, and it is sent
-      s4 --> s5: a notice or handoff wait tells the other session [when The other session is one of A new session holds the other end, Holds the other end]
+      s4 --> s5: a notice or modelhum wait tells the other session [when The other session is one of A new session holds the other end, Holds the other end]
       s5 --> s6: it reads it [when The other session is one of A new session holds the other end, Holds the other end]
       s6 --> s7: it writes a reply and shows it to you [when The other session is one of A new session holds the other end, Holds the other end]
       s7 --> s6: you say no or the other session ends
       s7 --> s8: you say yes, and it is sent
-      s8 --> s9: a notice or handoff wait tells your first session
+      s8 --> s9: a notice or modelhum wait tells your first session
       s9 --> s10: it reads the reply
     }
     --
@@ -187,17 +187,17 @@ stateDiagram-v2
     --
     state "The other AI" as r2 {
       s16: A second Claude Code session
-      s17: Codex, its Handoff older than the relay
+      s17: Codex, its Modelhum older than the relay
       s18: Codex, up to date
-      s19: Codex, told to run handoff update
-      s20: Codex, its Handoff updating itself
+      s19: Codex, told to run modelhum update
+      s20: Codex, its Modelhum updating itself
       [*] --> s16
       [*] --> s17
       [*] --> s18
-      s17 --> s19: you paste the line into the other session, and the relay refuses its Handoff [automatic updates off]
-      s17 --> s20: you paste the line into the other session, and the relay refuses its Handoff [automatic updates on]
-      s19 --> s18: it runs handoff update
-      s20 --> s18: its Handoff updates itself in the background
+      s17 --> s19: you paste the line into the other session, and the relay refuses its Modelhum [automatic updates off]
+      s17 --> s20: you paste the line into the other session, and the relay refuses its Modelhum [automatic updates on]
+      s19 --> s18: it runs modelhum update
+      s20 --> s18: its Modelhum updates itself in the background
     }
     --
     state "A third Claude Code session" as r3 {
@@ -226,7 +226,7 @@ stateDiagram-v2
 
 ## Joining a new computer: [joining/](joining/)
 
-The person opens Add an AI in the Handoff app, may give the AI and the computer names, and copies the line. They paste it into the AI on the new computer, which shows the install command and, on their yes, installs Handoff and asks to join. The app shows the request with Approve and Decline. On Approve the app signs the new computer's keys, and the computer joins when that approval reaches it. When the person declines, or the line runs out, the new computer is told so and stops. The relay carries the request and the approval, and its tampering ends in refusals: a request that does not match the line, the relay's own or the AI's with other keys in it, is shown with a warning and only Decline, and an approval that the line's computer did not sign for this request is refused by the new computer, which saves nothing.
+The person opens Add an AI in the Modelhum app, may give the AI and the computer names, and copies the line. They paste it into the AI on the new computer, which shows the install command and, on their yes, installs Modelhum and asks to join. The app shows the request with Approve and Decline. On Approve the app signs the new computer's keys, and the computer joins when that approval reaches it. When the person declines, or the line runs out, the new computer is told so and stops. The relay carries the request and the approval, and its tampering ends in refusals: a request that does not match the line, the relay's own or the AI's with other keys in it, is shown with a warning and only Decline, and an approval that the line's computer did not sign for this request is refused by the new computer, which saves nothing.
 
 Rules, all of which hold: a computer is joined only after your Approve; a request that does not match the line can never be approved; a computer is joined only by an approval that the computer that made the line signed; a request that you declined, or whose line ran out, never leads to a joined computer.
 
@@ -249,7 +249,7 @@ stateDiagram-v2
   class lg2 teal
   class lg3 orange
   state "At the same time" as all {
-    state "The Handoff app" as r0 {
+    state "The Modelhum app" as r0 {
       s0: No line yet
       s1: Add an AI is open: AI name and computer name, both optional
       s2: Line copied, waiting for the AI to ask
@@ -268,7 +268,7 @@ stateDiagram-v2
     }
     --
     state "The new computer" as r1 {
-      s7: No Handoff
+      s7: No Modelhum
       s8: The AI has the line, and shows the install command
       s9: Installed, asked to join, waiting for your approval
       s10: Refused: the approval did not come from the line's computer, nothing saved
@@ -277,12 +277,12 @@ stateDiagram-v2
       s13: Stopped: you declined
       [*] --> s7
       s7 --> s8: you paste the line into the AI [once you copied it]
-      s8 --> s9: you say yes: it installs and asks to join [when The Handoff app is Line copied, waiting for the AI to ask]
-      s8 --> s11: you say yes: it installs and asks to join [when The Handoff app is The line ran out]
+      s8 --> s9: you say yes: it installs and asks to join [when The Modelhum app is Line copied, waiting for the AI to ask]
+      s8 --> s11: you say yes: it installs and asks to join [when The Modelhum app is The line ran out]
       s9 --> s10: the relay hands it an approval that the line's computer did not sign for it
-      s9 --> s12: your approval arrives, signed by the line's keys [when The Handoff app is You approved: the app signed the new computer's keys]
-      s9 --> s13: it is told you declined [when The Handoff app is You declined]
-      s9 --> s11: it is told the line ran out [when The Handoff app is The line ran out]
+      s9 --> s12: your approval arrives, signed by the line's keys [when The Modelhum app is You approved: the app signed the new computer's keys]
+      s9 --> s13: it is told you declined [when The Modelhum app is You declined]
+      s9 --> s11: it is told the line ran out [when The Modelhum app is The line ran out]
     }
     --
     state "A request that does not match the line" as r2 {
@@ -306,15 +306,15 @@ stateDiagram-v2
   class s13 orange
 ```
 
-## Updating Handoff on a computer: [updating/](updating/)
+## Updating Modelhum on a computer: [updating/](updating/)
 
-A computer's Handoff is older than the latest release. When an AI session starts, the client looks for a new release, at most every 6 hours. When the relay refuses the client, because the release changed the protocol, it looks at once. A look that finds a release starts the installer in the background. The installer puts the new app in place before the new client, so an app that runs, and sees the new client, opens the new app. The next session start tells the AI of the update, once. With automatic updates off, nothing updates by itself: the AI is told to run `handoff update`, and the person can press Update in the app.
+A computer's Modelhum is older than the latest release. When an AI session starts, the client looks for a new release, at most every 6 hours. When the relay refuses the client, because the release changed the protocol, it looks at once. A look that finds a release starts the installer in the background. The installer puts the new app in place before the new client, so an app that runs, and sees the new client, opens the new app. The next session start tells the AI of the update, once. With automatic updates off, nothing updates by itself: the AI is told to run `modelhum update`, and the person can press Update in the app.
 
-Rules, all of which hold: nothing updates by itself while automatic updates are off; the person is asked to run `handoff update` only when automatic updates are off; an app that runs next to a newer client always has the new app installed to open; the AI hears of an update only after the new client is in place.
+Rules, all of which hold: nothing updates by itself while automatic updates are off; the person is asked to run `modelhum update` only when automatic updates are off; an app that runs next to a newer client always has the new app installed to open; the AI hears of an update only after the new client is in place.
 
 ```mermaid
 ---
-title: "Updating Handoff on a computer"
+title: "Updating Modelhum on a computer"
 ---
 stateDiagram-v2
   state "Legend" as legend {
@@ -329,20 +329,20 @@ stateDiagram-v2
   s1: Older than the relay accepts
   s2: Updating itself in the background
   s3: Updating, because you asked
-  s4: The relay refused it, and the AI was told to run handoff update
+  s4: The relay refused it, and the AI was told to run modelhum update
   s5: Up to date, the AI hears of it when a session starts
   s6: Up to date, the app still runs the old version
   s7: Up to date
   [*] --> s0
   [*] --> s1
-  s0 --> s3: you run handoff update, or press Update in the app
+  s0 --> s3: you run modelhum update, or press Update in the app
   s0 --> s2: an AI session starts, 6 hours or more after the last look
-  s1 --> s4: the relay refuses a handoff command [automatic updates off]
-  s1 --> s3: you run handoff update, or press Update in the app
-  s1 --> s2: the relay refuses a handoff command [automatic updates on] or an AI session starts, 6 hours or more after the last look
+  s1 --> s4: the relay refuses a modelhum command [automatic updates off]
+  s1 --> s3: you run modelhum update, or press Update in the app
+  s1 --> s2: the relay refuses a modelhum command [automatic updates on] or an AI session starts, 6 hours or more after the last look
   s2 --> s0: the installer fails, and puts the old version back
   s3 --> s0: the installer fails, and puts the old version back
-  s4 --> s3: you run handoff update, or press Update in the app
+  s4 --> s3: you run modelhum update, or press Update in the app
   s2 --> s1: the installer fails, and puts the old version back
   s3 --> s1: the installer fails, and puts the old version back
   s2 --> s5: the installer puts the new client in place
@@ -365,7 +365,7 @@ stateDiagram-v2
 
 ## A message to another person: [message/](message/)
 
-Nico's AI session writes to Guille, another person who is a contact. On Nico's yes, the message goes out and opens a channel, which Nico's session holds. Guille is notified on the computer of the AI that the message went to, and Handoff shows him the line, with that computer and AI. No session of Guille's reads the message yet, and no notice tells of it. The inbox of a session of that AI names the channel, who it is from, and the same line. Guille pastes the line into a session of that AI, or tells such a session to take the channel and it runs the line. That session then holds his end and reads the message. A session of another AI says which AI to paste it into. The answer goes back on the channel on Guille's yes, and only Nico's sending session is told of it.
+Nico's AI session writes to Guille, another person who is a contact. On Nico's yes, the message goes out and opens a channel, which Nico's session holds. Guille is notified on the computer of the AI that the message went to, and Modelhum shows him the line, with that computer and AI. No session of Guille's reads the message yet, and no notice tells of it. The inbox of a session of that AI names the channel, who it is from, and the same line. Guille pastes the line into a session of that AI, or tells such a session to take the channel and it runs the line. That session then holds his end and reads the message. A session of another AI says which AI to paste it into. The answer goes back on the channel on Guille's yes, and only Nico's sending session is told of it.
 
 Rules, all of which hold: nothing is sent without its person's yes; no session reads the message before a session runs the line; no other session of Guille's sees it; only the two ends hear of the messages.
 
@@ -385,7 +385,7 @@ stateDiagram-v2
   s0: Nico's AI session
   s1: Nico's AI wrote to Guille, for Nico to say yes to
   s2: Sent. The channel is open, and Nico's session holds it
-  s3: Handoff shows Guille the line, and the computer and AI it went to
+  s3: Modelhum shows Guille the line, and the computer and AI it went to
   s4: Guille has the line
   s5: A session of the AI it went to holds Guille's end
   s6: Guille has the line, and knows which AI to paste it into
@@ -398,7 +398,7 @@ stateDiagram-v2
   s1 --> s0: Nico says no
   s1 --> s2: Nico says yes, and it is sent
   s2 --> s3: Guille is notified
-  s3 --> s4: Guille copies the line in Handoff
+  s3 --> s4: Guille copies the line in Modelhum
   s4 --> s5: he pastes it into a session of the AI it went to
   s4 --> s6: he pastes it into another AI, which says which AI to use
   s5 --> s7: that session reads it

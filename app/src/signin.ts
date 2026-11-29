@@ -1,7 +1,7 @@
 // Signing a person in with Clerk, the way a native app does: the app's own screen asks, and
 // Clerk's Frontend API does the work. Google, GitHub or Discord sign the person in on their own
 // page, in the person's browser, and come back to the app through its address,
-// io.dcspark.handoff://callback. A code by email stays in the app.
+// io.dcspark.modelhum://callback. A code by email stays in the app.
 //
 // A native app is known to Clerk by a client token, which stands for every sign-in made with it.
 // The program around the window keeps that token in the system's keychain and adds it to each
@@ -11,7 +11,7 @@
 import type { Backend } from "./backend.ts";
 
 /** Where a sign-in service sends the person back to. The app is registered for this address. */
-export const CALLBACK = "io.dcspark.handoff://callback";
+export const CALLBACK = "io.dcspark.modelhum://callback";
 
 /** The services the app offers, in the order it shows them, when the Clerk application has them on. */
 const KNOWN = [

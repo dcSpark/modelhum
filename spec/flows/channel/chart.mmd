@@ -30,12 +30,12 @@ stateDiagram-v2
       s2 --> s3: your AI writes a message and shows it to you
       s3 --> s2: you say no
       s3 --> s4: you say yes, and it is sent
-      s4 --> s5: a notice or handoff wait tells the other session [when The other session is one of A new session holds the other end, Holds the other end]
+      s4 --> s5: a notice or modelhum wait tells the other session [when The other session is one of A new session holds the other end, Holds the other end]
       s5 --> s6: it reads it [when The other session is one of A new session holds the other end, Holds the other end]
       s6 --> s7: it writes a reply and shows it to you [when The other session is one of A new session holds the other end, Holds the other end]
       s7 --> s6: you say no or the other session ends
       s7 --> s8: you say yes, and it is sent
-      s8 --> s9: a notice or handoff wait tells your first session
+      s8 --> s9: a notice or modelhum wait tells your first session
       s9 --> s10: it reads the reply
     }
     --
@@ -56,17 +56,17 @@ stateDiagram-v2
     --
     state "The other AI" as r2 {
       s16: A second Claude Code session
-      s17: Codex, its Handoff older than the relay
+      s17: Codex, its Modelhum older than the relay
       s18: Codex, up to date
-      s19: Codex, told to run handoff update
-      s20: Codex, its Handoff updating itself
+      s19: Codex, told to run modelhum update
+      s20: Codex, its Modelhum updating itself
       [*] --> s16
       [*] --> s17
       [*] --> s18
-      s17 --> s19: you paste the line into the other session, and the relay refuses its Handoff [automatic updates off]
-      s17 --> s20: you paste the line into the other session, and the relay refuses its Handoff [automatic updates on]
-      s19 --> s18: it runs handoff update
-      s20 --> s18: its Handoff updates itself in the background
+      s17 --> s19: you paste the line into the other session, and the relay refuses its Modelhum [automatic updates off]
+      s17 --> s20: you paste the line into the other session, and the relay refuses its Modelhum [automatic updates on]
+      s19 --> s18: it runs modelhum update
+      s20 --> s18: its Modelhum updates itself in the background
     }
     --
     state "A third Claude Code session" as r3 {

@@ -25,7 +25,7 @@ stateDiagram-v2
   class legendGroup2 group2
   class legendWrong plainWrong
   state "Bob changed devices" as g0 {
-    state "Bob's handoff was dropped" as s0
+    state "Bob's modelhum was dropped" as s0
     state "Contacts" as s1
   }
   state "Keys pinned: Contacts" as s2
@@ -35,7 +35,7 @@ stateDiagram-v2
   s3 --> s4 : 1. you ask to connect with Bob
   s4 --> s2 : 2. Bob accepts
   s2 --> s1 : 3. Bob logs in on a new device
-  s1 --> s0 : 4. Bob sends you a handoff
+  s1 --> s0 : 4. Bob sends you a modelhum
   class s0 group2Wrong
   class s1 group2Path
   class s2 group1Path

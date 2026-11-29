@@ -4,9 +4,9 @@
 
 **Requirements.** MVP-MSG-3, MVP-MSG-7
 
-**Diagrams.** [Sending a handoff](../diagrams/send/chart.png).
+**Diagrams.** [Sending a modelhum](../diagrams/send/chart.png).
 
-As a sender, I want Handoff to stop a briefing that contains a secret or hidden characters, so my agent's summary never leaks a key by accident.
+As a sender, I want Modelhum to stop a briefing that contains a secret or hidden characters, so my agent's summary never leaks a key by accident.
 
 - AC1: A briefing with an API key, a private key, or a `.env` credential is refused, with the line and rule shown and the secret masked.
 - AC2: A briefing with zero-width or other hidden characters is refused, with no override.

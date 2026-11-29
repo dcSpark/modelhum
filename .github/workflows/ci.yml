@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  HANDOFF_SENTRY_DSN: "off"
+  MODELHUM_SENTRY_DSN: "off"
 
 jobs:
   # Which jobs this run needs, from the files that its commits touch. The rules are in
@@ -133,7 +133,7 @@ jobs:
           npm run build
       - run: node --test --test-reporter=spec --test-shard=${{ matrix.part }}/${{ strategy.job-total }} 'test/**/*.test.ts'
         env:
-          HANDOFF_SCREENSHOTS: ${{ runner.temp }}/screenshots
+          MODELHUM_SCREENSHOTS: ${{ runner.temp }}/screenshots
       # The app's window at each step of the onboarding on a fresh computer, from the job that ran
       # the app's tests, for a person to review.
       - uses: actions/upload-artifact@v7
@@ -279,7 +279,7 @@ jobs:
             channels*) file=test/channels-replay.test.ts; histories=34 ;;
             *) echo "::error::No histories to run for the model $MODEL."; exit 1 ;;
           esac
-          HANDOFF_MODEL_HISTORIES=$histories node --test --test-reporter=spec "$file"
+          MODELHUM_MODEL_HISTORIES=$histories node --test --test-reporter=spec "$file"
 
   client:
     name: Client binary
@@ -300,17 +300,17 @@ jobs:
       # release after the relay had gone to the new protocol.
       - name: Build the client for this runner
         env:
-          HANDOFF_VERSION: 0.0.0-ci
+          MODELHUM_VERSION: 0.0.0-ci
         run: |
           case "$(uname -m)" in arm64 | aarch64) arch=arm64 ;; *) arch=x64 ;; esac
-          echo "CLIENT_BINARY=$PWD/dist/handoff-linux-$arch" >> "$GITHUB_ENV"
-          sh build-client.sh "" "dist/handoff-linux-$arch"
+          echo "CLIENT_BINARY=$PWD/dist/modelhum-linux-$arch" >> "$GITHUB_ENV"
+          sh build-client.sh "" "dist/modelhum-linux-$arch"
       - uses: ./.github/actions/chrome
       - name: Run the end-to-end tests against the binary
         run: node --test --test-reporter=spec test/client.test.ts test/notices.test.ts test/signin.test.ts test/update.test.ts test/link-page.test.ts test/session-delivery.test.ts test/telemetry.test.ts
         env:
-          HANDOFF_BIN: ${{ env.CLIENT_BINARY }}
-          HANDOFF_SCREENSHOTS: ${{ runner.temp }}/screenshots
+          MODELHUM_BIN: ${{ env.CLIENT_BINARY }}
+          MODELHUM_SCREENSHOTS: ${{ runner.temp }}/screenshots
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -321,7 +321,7 @@ jobs:
         run: sh test/install-check.sh "$CLIENT_BINARY"
 
   app:
-    name: Handoff app
+    name: Modelhum app
     needs: changes
     if: needs.changes.outputs.app == 'true'
     uses: ./.github/workflows/build.yml

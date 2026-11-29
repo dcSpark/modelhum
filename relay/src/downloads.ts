@@ -69,7 +69,7 @@ export async function serveDownload(request: Request, store: FileStore): Promise
     "content-disposition": `attachment; filename="${file}"`,
     "cache-control": release === "latest" ? "no-store" : "public, max-age=3600",
     "x-content-type-options": "nosniff",
-    "x-handoff-release": tag,
+    "x-modelhum-release": tag,
   });
   if (found.etag) headers.set("etag", found.etag);
   return new Response(withBody ? found.body : null, { status: 200, headers });

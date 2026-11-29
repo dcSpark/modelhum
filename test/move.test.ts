@@ -17,7 +17,7 @@ type Handle = (request: Request) => Promise<Response>;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const PROTOCOL = { "handoff-protocol": "4" };
+const PROTOCOL = { "modelhum-protocol": "4" };
 
 const caller = (handle: Handle) => async (method: string, path: string, token: string | null, body?: unknown): Promise<Record<string, unknown>> => {
   const response = await handle(
@@ -79,7 +79,7 @@ interface Agent {
 
 const AGENT_PATHS = ["/v1/inbox?all=1&pages=1", "/v1/inbox?pages=1", "/v1/sent?all=1", "/v1/channels", "/v1/me", "/v1/contacts"];
 
-const folder = mkdtempSync(join(tmpdir(), "handoff-move-"));
+const folder = mkdtempSync(join(tmpdir(), "modelhum-move-"));
 const stage2 = join(folder, "stage2.db");
 const people: Record<"ana" | "bob" | "carol" | "dan", Agent> = {} as never;
 let listed: Record<string, Record<string, unknown>[]> = {};

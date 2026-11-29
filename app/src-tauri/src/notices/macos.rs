@@ -1,5 +1,5 @@
 // Notifications on macOS, through the system's notification centre. Because the program is the
-// app's own, macOS shows a notification with the app's name and icon, lists it under Handoff in
+// app's own, macOS shows a notification with the app's name and icon, lists it under Modelhum in
 // System Settings, and opens the app when the person clicks it.
 //
 // macOS lets an app show notifications, and a bare program not. So a run with --notify is the
@@ -35,7 +35,7 @@ fn said(problem: *mut NSError) -> String {
 
 fn post(text: &str, section: Option<&str>, center: &UNUserNotificationCenter) {
     let content = UNMutableNotificationContent::new();
-    content.setTitle(ns_string!("Handoff"));
+    content.setTitle(ns_string!("Modelhum"));
     content.setBody(&NSString::from_str(text));
     // Notifications about messages stack together in Notification Centre, and those of the app's
     // own, such as for a computer that asks to join, apart from them.
@@ -54,11 +54,11 @@ fn post(text: &str, section: Option<&str>, center: &UNUserNotificationCenter) {
 }
 
 /// Shows one notification and ends the program, with 0 when macOS took it, and also when the
-/// person has switched Handoff's notifications off. This never returns: the answers come while
+/// person has switched Modelhum's notifications off. This never returns: the answers come while
 /// the app's loop runs, and each of them ends the program.
 pub fn show(text: &str, section: Option<&str>) -> Result<String, String> {
     if !in_an_app() {
-        return Err("this program is not inside the Handoff app, so it has no name to notify under".into());
+        return Err("this program is not inside the Modelhum app, so it has no name to notify under".into());
     }
     let Some(main) = MainThreadMarker::new() else {
         return Err("a notification is shown from the program's first thread".into());
@@ -66,7 +66,7 @@ pub fn show(text: &str, section: Option<&str>) -> Result<String, String> {
     let app = NSApplication::sharedApplication(main);
     app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
     let center = UNUserNotificationCenter::currentNotificationCenter();
-    // macOS asks the person once whether Handoff may show notifications. The watcher is not kept
+    // macOS asks the person once whether Modelhum may show notifications. The watcher is not kept
     // waiting for the answer.
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(20));
@@ -80,7 +80,7 @@ pub fn show(text: &str, section: Option<&str>) -> Result<String, String> {
             // SAFETY: the settings live for the call.
             let status = unsafe { settings.as_ref() }.authorizationStatus();
             if status == UNAuthorizationStatus::Denied {
-                end(0, "notifications for Handoff are switched off in System Settings");
+                end(0, "notifications for Modelhum are switched off in System Settings");
             }
             if status != UNAuthorizationStatus::NotDetermined {
                 return post(&text, section.as_deref(), &center);
@@ -99,7 +99,7 @@ pub fn show(text: &str, section: Option<&str>) -> Result<String, String> {
                 let now = RcBlock::new(|settings: NonNull<UNNotificationSettings>| {
                     // SAFETY: the settings live for the call.
                     if unsafe { settings.as_ref() }.authorizationStatus() == UNAuthorizationStatus::Denied {
-                        end(0, "the person did not allow notifications for Handoff");
+                        end(0, "the person did not allow notifications for Modelhum");
                     }
                     end(2, "the person has not answered macOS's question yet");
                 });
@@ -118,7 +118,7 @@ pub fn show(text: &str, section: Option<&str>) -> Result<String, String> {
 define_class!(
     // SAFETY: NSObject has no rules for its subclasses, and Listener has no Drop.
     #[unsafe(super(NSObject))]
-    #[name = "HandoffNoticeListener"]
+    #[name = "ModelhumNoticeListener"]
     struct Listener;
 
     unsafe impl NSObjectProtocol for Listener {}
@@ -155,7 +155,7 @@ pub fn listen() {
     std::mem::forget(listener);
 }
 
-/// What macOS says about Handoff's notifications, or nothing when it has not answered in two seconds.
+/// What macOS says about Modelhum's notifications, or nothing when it has not answered in two seconds.
 fn status() -> Option<UNAuthorizationStatus> {
     if !super::live() || !in_an_app() {
         return None;
@@ -169,7 +169,7 @@ fn status() -> Option<UNAuthorizationStatus> {
     answered.recv_timeout(Duration::from_secs(2)).ok()
 }
 
-/// Has macOS ask the person whether Handoff may show notifications, if it has not asked yet.
+/// Has macOS ask the person whether Modelhum may show notifications, if it has not asked yet.
 pub fn ask() {
     if status() != Some(UNAuthorizationStatus::NotDetermined) {
         return;
@@ -183,12 +183,12 @@ pub fn ask() {
     let _ = answered.recv_timeout(Duration::from_millis(200));
 }
 
-/// Whether the person switched Handoff's notifications off in System Settings.
+/// Whether the person switched Modelhum's notifications off in System Settings.
 pub fn switched_off() -> bool {
     status() == Some(UNAuthorizationStatus::Denied)
 }
 
-/// Opens the page of System Settings where Handoff's notifications are switched on and off.
+/// Opens the page of System Settings where Modelhum's notifications are switched on and off.
 pub fn open_settings() {
     let _ = open::that_detached(format!("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={}", crate::place::IDENTIFIER));
 }

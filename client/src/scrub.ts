@@ -1,6 +1,6 @@
 export interface Places {
   userHome?: string;
-  handoffHome?: string;
+  modelhumHome?: string;
   relay?: string;
 }
 
@@ -14,7 +14,7 @@ const BEARER = /\b(Bearer\s+)\S+/g;
 const SECRET = /\bh[kli]_[A-Za-z0-9_.-]{16,}|\beyJ[\w-]*\.[\w-]+\.[\w-]*|\b[0-9a-f]{64}\b/gi;
 const ACCOUNT = /\bacc_[0-9A-Za-z]{26}\b/g;
 const NAME = "[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])";
-const EMAIL_OR_HANDOFF_ADDRESS = new RegExp(`[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9.-]+\\.[A-Za-z]{2,}(?:/${NAME}){0,2}`, "g");
+const EMAIL_OR_MODELHUM_ADDRESS = new RegExp(`[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9.-]+\\.[A-Za-z]{2,}(?:/${NAME}){0,2}`, "g");
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -24,7 +24,7 @@ const literal = (place: string) => new RegExp(`${place.replace(/[.*+?^${}()|[\]\
 
 function cleaner(places: Places): (text: string) => string {
   const named: [RegExp, string][] = [];
-  if (places.handoffHome && places.handoffHome.length > 1) named.push([literal(places.handoffHome), "<handoff-home>"]);
+  if (places.modelhumHome && places.modelhumHome.length > 1) named.push([literal(places.modelhumHome), "<modelhum-home>"]);
   if (places.userHome && places.userHome.length > 1) named.push([literal(places.userHome), "~"]);
   const relay = places.relay === undefined ? null : (URL.parse(places.relay)?.origin ?? null);
   const address = (found: string) => {
@@ -33,7 +33,7 @@ function cleaner(places: Places): (text: string) => string {
   };
   return (text) => {
     for (const [pattern, to] of named) text = text.replace(pattern, to);
-    return text.replace(WEB_ADDRESS, address).replace(HOME, "~").replace(BEARER, "$1<secret>").replace(SECRET, "<secret>").replace(ACCOUNT, "<account>").replace(EMAIL_OR_HANDOFF_ADDRESS, "<email>");
+    return text.replace(WEB_ADDRESS, address).replace(HOME, "~").replace(BEARER, "$1<secret>").replace(SECRET, "<secret>").replace(ACCOUNT, "<account>").replace(EMAIL_OR_MODELHUM_ADDRESS, "<email>");
   };
 }
 

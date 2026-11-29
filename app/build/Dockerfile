@@ -1,4 +1,4 @@
-# The machine that builds the Handoff app for Linux, and for Windows from Linux. CI builds the
+# The machine that builds the Modelhum app for Linux, and for Windows from Linux. CI builds the
 # app in it on dcSpark's own Linux runners, which are machines that a person also works on, so
 # that nothing the build needs is installed on them: app/build/container.sh starts it.
 #

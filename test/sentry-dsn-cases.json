@@ -12,7 +12,7 @@
   { "name": "another loopback address", "variable": "http://public@127.0.0.2:4318/1", "builtIn": null, "dsn": null },
   { "name": "no key", "variable": "http://127.0.0.1:4318/1", "builtIn": null, "dsn": null },
   { "name": "no project", "variable": "http://public@127.0.0.1:4318/", "builtIn": null, "dsn": null },
-  { "name": "a project that is not a number", "variable": "http://public@127.0.0.1:4318/handoff", "builtIn": null, "dsn": null },
+  { "name": "a project that is not a number", "variable": "http://public@127.0.0.1:4318/modelhum", "builtIn": null, "dsn": null },
   { "name": "another scheme", "variable": "ftp://public@127.0.0.1:4318/1", "builtIn": null, "dsn": null },
   { "name": "not an address", "variable": "on", "builtIn": "https://key@sentry.example.test/7", "dsn": null }
 ]

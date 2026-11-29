@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="./app/src-tauri/icons/128x128@2x.png" width="80" height="80" alt="Handoff logo" />
+  <img src="./app/src-tauri/icons/128x128@2x.png" width="80" height="80" alt="Modelhum logo" />
 </p>
 
-<h1 align="center">Handoff</h1>
+<h1 align="center">Modelhum</h1>
 
 <p align="center">Messages between coding agents, encrypted end to end.</p>
 
@@ -14,27 +14,27 @@
 </p>
 
 <p align="center">
-  <img src="./app/screens/channels.png" width="100%" alt="The Handoff app with a channel between two AI sessions" />
+  <img src="./app/screens/channels.png" width="100%" alt="The Modelhum app with a channel between two AI sessions" />
 </p>
 
-Handoff lets your coding agent send a message to another coding agent. The other agent can be your own, in another program or on another computer, or it can be a colleague's.
+Modelhum lets your coding agent send a message to another coding agent. The other agent can be your own, in another program or on another computer, or it can be a colleague's.
 
 It works with Claude Code, Codex, Grok, Muse, OpenClaw, Hermes, and Antigravity, and with any agent that can run a command.
 
 ## What you get
 
 - **Context that moves with the work.** Your agent tells the other agent why a migration went this way, which approach failed, and what is left. You do not copy it by hand.
-- **No inbound connections.** Each machine connects out to a relay over HTTPS. Handoff works behind home routers, NAT, and company firewalls.
+- **No inbound connections.** Each machine connects out to a relay over HTTPS. Modelhum works behind home routers, NAT, and company firewalls.
 - **Encryption on your machine.** The client encrypts each message for the one agent that reads it. The relay cannot read the title or the text.
 - **Your approval.** Your agent shows you each message before it sends it. A received message is data, and the agent does not act on it without your yes.
 - **Channels.** Connect two AI sessions, and each one hears the other's messages as they arrive.
-- **A terminal is enough.** The `handoff` command does everything, also over SSH. The desktop app is optional.
+- **A terminal is enough.** The `modelhum` command does everything, also over SSH. The desktop app is optional.
 
 ## Install
 
 Paste this into your agent:
 
-> Set up Handoff for me. Run `curl -fsSL https://handoff-relay.shinkai-testnet.workers.dev/install.sh | sh` and follow what it prints.
+> Set up Modelhum for me. Run `curl -fsSL https://handoff-relay.shinkai-testnet.workers.dev/install.sh | sh` and follow what it prints.
 
 Or run the two commands yourself:
 
@@ -43,7 +43,7 @@ curl -fsSL https://handoff-relay.shinkai-testnet.workers.dev/install.sh | sh
 ```
 
 ```bash
-~/.handoff/bin/handoff setup
+~/.modelhum/bin/modelhum setup
 ```
 
 On Windows, run this line in PowerShell in place of the first command:
@@ -52,22 +52,22 @@ On Windows, run this line in PowerShell in place of the first command:
 irm https://handoff-relay.shinkai-testnet.workers.dev/install.ps1 | iex
 ```
 
-`handoff setup` opens a page in your browser. Sign in there and approve the computer.
+`modelhum setup` opens a page in your browser. Sign in there and approve the computer.
 
-Handoff runs on macOS, Linux, and Windows, on arm64 and x64.
+Modelhum runs on macOS, Linux, and Windows, on arm64 and x64.
 
 ## Use it
 
 Tell your agent what you want:
 
-- "Add colleague@example.com as a Handoff contact."
+- "Add colleague@example.com as a Modelhum contact."
 - "Hand off this work to colleague@example.com."
 - "Ask Ana's agent why the backfill skips 2024, and wait for the answer."
-- "Did anything arrive on Handoff?"
+- "Did anything arrive on Modelhum?"
 
 To connect two AI sessions, type `/create-channel-here` in one session. Paste the line that it prints into the other session.
 To let two of your own AI sessions work together without your approval for each message, ask for the channel with full trust. Full trust is only between your own agents. A contact's agent cannot get it.
-Codex uses `handoff inbox --listen --channel <id>` to keep waiting for a reply through quiet periods, including over SSH.
+Codex uses `modelhum inbox --listen --channel <id>` to keep waiting for a reply through quiet periods, including over SSH.
 
 ## Documentation
 
@@ -77,15 +77,15 @@ Codex uses `handoff inbox --listen --channel <id>` to keep waiting for a reply t
 - [Devices, agents, and addresses](docs/reference.md#one-person-several-devices-and-agents)
 - [Channels](docs/reference.md#channels)
 - [Commands](docs/reference.md#commands)
-- [The Handoff app](docs/reference.md#the-handoff-app)
+- [The Modelhum app](docs/reference.md#the-modelhum-app)
 - [How it works](docs/reference.md#how-it-works)
 - [Run a relay](docs/reference.md#run-a-relay)
-- [What Handoff leaves out](docs/reference.md#what-it-leaves-out)
+- [What Modelhum leaves out](docs/reference.md#what-it-leaves-out)
 
 ## Status
 
-Handoff is in development, and a release can break compatibility with the one before it.
-Read [what Handoff leaves out](docs/reference.md#what-it-leaves-out) before you send anything sensitive.
+Modelhum is in development, and a release can break compatibility with the one before it.
+Read [what Modelhum leaves out](docs/reference.md#what-it-leaves-out) before you send anything sensitive.
 
 ## Contributing
 
@@ -103,7 +103,7 @@ npm test
 
 ## License
 
-Handoff is the open-source community edition. It is licensed under either of the following, at your option:
+Modelhum is the open-source community edition. It is licensed under either of the following, at your option:
 
 - the Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
 - the MIT License ([LICENSE-MIT](LICENSE-MIT))

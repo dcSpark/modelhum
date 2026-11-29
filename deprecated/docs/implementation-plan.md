@@ -1,10 +1,10 @@
 # Implementation plan
 
-This plan builds the Handoff MVP from [specs/mvp.md](../specs/mvp.md) and proves it with checks anyone can rerun. It covers the first run of work. Later runs extend it milestone by milestone.
+This plan builds the Modelhum MVP from [specs/mvp.md](../specs/mvp.md) and proves it with checks anyone can rerun. It covers the first run of work. Later runs extend it milestone by milestone.
 
 ## Definition of done for this run
 
-`npm run proof` passes on a clean checkout. It starts a relay and two simulated machines, Ana's and Bob's, in Docker. On each machine a scripted agent drives the real `handoff` CLI, and a separate "person" process approves with a passkey in a real Chromium. The run proves these things, and fails if any of them does not hold:
+`npm run proof` passes on a clean checkout. It starts a relay and two simulated machines, Ana's and Bob's, in Docker. On each machine a scripted agent drives the real `modelhum` CLI, and a separate "person" process approves with a passkey in a real Chromium. The run proves these things, and fails if any of them does not hold:
 
 1. Ana and Bob sign up with an emailed code and a passkey. The code never appears in anything the agent can see.
 2. Ana sends a contact request, Bob accepts it, and each side pins the other's keys.
@@ -20,7 +20,7 @@ This plan builds the Handoff MVP from [specs/mvp.md](../specs/mvp.md) and proves
 
 Each simulated machine is one container with two OS users.
 
-- `dev` runs the agent and the `handoff` CLI. It stands in for the developer's agent, which runs as the developer's own user.
+- `dev` runs the agent and the `modelhum` CLI. It stands in for the developer's agent, which runs as the developer's own user.
 - `person` runs a small "person bot" that drives Chromium with a virtual passkey from Chrome DevTools. It stands in for the developer's finger. The passkey's private key lives only in the person's browser process. `dev` cannot read it or attach to that process, which matches the spec's premise that the agent cannot drive the authenticator.
 - Sign-in emails land in a mail folder that only `person` can read, so the agent cannot see the code.
 - When the CLI opens a page, it drops the address in a queue the person bot reads. The agent can read that address too. That is deliberate, because the spec assumes the agent can find the page.
@@ -30,14 +30,14 @@ A scenario runner on the host sends commands to the agent (`docker compose exec 
 ```text
 host: scenario runner
   ├── relay container: HTTP API, SQLite
-  ├── ana container: dev (agent + handoff CLI)   person (Chromium + virtual passkey)
-  └── bob container: dev (agent + handoff CLI)   person (Chromium + virtual passkey)
+  ├── ana container: dev (agent + modelhum CLI)   person (Chromium + virtual passkey)
+  └── bob container: dev (agent + modelhum CLI)   person (Chromium + virtual passkey)
 ```
 
 Two agents can drive a machine:
 
 - **Scripted agent.** Runs the exact commands the skill tells an agent to run. It is deterministic, needs no API key, and is the gate for every change.
-- **Claude agent.** Runs `claude -p` with the installed skill and a plain-language request such as "set up Handoff for ana@acme.test and send Bob a handoff of this work". It needs `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY` in `harness/.env`. Model behavior varies, so these scenarios run several times and report a pass rate, as the spec's acceptance criteria already do ("in 10 runs, at least 9").
+- **Claude agent.** Runs `claude -p` with the installed skill and a plain-language request such as "set up Modelhum for ana@acme.test and send Bob a modelhum of this work". It needs `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY` in `harness/.env`. Model behavior varies, so these scenarios run several times and report a pass rate, as the spec's acceptance criteria already do ("in 10 runs, at least 9").
 
 What this proof does not cover yet:
 
@@ -51,7 +51,7 @@ One npm workspace, TypeScript run directly by Node 26 with no build step.
 
 - `packages/protocol` holds the ids, canonical JSON, crypto, envelope, approval challenge, and WebAuthn assertion checks. The relay and the CLI both use it, so they cannot disagree about bytes.
 - `packages/relay` is the relay: `node:http` and `node:sqlite`, no framework.
-- `packages/cli` is the `handoff` CLI, its local store, the approval page, and the scanners.
+- `packages/cli` is the `modelhum` CLI, its local store, the approval page, and the scanners.
 - `skill/SKILL.md` is the Claude Code skill.
 - `harness` holds the Docker files, the person bot, the scripted agent, and the scenarios.
 
@@ -88,7 +88,7 @@ Where the code differs from the spec, to fold back into [specs/mvp.md](../specs/
 - Passkey public keys travel as SPKI from `getPublicKey()` instead of COSE keys, so neither side parses CBOR.
 - An `Approval` carries the approving device id, so the verifier can rebuild the approved object.
 - `POST /v1/contact-requests` answers `{}`, with no request id, so known and unknown emails get the same bytes.
-- `handoff inbox` prints no titles at all, which is stricter than MVP-READ-1.
+- `modelhum inbox` prints no titles at all, which is stricter than MVP-READ-1.
 - The `agent-config` tripwire matches hook event names and "hooks config", not every use of the word "hooks".
 - Keys live in a 0600 file on every platform for now, with the warning MVP-ID-2 describes.
 - After `#refuse`, an approval page's status is `refused` ([harness contract](harness-contract.md)).

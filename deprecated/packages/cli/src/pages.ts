@@ -23,7 +23,7 @@ async function post(p,body){const r=await fetch(p,{method:"POST",headers:{"conte
 const SIGNIN_SCRIPT = `${HELPERS}
 document.getElementById("submit").onclick=async()=>{lock(true);status("creating your passkey");try{
 const code=document.getElementById("code").value.trim();
-const c=await navigator.credentials.create({publicKey:{challenge:b64u(D.challenge),rp:{id:"localhost",name:"Handoff"},user:{id:b64u(D.userId),name:D.email,displayName:D.email},pubKeyCredParams:[{type:"public-key",alg:-7},{type:"public-key",alg:-8}],authenticatorSelection:{userVerification:"required",residentKey:"preferred"},attestation:"none",timeout:120000}});
+const c=await navigator.credentials.create({publicKey:{challenge:b64u(D.challenge),rp:{id:"localhost",name:"Modelhum"},user:{id:b64u(D.userId),name:D.email,displayName:D.email},pubKeyCredParams:[{type:"public-key",alg:-7},{type:"public-key",alg:-8}],authenticatorSelection:{userVerification:"required",residentKey:"preferred"},attestation:"none",timeout:120000}});
 const j=await post("/enroll",{code,rawId:enc(c.rawId),spki:enc(c.response.getPublicKey()),alg:c.response.getPublicKeyAlgorithm(),authenticatorData:enc(c.response.getAuthenticatorData()),clientDataJSON:enc(c.response.clientDataJSON)});
 if(j.status!=="done")lock(false)}catch(e){status("error: "+e.message);lock(false)}};`;
 
@@ -34,14 +34,14 @@ await post(path,{authenticatorData:enc(c.response.authenticatorData),clientDataJ
 const a=document.getElementById("approve");if(a)a.onclick=()=>assert("/assertion");
 const r=document.getElementById("refuse");if(r)r.onclick=async()=>{lock(true);await post("/refuse",{})};
 const rel=document.getElementById("release");if(rel)rel.onclick=()=>assert("/assertion");
-if(document.body.dataset.handoffPage==="open")status("done");`;
+if(document.body.dataset.modelhumPage==="open")status("done");`;
 
 const hash = (s: string) => `'sha256-${createHash("sha256").update(s).digest("base64")}'`;
 
 function html(kind: string, title: string, body: string, script: string, data: object): string {
   const json = JSON.stringify(data).replace(/</g, "\\u003c");
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${STYLE}</style></head>
-<body data-handoff-page="${kind}"><h1>${esc(title)}</h1>${body}<div id="status"></div>
+<body data-modelhum-page="${kind}"><h1>${esc(title)}</h1>${body}<div id="status"></div>
 <script type="application/json" id="data">${json}</script><script>${script}</script></body></html>`;
 }
 

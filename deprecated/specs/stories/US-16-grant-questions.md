@@ -8,7 +8,7 @@
 
 As a developer, I let a colleague's agent ask questions about my packs, with limits I choose, so they get answers without waiting for me.
 
-- AC1: `handoff grant add` sets the packs, the mode, the expiry, and a daily limit, and takes effect only after my passkey approval.
+- AC1: `modelhum grant add` sets the packs, the mode, the expiry, and a daily limit, and takes effect only after my passkey approval.
 - AC2: The colleague's agent learns which packs it can ask about, but not their content.
 - AC3: Revoking a grant stops answers at once, including answers in progress.
 - AC4: Auto answers go only to contacts I marked trusted with my passkey.

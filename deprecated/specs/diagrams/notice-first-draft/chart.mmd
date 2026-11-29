@@ -1,5 +1,5 @@
 ---
-title: "Hearing about a handoff, first draft"
+title: "Hearing about a modelhum, first draft"
 config:
   markdownAutoWrap: false
   state:
@@ -38,14 +38,14 @@ stateDiagram-v2
   state "Read" as g1 {
     state "No session open" as s3
     state "Session busy" as s4
-    state "Session busy, told about a<br/>handoff you read" as s5
+    state "Session busy, told about a<br/>modelhum you read" as s5
     state "Session idle, no waiter" as s6
     state "Session idle, no waiter,<br/>told" as s7
-    state "Session idle, no waiter,<br/>told about a handoff you<br/>read" as s8
+    state "Session idle, no waiter,<br/>told about a modelhum you<br/>read" as s8
     state "Session idle, no waiter,<br/>told twice" as s9
     state "Session idle, waiter armed" as s10
     state "Session idle, waiter<br/>armed, told" as s11
-    state "Session idle, waiter<br/>armed, told about a<br/>handoff you read" as s12
+    state "Session idle, waiter<br/>armed, told about a<br/>modelhum you read" as s12
     state "Session idle, waiter<br/>armed, told twice" as s13
   }
   state "Stored and announced" as g2 {
@@ -71,10 +71,10 @@ stateDiagram-v2
     state "Session idle, waiter armed" as s29
     state "Session idle, waiter<br/>armed, told" as s30
   }
-  state "No handoff yet: No session<br/>open" as s31
+  state "No modelhum yet: No session<br/>open" as s31
   state "On the relay, watcher<br/>crashed: No session open" as s32
   [*] --> s31
-  s31 --> s0 : a colleague sends you a<br/>handoff
+  s31 --> s0 : a colleague sends you a<br/>modelhum
   s0 --> s24 : the watcher stores it
   s0 --> s32 : the watcher crashes
   s0 --> s2 : you open a session
@@ -93,7 +93,7 @@ stateDiagram-v2
   s27 --> s17 : the watcher announces it
   s27 --> s23 : the watcher crashes
   s27 --> s25 : you send a prompt
-  s1 --> s25 : the watcher stores it or the<br/>agent runs handoff inbox first
+  s1 --> s25 : the watcher stores it or the<br/>agent runs modelhum inbox first
   s18 --> s16 : you send a prompt
   s18 --> s7 : you read it in another session
   s26 --> s30 : the agent finishes its turn or<br/>you press Esc

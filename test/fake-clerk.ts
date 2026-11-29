@@ -3,14 +3,14 @@ import type { ClerkOptions } from "../relay/src/clerk.ts";
 
 const clerkKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
 export const strangerKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
-export const ISSUER = "https://clerk.handoff.test";
+export const ISSUER = "https://clerk.modelhum.test";
 
 const keysAt = (issuer: string) => async (url: string) => {
   if (url !== `${issuer}/.well-known/jwks.json`) throw new Error(`unexpected key address ${url}`);
   return [{ ...clerkKey.publicKey.export({ format: "jwk" }), kid: "key-1", alg: "RS256", use: "sig" } as JsonWebKey];
 };
 
-export const clerk: ClerkOptions = { issuer: ISSUER, audience: "handoff", publishableKey: "pk_test_example", fetchKeys: keysAt(ISSUER) };
+export const clerk: ClerkOptions = { issuer: ISSUER, audience: "modelhum", publishableKey: "pk_test_example", fetchKeys: keysAt(ISSUER) };
 
 export const clerkAt = (issuer: string): ClerkOptions => ({ ...clerk, issuer, fetchKeys: keysAt(issuer) });
 
@@ -25,5 +25,5 @@ export function signedToken(claims: Record<string, unknown>, how: { key?: KeyObj
 
 export function signedIn(now: () => number, email: string, changes: Record<string, unknown> = {}, how: Parameters<typeof signedToken>[1] = {}): string {
   const seconds = Math.floor(now() / 1000);
-  return signedToken({ iss: ISSUER, aud: "handoff", sub: `user_${email}`, email, email_verified: true, name: "Ana Pérez", exp: seconds + 60, nbf: seconds - 5, ...changes }, how);
+  return signedToken({ iss: ISSUER, aud: "modelhum", sub: `user_${email}`, email, email_verified: true, name: "Ana Pérez", exp: seconds + 60, nbf: seconds - 5, ...changes }, how);
 }

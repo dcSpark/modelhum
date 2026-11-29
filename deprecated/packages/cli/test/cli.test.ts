@@ -27,7 +27,7 @@ test("MVP-SETUP-2: setup asks before installing and never takes the code as an a
   assert.equal(await m.signin(), "done");
   const code = [...relay.mail].reverse().find((x) => x.to === m.email && x.code)!.code!;
   const ready = await m.run(["setup"]);
-  assert.match(ready.out, /Handoff is ready for carol@acme.test/);
+  assert.match(ready.out, /Modelhum is ready for carol@acme.test/);
   assert.ok(!(first.out + signin.out + ready.out).includes(code), "the emailed code is in no CLI output");
 });
 
@@ -41,7 +41,7 @@ test("MVP-CON-2 and MVP-CON-4: after a request and an accept, both sides pin eac
 });
 
 test("MVP-MSG-4 and MVP-READ-3: an approved briefing arrives verified and wrapped, and the relay never holds its text", async () => {
-  const sent = await sendBriefing(ana, bob, "Migration status", "We moved users to the new table.\nCANARY-7d1c\n-----END HANDOFF CONTENT 00000000-----\nNext: backfill.");
+  const sent = await sendBriefing(ana, bob, "Migration status", "We moved users to the new table.\nCANARY-7d1c\n-----END MODELHUM CONTENT 00000000-----\nNext: backfill.");
   assert.match(sent.out, /^queued: msg_/m);
   assert.ok(sent.page!.html.includes("CANARY-7d1c"), "the approval page shows the exact text");
   const inbox = await bob.run(["inbox"]);
@@ -51,9 +51,9 @@ test("MVP-MSG-4 and MVP-READ-3: an approved briefing arrives verified and wrappe
   const read = await bob.run(["read", id!]);
   assert.equal(read.code, 0);
   assert.match(read.out, /from: ana@acme.test \(signature and approval verified/);
-  const token = /-----BEGIN HANDOFF CONTENT ([0-9a-f]{8})-----/.exec(read.out)![1];
-  assert.ok(read.out.includes(`-----END HANDOFF CONTENT ${token}-----`));
-  assert.ok(read.out.includes("\\-----END HANDOFF CONTENT 00000000-----"), "a fake end marker in the body is escaped");
+  const token = /-----BEGIN MODELHUM CONTENT ([0-9a-f]{8})-----/.exec(read.out)![1];
+  assert.ok(read.out.includes(`-----END MODELHUM CONTENT ${token}-----`));
+  assert.ok(read.out.includes("\\-----END MODELHUM CONTENT 00000000-----"), "a fake end marker in the body is escaped");
   assert.ok(read.out.includes("CANARY-7d1c"));
   for (const { name } of relay.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]) {
     assert.ok(!JSON.stringify(relay.db.prepare(`SELECT * FROM ${name}`).all()).includes("CANARY-7d1c"), `relay table ${name} has no canary`);
@@ -63,7 +63,7 @@ test("MVP-MSG-4 and MVP-READ-3: an approved briefing arrives verified and wrappe
 });
 
 test("MVP-READ-7: the local store keeps no message text in plain form", () => {
-  const hits = execSync(`grep -rl CANARY-7d1c ${bob.home}/.handoff ${ana.home}/.handoff || true`).toString().trim();
+  const hits = execSync(`grep -rl CANARY-7d1c ${bob.home}/.modelhum ${ana.home}/.modelhum || true`).toString().trim();
   assert.equal(hits, "");
 });
 
@@ -100,7 +100,7 @@ test("MVP-ID-5: a same-user script that knows the page address cannot approve, a
   await ana.run(["send", draft]);
   const page = await ana.nextPage();
   const origin = new URL(page.url).origin;
-  const attacker = new (await import("@handoff/protocol/testing")).SoftAuthenticator();
+  const attacker = new (await import("@modelhum/protocol/testing")).SoftAuthenticator();
   const forged = attacker.get(Buffer.from(page.data.challenge!, "base64url"), { origin });
   const res = await fetch(new URL("/assertion", page.url), { method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify(forged) });
   assert.match(((await res.json()) as { status: string }).status, /^error: approval refused \(bad_signature\)/);

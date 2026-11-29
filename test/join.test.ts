@@ -64,7 +64,7 @@ test("P-18: a request's proof checks only with the line's secret and for the req
   }
   assert.equal(checkProof(secret, r, "short"), false);
 
-  // What handoff agents joins says of it, with the secret that the machine holds for its line.
+  // What modelhum agents joins says of it, with the secret that the machine holds for its line.
   assert.equal(verify(undefined, r, proof), null, "a line that this machine did not make, or that ran out or was used");
   assert.equal(verify(newSecret(), r, proof), null, "the secret of another line");
   assert.equal(verify(secret, r, proof), true);

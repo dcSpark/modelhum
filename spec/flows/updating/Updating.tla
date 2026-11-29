@@ -1,10 +1,10 @@
 ---- MODULE Updating ----
-\* A computer whose Handoff is older than the latest release. When an AI session starts, the
+\* A computer whose Modelhum is older than the latest release. When an AI session starts, the
 \* client looks for a new release, at most every 6 hours. When the relay refuses the client
 \* because the release changed the protocol, it looks at once. A look that finds one starts the
 \* installer in the background. The installer puts the new app in place before the new client,
 \* so an app that runs and sees the new client opens the new app. With automatic updates off,
-\* the AI is told to run handoff update.
+\* the AI is told to run modelhum update.
 
 VARIABLES
   auto,
@@ -54,7 +54,7 @@ ACommandIsRefused ==
        ELSE told' = "runUpdate" /\ UNCHANGED <<updater, by>>
   /\ UNCHANGED <<auto, cutOff, due, client, bundle, running>>
 
-YouRunHandoffUpdate ==
+YouRunModelhumUpdate ==
   /\ client = "old" /\ updater = "idle"
   /\ Start("you")
   /\ UNCHANGED <<auto, cutOff, due, client, bundle, running, told>>
@@ -88,7 +88,7 @@ Done ==
   /\ UNCHANGED vars
 
 Next ==
-  \/ ASessionStarts \/ SixHoursPass \/ ACommandIsRefused \/ YouRunHandoffUpdate
+  \/ ASessionStarts \/ SixHoursPass \/ ACommandIsRefused \/ YouRunModelhumUpdate
   \/ TheInstallerPutsTheApp \/ TheInstallerPutsTheClient \/ TheInstallerFails
   \/ TheAppSeesTheNewClient \/ Done
 
@@ -97,7 +97,7 @@ Spec == Init /\ [][Next]_vars
 \* Nothing updates by itself while automatic updates are off.
 OffMeansOff == by = "auto" => auto
 
-\* The person is asked to run handoff update only when automatic updates are off.
+\* The person is asked to run modelhum update only when automatic updates are off.
 AskedOnlyWhenOff == told = "runUpdate" => ~auto
 
 \* An app that runs next to a newer client always has the new app installed to open.

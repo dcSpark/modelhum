@@ -1,14 +1,14 @@
 {
-  "name": "handoff",
+  "name": "modelhum",
   "interface": {
-    "displayName": "Handoff"
+    "displayName": "Modelhum"
   },
   "plugins": [
     {
-      "name": "handoff",
+      "name": "modelhum",
       "source": {
         "source": "local",
-        "path": "./plugins/handoff"
+        "path": "./plugins/modelhum"
       },
       "policy": {
         "installation": "AVAILABLE",

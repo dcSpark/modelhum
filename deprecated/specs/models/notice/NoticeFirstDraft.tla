@@ -34,7 +34,7 @@ Init ==
 
 Tell == told' = told + 1 /\ stale' = (stale \/ read)
 
-HandoffArrives ==
+ModelhumArrives ==
   /\ ~arrived
   /\ arrived' = TRUE /\ onRelay' = TRUE
   /\ UNCHANGED <<pending, stored, announced, watcher, crashes, seq, open, busy, waiter, heard, told, stale, read>>
@@ -101,7 +101,7 @@ YouReadElsewhere ==
   /\ read' = TRUE
   /\ UNCHANGED <<pending, arrived, onRelay, stored, announced, watcher, crashes, seq, open, busy, waiter, heard, told, stale>>
 
-System == HandoffArrives \/ WatcherStores \/ WatcherAnnounces \/ AgentFetches \/ WatcherCrashes \/ WatcherRestarts \/ TurnEnds \/ WaiterWakes
+System == ModelhumArrives \/ WatcherStores \/ WatcherAnnounces \/ AgentFetches \/ WatcherCrashes \/ WatcherRestarts \/ TurnEnds \/ WaiterWakes
 Next == System \/ YouOpenSession \/ YouPrompt \/ YouInterrupt \/ YouReadElsewhere
 Spec == Init /\ [][Next]_vars
 Settled == ~ENABLED System

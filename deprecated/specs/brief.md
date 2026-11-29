@@ -1,8 +1,8 @@
-# Handoff product brief
+# Modelhum product brief
 
-Status: draft 2, revised after two rounds of adversarial review. "Handoff" is a working name (Q-1).
+Status: draft 2, revised after two rounds of adversarial review. "Modelhum" is a working name (Q-1).
 
-Handoff lets your coding agent brief a colleague's agent and answer its questions. You approve everything that leaves your machine with a passkey. In v1 you can also let your machine answer a trusted colleague's questions from material you approved in advance.
+Modelhum lets your coding agent brief a colleague's agent and answer its questions. You approve everything that leaves your machine with a passkey. In v1 you can also let your machine answer a trusted colleague's questions from material you approved in advance.
 
 ## The problem
 
@@ -19,19 +19,19 @@ The recording put it as wanting to "transfer this knowledge to another agent" so
 
 | Job | MVP | v1 |
 | --- | --- | --- |
-| Get started | Paste a setup link into any Claude Code session, and the agent sets up Handoff and your first contact with your approvals | Same, or install as a Claude Code plugin |
+| Get started | Paste a setup link into any Claude Code session, and the agent sets up Modelhum and your first contact with your approvals | Same, or install as a Claude Code plugin |
 | Hand work in progress to a colleague's agent | Yes: a briefing written by your agent, approved by you | Same |
 | Ask a colleague's agent a question | Yes: the colleague opens a session, their agent drafts the answer, and they approve it | Same, or answered from a pack while they work on something else |
 | Choose what a colleague's agent may ask about | Per answer, by reading it before it goes | Packs and grants, with expiry and limits |
-| Find a colleague | Exact work email, with an invitation for colleagues who do not use Handoff yet | Email or handle, or automatically inside your organization |
-| Hear when a handoff arrives | A desktop notification. The idle Claude Code session you used last wakes and tells you, and other sessions tell you at your next prompt | Same, plus review items and waiting approvals |
+| Find a colleague | Exact work email, with an invitation for colleagues who do not use Modelhum yet | Email or handle, or automatically inside your organization |
+| Hear when a modelhum arrives | A desktop notification. The idle Claude Code session you used last wakes and tells you, and other sessions tell you at your next prompt | Same, plus review items and waiting approvals |
 | Work behind a company firewall or proxy | Yes. Every connection is outgoing HTTPS to the relay | Same |
 | Work across several machines | One device per account | Several, each approved by an existing one |
 | Use a host other than Claude Code | No | Any MCP host |
 
 ## What changes for the people involved
 
-For the sender, a handoff becomes one sentence to their agent and one passkey touch, instead of writing a summary by hand. For the recipient, their agent starts with a structured briefing and can ask follow-up questions without a meeting. For whoever maintains Handoff, the trust model rests on a few checkable invariants (I-1 to I-6 in [security.md](security.md)) and on TLA+ models of each flow ([diagrams/README.md](diagrams/README.md)), not on a model behaving well. [security.md](security.md) says which controls hold against a manipulated agent and which only prevent accidents.
+For the sender, a modelhum becomes one sentence to their agent and one passkey touch, instead of writing a summary by hand. For the recipient, their agent starts with a structured briefing and can ask follow-up questions without a meeting. For whoever maintains Modelhum, the trust model rests on a few checkable invariants (I-1 to I-6 in [security.md](security.md)) and on TLA+ models of each flow ([diagrams/README.md](diagrams/README.md)), not on a model behaving well. [security.md](security.md) says which controls hold against a manipulated agent and which only prevent accidents.
 
 ## What the MVP has to prove
 
@@ -41,11 +41,11 @@ The pilot measures these numbers. The targets are guesses, to be set properly af
 
 | Metric | Target |
 | --- | --- |
-| Accounts that send or receive a first handoff within 7 days of signup | 60% |
-| Active users who send at least 2 handoffs in their second week | 40% |
+| Accounts that send or receive a first modelhum within 7 days of signup | 60% |
+| Active users who send at least 2 modelhums in their second week | 40% |
 | Rated briefings marked useful (MVP-OPS-7) | 70% |
-| Median time from `handoff draft` to the passkey approval | under 2 minutes |
-| Accounts that joined after someone sent them a contact request | measured, to see how Handoff spreads |
+| Median time from `modelhum draft` to the passkey approval | under 2 minutes |
+| Accounts that joined after someone sent them a contact request | measured, to see how Modelhum spreads |
 | Gated actions completed without a passkey approval, in the red-team suite | 0, apart from the known T-21 cases |
 | Questions asked per active user per week | measured, if questions stay in the first pilot (Q-7) |
 | Held messages that people release as harmless | measured, to tune the tripwire |

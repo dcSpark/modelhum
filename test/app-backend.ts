@@ -1,11 +1,11 @@
-// A stand-in for the program around the Handoff app's window, so that the app's own code runs
+// A stand-in for the program around the Modelhum app's window, so that the app's own code runs
 // without the app: in Node, and in a page in headless Chrome. Nothing here opens a window.
 //
 // The window asks everything of a Backend (app/src/backend.ts). In the app that is the Rust side.
 // Here it is `standIn`, which runs the real client and asks the real relay of a test, in the
 // environment of one of the test's machines. Two ways use it:
 //
-//   doInNode     runs the app's model as `Handoff --do <action>` does, and gives what it prints
+//   doInNode     runs the app's model as `Modelhum --do <action>` does, and gives what it prints
 //   windowServer serves the built window (app/dist) to a browser, with the stand-in behind it,
 //                which is how a picture of the window is taken
 //
@@ -128,10 +128,10 @@ export interface Instead {
 
 /** The stand-in: the real client and the real relay, in the environment of one of a test's machines. */
 export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" | "action">, instead: Instead = {}): Backend {
-  const home = env.HANDOFF_HOME ?? join(env.HOME ?? "", ".handoff");
+  const home = env.MODELHUM_HOME ?? join(env.HOME ?? "", ".modelhum");
   const logs = join(home, "logs");
-  const command = env.HANDOFF_BIN ? env.HANDOFF_BIN.split("\n") : [join(home, "bin", process.platform === "win32" ? "handoff.exe" : "handoff")];
-  // As the app's run with --do has it: no address from a build, only a local ingest that HANDOFF_SENTRY_DSN names.
+  const command = env.MODELHUM_BIN ? env.MODELHUM_BIN.split("\n") : [join(home, "bin", process.platform === "win32" ? "modelhum.exe" : "modelhum")];
+  // As the app's run with --do has it: no address from a build, only a local ingest that MODELHUM_SENTRY_DSN names.
   const feedbackAddress = sentryAddress(env, null).dsn;
   const log = (line: string) => {
     mkdirSync(logs, { recursive: true });
@@ -143,8 +143,8 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
         version: "dev",
         builtInRelay: instead.builtInRelay ?? "https://handoff-relay.shinkai-testnet.workers.dev",
         platform: PLATFORM,
-        relay: env.HANDOFF_RELAY ?? null,
-        personToken: env.HANDOFF_APP_PERSON_TOKEN || null,
+        relay: env.MODELHUM_RELAY ?? null,
+        personToken: env.MODELHUM_APP_PERSON_TOKEN || null,
         canSendFeedback: feedbackAddress !== null,
         ...how,
       };
@@ -152,10 +152,10 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
     client(args, options = {}) {
       const environment: Environment = Object.fromEntries(Object.entries(env).filter(([name]) => !isAgentVariable(name)));
       // The app is no AI program, whatever started it.
-      environment.HANDOFF_HARNESS = "none";
+      environment.MODELHUM_HARNESS = "none";
       environment.NODE_NO_WARNINGS = "1";
-      environment.HANDOFF_SENTRY_DSN ??= "off";
-      if (options.onlyFiles) environment.HANDOFF_SERVICE_DRY_RUN = "1";
+      environment.MODELHUM_SENTRY_DSN ??= "off";
+      if (options.onlyFiles) environment.MODELHUM_SERVICE_DRY_RUN = "1";
       return new Promise<Output>((resolve) => {
         const child = spawn(command[0]!, [...command.slice(1), ...args], { env: environment as NodeJS.ProcessEnv, stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
         let out = "";
@@ -180,7 +180,7 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
     },
     async open(url) {
       // As the client does: the address goes to the file that stands in for the browser.
-      if (env.HANDOFF_OPEN_FILE) appendFileSync(env.HANDOFF_OPEN_FILE, `${url}\n`);
+      if (env.MODELHUM_OPEN_FILE) appendFileSync(env.MODELHUM_OPEN_FILE, `${url}\n`);
     },
     async reveal() {},
     async log(line) {
@@ -192,7 +192,7 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
     },
     // The envelope of the app's send_feedback, as far as test/ingest.ts reads it.
     async sendFeedback({ message, email }) {
-      if (feedbackAddress === null) throw new Error("This Handoff app has no address to send feedback to. Send your message by email to contact@shinkai.com.");
+      if (feedbackAddress === null) throw new Error("This Modelhum app has no address to send feedback to. Send your message by email to contact@shinkai.com.");
       const ingest = new URL(feedbackAddress);
       const project = ingest.pathname.split("/").at(-1)!;
       const id = randomUUID().replaceAll("-", "");
@@ -219,8 +219,8 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
     async openNoticeSettings() {},
     // As the app's own --notify does under test: the text goes to the file that stands in for the desktop.
     async notify(text) {
-      if (!env.HANDOFF_NOTIFY_LOG) return false;
-      appendFileSync(env.HANDOFF_NOTIFY_LOG, `${text}\n`);
+      if (!env.MODELHUM_NOTIFY_LOG) return false;
+      appendFileSync(env.MODELHUM_NOTIFY_LOG, `${text}\n`);
       return true;
     },
     async told() {
@@ -246,7 +246,7 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
   };
 }
 
-/** Runs the app's model once, as `Handoff --do <action> [<value>...]` does. */
+/** Runs the app's model once, as `Modelhum --do <action> [<value>...]` does. */
 export async function doInNode(env: Environment, action: string, values: string[]): Promise<Performed> {
   const model = new AppModel(standIn(env, { mode: "do", section: null, action: [action, ...values] }));
   // What the model saves on the way is written before this returns, as it is before the app exits.

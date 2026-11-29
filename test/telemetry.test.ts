@@ -10,8 +10,8 @@ import { after, test } from "node:test";
 import { BIN, BIN_ARGS, PROTOCOL_HEADER, relayAndMachines, type Run } from "./harness.ts";
 import { startIngest, type Ingest } from "./ingest.ts";
 
-const SOURCE = join(import.meta.dirname, "../client/src/handoff.ts");
-const fromSource = !process.env.HANDOFF_BIN;
+const SOURCE = join(import.meta.dirname, "../client/src/modelhum.ts");
+const fromSource = !process.env.MODELHUM_BIN;
 const SETUP = ["setup", "--email", "quinta@acme.test", "--name", "Quinta Zebrowski"];
 
 interface Frame {
@@ -87,7 +87,7 @@ function runWith([bin, binArgs]: [string, string[]], args: string[], env: NodeJS
 
 const { relay: harnessRelay, machine } = relayAndMachines();
 
-const IMPORTS_LOG = "HANDOFF_TEST_IMPORTS";
+const IMPORTS_LOG = "MODELHUM_TEST_IMPORTS";
 const recordsImports = `data:text/javascript,${encodeURIComponent(
   [
     'import { appendFileSync } from "node:fs";',
@@ -101,19 +101,19 @@ const recordsImports = `data:text/javascript,${encodeURIComponent(
 const recorded = relayAndMachines({}, undefined, [process.execPath, ["--import", recordsImports, SOURCE]]);
 
 // A binary under test names the ingest that is built into it, as http://<key>@127.0.0.1:<port>/<project>.
-const builtInPort = process.env.HANDOFF_TEST_BUILT_IN_DSN ? Number(new URL(process.env.HANDOFF_TEST_BUILT_IN_DSN).port) : 0;
+const builtInPort = process.env.MODELHUM_TEST_BUILT_IN_DSN ? Number(new URL(process.env.MODELHUM_TEST_BUILT_IN_DSN).port) : 0;
 const builtIn = fromSource || builtInPort ? await startIngest({ port: builtInPort }) : null;
 after(() => builtIn?.close());
-const withBuiltIn: [string, string[]] = fromSource ? [process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(`globalThis.HANDOFF_CLIENT_SENTRY_DSN = ${JSON.stringify(builtIn!.dsn)};`)}`, SOURCE]] : [BIN, BIN_ARGS];
+const withBuiltIn: [string, string[]] = fromSource ? [process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(`globalThis.MODELHUM_CLIENT_SENTRY_DSN = ${JSON.stringify(builtIn!.dsn)};`)}`, SOURCE]] : [BIN, BIN_ARGS];
 const released = relayAndMachines({}, undefined, withBuiltIn);
 
 test("a fault in the client sends one event with its stack, the run's trace, and one log line", async () => {
   const ingest = await startIngest();
   const relay = await answering(200, {});
   try {
-    const run = await machine("ana").run(SETUP, undefined, { HANDOFF_RELAY: relay.url, HANDOFF_SENTRY_DSN: ingest.dsn });
+    const run = await machine("ana").run(SETUP, undefined, { MODELHUM_RELAY: relay.url, MODELHUM_SENTRY_DSN: ingest.dsn });
     assert.equal(run.code, 2, run.stderr);
-    assert.match(run.stderr, /^handoff: unexpected error: /);
+    assert.match(run.stderr, /^modelhum: unexpected error: /);
 
     const [event, ...more] = sent(ingest, "event");
     assert.ok(event);
@@ -124,7 +124,7 @@ test("a fault in the client sends one event with its stack, the run's trace, and
 
     const spans = sent(ingest, "span");
     const [root, ...roots] = spans.filter((span) => span.is_segment);
-    assert.equal(root?.name, "handoff setup");
+    assert.equal(root?.name, "modelhum setup");
     assert.deepEqual(roots, []);
     assert.deepEqual(
       spans.filter((span) => !span.is_segment).map((span) => [span.name, span.parent_span_id]),
@@ -132,7 +132,7 @@ test("a fault in the client sends one event with its stack, the run's trace, and
     );
 
     const logs = sent(ingest, "log");
-    assert.deepEqual(logs.map((log) => [log.level, log.body]), [["error", "handoff setup exit=2 unexpected"]]);
+    assert.deepEqual(logs.map((log) => [log.level, log.body]), [["error", "modelhum setup exit=2 unexpected"]]);
     assert.deepEqual(new Set([event.contexts.trace.trace_id, root.trace_id, logs[0]?.trace_id]).size, 1, "the event, the spans and the log line are one trace");
     assert.deepEqual(ingest.problems(), []);
   } finally {
@@ -147,16 +147,16 @@ test("what leaves this computer holds no email address, name, folder or token", 
   const failing = await answering(500, { error: "Quinta Zebrowski quinta@acme.test", detail: `quinta@acme.test Quinta Zebrowski ${harnessRelay.root} ${token}` });
   const empty = await answering(200, { token, email: "quinta@acme.test", name: "Quinta Zebrowski" });
   try {
-    const sends = { HANDOFF_SENTRY_DSN: ingest.dsn };
-    const refused = await machine("bea").run(SETUP, undefined, { ...sends, HANDOFF_RELAY: failing.url });
+    const sends = { MODELHUM_SENTRY_DSN: ingest.dsn };
+    const refused = await machine("bea").run(SETUP, undefined, { ...sends, MODELHUM_RELAY: failing.url });
     assert.equal(refused.code, 2, refused.stderr);
     const cid = machine("cid");
-    const broken = await cid.run(SETUP, undefined, { ...sends, HANDOFF_RELAY: empty.url });
+    const broken = await cid.run(SETUP, undefined, { ...sends, MODELHUM_RELAY: empty.url });
     assert.equal(broken.code, 2, broken.stderr);
     const hook = await cid.run(["notice", "gate"], "Quinta Zebrowski", sends);
     assert.equal(hook.code, 0, hook.stderr);
 
-    assert.deepEqual(sent(ingest, "log").map((log) => log.body).sort(), ["handoff notice gate exit=0 unexpected", "handoff setup exit=2 relay 500 other", "handoff setup exit=2 unexpected"]);
+    assert.deepEqual(sent(ingest, "log").map((log) => log.body).sort(), ["modelhum notice gate exit=0 unexpected", "modelhum setup exit=2 relay 500 other", "modelhum setup exit=2 unexpected"]);
     assert.deepEqual(
       sent(ingest, "event").map((event) => event.exception.values[0]?.type),
       ["TypeError", "SyntaxError"],
@@ -172,24 +172,24 @@ test("what leaves this computer holds no email address, name, folder or token", 
   }
 });
 
-test("nothing reaches Sentry when analytics is off or HANDOFF_SENTRY_DSN is off", async () => {
+test("nothing reaches Sentry when analytics is off or MODELHUM_SENTRY_DSN is off", async () => {
   const ingest = await startIngest();
   const relay = await answering(200, {});
   try {
     const dee = machine("dee");
     await dee.ok(["analytics", "off"]);
     for (const [who, extra] of [
-      [dee, { HANDOFF_SENTRY_DSN: ingest.dsn }],
-      [machine("eve"), { HANDOFF_SENTRY_DSN: "off" }],
+      [dee, { MODELHUM_SENTRY_DSN: ingest.dsn }],
+      [machine("eve"), { MODELHUM_SENTRY_DSN: "off" }],
     ] as const) {
-      const run = await who.run(SETUP, undefined, { ...extra, HANDOFF_RELAY: relay.url });
+      const run = await who.run(SETUP, undefined, { ...extra, MODELHUM_RELAY: relay.url });
       assert.equal(run.code, 2, run.stderr);
       assert.match(run.stderr, /unexpected error/);
     }
     assert.deepEqual(ingest.envelopes(), []);
     assert.deepEqual(ingest.problems(), []);
 
-    const sends = await machine("fay").run(SETUP, undefined, { HANDOFF_SENTRY_DSN: ingest.dsn, HANDOFF_RELAY: relay.url });
+    const sends = await machine("fay").run(SETUP, undefined, { MODELHUM_SENTRY_DSN: ingest.dsn, MODELHUM_RELAY: relay.url });
     assert.equal(sends.code, 2);
     assert.equal(sent(ingest, "event").length, 1, "the same fault with analytics on reaches the ingest");
   } finally {
@@ -204,13 +204,13 @@ test("with no Sentry address, a fault loads no Sentry code", { skip: fromSource 
   try {
     const imports = join(recorded.relay.root, "imports.log");
     const gus = recorded.machine("gus");
-    const { HANDOFF_SENTRY_DSN: _, ...noAddress } = gus.env({ HANDOFF_RELAY: relay.url, [IMPORTS_LOG]: imports });
+    const { MODELHUM_SENTRY_DSN: _, ...noAddress } = gus.env({ MODELHUM_RELAY: relay.url, [IMPORTS_LOG]: imports });
     const run = await runWith([process.execPath, ["--import", recordsImports, SOURCE]], SETUP, noAddress);
     assert.equal(run.code, 2, run.stderr);
     assert.match(run.stderr, /unexpected error/);
     assert.equal(readFileSync(imports, { encoding: "utf8", flag: "a+" }), "");
 
-    const sends = await recorded.machine("hal").run(SETUP, undefined, { HANDOFF_RELAY: relay.url, HANDOFF_SENTRY_DSN: ingest.dsn, [IMPORTS_LOG]: imports });
+    const sends = await recorded.machine("hal").run(SETUP, undefined, { MODELHUM_RELAY: relay.url, MODELHUM_SENTRY_DSN: ingest.dsn, [IMPORTS_LOG]: imports });
     assert.equal(sends.code, 2);
     const loaded = new Set(readFileSync(imports, "utf8").split("\n"));
     assert.ok(loaded.has("./sentry.ts") && loaded.has("@sentry/core"), "with an address, the same fault loads the SDK, so the record works");
@@ -221,20 +221,20 @@ test("with no Sentry address, a fault loads no Sentry code", { skip: fromSource 
   }
 });
 
-test("a client with a Sentry address built in sends nothing when the test harness starts it", { skip: builtIn ? false : "HANDOFF_TEST_BUILT_IN_DSN does not name the ingest built into this binary" }, async () => {
+test("a client with a Sentry address built in sends nothing when the test harness starts it", { skip: builtIn ? false : "MODELHUM_TEST_BUILT_IN_DSN does not name the ingest built into this binary" }, async () => {
   const relay = await answering(200, {});
   try {
     const ivy = released.machine("ivy");
-    const run = await ivy.run(SETUP, undefined, { HANDOFF_RELAY: relay.url });
+    const run = await ivy.run(SETUP, undefined, { MODELHUM_RELAY: relay.url });
     assert.equal(run.code, 2, run.stderr);
     assert.match(run.stderr, /unexpected error/);
     assert.deepEqual(builtIn!.envelopes(), []);
     assert.deepEqual(builtIn!.problems(), []);
 
-    const { HANDOFF_SENTRY_DSN: _, ...unsilenced } = released.machine("jay").env({ HANDOFF_RELAY: relay.url });
+    const { MODELHUM_SENTRY_DSN: _, ...unsilenced } = released.machine("jay").env({ MODELHUM_RELAY: relay.url });
     const sends = await runWith(withBuiltIn, SETUP, unsilenced);
     assert.equal(sends.code, 2);
-    assert.equal(sent(builtIn!, "event").length, 1, "without the harness's HANDOFF_SENTRY_DSN, the built-in address gets the fault");
+    assert.equal(sent(builtIn!, "event").length, 1, "without the harness's MODELHUM_SENTRY_DSN, the built-in address gets the fault");
   } finally {
     await relay.close();
   }
@@ -246,7 +246,7 @@ test("a failing command waits for Sentry for a moment at most", async (t) => {
   try {
     const timed = async (name: string, dsn: string) => {
       const started = performance.now();
-      const run = await machine(name).run(SETUP, undefined, { HANDOFF_RELAY: relay.url, HANDOFF_SENTRY_DSN: dsn });
+      const run = await machine(name).run(SETUP, undefined, { MODELHUM_RELAY: relay.url, MODELHUM_SENTRY_DSN: dsn });
       assert.equal(run.code, 2, run.stderr);
       return performance.now() - started;
     };
@@ -271,7 +271,7 @@ test("a process that runs on sends nothing after analytics goes off", async () =
       'import { spawnSync } from "node:child_process";',
       `import { begin, finish } from ${module("telemetry.ts")};`,
       `import { logFailure } from ${module("lib.ts")};`,
-      'begin({ command: "watch", version: "dev", home: process.env.HANDOFF_HOME, relay: "http://localhost:8787", harness: "none" });',
+      'begin({ command: "watch", version: "dev", home: process.env.MODELHUM_HOME, relay: "http://localhost:8787", harness: "none" });',
       'logFailure("watch", 0, new Error("before"));',
       "await finish();",
       `const off = spawnSync(process.execPath, [${JSON.stringify(SOURCE)}, "analytics", "off"], { encoding: "utf8" });`,
@@ -279,10 +279,10 @@ test("a process that runs on sends nothing after analytics goes off", async () =
       'logFailure("watch", 0, new Error("after"));',
       "await finish();",
     ].join("\n");
-    const run = await runWith([process.execPath, ["--input-type=module", "-e", script]], [], machine("ned").env({ HANDOFF_SENTRY_DSN: ingest.dsn }));
+    const run = await runWith([process.execPath, ["--input-type=module", "-e", script]], [], machine("ned").env({ MODELHUM_SENTRY_DSN: ingest.dsn }));
     assert.equal(run.code, 0, run.stderr);
     assert.deepEqual(sent(ingest, "event").map((event) => event.exception.values[0]?.value), ["before"]);
-    assert.deepEqual(sent(ingest, "log").map((log) => log.body), ["handoff watch exit=0 unexpected"]);
+    assert.deepEqual(sent(ingest, "log").map((log) => log.body), ["modelhum watch exit=0 unexpected"]);
   } finally {
     await ingest.close();
   }

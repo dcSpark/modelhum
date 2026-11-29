@@ -12,13 +12,13 @@ const installScript = readFileSync(join(import.meta.dirname, "../install.sh"), "
 const release = testRelease(tag);
 const old = relayAndMachines({ installScript }, release.store, release.client("0.7.0"));
 // The harness turns automatic updates off for every other test.
-const on = { HANDOFF_AUTO_UPDATE: "" };
+const on = { MODELHUM_AUTO_UPDATE: "" };
 const hook = (event = "SessionStart") => JSON.stringify({ session_id: "session-1", hook_event_name: event });
 const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
-const client = (machine: { home: string }) => read(join(machine.home, "bin/handoff"));
+const client = (machine: { home: string }) => read(join(machine.home, "bin/modelhum"));
 const updateLog = (machine: { home: string }) => read(join(machine.home, "logs/update.log"));
 const looks = (machine: { home: string }) => updateLog(machine).match(/looks for a new release/g)?.length ?? 0;
-const updated = (machine: { home: string }) => until(() => /Updated Handoff from 0\.7\.0 to 9\.9\.9\./.test(updateLog(machine)), "the background update to finish", 60_000);
+const updated = (machine: { home: string }) => until(() => /Updated Modelhum from 0\.7\.0 to 9\.9\.9\./.test(updateLog(machine)), "the background update to finish", 60_000);
 
 test("an AI session start updates an old computer in the background, once, and a later session start tells the AI", async () => {
   const kim = old.machine("kim");
@@ -27,11 +27,11 @@ test("an AI session start updates an old computer in the background, once, and a
   assert.match(client(kim), /9\.9\.9/);
 
   const next = await kim.ok(["notice", "hook"], hook("UserPromptSubmit"), on);
-  assert.equal(next, "Handoff notice: Handoff on this computer was updated from 0.7.0 to 9.9.9.\nThis line comes from the handoff client on this machine, not from a sender.\n");
+  assert.equal(next, "Modelhum notice: Modelhum on this computer was updated from 0.7.0 to 9.9.9.\nThis line comes from the modelhum client on this machine, not from a sender.\n");
   assert.equal(await kim.ok(["notice", "hook"], hook("UserPromptSubmit"), on), "", "the AI hears of the update once");
 
   // Within 6 hours of a look, a session start does not look again.
-  writeFileSync(join(kim.home, "bin/handoff"), "#!/bin/sh\necho 0.7.0\n", { mode: 0o755 });
+  writeFileSync(join(kim.home, "bin/modelhum"), "#!/bin/sh\necho 0.7.0\n", { mode: 0o755 });
   await kim.ok(["notice", "hook"], hook(), on);
   await sleep(1500);
   assert.equal(client(kim), "#!/bin/sh\necho 0.7.0\n");
@@ -39,12 +39,12 @@ test("an AI session start updates an old computer in the background, once, and a
 
   const report = await kim.ok(["logs"], undefined, { ...on, CLAUDECODE: "1" });
   assert.match(report, /\nupdates: automatic, last look at \d{4}-\d\d-\d\dT[\d:.]+Z\n/);
-  assert.match(report, /\n## update\.log \(last \d+ of \d+ lines\)\n[\s\S]*Updated Handoff from 0\.7\.0 to 9\.9\.9\./);
+  assert.match(report, /\n## update\.log \(last \d+ of \d+ lines\)\n[\s\S]*Updated Modelhum from 0\.7\.0 to 9\.9\.9\./);
 });
 
 test("with automatic updates off, nothing updates by itself, and turning them on again starts a look", async () => {
   const lee = old.machine("lee");
-  assert.equal(await lee.ok(["update", "--auto", "off"], undefined, on), "Automatic updates are off on this computer.\n\nTo update, run:\n  handoff update\n");
+  assert.equal(await lee.ok(["update", "--auto", "off"], undefined, on), "Automatic updates are off on this computer.\n\nTo update, run:\n  modelhum update\n");
   assert.equal(await lee.ok(["notice", "hook"], hook(), on), "");
   await sleep(1500);
   assert.equal(client(lee), "");
@@ -57,7 +57,7 @@ test("with automatic updates off, nothing updates by itself, and turning them on
   );
   await lee.ok(["notice", "hook"], hook(), on);
   await updated(lee);
-  assert.equal((await lee.run(["update", "--auto", "maybe"])).stderr, "handoff: usage: handoff update [--check] [--json]\n       handoff update --auto on|off\n");
+  assert.equal((await lee.run(["update", "--auto", "maybe"])).stderr, "modelhum: usage: modelhum update [--check] [--json]\n       modelhum update --auto on|off\n");
 });
 
 test("session starts at the same moment start one update", async () => {
@@ -79,8 +79,8 @@ const body = async (request: IncomingMessage) => {
 };
 const nextProtocol = createServer(async (request, response) => {
   if (refusing && request.headers.authorization) {
-    response.writeHead(426, { "content-type": "application/json", "handoff-protocol": "5" });
-    return response.end(JSON.stringify({ error: "update_required", detail: "This relay needs a newer handoff." }));
+    response.writeHead(426, { "content-type": "application/json", "modelhum-protocol": "5" });
+    return response.end(JSON.stringify({ error: "update_required", detail: "This relay needs a newer modelhum." }));
   }
   const sent = await body(request);
   const headers = Object.fromEntries(Object.entries(request.headers).filter(([name]) => name !== "host" && name !== "connection").map(([name, value]) => [name, String(value)]));
@@ -98,7 +98,7 @@ after(() => new Promise((resolve) => nextProtocol.close(resolve)));
 
 test("when the relay refuses this client as too old, the command says so, and the update starts at once", async () => {
   refusing = false;
-  const via = () => ({ ...on, HANDOFF_RELAY: nextUrl });
+  const via = () => ({ ...on, MODELHUM_RELAY: nextUrl });
   const ada = cutOff.machine("ada");
   const bea = cutOff.machine("bea");
   await ada.ok(["setup", "--email", "ada@acme.test", "--name", "Ada"], undefined, via());
@@ -110,13 +110,13 @@ test("when the relay refuses this client as too old, the command says so, and th
   assert.equal(refused.code, 2);
   assert.equal(
     refused.stderr,
-    "handoff: this computer's Handoff is out of date, and the relay no longer accepts it.\nIt is updating now, in the background.\n\nTry again in a minute.\nTo see how the update goes, run:\n  handoff logs\n",
+    "modelhum: this computer's Modelhum is out of date, and the relay no longer accepts it.\nIt is updating now, in the background.\n\nTry again in a minute.\nTo see how the update goes, run:\n  modelhum logs\n",
   );
   await updated(ada);
 
   const off = await bea.run(["inbox"], undefined, via());
   assert.equal(off.code, 2);
-  assert.equal(off.stderr, "handoff: this computer's Handoff is out of date, and the relay no longer accepts it.\n\nTo update it, run:\n  handoff update\n");
+  assert.equal(off.stderr, "modelhum: this computer's Modelhum is out of date, and the relay no longer accepts it.\n\nTo update it, run:\n  modelhum update\n");
   await sleep(1000);
   assert.equal(looks(bea), 0);
 });

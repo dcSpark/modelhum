@@ -1,5 +1,5 @@
 {
-  "description": "Handoff: tell a session about new messages when it starts and at each prompt, wake an idle session when one arrives, and after a wake hold handoff read until the person types.",
+  "description": "Modelhum: tell a session about new messages when it starts and at each prompt, wake an idle session when one arrives, and after a wake hold modelhum read until the person types.",
   "hooks": {
     "SessionStart": [
       {

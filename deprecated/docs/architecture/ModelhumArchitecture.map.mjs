@@ -1,7 +1,7 @@
 export const regions = ["anaSAgentClaudeCode","anaSCLIAndApprovalPage","relaySeesOnlyCiphertext","bobSCLIAndWatcher","bobSAgentClaudeCode"];
 const LABELS = {
 	"TheAgentSavesACleanDraft": "the agent saves a clean draft",
-	"TheAgentRunsHandoffSend": "the agent runs handoff send",
+	"TheAgentRunsModelhumSend": "the agent runs modelhum send",
 	"AnaRefusesOnThePage": "Ana refuses on the page",
 	"TheAgentChecksTheStatus": "the agent checks the status",
 	"TheScannerRefusesADraftWithASecret": "the scanner refuses a draft with a secret",
@@ -14,8 +14,8 @@ const LABELS = {
 	"TheTripwireMatches": "the tripwire matches",
 	"BobReleasesItWithHisPasskey": "Bob releases it with his passkey",
 	"AHookTellsBobSSession": "a hook tells Bob's session",
-	"TheAgentTriesToReadAHeldHandoffAndGetsRuleNamesOnly": "the agent tries to read a held handoff and gets rule names only",
-	"BobAsksAndTheAgentRunsHandoffRead": "Bob asks and the agent runs handoff read"
+	"TheAgentTriesToReadAHeldModelhumAndGetsRuleNamesOnly": "the agent tries to read a held modelhum and gets rule names only",
+	"BobAsksAndTheAgentRunsModelhumRead": "Bob asks and the agent runs modelhum read"
 };
 
 export const readerActions = [];

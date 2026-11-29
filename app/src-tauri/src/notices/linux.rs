@@ -7,7 +7,7 @@ use crate::place;
 pub fn show(text: &str, _section: Option<&str>) -> Result<String, String> {
     crate::register::with_the_system();
     let mut notice = notify_rust::Notification::new();
-    notice.appname("Handoff").summary("Handoff").body(text).hint(notify_rust::Hint::DesktopEntry(place::IDENTIFIER.to_string()));
+    notice.appname("Modelhum").summary("Modelhum").body(text).hint(notify_rust::Hint::DesktopEntry(place::IDENTIFIER.to_string()));
     match notice.show() {
         Ok(_) => Ok("shown".into()),
         Err(problem) => Err(format!("the desktop did not take the notification: {problem}")),

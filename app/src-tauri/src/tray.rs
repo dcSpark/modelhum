@@ -10,7 +10,7 @@ use tauri::{AppHandle, Wry};
 
 use crate::{show_window, tell, Told};
 
-const ID: &str = "handoff";
+const ID: &str = "modelhum";
 
 /// A row of the menu (TrayRow in app/src/backend.ts). One with an id is a button, whose click the
 /// window hears. One without only informs.
@@ -76,9 +76,9 @@ pub struct Shows {
     /// The number next to the icon, where the system has room for one, or "".
     title: String,
     tooltip: String,
-    /// The groups between Open Handoff and the menu's own actions: who is signed in, and what waits.
+    /// The groups between Open Modelhum and the menu's own actions: who is signed in, and what waits.
     groups: Vec<Vec<Row>>,
-    /// The rows above Quit Handoff: which Handoff this is, and its update.
+    /// The rows above Quit Modelhum: which Modelhum this is, and its update.
     app: Vec<Row>,
     /// Whether Open at Login is ticked.
     at_login: bool,
@@ -94,7 +94,7 @@ fn menu(app: &AppHandle, shows: &Shows) -> tauri::Result<Menu<Wry>> {
             (None, None) => menu.append(&MenuItem::new(app, &row.text, false, None::<&str>)?),
         }
     };
-    menu.append(&MenuItem::with_id(app, "open", "Open Handoff", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "open", "Open Modelhum", true, None::<&str>)?)?;
     for group in &shows.groups {
         menu.append(&PredefinedMenuItem::separator(app)?)?;
         group.iter().try_for_each(add)?;
@@ -104,12 +104,12 @@ fn menu(app: &AppHandle, shows: &Shows) -> tauri::Result<Menu<Wry>> {
     menu.append(&CheckMenuItem::with_id(app, "open-at-login", "Open at Login", true, shows.at_login, None::<&str>)?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     shows.app.iter().try_for_each(add)?;
-    menu.append(&MenuItem::with_id(app, "quit", "Quit Handoff", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "quit", "Quit Modelhum", true, None::<&str>)?)?;
     Ok(menu)
 }
 
 pub fn make(app: &AppHandle) -> tauri::Result<TrayIcon> {
-    let mut tray = TrayIconBuilder::with_id(ID).tooltip("Handoff").menu(&menu(app, &Shows::default())?).on_menu_event(|app, event| match event.id().as_ref() {
+    let mut tray = TrayIconBuilder::with_id(ID).tooltip("Modelhum").menu(&menu(app, &Shows::default())?).on_menu_event(|app, event| match event.id().as_ref() {
         "open" => show_window(app),
         "quit" => app.exit(0),
         // The window says what each row does. One that opens the window on something says so by its id.

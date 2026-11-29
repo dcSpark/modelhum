@@ -60,7 +60,7 @@ interface Account {
   reader?: Account;
 }
 
-const PROTOCOL = { "handoff-protocol": "4" };
+const PROTOCOL = { "modelhum-protocol": "4" };
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 export const ulid = (): string => Array.from(randomBytes(26), (b) => CROCKFORD[b & 31]).join("");
@@ -229,7 +229,7 @@ export async function runLoad(options: LoadOptions): Promise<Step[]> {
       if (made.status !== 201) throw new Error(`account ${i}: ${made.status} ${made.text.slice(0, 200)}`);
       const { id, token } = JSON.parse(made.text) as { id: string; token: string };
       // The account in its header spares the relay's directory a question for each new copy of the relay's Worker (rule S-5).
-      const headers = { ...PROTOCOL, authorization: `Bearer ${token}`, "handoff-account": id };
+      const headers = { ...PROTOCOL, authorization: `Bearer ${token}`, "modelhum-account": id };
       const keys = keysBody();
       const set = await call("POST", "/v1/agents/keys", headers, keys.json);
       if (set.status !== 200) throw new Error(`keys ${i}: ${set.status} ${set.text.slice(0, 200)}`);

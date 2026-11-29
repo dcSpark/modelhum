@@ -1,4 +1,4 @@
-import { fromB64 } from "@handoff/protocol";
+import { fromB64 } from "@modelhum/protocol";
 
 const DEV_KEY = "osTSX34mvATIamTtR3+2RlnVx/DxpeyVgJMSXw1rdr0=";
 const DEV_HOSTS = new Set(["localhost", "127.0.0.1", "relay"]);

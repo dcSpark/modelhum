@@ -1,19 +1,19 @@
-// The Handoff app: an item in the tray and one window.
+// The Modelhum app: an item in the tray and one window.
 //
-//   Handoff                      opens with its window
-//   Handoff --background         starts in the tray only, as it does at login
-//   Handoff --section <name>     opens on channels, devices, people or settings
-//   Handoff --do <action> [<value>...]
+//   Modelhum                      opens with its window
+//   Modelhum --background         starts in the tray only, as it does at login
+//   Modelhum --section <name>     opens on channels, devices, people or settings
+//   Modelhum --do <action> [<value>...]
 //                                does what a button in the window does, prints what the app
 //                                then knows as JSON, and exits. This is how the buttons are
 //                                checked. The actions are listed in app/src/perform.ts.
-//   Handoff --notify <text> [--section <name>]
-//                                shows a notification as the Handoff app and exits, without a
+//   Modelhum --notify <text> [--section <name>]
+//                                shows a notification as the Modelhum app and exits, without a
 //                                window or an item in the tray. The watcher runs it, and so does
 //                                the app for a notification of its own. See notices.
-//   ... --home <folder>          with any of these: Handoff's folder, in place of HANDOFF_HOME
+//   ... --home <folder>          with any of these: Modelhum's folder, in place of MODELHUM_HOME
 //
-// This side is what the window cannot do from inside a web view: it runs the handoff client,
+// This side is what the window cannot do from inside a web view: it runs the modelhum client,
 // asks the relay and the sign-in service, keeps the sign-in in the system's keychain, and holds
 // the tray, the notifications and the logs. What the app knows and shows is in app/src, and
 // reaches this side through the commands at the end of this file (Backend in app/src/backend.ts).
@@ -54,9 +54,9 @@ struct Launch {
     section: Option<String>,
     /// The action after --do, and its values.
     action: Option<Vec<String>>,
-    /// HANDOFF_RELAY, which stands in for the relay this computer uses.
+    /// MODELHUM_RELAY, which stands in for the relay this computer uses.
     relay: Option<String>,
-    /// HANDOFF_APP_PERSON_TOKEN: a token given from outside, which is how the tests stand in for a signed-in person.
+    /// MODELHUM_APP_PERSON_TOKEN: a token given from outside, which is how the tests stand in for a signed-in person.
     person_token: Option<String>,
     can_send_feedback: bool,
 }
@@ -79,8 +79,8 @@ impl Launch {
             mode,
             section: after("--section").and_then(<[String]>::first).cloned(),
             action,
-            relay: place::variable("HANDOFF_RELAY"),
-            person_token: place::variable("HANDOFF_APP_PERSON_TOKEN"),
+            relay: place::variable("MODELHUM_RELAY"),
+            person_token: place::variable("MODELHUM_APP_PERSON_TOKEN"),
             can_send_feedback: telemetry::feedback_address(mode == "do").is_some(),
         }
     }
@@ -117,7 +117,7 @@ pub fn tell(app: &AppHandle, told: Told) {
             return kept.push(told);
         }
     }
-    let _ = app.emit("handoff", told);
+    let _ = app.emit("modelhum", told);
 }
 
 /// The app, once it has started, for what arrives from the system outside any command.
@@ -173,7 +173,7 @@ fn came(app: &AppHandle, url: &str) {
     if url.starts_with(&format!("{}://callback", place::SCHEME)) {
         tell(app, Told::Callback { url: url.to_string() });
     } else {
-        // A notification's address names the section it opens, such as io.dcspark.handoff://devices. The window knows the sections.
+        // A notification's address names the section it opens, such as io.dcspark.modelhum://devices. The window knows the sections.
         let named = url.split_once("://").map_or("", |(_, rest)| rest).split(['/', '?', '#']).next().unwrap_or("");
         let section = if named.is_empty() || named == "conversations" { "channels" } else { named };
         tell(app, Told::Show { section: section.to_string() });
@@ -237,14 +237,14 @@ async fn clerk_forget(publishable_key: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || net::clerk_forget(&publishable_key)).await.map_err(|problem| problem.to_string())?
 }
 
-/// Opens an address in the person's browser. A test names a file in HANDOFF_OPEN_FILE, which
+/// Opens an address in the person's browser. A test names a file in MODELHUM_OPEN_FILE, which
 /// gets the address instead, as the client does, so that no test opens a browser.
 #[tauri::command]
 fn open(url: String) -> Result<(), String> {
     if !url.starts_with("https://") && !url.starts_with("http://") {
         return Err("the app opens only web addresses".into());
     }
-    if let Some(file) = place::variable("HANDOFF_OPEN_FILE") {
+    if let Some(file) = place::variable("MODELHUM_OPEN_FILE") {
         let written = std::fs::OpenOptions::new().create(true).append(true).open(file).and_then(|mut asked| writeln!(asked, "{url}"));
         return written.map_err(|problem| problem.to_string());
     }
@@ -300,7 +300,7 @@ fn tray(app: AppHandle, shows: tray::Shows) -> Result<(), String> {
     tray::set(&app, shows).map_err(|problem| problem.to_string())
 }
 
-/// Handoff is set to open at login, and macOS keeps it from doing so (login_item.rs).
+/// Modelhum is set to open at login, and macOS keeps it from doing so (login_item.rs).
 #[tauri::command]
 fn login_item_off() -> bool {
     login_item::switched_off()
@@ -323,13 +323,13 @@ async fn notices_off() -> bool {
     notices::live() && tauri::async_runtime::spawn_blocking(notices::switched_off).await.unwrap_or(false)
 }
 
-/// Shows a notification of the app's own, as `Handoff --notify` does, from a program of its own
+/// Shows a notification of the app's own, as `Modelhum --notify` does, from a program of its own
 /// that the system lets show it, and whose click opens the window on `section`. Says whether it
-/// was handed over, or left out because the person switched Handoff's notifications off.
+/// was handed over, or left out because the person switched Modelhum's notifications off.
 #[tauri::command]
 async fn notify(text: String, section: String) -> bool {
     // A run with --do shows nothing on the screen. A test collects the notifications in a file.
-    if one_action() && place::variable("HANDOFF_NOTIFY_LOG").is_none() {
+    if one_action() && place::variable("MODELHUM_NOTIFY_LOG").is_none() {
         return false;
     }
     tauri::async_runtime::spawn_blocking(move || {
@@ -345,7 +345,7 @@ async fn notify(text: String, section: String) -> bool {
     .unwrap_or(false)
 }
 
-/// The ids that a notification of the app's own told the person about, kept in Handoff's folder.
+/// The ids that a notification of the app's own told the person about, kept in Modelhum's folder.
 const TOLD: &str = "app-told-joins.json";
 
 #[tauri::command]
@@ -403,9 +403,9 @@ fn main() {
     let removed = client::remove_agent_variables();
     let args: Vec<String> = std::env::args().skip(1).collect();
     // Windows starts the app for its addresses with no environment of the shell that set it up,
-    // so a Handoff folder other than ~/.handoff comes as --home. Before anything reads the folder.
+    // so a Modelhum folder other than ~/.modelhum comes as --home. Before anything reads the folder.
     if let Some(home) = args.iter().position(|arg| arg == "--home").and_then(|at| args.get(at + 1)) {
-        std::env::set_var("HANDOFF_HOME", home);
+        std::env::set_var("MODELHUM_HOME", home);
     }
     if let Some(at) = args.iter().position(|arg| arg == "--notify") {
         let section = args.iter().position(|arg| arg == "--section").and_then(|at| args.get(at + 1));
@@ -416,7 +416,7 @@ fn main() {
     let _telemetry = telemetry::start(mode);
     telemetry::launched(mode);
     logs::write(&format!(
-        "launch: Handoff {}, pid {}, arguments [{}], removed agent variables: {}",
+        "launch: Modelhum {}, pid {}, arguments [{}], removed agent variables: {}",
         place::version(),
         std::process::id(),
         args.join(" "),
@@ -460,14 +460,14 @@ fn main() {
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
-            // tao starts every app with a place in the Dock. Handoff keeps it only when this start opens the window.
+            // tao starts every app with a place in the Dock. Modelhum keeps it only when this start opens the window.
             #[cfg(target_os = "macos")]
             if mode != "window" {
                 in_the_dock(&handle, false);
             }
             #[allow(unused_mut)]
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("Handoff")
+                .title("Modelhum")
                 .inner_size(1040.0, 680.0)
                 .min_inner_size(940.0, 620.0)
                 // The window's own colour, so that it does not flash white before it is drawn.
@@ -511,7 +511,7 @@ fn main() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("the Handoff app could not start");
+        .expect("the Modelhum app could not start");
     app.run(|app, event| match event {
         // The app was opened again while it runs, from the Finder or with `open`.
         #[cfg(target_os = "macos")]

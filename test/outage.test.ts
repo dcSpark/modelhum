@@ -7,7 +7,7 @@ import { joinWith, relayAndMachines, until } from "./harness.ts";
 
 // A setup that waits for the person's approval polls the relay every second or two. A proxy in
 // front of the test's relays fails some of those polls, as a network or a relay can for a moment.
-const skip = process.env.HANDOFF_TEST_RELAY ? "needs the test's own relays, behind a proxy" : false;
+const skip = process.env.MODELHUM_TEST_RELAY ? "needs the test's own relays, behind a proxy" : false;
 const signIn = relayAndMachines({ clerk });
 const plain = relayAndMachines();
 
@@ -57,7 +57,7 @@ const failNext = () => {
 test("a setup that waits for the person's approval in a browser goes on through polls that fail", { skip }, async () => {
   target = signIn.relay.url;
   const pia = signIn.machine("pia");
-  const asking = pia.start(["setup"], undefined, { CLAUDECODE: "1", HANDOFF_RELAY: proxyUrl });
+  const asking = pia.start(["setup"], undefined, { CLAUDECODE: "1", MODELHUM_RELAY: proxyUrl });
   const code = await until(() => /enter this code:\n {2}([A-Z]{4}-[A-Z]{4})\n/.exec(asking.output().stdout)?.[1] ?? (asking.ended() && assert.fail(`setup ended: ${asking.output().stderr}`)), "the code");
   failNext();
   await until(() => failed.length === ALL.length || (asking.ended() && assert.fail(`setup ended: ${asking.output().stderr}`)), "the failed polls", 20_000);
@@ -81,6 +81,6 @@ test("a computer that joins with a line goes on waiting through polls that fail,
   const ray = plain.machine("ray");
   await ray.ok(["setup", "--email", "ray@acme.test", "--name", "Ray"]);
   failNext();
-  await joinWith(ray, plain.machine("ray-laptop"), { extra: { HANDOFF_RELAY: proxyUrl } });
+  await joinWith(ray, plain.machine("ray-laptop"), { extra: { MODELHUM_RELAY: proxyUrl } });
   assert.deepEqual(failed, ALL);
 });

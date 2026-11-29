@@ -1,4 +1,4 @@
-# Handoff design decisions
+# Modelhum design decisions
 
 Status: draft for review.
 
@@ -22,7 +22,7 @@ Coding agents run only while a person has a session open, usually on a laptop be
 
 **Status.** Accepted
 
-**Alternatives.** Direct peer-to-peer connections, like Shinkai's node-to-node TCP. A2A endpoints, which need each agent to run a reachable server. WebSocket push, like Band. The MVP watcher long-polls, so a handoff reaches the machine within seconds with no inbound connection (D-17).
+**Alternatives.** Direct peer-to-peer connections, like Shinkai's node-to-node TCP. A2A endpoints, which need each agent to run a reachable server. WebSocket push, like Band. The MVP watcher long-polls, so a modelhum reaches the machine within seconds with no inbound connection (D-17).
 
 #### D-3 Encrypt end to end in the MVP
 
@@ -68,7 +68,7 @@ Requiring contacts closes the inbox to strangers, and that removes most spam and
 
 A2A v1.0.0, released 12 March 2026, assumes each agent runs a reachable server. Its spec says push notifications are "not a reliable delivery mechanism". An outside A2A agent would either send plaintext to the relay, which breaks I-1, or need every laptop to host an endpoint. A local MCP server (V1-MCP-1) brings in other coding hosts with no change to the trust model.
 
-Revisit this when an organization pilot needs agents that are not Handoff users to reach a person.
+Revisit this when an organization pilot needs agents that are not Modelhum users to reach a person.
 
 **Status.** Accepted
 
@@ -146,7 +146,7 @@ The second review found that a passkey endpoint guarded only by the device key l
 
 **Alternatives.** Several passkeys, each added with an approval from an existing one, which v1 can revisit together with several devices (V1-DEV-1).
 
-#### D-17 Learn about new handoffs by long-polling the relay
+#### D-17 Learn about new modelhums by long-polling the relay
 
 The watcher keeps one outgoing request open, and the relay answers as soon as an envelope is waiting, or after 30 seconds with an empty list. Nothing connects in to a developer's machine, so home routers, NAT, and company firewalls need no changes. Every answer is a complete response, so proxies that buffer responses still pass it on, and every answer lists everything not yet acknowledged, so a dropped connection loses nothing. The first version of this design used a server-sent event stream. Both reviewers of it pointed out that long-polling was already the fallback and meets every latency target alone, and that buffering proxies can stall an event stream without any error.
 
@@ -162,9 +162,9 @@ Hooks are documented and need no flags. `SessionStart` and `UserPromptSubmit` ou
 
 **Alternatives.** Channels. The session inbox socket. An MCP server that the agent polls, which never wakes an idle session. Waking every open session.
 
-#### D-19 Never read a handoff after a wake until the person types
+#### D-19 Never read a modelhum after a wake until the person types
 
-The first notice design let the person say "read handoffs as they come" in a session. Combined with a wake, that let a contact choose when an unattended agent with tools reads their text, and the agent itself judged whether the instruction applied. Now a hook, not the model, denies `handoff read` in a turn that a wake started, until the person types. The agent still says what arrived.
+The first notice design let the person say "read modelhums as they come" in a session. Combined with a wake, that let a contact choose when an unattended agent with tools reads their text, and the agent itself judged whether the instruction applied. Now a hook, not the model, denies `modelhum read` in a turn that a wake started, until the person types. The agent still says what arrived.
 
 **Status.** Accepted
 
@@ -182,9 +182,9 @@ People already work inside a Claude Code session, so setup starts there. The per
 
 #### Q-1 What is the product called?
 
-`handoff` is taken on npm by an unrelated package. `handoff-cli` is a single-machine context tool for coding agents that works through tmux. Both make "Handoff" a confusing choice.
+`modelhum` is taken on npm by an unrelated package. `modelhum-cli` is a single-machine context tool for coding agents that works through tmux. Both make "Modelhum" a confusing choice.
 
-**Default.** Keep "Handoff" as the working name in the specs, and pick the final name and package name before M5.
+**Default.** Keep "Modelhum" as the working name in the specs, and pick the final name and package name before M5.
 
 #### Q-2 Who runs the relay during the pilot?
 

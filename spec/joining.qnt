@@ -31,9 +31,9 @@
 // check in checkApproval is never the deciding one here, because this model has one live line;
 // a relay that holds a second live line of the same machine is not modeled yet.
 //   fingerprint, inviteId, requestOf, proofOf       what the line and a request carry
-//   checkProof, verify                              handoff agents joins (its `verified`)
-//   shows, approvable, listedAgents, statementFor   handoff agents approve
-//   checkApproval, pinsOf                           handoff setup --invite, on "approved"
+//   checkProof, verify                              modelhum agents joins (its `verified`)
+//   shows, approvable, listedAgents, statementFor   modelhum agents approve
+//   checkApproval, pinsOf                           modelhum setup --invite, on "approved"
 //
 //   quint verify spec/joining.qnt --invariant=allRules --backend=tlc
 //
@@ -111,7 +111,7 @@ module joining {
   // Whether a proof checks with a secret, for a request.
   pure def checkProof(secret: int, r: Request, p: Proof): bool = secret != 0 and p == proofOf(secret, r)
 
-  // handoff agents joins, for a request it is shown. `held` is the secret that this machine
+  // modelhum agents joins, for a request it is shown. `held` is the secret that this machine
   // holds for the line in invites.json, 0 once the line ran out or was used.
   //   "true"   the proof checks with the secret: the request is the line holder's
   //   "false"  it does not: the request is not the line holder's, and the app offers Decline only
@@ -125,7 +125,7 @@ module joining {
   // answered on this machine, under that id.
   pure def shows(answered: Set[int], join: int): bool = not(answered.contains(join))
 
-  // handoff agents approve: a request that the app shows and whose proof checks.
+  // modelhum agents approve: a request that the app shows and whose proof checks.
   pure def approvable(held: int, answered: Set[int], join: int, r: Request, p: Proof): bool =
     shows(answered, join) and verify(held, r, p) == "true"
 
@@ -144,7 +144,7 @@ module joining {
   // the signature.
   type Approval = { statement: Statement, signedBy: int, signer: Keys, signerAddress: str }
 
-  // handoff setup --invite, on "approved": the signer has the line's FP, the signature is the
+  // modelhum setup --invite, on "approved": the signer has the line's FP, the signature is the
   // signer's over this statement, and the statement is for this join, this line and this
   // machine's keys.
   pure def checkApproval(line: Line, join: int, mine: Keys, a: Approval): bool = and {

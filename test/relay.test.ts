@@ -11,7 +11,7 @@ import { createParts } from "../relay/src/parts.ts";
 import { b64, clerk, ISSUER, signedIn, strangerKey } from "./fake-clerk.ts";
 import { messageBody } from "./load.ts";
 
-const PROTOCOL_HEADER = { "handoff-protocol": "4" };
+const PROTOCOL_HEADER = { "modelhum-protocol": "4" };
 const machineOf = (device: string) => `machine-of-${device.toLowerCase()}`;
 
 type Fields = Record<string, unknown>;
@@ -415,7 +415,7 @@ test("channels: only the two agents that connected a channel send on it, also af
   assert.deepEqual(await refused(post(carol, "ana@acme.test", "join", { thread })), [409, "thread_taken"]);
   const unknown = await post(ana, "bob@acme.test", "resume", { thread: newId("thr") });
   assert.deepEqual([unknown.status, unknown.body.error], [409, "channel_expired"]);
-  assert.match(textField(unknown.body.detail), /handoff send --to/);
+  assert.match(textField(unknown.body.detail), /modelhum send --to/);
 });
 
 test("A-14: a message with no channel word, as clients wrote before each conversation was a channel, is on a channel that the relay lists as none", async () => {
@@ -692,7 +692,7 @@ test("landing page: it tells an agent how to set up, with this relay's address",
   const { call } = start({ publicUrl: "https://relay.example.com/", installCommand: "curl -fsSL https://example.com/install.sh | sh", version: "0.1.0" });
   const page = await call("GET", "/");
   assert.equal(page.status, 200);
-  assert.match(page.body, /handoff setup --email <their email> --relay https:\/\/relay\.example\.com\n/);
+  assert.match(page.body, /modelhum setup --email <their email> --relay https:\/\/relay\.example\.com\n/);
   assert.match(page.body, /curl -fsSL https:\/\/example\.com\/install\.sh \| sh/);
   assert.deepEqual((await call("GET", "/healthz")).body, { ok: true, version: "0.1.0" });
   assert.equal((await call("GET", "/v1/nope")).status, 404);
@@ -744,7 +744,7 @@ async function askToJoin(call: Call, secret: string, ask: { device: string; agen
   return { keys, request, answer, id: answer.body.id, poll };
 }
 
-/** The maker's approval of a request that waits, signed with its keys, as handoff agents approve makes it. `change` makes one that a client would not make. */
+/** The maker's approval of a request that waits, signed with its keys, as modelhum agents approve makes it. `change` makes one that a client would not make. */
 async function approve(call: Call, maker: string, id: string, change: { keys?: AgentKeys; statement?: (text: string) => string } = {}) {
   const join = (await call("GET", "/v1/joins", { token: maker })).body.joins.find((j) => j.id === id)!;
   const { email, address } = (await call("GET", "/v1/me", { token: maker })).body;
@@ -1239,7 +1239,7 @@ test("sign-in: a token is refused unless this Clerk instance signed it for the r
     assert.match(textField(answer.body.detail), new RegExp(why), why);
   }
   const [header, , signature] = signedIn(now, "ana@acme.test").split(".");
-  const forged = `${header}.${b64(JSON.stringify({ iss: ISSUER, aud: "handoff", sub: "user_x", email: "bob@acme.test", email_verified: true, exp: seconds + 60 }))}.${signature}`;
+  const forged = `${header}.${b64(JSON.stringify({ iss: ISSUER, aud: "modelhum", sub: "user_x", email: "bob@acme.test", email_verified: true, exp: seconds + 60 }))}.${signature}`;
   assert.equal((await call("GET", "/v1/person", { token: forged })).body.error, "sign_in_refused");
   for (const token of ["", "nonsense", "a.b.c"]) assert.equal((await call("GET", "/v1/person", { token })).status, 401, token);
   assert.equal((await call("GET", "/v1/person", { token: signedIn(now, "bob@acme.test") })).body.email, "bob@acme.test");
@@ -1752,7 +1752,7 @@ test("A-13: an invite makes another machine a device of its own, so it names a d
   const ana = await join(ANA);
   const answer = (await invite(call, ana, { device: "studio" })).answer;
   assert.deepEqual([answer.status, answer.body.error], [409, "device_taken"], "the device of this machine");
-  assert.match(textField(answer.body.detail), /handoff agents invite <name>/);
+  assert.match(textField(answer.body.detail), /modelhum agents invite <name>/);
 
   const forLaptop = await invite(call, ana, { device: "laptop" });
   const forDesk = await invite(call, ana, { device: "desk" });
@@ -2077,9 +2077,9 @@ test("A-18: the relay's page signs the person in with Clerk's script, runs nothi
   const nonce = /script-src 'nonce-([A-Za-z0-9_-]+)' 'strict-dynamic'/.exec(csp)?.[1];
   assert.ok(nonce, csp);
   assert.match(csp, /frame-ancestors 'none'/);
-  assert.match(csp, /connect-src 'self' https:\/\/clerk\.handoff\.test /);
+  assert.match(csp, /connect-src 'self' https:\/\/clerk\.modelhum\.test /);
   const html = await response.text();
-  assert.match(html, new RegExp(`<script nonce="${nonce}" [^>]*data-clerk-publishable-key="pk_test_example" src="https://clerk\\.handoff\\.test/npm/@clerk/clerk-js@5/dist/clerk\\.browser\\.js"></script>`));
+  assert.match(html, new RegExp(`<script nonce="${nonce}" [^>]*data-clerk-publishable-key="pk_test_example" src="https://clerk\\.modelhum\\.test/npm/@clerk/clerk-js@5/dist/clerk\\.browser\\.js"></script>`));
   assert.equal(html.match(/<script/g)?.length, html.match(new RegExp(`<script nonce="${nonce}"`, "g"))?.length, "every script carries the nonce");
 
   const plain = start();
@@ -2139,7 +2139,7 @@ test("old clients: a client from before devices is told to update before anythin
   for (const [method, path, body, token] of requests) {
     const answer = await call(method, path, { token, body, protocol: false });
     assert.deepEqual([answer.status, answer.body.error], [426, "update_required"], `${method} ${path}`);
-    assert.match(textField(answer.body.detail), /Run: handoff update$/, path);
+    assert.match(textField(answer.body.detail), /Run: modelhum update$/, path);
   }
   assert.deepEqual(await agentsOf(call, ana), before, "no agent was added, renamed, or removed");
   assert.deepEqual((await call("GET", "/v1/contacts", { token: ana })).body.outgoing, [], "no contact was asked");
@@ -2158,7 +2158,7 @@ test("old clients: a send with its text in the clear is told to update, and noth
   for (const body of [{ to: "bob@acme.test", body: "CANARY" }, { to: "bob@acme.test/studio/main", kind: "briefing", title: "CANARY", body: "CANARY" }, { re: question, kind: "answer", body: "CANARY" }, { to: "bob@acme.test", title: "CANARY" }]) {
     const answer = await call("POST", "/v1/messages", { token: ana, body });
     assert.deepEqual([answer.status, answer.body.error], [426, "update_required"], JSON.stringify(body));
-    assert.match(textField(answer.body.detail), /only encrypted.*handoff update/, JSON.stringify(body));
+    assert.match(textField(answer.body.detail), /only encrypted.*modelhum update/, JSON.stringify(body));
   }
   assert.deepEqual([await inboxIds(call, bob), (await call("GET", "/v1/sent", { token: ana })).body.messages], [[], []]);
 });
@@ -2202,7 +2202,7 @@ test("P-2: the relay gives an agent's keys to an agent of the same identity or o
   await call("POST", "/v1/agents", { token: bob, body: { device: "desk", agent: "grok", machine: machineOf("desk") } });
   const none = await keysFor(call, ana, "bob@acme.test/desk");
   assert.deepEqual([none.status, none.body.error], [409, "no_keys"]);
-  assert.match(textField(none.body.detail), /bob@acme\.test\/desk\/grok .* has to update handoff first/);
+  assert.match(textField(none.body.detail), /bob@acme\.test\/desk\/grok .* has to update modelhum first/);
 });
 
 test("P-2: a message gives its reader the sender's keys only while the reader may write to the sender (finding 16)", async () => {
@@ -2293,7 +2293,7 @@ test("P-4: a message is stored for the one agent it was encrypted for, and is re
   const grok = (await call("POST", "/v1/agents", { token: bob, body: { device: "studio", agent: "grok", machine: machineOf("studio") } })).body.token as string;
   const toGrok = await post({ to: "bob@acme.test/studio/grok" });
   assert.deepEqual([toGrok.status, toGrok.body.error], [409, "no_keys"]);
-  assert.match(textField(toGrok.body.detail), /has to update handoff first/);
+  assert.match(textField(toGrok.body.detail), /has to update modelhum first/);
   const fromGrok = envelopeFor("bob@acme.test/studio/grok", { address: "ana@acme.test/studio/main", keys: publicKeysOf(machines.get(ana)!) });
   const unkeyed = await call("POST", "/v1/messages", { token: grok, body: sealedBody(fromGrok, { title: "", body: "x" }, newAgentKeys()) });
   assert.deepEqual([unkeyed.status, unkeyed.body.error], [409, "keys_not_set"]);
@@ -2464,7 +2464,7 @@ test("front page: a browser gets a page with the installer and one line for each
   assert.equal(page.headers.get("content-type"), "text/html; charset=utf-8");
   const html = await page.text();
   for (const name of ["Claude Code", "Codex", "Grok", "Muse", "OpenClaw", "Hermes", "Antigravity"]) assert.ok(html.includes(`>${name}</button>`), name);
-  assert.ok(html.includes("Set up Handoff for me. Run `curl -fsSL https://relay.example.com/install.sh | sh` and follow what it prints."));
+  assert.ok(html.includes("Set up Modelhum for me. Run `curl -fsSL https://relay.example.com/install.sh | sh` and follow what it prints."));
   assert.ok(html.includes('href="/install.sh" download="install.sh"'), "it offers the installer");
   assert.ok(html.includes("relay 0.4.0"));
 
@@ -2525,7 +2525,7 @@ test("front page: the download is the installer for the visitor's system, with t
   assert.deepEqual(await offered(BROWSERS.firefoxOnArmLinux), ["install.sh", "Download the installer for Linux (arm64)", INSTEAD_ON_WINDOWS]);
 });
 
-test("front page: the download names the system only when the browser's User-Agent alone says x64, or the browser tells no processor that Handoff has a build for", async () => {
+test("front page: the download names the system only when the browser's User-Agent alone says x64, or the browser tells no processor that Modelhum has a build for", async () => {
   const offered = (browser: string, hints?: Record<string, string>) => installerOffered(WITH_WINDOWS_INSTALLER, browser, hints);
   assert.deepEqual(await offered(BROWSERS.edgeOnWindows), ["install.ps1", "Download the installer for Windows", INSTEAD_ON_MAC_OR_LINUX]);
   assert.deepEqual(await offered(BROWSERS.safariOnMac), ["install.sh", "Download the installer for macOS", INSTEAD_ON_WINDOWS]);
@@ -2569,7 +2569,7 @@ test("front page: settings are shown as text, a relay without the installer offe
 
   assert.match(await html({}), /does not verify email addresses yet/);
   const signIn = await html({ clerk });
-  assert.match(signIn, /Run <code>~\/\.handoff\/bin\/handoff setup --relay https:\/\/relay\.test<\/code>\. This relay makes an account when a person signs in/);
+  assert.match(signIn, /Run <code>~\/\.modelhum\/bin\/modelhum setup --relay https:\/\/relay\.test<\/code>\. This relay makes an account when a person signs in/);
   assert.doesNotMatch(signIn, /does not verify email addresses/);
   const steps = (await start({ clerk }).call("GET", "/")).body as string;
   assert.match(steps, /makes an account when a person signs in[\s\S]*opens the relay's page in this machine's browser[\s\S]*each AI program on the machine[\s\S]*in a browser on any device[\s\S]*run it again/);
@@ -2605,7 +2605,7 @@ test("S-5, S-7: a send with a bad body to a mailbox that the edge knows gets its
   };
   const [edge, fresh] = [createEdge(directory, parts.mailboxes), createEdge(directory, parts.mailboxes)];
   const call = async (method: string, path: string, token: string, body?: string, { account = undefined as string | undefined, through = edge } = {}) => {
-    const headers = { ...PROTOCOL_HEADER, authorization: `Bearer ${token}`, ...(account === undefined ? {} : { "handoff-account": account }) };
+    const headers = { ...PROTOCOL_HEADER, authorization: `Bearer ${token}`, ...(account === undefined ? {} : { "modelhum-account": account }) };
     const response = await through.handle(new Request(`https://relay.test${path}`, { method, headers, body }));
     return { status: response.status, body: (await response.json()) as Fields };
   };
@@ -3323,7 +3323,7 @@ test("P-11: what a removed agent had not read stays undelivered to its sender, a
   assert.deepEqual(await states(), [[read, "read"], [unread, "undelivered"]], "the sender's record holds it, whatever its copy says of the reader");
 });
 
-test("S-5: a request that names its account in handoff-account goes to that mailbox with no question to the directory, and a wrong or malformed one changes no answer", async () => {
+test("S-5: a request that names its account in modelhum-account goes to that mailbox with no question to the directory, and a wrong or malformed one changes no answer", async () => {
   const parts = createParts({ sql: sqliteSql(":memory:") });
   const signUp = createEdge(parts.directory, parts.mailboxes);
   const made = async (email: string) =>
@@ -3332,7 +3332,7 @@ test("S-5: a request that names its account in handoff-account goes to that mail
   const ask = async (account: string | undefined) => {
     let asked = 0;
     const edge = createEdge({ whose: (tokenHash) => (asked++, parts.directory.whose(tokenHash)), handle: (request) => parts.directory.handle(request) }, parts.mailboxes);
-    const headers = { ...PROTOCOL_HEADER, authorization: `Bearer ${ana.token}`, ...(account === undefined ? {} : { "handoff-account": account }) };
+    const headers = { ...PROTOCOL_HEADER, authorization: `Bearer ${ana.token}`, ...(account === undefined ? {} : { "modelhum-account": account }) };
     const response = await edge.handle(new Request("https://relay.test/v1/me", { headers }));
     return { status: response.status, email: ((await response.json()) as Fields).email, asked };
   };
@@ -3406,7 +3406,7 @@ test("S-4: the relay answers that an agent or a device is removed only once its 
   const laptop = await addAgent(call, ana, "main", "laptop");
   const account = await accountOf(call, ana);
   const works = async (token: string) =>
-    (await relay.handle(new Request("https://relay.test/v1/inbox", { headers: { authorization: `Bearer ${token}`, "handoff-account": account, ...PROTOCOL_HEADER } }))).status === 200;
+    (await relay.handle(new Request("https://relay.test/v1/inbox", { headers: { authorization: `Bearer ${token}`, "modelhum-account": account, ...PROTOCOL_HEADER } }))).status === 200;
   assert.deepEqual([await works(codex), await works(laptop)], [true, true]);
 
   lost.down.add(`copy ${account}`);

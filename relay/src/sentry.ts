@@ -3,9 +3,9 @@ import type { DurableObject, DurableObjectState } from "cloudflare:workers";
 import { scrub } from "../../client/src/scrub.ts";
 
 export interface SentryEnv {
-  HANDOFF_SENTRY_DSN?: string;
-  HANDOFF_SENTRY_TRACES?: string;
-  HANDOFF_RELAY_VERSION?: string;
+  MODELHUM_SENTRY_DSN?: string;
+  MODELHUM_SENTRY_TRACES?: string;
+  MODELHUM_RELAY_VERSION?: string;
 }
 
 const DEFAULT_TRACES = 0.05;
@@ -39,9 +39,9 @@ const scrubbedFetch: typeof fetch = (input, init) => {
 
 function sentryOptions(env: SentryEnv): Sentry.CloudflareOptions {
   return {
-    dsn: env.HANDOFF_SENTRY_DSN || undefined,
-    release: env.HANDOFF_RELAY_VERSION ? `handoff-relay@${env.HANDOFF_RELAY_VERSION}` : undefined,
-    tracesSampleRate: tracesRate(env.HANDOFF_SENTRY_TRACES),
+    dsn: env.MODELHUM_SENTRY_DSN || undefined,
+    release: env.MODELHUM_RELAY_VERSION ? `modelhum-relay@${env.MODELHUM_RELAY_VERSION}` : undefined,
+    tracesSampleRate: tracesRate(env.MODELHUM_SENTRY_TRACES),
     beforeSendLog: () => null,
     maxBreadcrumbs: 0,
     dataCollection: COLLECT_NOTHING,

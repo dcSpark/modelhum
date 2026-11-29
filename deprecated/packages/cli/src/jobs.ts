@@ -33,7 +33,7 @@ import {
   type PeerKeys,
   type RequestId,
   type SubmitMessageResponse,
-} from "@handoff/protocol";
+} from "@modelhum/protocol";
 import { atomicWrite, audit, ensureHome, newStoreKey, path, readConfig, withLock, writeConfig, writeKeys, writeStore } from "./home.ts";
 import { emptyStore, moveOutbound, type OutboundMessage } from "./model.ts";
 import { pageParts, servePage, type PageSpec, type PostHandler } from "./pages.ts";
@@ -112,9 +112,9 @@ export async function startJob(job: Job, id: string = newId("drf").replace("drf_
       writeFileSync(path("approval.current"), id, { mode: 0o600 });
       return null;
     });
-    if (busy) throw new Exit(EXIT.person, "approval_pending: another approval page is open. Approve or refuse it, or run handoff cancel");
+    if (busy) throw new Exit(EXIT.person, "approval_pending: another approval page is open. Approve or refuse it, or run modelhum cancel");
   }
-  atomicWrite(jobFile(id), JSON.stringify({ ...job, startedBy: `handoff ${process.argv.slice(2).join(" ")}`, startedAt: new Date().toISOString() }));
+  atomicWrite(jobFile(id), JSON.stringify({ ...job, startedBy: `modelhum ${process.argv.slice(2).join(" ")}`, startedAt: new Date().toISOString() }));
   setStateExternal(id, { state: "starting" });
   const child = spawn(process.execPath, [process.argv[1]!, "_page", id], { detached: true, stdio: "ignore" });
   child.unref();
@@ -187,7 +187,7 @@ function signinPage(job: Extract<Job, { kind: "signin" }>): { spec: PageSpec; on
   return {
     spec: {
       kind: "signin",
-      title: "Sign in to Handoff",
+      title: "Sign in to Modelhum",
       body: `<p>Type the 6-digit code from the email we sent to <b id="email">${pageParts.esc(job.email)}</b>, then create your passkey.</p><p><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" size="8"> <button id="submit" class="primary">Continue</button></p>`,
       data: { challenge: toB64Url(enrollChallenge({ email: job.email, device })), userId: toB64Url(randomBytes(16)), email: job.email },
     },
@@ -224,7 +224,7 @@ async function sendPage(s: Session, draftId: string): Promise<{ spec: PageSpec; 
     if (!contact) throw new Exit(EXIT.refused, `not_a_contact: ${draft.to}`);
     return { draft: structuredClone(draft), contact: structuredClone(contact) };
   });
-  if (contact.state === "key_changed") throw new Exit(EXIT.person, `key_changed: ${contact.email} has new keys. Run handoff contacts trust ${contact.email}`);
+  if (contact.state === "key_changed") throw new Exit(EXIT.person, `key_changed: ${contact.email} has new keys. Run modelhum contacts trust ${contact.email}`);
   const text = [draft.title ?? "", draft.body].join("\n");
   if (scanHidden(text).length > 0) throw new Exit(EXIT.refused, "the draft has hidden characters");
   const secrets = scanSecrets(draft.body).map((f) => `${f.rule}:${f.line}`);
@@ -256,7 +256,7 @@ async function sendPage(s: Session, draftId: string): Promise<{ spec: PageSpec; 
     });
     if (secrets.length) audit("override", envelope.id, secrets.join(","));
     const state = await deliver(s, envelope.id);
-    return state === "failed" ? "error: the relay could not be reached; handoff status will retry" : "done";
+    return state === "failed" ? "error: the relay could not be reached; modelhum status will retry" : "done";
   });
 }
 
@@ -294,8 +294,8 @@ export async function deliver(s: Session, message: MessageId, tries = 3): Promis
 async function contactRequestPage(s: Session, job: Extract<Job, { kind: "contact_request" }>) {
   const body =
     pageParts.meta("Request to connect with", job.email, "recipient") +
-    pageParts.pre("content", `Contact request to ${job.email}.\nOnce they accept, your agents can send each other handoffs that each of you approves.`) +
-    (job.invite ? pageParts.meta("Invitation", `I'd like to send you handoffs from my coding agent. Set up Handoff from https://handoff.example/setup and accept my request from ${s.config.email}.`, "invitation") : "");
+    pageParts.pre("content", `Contact request to ${job.email}.\nOnce they accept, your agents can send each other modelhums that each of you approves.`) +
+    (job.invite ? pageParts.meta("Invitation", `I'd like to send you modelhums from my coding agent. Set up Modelhum from https://modelhum.example/setup and accept my request from ${s.config.email}.`, "invitation") : "");
   return approvalPage(s, "contact_request", { email: job.email }, `Connect with ${job.email}?`, body, async (approval) => {
     await relay(s.api.ok("POST", "/v1/contact-requests", { email: job.email, approval }));
     withStore(s, (data) => {
@@ -342,9 +342,9 @@ async function openPage(s: Session, message: MessageId) {
   const body = pageParts.meta("From", m.fromEmail) + (rules ? pageParts.meta("Held because of", rules, "rules") : "") + pageParts.pre("content", shown);
   if (m.state !== "held") {
     const onPost: PostHandler = async () => ({ status: "error: nothing to do" });
-    return { spec: { kind: "open" as const, title: `Handoff from ${m.fromEmail}`, body, data: {} }, onPost };
+    return { spec: { kind: "open" as const, title: `Modelhum from ${m.fromEmail}`, body, data: {} }, onPost };
   }
-  const page = approvalPage(s, "release", { message, hash: m.hash }, `Handoff from ${m.fromEmail}`, body, async () => {
+  const page = approvalPage(s, "release", { message, hash: m.hash }, `Modelhum from ${m.fromEmail}`, body, async () => {
     withStore(s, (data) => {
       const x = data.inbound.find((i) => i.id === message)!;
       Object.assign(x, { state: "readable" });

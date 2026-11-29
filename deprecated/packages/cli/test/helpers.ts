@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, chmodS
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fromB64, responseKeyId, toB64Url } from "@handoff/protocol";
-import { SoftAuthenticator } from "@handoff/protocol/testing";
+import { fromB64, responseKeyId, toB64Url } from "@modelhum/protocol";
+import { SoftAuthenticator } from "@modelhum/protocol/testing";
 import { openDb } from "../../relay/src/db.ts";
 import { createRelay } from "../../relay/src/relay.ts";
 import type { Mail } from "../../relay/src/mail.ts";
@@ -40,7 +40,7 @@ export class Machine {
   constructor(relay: Relay, email: string) {
     this.relay = relay;
     this.email = email;
-    this.home = mkdtempSync(join(tmpdir(), "handoff-"));
+    this.home = mkdtempSync(join(tmpdir(), "modelhum-"));
     const bin = join(this.home, "bin");
     mkdirSync(bin);
     this.queue = join(this.home, "open-queue");
@@ -55,7 +55,7 @@ export class Machine {
       const child = execFile(
         process.execPath,
         [CLI, ...args],
-        { env: { PATH: `${join(this.home, "bin")}:${process.env.PATH}`, HOME: this.home, HANDOFF_RELAY_URL: this.relay.url }, timeout: 30_000 },
+        { env: { PATH: `${join(this.home, "bin")}:${process.env.PATH}`, HOME: this.home, MODELHUM_RELAY_URL: this.relay.url }, timeout: 30_000 },
         (err, stdout, stderr) => resolve({ code: err ? ((err as { code?: number }).code ?? 99) : 0, out: stdout + stderr }),
       );
       if (input !== undefined) child.stdin!.end(input);
@@ -70,7 +70,7 @@ export class Machine {
         const url = lines[this.seen++]!;
         const html = await (await fetch(url)).text();
         const data = JSON.parse(/<script type="application\/json" id="data">([\s\S]*?)<\/script>/.exec(html)![1]!) as Record<string, string>;
-        const kind = /data-handoff-page="(\w+)"/.exec(html)![1]!;
+        const kind = /data-modelhum-page="(\w+)"/.exec(html)![1]!;
         return { url, html, data, kind };
       }
       if (Date.now() - start > timeoutMs) throw new Error(`no page opened for ${this.email}`);
@@ -113,7 +113,7 @@ export class Machine {
   }
 
   keyFile() {
-    return JSON.parse(readFileSync(join(this.home, ".handoff/keys.json"), "utf8")) as Record<string, string>;
+    return JSON.parse(readFileSync(join(this.home, ".modelhum/keys.json"), "utf8")) as Record<string, string>;
   }
 }
 

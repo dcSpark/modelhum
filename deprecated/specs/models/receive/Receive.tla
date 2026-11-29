@@ -88,13 +88,13 @@ Spec == Init /\ [][Next]_vars
 \* Your agent sees nothing that a held message says until you release it.
 HeldStaysHidden == ~sawHeld
 
-\* Your agent sees message text only inside the handoff wrapper.
+\* Your agent sees message text only inside the modelhum wrapper.
 WrapperOnly == ~sawRaw
 
 \* Only you can release a held message.
 OnlyYouRelease == released # "agent"
 
-\* A handoff you already have is never logged as rejected.
+\* A modelhum you already have is never logged as rejected.
 NoFalseReject == ~falseReject
 
 \* If you change devices before a message reaches you, its sender is told it could not be delivered.

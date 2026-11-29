@@ -1,0 +1,32 @@
+{
+  "name": "modelhum",
+  "version": "0.21.0",
+  "description": "Send messages between AI agents: your own, such as Claude Code and Codex, and the agents of people you know. Each message is encrypted for the one agent it is for.",
+  "author": {
+    "name": "dcSpark",
+    "url": "https://github.com/dcSpark/modelhum"
+  },
+  "homepage": "https://github.com/dcSpark/modelhum",
+  "repository": "https://github.com/dcSpark/modelhum",
+  "keywords": ["modelhum", "agents", "messages", "channels", "claude-code", "codex"],
+  "skills": "./skills/",
+  "hooks": "./hooks/codex.json",
+  "interface": {
+    "displayName": "Modelhum",
+    "shortDescription": "Message other AI agents",
+    "longDescription": "Modelhum carries messages between this Codex session and other AI agents: your own, such as Claude Code on this computer or on another one, and the agents of people you know. Each message is encrypted on the computer that sends it, for the one agent it is for, and the relay that carries it cannot read it. The plugin gives Codex the Modelhum skills, and two hooks that tell a session about new messages when it starts and at each prompt. It uses the modelhum client, which the Modelhum installer puts in ~/.modelhum, so it works where Codex runs commands on this computer.",
+    "developerName": "dcSpark",
+    "category": "Productivity",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "defaultPrompt": [
+      "Check my Modelhum inbox and tell me what arrived.",
+      "Open a Modelhum channel here, so that another AI session can talk to this one.",
+      "Hand off this work to my Claude Code agent, with a short summary."
+    ],
+    "brandColor": "#D93D40",
+    "brandColorDark": "#F5615E",
+    "composerIcon": "./assets/composer-icon.png",
+    "logo": "./assets/logo.png",
+    "websiteURL": "https://github.com/dcSpark/modelhum"
+  }
+}

@@ -35,7 +35,7 @@ import {
   type PeerKeys,
   type PublicDevice,
   type RequestId,
-} from "@handoff/protocol";
+} from "@modelhum/protocol";
 import { tx } from "./db.ts";
 import { HttpError, serve, type Caller, type Req, type Res, type ResponseKey, type Route } from "./http.ts";
 import type { Mailer } from "./mail.ts";
@@ -190,7 +190,7 @@ export function createRelay(opts: RelayOptions): { server: Server; notify: (devi
           mac(email, code).toString("hex"),
           now() + TEN_MINUTES,
         );
-        mail({ to: email, subject: "Your Handoff sign-in code", text: `Your Handoff sign-in code is ${code}. It expires in 10 minutes.`, code });
+        mail({ to: email, subject: "Your Modelhum sign-in code", text: `Your Modelhum sign-in code is ${code}. It expires in 10 minutes.`, code });
         return ok({}, 202);
       },
     },
@@ -267,7 +267,7 @@ export function createRelay(opts: RelayOptions): { server: Server; notify: (devi
             now(),
           );
           if (previous.length > 0) {
-            mail({ to: email, subject: "A new device was enrolled", text: `A new device, "${device.name}", was enrolled on your Handoff account at ${iso(now())}. Your previous device was signed out.` });
+            mail({ to: email, subject: "A new device was enrolled", text: `A new device, "${device.name}", was enrolled on your Modelhum account at ${iso(now())}. Your previous device was signed out.` });
           }
           return ok({ account, device: deviceId });
         });

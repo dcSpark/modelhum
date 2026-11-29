@@ -7,7 +7,7 @@ export const state = (v) => {
   if (v.msg === "read") return "Guille's session read it";
   if (v.holder === "guille") return "A session of the AI it went to holds Guille's end";
   if (v.copied) return v.pointed ? "Guille has the line, and knows which AI to paste it into" : "Guille has the line";
-  if (v.notified) return "Handoff shows Guille the line, and the computer and AI it went to";
+  if (v.notified) return "Modelhum shows Guille the line, and the computer and AI it went to";
   if (v.msg === "sent") return "Sent. The channel is open, and Nico's session holds it";
   if (v.msg === "draft") return "Nico's AI wrote to Guille, for Nico to say yes to";
   return "Nico's AI session";
@@ -20,7 +20,7 @@ export const step = (action) => {
     case "NicoSaysYes": return "Nico says yes, and it is sent";
     case "GuilleIsNotified": return "Guille is notified";
     case "AnotherSessionOfGuillesLooks": return "another session of Guille's looks, and sees nothing";
-    case "GuilleCopiesTheLine": return "Guille copies the line in Handoff";
+    case "GuilleCopiesTheLine": return "Guille copies the line in Modelhum";
     case "HePastesItIntoAnotherAI": return "he pastes it into another AI, which says which AI to use";
     case "HePastesItIntoTheAIItWentTo": return "he pastes it into a session of the AI it went to";
     case "ItReadsIt": return "that session reads it";

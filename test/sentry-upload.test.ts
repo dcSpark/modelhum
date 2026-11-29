@@ -8,15 +8,15 @@ import { test } from "node:test";
 const SCRIPT = new URL("../.github/scripts/sentry-upload.sh", import.meta.url).pathname;
 
 test("with no SENTRY_AUTH_TOKEN, the uploads to Sentry run nothing and say how to send", () => {
-  const dir = mkdtempSync(join(tmpdir(), "handoff-sentry-upload-"));
+  const dir = mkdtempSync(join(tmpdir(), "modelhum-sentry-upload-"));
   try {
     const ran = join(dir, "ran");
     writeFileSync(join(dir, "npx"), `#!/bin/sh\necho "$@" >> '${ran}'\nexit 1\n`);
     chmodSync(join(dir, "npx"), 0o755);
     const env = { PATH: `${dir}:${process.env.PATH}`, HOME: dir, SENTRY_URL: "http://127.0.0.1:9" };
     const uploads = [
-      ["sourcemaps", "modelhum-relay", "handoff-relay@abc1234", "dist"],
-      ["sourcemaps", "modelhum-app", "handoff-app@1.2.3", "dist/sourcemaps"],
+      ["sourcemaps", "modelhum-relay", "modelhum-relay@abc1234", "dist"],
+      ["sourcemaps", "modelhum-app", "modelhum-app@1.2.3", "dist/sourcemaps"],
       ["debug-files", "modelhum-app", "dist/symbols"],
     ];
     for (const upload of uploads) {

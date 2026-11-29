@@ -1,4 +1,4 @@
-// `Handoff --do <action> [<value>...]` does what a button in the window does, through the same
+// `Modelhum --do <action> [<value>...]` does what a button in the window does, through the same
 // code the button runs, and prints what the app then knows as JSON. This is how the buttons are
 // checked without a person at the window.
 //
@@ -20,7 +20,7 @@
 //   remove-device <device>
 //   hook <program> on|off, open-at-login on|off, analytics on|off
 //   check-updates, update
-//   export-logs                                   has the client write `handoff logs` into a file
+//   export-logs                                   has the client write `modelhum logs` into a file
 //   open-feedback                                 opens the feedback form, in an app that can send it
 //   feedback <message> [<email>]                  opens the feedback form, types in it, and presses Send
 //   thread <thread-id>                            shows a channel
@@ -243,8 +243,8 @@ export function seen(model: AppModel): Record<string, unknown> {
     contacts: state.people.contacts.map((c) => ({ email: c.email, verified: c.verified ?? false, agents: (c.agents ?? []).map((a) => ({ address: a.address, default: a.default })) })),
     incoming: state.people.incoming.map((c) => ({ email: c.email, verified: c.verified ?? false })),
     outgoing: state.people.outgoing.map((c) => c.email),
-    // Each device with what Devices says of its version of Handoff (rule P-23).
-    devices: model.devices.map((d) => ({ name: d.name, thisComputer: d.thisComputer, agents: d.agents.map((a) => a.name), handoff: model.versionSaid(status?.email ?? state.email ?? "", d.name).words })),
+    // Each device with what Devices says of its version of Modelhum (rule P-23).
+    devices: model.devices.map((d) => ({ name: d.name, thisComputer: d.thisComputer, agents: d.agents.map((a) => a.name), modelhum: model.versionSaid(status?.email ?? state.email ?? "", d.name).words })),
     agents: model.agentRows.map((a) => ({ name: a.name, device: a.device, address: a.address, here: a.here, program: a.program ?? "", default: a.default, deviceDefault: a.deviceDefault })),
     hooks: (status?.hooks ?? []).map((h) => ({ program: h.program, on: h.on })),
     programs: model.programsHere,

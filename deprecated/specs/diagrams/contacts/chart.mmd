@@ -23,21 +23,21 @@ stateDiagram-v2
   class legendGroup2 group2
   class legendFixed plainFixed
   state "Bob changed devices" as g0 {
-    state "Bob's handoff waits for<br/>you" as s0
-    state "Bob's handoff was dropped" as s1
+    state "Bob's modelhum waits for<br/>you" as s0
+    state "Bob's modelhum was dropped" as s1
     state "Contacts" as s2
-    state "You sent a handoff" as s3
+    state "You sent a modelhum" as s3
     state "You sent to a device you<br/>never confirmed" as s4
-    state "You sent to a device you<br/>never confirmed, and Bob's<br/>handoff was dropped" as s5
+    state "You sent to a device you<br/>never confirmed, and Bob's<br/>modelhum was dropped" as s5
   }
   state "Keys pinned" as g1 {
     state "A contact you never asked<br/>for" as s6
-    state "Bob's handoff arrived" as s7
+    state "Bob's modelhum arrived" as s7
     state "Contacts" as s8
-    state "Handoffs flow both ways" as s9
+    state "Modelhums flow both ways" as s9
     state "Relay holds the key you<br/>use, safety numbers still<br/>match" as s10
-    state "You sent a handoff" as s11
-    state "You sent a handoff the<br/>relay can read" as s12
+    state "You sent a modelhum" as s11
+    state "You sent a modelhum the<br/>relay can read" as s12
   }
   state "Request sent" as g2 {
     state "Asked by the agent" as s13
@@ -51,26 +51,26 @@ stateDiagram-v2
   s14 --> s8 : Bob accepts
   s14 --> s10 : Bob accepts, the relay swaps<br/>his encryption key
   s8 --> s2 : Bob logs in on a new device
-  s8 --> s11 : you send Bob a handoff
-  s10 --> s12 : you send Bob a handoff
-  s2 --> s1 : Bob sends you a handoff
-  s2 --> s4 : you send Bob a handoff
+  s8 --> s11 : you send Bob a modelhum
+  s10 --> s12 : you send Bob a modelhum
+  s2 --> s1 : Bob sends you a modelhum
+  s2 --> s4 : you send Bob a modelhum
   s11 --> s3 : Bob logs in on a new device
-  s1 --> s5 : you send Bob a handoff
-  s4 --> s5 : Bob sends you a handoff
-  s3 --> s1 : Bob sends you a handoff
-  s2 --> s0 : with draft 2, Bob sends you a<br/>handoff
+  s1 --> s5 : you send Bob a modelhum
+  s4 --> s5 : Bob sends you a modelhum
+  s3 --> s1 : Bob sends you a modelhum
+  s2 --> s0 : with draft 2, Bob sends you a<br/>modelhum
   s2 --> s8 : with draft 2, you confirm<br/>Bob's new device
   s0 --> s7 : with draft 2, you confirm<br/>Bob's new device
-  s8 --> s7 : with draft 2, Bob sends you a<br/>handoff
-  s3 --> s0 : with draft 2, Bob sends you a<br/>handoff
+  s8 --> s7 : with draft 2, Bob sends you a<br/>modelhum
+  s3 --> s0 : with draft 2, Bob sends you a<br/>modelhum
   s3 --> s11 : with draft 2, you confirm<br/>Bob's new device
-  s7 --> s9 : with draft 2, you send Bob a<br/>handoff
-  s11 --> s9 : with draft 2, Bob sends you a<br/>handoff
+  s7 --> s9 : with draft 2, you send Bob a<br/>modelhum
+  s11 --> s9 : with draft 2, Bob sends you a<br/>modelhum
   s0 --> s9 : with draft 2, you confirm<br/>Bob's new device
   s15 --> s15 : with draft 2, the agent asks<br/>to connect cannot happen at<br/>step 1 of bug 1
   s14 --> s14 : with draft 2, Bob accepts, the<br/>relay swaps his encryption key<br/>cannot happen at step 2 of bug<br/>2
-  s2 --> s2 : with draft 2, you send Bob a<br/>handoff cannot happen at step<br/>4 of bug 3 or 6
+  s2 --> s2 : with draft 2, you send Bob a<br/>modelhum cannot happen at step<br/>4 of bug 3 or 6
   class s0 group2Fixed
   class s1 group2Fixed
   class s2 group2

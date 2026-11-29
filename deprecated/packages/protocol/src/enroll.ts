@@ -25,10 +25,10 @@ export interface EnrollBinding {
 }
 
 export const enrollChallenge = (b: EnrollBinding): Uint8Array =>
-  sha256(concat(utf8("handoff enroll v1"), utf8(canonicalJson(b))));
+  sha256(concat(utf8("modelhum enroll v1"), utf8(canonicalJson(b))));
 
 const passkeyMessage = (id: PasskeyId, key: PasskeyPublicKey) =>
-  concat(utf8("handoff passkey v1"), utf8(id), utf8(canonicalJson(key)));
+  concat(utf8("modelhum passkey v1"), utf8(id), utf8(canonicalJson(key)));
 
 export const signPasskey = (id: PasskeyId, key: PasskeyPublicKey, signSecret: Uint8Array) => sign(passkeyMessage(id, key), signSecret);
 

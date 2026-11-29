@@ -1,8 +1,8 @@
-// What the handoff client on this computer says, and what the relay says.
+// What the modelhum client on this computer says, and what the relay says.
 //
-// The client prints JSON for the app in two places. `handoff status --json` says how this
+// The client prints JSON for the app in two places. `modelhum status --json` says how this
 // computer is set up, in the shape that the comment above Status in client/src/menu.ts gives.
-// `handoff conversations --json` gives the conversations of this computer's agents, which only
+// `modelhum conversations --json` gives the conversations of this computer's agents, which only
 // this computer can decrypt, in the shape at the top of client/src/conversations.ts. The readers
 // here are those two shapes, so a change to either is made in one place.
 //
@@ -154,17 +154,17 @@ export interface ClientStatus {
   hooks: Hook[];
   /** The AI programs on this computer, whether or not they have an agent. Null from a client before 0.5.3. */
   programs: string[] | null;
-  /** What the person still has to do in Codex after the Handoff plugin changed, until the app has shown it. Null from a client before 0.12.0. */
+  /** What the person still has to do in Codex after the Modelhum plugin changed, until the app has shown it. Null from a client before 0.12.0. */
   pluginReview: string | null;
-  /** The request that waits for the person, which `handoff status` finishes once they approve. */
+  /** The request that waits for the person, which `modelhum status` finishes once they approve. */
   asking: Asking | null;
   watcher: { running: boolean; service: boolean };
   /** Whether the app is installed where the client finds it, and whether it opens at login. */
   menu: { available: boolean; atLogin: boolean };
   /**
-   * on: the person lets Handoff send error reports, timings and log lines from this computer.
+   * on: the person lets Modelhum send error reports, timings and log lines from this computer.
    * sends: on, and this client has an address for Sentry, so it sends them.
-   * Null from a client before `handoff analytics`.
+   * Null from a client before `modelhum analytics`.
    */
   analytics: { on: boolean; sends: boolean } | null;
 }
@@ -222,9 +222,9 @@ export interface Message {
   to: Side;
   /** Whether it is for an agent on this computer. */
   incoming: boolean;
-  /** False for a message from before Handoff encrypted messages, which the relay could read. */
+  /** False for a message from before Modelhum encrypted messages, which the relay could read. */
   encrypted: boolean;
-  /** The version of Handoff that sent it, which its sender signed (rule P-23). Null for a held one. */
+  /** The version of Modelhum that sent it, which its sender signed (rule P-23). Null for a held one. */
   client: string | null;
   content: Content;
 }
@@ -300,7 +300,7 @@ export interface ChannelEnd {
 const channelEnd = shape<ChannelEnd>({ id: text, agent: text, address: text, peer: maybe(text), role: text, opened: count, closesAt: maybe(count), closed: flag, line: maybe(text), session: maybe(text), folder: maybe(text) });
 
 /**
- * The version of Handoff on one of the computers that sent a message here: the one that its
+ * The version of Modelhum on one of the computers that sent a message here: the one that its
  * newest message carries (rule P-23).
  */
 export interface ClientVersion {
@@ -312,8 +312,8 @@ export interface ClientVersion {
 }
 
 /**
- * What `handoff channels --json` prints: this computer's conversations, each a channel, its ends of
- * them, and the version of Handoff on each computer that a message here came from.
+ * What `modelhum channels --json` prints: this computer's conversations, each a channel, its ends of
+ * them, and the version of Modelhum on each computer that a message here came from.
  */
 export const channelsListed = shape<{ conversations: Conversation[]; channels: ChannelEnd[]; clients: ClientVersion[] }>({
   conversations: list(shape<Conversation>({ id: text, messages: count, unread: count, started: count, last: message })),
@@ -322,7 +322,7 @@ export const channelsListed = shape<{ conversations: Conversation[]; channels: C
 });
 export const conversationDetail = shape<{ messages: Message[] }>({ messages: list(message) });
 
-/** What `handoff update --check --json` prints. */
+/** What `modelhum update --check --json` prints. */
 export const updateFound = shape<{ latest: string; available: boolean }>({ latest: text, available: flag });
 
 // ---- what the relay says --------------------------------------------------------------------
@@ -338,7 +338,7 @@ export interface RelayConfig {
   /** "sign-in" when people sign in to make an account, else "join-code" or "open". */
   signUp: string;
   clerk: { publishableKey: string | null; issuer: string } | null;
-  /** How Handoff is installed from this relay. `windows` is the command for PowerShell, or null on a relay that has none. */
+  /** How Modelhum is installed from this relay. `windows` is the command for PowerShell, or null on a relay that has none. */
   install: { command: string; windows: string | null; prompts: InstallPrompt[] } | null;
 }
 
@@ -370,7 +370,7 @@ export const linkRequest = shape<LinkRequest>({ address: text, device: text, ask
 
 /**
  * The invite that the client on this computer made for the line in Add an AI (rule A-13), as
- * `handoff agents invite --json` gives it. The token holds a secret that never reaches the
+ * `modelhum agents invite --json` gives it. The token holds a secret that never reaches the
  * relay, and the fingerprint of the keys of the agent here that approves the computer that uses
  * it. The relay knows the invite by its id. expires is when it stops working, in milliseconds,
  * or null when it lasts until it is used.
@@ -385,7 +385,7 @@ export const inviteCode = shape<InviteCode>({ token: text, id: text, expires: ma
 
 /**
  * A computer that asks to join the person's account with a line from Add an AI, and waits for
- * the person to approve it (rule A-13), as `handoff agents joins --json` lists it.
+ * the person to approve it (rule A-13), as `modelhum agents joins --json` lists it.
  */
 export interface JoinRequest {
   id: string;
@@ -393,7 +393,7 @@ export interface JoinRequest {
   device: string;
   agent: string;
   program: string | null;
-  /** The short code of the new agent's keys, as `handoff contacts verify` shows codes. */
+  /** The short code of the new agent's keys, as `modelhum contacts verify` shows codes. */
   keyCode: string | null;
   /** The id of the invite whose line it used. */
   invite: string;
@@ -423,7 +423,7 @@ export interface WaitingCode {
 export const waitingCodes = shape<{ invites: WaitingCode[] }>({ invites: list(shape<WaitingCode>({ id: text, device: maybe(text), expires: maybe(count), made: count })) });
 
 /**
- * What `handoff reset --yes --json` prints (rule A-22). relay is what became of this computer's
+ * What `modelhum reset --yes --json` prints (rule A-22). relay is what became of this computer's
  * devices on the relay, devices their names, and kept, when the relay kept them, why.
  */
 export const resetDone = shape<{ relay: string; devices: string[]; kept: string | null }>({ relay: text, devices: list(text), kept: maybe(text) });

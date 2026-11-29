@@ -1,17 +1,17 @@
 // Without --json both forms print text for a person to read, and need a terminal for their
 // input. With --json they print what the app reads:
 //
-//   handoff channels --json
+//   modelhum channels --json
 //     { "conversations": CONVERSATION[], "channels": CHANNEL[], "clients": CLIENT[] }   newest first
 //     CONVERSATION = { "id": "thr_…", "messages": 3, "unread": 1, "started": 1700000000000, "last": MESSAGE & { "preview": string | null } }
 //     Each conversation is a channel (rule A-21). started is when its first message that this
 //     machine knows was sent, in milliseconds.
 //     CHANNEL = { "id": "thr_…", "agent": "claude", "address": FULL ADDRESS, "peer": FULL ADDRESS | null,
 //                 "role": "opened" | "joined" | "offered" | "sent", "opened": ms, "closesAt": ms | null, "closed": boolean,
-//                 "line": "handoff connect-to-channel …" | null,
+//                 "line": "modelhum connect-to-channel …" | null,
 //                 "session": "Fix the retry worker" | null, "folder": "~/src/billing" | null }
 //     Each conversation has one or two: one for each agent here that is a side of it. An end that
-//     a session holds is opened or joined. peer is null only for an end that handoff
+//     a session holds is opened or joined. peer is null only for an end that modelhum
 //     create-channel-here opened and that no other end has joined yet: line is then the line that
 //     connects the other end. closesAt is when the relay closes the channel. session is the
 //     name that Claude Code or Codex shows for the session that holds the end, and folder is the
@@ -21,15 +21,15 @@
 //     end: it wrote on the channel from a terminal, and line is null. For both, opened is when
 //     the first message here was sent, and session and folder are null.
 //     CLIENT = { "device": "ana@example.com/studio", "client": "0.11.0", "at": ms }
-//     For each device that sent a message that this machine opened, the version of Handoff
+//     For each device that sent a message that this machine opened, the version of Modelhum
 //     that its newest one carries, and when it was sent.
 //
-//   handoff channels <thread-id> --json
+//   modelhum channels <thread-id> --json
 //     { "id": "thr_…", "messages": (MESSAGE & { "body": string | null })[] }      oldest first
 //     Exit code 3 when this machine's agents have no message in that thread.
 //
-//   handoff channels mark-read <thread-id>|<message-id> --json
-//   handoff channels delete <thread-id>|<message-id> --json
+//   modelhum channels mark-read <thread-id>|<message-id> --json
+//   modelhum channels delete <thread-id>|<message-id> --json
 //     { "read": ["msg_…"], "deleted": ["msg_…"] }
 //     Exit code 3 when this machine's agents have no such message, or none in that thread.
 //
@@ -43,7 +43,7 @@
 //     "incoming": true,              it is for an agent on this machine
 //     "encrypted": true,             false for a message from before encryption
 //     "title": string | null,
-//     "client": string | null,       the version of Handoff that sent it, which its sender signed. null for a held one
+//     "client": string | null,       the version of Modelhum that sent it, which its sender signed. null for a held one
 //     "held": string | null          why the message is not shown. title, client, preview, and body are then null
 //   }
 //   SIDE = { "email", "name", "device": string | null, "agent": string | null, "address", "verified": boolean }
@@ -56,7 +56,7 @@
 // the start of the text on one line, at most 160 characters. Title, preview, and body are what
 // a sender wrote, so the app shows them as plain text. A conversation is built from the last 50
 // messages that each agent here received and the last 50 that it sent, which is what the relay
-// lists. Each is opened by the same rules as handoff read, and what is shown of one that opens
+// lists. Each is opened by the same rules as modelhum read, and what is shown of one that opens
 // (its id, conversation, the message it replies to, its time, and who it is from and for)
 // is what its sender signed. Looking at a conversation this way marks nothing read.
 //
@@ -69,7 +69,7 @@
 //
 // These commands print message text in bulk, without the lines that tell an agent that the text
 // is data. So they refuse to run inside an agent program, whatever --harness and
-// HANDOFF_HARNESS say. The app runs them with none of the variables that such a program sets.
+// MODELHUM_HARNESS say. The app runs them with none of the variables that such a program sets.
 // The text form also refuses when its input is not a terminal, which is how agent programs run
 // commands. mark-read and delete print no message text, and run without a terminal, but not inside
 // an agent program either: what an agent did not read, and what is held, are for the person.
@@ -197,8 +197,8 @@ function printList(listed: Listed[]): void {
     const what = last.held !== null ? `held: ${oneLine(last.held)}` : [last.title ? `"${oneLine(last.title)}"` : "", oneLine(last.preview ?? "")].filter(Boolean).join(" ");
     out(`    ${iso(last.at)}  ${last.incoming ? "received" : "sent"}: ${what}`);
   }
-  out("\nTo show one, run:\n  handoff channels <thread-id>");
-  out("To put one away, run one of these:\n  handoff channels mark-read <thread-id>\n  handoff channels delete <thread-id>");
+  out("\nTo show one, run:\n  modelhum channels <thread-id>");
+  out("To put one away, run one of these:\n  modelhum channels mark-read <thread-id>\n  modelhum channels delete <thread-id>");
 }
 
 function printThread(id: string, messages: Shown[]): void {
@@ -213,7 +213,7 @@ function printThread(id: string, messages: Shown[]): void {
       for (const line of m.held.split("\n")) if (line.trim()) out(`  ${oneLine(line)}`);
       continue;
     }
-    if (!m.encrypted) out("  not encrypted: it is from before Handoff encrypted messages, so the relay could have read or written it.");
+    if (!m.encrypted) out("  not encrypted: it is from before Modelhum encrypted messages, so the relay could have read or written it.");
     const hidden = `${m.title ?? ""}${m.body ?? ""}`.match(INVISIBLE)?.length ?? 0;
     if (hidden > 0) out(`  ${plural(hidden, "hidden character")} taken out`);
     if (m.title) out(`  title: ${oneLine(m.title)}`);
@@ -227,7 +227,7 @@ function printThread(id: string, messages: Shown[]): void {
  */
 async function putAway(action: "mark-read" | "delete", target: string | undefined, json: boolean): Promise<void> {
   if (target === undefined || !(THREAD_ID.test(target) || MESSAGE_ID.test(target))) {
-    throw new Exit(EXIT.usage, `usage: handoff channels ${action} <thread-id>|<message-id> [--json]`);
+    throw new Exit(EXIT.usage, `usage: modelhum channels ${action} <thread-id>|<message-id> [--json]`);
   }
   const machine = await settle();
   if (!machine) throw new Exit(EXIT.refused, NOT_SET_UP);
@@ -274,27 +274,27 @@ export async function conversations(args: Args): Promise<void> {
   const [first, ...extra] = args.positional;
   const action = first === "mark-read" || first === "delete" ? first : null;
   if (action !== null) {
-    if (extra.length > 1) throw new Exit(EXIT.usage, `usage: handoff channels ${action} <thread-id>|<message-id> [--json]`);
+    if (extra.length > 1) throw new Exit(EXIT.usage, `usage: modelhum channels ${action} <thread-id>|<message-id> [--json]`);
     if (markedBy() !== null || harness() !== null) {
       throw new Exit(
         EXIT.refused,
-        `an AI cannot run handoff channels ${action}.\nOnly the person puts away unread or held messages, in the Handoff app or in a terminal.`,
+        `an AI cannot run modelhum channels ${action}.\nOnly the person puts away unread or held messages, in the Modelhum app or in a terminal.`,
       );
     }
     return putAway(action, extra[0], json);
   }
   const thread = first;
   if (extra.length > 0 || (thread !== undefined && !THREAD_ID.test(thread))) {
-    throw new Exit(EXIT.usage, "usage: handoff channels [<thread-id>] [--json], or handoff channels mark-read|delete <thread-id>|<message-id> [--json]");
+    throw new Exit(EXIT.usage, "usage: modelhum channels [<thread-id>] [--json], or modelhum channels mark-read|delete <thread-id>|<message-id> [--json]");
   }
   if (markedBy() !== null || harness() !== null) {
     throw new Exit(
       EXIT.refused,
-      "an AI cannot run handoff channels.\nIt shows message text without the marks that say it is data.\n\nTo read one message, run:\n  handoff read <message-id>",
+      "an AI cannot run modelhum channels.\nIt shows message text without the marks that say it is data.\n\nTo read one message, run:\n  modelhum read <message-id>",
     );
   }
   if (!json && !process.stdin.isTTY) {
-    throw new Exit(EXIT.refused, "handoff channels runs only in a terminal.\n\nTo read one message, run:\n  handoff read <message-id>");
+    throw new Exit(EXIT.refused, "modelhum channels runs only in a terminal.\n\nTo read one message, run:\n  modelhum read <message-id>");
   }
   const machine = await settle();
   if (!machine) throw new Exit(EXIT.refused, NOT_SET_UP);
@@ -340,7 +340,7 @@ export async function conversations(args: Args): Promise<void> {
   printChannels(ends);
 }
 
-/** For each device that sent a message here that opened, the version of Handoff in its newest one. `seen` is oldest first. */
+/** For each device that sent a message here that opened, the version of Modelhum in its newest one. `seen` is oldest first. */
 function clientsOf(seen: Seen[]): { device: string; client: string; at: number }[] {
   const newest = new Map<string, { device: string; client: string; at: number }>();
   for (const s of seen) {
@@ -434,5 +434,5 @@ function printChannels(ends: ChannelInfo[]): void {
     out(`\nTo connect the other AI session to ${waiting.length === 1 ? "the channel that waits for it" : "a channel that waits for it"}, paste its line into that session:`);
     for (const end of waiting) if (end.line !== null) out(`  ${oneLine(end.line)}`);
   }
-  if (ends.some((end) => (end.role === "opened" || end.role === "joined") && !end.closed)) out("\nTo close one, run:\n  handoff close-channel <channel-id> [--at <when>]");
+  if (ends.some((end) => (end.role === "opened" || end.role === "joined") && !end.closed)) out("\nTo close one, run:\n  modelhum close-channel <channel-id> [--at <when>]");
 }

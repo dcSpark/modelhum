@@ -13,8 +13,8 @@ import { PROTOCOL_HEADER } from "./harness.ts";
 import { readItfStates } from "./itf.ts";
 
 const QUINT = (process.env.QUINT ?? "quint").split(" ");
-const HISTORIES = Number(process.env.HANDOFF_MODEL_HISTORIES ?? 400);
-const SEED = process.env.HANDOFF_MODEL_SEED ?? `0x${Math.floor(Math.random() * 2 ** 48).toString(16)}`;
+const HISTORIES = Number(process.env.MODELHUM_MODEL_HISTORIES ?? 400);
+const SEED = process.env.MODELHUM_MODEL_SEED ?? `0x${Math.floor(Math.random() * 2 ** 48).toString(16)}`;
 const STEPS = 12;
 const quint = (args: string[]) => spawnSync(QUINT[0]!, [...QUINT.slice(1), ...args], { encoding: "utf8" });
 const skip = process.env.QUINT || quint(["--version"]).status === 0 ? false : "needs quint: set QUINT to the command that runs it";
@@ -96,7 +96,7 @@ function histories(): State[][] {
   for (let batch = 0; batch * BATCH < HISTORIES; batch++) {
     const n = Math.min(BATCH, HISTORIES - batch * BATCH);
     const seed = `0x${(BigInt(SEED) + BigInt(batch)).toString(16)}`;
-    const dir = mkdtempSync(join(tmpdir(), "handoff-model-"));
+    const dir = mkdtempSync(join(tmpdir(), "modelhum-model-"));
     try {
       const run = quint([
         "run", join(import.meta.dirname, "../spec/addresses.qnt"), "--mbt", "--step=anyLength", `--max-steps=${STEPS}`,
@@ -114,7 +114,7 @@ function histories(): State[][] {
 const REFUSALS = ["device_taken", "agent_taken", "too_many_agents", "too_many_invites", "last_agent", "answered", "waiting", "declined", "address_changed", "join_waiting"];
 
 function endingIn(answer: string): State[] {
-  const dir = mkdtempSync(join(tmpdir(), "handoff-model-"));
+  const dir = mkdtempSync(join(tmpdir(), "modelhum-model-"));
   try {
     const run = quint([
       "run", join(import.meta.dirname, "../spec/addresses.qnt"), "--mbt", "--step=anyLength", `--max-steps=${STEPS}`,
