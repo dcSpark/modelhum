@@ -524,7 +524,7 @@ test("on Linux, the watcher's unit goes where systemd looks for it: under XDG_CO
   assert.equal(existsSync(join(config, "systemd", "user", "modelhum-watch.service")), false);
 });
 
-test("on a Mac, a watcher that launchd does not start says why, and outside the login session it starts at the next login", { skip: process.platform !== "darwin" && "launchd is on macOS only" }, async () => {
+test("on a Mac, a watcher that launchd does not start says why, and outside the login session it runs as a process of its own", { skip: process.platform !== "darwin" && "launchd is on macOS only" }, async () => {
   // A stand-in launchctl, so that nothing starts. It answers as launchd does in a shell outside
   // the Mac's login session, as over SSH: the gui domain takes no new service.
   const bin = join(nora.userHome, "fake-launchctl");
@@ -540,11 +540,15 @@ test("on a Mac, a watcher that launchd does not start says why, and outside the 
 
   const outside = await nora.run(["watch", "install"], undefined, fake);
   assert.equal(outside.code, 0, outside.stderr);
-  assert.match(
-    outside.stdout,
-    new RegExp(`^The watcher is installed, but it did not start\\.\\nThis shell is outside the Mac's login session, for example over SSH\\.\\nIt starts the next time you log in on this Mac\\.\\n\\nTo start it now, run this in Terminal on the Mac's own screen:\\n {2}launchctl bootstrap gui/\\d+ ${path}\\n$`),
-  );
+  assert.match(outside.stdout, /^The watcher now runs in the background, and starts at login\.\n/, "nothing is left for the person to do");
+  assert.doesNotMatch(outside.stdout, /launchctl/);
   assert.ok(existsSync(file), "the definition stays, so launchd starts the watcher at the next login");
+  const watcher = async () => (await nora.ok(["notices", "status"], undefined, fake)).match(/\nWatcher: ([a-z ]+)[,.]/)?.[1];
+  await until(async () => (await watcher()) === "running", "the watcher, as a process of its own");
+  // Stopping it ends that process, which launchd does not know.
+  await nora.ok(["watch", "stop"], undefined, fake);
+  await until(async () => (await watcher()) === "not running", "the watcher to end");
+  assert.equal(existsSync(file), false);
 
   // Inside the login session, the refusal is an error, and it says what launchctl said.
   const inside = await nora.run(["watch", "install"], undefined, { ...fake, FAKE_SESSION: "Aqua" });

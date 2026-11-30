@@ -124,10 +124,18 @@ function notStarted(name: string, file: string, refusal: LaunchdRefusal): string
     "",
     "To start it now, run this in Terminal on the Mac's own screen:",
     start,
+    "",
+    "The command does not work over SSH.",
   ].join("\n");
 }
 
-function launchd(label: string, definition: () => string): AtLogin {
+/**
+ * `apart` is for a service that needs no screen. launchd loads a login service only for a person
+ * who is logged in on the Mac's own screen, so over SSH on a Mac with nobody at its screen it
+ * loads nothing. The service then runs as a process of its own, and launchd has its definition
+ * for the next login.
+ */
+function launchd(label: string, definition: () => string, apart?: { start(): void; stop(): void }): AtLogin {
   const file = join(homedir(), "Library", "LaunchAgents", `${label}.plist`);
   return {
     where: file,
@@ -136,10 +144,16 @@ function launchd(label: string, definition: () => string): AtLogin {
       mkdirSync(dirname(file), { recursive: true });
       writeAtomic(file, definition(), 0o644);
       const refusal = await launchdStart(label, file);
+      if (refusal?.outsideLogin && apart) {
+        apart.stop();
+        apart.start();
+        return null;
+      }
       return refusal ? notStarted(name, file, refusal) : null;
     },
     uninstall() {
       run("launchctl", ["bootout", `gui/${uid()}/${label}`]);
+      if (!dry()) apart?.stop();
       const existed = existsSync(file);
       rmSync(file, { force: true });
       return existed;
@@ -259,9 +273,16 @@ function runValue(name: string, line: string, now: () => void, stop: () => void 
  */
 export function watcherAtLogin(command: string[], log: string, stop: () => void): AtLogin {
   const watch = [...command, "watch"];
+  const apart = () => {
+    if (dry()) return;
+    mkdirSync(dirname(log), { recursive: true });
+    const output = openSync(log, "a");
+    startApart(watch, output);
+    closeSync(output);
+  };
   if (platform() === "darwin") {
     const more = `  <key>KeepAlive</key>\n  <dict>\n    <key>SuccessfulExit</key>\n    <false/>\n  </dict>\n  <key>ThrottleInterval</key>\n  <integer>30</integer>\n  <key>StandardOutPath</key>\n  <string>${xml(log)}</string>\n  <key>StandardErrorPath</key>\n  <string>${xml(log)}</string>\n`;
-    return launchd(WATCH_LABEL, () => launchdPlist(WATCH_LABEL, watch, more));
+    return launchd(WATCH_LABEL, () => launchdPlist(WATCH_LABEL, watch, more), { start: apart, stop });
   }
   if (platform() === "linux") return systemd(WATCH_UNIT, () => systemdUnit(watch));
   if (platform() === "win32") {
@@ -269,14 +290,7 @@ export function watcherAtLogin(command: string[], log: string, stop: () => void)
     // cmd sends what it prints to the log. cmd /s /c takes the line between the outer quotes as it is.
     const home = process.env.MODELHUM_HOME ? `set "MODELHUM_HOME=${process.env.MODELHUM_HOME}" && ` : "";
     const line = `conhost.exe --headless cmd.exe /d /s /c "${home}${watch.map(windowsQuote).join(" ")} >> ${windowsQuote(log)} 2>&1"`;
-    const now = () => {
-      if (dry()) return;
-      mkdirSync(dirname(log), { recursive: true });
-      const output = openSync(log, "a");
-      startApart(watch, output);
-      closeSync(output);
-    };
-    return runValue("ModelhumWatch", line, now, stop);
+    return runValue("ModelhumWatch", line, apart, stop);
   }
   throw new Exit(EXIT.refused, "the background watcher works only on macOS, Linux and Windows.\nOn other systems, keep modelhum watch open in a terminal.");
 }
