@@ -1,11 +1,8 @@
 {
-  "name": "handoff-relay",
+  "name": "modelhum-relay",
   "main": "src/worker.ts",
   "compatibility_date": "2025-06-01",
   "compatibility_flags": ["nodejs_compat"],
-  // Wrangler turns the workers.dev address off when a deploy names a route or a domain, and the
-  // releases up to 0.28 have that address built in.
-  "workers_dev": true,
   "triggers": { "crons": ["0 * * * *"] },
   "durable_objects": {
     "bindings": [
@@ -37,7 +34,7 @@
       "enabled": true
     }
   },
-  "r2_buckets": [{ "binding": "DOWNLOADS", "bucket_name": "handoff-downloads" }],
+  "r2_buckets": [{ "binding": "DOWNLOADS", "bucket_name": "modelhum-downloads" }],
   "rules": [{ "type": "Text", "globs": ["**/*.sh", "**/*.ps1", "**/*.md"], "fallthrough": true }],
   "vars": {}
 }
