@@ -16,12 +16,9 @@
 #   - with --join, asks the person who made the line to approve this computer, and once they
 #     approve it in the Modelhum app on the computer that made it, sets up an agent here for the AI
 #     that runs this
-#   - where Handoff is, as Modelhum was named up to 0.27.0: stops the Handoff watcher and app,
-#     removes the Handoff plugins from Claude Code and Codex with their commands, and leaves the
-#     files of Handoff. Where the Handoff app opened at login, the Modelhum app does so from now on
 # It needs no administrator rights, writes nothing outside ~/.modelhum, those skills folders, and
 # that Applications folder, changes Claude Code's and Codex's settings only through their own
-# commands, and starts nothing that keeps running, but the app in place of a Handoff app.
+# commands, and starts nothing that keeps running.
 #
 # Arguments, all optional:
 #   --join <token>          the invite in the line that the Modelhum app gives under Add an AI, or
@@ -594,33 +591,4 @@ if [ -e "$HOME/Library/LaunchAgents/io.dcspark.modelhum.watch.plist" ] || [ -e "
   echo "The background watcher still runs the old version."
   echo "To restart it, run:"
   echo "  $DIR/bin/modelhum watch install"
-fi
-
-# Up to 0.27.0 Modelhum was named Handoff, with its own folder, app, watcher, and plugins. A
-# Handoff client cannot use the relay any more, and this script is what its update runs, so the
-# update cannot change it in place. An install next to a Handoff stops what Handoff keeps running,
-# and leaves its files, which hold its keys and messages. Where the Handoff app opened at login,
-# the Modelhum app does so from now on, and on macOS that also opens it now. Stopping Handoff
-# comes last, because an update that the Handoff app started can end with the app.
-old_home="${HANDOFF_HOME:-$HOME/.handoff}"
-old="$old_home/bin/handoff"
-if [ -x "$old" ]; then
-  echo
-  echo "Modelhum replaces Handoff on this machine."
-  echo "Handoff cannot use the relay any more, so its watcher and its app are stopped, and its plugins are removed."
-  echo "The files of Handoff stay in $old_home. They hold its keys and messages."
-  if [ ! -e "$DIR/config.json" ]; then echo "Modelhum does not use them, so set this machine up again as the steps above say."; fi
-  if command -v claude >/dev/null 2>&1; then
-    claude plugin uninstall handoff@handoff >/dev/null 2>&1 || :
-    claude plugin marketplace remove handoff >/dev/null 2>&1 || :
-  fi
-  if command -v codex >/dev/null 2>&1; then
-    codex plugin remove handoff@handoff >/dev/null 2>&1 || :
-    codex plugin marketplace remove handoff >/dev/null 2>&1 || :
-  fi
-  if [ -n "$app" ] && { [ -e "$HOME/Library/LaunchAgents/io.dcspark.handoff.menu.plist" ] || [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/io.dcspark.handoff.desktop" ]; }; then
-    if "$DIR/bin/modelhum" app install >/dev/null 2>&1; then echo "The Modelhum app opens at login now, as the Handoff app did."; fi
-  fi
-  "$old" watch stop >/dev/null 2>&1 || :
-  "$old" app uninstall >/dev/null 2>&1 || :
 fi
