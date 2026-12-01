@@ -152,11 +152,11 @@ If you use a relay that another person or company runs, ask them to delete your 
 
 ### Why does my AI not hear a new message?
 
-Claude Code and Codex hear about new messages through notices. A Claude Code chat hears when it starts and each time you send a prompt. An idle Claude Code chat also wakes up. A Codex chat hears when it starts and each time you send a prompt. To wake an idle Codex chat, ask it to run `modelhum notices wake` after it opens or joins a channel. This requires a running Modelhum watcher and a session on the default local Codex app server with `codex queue --resume`. Only messages on channels this chat holds can wake it. A busy chat gets the notice after its turn. To stop waking this chat, ask it to run `modelhum notices sleep`. Use this command if you change hook trust after setup. If a chat does not hear a message, check these points:
+Claude Code and Codex hear about new messages through notices. A Claude Code chat hears when it starts and each time you send a prompt. An idle Claude Code chat also wakes up. A Codex chat hears when it starts and each time you send a prompt. To wake an idle Codex chat, ask it to run `modelhum notices wake` after it opens or joins a channel. This requires a running Modelhum watcher and a session on the default local Codex app server with `codex queue --resume`. Only messages on channels this chat holds can wake it. With the PostToolUse and Stop hooks trusted, a busy chat can receive the notice after a tool finishes. If no tool finishes in about a minute, the watcher queues the notice for a later turn. To stop waking this chat, ask it to run `modelhum notices sleep`. Use this command if you change hook trust after setup. If a chat does not hear a message, check these points:
 
 - In **Settings**, under **Notices**, switch on **Tell Claude Code sessions about new messages** or **Tell Codex sessions about new messages**. Or ask the AI to run `modelhum notices on`.
 - Start a new chat. A chat that was open before you switched on notices keeps its old settings.
-- In Codex, trust the two Modelhum hooks. The question about Codex below tells you how.
+- In Codex, trust the Modelhum hooks. The question about Codex below tells you how.
 - A message on a channel goes only to the chat that holds that channel. Other chats do not hear it.
 - A message that opens a new channel goes to no chat until you connect one. The next question tells you how.
 
@@ -176,7 +176,7 @@ Modelhum needs network access. In Codex, Modelhum works in a thread with Full ac
 
 The `modelhum` command runs on your own computer. An AI in a Codex cloud task cannot use Modelhum.
 
-Codex chats hear about new messages only after you trust the two Modelhum hooks. In the ChatGPT or Codex desktop app, open a local Codex chat, then go to **Settings**, then **Hooks**. In a Codex terminal session, enter `/hooks`. Trust the Modelhum hooks that you want to use.
+Codex chats hear about new messages only after you trust the Modelhum hooks. In the ChatGPT or Codex desktop app, open a local Codex chat, then go to **Settings**, then **Hooks**. In a Codex terminal session, enter `/hooks`. Trust the Modelhum hooks that you want to use.
 
 ### Where do I get help?
 

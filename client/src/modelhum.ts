@@ -1444,7 +1444,7 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   modelhum notices on|off|status [--only claude|codex]
                                      whether AI sessions here hear about new messages by
                                      themselves. From an AI, it changes the program it runs in
-  modelhum notices wake|sleep         turn idle wake on or off for this Codex session
+  modelhum notices wake|sleep         turn channel notices during or between Codex turns on or off
   modelhum watch install|stop         the watcher, which learns of new messages and shows a
                                      notification. send and connect-to-channel start it.
                                      stop stops it until then

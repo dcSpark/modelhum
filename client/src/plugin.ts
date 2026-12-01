@@ -159,7 +159,7 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
   else if (version) out(`The Modelhum plugin in Codex is now version ${version}.`);
   else out("Codex installed the Modelhum plugin again, from where it gets it.");
   details([
-    !before?.enabled ? "It gives Codex the Modelhum skills, and two hooks that tell a session about new messages when it starts and at each prompt." : "",
+    !before?.enabled ? "It gives Codex the Modelhum skills, and hooks for new messages at startup and at each prompt. With wake on, a busy session can also hear a notice after a tool finishes." : "",
     hooks ? `Removed the Modelhum hooks from ${hooks}, because the plugin has the same hooks.` : "",
   ]);
   if (!before?.enabled || hooks || changed) {
