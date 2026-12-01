@@ -1,35 +1,29 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { siteAnswer } from "../relay/src/site.ts";
+import { browserToSite } from "../relay/src/site.ts";
 
 const SITE = "https://modelhum.com";
-const ask = (url: string, method = "GET") => siteAnswer(new Request(url, { method }), SITE);
+const BROWSER = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+const ask = (url: string, { method = "GET", accept }: { method?: string; accept?: string } = {}) =>
+  browserToSite(new Request(url, { method, headers: accept === undefined ? {} : { accept } }), SITE);
 
-test("site: the root of the relay's host goes to the site, and nothing else there changes", () => {
+test("site: a browser at the relay's root goes to the site", () => {
   for (const method of ["GET", "HEAD"]) {
-    const root = ask("https://relay.modelhum.com/", method)!;
-    assert.deepEqual([root.status, root.headers.get("location")], [302, "https://modelhum.com/"]);
+    const root = ask("https://relay.modelhum.com/", { method, accept: BROWSER })!;
+    assert.deepEqual([root.status, root.headers.get("location"), root.headers.get("vary")], [302, "https://modelhum.com/", "accept"]);
   }
-  assert.equal(ask("https://relay.modelhum.com")!.status, 302);
-  assert.equal(ask("https://modelhum-relay.shinkai-testnet.workers.dev/")!.status, 302);
-  assert.equal(ask("https://relay.modelhum.com/", "POST"), null);
-  for (const path of ["/healthz", "/install.sh", "/link", "/v1/config", "/download/latest", "/terms"]) assert.equal(ask(`https://relay.modelhum.com${path}`), null, path);
+  assert.equal(ask("https://relay.modelhum.com", { accept: BROWSER })!.status, 302);
+  assert.equal(ask("https://modelhum-relay.shinkai-testnet.workers.dev/", { accept: BROWSER })!.status, 302);
 });
 
-test("site: the site's host serves the landing page and the files that it links to, and nothing else", () => {
-  for (const path of ["/", "/install.sh", "/install.ps1", "/terms", "/privacy", "/terms/"]) assert.equal(ask(`${SITE}${path}`), null, path);
-  for (const path of ["/healthz", "/link", "/v1/config", "/v1/accounts", "/download/latest", "/v1/inbox/socket"]) {
-    const refused = ask(`${SITE}${path}`)!;
-    assert.equal(refused.status, 404, path);
+test("site: a program at the root, and every other request, gets the relay's own answer", () => {
+  for (const accept of [undefined, "*/*", "text/plain", "application/json"]) assert.equal(ask("https://relay.modelhum.com/", { accept }), null, String(accept));
+  assert.equal(ask("https://relay.modelhum.com/", { method: "POST", accept: BROWSER }), null);
+  for (const path of ["/link", "/terms", "/privacy", "/install.sh", "/install.ps1", "/download/latest", "/healthz", "/v1/config", "/nothing"]) {
+    assert.equal(ask(`https://relay.modelhum.com${path}`, { accept: BROWSER }), null, path);
   }
-});
-
-test("site: the www name goes to the site, with the same path and query", () => {
-  const moved = ask("https://www.modelhum.com/terms?x=1")!;
-  assert.deepEqual([moved.status, moved.headers.get("location")], [301, "https://modelhum.com/terms?x=1"]);
-  assert.equal(ask("https://www.modelhum.com/")!.headers.get("location"), "https://modelhum.com/");
 });
 
 test("site: a relay with no site answers everything as before", () => {
-  for (const url of ["https://relay.modelhum.com/", "https://modelhum.com/healthz", "https://www.modelhum.com/", "http://127.0.0.1:8787/"]) assert.equal(siteAnswer(new Request(url), undefined), null, url);
+  assert.equal(browserToSite(new Request("https://relay.modelhum.com/", { headers: { accept: BROWSER } }), undefined), null);
 });
