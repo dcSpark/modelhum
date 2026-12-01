@@ -60,7 +60,7 @@ export function FeedbackSheet({ form }: { form: FeedbackForm }) {
         Send feedback
       </h2>
       <p className="secondary" style={{ margin: 0 }}>
-        Modelhum sends your message to its makers through Sentry, in the United States, also when analytics is off. With your message, it sends the version of Modelhum and the name and version of your operating system.
+        Modelhum sends your message to its makers. It also sends the version of Modelhum and of your operating system.
       </p>
       <textarea
         className="field"
