@@ -1,5 +1,5 @@
 {
-  "name": "handoff-relay",
+  "name": "modelhum-relay",
   "main": "src/worker.ts",
   "compatibility_date": "2025-06-01",
   "compatibility_flags": ["nodejs_compat"],
@@ -34,7 +34,7 @@
       "enabled": true
     }
   },
-  "r2_buckets": [{ "binding": "DOWNLOADS", "bucket_name": "handoff-downloads" }],
+  "r2_buckets": [{ "binding": "DOWNLOADS", "bucket_name": "modelhum-downloads" }],
   "rules": [{ "type": "Text", "globs": ["**/*.sh", "**/*.ps1", "**/*.md"], "fallthrough": true }],
   "vars": {}
 }

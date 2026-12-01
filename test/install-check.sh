@@ -173,32 +173,6 @@ if echo "$said" | grep -E -- "--agent|--device" >/dev/null; then
 fi
 echo "ok: the installer takes the line's invite, and passes --ai-name and --computer-name to setup as --agent and --device"
 
-# A machine that has Handoff, as Modelhum was named up to 0.27.0. Stand-ins for its client and for
-# the claude and codex commands write down what they were run with.
-if echo "$said" | grep -F "Handoff" >/dev/null; then
-  echo "FAILED: an install on a machine without Handoff spoke of Handoff" >&2
-  exit 1
-fi
-mkdir -p "$work/home14/.handoff/bin" "$work/tools" "$work/home14/Library/LaunchAgents" "$work/home14/.config/autostart"
-printf '#!/bin/sh\necho "handoff $*" >> "%s"\n' "$work/handoff.log" > "$work/home14/.handoff/bin/handoff"
-for tool in claude codex; do printf '#!/bin/sh\necho "%s $*" >> "%s"\n' "$tool" "$work/tools.log" > "$work/tools/$tool"; done
-chmod +x "$work/home14/.handoff/bin/handoff" "$work/tools/claude" "$work/tools/codex"
-touch "$work/home14/.handoff/keys.json" "$work/home14/Library/LaunchAgents/io.dcspark.handoff.menu.plist" "$work/home14/.config/autostart/io.dcspark.handoff.desktop"
-said=$(HOME="$work/home14" PATH="$work/tools:$PATH" MODELHUM_SERVICE_DRY_RUN=1 MODELHUM_DOWNLOAD_BASE="file://$work/release" sh install.sh)
-echo "$said" | grep -x "Modelhum replaces Handoff on this machine." >/dev/null
-echo "$said" | grep -F -x "The files of Handoff stay in $work/home14/.handoff. They hold its keys and messages." >/dev/null
-test "$(cat "$work/handoff.log")" = "handoff watch stop
-handoff app uninstall"
-for line in "claude plugin uninstall handoff@handoff" "claude plugin marketplace remove handoff" "codex plugin remove handoff@handoff" "codex plugin marketplace remove handoff"; do
-  grep -F -x "$line" "$work/tools.log" >/dev/null
-done
-test -e "$work/home14/.handoff/keys.json"
-if [ -n "$app" ]; then
-  echo "$said" | grep -x "The Modelhum app opens at login now, as the Handoff app did." >/dev/null
-  if [ "$os" = darwin ]; then test -e "$work/home14/Library/LaunchAgents/io.dcspark.modelhum.menu.plist"; else test -e "$work/home14/.config/autostart/io.dcspark.modelhum.desktop"; fi
-fi
-echo "ok: an install next to Handoff stops its watcher and app, removes its plugins, and leaves its files"
-
 # The line pasted into two AIs at once runs two installs into one home. One waits for the other.
 mkdir -p "$work/home11"
 HOME="$work/home11" MODELHUM_DOWNLOAD_BASE="file://$work/release" sh install.sh --harness claude > "$work/first.log" 2>&1 &

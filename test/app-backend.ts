@@ -141,7 +141,7 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
     async launch() {
       return {
         version: "dev",
-        builtInRelay: instead.builtInRelay ?? "https://handoff-relay.shinkai-testnet.workers.dev",
+        builtInRelay: instead.builtInRelay ?? "https://modelhum-relay.shinkai-testnet.workers.dev",
         platform: PLATFORM,
         relay: env.MODELHUM_RELAY ?? null,
         personToken: env.MODELHUM_APP_PERSON_TOKEN || null,

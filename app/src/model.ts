@@ -859,7 +859,7 @@ export interface State {
   feedback: FeedbackForm | null;
 }
 
-const DEFAULT_RELAY = "https://handoff-relay.shinkai-testnet.workers.dev";
+const DEFAULT_RELAY = "https://modelhum-relay.shinkai-testnet.workers.dev";
 
 export class AppModel {
   readonly backend: Backend;

@@ -970,7 +970,7 @@ test("Settings and the end of the FAQ open one feedback form, which says whether
     assert.ok(await press(page, "Read the FAQ", false), "Welcome has Read the FAQ");
     await eventually(async () => (await offer(page)).text !== "", "the end of the FAQ");
   };
-  const intro = "Modelhum sends your message to its makers through Sentry, in the United States, also when analytics is off.";
+  const intro = "Modelhum sends your message to its makers. It also sends the version of Modelhum and of your operating system.";
   const cannot = "This Modelhum app cannot send feedback. To write to the makers of Modelhum, send an email to contact@shinkai.com.";
   const message = 'The list is "empty" after sign-in.\nCan you help?';
   const withIngest = (dsn: string) => environment(ana, anaToken(), { MODELHUM_SENTRY_DSN: dsn });

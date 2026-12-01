@@ -23,7 +23,7 @@ pub fn version() -> &'static str {
 pub fn built_in_relay() -> &'static str {
     match option_env!("MODELHUM_DEFAULT_RELAY") {
         Some(relay) if !relay.is_empty() => relay,
-        _ => "https://handoff-relay.shinkai-testnet.workers.dev",
+        _ => "https://modelhum-relay.shinkai-testnet.workers.dev",
     }
 }
 

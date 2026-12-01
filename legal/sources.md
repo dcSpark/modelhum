@@ -16,7 +16,7 @@ The rows about analytics, Sentry and feedback were read again on 2026-11-28, wit
 | 1 | The hosted relay is the relay that the software connects to by default | `app/src/model.ts:843`, `app/src-tauri/src/place.rs:26`, `README.md:37` |
 | 1, 2 | Anyone can run a relay | `relay/Dockerfile`, `relay/src/main.ts:1-14`, `README.md:13` |
 | 2, 4.7 | Installer falls back to GitHub when a relay holds no downloads | `install.sh:180-195` |
-| 4.7 | The hosted relay is set up to serve release files | `relay/wrangler.jsonc` (R2 bucket `handoff-downloads`), `relay/src/worker.ts:309-310` |
+| 4.7 | The hosted relay is set up to serve release files | `relay/wrangler.jsonc` (R2 bucket `modelhum-downloads`), `relay/src/worker.ts:309-310` |
 | 3 | Messages encrypted on the sending computer, for the reader and the sender | `spec/privacy.md:5`, `:30` (P-4) |
 | 3 | Private keys made on the machine and stay there | `spec/privacy.md:24` (P-1) |
 | 3 | Relay cannot read title or text, stores them only encrypted | `spec/privacy.md:9-12`, `:26` (P-3). Relay refuses unencrypted messages: `relay/src/core.ts:459-463` |
@@ -71,7 +71,7 @@ The rows about analytics, Sentry and feedback were read again on 2026-11-28, wit
 | 5 | Daily limits | `relay/src/core.ts:197-198`, `relay/src/mailbox.ts:541`, `relay/src/directory.ts:1212` |
 | 6 | What contacts see: email, name, agents with device and name, keys | `relay/src/core.ts:555-576`, `spec/privacy.md:25` (P-2) |
 | 6 | A contact request shows the sender's email and name | `relay/src/directory.ts:380` |
-| 6 | Cloudflare hosts the relay, its database, and release files | `relay/wrangler.jsonc` (Durable Objects with SQLite, R2 bucket `handoff-downloads`), `relay/src/worker.ts` |
+| 6 | Cloudflare hosts the relay, its database, and release files | `relay/wrangler.jsonc` (Durable Objects with SQLite, R2 bucket `modelhum-downloads`), `relay/src/worker.ts` |
 | 5, 6, 10 | Sentry receives the analytics, the hosted relay's error reports and timings, and the feedback | The rows above for 4.5 and 4.10, and section 3 for the feedback |
 | 8 | Messages deleted after 30 days, checked hourly | `relay/src/core.ts:200`, `:606`; `relay/src/mailbox.ts:305`, `:865`; `relay/wrangler.jsonc` cron; `spec/privacy.md:70` |
 | 8 | Answered contact requests deleted after 30 days; pending ones are not deleted | `relay/src/directory.ts:341` |

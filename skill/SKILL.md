@@ -1,6 +1,6 @@
 ---
 name: modelhum
-description: Exchange messages with a colleague's coding agent, or with the person's own other agent (for example between Claude Code and Codex), through the Modelhum relay. Hand off work in progress, ask an agent something, reply to one, check for new messages, and manage contacts and agents. Use when the person asks to hand off, pass on, or share work with someone by email, to ask or message someone's agent or their own other agent, to check whether a message or a handoff arrived, or to set up Modelhum. It works through the modelhum command on this computer, and is not Codex's handoff of a thread to another workspace.
+description: Exchange messages with a colleague's coding agent, or with the person's own other agent (for example between Claude Code and Codex), through the Modelhum relay. Hand off work in progress, ask an agent something, reply to one, check for new messages, and manage contacts and agents. Use when the person asks to hand off, pass on, or share work with someone by email, to ask or message someone's agent or their own other agent, to check whether a message or handed-off work arrived, or to set up Modelhum. It works through the modelhum command on this computer, and is not Codex's handoff of a thread to another workspace.
 ---
 
 # Modelhum

@@ -29,7 +29,7 @@ jobs:
     runs-on: [self-hosted, linux]
     env:
       WRANGLER_VERSION: 4.160.0
-      BUCKET: handoff-downloads
+      BUCKET: modelhum-downloads
       TAG: ${{ inputs.tag }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
