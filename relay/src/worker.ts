@@ -35,7 +35,7 @@ interface Env extends SentryEnv {
   DOWNLOADS?: R2Bucket;
   MODELHUM_JOIN_CODE?: string;
   MODELHUM_PUBLIC_URL?: string;
-  /** The address of the web site, such as https://modelhum.com. A browser at the relay's root goes there. See browserToSite. */
+  /** The address of the web site, such as https://modelhum.com. See siteUrl in RelayOptions, and browserToSite. */
   MODELHUM_SITE_URL?: string;
   MODELHUM_INSTALL_COMMAND?: string;
   MODELHUM_CLERK_PUBLISHABLE_KEY?: string;
@@ -107,6 +107,7 @@ class RelayObjectBase extends DurableObject<Env> implements DirectoryCalls {
           waitUntil: (work) => ctx.waitUntil(work),
           joinCode: set(env.MODELHUM_JOIN_CODE),
           publicUrl: set(env.MODELHUM_PUBLIC_URL),
+          siteUrl: set(env.MODELHUM_SITE_URL),
           installCommand: set(env.MODELHUM_INSTALL_COMMAND),
           installScript,
           windowsInstallScript,

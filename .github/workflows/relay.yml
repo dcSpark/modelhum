@@ -73,8 +73,8 @@ jobs:
           test "$(curl --fail --silent "http://127.0.0.1:$port/download/latest")" = v9.9.9
           test "$(curl --fail --silent "http://127.0.0.1:$port/download/latest/checksums.txt")" = "checksums of v9.9.9"
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:$port/download/v9.9.9/missing")" = 404
-          curl --fail --silent "http://127.0.0.1:$port/install.sh" | grep --quiet --fixed-strings "MODELHUM_DOWNLOADS:-http://127.0.0.1:$port/download}"
-          curl --fail --silent "http://127.0.0.1:$port/install.ps1" | grep --quiet --fixed-strings "else { \"http://127.0.0.1:$port/download\" }"
+          curl --fail --silent "http://127.0.0.1:$port/install.sh" | grep --quiet --fixed-strings "MODELHUM_DOWNLOADS:-https://site.example/download}"
+          curl --fail --silent "http://127.0.0.1:$port/install.ps1" | grep --quiet --fixed-strings "else { \"https://site.example/download\" }"
           MODELHUM_TEST_RELAY="http://127.0.0.1:$port" node --test --test-reporter=spec test/client.test.ts test/notices.test.ts
           node test/relay-sentry-check.ts "$RUNNER_TEMP/envelopes.jsonl"
       - name: Deploy to Cloudflare Workers
