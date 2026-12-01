@@ -768,6 +768,9 @@ switch (args.slice(0, 2).join(" ")) {
   await until(() => calls().trim().split("\n").length === 12, "Codex to reject a notice");
   await reader.ok(["watch", "--once"], undefined, { PATH: systemPath });
   assert.match(await sendFrom(session), /inbox --listen --channel/);
+  const retry = await reader.run(["notices", "wake"], undefined, env);
+  assert.equal(retry.code, 3);
+  assert.match(retry.stderr, /Codex did not accept the last wake notice\.\nThe watcher will try again\.\nUse the channel listener\./);
   assert.equal(calls().trim().split("\n").length, 12);
   assert.match(await reader.ok(["notice", "hook", "--harness", "codex"], hookInput(session, "UserPromptSubmit"), env), /1 new message/);
   await reader.ok(["notices", "sleep"], undefined, env);

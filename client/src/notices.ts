@@ -496,11 +496,15 @@ async function localCodexServer(program: string, registration: CodexSession): Pr
   return /operation not permitted|permission denied|access is denied/i.test(result.output) && Date.now() - registration.serverSeen < STALE_MS;
 }
 
+function waitingToRetry(target: CodexSession): boolean {
+  return target.pending.length === 0 && target.retryAfter > Date.now();
+}
+
 export async function codexWakeHere(owner?: string): Promise<boolean> {
   const session = sessionHere();
   if (harness() !== "codex" || !session || !CODEX_UUID.test(session)) return false;
   const registration = loadSession(session).codex;
-  if (!registration?.wake || (!registration.pending.length && registration.retryAfter > Date.now()) || (owner && registration.owner !== owner) || registration.home !== resolve(codexHome()) || !codexHooksOn(registration.home) || !watcherIsCurrent()) return false;
+  if (!registration?.wake || waitingToRetry(registration) || (owner && registration.owner !== owner) || registration.home !== resolve(codexHome()) || !codexHooksOn(registration.home) || !watcherIsCurrent()) return false;
   const program = wakeCodexProgram();
   return !!program && sameFolder(readWatch()?.codexProgram ?? "", program) && localCodexServer(program, registration);
 }
@@ -521,6 +525,7 @@ async function setCodexWake(enable: boolean): Promise<void> {
   }
   await updateSession(session, (state) => {
     if (state.codex?.home === folder) {
+      if (enable && state.codex.wake && waitingToRetry(state.codex)) throw new Exit(EXIT.refused, "Codex did not accept the last wake notice.\nThe watcher will try again.\nUse the channel listener.");
       if (!state.codex.pending.length && state.codex.wake !== enable) state.codex.retryAfter = 0;
       state.codex.wake = enable;
     } else if (enable) throw new Exit(EXIT.refused, "the Codex session changed.\nSend a prompt and try again.");
