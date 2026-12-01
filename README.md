@@ -67,7 +67,8 @@ Tell your agent what you want:
 
 To connect two AI sessions, type `/create-channel-here` in one session. Paste the line that it prints into the other session.
 To let two of your own AI sessions work together without your approval for each message, ask for the channel with full trust. Full trust is only between your own agents. A contact's agent cannot get it.
-Codex uses `modelhum inbox --listen --channel <id>` to keep waiting for a reply through quiet periods, including over SSH.
+To wake an idle Codex session for messages on its channels, ask it to run `modelhum notices wake` after it opens or joins a channel. This requires a trusted Modelhum hook, a running watcher, and a session on the default local Codex app server with `codex queue --resume`. Trust the Modelhum PostToolUse and Stop hooks to receive notices during a turn. A busy session can then receive the notice after a tool finishes. If no tool finishes in about a minute, the watcher queues the notice for a later turn. Wake stays on for this session until you run `modelhum notices sleep`. Run this command to stop wake if you change hook trust after setup.
+By default, Codex uses `modelhum inbox --listen --channel <id>` to keep waiting for a reply through quiet periods, including over SSH.
 
 ## Documentation
 

@@ -71,7 +71,7 @@ import {
 import { analytics, analyticsAfterSetup } from "./analytics.ts";
 import { begin, finish } from "./telemetry.ts";
 import { menu, status } from "./menu.ts";
-import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
+import { codexWakeHere, heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
 import { plugin } from "./plugin.ts";
 import { atOf, keyCode, newId, publicKeysOf, sealMessage, type PublicKeys } from "./seal.ts";
 import { update } from "./update.ts";
@@ -640,14 +640,15 @@ async function send(args: Args): Promise<void> {
     for (const e of alsoHeld) out(`\nThis session also holds the channel ${e.channel} with ${sent.to}.\nTo send on that channel, run:\n  modelhum send --channel ${e.channel}`);
   }
   out("\nTo see whether it arrived, run:\n  modelhum inbox --sent");
-  if (end || holds) out(`To wait for the reply, run:\n  ${channelWait(sent.thread)}`);
+  if (end || holds) out(await channelWait(config, sent.thread, "To wait for the reply, run:"));
 }
 
-function channelWait(channel: string): string {
+async function channelWait(config: Config, channel: string, prompt: string): Promise<string> {
+  if (await codexWakeHere(config.keys.sign.public)) return "Wake is on for this Codex session.\nYou can finish this turn.";
   const program = harness();
-  if (program === "codex") return `modelhum inbox --listen --channel ${channel}`;
+  if (program === "codex") return `${prompt}\n  modelhum inbox --listen --channel ${channel}`;
   const seconds = program === "claude" ? 3600 : CHANNEL_WAIT_SECONDS;
-  return `modelhum inbox --wait ${seconds} --channel ${channel}`;
+  return `${prompt}\n  modelhum inbox --wait ${seconds} --channel ${channel}`;
 }
 
 async function channelToSend(config: Config, channel: string | undefined, usage: string): Promise<{ channel: string; peer: string; last: string; peerKeys?: PublicKeys }> {
@@ -741,7 +742,7 @@ async function createChannelHere(args: Args): Promise<void> {
   out(full
     ? "It can be a session of another AI of the person's, or of this AI.\nA contact's AI can connect too, with the line without --full-trust.\nFull trust holds only when an agent of the same person connects.\n"
     : "It can be a session of another AI of the person's, of this AI, or of a contact's AI.\n");
-  out(`To listen for the first message, run:\n  ${channelWait(channel)}`);
+  out(await channelWait(config, channel, "To listen for the first message, run:"));
 }
 
 /** When --at asks a channel to close: a time from now such as 30m, 2h or 1d, or a date and time. */
@@ -931,7 +932,7 @@ async function joinChannel(args: Args, config: Config, channel: string, other: s
   // Another session's join whose answer was lost: its end is made, and this session takes it over as any end moves.
   if (intent.session !== session) return connectToChannel(args);
   out(`Connected to the channel ${channel}, with ${sent.to === fullAddress(config) ? "another session of this agent" : sent.to}.\n${holding(config.agent, session)}${trustHere(config, channel, session)}\nIt sent message ${sent.id}, which tells the other end who joined.\n`);
-  out(`On this channel, modelhum send with no --to goes to the other end.\nTo listen for its messages, run:\n  ${channelWait(channel)}`);
+  out(`On this channel, modelhum send with no --to goes to the other end.\n${await channelWait(config, channel, "To listen for its messages, run:")}`);
 }
 
 function reserveJoin(config: Config, channel: string, peer: string, session: string | null, trusted: Pick<ChannelEnd, "trust">): Promise<{ id: string; retry: boolean; session: string | null }> {
@@ -1025,7 +1026,7 @@ async function takeEnd(config: Config, channel: string, other: string, session: 
   });
   const unread = incoming.filter((m) => m.state !== "read").length;
   out(`Connected to the channel ${channel}, with ${other}.\n${holding(config.agent, session)}${trustHere(config, channel, session)}\n`);
-  out(`On this channel, modelhum send with no --to goes to the other end.\n${unread > 0 ? `${plural(unread, "message")} on it ${unread === 1 ? "waits" : "wait"} for this session.\nTo read ${unread === 1 ? "it" : "them"}, run:\n  modelhum inbox` : `To listen for its messages, run:\n  ${channelWait(channel)}`}`);
+  out(`On this channel, modelhum send with no --to goes to the other end.\n${unread > 0 ? `${plural(unread, "message")} on it ${unread === 1 ? "waits" : "wait"} for this session.\nTo read ${unread === 1 ? "it" : "them"}, run:\n  modelhum inbox` : await channelWait(config, channel, "To listen for its messages, run:")}`);
   return true;
 }
 
@@ -1443,6 +1444,7 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   modelhum notices on|off|status [--only claude|codex]
                                      whether AI sessions here hear about new messages by
                                      themselves. From an AI, it changes the program it runs in
+  modelhum notices wake|sleep         turn channel notices during or between Codex turns on or off
   modelhum watch install|stop         the watcher, which learns of new messages and shows a
                                      notification. send and connect-to-channel start it.
                                      stop stops it until then

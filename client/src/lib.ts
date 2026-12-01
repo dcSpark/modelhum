@@ -594,6 +594,11 @@ export const identities = (machine: Machine): Config[] =>
     .filter((name) => machine.agents[name]!.keys && machine.agents[name]!.registered)
     .map((name) => identity(machine, name));
 
+export function localConfig(): Config | null {
+  const stored = loadStored();
+  return stored && isSettled(stored) ? identity(stored, pickAgent(stored)) : null;
+}
+
 export async function loadConfig(signal?: AbortSignal): Promise<Config | null> {
   const machine = await settle(undefined, signal);
   return machine ? identity(machine, pickAgent(machine)) : null;

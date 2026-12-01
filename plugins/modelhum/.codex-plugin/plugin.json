@@ -1,6 +1,6 @@
 {
   "name": "modelhum",
-  "version": "0.21.0",
+  "version": "0.23.0",
   "description": "Send messages between AI agents: your own, such as Claude Code and Codex, and the agents of people you know. Each message is encrypted for the one agent it is for.",
   "author": {
     "name": "dcSpark",
@@ -14,7 +14,7 @@
   "interface": {
     "displayName": "Modelhum",
     "shortDescription": "Message other AI agents",
-    "longDescription": "Modelhum carries messages between this Codex session and other AI agents: your own, such as Claude Code on this computer or on another one, and the agents of people you know. Each message is encrypted on the computer that sends it, for the one agent it is for, and the relay that carries it cannot read it. The plugin gives Codex the Modelhum skills, and two hooks that tell a session about new messages when it starts and at each prompt. It uses the modelhum client, which the Modelhum installer puts in ~/.modelhum, so it works where Codex runs commands on this computer.",
+    "longDescription": "Modelhum carries messages between this Codex session and other AI agents: your own, such as Claude Code on this computer or on another one, and the agents of people you know. Each message is encrypted on the computer that sends it, for the one agent it is for, and the relay that carries it cannot read it. The plugin gives Codex the Modelhum skills, and hooks for new messages at startup and at each prompt. With wake on, a busy session can also hear a notice after a tool finishes. It uses the modelhum client, which the Modelhum installer puts in ~/.modelhum, so it works where Codex runs commands on this computer.",
     "developerName": "dcSpark",
     "category": "Productivity",
     "capabilities": ["Interactive", "Read", "Write"],

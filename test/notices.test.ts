@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import type { Duplex } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { BIN, messageId, PROTOCOL_HEADER, relayAndMachines, sleep, threadId, until } from "./harness.ts";
@@ -393,7 +393,7 @@ test("notices on adds hooks to the agents' settings without touching the rest, a
   // starts: send and connect-to-channel start it.
   const installed = await nora.ok(["notices", "on"]);
   assert.match(installed, /^Claude Code: notices are on in \S+\.\nSessions hear about new messages when they start and at each prompt\.\nAn idle session wakes when a message arrives\.\n\n/);
-  assert.match(installed, /\n\nCodex: notices are on in \S+\.\nSessions hear about new messages when they start and at each prompt\.\n\nReview the two Modelhum hooks and trust the ones you want to use\.\n\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\.\n- In a Codex terminal session, enter:\n {2}\/hooks\n\n/);
+  assert.match(installed, /\n\nCodex: notices are on in \S+\.\nSessions hear about new messages when they start and at each prompt\.\n\nReview the Modelhum hooks and trust the ones you want to use\.\n\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\.\n- In a Codex terminal session, enter:\n {2}\/hooks\n\n/);
   assert.doesNotMatch(installed, /watcher/i);
   assert.equal(existsSync(definitionOf(nora.userHome)), false);
   assert.match(installed, /\n\nNew sessions get notices\.\nSessions that are open now keep their old settings\.\n\nTo turn notices off, run:\n {2}modelhum notices off\n$/);
@@ -401,8 +401,9 @@ test("notices on adds hooks to the agents' settings without touching the rest, a
   assert.deepEqual([claude.model, claude.permissions, claude.hooks!.PostToolUse], [original.model, original.permissions, original.hooks.PostToolUse]);
   assert.equal(commands(claudeFile, "SessionStart")[0], "echo started");
   for (const file of [claudeFile, codexFile]) {
-    for (const event of ["SessionStart", "UserPromptSubmit"]) {
-      const ours = commands(file, event).filter((c) => / notice hook --harness (claude|codex)$/.test(c));
+    for (const event of file === codexFile ? ["SessionStart", "UserPromptSubmit", "PostToolUse", "Stop"] : ["SessionStart", "UserPromptSubmit"]) {
+      const mode = event === "PostToolUse" || event === "Stop" ? "turn" : "hook";
+      const ours = commands(file, event).filter((c) => c.endsWith(` notice ${mode} --harness ${file === codexFile ? "codex" : "claude"}`));
       assert.equal(ours.length, 1, `${file} ${event}`);
       assert.ok(ours[0]!.includes(BIN), "the hook runs this client by its full path");
     }
@@ -412,7 +413,7 @@ test("notices on adds hooks to the agents' settings without touching the rest, a
     assert.deepEqual(waiters.map((h) => [h.asyncRewake, h.timeout]), [[true, 3600]], event);
   }
   assert.deepEqual(read(claudeFile).hooks!.PreToolUse!.map((g) => [g.matcher, / notice gate --harness claude$/.test(g.hooks[0]!.command)]), [["Bash", true]]);
-  assert.equal(/waiter|gate|asyncRewake/.test(readFileSync(codexFile, "utf8")), false, "Codex cannot wake a session");
+  assert.equal(/waiter|gate|asyncRewake/.test(readFileSync(codexFile, "utf8")), false, "the Claude waiter and gate do not run in Codex");
   assert.equal(await nora.ok(["notices", "status"]), "Claude Code: on, and an idle session is woken.\nCodex: on.\nWatcher: not running.\n");
 
   const once = readFileSync(claudeFile, "utf8");
@@ -698,4 +699,129 @@ test("a notification counts the new messages", async () => {
   for (const text of ["Why?", "And when?"]) await omar.ok(["send", "--to", "sam@acme.test", "--new-agent"], text);
   await sam.ok(["watch", "--once"]);
   assert.equal(last(), '2 new messages from "omar@acme.test/omar/main". Connect an AI session to them in Modelhum');
+});
+
+test("only an opted-in Codex session gets one queued notice for mail on its channels", async (t) => {
+  const reader = machine("wake-reader");
+  const writer = machine("wake-writer");
+  await reader.ok(["setup", "--email", "wake-reader@acme.test"]);
+  await writer.ok(["setup", "--email", "wake-writer@acme.test"]);
+  await writer.ok(["contacts", "add", "wake-reader@acme.test"]);
+  await reader.ok(["contacts", "accept", "wake-writer@acme.test"]);
+
+  const folder = join(reader.userHome, "custom-codex");
+  const bin = join(reader.userHome, ".local", "bin");
+  mkdirSync(folder, { recursive: true });
+  mkdirSync(bin, { recursive: true });
+  const fake = join(bin, "codex.mjs");
+  writeFileSync(fake, `import { appendFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+const args = process.argv.slice(2);
+const file = (name) => join(process.env.CODEX_HOME, name);
+switch (args.slice(0, 2).join(" ")) {
+  case "queue --help": console.log("queue --thread --message --resume"); break;
+  case "app-server daemon": process.exitCode = Number(existsSync(file("stopped"))); break;
+  case "queue --thread":
+    appendFileSync(file("calls"), args.join("\\n") + "\\n");
+    process.exitCode = Number(existsSync(file("reject")));
+    break;
+  default: process.exitCode = 1;
+}`);
+  const win = process.platform === "win32";
+  const systemPath = win ? join(process.env.SystemRoot!, "System32") : "/usr/bin:/bin";
+  if (win) writeFileSync(join(bin, "codex.cmd"), `@echo off\r\n"${process.execPath}" "%~dp0codex.mjs" %*\r\n`);
+  else writeFileSync(join(bin, "codex"), `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`, { mode: 0o755 });
+  const session = "75ba112a-1b19-47c0-b021-ff7818a8d6c8";
+  const env = { CODEX_THREAD_ID: session, CODEX_HOME: folder, PATH: [bin, systemPath].join(delimiter) };
+  await reader.ok(["notices", "on", "--only", "codex"], undefined, env);
+  const watcher = reader.start(["watch"], undefined, { PATH: systemPath, MODELHUM_CODEX_TOOL_WAIT_MS: "6000", MODELHUM_WAITER_POLL_MS: "100" });
+  t.after(() => watcher.stop());
+  await until(() => existsSync(join(reader.home, "watch.json")), "the watcher to start");
+
+  assert.equal((await reader.run(["notices", "wake"], undefined, env)).code, 3);
+  await reader.ok(["notice", "hook", "--harness", "codex"], hookInput(session, "SessionStart"), env);
+  const sendFrom = (id: string) => reader.ok(["send", "--to", "wake-writer@acme.test", "--new-agent"], "Hello", { ...env, CODEX_THREAD_ID: id });
+  const first = await sendFrom(session);
+  const channel = threadId(first);
+  assert.match(first, /inbox --listen --channel/);
+  const other = threadId(await sendFrom("94c6cb50-e45c-4ad0-81de-fec8e740f37b"));
+  await reader.ok(["notices", "wake"], undefined, env);
+  assert.match(await reader.ok(["notices", "status"], undefined, env), /Wake is on for this Codex session/);
+  await writer.ok(["send", "--channel", other], "Different session");
+  await writer.ok(["send", "--channel", channel], "CANARY-BODY");
+  const calls = () => notificationsOf(join(folder, "calls"));
+  await until(() => calls().includes("--resume"), "Codex to receive the notice");
+  const words = calls().trim().split("\n");
+  assert.deepEqual(words.slice(0, 4), ["queue", "--thread", session, "--message"]);
+  assert.match(words[4]!, /Automatic Modelhum notice/);
+  assert.doesNotMatch(words[4]!, /CANARY|wake-writer|Different session/);
+  assert.deepEqual(words.slice(5), ["--resume"]);
+  await reader.ok(["watch", "--once"], undefined, { PATH: systemPath });
+  assert.equal(calls().trim().split("\n").length, 6);
+  assert.equal(await reader.ok(["notice", "hook", "--harness", "codex"], hookInput(session, "UserPromptSubmit"), env), "");
+
+  writeFileSync(join(folder, "stopped"), "");
+  assert.match(await sendFrom(session), /inbox --listen --channel/);
+  rmSync(join(folder, "stopped"));
+  assert.match(await sendFrom(session), /You can finish this turn/);
+  writeFileSync(join(folder, "reject"), "");
+  await writer.ok(["send", "--channel", channel], "Try again later");
+  await until(() => calls().trim().split("\n").length === 12, "Codex to reject a notice");
+  await reader.ok(["watch", "--once"], undefined, { PATH: systemPath });
+  assert.match(await sendFrom(session), /inbox --listen --channel/);
+  const retry = await reader.run(["notices", "wake"], undefined, env);
+  assert.equal(retry.code, 3);
+  assert.match(retry.stderr, /Codex did not accept the last wake notice\.\nThe watcher will try again\.\nUse the channel listener\./);
+  assert.equal(calls().trim().split("\n").length, 12);
+  assert.match(await reader.ok(["notice", "hook", "--harness", "codex"], hookInput(session, "UserPromptSubmit"), env), /1 new message/);
+  await reader.ok(["notices", "sleep"], undefined, env);
+  await writer.ok(["send", "--channel", channel], "Stay asleep");
+  await reader.ok(["watch", "--once"], undefined, { PATH: systemPath });
+  assert.match(await sendFrom(session), /inbox --listen --channel/);
+  assert.equal(calls().trim().split("\n").length, 12);
+
+  const turnHook = (event: string, turn: string) => reader.ok(["notice", event === "UserPromptSubmit" ? "hook" : "turn", "--harness", "codex"], hookInput(session, event, { turn_id: turn }), env);
+  const arrive = async (body: string) => {
+    const id = messageId(await writer.ok(["send", "--channel", channel], body));
+    await until(() => watchState(reader.home).unread.some((item) => item.id === id), "the watcher to see the channel mail");
+  };
+  rmSync(join(folder, "reject"));
+  await turnHook("UserPromptSubmit", "first-turn");
+  await reader.ok(["notices", "wake"], undefined, env);
+  assert.equal(await turnHook("PostToolUse", "first-turn"), "");
+  await reader.ok(["notice", "hook", "--harness", "codex"], hookInput(session, "SessionStart", { source: "compact" }), env);
+  await arrive("CANARY-BUSY");
+  await turnHook("Stop", "previous-turn");
+  await reader.ok(["watch", "--once"], undefined, { PATH: systemPath });
+  assert.equal(calls().trim().split("\n").length, 12, "a busy turn gets first chance to handle the notice");
+  assert.equal(await turnHook("PostToolUse", "previous-turn"), "");
+  const notice = JSON.parse(await turnHook("PostToolUse", "first-turn"));
+  assert.deepEqual(notice, { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: words[4] } });
+  assert.equal(await turnHook("PostToolUse", "first-turn"), "");
+  await turnHook("Stop", "first-turn");
+  assert.equal(await turnHook("PostToolUse", "first-turn"), "");
+  await arrive("Wake the idle session");
+  await until(() => calls().trim().split("\n").length === 18, "the idle session to receive the next notice");
+  assert.equal(await turnHook("PostToolUse", "queue-started-turn"), "");
+  await arrive("This turn has no more tools");
+  await reader.ok(["watch", "--once"], undefined, { PATH: systemPath });
+  assert.equal(calls().trim().split("\n").length, 18);
+  await turnHook("Stop", "queue-started-turn");
+  await until(() => calls().trim().split("\n").length === 24, "Stop to release the waiting notice", 4500);
+
+  await turnHook("UserPromptSubmit", "interrupted-turn");
+  await arrive("This turn has no Stop event");
+  await reader.ok(["watch", "--once"], undefined, { PATH: systemPath });
+  assert.equal(calls().trim().split("\n").length, 24);
+  await until(() => calls().trim().split("\n").length === 30, "the timed fallback for a missing tool or Stop event", 15_000);
+  await turnHook("Stop", "interrupted-turn");
+  assert.equal(await turnHook("PostToolUse", "interrupted-turn"), "");
+
+  mkdirSync(join(reader.userHome, ".claude"), { recursive: true });
+  await reader.ok(["notices", "on", "--only", "claude"]);
+  await turnHook("UserPromptSubmit", "cached-hook-turn");
+  await reader.ok(["notices", "off", "--only", "codex"], undefined, env);
+  await arrive("Codex notices are off");
+  assert.equal(await turnHook("PostToolUse", "cached-hook-turn"), "", "an open session can still run an old hook after notices are off");
+  assert.equal(calls().trim().split("\n").length, 30);
 });
