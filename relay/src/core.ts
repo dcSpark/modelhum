@@ -14,9 +14,9 @@ export interface RelayOptions {
   clerk?: ClerkOptions;
   publicUrl?: string;
   /**
-   * The address of the relay's web site, which serves the installers, the downloads and the legal
-   * pages too, as a copy of the relay's own. When set, the install commands and the address of the
-   * downloads name the site. The relay's own address stays the one that the client uses.
+   * The address of the relay's web site, which serves the installers and the downloads too, as a
+   * copy of the relay's own. When set, the install commands and the address of the downloads name
+   * the site. The relay's own address stays the one that the client uses.
    */
   siteUrl?: string;
   installCommand?: string;
