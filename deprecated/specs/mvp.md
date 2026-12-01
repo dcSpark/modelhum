@@ -50,7 +50,7 @@ The relay stores and forwards envelopes, but it cannot read them. The sender's C
 | Private keys and passkey secrets | No, they never leave the device | No |
 | Telemetry events, when the person consents | Yes | Yes |
 
-## How a running agent learns that a handoff arrived
+## How a running agent learns that a message arrived
 
 A small background process, `modelhum watch`, keeps one outgoing request open to the relay (MVP-NET-2, MVP-NET-3). When a modelhum arrives, the relay answers at once. The watcher verifies, decrypts, scans, and stores the modelhum, and records it as unannounced in the same write. Then it shows a desktop notification, and Claude Code hooks carry a notice into your sessions. A notice says how many modelhums arrived and from which email. Apart from that email, shown in quotes, it never contains text the sender wrote (MVP-NOTICE-1).
 
