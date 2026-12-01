@@ -2,7 +2,7 @@
 // [marketplaces.<name>] with its source, and `codex plugin add` writes
 // [plugins."<plugin>@<marketplace>"] with enabled = true.
 
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { accessSync, constants, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
@@ -147,17 +147,17 @@ export function tomlTables(text: string): Map<string, Map<string, Value>> {
   return tables;
 }
 
-function codexConfig(): Map<string, Map<string, Value>> {
+function codexConfig(folder = codexHome()): Map<string, Map<string, Value>> {
   try {
-    return tomlTables(readFileSync(join(codexHome(), "config.toml"), "utf8"));
+    return tomlTables(readFileSync(join(folder, "config.toml"), "utf8"));
   } catch {
     return new Map();
   }
 }
 
-export function codexPlugin(): { key: string; enabled: boolean } | null {
+export function codexPlugin(folder = codexHome()): { key: string; enabled: boolean } | null {
   const found: { key: string; enabled: boolean }[] = [];
-  for (const [name, table] of codexConfig()) {
+  for (const [name, table] of codexConfig(folder)) {
     const parts = JSON.parse(name) as string[];
     // Codex writes enabled = true or false.
     const enabled = table.get("enabled");
@@ -166,8 +166,8 @@ export function codexPlugin(): { key: string; enabled: boolean } | null {
   return found.find((plugin) => plugin.enabled) ?? found[0] ?? null;
 }
 
-export const codexPluginOn = (): string | null => {
-  const plugin = codexPlugin();
+export const codexPluginOn = (folder = codexHome()): string | null => {
+  const plugin = codexPlugin(folder);
   return plugin?.enabled ? plugin.key : null;
 };
 
@@ -201,9 +201,9 @@ export function sameFolder(a: string, b: string): boolean {
 }
 
 // On Windows only a file with a PATHEXT ending runs. npm puts codex.cmd next to a script for sh named codex.
-export function onPath(name: string, system: string = platform()): string | null {
+export function onPath(name: string, system: string = platform(), folders = (process.env.PATH ?? "").split(delimiter)): string | null {
   const endings = system === "win32" ? (process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean) : [""];
-  for (const folder of (process.env.PATH ?? "").split(delimiter)) {
+  for (const folder of folders) {
     if (!folder) continue;
     for (const ending of endings) {
       const file = join(folder, name + ending);
@@ -216,6 +216,19 @@ export function onPath(name: string, system: string = platform()): string | null
     }
   }
   return null;
+}
+
+/** A login service can have a shorter PATH than a Codex session. Both can use the standalone installation. */
+export function wakeCodexProgram(): string | null {
+  const folders = (process.env.PATH ?? "").split(delimiter).filter(isAbsolute);
+  folders.push(join(homedir(), ".local", "bin"));
+  if (platform() === "win32") {
+    if (process.env.LOCALAPPDATA) folders.push(join(process.env.LOCALAPPDATA, "Programs", "OpenAI", "Codex", "bin"));
+    if (process.env.APPDATA) folders.push(join(process.env.APPDATA, "npm"));
+  }
+  if (platform() === "darwin") folders.push("/opt/homebrew/bin", "/usr/local/bin");
+  const program = onPath("codex", platform(), folders);
+  return platform() === "win32" && program && /%.*\.(?:bat|cmd)$/i.test(program) ? null : program;
 }
 
 const PATH_MARK = "__modelhum_path__";
@@ -279,12 +292,23 @@ export async function findCommand(name: string): Promise<string | null> {
 }
 
 // Windows runs a .cmd, as npm installs, only through cmd.
-export function runCodex(program: string, words: string[]): { ok: boolean; output: string } {
-  const batch = platform() === "win32" && /\.(?:cmd|bat)$/i.test(program);
+function invocation(program: string, words: string[]) {
+  if (platform() !== "win32" || !/\.(?:cmd|bat)$/i.test(program)) return { program, words, windowsVerbatimArguments: false };
   const quoted = (word: string) => (/^[A-Za-z0-9_.:@/\\-]+$/.test(word) ? word : `"${word}"`);
-  const run = batch
-    ? spawnSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${[program, ...words].map(quoted).join(" ")}"`], { encoding: "utf8", timeout: 120_000, windowsHide: true, windowsVerbatimArguments: true })
-    : spawnSync(program, words, { encoding: "utf8", timeout: 120_000, windowsHide: true });
+  return { program: process.env.ComSpec || "cmd.exe", words: ["/d", "/v:off", "/s", "/c", `"${[program, ...words].map(quoted).join(" ")}"`], windowsVerbatimArguments: true };
+}
+
+export function runCodex(program: string, words: string[]): { ok: boolean; output: string } {
+  const call = invocation(program, words);
+  const run = spawnSync(call.program, call.words, { encoding: "utf8", timeout: 120_000, windowsHide: true, windowsVerbatimArguments: call.windowsVerbatimArguments });
   return { ok: run.status === 0, output: `${run.stdout ?? ""}${run.stderr ?? ""}${run.error ? String(run.error.message) : ""}`.trim() };
 }
 
+export function codexForWake(program: string, folder: string, words: string[]): Promise<{ ok: boolean; output: string }> {
+  const call = invocation(program, words);
+  return new Promise((done) => {
+    execFile(call.program, call.words, { env: { ...process.env, CODEX_HOME: folder }, timeout: 1500, windowsHide: true, windowsVerbatimArguments: call.windowsVerbatimArguments }, (error, stdout, stderr) => {
+      done({ ok: error === null, output: stdout + stderr });
+    });
+  });
+}
