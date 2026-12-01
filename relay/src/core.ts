@@ -13,6 +13,12 @@ export interface RelayOptions {
   joinCode?: string;
   clerk?: ClerkOptions;
   publicUrl?: string;
+  /**
+   * The address of the relay's web site, which serves the installers and the downloads too, as a
+   * copy of the relay's own. When set, the install commands and the address of the downloads name
+   * the site. The relay's own address stays the one that the client uses.
+   */
+  siteUrl?: string;
   installCommand?: string;
   installScript?: string;
   /** The installer for Windows, in PowerShell. When set, the relay serves it at /install.ps1, and says how to run it next to the install command. */

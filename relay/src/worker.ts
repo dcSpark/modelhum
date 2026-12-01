@@ -14,7 +14,7 @@ import { createEdge, type Edge } from "./edge.ts";
 import { createMailboxes, type MailboxStore } from "./mailbox.ts";
 import { eachMovedOnce, moveMailbox, movedFirst, moveSome, storedMailboxes, type MoveCursor, type StoredMailboxes, type StoredRows } from "./move.ts";
 import { captureInternal, withSentry, withSentryObject, type SentryEnv } from "./sentry.ts";
-import { siteAnswer } from "./site.ts";
+import { browserToSite } from "./site.ts";
 
 reportInternalErrorsTo(captureInternal);
 
@@ -35,7 +35,7 @@ interface Env extends SentryEnv {
   DOWNLOADS?: R2Bucket;
   MODELHUM_JOIN_CODE?: string;
   MODELHUM_PUBLIC_URL?: string;
-  /** The address of the web site, such as https://modelhum.com, when the Worker serves it too. See siteAnswer. */
+  /** The address of the web site, such as https://modelhum.com. See siteUrl in RelayOptions, and browserToSite. */
   MODELHUM_SITE_URL?: string;
   MODELHUM_INSTALL_COMMAND?: string;
   MODELHUM_CLERK_PUBLISHABLE_KEY?: string;
@@ -107,6 +107,7 @@ class RelayObjectBase extends DurableObject<Env> implements DirectoryCalls {
           waitUntil: (work) => ctx.waitUntil(work),
           joinCode: set(env.MODELHUM_JOIN_CODE),
           publicUrl: set(env.MODELHUM_PUBLIC_URL),
+          siteUrl: set(env.MODELHUM_SITE_URL),
           installCommand: set(env.MODELHUM_INSTALL_COMMAND),
           installScript,
           windowsInstallScript,
@@ -319,8 +320,8 @@ export default withSentry({
     await directoryOf(env).cleanup();
   },
   async fetch(request: Request, env: Env): Promise<Response> {
-    const forSite = siteAnswer(request, set(env.MODELHUM_SITE_URL));
-    if (forSite) return forSite;
+    const toSite = browserToSite(request, set(env.MODELHUM_SITE_URL));
+    if (toSite) return toSite;
     if (env.DOWNLOADS) {
       const download = await serveDownload(request, bucketStore(env.DOWNLOADS));
       if (download) return download;

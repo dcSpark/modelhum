@@ -1,25 +1,17 @@
-import { json, pathOf } from "./core.ts";
-
-/** The paths of the web site's host. The landing page links to the others with relative addresses. */
-const SITE_PATHS = new Set(["/", "/install.sh", "/install.ps1", "/terms", "/privacy"]);
+import { pathOf } from "./core.ts";
 
 /**
- * The answer that a request gets for the host that it names, when the relay has a web site at
- * `siteUrl`, or null when the relay answers it as usual.
+ * A 302 to the web site at `siteUrl` for a browser that asks for the relay's root, or null when
+ * the relay answers the request as usual.
  *
- * On the site's host the relay serves only the landing page and the files that the page links
- * to. The `www.` name of that host goes to the site. On each other host, which is the relay's
- * own, the root goes to the site and the rest is the relay's API.
+ * A browser asks with Accept: text/html. A program at the root, such as curl or an agent, gets
+ * the setup steps as text, as on a relay with no site. The relay's other pages (/link, /terms,
+ * /privacy), its installers and downloads, and its API do not change.
  */
-export function siteAnswer(request: Request, siteUrl: string | undefined): Response | null {
+export function browserToSite(request: Request, siteUrl: string | undefined): Response | null {
   if (siteUrl === undefined) return null;
-  const site = new URL(siteUrl);
-  const url = new URL(request.url);
-  const path = pathOf(url);
-  if (url.hostname === `www.${site.hostname}`) return redirect(301, `${site.origin}${url.pathname}${url.search}`);
-  if (url.hostname === site.hostname) return SITE_PATHS.has(path) ? null : json(404, { error: "not_found" });
-  if (path === "/" && (request.method === "GET" || request.method === "HEAD")) return redirect(302, site.href);
-  return null;
+  if (request.method !== "GET" && request.method !== "HEAD") return null;
+  if (pathOf(new URL(request.url)) !== "/") return null;
+  if (!(request.headers.get("accept") ?? "").includes("text/html")) return null;
+  return new Response(null, { status: 302, headers: { location: new URL(siteUrl).href, "cache-control": "no-store", vary: "accept" } });
 }
-
-const redirect = (status: 301 | 302, location: string) => new Response(null, { status, headers: { location, "cache-control": "no-store" } });

@@ -67,13 +67,14 @@ jobs:
             cat "$RUNNER_TEMP/wrangler.log"
             exit 1
           fi
-          test "$(curl --silent --output /dev/null --write-out '%{http_code} %{redirect_url}' "http://127.0.0.1:$port/")" = "302 https://site.example/"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code} %{redirect_url}' --header 'accept: text/html' "http://127.0.0.1:$port/")" = "302 https://site.example/"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:$port/")" = 200
           curl --fail --silent "http://127.0.0.1:$port/cdn-cgi/local/scheduled?format=json" | grep -Eq '"outcome":[[:space:]]*"ok"'
           test "$(curl --fail --silent "http://127.0.0.1:$port/download/latest")" = v9.9.9
           test "$(curl --fail --silent "http://127.0.0.1:$port/download/latest/checksums.txt")" = "checksums of v9.9.9"
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:$port/download/v9.9.9/missing")" = 404
-          curl --fail --silent "http://127.0.0.1:$port/install.sh" | grep --quiet --fixed-strings "MODELHUM_DOWNLOADS:-http://127.0.0.1:$port/download}"
-          curl --fail --silent "http://127.0.0.1:$port/install.ps1" | grep --quiet --fixed-strings "else { \"http://127.0.0.1:$port/download\" }"
+          curl --fail --silent "http://127.0.0.1:$port/install.sh" | grep --quiet --fixed-strings "MODELHUM_DOWNLOADS:-https://site.example/download}"
+          curl --fail --silent "http://127.0.0.1:$port/install.ps1" | grep --quiet --fixed-strings "else { \"https://site.example/download\" }"
           MODELHUM_TEST_RELAY="http://127.0.0.1:$port" node --test --test-reporter=spec test/client.test.ts test/notices.test.ts
           node test/relay-sentry-check.ts "$RUNNER_TEMP/envelopes.jsonl"
       - name: Deploy to Cloudflare Workers
@@ -91,7 +92,7 @@ jobs:
             echo "::notice::Not deployed. Add the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, then run this workflow again."
             exit 0
           fi
-          set -- deploy --outdir dist --domain relay.modelhum.com --domain modelhum.com --domain www.modelhum.com
+          set -- deploy --outdir dist --domain relay.modelhum.com
           set -- "$@" --var "MODELHUM_PUBLIC_URL:https://relay.modelhum.com" --var "MODELHUM_SITE_URL:https://modelhum.com"
           set -- "$@" --var "MODELHUM_RELAY_VERSION:${GITHUB_SHA::7}" --var "MODELHUM_TERMS:on"
           if [ -n "$MODELHUM_CLERK_PUBLISHABLE_KEY" ]; then set -- "$@" --var "MODELHUM_CLERK_PUBLISHABLE_KEY:$MODELHUM_CLERK_PUBLISHABLE_KEY"; fi
