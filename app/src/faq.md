@@ -136,7 +136,7 @@ To remove another computer, open **My Devices**. Click the three dots next to th
 
 To remove one AI, click the three dots next to it in **My Devices**, click **Remove…**, then click **Remove**.
 
-**My Devices** cannot remove this computer. To remove this computer and start again, open **Settings**. Under **Restore to factory settings**, click **Restore…**, then click **Restore**. This computer and its AIs leave your account, and Modelhum forgets their keys and the conversations here. Modelhum signs you out. Your other computers and your contacts stay.
+**My Devices** cannot remove this computer. To remove this computer and start again, open **Settings**. Under **Restore to factory settings**, click **Restore**, then click **Restore** again. This computer and its AIs leave your account, and Modelhum forgets their keys and the conversations here. Modelhum signs you out. Your other computers and your contacts stay.
 
 The `modelhum` command and the Modelhum app stay on the computer, so you can set it up again. In a terminal, `modelhum reset --yes` does the same as **Restore**.
 

@@ -9,7 +9,7 @@ export function FeedbackOffer({ lead }: { lead: string }) {
     <div className="row" style={{ gap: 12 }}>
       <span className="secondary fill">{lead}</span>
       <button type="button" className="button quiet" onClick={() => model.openFeedback()}>
-        Send feedback…
+        Send feedback
       </button>
     </div>
   );

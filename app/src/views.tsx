@@ -1333,7 +1333,7 @@ function Settings() {
         <span className="label">Relay</span>
         <span className="mono select">{state.relay}</span>
         <span className="secondary">
-          Version {state.config?.version ?? "unknown"}. {model.relayHasSignIn ? "People sign in to make an account." : "Accounts are made without sign-in, so addresses are not verified."}
+          Version {state.config?.version ?? "unknown"}.{model.relayHasSignIn ? "" : " Accounts are made without sign-in, so addresses are not verified."}
         </span>
       </Card>
 
@@ -1365,7 +1365,7 @@ function Settings() {
                 {!status.analytics.on
                   ? `Modelhum sends no error reports, timings or log lines from ${here(platform)}.`
                   : status.analytics.sends
-                    ? "Modelhum sends error reports, timings and log lines to its makers, through Sentry in the United States."
+                    ? "To find and correct problems, Modelhum sends error reports, timings and log lines to its makers. They contain no message text, titles or email addresses. Your messages are always encrypted, and the makers of Modelhum cannot read them."
                     : `The modelhum client on ${here(platform)} has no address for Sentry, so it sends no error reports, timings or log lines.`}
               </span>
               <Switch label={`Send analytics from ${here(platform)}`} on={status.analytics.on} change={(on) => void model.setAnalytics(on)} />
@@ -1389,7 +1389,7 @@ function Settings() {
           </div>
           {state.resetting && <Spinner />}
           <button type="button" className="button quiet danger-text" disabled={state.resetting} onClick={() => setRestoring(true)}>
-            Restore…
+            Restore
           </button>
         </div>
       </Card>

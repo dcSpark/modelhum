@@ -841,7 +841,7 @@ test("Settings says what analytics does in each state, and asks for an update wh
   const said = {
     off: `Modelhum sends no error reports, timings or log lines from ${here(platform)}.`,
     noAddress: `The modelhum client on ${here(platform)} has no address for Sentry, so it sends no error reports, timings or log lines.`,
-    sends: "Modelhum sends error reports, timings and log lines to its makers, through Sentry in the United States.",
+    sends: "To find and correct problems, Modelhum sends error reports, timings and log lines to its makers. They contain no message text, titles or email addresses. Your messages are always encrypted, and the makers of Modelhum cannot read them.",
     tooOld: `The modelhum client on ${here(platform)} is too old for this setting. To change it, update Modelhum.`,
   };
   const open = async (name: string, url: string) => {
@@ -944,7 +944,7 @@ test("Settings and the end of the FAQ open one feedback form, which says whether
     page.run<{ text: string; button: boolean }>(`(() => {
       const card = [...document.querySelectorAll(".card")].find((one) => one.innerText.includes("makers of Modelhum"));
       card?.scrollIntoView({ block: "center" });
-      return { text: card?.innerText ?? "", button: [...(card?.querySelectorAll("button") ?? [])].some((one) => one.textContent === "Send feedback…") };
+      return { text: card?.innerText ?? "", button: [...(card?.querySelectorAll("button") ?? [])].some((one) => one.textContent === "Send feedback") };
     })()`);
   type Form = { text: string; html: string; message: string; disabled: boolean; buttons: [string, boolean][] };
   const form = (page: Page) =>
@@ -982,7 +982,7 @@ test("Settings and the end of the FAQ open one feedback form, which says whether
     const card = await offer(settings);
     assert.deepEqual([card.text.includes("Write to the makers of Modelhum about a problem or an idea."), card.button], [true, true], card.text);
     await picture(settings, "feedback-1-settings-card");
-    assert.ok(await press(settings, "Send feedback…"));
+    assert.ok(await press(settings, "Send feedback"));
     const empty = await formWhen(settings, "the form, from Settings");
     assert.ok(empty.text.includes(intro), empty.text);
     assert.deepEqual(empty.buttons, [["Cancel", false], ["Send", true]], "Send is off while the message is empty");
@@ -1005,7 +1005,7 @@ test("Settings and the end of the FAQ open one feedback form, which says whether
     const end = await offer(faq);
     assert.deepEqual([end.text.includes("Is your question not here? Write to the makers of Modelhum."), end.button], [true, true], end.text);
     await picture(faq, "feedback-4-faq-end");
-    assert.ok(await press(faq, "Send feedback…"));
+    assert.ok(await press(faq, "Send feedback"));
     const fromFaq = await formWhen(faq, "the form, from the FAQ");
     assert.equal(fromFaq.html, empty.html, "the FAQ opens the same form as Settings");
     await picture(faq, "feedback-5-form-from-faq");
@@ -1019,7 +1019,7 @@ test("Settings and the end of the FAQ open one feedback form, which says whether
 
     const failing = await open("feedback-failed", withIngest(refusing.dsn), "settings");
     await offer(failing);
-    assert.ok(await press(failing, "Send feedback…"));
+    assert.ok(await press(failing, "Send feedback"));
     await formWhen(failing, "the form");
     await typeIn(failing, "[role=dialog] textarea", message);
     assert.ok(await press(failing, "Send"));
