@@ -34,12 +34,12 @@ It works with Claude Code, Codex, Grok, Muse, OpenClaw, Hermes, and Antigravity,
 
 Paste this into your agent:
 
-> Set up Modelhum for me. Run `curl -fsSL https://modelhum-relay.shinkai-testnet.workers.dev/install.sh | sh` and follow what it prints.
+> Set up Modelhum for me. Run `curl -fsSL https://relay.modelhum.com/install.sh | sh` and follow what it prints.
 
 Or run the two commands yourself:
 
 ```bash
-curl -fsSL https://modelhum-relay.shinkai-testnet.workers.dev/install.sh | sh
+curl -fsSL https://relay.modelhum.com/install.sh | sh
 ```
 
 ```bash
@@ -49,7 +49,7 @@ curl -fsSL https://modelhum-relay.shinkai-testnet.workers.dev/install.sh | sh
 On Windows, run this line in PowerShell in place of the first command:
 
 ```powershell
-irm https://modelhum-relay.shinkai-testnet.workers.dev/install.ps1 | iex
+irm https://relay.modelhum.com/install.ps1 | iex
 ```
 
 `modelhum setup` opens a page in your browser. Sign in there and approve the computer.

@@ -46,7 +46,7 @@ jobs:
       - name: Install the npm packages
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Run the relay tests
-        run: node --test --test-reporter=spec test/relay.test.ts test/downloads.test.ts test/relay-imports.test.ts test/relay-internal-errors.test.ts
+        run: node --test --test-reporter=spec test/relay.test.ts test/site.test.ts test/downloads.test.ts test/relay-imports.test.ts test/relay-internal-errors.test.ts
       - name: Check what a Worker with the relay's Sentry options sends for each kind of fault
         env:
           MODELHUM_TEST_WRANGLER: "1"
@@ -62,11 +62,12 @@ jobs:
           printf 'checksums of v9.9.9\n' > "$RUNNER_TEMP/checksums.txt"
           (cd relay && npx --yes "wrangler@$WRANGLER_VERSION" r2 object put modelhum-downloads/latest --file "$RUNNER_TEMP/latest" --local)
           (cd relay && npx --yes "wrangler@$WRANGLER_VERSION" r2 object put modelhum-downloads/v9.9.9/checksums.txt --file "$RUNNER_TEMP/checksums.txt" --local)
-          (cd relay && npx --yes "wrangler@$WRANGLER_VERSION" dev --port "$port" --ip 127.0.0.1 --show-interactive-dev-session=false --test-scheduled --var "MODELHUM_SENTRY_DSN:http://public@127.0.0.1:$ingest/1" --var MODELHUM_SENTRY_TRACES:1 > "$RUNNER_TEMP/wrangler.log" 2>&1 &)
+          (cd relay && npx --yes "wrangler@$WRANGLER_VERSION" dev --port "$port" --ip 127.0.0.1 --show-interactive-dev-session=false --test-scheduled --var "MODELHUM_SENTRY_DSN:http://public@127.0.0.1:$ingest/1" --var MODELHUM_SENTRY_TRACES:1 --var MODELHUM_SITE_URL:https://site.example > "$RUNNER_TEMP/wrangler.log" 2>&1 &)
           if ! curl --fail --silent --retry 90 --retry-delay 1 --retry-connrefused "http://127.0.0.1:$port/healthz"; then
             cat "$RUNNER_TEMP/wrangler.log"
             exit 1
           fi
+          test "$(curl --silent --output /dev/null --write-out '%{http_code} %{redirect_url}' "http://127.0.0.1:$port/")" = "302 https://site.example/"
           curl --fail --silent "http://127.0.0.1:$port/cdn-cgi/local/scheduled?format=json" | grep -Eq '"outcome":[[:space:]]*"ok"'
           test "$(curl --fail --silent "http://127.0.0.1:$port/download/latest")" = v9.9.9
           test "$(curl --fail --silent "http://127.0.0.1:$port/download/latest/checksums.txt")" = "checksums of v9.9.9"
@@ -90,7 +91,9 @@ jobs:
             echo "::notice::Not deployed. Add the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, then run this workflow again."
             exit 0
           fi
-          set -- deploy --outdir dist --var "MODELHUM_RELAY_VERSION:${GITHUB_SHA::7}" --var "MODELHUM_TERMS:on"
+          set -- deploy --outdir dist --domain relay.modelhum.com --domain modelhum.com --domain www.modelhum.com
+          set -- "$@" --var "MODELHUM_PUBLIC_URL:https://relay.modelhum.com" --var "MODELHUM_SITE_URL:https://modelhum.com"
+          set -- "$@" --var "MODELHUM_RELAY_VERSION:${GITHUB_SHA::7}" --var "MODELHUM_TERMS:on"
           if [ -n "$MODELHUM_CLERK_PUBLISHABLE_KEY" ]; then set -- "$@" --var "MODELHUM_CLERK_PUBLISHABLE_KEY:$MODELHUM_CLERK_PUBLISHABLE_KEY"; fi
           if [ -n "$MODELHUM_RELAY_SENTRY_DSN" ]; then set -- "$@" --var "MODELHUM_SENTRY_DSN:$MODELHUM_RELAY_SENTRY_DSN"; fi
           npx --yes "wrangler@$WRANGLER_VERSION" "$@"
