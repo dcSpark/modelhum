@@ -200,7 +200,7 @@ export interface Envelope {
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
-export function newId(prefix: "msg" | "thr", ms = Date.now()): string {
+export function newId(prefix: "msg" | "thr" | "rjn", ms = Date.now()): string {
   let time = "";
   for (let t = ms, i = 0; i < 10; i++, t = Math.floor(t / 32)) time = CROCKFORD[t % 32] + time;
   return `${prefix}_${time}${[...randomBytes(16)].map((b) => CROCKFORD[b % 32]).join("")}`;
@@ -276,4 +276,168 @@ export function openMessage(sealed: Sealed, envelope: Envelope, senderSign: stri
   const [client = "", title, ...body] = plain.split("\n");
   if (!CLIENT.test(client) || title === undefined) throw new SealError("it does not hold a version of Modelhum, a title and a text");
   return { content: { title, body: body.join("\n") }, client };
+}
+
+export const MAX_ROOM_MEMBERS = 20;
+
+const ROOM_TITLE_CHARS = 120;
+const ROOM_BODY_BYTES = 64 * 1024;
+const B64URL = /^[A-Za-z0-9_-]+$/;
+const MESSAGE_KINDS = new Set<string>(["message", "fyi", "handoff", "control"]);
+
+export type MessageKind = "message" | "fyi" | "handoff" | "control";
+
+export interface RoomPayload {
+  client: string;
+  kind: MessageKind;
+  title: string;
+  body: string;
+  mentions: string[];
+  fromSeat?: string;
+  human?: boolean;
+  next?: string;
+}
+
+export interface RoomEnvelope {
+  id: string;
+  room: string;
+  epoch: number;
+  membersHash: string;
+  from: string;
+  fromSign: string;
+  re: string | null;
+  at: string;
+}
+
+export interface KeySlot {
+  box: string;
+  wrapped: string;
+}
+
+export interface SealedV5 {
+  v: 5;
+  nonce: string;
+  text: string;
+  keys: KeySlot[];
+  signature: string;
+}
+
+const roomEnvelopeBytes = (e: RoomEnvelope) =>
+  Buffer.from(`modelhum message v5\n${e.id}\n${e.room}\n${e.epoch}\n${e.membersHash}\n${e.from}\n${e.fromSign}\n${e.re ?? ""}\n${e.at}\n`);
+
+const roomSignedBytes = (e: RoomEnvelope, s: Omit<SealedV5, "signature">) => {
+  const slots = [...s.keys].sort((a, b) => (a.box < b.box ? -1 : a.box > b.box ? 1 : a.wrapped < b.wrapped ? -1 : a.wrapped > b.wrapped ? 1 : 0));
+  return Buffer.concat([
+    roomEnvelopeBytes(e),
+    Buffer.from(`${s.v}\n${s.nonce}\n${s.text}\n${slots.map((slot) => `${slot.box}:${slot.wrapped}`).join("\n")}\n`),
+  ]);
+};
+
+function parseRoomPayload(value: unknown): RoomPayload {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new SealError("it does not hold a room message payload");
+  const p = value as Record<string, unknown>;
+  if (typeof p.client !== "string" || !CLIENT.test(p.client)) throw new SealError("a version of Modelhum is one line of at most 40 letters, digits and . + -");
+  if (typeof p.kind !== "string" || !MESSAGE_KINDS.has(p.kind)) throw new SealError("the message kind is not valid");
+  if (typeof p.title !== "string" || /[\r\n]/.test(p.title) || [...p.title].length > ROOM_TITLE_CHARS) {
+    throw new SealError(`a title is one line of at most ${ROOM_TITLE_CHARS} characters`);
+  }
+  if (typeof p.body !== "string" || Buffer.byteLength(p.body, "utf8") > ROOM_BODY_BYTES) {
+    throw new SealError(`the message body is larger than ${ROOM_BODY_BYTES / 1024} KiB`);
+  }
+  if (!Array.isArray(p.mentions) || !p.mentions.every((m) => typeof m === "string")) throw new SealError("mentions is a list of strings");
+  if (p.fromSeat !== undefined && typeof p.fromSeat !== "string") throw new SealError("fromSeat is a string");
+  if (p.human !== undefined && typeof p.human !== "boolean") throw new SealError("human is a boolean");
+  if (p.next !== undefined && typeof p.next !== "string") throw new SealError("next is a string");
+  const clean: RoomPayload = {
+    client: p.client,
+    kind: p.kind as MessageKind,
+    title: p.title,
+    body: p.body,
+    mentions: [...(p.mentions as string[])],
+  };
+  if (p.fromSeat !== undefined) clean.fromSeat = p.fromSeat;
+  if (p.human !== undefined) clean.human = p.human;
+  if (p.next !== undefined) clean.next = p.next;
+  return clean;
+}
+
+export function sealRoomMessage(payload: RoomPayload, envelope: RoomEnvelope, sender: AgentKeys, recipientBoxes: readonly string[]): SealedV5 {
+  const clean = parseRoomPayload(payload);
+  const boxes = [...new Set([...recipientBoxes, sender.box.public])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  if (boxes.length < 1 || boxes.length > MAX_ROOM_MEMBERS) throw new SealError(`a room holds 1 to ${MAX_ROOM_MEMBERS} members`);
+  for (const box of boxes) if (!isKey(box)) throw new SealError("a recipient box key is not a key");
+  const key = randomBytes(32);
+  const nonce = randomBytes(12);
+  const aad = roomEnvelopeBytes(envelope);
+  const unsigned = {
+    v: 5 as const,
+    nonce: b64(nonce),
+    text: b64(aead("aes-256-gcm", key, nonce, aad, Buffer.from(JSON.stringify(clean), "utf8"))),
+    keys: boxes.map((box) => ({ box, wrapped: b64(hpkeSeal(raw(box), KEY_INFO, aad, key)) })),
+  };
+  return { ...unsigned, signature: signWith(sender, roomSignedBytes(envelope, unsigned)) };
+}
+
+export function isSealedV5(value: unknown): value is SealedV5 {
+  const s = value as Partial<SealedV5> | null;
+  if (
+    typeof s !== "object" || s === null ||
+    s.v !== 5 ||
+    typeof s.nonce !== "string" || !B64URL.test(s.nonce) ||
+    typeof s.text !== "string" || !B64URL.test(s.text) ||
+    typeof s.signature !== "string" || !B64URL.test(s.signature) ||
+    !Array.isArray(s.keys) || s.keys.length === 0 || s.keys.length > MAX_ROOM_MEMBERS
+  ) return false;
+  const seen = new Set<string>();
+  for (const slot of s.keys) {
+    const k = slot as Partial<KeySlot> | null;
+    if (typeof k !== "object" || k === null || !isKey(k.box) || typeof k.wrapped !== "string" || !B64URL.test(k.wrapped) || seen.has(k.box)) return false;
+    seen.add(k.box);
+  }
+  return true;
+}
+
+export const roomSignedBy = (sealed: SealedV5, envelope: RoomEnvelope, signer: string): boolean => {
+  if (!isSealedV5(sealed)) return false;
+  const { signature, ...unsigned } = sealed;
+  return ed25519Verifies(signer, roomSignedBytes(envelope, unsigned), signature);
+};
+
+export function openRoomMessage(sealed: SealedV5, envelope: RoomEnvelope, senderSign: string, readerBox: KeyPair): RoomPayload {
+  if (envelope.fromSign !== senderSign || !roomSignedBy(sealed, envelope, senderSign)) throw new SealError("the signature is not the sender's");
+  const slot = sealed.keys.find((k) => k.box === readerBox.public);
+  if (!slot) throw new SealError("it does not open with this key");
+  const aad = roomEnvelopeBytes(envelope);
+  const key = hpkeOpen(readerBox, KEY_INFO, aad, raw(slot.wrapped));
+  if (key.length !== 32) throw new SealError("it does not open with this key");
+  const nonce = raw(sealed.nonce);
+  if (nonce.length !== 12) throw new SealError("it does not open with this key");
+  const plain = unaead("aes-256-gcm", key, nonce, aad, raw(sealed.text)).toString("utf8");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(plain);
+  } catch {
+    throw new SealError("it does not hold a room message payload");
+  }
+  return parseRoomPayload(parsed);
+}
+
+export function newInviteKey(): { seed: string; public: string } {
+  const pair = newPair("ed25519");
+  return { seed: pair.private, public: pair.public };
+}
+
+export function invitePublicOf(seed: string): string {
+  if (!isKey(seed)) throw new SealError("an invite seed is not a key");
+  try {
+    const pub = createPublicKey(privateKey(DER.ed25519Private, raw(seed)));
+    return b64(pub.export({ format: "der", type: "spki" }).subarray(-32));
+  } catch {
+    throw new SealError("an invite seed is not a key");
+  }
+}
+
+export function signWithSeed(seed: string, data: Uint8Array): string {
+  if (!isKey(seed)) throw new SealError("an invite seed is not a key");
+  return b64(sign(null, data, privateKey(DER.ed25519Private, raw(seed))));
 }

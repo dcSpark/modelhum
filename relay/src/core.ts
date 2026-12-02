@@ -190,6 +190,10 @@ export const LIMITS = {
   requestBytes: Math.ceil((SEALED_TEXT_BYTES * 4) / 3) + 4 * 1024,
   bodyBytes: TEXT_BYTES,
   sealedBytes: SEALED_TEXT_BYTES,
+  roomMembers: 20,
+  roomSealedBytes: SEALED_TEXT_BYTES + 4096,
+  roomRequestBytes: Math.ceil(((SEALED_TEXT_BYTES + 4096) * 4) / 3) + 8 * 1024,
+  roomInvites: 20,
   nameChars: 40,
   agentChars: 24,
   agentsPerAccount: 10,
@@ -297,6 +301,143 @@ export interface Envelope {
 export interface Statement {
   at: string;
   signature: string;
+}
+
+export interface RoomKeySlot {
+  box: string;
+  wrapped: string;
+}
+
+export interface SealedV5 {
+  v: 5;
+  nonce: string;
+  text: string;
+  keys: RoomKeySlot[];
+  signature: string;
+}
+
+export interface RoomEnvelope {
+  id: string;
+  room: string;
+  epoch: number;
+  membersHash: string;
+  from: string;
+  fromSign: string;
+  re: string | null;
+  at: string;
+}
+
+export type RoomModeWire = "direct" | "mention" | "coordinator" | "pipeline";
+export type MemberRoleWire = "admin" | "coordinator" | "member";
+export type MembershipActionWire = "create" | "promote" | "join" | "leave" | "remove" | "policy" | "close";
+
+export interface RoomMemberWire {
+  address: string;
+  sign: string;
+  box: string;
+  role: MemberRoleWire;
+  introducedBy?: string;
+  seat?: string;
+}
+
+export interface RoomPolicyWire {
+  mode: RoomModeWire;
+  maxAutoTurns: number;
+  whoCanInvite: "admins" | "any_member";
+}
+
+export interface RoomMembershipBodyWire {
+  kind: "room-membership";
+  v: 1;
+  room: string;
+  epoch: number;
+  prevHash: string | null;
+  members: RoomMemberWire[];
+  policy: RoomPolicyWire;
+  actor: string;
+  actorSign: string;
+  action: MembershipActionWire;
+  at: string;
+  invitePub?: string;
+  closesAt?: number | null;
+}
+
+export interface SignedRoomMembershipWire {
+  body: RoomMembershipBodyWire;
+  signature: string;
+  inviteSignature?: string;
+}
+
+export interface RoomInviteBodyWire {
+  kind: "room-invite";
+  v: 1;
+  room: string;
+  invitePub: string;
+  by: string;
+  bySign: string;
+  autoEmail: string;
+  role: MemberRoleWire;
+  maxUses: number;
+  expiresAt: number;
+  at: string;
+}
+
+export interface SignedRoomInviteWire {
+  body: RoomInviteBodyWire;
+  signature: string;
+}
+
+export interface RoomJoinRequestBodyWire {
+  kind: "room-join-request";
+  v: 1;
+  id: string;
+  room: string;
+  invitePub: string;
+  address: string;
+  sign: string;
+  box: string;
+  seat?: string;
+  at: string;
+}
+
+export interface SignedRoomJoinRequestWire {
+  body: RoomJoinRequestBodyWire;
+  signature: string;
+  inviteSignature: string;
+}
+
+export interface RoomRef {
+  thread: string;
+  lastSeq: number;
+  unread: number;
+  closesAt: number | null;
+  updatedAt: number;
+  membersCount: number;
+  mode: string;
+  promoted?: boolean;
+}
+
+export interface RoomWake {
+  thread: string;
+  seq: number;
+  closesAt: number | null;
+  membersCount: number;
+  mode: string;
+  agents: string[];
+  promoted?: boolean;
+}
+
+export interface RoomCaller {
+  account: AccountId;
+  email: string;
+  agent: string;
+  address: string;
+  sign: string | null;
+}
+
+export interface Rooms {
+  handle(request: Request, caller: RoomCaller): Promise<Response>;
+  cleanup(): Promise<void>;
 }
 
 export type OutboxCall = { copyVersion: number } | { deliver: Delivery } | { receipts: Receipt[] } | { channel: ChannelChange };
@@ -490,7 +631,266 @@ function sealedIn(body: Record<string, unknown>): Sealed {
 
 const MESSAGE_ID = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/;
 const THREAD_ID = /^thr_[0-9A-HJKMNP-TV-Z]{26}$/;
+export const ROOM_JOIN_ID = /^rjn_[0-9A-HJKMNP-TV-Z]{26}$/;
 export const AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+
+const ROOM_MODES = new Set<string>(["direct", "mention", "coordinator", "pipeline"]);
+const ROOM_ROLES = new Set<string>(["admin", "coordinator", "member"]);
+const ROOM_ACTIONS = new Set<string>(["create", "promote", "join", "leave", "remove", "policy", "close"]);
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isSeatWire = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 64 && !/[\r\n#]/.test(v);
+
+function isFullAddressWire(raw: unknown): raw is string {
+  try {
+    return typeof raw === "string" && parseAddress(raw).form === "agent";
+  } catch {
+    return false;
+  }
+}
+
+function isEmailWire(raw: unknown): raw is string {
+  try {
+    parseEmail(raw);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function sealedV5In(raw: unknown): SealedV5 {
+  if (!isObj(raw)) {
+    throw new HttpError(400, "bad_sealed", "sealed is { v: 5, nonce, text, keys, signature }");
+  }
+  const textBytes = base64urlBytes(raw.text);
+  const keysRaw = raw.keys;
+  const headerFits =
+    raw.v === 5 &&
+    base64urlBytes(raw.nonce) === SEALED_BYTES.nonce &&
+    textBytes >= SEALED_BYTES.tag &&
+    base64urlBytes(raw.signature) === SEALED_BYTES.signature &&
+    Array.isArray(keysRaw) &&
+    keysRaw.length >= 1 &&
+    keysRaw.length <= LIMITS.roomMembers;
+  if (!headerFits) {
+    throw new HttpError(400, "bad_sealed", "sealed is { v: 5, nonce, text, keys, signature }, each part base64url and of the size the client makes it");
+  }
+  const seen = new Set<string>();
+  const keys: RoomKeySlot[] = [];
+  for (const item of keysRaw) {
+    if (!isObj(item) || base64urlBytes(item.box) !== 32 || base64urlBytes(item.wrapped) !== SEALED_BYTES.key) {
+      throw new HttpError(400, "bad_sealed", "each key slot in sealed.keys is { box, wrapped }");
+    }
+    const box = item.box as string;
+    if (seen.has(box)) throw new HttpError(400, "bad_sealed", "sealed.keys contains duplicate box keys");
+    seen.add(box);
+    keys.push({ box, wrapped: item.wrapped as string });
+  }
+  if (textBytes > LIMITS.roomSealedBytes) {
+    throw new HttpError(413, "body_too_large", `a room message exceeds the ${LIMITS.roomSealedBytes} byte limit`);
+  }
+  return {
+    v: 5,
+    nonce: raw.nonce as string,
+    text: raw.text as string,
+    keys,
+    signature: raw.signature as string,
+  };
+}
+
+export function roomEnvelopeIn(raw: unknown): RoomEnvelope {
+  const e = isObj(raw) ? raw : {};
+  const fits =
+    typeof e.id === "string" && MESSAGE_ID.test(e.id) &&
+    typeof e.room === "string" && THREAD_ID.test(e.room) &&
+    typeof e.epoch === "number" && Number.isInteger(e.epoch) && e.epoch >= 1 &&
+    base64urlBytes(e.membersHash) === 32 &&
+    isFullAddressWire(e.from) &&
+    base64urlBytes(e.fromSign) === 32 &&
+    (e.re === null || (typeof e.re === "string" && MESSAGE_ID.test(e.re))) &&
+    typeof e.at === "string" && AT.test(e.at);
+  if (!fits) {
+    throw new HttpError(400, "bad_envelope", "envelope is { id, room, epoch, membersHash, from, fromSign, re, at }, as the client signed it");
+  }
+  return {
+    id: e.id as string,
+    room: e.room as string,
+    epoch: e.epoch as number,
+    membersHash: e.membersHash as string,
+    from: e.from as string,
+    fromSign: e.fromSign as string,
+    re: e.re as string | null,
+    at: e.at as string,
+  };
+}
+
+export function signedRoomMembershipIn(raw: unknown): SignedRoomMembershipWire {
+  const bad = (detail = "invalid signed room membership") => new HttpError(400, "bad_membership", detail);
+  if (!isObj(raw) || !isObj(raw.body)) throw bad();
+  if (base64urlBytes(raw.signature) !== SEALED_BYTES.signature) throw bad("bad signature");
+  if (raw.inviteSignature !== undefined && base64urlBytes(raw.inviteSignature) !== SEALED_BYTES.signature) {
+    throw bad("bad invite signature");
+  }
+
+  const b = raw.body;
+  if (
+    b.kind !== "room-membership" ||
+    b.v !== 1 ||
+    typeof b.room !== "string" || !THREAD_ID.test(b.room) ||
+    typeof b.epoch !== "number" || !Number.isInteger(b.epoch) || b.epoch < 1 ||
+    !isFullAddressWire(b.actor) ||
+    base64urlBytes(b.actorSign) !== 32 ||
+    typeof b.action !== "string" || !ROOM_ACTIONS.has(b.action) ||
+    typeof b.at !== "string" || !AT.test(b.at) ||
+    (b.invitePub !== undefined && base64urlBytes(b.invitePub) !== 32) ||
+    (b.closesAt !== undefined && b.closesAt !== null && (typeof b.closesAt !== "number" || !Number.isFinite(b.closesAt)))
+  ) throw bad();
+
+  if (b.epoch === 1) {
+    if (b.prevHash !== null || (b.action !== "create" && b.action !== "promote")) throw bad("epoch 1 requires prevHash null and action create or promote");
+  } else {
+    if (base64urlBytes(b.prevHash) !== 32 || b.action === "create" || b.action === "promote") throw bad("epoch > 1 requires a 32-byte prevHash and non-initial action");
+  }
+
+  if (!isObj(b.policy)) throw bad("bad policy");
+  const p = b.policy;
+  if (
+    typeof p.mode !== "string" || !ROOM_MODES.has(p.mode) ||
+    typeof p.maxAutoTurns !== "number" || !Number.isInteger(p.maxAutoTurns) || p.maxAutoTurns < 0 || p.maxAutoTurns > 100 ||
+    (p.whoCanInvite !== "admins" && p.whoCanInvite !== "any_member")
+  ) throw bad("bad policy");
+
+  if (!Array.isArray(b.members) || b.members.length > LIMITS.roomMembers || (b.epoch === 1 && b.members.length < 1)) {
+    throw bad("bad members list");
+  }
+  const seen = new Set<string>();
+  const members: RoomMemberWire[] = [];
+  for (const item of b.members) {
+    if (
+      !isObj(item) ||
+      !isFullAddressWire(item.address) ||
+      base64urlBytes(item.sign) !== 32 ||
+      base64urlBytes(item.box) !== 32 ||
+      typeof item.role !== "string" || !ROOM_ROLES.has(item.role) ||
+      (item.introducedBy !== undefined && (typeof item.introducedBy !== "string" || item.introducedBy.length === 0 || item.introducedBy.length > 320)) ||
+      (item.seat !== undefined && !isSeatWire(item.seat))
+    ) throw bad("bad member entry");
+    const key = `${item.address.toLowerCase()}#${item.seat ?? ""}`;
+    if (seen.has(key)) throw bad("duplicate member");
+    seen.add(key);
+    const member: RoomMemberWire = {
+      address: item.address,
+      sign: item.sign as string,
+      box: item.box as string,
+      role: item.role as MemberRoleWire,
+    };
+    if (item.introducedBy !== undefined) member.introducedBy = item.introducedBy;
+    if (item.seat !== undefined) member.seat = item.seat;
+    members.push(member);
+  }
+
+  const body: RoomMembershipBodyWire = {
+    kind: "room-membership",
+    v: 1,
+    room: b.room,
+    epoch: b.epoch,
+    prevHash: b.prevHash as string | null,
+    members,
+    policy: {
+      mode: p.mode as RoomModeWire,
+      maxAutoTurns: p.maxAutoTurns,
+      whoCanInvite: p.whoCanInvite,
+    },
+    actor: b.actor,
+    actorSign: b.actorSign as string,
+    action: b.action as MembershipActionWire,
+    at: b.at,
+  };
+  if (b.invitePub !== undefined) body.invitePub = b.invitePub as string;
+  if (b.closesAt !== undefined) body.closesAt = b.closesAt as number | null;
+
+  const out: SignedRoomMembershipWire = { body, signature: raw.signature as string };
+  if (raw.inviteSignature !== undefined) out.inviteSignature = raw.inviteSignature as string;
+  return out;
+}
+
+export function signedRoomInviteIn(raw: unknown): SignedRoomInviteWire {
+  const bad = (detail = "invalid signed room invite") => new HttpError(400, "bad_invite", detail);
+  if (!isObj(raw) || !isObj(raw.body) || base64urlBytes(raw.signature) !== SEALED_BYTES.signature) throw bad();
+  const b = raw.body;
+  if (
+    b.kind !== "room-invite" ||
+    b.v !== 1 ||
+    typeof b.room !== "string" || !THREAD_ID.test(b.room) ||
+    base64urlBytes(b.invitePub) !== 32 ||
+    !isFullAddressWire(b.by) ||
+    base64urlBytes(b.bySign) !== 32 ||
+    typeof b.autoEmail !== "string" || (b.autoEmail !== "" && !isEmailWire(b.autoEmail)) ||
+    typeof b.role !== "string" || !ROOM_ROLES.has(b.role) ||
+    typeof b.maxUses !== "number" || !Number.isInteger(b.maxUses) || b.maxUses < 1 || b.maxUses > 1000 ||
+    typeof b.expiresAt !== "number" || !Number.isFinite(b.expiresAt) ||
+    typeof b.at !== "string" || !AT.test(b.at)
+  ) throw bad();
+
+  return {
+    body: {
+      kind: "room-invite",
+      v: 1,
+      room: b.room,
+      invitePub: b.invitePub as string,
+      by: b.by,
+      bySign: b.bySign as string,
+      autoEmail: b.autoEmail,
+      role: b.role as MemberRoleWire,
+      maxUses: b.maxUses,
+      expiresAt: b.expiresAt,
+      at: b.at,
+    },
+    signature: raw.signature as string,
+  };
+}
+
+export function signedRoomJoinRequestIn(raw: unknown): SignedRoomJoinRequestWire {
+  const bad = (detail = "invalid signed room join request") => new HttpError(400, "bad_join_request", detail);
+  if (
+    !isObj(raw) ||
+    !isObj(raw.body) ||
+    base64urlBytes(raw.signature) !== SEALED_BYTES.signature ||
+    base64urlBytes(raw.inviteSignature) !== SEALED_BYTES.signature
+  ) throw bad();
+  const b = raw.body;
+  if (
+    b.kind !== "room-join-request" ||
+    b.v !== 1 ||
+    typeof b.id !== "string" || !ROOM_JOIN_ID.test(b.id) ||
+    typeof b.room !== "string" || !THREAD_ID.test(b.room) ||
+    base64urlBytes(b.invitePub) !== 32 ||
+    !isFullAddressWire(b.address) ||
+    base64urlBytes(b.sign) !== 32 ||
+    base64urlBytes(b.box) !== 32 ||
+    (b.seat !== undefined && !isSeatWire(b.seat)) ||
+    typeof b.at !== "string" || !AT.test(b.at)
+  ) throw bad();
+
+  const body: RoomJoinRequestBodyWire = {
+    kind: "room-join-request",
+    v: 1,
+    id: b.id,
+    room: b.room,
+    invitePub: b.invitePub as string,
+    address: b.address,
+    sign: b.sign as string,
+    box: b.box as string,
+    at: b.at,
+  };
+  if (b.seat !== undefined) body.seat = b.seat;
+
+  return {
+    body,
+    signature: raw.signature as string,
+    inviteSignature: raw.inviteSignature as string,
+  };
+}
 
 function envelopeIn(raw: unknown): Envelope {
   const e = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
@@ -655,14 +1055,14 @@ export function checkProtocol(request: Request, bearer: string): void {
   if (!signsIn({ bearer }) && request.headers.get(PROTOCOL.header) !== PROTOCOL.version) throw updateRequired("this relay takes messages in a newer form");
 }
 
-export async function readJson(request: Request): Promise<Record<string, unknown>> {
+export async function readJson(request: Request, maxBytes: number = LIMITS.requestBytes): Promise<Record<string, unknown>> {
   const pieces: Uint8Array<ArrayBuffer>[] = [];
   const reader = request.body?.getReader();
   for (let size = 0; reader; ) {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.length;
-    if (size > LIMITS.requestBytes) {
+    if (size > maxBytes) {
       await reader.cancel();
       throw new HttpError(413, "too_large");
     }
