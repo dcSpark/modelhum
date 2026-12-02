@@ -61,7 +61,7 @@ export type LocalRelay = Edge & Pick<Parts, "cleanup" | "waiting" | "watchers">;
 
 export function localRelay(options: RelayOptions): LocalRelay {
   const parts = createParts(options);
-  return { ...createEdge(parts.directory, parts.mailboxes), cleanup: parts.cleanup, waiting: parts.waiting, watchers: parts.watchers };
+  return { ...createEdge(parts.directory, parts.mailboxes, parts.rooms), cleanup: parts.cleanup, waiting: parts.waiting, watchers: parts.watchers };
 }
 
 function requestOf(req: IncomingMessage, init: { body?: Uint8Array<ArrayBuffer>; signal?: AbortSignal } = {}): Request {
@@ -80,11 +80,12 @@ export function serve(options: RelayOptions, files?: FileStore): { server: Serve
     const gone = new AbortController();
     res.on("close", () => gone.abort());
     try {
+      const maxBytes = (req.url ?? "").startsWith("/v1/rooms") ? LIMITS.roomRequestBytes : LIMITS.requestBytes;
       const chunks: Buffer[] = [];
       let size = 0;
       for await (const chunk of req) {
         size += (chunk as Buffer).length;
-        if (size > LIMITS.requestBytes) {
+        if (size > maxBytes) {
           res.writeHead(413, { "content-type": "application/json" }).end(JSON.stringify({ error: "too_large" }));
           return;
         }

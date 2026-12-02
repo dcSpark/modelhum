@@ -143,6 +143,9 @@ export interface Mailbox {
   handle(request: Request, tokenHash: string): Promise<Response>;
   /** Whether the token is one of this account's agents in its copy, which decides for the edge (rule S-5). */
   knows(tokenHash: string): Promise<boolean>;
+  callerOf(tokenHash: string): Promise<RoomCaller | null>;
+  roomWake(wake: RoomWake): Promise<void>;
+  roomRead(thread: string, agent: string, readSeq: number): Promise<void>;
   /** An agent's socket. Only a host's upgrade path asks for one (rule S-12). */
   watch(request: Request, tokenHash: string): Promise<Response>;
   send(tokenHash: string, outgoing: Outgoing): Promise<Reply>;
@@ -181,6 +184,10 @@ export interface Directory {
   /** Chooses a mailbox and checks nothing (rule S-5). */
   whose(tokenHash: string): Promise<AccountId | null>;
   handle(request: Request, from?: string): Promise<Response>;
+}
+
+export interface RoomDirectory {
+  accountOfEmail(email: string): Promise<AccountId | null>;
 }
 
 const TEXT_BYTES = 64 * 1024;
@@ -238,11 +245,13 @@ export class HttpError extends Error {
   readonly status: number;
   readonly code: string;
   readonly detail: string;
-  constructor(status: number, code: string, detail = "") {
+  readonly extra?: Record<string, unknown>;
+  constructor(status: number, code: string, detail = "", extra?: Record<string, unknown>) {
     super(code);
     this.status = status;
     this.code = code;
     this.detail = detail;
+    this.extra = extra;
   }
 }
 
@@ -415,6 +424,7 @@ export interface RoomRef {
   membersCount: number;
   mode: string;
   promoted?: boolean;
+  pendingJoins?: number;
 }
 
 export interface RoomWake {
@@ -424,7 +434,11 @@ export interface RoomWake {
   membersCount: number;
   mode: string;
   agents: string[];
+  admins?: string[];
   promoted?: boolean;
+  pendingJoins?: number;
+  latestJoin?: string | null;
+  readBy?: { agent: string; seq: number };
 }
 
 export interface RoomCaller {
@@ -435,9 +449,82 @@ export interface RoomCaller {
   sign: string | null;
 }
 
-export interface Rooms {
+export type RoomEventWire =
+  | {
+      seq: number;
+      kind: "membership";
+      epoch: number;
+      at: number;
+      membership: SignedRoomMembershipWire;
+    }
+  | {
+      seq: number;
+      kind: "message";
+      epoch: number;
+      id: string;
+      at: number;
+      envelope: RoomEnvelope;
+      sealed: SealedV5;
+    };
+
+export interface RoomJoinView extends SignedRoomJoinRequestWire {
+  id: string;
+  room: string;
+  state: "waiting" | "approved" | "declined";
+  createdAt: number;
+}
+
+export interface Room {
   handle(request: Request, caller: RoomCaller): Promise<Response>;
   cleanup(): Promise<void>;
+}
+
+export interface Rooms {
+  of(roomId: string): Room;
+}
+
+export interface RoomStore {
+  rooms: Rooms;
+  roomIds(): string[];
+  cleanupDue(roomId: string): number | null;
+}
+
+export const ROOM_ROUTES =
+  /^(?:POST \/v1\/rooms|GET \/v1\/rooms\/[A-Za-z0-9_]+(?:\/(?:joins|events))?|POST \/v1\/rooms\/[A-Za-z0-9_]+\/(?:invites|membership|joins|messages|read|joins\/[A-Za-z0-9_]+\/decline))$/;
+
+export type RoomRoute =
+  | { kind: "create" }
+  | { kind: "get"; room: string }
+  | { kind: "invites"; room: string }
+  | { kind: "membership"; room: string }
+  | { kind: "join"; room: string }
+  | { kind: "joins"; room: string }
+  | { kind: "decline"; room: string; reqId: string }
+  | { kind: "messages"; room: string }
+  | { kind: "events"; room: string }
+  | { kind: "read"; room: string };
+
+export function parseRoomRoute(method: string, path: string): RoomRoute | null {
+  if (method === "POST" && path === "/v1/rooms") return { kind: "create" };
+  if (!path.startsWith("/v1/rooms/")) return null;
+  const parts = path.slice("/v1/rooms/".length).split("/");
+  const room = parts[0];
+  if (!room || !/^[A-Za-z0-9_]+$/.test(room)) return null;
+  if (parts.length === 1 && method === "GET") return { kind: "get", room };
+  if (parts.length === 2) {
+    const sub = parts[1];
+    if (method === "POST" && sub === "invites") return { kind: "invites", room };
+    if (method === "POST" && sub === "membership") return { kind: "membership", room };
+    if (method === "POST" && sub === "joins") return { kind: "join", room };
+    if (method === "GET" && sub === "joins") return { kind: "joins", room };
+    if (method === "POST" && sub === "messages") return { kind: "messages", room };
+    if (method === "GET" && sub === "events") return { kind: "events", room };
+    if (method === "POST" && sub === "read") return { kind: "read", room };
+  }
+  if (parts.length === 4 && method === "POST" && parts[1] === "joins" && parts[3] === "decline" && /^[A-Za-z0-9_]+$/.test(parts[2]!)) {
+    return { kind: "decline", room, reqId: parts[2]! };
+  }
+  return null;
 }
 
 export type OutboxCall = { copyVersion: number } | { deliver: Delivery } | { receipts: Receipt[] } | { channel: ChannelChange };
@@ -565,6 +652,48 @@ export async function sha256Hex(text: string): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+export function fromBase64Url(text: string): Uint8Array<ArrayBuffer> {
+  const padded = text.replaceAll("-", "+").replaceAll("_", "/") + "=".repeat((4 - (text.length % 4)) % 4);
+  const plain = atob(padded);
+  const bytes = new Uint8Array(plain.length);
+  for (let i = 0; i < plain.length; i++) bytes[i] = plain.charCodeAt(i);
+  return bytes;
+}
+
+export function toBase64Url(bytes: Uint8Array): string {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+export async function sha256Base64Url(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return toBase64Url(new Uint8Array(digest));
+}
+
+export async function verifyEd25519(pubBase64Url: string, data: Uint8Array, sigBase64Url: string): Promise<boolean> {
+  if (base64urlBytes(pubBase64Url) !== 32 || base64urlBytes(sigBase64Url) !== 64) return false;
+  try {
+    const verifier = await crypto.subtle.importKey("raw", fromBase64Url(pubBase64Url), { name: "Ed25519" }, false, ["verify"]);
+    const bytes = new Uint8Array(data.byteLength);
+    bytes.set(data);
+    return await crypto.subtle.verify({ name: "Ed25519" }, verifier, fromBase64Url(sigBase64Url), bytes);
+  } catch {
+    return false;
+  }
+}
+
 const LOCAL = /^[A-Za-z0-9._+-]{1,64}$/;
 const LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
 
@@ -630,7 +759,7 @@ function sealedIn(body: Record<string, unknown>): Sealed {
 }
 
 const MESSAGE_ID = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/;
-const THREAD_ID = /^thr_[0-9A-HJKMNP-TV-Z]{26}$/;
+export const THREAD_ID = /^thr_[0-9A-HJKMNP-TV-Z]{26}$/;
 export const ROOM_JOIN_ID = /^rjn_[0-9A-HJKMNP-TV-Z]{26}$/;
 export const AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
@@ -1023,7 +1152,9 @@ export type Where =
   | "the copies that go after an answer were not sent"
   | "the sockets were not told of a change"
   | "a mailbox did not move"
-  | "a mailbox set no alarm";
+  | "a mailbox set no alarm"
+  | "a room set no alarm"
+  | "a room wake failed";
 
 /** Prints `relay: <printed>:` and the error's message for an error that the relay answers with 500 or drops, and reports the error with `where`. */
 export function internalError(where: Where, e: unknown, printed: string = where): void {
@@ -1032,7 +1163,7 @@ export function internalError(where: Where, e: unknown, printed: string = where)
 }
 
 export function replyOf(e: unknown): Reply {
-  if (e instanceof HttpError) return { status: e.status, body: { error: e.code, ...(e.detail ? { detail: e.detail } : {}) } };
+  if (e instanceof HttpError) return { status: e.status, body: { error: e.code, ...(e.detail ? { detail: e.detail } : {}), ...e.extra } };
   internalError("internal error", e);
   return { status: 500, body: { error: "internal" } };
 }

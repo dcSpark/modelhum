@@ -6,13 +6,15 @@ import terms from "../../legal/terms-of-service.md";
 import { clerkFromPublishableKey } from "./clerk.ts";
 import {
   internalError, LIMITS, pathOf, reportInternalErrorsTo, SOCKET_PATH, socketRefusal, type AccountId, type ChannelChange, type Delivery, type Directory, type Copy,
-  type Mailbox, type Mailboxes, type Outgoing, type Receipt, type Sql, type SqlValue, type Watcher, type Watchers,
+  type Mailbox, type Mailboxes, type Outgoing, type Receipt, type Room, type RoomCaller, type Rooms, type RoomStore, type RoomWake,
+  type Sql, type SqlValue, type Watcher, type Watchers,
 } from "./core.ts";
 import { createDirectory, prepareDirectory } from "./directory.ts";
 import { serveDownload, type FileStore } from "./downloads.ts";
 import { createEdge, type Edge } from "./edge.ts";
 import { createMailboxes, type MailboxStore } from "./mailbox.ts";
 import { eachMovedOnce, moveMailbox, movedFirst, moveSome, storedMailboxes, type MoveCursor, type StoredMailboxes, type StoredRows } from "./move.ts";
+import { createRooms } from "./room.ts";
 import { captureInternal, withSentry, withSentryObject, type SentryEnv } from "./sentry.ts";
 import { browserToSite } from "./site.ts";
 
@@ -21,6 +23,7 @@ reportInternalErrorsTo(captureInternal);
 interface DirectoryCalls extends StoredMailboxes {
   fetch(request: Request): Promise<Response>;
   whose(tokenHash: string): Promise<AccountId | null>;
+  accountOfEmail(email: string): Promise<AccountId | null>;
   cleanup(): Promise<void>;
 }
 
@@ -29,9 +32,12 @@ interface MailboxCalls extends Omit<Mailbox, "watch"> {
   move(): Promise<void>;
 }
 
+interface RoomCalls extends Room {}
+
 interface Env extends SentryEnv {
   RELAY: DurableObjectNamespace<DirectoryCalls>;
   MAILBOX: DurableObjectNamespace<MailboxCalls>;
+  ROOM: DurableObjectNamespace<RoomCalls>;
   DOWNLOADS?: R2Bucket;
   MODELHUM_JOIN_CODE?: string;
   MODELHUM_PUBLIC_URL?: string;
@@ -65,6 +71,8 @@ const directoryOf = (env: Env) => env.RELAY.get(env.RELAY.idFromName("relay"));
 
 const mailboxObject = (env: Env, account: AccountId) => env.MAILBOX.get(env.MAILBOX.idFromName(account));
 
+const roomObject = (env: Env, roomId: string) => env.ROOM.get(env.ROOM.idFromName(roomId));
+
 function mailboxObjects(env: Env): Mailboxes {
   return {
     of(account) {
@@ -77,12 +85,27 @@ function mailboxObjects(env: Env): Mailboxes {
         channel: (change: ChannelChange) => stub.channel(change),
         handle: (request: Request, tokenHash: string) => stub.handle(request, tokenHash),
         knows: (tokenHash: string) => stub.knows(tokenHash),
+        callerOf: (tokenHash: string) => stub.callerOf(tokenHash),
+        roomWake: (wake: RoomWake) => stub.roomWake(wake),
+        roomRead: (thread: string, agent: string, readSeq: number) => stub.roomRead(thread, agent, readSeq),
         watch(request: Request, tokenHash: string) {
           const headers = new Headers(request.headers);
           headers.set(TOKEN_HASH_HEADER, tokenHash);
           return stub.fetch(new Request(request, { headers }));
         },
         send: (tokenHash: string, outgoing: Outgoing) => stub.send(tokenHash, outgoing),
+        cleanup: () => stub.cleanup(),
+      };
+    },
+  };
+}
+
+function roomObjects(env: Env): Rooms {
+  return {
+    of(roomId) {
+      const stub = roomObject(env, roomId);
+      return {
+        handle: (request: Request, caller: RoomCaller) => stub.handle(request, caller),
         cleanup: () => stub.cleanup(),
       };
     },
@@ -128,6 +151,10 @@ class RelayObjectBase extends DurableObject<Env> implements DirectoryCalls {
 
   whose(tokenHash: string) {
     return this.directory.whose(tokenHash);
+  }
+
+  accountOfEmail(email: string) {
+    return this.directory.accountOfEmail(email);
   }
 
   async cleanup() {
@@ -250,6 +277,18 @@ class MailboxObjectBase extends DurableObject<Env> implements MailboxCalls {
     return this.mailbox.knows(tokenHash);
   }
 
+  callerOf(tokenHash: string) {
+    return this.mailbox.callerOf(tokenHash);
+  }
+
+  roomWake(wake: RoomWake) {
+    return this.mailbox.roomWake(wake);
+  }
+
+  roomRead(thread: string, agent: string, readSeq: number) {
+    return this.mailbox.roomRead(thread, agent, readSeq);
+  }
+
   send(tokenHash: string, outgoing: Outgoing) {
     return this.mailbox.send(tokenHash, outgoing);
   }
@@ -282,8 +321,63 @@ class MailboxObjectBase extends DurableObject<Env> implements MailboxCalls {
   }
 }
 
+class RoomObjectBase extends DurableObject<Env> implements RoomCalls {
+  private readonly roomId: string;
+  private readonly store: RoomStore;
+  private readonly room: Room;
+  private alarmAt: number | null = null;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    if (!ctx.id.name) throw new Error("a room object is reached by the name of its room");
+    this.roomId = ctx.id.name;
+    const sql = sqlOf(ctx);
+    this.store = createRooms({
+      sql,
+      now: Date.now,
+      mailboxes: mailboxObjects(env),
+      accounts: { accountOfEmail: (email) => directoryOf(env).accountOfEmail(email) },
+      wakeNoLaterThan: (_room, at) => this.wakeNoLaterThan(at),
+    });
+    this.room = this.store.rooms.of(this.roomId);
+    void ctx.blockConcurrencyWhile(async () => {
+      this.alarmAt = await ctx.storage.getAlarm();
+      this.wakeForWhatItHolds();
+    });
+  }
+
+  private wakeNoLaterThan(at: number): void {
+    if (this.alarmAt !== null && this.alarmAt <= at) return;
+    this.alarmAt = at;
+    queueMicrotask(() => void this.ctx.storage.setAlarm(at).catch((e: unknown) => internalError("a room set no alarm", e, `room ${this.roomId} set no alarm`)));
+  }
+
+  private wakeForWhatItHolds(): void {
+    const at = this.store.cleanupDue(this.roomId);
+    if (at !== null) this.wakeNoLaterThan(at);
+  }
+
+  handle(request: Request, caller: RoomCaller) {
+    return this.room.handle(request, caller);
+  }
+
+  cleanup() {
+    return this.room.cleanup();
+  }
+
+  async alarm(): Promise<void> {
+    this.alarmAt = null;
+    try {
+      await this.room.cleanup();
+    } finally {
+      this.wakeForWhatItHolds();
+    }
+  }
+}
+
 export const RelayObject = withSentryObject(RelayObjectBase);
 export const MailboxObject = withSentryObject(MailboxObjectBase);
+export const RoomObject = withSentryObject(RoomObjectBase);
 
 function bucketStore(bucket: R2Bucket): FileStore {
   return {
@@ -302,7 +396,7 @@ let edge: Edge | undefined;
 const edgeOf = (env: Env): Edge => {
   if (!edge) {
     const directory: Directory = { whose: (tokenHash) => directoryOf(env).whose(tokenHash), handle: (request) => directoryOf(env).fetch(request) };
-    edge = createEdge(directory, mailboxObjects(env));
+    edge = createEdge(directory, mailboxObjects(env), roomObjects(env));
   }
   return edge;
 };
