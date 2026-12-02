@@ -755,6 +755,49 @@ export function refusesSignIn(relay: string, launch: Launch): string | null {
   return null;
 }
 
+/** Validates and normalizes a self-hosted relay address typed by the person. */
+export function parseRelayUrl(raw: string): { ok: true; url: string } | { ok: false; problem: string } {
+  const trimmed = raw.trim();
+  if (trimmed === "") return { ok: false, problem: "Enter a relay address." };
+  if (!/^https?:\/\//i.test(trimmed)) return { ok: false, problem: "Start the address with https:// or http://." };
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, problem: "Enter a valid web address, such as https://relay.example.com." };
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return { ok: false, problem: "Start the address with https:// or http://." };
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    return { ok: false, problem: "Leave out a username or password." };
+  }
+  if (parsed.search !== "" || parsed.hash !== "") {
+    return { ok: false, problem: "Leave out ? or # from the relay address." };
+  }
+  if (parsed.hostname === "") {
+    return { ok: false, problem: "Enter a valid web address, such as https://relay.example.com." };
+  }
+  const path = parsed.pathname.replace(/\/+$/, "");
+  return { ok: true, url: `${parsed.origin}${path}` };
+}
+
+export function relayHostOf(address: string): string {
+  try {
+    return new URL(address).host || address;
+  } catch {
+    return address;
+  }
+}
+
+export function sameRelay(a: string, b: string): boolean {
+  const normalized = (value: string) => {
+    const parsed = parseRelayUrl(value);
+    return parsed.ok ? parsed.url.toLowerCase() : value.trim().replace(/\/+$/, "").toLowerCase();
+  };
+  return normalized(a) === normalized(b);
+}
+
 /** What the relay said was wrong. `code` is its short name for it, such as agent_taken. */
 export class RelayProblem extends Error {
   readonly code: string | null;
@@ -846,6 +889,8 @@ export interface State {
   joinsProblem: string | null;
   /** Whether Restore to factory settings is under way. */
   resetting: boolean;
+  /** Whether the app is checking or switching to another relay. */
+  switchingRelay: boolean;
   /** Whether the removal of all of the account's agents is under way. */
   startingFresh: boolean;
   /**
@@ -903,6 +948,7 @@ export class AppModel {
     joins: [],
     joinsProblem: null,
     resetting: false,
+    switchingRelay: false,
     startingFresh: false,
     onboarding: false,
     signInRefused: null,
@@ -976,6 +1022,14 @@ export class AppModel {
 
   get platform(): Platform {
     return this.launch.platform;
+  }
+
+  get builtInRelay(): string {
+    return this.launch.builtInRelay.replace(/\/+$/, "");
+  }
+
+  get isCustomRelay(): boolean {
+    return !sameRelay(this.state.relay, this.builtInRelay);
   }
 
   // ---- what follows from what the app knows ----
@@ -1193,8 +1247,10 @@ export class AppModel {
   async start(): Promise<void> {
     this.launch = await this.backend.launch();
     const launch = this.launch;
+    const saved = launch.relay === null ? await this.backend.savedRelay().catch(() => null) : null;
+    const savedUrl = saved ? parseRelayUrl(saved) : null;
     this.set({
-      relay: (launch.relay ?? launch.builtInRelay).replace(/\/+$/, ""),
+      relay: (launch.relay ?? (savedUrl?.ok ? savedUrl.url : null) ?? launch.builtInRelay).replace(/\/+$/, ""),
       signedIn: launch.personToken !== null,
       ...(isSection(launch.section) ? { section: launch.section } : {}),
     });
@@ -1250,6 +1306,109 @@ export class AppModel {
     if (this.clerk) {
       await this.clerk.load();
       if (this.clerk.signedIn !== this.state.signedIn) this.syncSession();
+    }
+  }
+
+  /**
+   * Switches between the default relay and a self-hosted relay URL. Verifies `/v1/config` on the
+   * target relay before changing local setup. Returns null on success, or an explanation when the
+   * address is invalid, unreachable, or local setup could not be reset.
+   */
+  async setRelay(target: string | null): Promise<string | null> {
+    let next: string;
+    if (target === null) {
+      next = this.builtInRelay;
+    } else {
+      const parsed = parseRelayUrl(target);
+      if (!parsed.ok) return parsed.problem;
+      next = parsed.url;
+    }
+    const isCustom = !sameRelay(next, this.builtInRelay);
+    const changing = !sameRelay(next, this.state.relay);
+    this.set({ switchingRelay: true });
+    try {
+      let config: RelayConfig;
+      try {
+        const answer = await this.backend.http({ method: "GET", url: `${next}/v1/config`, headers: {} });
+        if (answer.status >= 400) return `The relay at ${relayHostOf(next)} answered with HTTP ${answer.status}.`;
+        config = answered(relayConfig, answer.body);
+      } catch (problem) {
+        return problem instanceof RelayProblem ? problem.message : `Could not reach a Modelhum relay at ${relayHostOf(next)}.`;
+      }
+
+      let notice = this.state.notice;
+      if (changing && this.state.status?.setUp === true) {
+        const status = this.state.status;
+        const setUpFor = status.email?.toLowerCase() ?? null;
+        const reset = await this.json(resetDone, ["reset", "--yes", "--json"]);
+        if (!reset.ok) return problemText(reset.why, this.platform);
+        notice = reset.value.kept;
+        if (reset.value.relay === "kept" && this.state.signedIn && setUpFor !== null && this.state.email?.toLowerCase() === setUpFor) {
+          let removed = true;
+          for (const device of reset.value.devices) {
+            try {
+              await this.request("/v1/devices/remove", "POST", { device });
+            } catch {
+              removed = false;
+            }
+          }
+          if (removed) notice = null;
+        }
+        if (this.clerk) await this.clerk.signOut();
+      }
+
+      await this.backend.saveRelay(isCustom ? next : null);
+      if (changing) this.launch = { ...this.launch, personToken: null };
+      this.clerk = null;
+      this.signInLoad = null;
+      this.setUpAfterSignIn = false;
+      this.showedSetUpUnasked = false;
+      const key = config.clerk?.publishableKey;
+      const signInRefused = this.launch.personToken === null && key ? refusesSignIn(next, this.launch) : null;
+      if (this.launch.personToken === null && key && signInRefused === null) {
+        this.clerk = new ClerkSignIn(this.backend, key);
+        this.clerk.changed = () => void this.sessionChanged();
+      }
+      this.set({
+        relay: next,
+        config,
+        signInRefused,
+        problem: null,
+        update: { kind: "unknown" },
+        ...(changing
+          ? {
+              notice,
+              signedIn: this.launch.personToken !== null,
+              signingIn: false,
+              email: null,
+              name: null,
+              accountAgents: [],
+              people: { contacts: [], incoming: [], outgoing: [] },
+              conversations: [],
+              channels: [],
+              clients: [],
+              messages: [],
+              selectedThread: null,
+              channelsProblem: null,
+              approval: null,
+              approvedElsewhere: null,
+              addingDevice: false,
+              addingAI: false,
+              aiCode: null,
+              waitingCodes: [],
+              joins: [],
+              joinsProblem: null,
+              onboarding: this.state.status?.setUp === true ? true : this.state.onboarding,
+            }
+          : {}),
+      });
+      if (this.clerk) {
+        await this.loadSignIn();
+      }
+      await this.refreshState();
+      return null;
+    } finally {
+      this.set({ switchingRelay: false });
     }
   }
 
@@ -1542,6 +1701,7 @@ export class AppModel {
       }
       // A token given from outside is not the person's sign-in any more either.
       this.launch = { ...this.launch, personToken: null };
+      await this.backend.saveRelay(null);
       this.setUpAfterSignIn = false;
       this.set({
         notice,

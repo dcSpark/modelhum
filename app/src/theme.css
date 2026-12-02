@@ -1,31 +1,44 @@
-/* The look of the app: the design system's palette, corner radius and type. The design system
-   is dark first, and so is the app. Headings are set in Clash Display and text in Inter there.
-   The app does not carry those faces yet, so both use the system's face for now. */
+/* Light-first Swiss Hardware Manual palette matching modelhum.com: warm archival paper,
+   stark black ink, hairline dividers, surgical vermilion brand mark, and matte-black
+   embedded hardware terminals. */
 
 :root {
-  --background: hsl(0 0% 12%);
-  --raised: hsl(0 1% 15%);
-  --sunken: hsl(0 2% 8%);
-  --input: hsl(0 2% 13%);
-  --sidebar: hsl(0 1% 15%);
-  --text: hsl(0 11% 96%);
-  --text-secondary: hsl(0 3% 69%);
-  --text-tertiary: hsl(0 2% 57%);
-  --border: hsl(0 2% 23%);
-  --divider: hsl(0 1% 18%);
-  --brand: hsl(0 82.29% 62.35%);
-  --brand-hover: hsl(0 49.61% 49.8%);
-  --brand-text: hsl(0 80% 96.08%);
-  --accent: hsl(187 100% 47%);
-  --success: hsl(151 94% 44%);
-  --warning: hsl(33 52% 47%);
-  --danger: hsl(0 72% 51%);
-  --radius: 8px;
-  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, "Noto Sans", "Ubuntu", "Cantarell", sans-serif;
+  --background: #f6f5f0;
+  --raised: #ffffff;
+  --sunken: #efece4;
+  --input: #ffffff;
+  --sidebar: #efece4;
+  --text: #141413;
+  --text-secondary: #55534d;
+  --text-tertiary: #747169;
+  --border: #d8d5ca;
+  --border-strong: #c2bfb4;
+  --divider: #e4e2d9;
+  --primary: #141413;
+  --primary-hover: #2c2b28;
+  --primary-text: #f6f5f0;
+  --brand: #e5484d;
+  --brand-hover: #cc3b40;
+  --brand-text: #ffffff;
+  --accent: #1a6d84;
+  --success: #1e7a50;
+  --warning: #a45e14;
+  --danger: #c83232;
+  --terminal: #141413;
+  --terminal-header: #1b1b19;
+  --terminal-border: #2c2c29;
+  --terminal-divider: #232320;
+  --terminal-text: #f4f3ee;
+  --terminal-muted: #9d9b93;
+  --terminal-claude: #e28562;
+  --terminal-signal: #45b8d0;
+  --terminal-verified: #3ec488;
+  --radius: 7px;
+  --sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, "Noto Sans", "Ubuntu", "Cantarell", sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
   /* Where a title bar would be. Only macOS draws the window's buttons over the content. */
   --top: 0px;
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 :root[data-platform="macos"] {
@@ -86,11 +99,11 @@ select:focus-visible,
 
 .picker {
   appearance: none;
-  padding: 1px 22px 2px 8px;
+  padding: 2px 24px 3px 9px;
   font: inherit;
   font-weight: 600;
   color: var(--text);
-  background: var(--raised) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23aaa' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 7px center / 9px;
+  background: var(--raised) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2355534d' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 8px center / 9px;
   border: 1px solid var(--border);
   border-radius: 6px;
 }
@@ -117,9 +130,9 @@ select:focus-visible,
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   background: var(--sidebar);
-  border-right: 1px solid var(--divider);
+  border-right: 1px solid var(--border);
   padding-top: var(--top);
 }
 
@@ -128,8 +141,9 @@ select:focus-visible,
   align-items: center;
   gap: 9px;
   padding: 14px 14px 18px;
-  font-size: 17px;
+  font-size: 16.5px;
   font-weight: 600;
+  letter-spacing: -0.02em;
 }
 
 .mark {
@@ -149,15 +163,23 @@ select:focus-visible,
   gap: 9px;
   margin: 0 8px;
   padding: 7px 10px;
+  border: 1px solid transparent;
   border-radius: var(--radius);
   color: var(--text-secondary);
   font-weight: 500;
   text-align: left;
 }
 
+.nav:hover:not(.on) {
+  color: var(--text);
+  background: rgb(20 20 19 / 0.045);
+}
+
 .nav.on {
   color: var(--text);
-  background: var(--input);
+  background: var(--raised);
+  border-color: var(--border);
+  box-shadow: 0 1px 2px rgb(20 20 19 / 0.04);
 }
 
 .nav .count {
@@ -319,8 +341,9 @@ select:focus-visible,
   gap: 10px;
   padding: 16px;
   background: var(--raised);
-  border: 1px solid var(--divider);
-  border-radius: calc(var(--radius) * 1.5);
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) * 1.4);
+  box-shadow: 0 1px 2px rgb(20 20 19 / 0.03);
 }
 
 .card.rows {
@@ -337,24 +360,28 @@ select:focus-visible,
 }
 
 .card.current {
-  border-color: var(--border);
+  border-color: var(--border-strong);
 }
 
 .card.later {
-  opacity: 0.5;
+  opacity: 0.55;
 }
 
 .button {
   padding: 7px 14px;
   border-radius: var(--radius);
-  background: var(--brand);
-  color: var(--brand-text);
+  background: var(--primary);
+  color: var(--primary-text);
   font-weight: 500;
   white-space: nowrap;
 }
 
+.button:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
 .button:active:not(:disabled) {
-  background: var(--brand-hover);
+  background: var(--primary);
 }
 
 .button.quiet {
@@ -364,8 +391,13 @@ select:focus-visible,
   border: 1px solid var(--border);
 }
 
+.button.quiet:hover:not(:disabled) {
+  background: var(--background);
+  border-color: var(--border-strong);
+}
+
 .button.quiet:active:not(:disabled) {
-  background: var(--input);
+  background: var(--sunken);
 }
 
 .button.wide {
@@ -423,9 +455,9 @@ select:focus-visible,
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 12px;
+  padding: 10px 12px;
   background: var(--sunken);
-  border: 1px solid var(--divider);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
 }
 
@@ -449,13 +481,23 @@ select:focus-visible,
   display: flex;
   align-items: center;
   gap: 4px;
-  color: var(--text-tertiary);
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--raised);
+  color: var(--text-secondary);
   font-size: 11px;
   font-weight: 500;
 }
 
+.copy:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
 .copy.done {
   color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
 }
 
 .spinner {
@@ -484,7 +526,7 @@ select:focus-visible,
   width: 34px;
   height: 20px;
   border-radius: 99px;
-  background: var(--border);
+  background: var(--border-strong);
   position: relative;
   flex: none;
   transition: background 0.15s;
@@ -498,7 +540,8 @@ select:focus-visible,
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: var(--text);
+  background: var(--raised);
+  box-shadow: 0 1px 2px rgb(20 20 19 / 0.22);
   transition: transform 0.15s;
 }
 
@@ -521,7 +564,7 @@ select:focus-visible,
   width: 15px;
   height: 15px;
   margin: 0;
-  accent-color: var(--brand);
+  accent-color: var(--primary);
   flex: none;
 }
 
@@ -531,7 +574,8 @@ select:focus-visible,
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
+  background: var(--raised);
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
@@ -539,9 +583,9 @@ select:focus-visible,
 }
 
 .number.current {
-  background: var(--brand);
-  border-color: var(--brand);
-  color: var(--brand-text);
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-text);
 }
 
 .empty {
@@ -584,7 +628,8 @@ select:focus-visible,
   z-index: 20;
   display: grid;
   place-items: center;
-  background: rgb(0 0 0 / 0.45);
+  background: rgb(20 20 19 / 0.34);
+  backdrop-filter: blur(2px);
   padding: 24px;
 }
 
@@ -594,9 +639,9 @@ select:focus-visible,
   display: flex;
   flex-direction: column;
   background: var(--raised);
-  border: 1px solid var(--border);
-  border-radius: calc(var(--radius) * 1.5);
-  box-shadow: 0 18px 50px rgb(0 0 0 / 0.5);
+  border: 1px solid var(--border-strong);
+  border-radius: calc(var(--radius) * 1.6);
+  box-shadow: 0 20px 50px rgb(20 20 19 / 0.18);
   overflow: hidden;
 }
 
@@ -654,7 +699,7 @@ select:focus-visible,
 
 .menu > button:hover,
 .menu.open > button {
-  background: var(--input);
+  background: var(--sunken);
 }
 
 .menu .items {
@@ -665,9 +710,9 @@ select:focus-visible,
   min-width: 190px;
   padding: 4px;
   background: var(--raised);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  box-shadow: 0 10px 30px rgb(0 0 0 / 0.45);
+  box-shadow: 0 10px 28px rgb(20 20 19 / 0.14);
 }
 
 .menu .items button {
@@ -682,7 +727,7 @@ select:focus-visible,
 }
 
 .menu .items button:hover:not(:disabled) {
-  background: var(--input);
+  background: var(--sunken);
 }
 
 .menu .items button:disabled {
@@ -764,10 +809,16 @@ select:focus-visible,
   padding: 9px 12px;
 }
 
+.channel-row:hover:not(.on),
+.outside-row:hover:not(.on) {
+  background: rgb(20 20 19 / 0.035);
+}
+
 .channel-row.on,
 .outside-row.on {
   background: var(--raised);
-  border-color: var(--accent);
+  border-color: var(--primary);
+  box-shadow: 0 1px 3px rgb(20 20 19 / 0.06);
 }
 
 .end-marks {
@@ -782,7 +833,8 @@ select:focus-visible,
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  background: var(--input);
+  background: var(--sunken);
+  border: 1px solid var(--border);
   box-shadow: 0 0 0 2px var(--background);
 }
 
@@ -843,8 +895,9 @@ select:focus-visible,
   gap: 16px;
   padding: 20px;
   background: var(--raised);
-  border: 1px solid var(--divider);
-  border-radius: calc(var(--radius) * 1.5);
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) * 1.4);
+  box-shadow: 0 1px 2px rgb(20 20 19 / 0.03);
 }
 
 .detail-panel.nothing {
@@ -852,7 +905,9 @@ select:focus-visible,
   justify-content: center;
   gap: 8px;
   text-align: center;
-  background: color-mix(in srgb, var(--raised) 50%, transparent);
+  background: color-mix(in srgb, var(--sunken) 55%, var(--background));
+  border-style: dashed;
+  box-shadow: none;
 }
 
 .detail-panel.shown {
@@ -1013,11 +1068,11 @@ select:focus-visible,
 }
 
 .icon-button:hover {
-  background: var(--input);
+  background: var(--sunken);
 }
 
 .works-with {
-  gap: 10px;
+  gap: 6px;
   position: relative;
   z-index: 1;
 }
@@ -1025,29 +1080,37 @@ select:focus-visible,
 .works-with .program {
   position: relative;
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--raised);
   color: var(--text-secondary);
 }
 
 .works-with .program:hover {
   color: var(--text);
+  border-color: var(--border-strong);
 }
 
 /* The program's name, under its mark, over what comes under the row. */
 .works-with .program:hover::after {
   content: attr(data-name);
   position: absolute;
-  top: 22px;
+  top: 30px;
   left: 50%;
   transform: translateX(-50%);
   white-space: nowrap;
   font-size: 11px;
   font-weight: 500;
-  color: var(--text);
+  color: var(--terminal-text);
   padding: 3px 7px;
-  background: var(--raised);
-  border: 1px solid var(--border);
+  background: var(--terminal);
+  border: 1px solid var(--terminal-border);
   border-radius: 5px;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
+  box-shadow: 0 4px 12px rgb(20 20 19 / 0.2);
   pointer-events: none;
 }
 
@@ -1079,7 +1142,7 @@ select:focus-visible,
 .avatar.person {
   width: 32px;
   height: 32px;
-  background: var(--input);
+  background: var(--sunken);
   border: 1px solid var(--border);
   color: var(--text-secondary);
   font-size: 11px;
@@ -1113,7 +1176,7 @@ select:focus-visible,
 }
 
 .device-row.on {
-  background: var(--input);
+  background: var(--sunken);
 }
 
 .add-row {
@@ -1122,7 +1185,7 @@ select:focus-visible,
   gap: 10px;
   width: 100%;
   padding: 9px 10px;
-  border: 1px dashed var(--border);
+  border: 1px dashed var(--border-strong);
   border-radius: var(--radius);
   text-align: left;
 }
@@ -1133,8 +1196,8 @@ select:focus-visible,
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  background: var(--brand);
-  color: var(--brand-text);
+  background: var(--primary);
+  color: var(--primary-text);
   flex: none;
 }
 
@@ -1142,9 +1205,10 @@ select:focus-visible,
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 10px;
+  padding: 10px 12px;
   margin-bottom: 8px;
   background: var(--raised);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
   font-size: 12px;
 }
@@ -1164,8 +1228,8 @@ select:focus-visible,
   align-self: center;
   padding: 14px 36px;
   background: var(--sunken);
-  border: 1px solid var(--divider);
-  border-radius: calc(var(--radius) * 1.5);
+  border: 1px solid var(--border-strong);
+  border-radius: calc(var(--radius) * 1.4);
   font: 600 34px var(--mono);
 }
 
@@ -1177,17 +1241,23 @@ select:focus-visible,
 
 .choice {
   padding: 5px 11px;
-  border-radius: 99px;
+  border-radius: 6px;
+  background: var(--raised);
   border: 1px solid var(--border);
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 500;
 }
 
+.choice:hover:not(.on) {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
 .choice.on {
-  background: var(--text);
-  border-color: transparent;
-  color: var(--background);
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-text);
 }
 
 /* ---- setup and sign-in ---- */
@@ -1231,6 +1301,11 @@ select:focus-visible,
   border: 1px solid var(--border);
   border-radius: var(--radius);
   font-weight: 500;
+}
+
+.service:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--background);
 }
 
 .or {

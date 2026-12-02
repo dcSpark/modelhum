@@ -32,6 +32,8 @@ export function bridgeBackend(run: string): Backend {
     notify: ask("notify"),
     told: ask("told"),
     keepTold: ask("keepTold"),
+    savedRelay: ask("savedRelay"),
+    saveRelay: ask("saveRelay"),
     openNoticeSettings: ask("openNoticeSettings"),
     loginItemOff: ask("loginItemOff"),
     openLoginItems: ask("openLoginItems"),

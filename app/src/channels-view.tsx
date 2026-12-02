@@ -148,7 +148,7 @@ function GroupTitle({ title, count, open }: { title: string; count?: number; ope
 }
 
 /** The colour of an AI program's mark. Claude's is its own orange, and the others are drawn in the text colour. */
-const tint = (program: string): string => (program === "claude" ? "hsl(15 63% 60%)" : "var(--text)");
+const tint = (program: string): string => (program === "claude" ? "hsl(15 62% 48%)" : "var(--text)");
 
 /** The mark of an AI program, or of an agent without one. */
 function ProgramMark({ program, size }: { program: string; size: number }) {

@@ -15,7 +15,7 @@
 
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, normalize, sep } from "node:path";
@@ -234,6 +234,23 @@ export function standIn(env: Environment, how: Pick<Launch, "mode" | "section" |
     async keepTold(ids) {
       mkdirSync(home, { recursive: true });
       writeFileSync(join(home, "app-told-joins.json"), JSON.stringify(ids));
+    },
+    async savedRelay() {
+      try {
+        const value = JSON.parse(readFileSync(join(home, "app-relay.json"), "utf8")) as unknown;
+        return typeof value === "string" && (value.startsWith("https://") || value.startsWith("http://")) ? value : null;
+      } catch {
+        return null;
+      }
+    },
+    async saveRelay(relay) {
+      const file = join(home, "app-relay.json");
+      if (relay && (relay.startsWith("https://") || relay.startsWith("http://"))) {
+        mkdirSync(home, { recursive: true });
+        writeFileSync(file, JSON.stringify(relay));
+      } else {
+        rmSync(file, { force: true });
+      }
     },
     // macOS has not been asked about a test's definition, so nothing switched it off.
     async loginItemOff() {
