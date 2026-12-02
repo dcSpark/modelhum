@@ -1101,6 +1101,7 @@ test("Welcome explains how to connect two AI chats and opens the guides", { skip
   const welcome = await drawn(ana, anaToken(), "welcome-steps", "welcome", ["show"]);
   assert.match(welcome.text, /Stop copy-pasting[\s\S]*between AI sessions\./);
   assert.match(welcome.text, /Let Claude Code, Codex, and any other AI session message each other\./);
+  assert.match(welcome.text, /Session 1, already open in Claude Code[\s\S]*Hand off the website fixes to Codex[\s\S]*Session 2, separate in Codex/);
   assert.match(welcome.text, /Open a channel[\s\S]*\/create-channel-here[\s\S]*Paste the connection line into the other AI chat[\s\S]*exchange messages/);
 
   const guides = await drawn(ana, anaToken(), "welcome-to-guides", "welcome", ["show"], {}, ["Open the guides"]);

@@ -1,5 +1,5 @@
 .welcome {
-  max-width: 720px;
+  max-width: 760px;
 }
 
 .welcome-top {
@@ -39,143 +39,391 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
 }
 
-.welcome-illustration {
-  --welcome-coral: hsl(5 56% 66%);
-  --welcome-blue: hsl(209 52% 68%);
-  position: relative;
+.welcome-demo {
+  --welcome-claude: hsl(15 64% 62%);
   display: grid;
-  grid-template-columns: 4% 30% 32% 30% 4%;
-  align-items: center;
-  aspect-ratio: 720 / 256;
+  grid-template-columns: minmax(0, 1fr) 128px minmax(0, 1fr);
+  align-items: stretch;
+  gap: 12px;
   margin: 0;
+}
+
+.welcome-session-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.welcome-session-label {
+  margin: 0;
+  padding: 0 2px;
+  color: var(--text-tertiary);
+  font: 500 11px/1.3 var(--mono);
+}
+
+.welcome-terminal {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--sunken);
   border: 1px solid var(--border);
   border-radius: calc(var(--radius) * 1.5);
-  background:
-    radial-gradient(circle, hsl(0 2% 30% / 52%) 0.8px, transparent 1px) center / 16px 16px,
-    radial-gradient(ellipse at 16% 40%, hsl(5 56% 66% / 6%), transparent 50%),
-    radial-gradient(ellipse at 84% 60%, hsl(209 52% 68% / 6%), transparent 50%),
-    var(--sunken);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.42), 0 0 0 1px rgb(255 255 255 / 0.03);
 }
 
-.welcome-chat {
-  --welcome-chat-color: var(--welcome-coral);
-  grid-column: 2;
-  grid-row: 1;
-  min-width: 0;
-  border: 1px solid color-mix(in srgb, var(--welcome-chat-color) 32%, var(--border));
-  border-radius: var(--radius);
-  background: var(--raised);
-  box-shadow: 0 4px 12px hsl(0 0% 0% / 20%);
-  transform: translateY(-8px);
-}
-
-.welcome-chat-b {
-  --welcome-chat-color: var(--welcome-blue);
-  grid-column: 4;
-  transform: translateY(8px);
-}
-
-.welcome-chat-title {
+.welcome-terminal-bar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 7px 10px;
-  border-bottom: 1px solid var(--border);
-  color: var(--welcome-chat-color);
-  font-size: 11px;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  background: color-mix(in srgb, var(--raised) 85%, transparent);
+  border-bottom: 1px solid var(--divider);
+}
+
+.welcome-terminal-left {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+}
+
+.welcome-dots {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.welcome-dots > span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--border);
+}
+
+.welcome-bar-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--divider);
+}
+
+.welcome-agent-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+  font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
 }
 
-.welcome-chat-title .icon {
-  width: 17px;
-  height: 17px;
+.welcome-agent-name .icon {
+  width: 14px;
+  height: 14px;
 }
 
-.welcome-chat-messages {
+.welcome-claude-mark {
+  color: var(--welcome-claude);
+}
+
+.welcome-codex-mark {
+  color: var(--text);
+}
+
+.welcome-terminal-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+  font: 10.5px/1.2 var(--mono);
+}
+
+.welcome-terminal-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.welcome-cmd-block {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
-  padding: 10px;
+  gap: 4px;
+  font: 11px/1.4 var(--mono);
 }
 
-.welcome-message {
-  padding: 4px 10px;
-  color: var(--welcome-chat-color);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.25;
-  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
-  border-radius: 5px 5px 1px 5px;
-  background: color-mix(in srgb, currentColor 10%, var(--raised));
+.welcome-cmd-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--text);
   overflow-wrap: anywhere;
 }
 
-.welcome-tracks {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  width: 100%;
-  height: 100%;
+.welcome-prompt-claude {
+  flex: none;
+  color: var(--welcome-claude);
+  font-family: var(--mono);
 }
 
-.welcome-tracks :is(path, circle) {
-  vector-effect: non-scaling-stroke;
+.welcome-prompt-codex {
+  flex: none;
+  color: var(--accent);
+  font-family: var(--mono);
 }
 
-.welcome-tracks circle {
-  fill: var(--sunken);
-}
-
-.welcome-track-out {
-  stroke: var(--welcome-coral);
-}
-
-.welcome-track-back {
-  stroke: var(--welcome-blue);
-}
-
-.welcome-relay {
-  position: relative;
-  z-index: 2;
-  grid-column: 3;
-  grid-row: 1;
-  justify-self: center;
-}
-
-.welcome-relay .mark {
-  box-shadow: 0 0 0 5px var(--sunken);
-}
-
-.welcome-relay-label {
-  position: absolute;
-  top: calc(100% + 10px);
-  left: 50%;
-  display: grid;
-  justify-items: center;
-  gap: 2px;
-  width: max-content;
-  transform: translateX(-50%);
-  color: var(--text);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.25;
-}
-
-.welcome-encryption {
+.welcome-status-line {
   display: flex;
   align-items: center;
+  gap: 6px;
+  padding-left: 12px;
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+}
+
+.welcome-status-codex {
+  color: var(--accent);
+}
+
+.welcome-dot-ok,
+.welcome-dot-codex {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: 50%;
+}
+
+.welcome-dot-ok {
+  background: var(--success);
+}
+
+.welcome-dot-codex {
+  background: var(--accent);
+}
+
+.welcome-turn-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 10px;
+  border-top: 1px solid var(--divider);
+}
+
+.welcome-prompt-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.welcome-sent-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 10.5px/1.2 var(--mono);
+}
+
+.welcome-prompt-line + .welcome-sent-meta {
+  padding-left: 12px;
+}
+
+.welcome-sent-claude {
+  color: var(--welcome-claude);
+}
+
+.welcome-sent-codex {
+  color: var(--accent);
+}
+
+.welcome-reply-card {
+  display: flex;
+  flex-direction: column;
   gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+}
+
+.welcome-reply-verified {
+  border: 1px solid color-mix(in srgb, var(--success) 30%, transparent);
+  background: color-mix(in srgb, var(--success) 6%, transparent);
+}
+
+.welcome-reply-neutral {
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--raised) 58%, transparent);
+}
+
+.welcome-reply-from {
+  margin: 0;
+  font: 500 10.5px/1.2 var(--mono);
+}
+
+.welcome-from-codex {
+  color: var(--success);
+}
+
+.welcome-from-claude {
+  color: var(--welcome-claude);
+}
+
+.welcome-reply-text {
+  margin: 0;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.welcome-bridge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding-top: 20px;
+}
+
+.welcome-lane {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 26px;
+}
+
+.welcome-lane-track {
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  display: flex;
+  align-items: center;
+  transform: translateY(-50%);
+}
+
+.welcome-lane-out {
+  color: color-mix(in srgb, var(--welcome-claude) 75%, transparent);
+}
+
+.welcome-lane-back {
+  color: color-mix(in srgb, var(--accent) 75%, transparent);
+}
+
+.welcome-lane-line {
+  flex: 1;
+  height: 0;
+  border-top: 1px dashed currentColor;
+  opacity: 0.65;
+}
+
+.welcome-packet {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--sunken);
+  font: 500 10px/1.2 var(--mono);
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.45);
+}
+
+.welcome-packet-out {
+  color: var(--welcome-claude);
+  border: 1px solid color-mix(in srgb, var(--welcome-claude) 45%, transparent);
+}
+
+.welcome-packet-back {
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.welcome-relay-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 100%;
+  padding: 10px 8px;
+  text-align: center;
+  background: color-mix(in srgb, var(--raised) 72%, transparent);
+  border: 1px dashed var(--border);
+  border-radius: calc(var(--radius) * 1.5);
+  box-shadow: 0 8px 20px rgb(0 0 0 / 0.32);
+}
+
+.welcome-relay-title {
+  margin-top: 2px;
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.welcome-relay-detail {
   color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 500;
+  font-size: 10.5px;
+  line-height: 1.2;
+}
+
+.welcome-bridge-compact {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+}
+
+.welcome-bridge-stem {
+  height: 12px;
+  border-left: 1px dashed var(--border);
+}
+
+.welcome-bridge-stem-out {
+  border-color: color-mix(in srgb, var(--welcome-claude) 55%, transparent);
+}
+
+.welcome-bridge-stem-back {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.welcome-relay-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px;
+  background: color-mix(in srgb, var(--raised) 72%, transparent);
+  border: 1px dashed var(--border);
+  border-radius: calc(var(--radius) * 1.5);
+}
+
+.welcome-relay-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.welcome-relay-bar-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 
 .welcome-steps {
@@ -243,8 +491,17 @@
   }
 }
 
-@media (max-width: 620px) {
-  .welcome-chat-title .icon {
+@media (max-width: 700px) {
+  .welcome-demo {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .welcome-bridge {
     display: none;
+  }
+
+  .welcome-bridge-compact {
+    display: flex;
   }
 }
