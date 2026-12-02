@@ -776,6 +776,10 @@ select:focus-visible,
   flex: none;
 }
 
+.end-marks.group {
+  width: 56px;
+}
+
 .end-mark {
   display: grid;
   place-items: center;
@@ -788,6 +792,27 @@ select:focus-visible,
 
 .end-mark + .end-mark {
   margin-left: -10px;
+}
+
+.end-marks.group .end-mark + .end-mark {
+  margin-left: -12px;
+}
+
+.end-mark-more {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.group-meta {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.group-badge {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
 }
 
 .channel-status {
@@ -888,6 +913,45 @@ select:focus-visible,
   flex-direction: column;
   align-items: center;
   gap: 5px;
+}
+
+.members-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+  padding: 16px 4px 16px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.member-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 10px;
+  background: var(--input);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.member-card .end-view {
+  width: 100%;
+}
+
+.member-card .end-view > * {
+  max-width: 100%;
+}
+
+.pending-joins {
+  background: var(--input);
+  border-color: var(--border);
+}
+
+.pending-join-row + .pending-join-row {
+  padding-top: 10px;
+  border-top: 1px solid var(--divider);
 }
 
 .facts {

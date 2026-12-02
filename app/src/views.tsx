@@ -99,7 +99,7 @@ const SECTION_ICONS: Record<Exclude<Section, "faq">, ReactNode> = {
 
 function Sidebar() {
   const { model, state } = useModel();
-  const badge = (section: Section) => (section === "channels" ? model.unread : section === "devices" ? (model.thisComputerWaits ? 1 : 0) + model.joinsToAnswer.length : section === "people" ? model.waiting : 0);
+  const badge = (section: Section) => (section === "channels" ? model.unread + model.roomJoinsWaiting : section === "devices" ? (model.thisComputerWaits ? 1 : 0) + model.joinsToAnswer.length : section === "people" ? model.waiting : 0);
   return (
     <nav className="sidebar">
       <div className="brand">
