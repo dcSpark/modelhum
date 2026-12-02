@@ -175,7 +175,6 @@ function ProgramMark({ program, size }: { program: string; size: number }) {
   return <Icon name="agent" size={size} />;
 }
 
-/** The marks of a channel's AIs, overlapping cleanly for 1:1 and group channels. */
 function EndMarks({ channel }: { channel: ChannelItem }) {
   const mark = (side: ChannelSide, key: string) => (
     <span key={key} className="end-mark" title={side.address}>
@@ -202,7 +201,6 @@ function EndMarks({ channel }: { channel: ChannelItem }) {
   );
 }
 
-/** A channel in the list: its members and computers, and how it stands, in a few words. */
 function ChannelRow({ channel, selected, close, leave, remove }: { channel: ChannelItem; selected: boolean; close: () => void; leave: () => void; remove: () => void }) {
   const { model } = useModel();
   const now = Date.now();
@@ -378,7 +376,6 @@ function CopyLine({ line, compact = false }: { line: string; compact?: boolean }
   );
 }
 
-/** Creates and copies a --join invite line for an open channel. */
 function InviteButton({ channelId, onCreated }: { channelId: string; onCreated: (line: string) => void }) {
   const { model } = useModel();
   const [stage, setStage] = useState<"idle" | "working" | "copied">("idle");
@@ -499,7 +496,6 @@ function Ends({ left, right }: { left: ReactNode; right: ReactNode }) {
 
 const roleTone = (role: string): "accent" | "good" | "tertiary" => (role === "admin" ? "accent" : role === "coordinator" ? "good" : "tertiary");
 
-/** Multi-member header grid for group channels. */
 function MembersGrid({ members }: { members: ChannelMember[] }) {
   return (
     <div className="members-grid">
@@ -528,7 +524,6 @@ function MembersGrid({ members }: { members: ChannelMember[] }) {
   );
 }
 
-/** External join requests waiting for an admin of this channel. */
 function PendingJoins({ channel, now }: { channel: ChannelItem; now: number }) {
   const { model, state } = useModel();
   const [busy, setBusy] = useState<string | null>(null);
@@ -614,7 +609,6 @@ function Facts({ facts }: { facts: Fact[] }) {
   );
 }
 
-/** A channel: its members, when it opened, connected, was last used and closes, what the person can do with it, and what happened on it. */
 function ChannelDetail({ channel, messages, close, leave, remove }: { channel: ChannelItem; messages: Message[]; close: () => void; leave: () => void; remove: () => void }) {
   const { model } = useModel();
   const [inviteLine, setInviteLine] = useState<string | null>(null);

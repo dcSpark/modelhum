@@ -429,7 +429,6 @@ function replayStep(real: RealRoom, before: ModelState, after: ModelState, where
           action: "join",
           at: nextTimestamp(real),
         };
-        // Signed with relay's key instead of the claimed admin's key.
         candidate = signMembership(body, ACTORS.relay.keys);
       }
 
@@ -630,7 +629,6 @@ function replayStep(real: RealRoom, before: ModelState, after: ModelState, where
         action: "leave",
         at: nextTimestamp(real),
       };
-      // If leaving stripped the last admin, verify that omitting succession is rejected.
       if (remainingRaw.length > 0 && !remainingRaw.some((m) => m.role === "admin")) {
         const bad = signMembership({ ...body, members: sortMembers(remainingRaw) }, leaver.keys);
         assert.equal(verifyMembershipChain([...real.chain, bad], real.grants).ok, false, `${where}: leave without admin succession was accepted`);
@@ -810,9 +808,6 @@ function quintHistories(): ModelState[][] {
 }
 
 test("deterministic room state-machine histories match client/src/rooms.ts", () => {
-  // History 1: create with full trust -> invite -> 2nd & 3rd own self-join (auto-upgrade to mention)
-  // -> external request & approve (drops full trust) -> all relay attacks refused -> wake & turn cap
-  // -> human reset -> admin leave with succession -> admin remove -> close.
   const fullLifecycle = traceOf([
     {
       action: "createOrPromote",
@@ -955,8 +950,6 @@ test("deterministic room state-machine histories match client/src/rooms.ts", () 
     },
   ]);
 
-  // History 2: promote 2 own -> external wrong-email self-join refused -> decline external ->
-  // upgrade invite to own coordinator -> 3rd join -> policy direct refused -> coordinator & pipeline modes -> 2-member close.
   const policyAndModes = traceOf([
     {
       action: "createOrPromote",
@@ -1059,7 +1052,6 @@ test("deterministic room state-machine histories match client/src/rooms.ts", () 
     },
   ]);
 
-  // History 3: promote directly with external peer + localFullTrust -> full trust is false from epoch 1 -> admin succession to ext -> empty room.
   const externalPromote = traceOf([
     {
       action: "createOrPromote",

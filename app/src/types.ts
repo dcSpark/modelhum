@@ -43,7 +43,6 @@ const maybe =
   (value, path) =>
     value === undefined || value === null ? null : read(value, path);
 
-/** An optional field that older or 1:1 payloads may omit. */
 const optional =
   <T>(read: Reader<T>): Reader<T | undefined> =>
   (value, path) =>
@@ -219,6 +218,12 @@ const side = shape<Side>({ email: text, name: maybe(text), device: maybe(text), 
  */
 export type Content = { held: string } | { title: string; text: string };
 
+export type MessageKind = "message" | "fyi" | "handoff" | "control";
+
+const messageKind = required(
+  (value): value is MessageKind => value === "message" || value === "fyi" || value === "handoff" || value === "control",
+);
+
 export interface Message {
   id: string;
   thread: string;
@@ -236,9 +241,7 @@ export interface Message {
   content: Content;
   /** Resolved mention targets on a group channel message, such as "all" or full agent addresses. */
   mentions?: string[];
-  /** Group message kind: message, fyi, or control. */
-  kind?: string;
-  /** Sequence number inside a group channel. */
+  kind?: MessageKind;
   seq?: number;
 }
 
@@ -264,7 +267,7 @@ const printedMessage = shape<PrintedMessage>({
   preview: maybe(text),
   body: maybe(text),
   mentions: optional(list(text)),
-  kind: optional(text),
+  kind: optional(messageKind),
   seq: optional(count),
 });
 

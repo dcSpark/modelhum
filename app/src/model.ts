@@ -505,7 +505,6 @@ export const sideOwner = (side: ChannelSide): string | null => (side.own ? null 
 /** An end's computer, with whose it is when it is not the person's own. */
 export const sideComputer = (side: ChannelSide): string => (side.own ? side.device : `${side.device} · ${sideOwner(side)}`);
 
-/** One member of a unified channel, with its role and who introduced it when external. */
 export interface ChannelMember {
   side: ChannelSide;
   role: string;
@@ -656,8 +655,11 @@ function channelItem(ends: ChannelEnd[], conversation: Conversation | null, prog
 export const isGroupChannel = (channel: ChannelItem): boolean => channel.isGroup && channel.members.length >= 3;
 /** This computer's end of a channel that a session holds, which closes or leaves it. */
 export const channelMine = (channel: ChannelItem): ChannelSide => channel.holder ?? (channel.openedHere ? channel.opener : (channel.joiner ?? channel.opener));
-/** "Close" for an end that opened the channel or a group admin, "Leave" for one that joined a 1:1 channel. */
-export const closeVerb = (channel: ChannelItem): "Close" | "Leave" => (isGroupChannel(channel) ? "Close" : (channel.holder?.role ?? (channel.openedHere ? "opened" : "joined")) === "opened" ? "Close" : "Leave");
+export function closeVerb(channel: ChannelItem): "Close" | "Leave" {
+  if (isGroupChannel(channel)) return channel.canClose ? "Close" : "Leave";
+  const role = channel.holder?.role ?? (channel.openedHere ? "opened" : "joined");
+  return role === "opened" ? "Close" : "Leave";
+}
 /** The newest that happened on a channel: its newest message, else its opening. */
 const lastActivity = (channel: ChannelItem): number => channel.conversation?.last.at ?? channel.opened;
 /** "Claude Code ↔ Codex", "Claude Code, Codex +1" for groups, or one AI while it waits. */
@@ -943,9 +945,7 @@ export function parseInviteLine(printed: string): string | null {
   try {
     const parsed = parse(channelInvite, printed).line.trim();
     if (parsed !== "") return parsed;
-  } catch {
-    // Fall through to plain text parsing.
-  }
+  } catch {}
   const match = /^\s*(modelhum connect-to-channel\s+\S+\s+thr_[0-9A-Z]{26}\s+--join\s+\S+(?:\s+--full-trust)?)\s*$/m.exec(printed);
   return match?.[1] ?? null;
 }
@@ -1699,19 +1699,16 @@ export class AppModel {
     return this.runClient(this.asArgs(actor, ["leave-channel", id]));
   }
 
-  /** Approves a waiting external join request for a group channel. */
   approveRoomJoin(channelId: string, requestId: string): Promise<void> {
     const actor = this.channelActor(channelId, "admin");
     return this.runClient(this.asArgs(actor, ["channel", "approve", channelId, requestId]));
   }
 
-  /** Declines a waiting external join request for a group channel. */
   declineRoomJoin(channelId: string, requestId: string): Promise<void> {
     const actor = this.channelActor(channelId, "admin");
     return this.runClient(this.asArgs(actor, ["channel", "decline", channelId, requestId]));
   }
 
-  /** Creates a --join invite line for an open channel so another AI session can connect. */
   async createChannelInvite(channelId: string): Promise<string | null> {
     const actor = this.channelActor(channelId, "admin");
     const result = await this.backend.client(this.asArgs(actor, ["channel", "invite", channelId, "--json"]));

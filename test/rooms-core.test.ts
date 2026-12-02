@@ -129,7 +129,6 @@ test("v5 sealing opens for sender and all recipients, deduplicates and sorts key
     next: carol.address,
   };
 
-  // Omit sender from recipientBoxes and pass duplicates to verify auto-inclusion, dedupe, and sorting.
   const sealed = sealRoomMessage(payload, envelope, ana.keys, [carol.keys.box.public, bob.keys.box.public, bob.keys.box.public]);
   assert.ok(isSealedV5(JSON.parse(JSON.stringify(sealed))));
   assert.equal(sealed.keys.length, 3);
@@ -142,7 +141,6 @@ test("v5 sealing opens for sender and all recipients, deduplicates and sorts key
   }
   assert.throws(() => openRoomMessage(sealed, envelope, ana.keys.sign.public, eve.keys.box), SealError);
 
-  // Optional fields omitted round-trip cleanly without undefined keys.
   const minimal: RoomPayload = { client: "dev", kind: "fyi", title: "", body: "just noting", mentions: [] };
   const sealedMin = sealRoomMessage(minimal, envelope, ana.keys, []);
   assert.equal(sealedMin.keys.length, 1);
@@ -167,14 +165,12 @@ test("v5 sealing scales to MAX_ROOM_MEMBERS (20) and rejects tampering on every 
   assert.equal(sealed.keys.length, MAX_ROOM_MEMBERS);
   assert.deepEqual(openRoomMessage(sealed, envelope, sender.keys.sign.public, agents[19]!.keys.box), payload);
 
-  // 21 unique recipients rejected.
   const extra = newAgentKeys();
   assert.throws(
     () => sealRoomMessage(payload, envelope, sender.keys, [...agents.map((a) => a.keys.box.public), extra.box.public]),
     SealError,
   );
 
-  // Tampering any envelope field fails signature check.
   const target = agents[1]!;
   for (const [label, mutated] of Object.entries({
     id: { ...envelope, id: newId("msg") },
@@ -190,7 +186,6 @@ test("v5 sealing scales to MAX_ROOM_MEMBERS (20) and rejects tampering on every 
     assert.throws(() => openRoomMessage(sealed, mutated, sender.keys.sign.public, target.keys.box), SealError, label);
   }
 
-  // Tampering sealed fields or key slots fails.
   for (const [label, mutated] of Object.entries<SealedV5>({
     nonce: { ...sealed, nonce: flip(sealed.nonce) },
     text: { ...sealed, text: flip(sealed.text) },
@@ -209,7 +204,6 @@ test("v5 sealing scales to MAX_ROOM_MEMBERS (20) and rejects tampering on every 
     assert.throws(() => openRoomMessage(mutated, envelope, sender.keys.sign.public, target.keys.box), SealError, label);
   }
 
-  // Forged sender: Eve signs an envelope claiming sender's fromSign.
   const forged = sealRoomMessage(payload, envelope, eve.keys, [target.keys.box.public]);
   assert.throws(() => openRoomMessage(forged, envelope, sender.keys.sign.public, target.keys.box), SealError);
   assert.throws(() => openRoomMessage(forged, envelope, eve.keys.sign.public, target.keys.box), SealError);
@@ -236,7 +230,6 @@ test("v5 sealing validates payload limits and box keys, and max payload fits rel
   assert.throws(() => sealRoomMessage({ ...valid, mentions: [123 as unknown as string] }, envelope, ana.keys, [bob.keys.box.public]), SealError);
   assert.throws(() => sealRoomMessage(valid, envelope, ana.keys, ["not-a-key"]), SealError);
 
-  // 20-member room with 120-emoji title and 64 KiB ASCII body fits within relay room limits.
   const twenty = Array.from({ length: MAX_ROOM_MEMBERS }, () => newAgentKeys().box.public);
   twenty[0] = ana.keys.box.public;
   const maxPayload: RoomPayload = {
@@ -286,7 +279,6 @@ test("sortMembers, memberKey, membersHash, membershipHash, and defaultPolicy are
     "bob@acme.test/laptop/codex#",
   ]);
 
-  // membersHash ignores order, address casing, role, and introducedBy; reflects seat and keys.
   assert.equal(membersHash([m1, m2, m3]), membersHash([m3, m1, m2]));
   assert.equal(
     membersHash([{ ...m1, address: "BOB@ACME.TEST/laptop/codex", role: "admin", introducedBy: ana.address }, m2]),
@@ -335,17 +327,14 @@ test("invite grants and room join requests enforce authorization and dual signat
   assert.equal(verifyInviteGrant(grant, { ...membership, room: newId("thr") }), false);
   assert.equal(verifyInviteGrant({ ...grant, signature: flip(grant.signature) }, membership), false);
 
-  // Non-admin rejected when whoCanInvite is "admins".
   const bobGrant = signInviteGrant({ ...grantBody, by: bob.address, bySign: bob.keys.sign.public }, bob.keys);
   assert.equal(verifyInviteGrant(bobGrant, membership), false);
 
-  // Non-admin allowed for role "member" when whoCanInvite is "any_member", but cannot mint "admin".
   const openMembership: MembershipBody = { ...membership, policy: { ...membership.policy, whoCanInvite: "any_member" } };
   assert.equal(verifyInviteGrant(bobGrant, openMembership), true);
   const bobEscalation = signInviteGrant({ ...grantBody, by: bob.address, bySign: bob.keys.sign.public, role: "admin" }, bob.keys);
   assert.equal(verifyInviteGrant(bobEscalation, openMembership), false);
 
-  // Join request requires both joiner signature and invite seed signature.
   const reqBody: RoomJoinRequestBody = {
     kind: "room-join-request",
     v: 1,
@@ -384,7 +373,6 @@ test("verifyMembershipChain accepts valid create, promote, admin join, 2->3 auto
   };
   const e1 = signMembership(e1Body, ana.keys);
 
-  // Invite created at epoch 1 for Ana's own email (auto-join).
   const inv = newInviteKey();
   const grant = signInviteGrant(
     {
@@ -403,7 +391,6 @@ test("verifyMembershipChain accepts valid create, promote, admin join, 2->3 auto
     ana.keys,
   );
 
-  // Epoch 2: Ana's laptop self-joins as 3rd member, triggering direct -> mention upgrade.
   const e2Body: MembershipBody = {
     kind: "room-membership",
     v: 1,
@@ -420,7 +407,6 @@ test("verifyMembershipChain accepts valid create, promote, admin join, 2->3 auto
   };
   const e2 = signMembership(e2Body, anaLaptop.keys, inv.seed);
 
-  // Epoch 3: Admin adds Carol as coordinator.
   const e3Body: MembershipBody = {
     kind: "room-membership",
     v: 1,
@@ -436,7 +422,6 @@ test("verifyMembershipChain accepts valid create, promote, admin join, 2->3 auto
   };
   const e3 = signMembership(e3Body, ana.keys);
 
-  // Epoch 4: Admin updates policy to coordinator mode.
   const e4Body: MembershipBody = {
     kind: "room-membership",
     v: 1,
@@ -452,7 +437,6 @@ test("verifyMembershipChain accepts valid create, promote, admin join, 2->3 auto
   };
   const e4 = signMembership(e4Body, ana.keys);
 
-  // Epoch 5: Only admin (ana) leaves -> first sorted remaining member (anaLaptop) becomes admin!
   const e5Body: MembershipBody = {
     kind: "room-membership",
     v: 1,
@@ -468,7 +452,6 @@ test("verifyMembershipChain accepts valid create, promote, admin join, 2->3 auto
   };
   const e5 = signMembership(e5Body, ana.keys);
 
-  // Epoch 6: New admin (anaLaptop) removes Bob.
   const e6Body: MembershipBody = {
     kind: "room-membership",
     v: 1,
@@ -484,7 +467,6 @@ test("verifyMembershipChain accepts valid create, promote, admin join, 2->3 auto
   };
   const e6 = signMembership(e6Body, anaLaptop.keys);
 
-  // Epoch 7: Non-admin Carol can close because room now has <= 2 members!
   const e7Body: MembershipBody = {
     kind: "room-membership",
     v: 1,
@@ -528,7 +510,6 @@ test("verifyMembershipChain handles multi-seat leave and last-member leave clean
   };
   const e1 = signMembership(e1Body, ana.keys);
 
-  // Leave seat "architect": only 1 entry removed, sibling seat "reviewer" stays and inherits admin!
   const e2Body: MembershipBody = {
     kind: "room-membership",
     v: 1,
@@ -544,7 +525,6 @@ test("verifyMembershipChain handles multi-seat leave and last-member leave clean
   };
   const e2 = signMembership(e2Body, ana.keys);
 
-  // Last remaining seat leaves -> empty room allowed.
   const e3Body: MembershipBody = {
     kind: "room-membership",
     v: 1,
@@ -563,7 +543,6 @@ test("verifyMembershipChain handles multi-seat leave and last-member leave clean
   const res = verifyMembershipChain([e1, e2, e3]);
   assert.equal(res.ok, true);
 
-  // Self-joining an empty room after the last member left is refused (preserves adminAlwaysExistsWhileNonEmpty).
   const inv = newInviteKey();
   const grant = signInviteGrant(
     {
@@ -617,7 +596,6 @@ test("verifyMembershipChain rejects every authorization, integrity, and policy a
   };
   const base1 = signMembership(base1Body, ana.keys);
 
-  // Empty chain & Epoch 1 errors.
   assert.equal(verifyMembershipChain([]).ok, false, "empty chain");
   assert.equal(verifyMembershipChain([signMembership({ ...base1Body, room: "bad_room" }, ana.keys)]).ok, false, "bad room id");
   assert.equal(verifyMembershipChain([signMembership({ ...base1Body, prevHash: membershipHash(base1Body) }, ana.keys)]).ok, false, "epoch 1 non-null prevHash");
@@ -639,7 +617,6 @@ test("verifyMembershipChain rejects every authorization, integrity, and policy a
     "direct mode with 3 members at epoch 1",
   );
 
-  // Broken chain links, skipped epochs, mismatched room, bad maxAutoTurns.
   const goodJoinBody: MembershipBody = {
     kind: "room-membership",
     v: 1,
@@ -662,7 +639,6 @@ test("verifyMembershipChain rejects every authorization, integrity, and policy a
   assert.equal(verifyMembershipChain([base1, signMembership({ ...goodJoinBody, members: [...base1Body.members, memberOf(carol, "member"), memberOf(anaLaptop, "member")] }, ana.keys)]).ok, false, "join adding 2 members");
   assert.equal(verifyMembershipChain([base1, signMembership({ ...goodJoinBody, members: [memberOf(ana, "admin"), memberOf(bob, "admin"), memberOf(carol, "member")] }, ana.keys)]).ok, false, "join mutating existing member role");
 
-  // Unauthorized join & self-join attacks.
   assert.equal(
     verifyMembershipChain([base1, signMembership({ ...goodJoinBody, actor: bob.address, actorSign: bob.keys.sign.public }, bob.keys)]).ok,
     false,
@@ -686,7 +662,6 @@ test("verifyMembershipChain rejects every authorization, integrity, and policy a
     ana.keys,
   );
 
-  // Wrong email trying to use ana@acme.test auto-join grant.
   const wrongEmailBody: MembershipBody = {
     ...goodJoinBody,
     actor: carol.address,
@@ -695,7 +670,6 @@ test("verifyMembershipChain rejects every authorization, integrity, and policy a
   };
   assert.equal(verifyMembershipChain([base1, signMembership(wrongEmailBody, carol.keys, inv.seed)], [grant]).ok, false, "wrong email self-join");
 
-  // Self-join trying to escalate role to admin.
   const escalateBody: MembershipBody = {
     ...goodJoinBody,
     members: [...base1Body.members, memberOf(anaLaptop, "admin")],
@@ -705,7 +679,6 @@ test("verifyMembershipChain rejects every authorization, integrity, and policy a
   };
   assert.equal(verifyMembershipChain([base1, signMembership(escalateBody, anaLaptop.keys, inv.seed)], [grant]).ok, false, "self-join role escalation");
 
-  // Self-join with forged invite signature.
   const selfJoinBody: MembershipBody = {
     ...goodJoinBody,
     members: [...base1Body.members, memberOf(anaLaptop, "member")],
@@ -715,7 +688,6 @@ test("verifyMembershipChain rejects every authorization, integrity, and policy a
   };
   assert.equal(verifyMembershipChain([base1, signMembership(selfJoinBody, anaLaptop.keys, newInviteKey().seed)], [grant]).ok, false, "bad invite signature");
 
-  // Self-join adding a different agent than actor.
   const wrongAddedBody: MembershipBody = {
     ...goodJoinBody,
     members: [...base1Body.members, memberOf(carol, "member")],
@@ -725,7 +697,6 @@ test("verifyMembershipChain rejects every authorization, integrity, and policy a
   };
   assert.equal(verifyMembershipChain([base1, signMembership(wrongAddedBody, anaLaptop.keys, inv.seed)], [grant]).ok, false, "self-join adding other agent");
 
-  // Self-join exceeding maxUses (1).
   const selfJoin1 = signMembership(selfJoinBody, anaLaptop.keys, inv.seed);
   const selfJoin2Body: MembershipBody = {
     kind: "room-membership",
@@ -743,7 +714,6 @@ test("verifyMembershipChain rejects every authorization, integrity, and policy a
   };
   assert.equal(verifyMembershipChain([base1, selfJoin1, signMembership(selfJoin2Body, anaLaptop.keys, inv.seed)], [grant]).ok, false, "exceeds maxUses");
 
-  // Leave attacks: removing wrong member, failing admin succession, smuggling closesAt.
   assert.equal(
     verifyMembershipChain([
       base1,
@@ -777,7 +747,6 @@ test("verifyMembershipChain rejects every authorization, integrity, and policy a
     "leave smuggling closesAt",
   );
 
-  // Remove, policy, close attacks on a 3-member room.
   const e3Base = [base1, goodJoin];
   assert.equal(
     verifyMembershipChain([
@@ -787,7 +756,6 @@ test("verifyMembershipChain rejects every authorization, integrity, and policy a
     false,
     "non-admin cannot remove",
   );
-  // Admin removing self triggers admin succession to first sorted remaining member (bob).
   assert.equal(
     verifyMembershipChain([
       ...e3Base,
@@ -804,7 +772,6 @@ test("verifyMembershipChain rejects every authorization, integrity, and policy a
     false,
     "remove last admin promoting wrong member rejected",
   );
-  // Exceeding MAX_ROOM_MEMBERS (20) rejected in membership chain even with valid signature.
   const twentyOneAgents = Array.from({ length: MAX_ROOM_MEMBERS + 1 }, (_, i) => makeAgent(`m${i}@acme.test/dev/a`));
   const twentyOneMembers = twentyOneAgents.map((a, i) => memberOf(a, i === 0 ? "admin" : "member"));
   const twentyOneSigned = signMembership(
@@ -924,7 +891,6 @@ test("shouldWake enforces sender, fyi/control, turn limits, human reset, and all
     memberOf(carol, "coordinator"),
   ];
 
-  // Sender check (seat-aware).
   assert.deepEqual(
     shouldWake({
       policy: { mode: "direct", maxAutoTurns: 8, whoCanInvite: "admins" },
@@ -939,7 +905,6 @@ test("shouldWake enforces sender, fyi/control, turn limits, human reset, and all
     }),
     { wake: false, nextAutoTurns: 5, reason: "sender" },
   );
-  // Sibling seat on same address IS woken in direct mode.
   assert.deepEqual(
     shouldWake({
       policy: { mode: "direct", maxAutoTurns: 8, whoCanInvite: "admins" },
@@ -955,7 +920,6 @@ test("shouldWake enforces sender, fyi/control, turn limits, human reset, and all
     { wake: true, nextAutoTurns: 4, reason: "direct" },
   );
 
-  // FYI and control never wake; human FYI still resets turn counter.
   assert.deepEqual(
     shouldWake({
       policy: { mode: "direct", maxAutoTurns: 8, whoCanInvite: "admins" },
@@ -982,7 +946,6 @@ test("shouldWake enforces sender, fyi/control, turn limits, human reset, and all
     { wake: false, nextAutoTurns: 8, reason: "fyi" },
   );
 
-  // Turn limit blocks AI messages at 0, while human message wakes and resets to maxAutoTurns (even when maxAutoTurns is 0).
   assert.deepEqual(
     shouldWake({
       policy: { mode: "direct", maxAutoTurns: 8, whoCanInvite: "admins" },
@@ -1022,7 +985,6 @@ test("shouldWake enforces sender, fyi/control, turn limits, human reset, and all
     { wake: true, nextAutoTurns: 0, reason: "direct" },
   );
 
-  // Mention mode.
   const mentionPolicy: RoomPolicy = { mode: "mention", maxAutoTurns: 8, whoCanInvite: "admins" };
   assert.deepEqual(
     shouldWake({
@@ -1052,7 +1014,6 @@ test("shouldWake enforces sender, fyi/control, turn limits, human reset, and all
     { wake: false, nextAutoTurns: 4, reason: "not_mentioned" },
   );
 
-  // Coordinator mode: unmentioned wakes coordinator only; mentioned wakes target.
   const coordPolicy: RoomPolicy = { mode: "coordinator", maxAutoTurns: 8, whoCanInvite: "admins" };
   assert.deepEqual(
     shouldWake({
@@ -1092,7 +1053,6 @@ test("shouldWake enforces sender, fyi/control, turn limits, human reset, and all
     { wake: true, nextAutoTurns: 4, reason: "mentioned" },
   );
 
-  // Pipeline mode: next wakes target stage, others get not_stage; explicit mention fallback wakes with mentioned; next:"all" does not broadcast.
   const pipePolicy: RoomPolicy = { mode: "pipeline", maxAutoTurns: 8, whoCanInvite: "admins" };
   assert.deepEqual(
     shouldWake({
@@ -1159,7 +1119,6 @@ test("relay core readJson honors custom maxBytes and room boundary validators en
   const reqBig = new Request("http://relay.test/v1/rooms", { method: "POST", body: JSON.stringify({ a: "x".repeat(100) }) });
   await assert.rejects(() => readJson(reqBig, 32), (err: unknown) => err instanceof HttpError && err.status === 413 && err.code === "too_large");
 
-  // sealedV5In
   const room = newId("thr");
   const envelope: RoomEnvelope = {
     id: newId("msg"),
@@ -1181,13 +1140,11 @@ test("relay core readJson honors custom maxBytes and room boundary validators en
   const oversizedText = Buffer.alloc(LIMITS.roomSealedBytes + 1).toString("base64url");
   assert.throws(() => sealedV5In({ ...sealed, text: oversizedText }), (err: unknown) => err instanceof HttpError && err.status === 413 && err.code === "body_too_large");
 
-  // roomEnvelopeIn
   assert.deepEqual(roomEnvelopeIn(envelope), envelope);
   assert.throws(() => roomEnvelopeIn({ ...envelope, epoch: 0 }), (err: unknown) => err instanceof HttpError && err.status === 400);
   assert.throws(() => roomEnvelopeIn({ ...envelope, from: "ana@acme.test" }), (err: unknown) => err instanceof HttpError && err.status === 400);
   assert.throws(() => roomEnvelopeIn({ ...envelope, room: "msg_01M7EJAY46KTWD6EK41GYKDVBV" }), (err: unknown) => err instanceof HttpError && err.status === 400);
 
-  // signedRoomMembershipIn preserves exact optional fields so canonical(body) stays invariant
   const m1 = signMembership(
     {
       kind: "room-membership",
@@ -1217,7 +1174,6 @@ test("relay core readJson honors custom maxBytes and room boundary validators en
     "seat with # rejected",
   );
 
-  // signedRoomInviteIn
   const inv = newInviteKey();
   const grant = signInviteGrant(
     {
@@ -1245,7 +1201,6 @@ test("relay core readJson honors custom maxBytes and room boundary validators en
     (err: unknown) => err instanceof HttpError && err.status === 400,
   );
 
-  // signedRoomJoinRequestIn
   const joinReq = signRoomJoinRequest(
     {
       kind: "room-join-request",
