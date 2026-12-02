@@ -100,7 +100,7 @@ export type WakeReason =
   | "not_stage";
 
 const THREAD_ID = /^thr_[0-9A-HJKMNP-TV-Z]{26}$/;
-const ROOM_JOIN_ID = /^rjn_[0-9A-HJKMNP-TV-Z]{26}$/;
+export const ROOM_JOIN_ID = /^rjn_[0-9A-HJKMNP-TV-Z]{26}$/;
 const FULL_ADDRESS = /^[a-z0-9._+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?){2}$/;
 const ROOM_MODES = new Set<string>(["direct", "mention", "coordinator", "pipeline"]);
 const MEMBER_ROLES = new Set<string>(["admin", "coordinator", "member"]);
@@ -270,7 +270,7 @@ const isAdminSign = (members: readonly RoomMember[], signKey: string): boolean =
 const isMemberSign = (members: readonly RoomMember[], signKey: string): boolean =>
   members.some((m) => m.sign === signKey);
 
-function withAdminSuccession(remaining: readonly RoomMember[]): RoomMember[] {
+export function withAdminSuccession(remaining: readonly RoomMember[]): RoomMember[] {
   const sorted = sortMembers(remaining);
   if (sorted.length > 0 && !sorted.some((m) => m.role === "admin")) {
     sorted[0] = { ...sorted[0]!, role: "admin" };

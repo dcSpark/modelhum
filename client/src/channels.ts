@@ -3,7 +3,17 @@ import { join } from "node:path";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { idTime, isKey, isPublicKeys, type PublicKeys } from "./seal.ts";
 import { FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
+import type { RoomMode } from "./rooms.ts";
 import { emailOf, sameKeys } from "./trust.ts";
+
+export interface RoomState {
+  epoch: number;
+  mode: RoomMode;
+  membersCount: number;
+  lastSeq: number;
+  readSeq: number;
+  autoTurns: number;
+}
 
 export interface ChannelEnd {
   channel: string;
@@ -23,6 +33,8 @@ export interface ChannelEnd {
   lastAt: number;
   at: number;
   sent: string[];
+  seat?: string;
+  room?: RoomState;
 }
 
 const SENT_KEPT_MS = 31 * 24 * 60 * 60 * 1000;
@@ -39,6 +51,24 @@ const endsFile = () => join(home(), "channels.json");
 
 const orNull = (value: unknown, test: (s: string) => boolean) => value === null || (typeof value === "string" && test(value));
 
+const ROOM_MODES = new Set<string>(["direct", "mention", "coordinator", "pipeline"]);
+
+const isRoomState = (value: unknown): value is RoomState => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const r = value as Partial<RoomState>;
+  return (
+    typeof r.epoch === "number" && Number.isInteger(r.epoch) && r.epoch >= 1 &&
+    typeof r.mode === "string" && ROOM_MODES.has(r.mode) &&
+    typeof r.membersCount === "number" && Number.isInteger(r.membersCount) && r.membersCount >= 0 &&
+    typeof r.lastSeq === "number" && Number.isInteger(r.lastSeq) && r.lastSeq >= 0 &&
+    typeof r.readSeq === "number" && Number.isInteger(r.readSeq) && r.readSeq >= 0 &&
+    typeof r.autoTurns === "number" && Number.isInteger(r.autoTurns) && r.autoTurns >= 0
+  );
+};
+
+const isSeat = (value: unknown): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= 64 && !/[\r\n#]/.test(value);
+
 const isEnd = (value: unknown): value is ChannelEnd => {
   const end = value as Partial<ChannelEnd> | null;
   return (
@@ -52,7 +82,9 @@ const isEnd = (value: unknown): value is ChannelEnd => {
     (end.trust === undefined || end.trust === "full") &&
     orNull(end.peer, (s) => FULL_ADDRESS.test(s)) &&
     orNull(end.last, (s) => MESSAGE_ID.test(s)) &&
-    typeof end.lastAt === "number" && typeof end.at === "number"
+    typeof end.lastAt === "number" && typeof end.at === "number" &&
+    (end.seat === undefined || isSeat(end.seat)) &&
+    (end.room === undefined || isRoomState(end.room))
   );
 };
 
@@ -205,6 +237,9 @@ export const fullTrust = (end: ChannelEnd, config: Config): boolean => end.trust
 
 export const connectLine = (address: string, channel: string, opts: { end?: "opened" | "joined"; fullTrust?: boolean } = {}): string =>
   `modelhum connect-to-channel ${address} ${channel}${opts.end === undefined ? "" : ` --end ${opts.end}`}${opts.fullTrust ? " --full-trust" : ""}`;
+
+export const joinLine = (address: string, channel: string, seed: string, opts: { fullTrust?: boolean } = {}): string =>
+  `modelhum connect-to-channel ${address} ${channel} --join ${seed}${opts.fullTrust ? " --full-trust" : ""}`;
 
 /** The line that connects a session of this agent to a message's channel: it names the channel's other end, also for a message that this agent sent. */
 export function offerLine(message: { thread: string; from: { address: string }; to: { address: string } }, config: Config): string | null {
