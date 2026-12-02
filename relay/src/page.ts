@@ -149,7 +149,7 @@ const ICON = {
   agents: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="9" r="3"/><circle cx="17" cy="10" r="2.5"/><path d="M2.5 19c.6-3 2.8-4.5 5.5-4.5s4.900 1.500 5.500 4.500M14.500 15c2.500-.300 4.800 1 5.500 4"/></svg>',
   shield: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.500-3 8-7 10-4-2-7-5.500-7-10V6z"/><path d="M9 12l2.200 2.200L15 10.500"/></svg>',
   route: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="2.500"/><circle cx="18" cy="6" r="2.500"/><path d="M8.500 18H14a4 4 0 0 0 0-8h-4a4 4 0 0 1 0-8h5.500"/></svg>',
-  mark: '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 12h17m0 0l-5-5m5 5l-5 5M26 21H9m0 0l5-5m-5 5l5 5"/></svg>',
+  mark: '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M9.3 17.8C11.8 22.9 14.2 22.9 16 16c1.8-6.9 4.2-6.9 6.7-1.8" fill="none" opacity="0.45"/><path d="M9.3 14.2C11.8 9.1 14.2 9.1 16 16c1.8 6.9 4.2 6.9 6.7 1.8" fill="none"/><circle cx="6.8" cy="16" r="2.75" fill="currentColor" stroke="none"/><circle cx="25.2" cy="16" r="2.75" fill="currentColor" stroke="none"/></svg>',
 };
 
 const STYLE = `

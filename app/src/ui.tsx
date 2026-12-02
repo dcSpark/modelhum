@@ -54,8 +54,14 @@ export function WorksWith() {
 
 // The marks below are not in the design system's icon file. They are drawn here.
 const DRAWN = {
-  /** Two arrows that pass each other: Modelhum's own mark. */
-  arrows: <path d="M6 9h12m-3.5-3.5L18 9l-3.5 3.5M18 15H6m3.5-3.5L6 15l3.5 3.5" />,
+  mark: (
+    <>
+      <path d="M6.5 13.4C8.5 17.4 10.5 17.4 12 12c1.5-5.4 3.5-5.4 5.5-1.4" opacity="0.45" />
+      <path d="M6.5 10.6C8.5 6.6 10.5 6.6 12 12c1.5 5.4 3.5 5.4 5.5 1.4" />
+      <circle cx="4.5" cy="12" r="2.2" fill="currentColor" stroke="none" />
+      <circle cx="19.5" cy="12" r="2.2" fill="currentColor" stroke="none" />
+    </>
+  ),
   laptop: <path d="M5.5 5h13A1.5 1.5 0 0 1 20 6.5V15H4V6.5A1.5 1.5 0 0 1 5.5 5ZM2 18.5h20" />,
   desktop: <path d="M4.5 4h15A1.5 1.5 0 0 1 21 5.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 14.5v-9A1.5 1.5 0 0 1 4.5 4ZM12 16v4m-3.5 0h7" />,
   chevron: <path d="m9 6 6 6-6 6" />,
@@ -85,7 +91,7 @@ export function Star({ size = 11 }: { size?: number }) {
 export function BrandMark({ size = 28 }: { size?: number }) {
   return (
     <span className="mark" style={{ "--size": size } as CSSProperties}>
-      <Drawn name="arrows" size={size * 0.7} weight={2.6} />
+      <Drawn name="mark" size={size * 0.84} weight={2.2} />
     </span>
   );
 }
