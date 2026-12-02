@@ -1474,3 +1474,14 @@ test("start fresh: a signed-in person removes every agent of their account, from
     model.stop();
   }
 });
+
+test("onboarding marks Your other computers and Contacts as Optional", { skip: onlyWithPictures }, async () => {
+  const leo = machine("leo");
+  const token = () => person("leo@acme.test", "Leo Park");
+  mkdirSync(join(leo.userHome, ".claude"), { recursive: true });
+  await press(leo, token(), "set-up-here");
+  const done = await drawn(leo, token(), "onboarding-optional", "devices", ["approve-here", "claude"]);
+  assert.equal(done.code, 0, done.err);
+  assert.match(done.text, /Your other computers\s+Optional/);
+  assert.match(done.text, /Contacts\s+Optional/);
+});

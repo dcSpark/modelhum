@@ -29,6 +29,7 @@ import {
   shellAddress,
   spoken,
   windowsSetupCommand,
+  stepOptional,
   stepTitle,
   type AgentRow,
   type DeviceGroup,
@@ -213,6 +214,7 @@ function StepCard({ number, step, state }: { number: number; step: OnboardingSte
         );
     }
   };
+  const optional = stepOptional(step);
   return (
     <Card className={state === "later" ? "later" : state === "current" ? "current" : ""}>
       <div className="row" style={{ gap: 10 }}>
@@ -221,9 +223,10 @@ function StepCard({ number, step, state }: { number: number; step: OnboardingSte
             <Icon name="check" size={24} />
           </span>
         ) : (
-          <StepNumber number={number} current={state === "current"} />
+          <StepNumber number={number} current={state === "current" && !optional} />
         )}
         <span style={{ fontSize: 15, fontWeight: 600 }}>{stepTitle(step, platform)}</span>
+        {optional && <Pill text="Optional" />}
       </div>
       {content()}
     </Card>
@@ -1012,11 +1015,17 @@ function ThisComputerSetup() {
     );
   }
   if (pending?.thisComputer) return <ApproveHere pending={pending} />;
-  if (state.settingUp) {
+  if (state.settingUp !== null) {
+    const text =
+      state.settingUp === "browser"
+        ? `Approve ${here(platform)} on the page in your browser. This waits up to ten minutes.`
+        : state.settingUp === "finishing"
+          ? `Finishing setup on ${here(platform)}…`
+          : `Setting up ${here(platform)}…`;
     return (
       <div className="row">
         <Spinner />
-        <span className="secondary">Approve {here(platform)} on the page in your browser. This waits up to ten minutes.</span>
+        <span className="secondary">{text}</span>
       </div>
     );
   }
@@ -1067,7 +1076,7 @@ function ThisComputerSetup() {
  */
 function ApproveHere({ pending }: { pending: PendingApproval }) {
   const { model } = useModel();
-  const [answering, setAnswering] = useState(false);
+  const [answering, setAnswering] = useState<"approving" | "declining" | null>(null);
   const request = pending.request;
   const becomes = pending.thisComputer
     ? `${here(model.platform, true)} becomes your computer ${request.address}.`
@@ -1075,8 +1084,8 @@ function ApproveHere({ pending }: { pending: PendingApproval }) {
   const renamed = request.device === request.asked ? "" : ` It asked to be ${request.asked}, which is another machine of yours.`;
   const count = pending.ticked.length;
   const answer = (approve: boolean) => {
-    setAnswering(true);
-    void model.answerHere(approve).finally(() => setAnswering(false));
+    setAnswering(approve ? "approving" : "declining");
+    void model.answerHere(approve).finally(() => setAnswering(null));
   };
   return (
     <>
@@ -1088,8 +1097,11 @@ function ApproveHere({ pending }: { pending: PendingApproval }) {
       <Ticks pending={pending} />
       <Consents pending={pending} />
       <div className="row">
-        {answering ? (
-          <Spinner />
+        {answering !== null ? (
+          <>
+            <Spinner />
+            <span className="secondary">{answering === "approving" ? "Approving…" : "Declining…"}</span>
+          </>
         ) : (
           <>
             <button type="button" className="button" disabled={!canApprove(pending)} onClick={() => answer(true)}>
