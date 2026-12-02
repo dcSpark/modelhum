@@ -44,7 +44,7 @@ import { BrandMark, Card, ComputerMark, CopyBox, Drawn, Empty, Icon, Menu, Middl
 import privacy from "../../legal/privacy-policy.md" with { type: "text" };
 import terms from "../../legal/terms-of-service.md" with { type: "text" };
 import { MarkdownSheet } from "./markdown-view.tsx";
-import { Welcome } from "./welcome-view.tsx";
+import { Welcome, WelcomeIntro } from "./welcome-view.tsx";
 
 export function Root() {
   const { model, state } = useModel();
@@ -150,13 +150,21 @@ function Onboarding() {
   return (
     <div className="onboarding scroll" style={{ height: "100%" }}>
       <div className="inner">
-        <BrandMark size={40} />
-        <div className="column" style={{ gap: 6, paddingBottom: 4 }}>
-          <h1 className="display" style={{ fontSize: 26 }}>
+        <div className="row" style={{ gap: 10 }}>
+          <BrandMark size={32} />
+          <span className="display" style={{ fontSize: 18 }}>
+            Modelhum
+          </span>
+        </div>
+        <div className="onboarding-welcome">
+          <WelcomeIntro />
+        </div>
+        <div className="column onboarding-setup-head" style={{ gap: 4 }}>
+          <h1 className="display" style={{ fontSize: 22 }}>
             Set up Modelhum
           </h1>
           <span className="secondary">
-            Your AI can hand work to another AI, on your other computer or a colleague's. Messages are encrypted on {here(model.platform)}, so the relay in between can't read them.
+            Messages are encrypted on {here(model.platform)}, so the relay in between can't read them.
           </span>
         </div>
         {model.onboardingSteps.map((step, index) => (

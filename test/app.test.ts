@@ -1099,11 +1099,21 @@ test("the app opens on Welcome after setup and on Channels once an AI here has a
 
 test("Welcome explains how to connect two AI chats and opens the guides", { skip: onlyWithPictures }, async () => {
   const welcome = await drawn(ana, anaToken(), "welcome-steps", "welcome", ["show"]);
-  assert.match(welcome.text, /Your AIs can talk, even on different computers/);
+  assert.match(welcome.text, /Stop copy-pasting[\s\S]*between AI sessions\./);
+  assert.match(welcome.text, /Let Claude Code, Codex, and any other AI session message each other\./);
   assert.match(welcome.text, /Open a channel[\s\S]*\/create-channel-here[\s\S]*Paste the connection line into the other AI chat[\s\S]*exchange messages/);
 
   const guides = await drawn(ana, anaToken(), "welcome-to-guides", "welcome", ["show"], {}, ["Open the guides"]);
   assert.match(guides.text, /What do you want to do\?/);
+});
+
+test("onboarding shows the Welcome overview at the top for a new user", { skip: onlyWithPictures }, async () => {
+  const kai = machine("kai");
+  const token = () => person("kai@acme.test", "Kai");
+  mkdirSync(join(kai.userHome, ".claude"), { recursive: true });
+  const fresh = await drawn(kai, token(), "onboarding-welcome-top", "devices", ["show"]);
+  assert.equal(fresh.code, 0, fresh.err);
+  assert.match(fresh.text, /Stop copy-pasting[\s\S]*between AI sessions\.[\s\S]*Let Claude Code, Codex, and any other AI session message each other\.[\s\S]*Set up Modelhum/);
 });
 
 test("Welcome opens the FAQ that is in app/src/faq.md, a page that the sidebar does not list", { skip: onlyWithPictures }, async () => {

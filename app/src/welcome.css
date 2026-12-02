@@ -2,14 +2,32 @@
   max-width: 720px;
 }
 
+.welcome-top {
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
 .welcome-lead {
   max-width: 24ch;
   text-wrap: balance;
-  margin: 10px 0 16px;
+  margin: 10px 0 0;
   font-size: clamp(24px, 3.2vw, 34px);
   font-weight: 600;
-  line-height: 1.16;
+  line-height: 1.12;
   letter-spacing: -0.025em;
+}
+
+.welcome-lead-accent {
+  display: block;
+  color: var(--brand);
+}
+
+.welcome-subtitle {
+  margin: 8px 0 16px;
+  color: var(--text-secondary);
+  font-size: 15px;
+  line-height: 1.45;
+  text-wrap: pretty;
 }
 
 .welcome-top .works-with {

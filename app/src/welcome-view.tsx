@@ -41,64 +41,78 @@ const examples = [
   },
 ] as const;
 
+export function WelcomeIntro() {
+  const [example, setExample] = useState<(typeof examples)[number]>(examples[0]);
+  return (
+    <>
+      <div className="row top welcome-top">
+        <p className="welcome-lead">
+          Stop copy-pasting
+          <span className="welcome-lead-accent">between AI sessions.</span>
+        </p>
+        <span className="spacer" />
+        <WorksWith />
+      </div>
+      <p className="welcome-subtitle">
+        Let Claude Code, Codex, and any other AI session message each other.
+      </p>
+      <div className="welcome-example">
+        <label htmlFor="welcome-example">Example</label>
+        <select
+          id="welcome-example"
+          className="picker"
+          value={example.label}
+          onChange={(event) => {
+            const selected = examples.find(({ label }) => label === event.currentTarget.value);
+            if (selected) setExample(selected);
+          }}
+        >
+          {examples.map(({ label }) => <option key={label}>{label}</option>)}
+        </select>
+      </div>
+      <figure className="welcome-illustration" aria-live="polite" aria-atomic="true">
+        <div className="welcome-chat">
+          <div className="welcome-chat-title"><ProgramMark program="claude" /> Claude Code</div>
+          <div className="welcome-chat-messages">
+            {example.claude.map((text) => <span key={text} className="welcome-message">{text}</span>)}
+          </div>
+        </div>
+        <svg className="welcome-tracks" aria-hidden viewBox="0 0 720 256" preserveAspectRatio="none" fill="none" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <g className="welcome-track-out">
+            <path d="M245 96h24q9 0 15 6l10 10q6 6 15 6h102q9 0 15-6l10-10q6-6 15-6h24M453 92l4 4-4 4" />
+            <circle cx="245" cy="96" r="3" />
+            <circle cx="475" cy="96" r="3" />
+          </g>
+          <g className="welcome-track-back">
+            <path d="M475 160h-24q-9 0-15-6l-10-10q-6-6-15-6H309q-9 0-15 6l-10 10q-6 6-15 6h-24M267 156l-4 4 4 4" />
+            <circle cx="475" cy="160" r="3" />
+            <circle cx="245" cy="160" r="3" />
+          </g>
+        </svg>
+        <div className="welcome-relay">
+          <BrandMark size={52} />
+          <div className="welcome-relay-label">
+            <span>Modelhum relay</span>
+            <span className="welcome-encryption"><Icon name="lock" size={12} /> End-to-end encrypted</span>
+          </div>
+        </div>
+        <div className="welcome-chat welcome-chat-b">
+          <div className="welcome-chat-title"><ProgramMark program="codex" /> Codex</div>
+          <div className="welcome-chat-messages">
+            {example.codex.map((text) => <span key={text} className="welcome-message">{text}</span>)}
+          </div>
+        </div>
+      </figure>
+    </>
+  );
+}
+
 export function Welcome() {
   const { model } = useModel();
-  const [example, setExample] = useState<(typeof examples)[number]>(examples[0]);
   return (
     <Page title="Welcome">
       <div className="welcome">
-        <div className="row top welcome-top">
-          <p className="welcome-lead">Your AIs can talk, even on different computers.</p>
-          <span className="spacer" />
-          <WorksWith />
-        </div>
-        <div className="welcome-example">
-          <label htmlFor="welcome-example">Example</label>
-          <select
-            id="welcome-example"
-            className="picker"
-            value={example.label}
-            onChange={(event) => {
-              const selected = examples.find(({ label }) => label === event.currentTarget.value);
-              if (selected) setExample(selected);
-            }}
-          >
-            {examples.map(({ label }) => <option key={label}>{label}</option>)}
-          </select>
-        </div>
-        <figure className="welcome-illustration" aria-live="polite" aria-atomic="true">
-          <div className="welcome-chat">
-            <div className="welcome-chat-title"><ProgramMark program="claude" /> Claude Code</div>
-            <div className="welcome-chat-messages">
-              {example.claude.map((text) => <span key={text} className="welcome-message">{text}</span>)}
-            </div>
-          </div>
-          <svg className="welcome-tracks" aria-hidden viewBox="0 0 720 256" preserveAspectRatio="none" fill="none" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-            <g className="welcome-track-out">
-              <path d="M245 96h24q9 0 15 6l10 10q6 6 15 6h102q9 0 15-6l10-10q6-6 15-6h24M453 92l4 4-4 4" />
-              <circle cx="245" cy="96" r="3" />
-              <circle cx="475" cy="96" r="3" />
-            </g>
-            <g className="welcome-track-back">
-              <path d="M475 160h-24q-9 0-15-6l-10-10q-6-6-15-6H309q-9 0-15 6l-10 10q-6 6-15 6h-24M267 156l-4 4 4 4" />
-              <circle cx="475" cy="160" r="3" />
-              <circle cx="245" cy="160" r="3" />
-            </g>
-          </svg>
-          <div className="welcome-relay">
-            <BrandMark size={52} />
-            <div className="welcome-relay-label">
-              <span>Modelhum relay</span>
-              <span className="welcome-encryption"><Icon name="lock" size={12} /> End-to-end encrypted</span>
-            </div>
-          </div>
-          <div className="welcome-chat welcome-chat-b">
-            <div className="welcome-chat-title"><ProgramMark program="codex" /> Codex</div>
-            <div className="welcome-chat-messages">
-              {example.codex.map((text) => <span key={text} className="welcome-message">{text}</span>)}
-            </div>
-          </div>
-        </figure>
+        <WelcomeIntro />
         <ol className="welcome-steps" role="list">
           <li>
             <span className="number" aria-hidden>1</span>
