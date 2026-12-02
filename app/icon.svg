@@ -1,7 +1,4 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <!-- The Modelhum app's icon: a rounded tile in the brand colour with two arrows that pass each
-       other, the same idea as the app's item in the tray. The arrows are drawn here, line by
-       line, and are not taken from a symbol font. `npm run icons` in app makes every size from it. -->
   <defs>
     <linearGradient id="brand" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse">
       <stop offset="0" stop-color="#f5615e" />
@@ -11,11 +8,9 @@
       <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity="0.28" />
     </filter>
   </defs>
-  <!-- The tile: the size and corner that macOS icons use, with room around it for its shadow. -->
   <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#brand)" filter="url(#shadow)" />
-  <!-- Two arrows: the upper one points right, the lower one left. -->
-  <g fill="none" stroke="#fff" stroke-width="58" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M318 414H706M614 322L706 414L614 506" />
-    <path d="M706 610H318M410 518L318 610L410 702" />
-  </g>
+  <path d="M339.5 558.4C403.9 689.7 465.7 689.7 512 512C558.3 334.3 620.1 334.3 684.5 465.6" fill="none" stroke="#fdf1f1" stroke-width="66" stroke-linecap="round" opacity="0.45" />
+  <path d="M339.5 465.6C403.9 334.3 465.7 334.3 512 512C558.3 689.7 620.1 689.7 684.5 558.4" fill="none" stroke="#fdf1f1" stroke-width="66" stroke-linecap="round" />
+  <circle cx="275" cy="512" r="71" fill="#fdf1f1" />
+  <circle cx="749" cy="512" r="71" fill="#fdf1f1" />
 </svg>

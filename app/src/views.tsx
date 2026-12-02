@@ -89,7 +89,7 @@ function SectionView({ section }: { section: Section }) {
 // ---- sidebar ----------------------------------------------------------------------------------
 
 const SECTION_ICONS: Record<Exclude<Section, "faq">, ReactNode> = {
-  welcome: <Drawn name="arrows" weight={1.65} />,
+  welcome: <Drawn name="mark" weight={1.65} />,
   how: <Icon name="info" />,
   channels: <Icon name="conversations" />,
   devices: <Drawn name="laptop" weight={1.65} />,
