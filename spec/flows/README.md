@@ -420,6 +420,93 @@ stateDiagram-v2
   class s10 teal
 ```
 
+## A group channel: [group-channel/](group-channel/)
+
+You open a channel in your first AI session with `/create-channel-here`, with normal approval or full trust. Your second own AI connects in direct mode. When your third own AI joins with `--join`, the channel switches to mention-only mode with an automatic turn cap, and full trust stays on because all AIs belong to your account. A colleague can ask to join, and waits for your Approve or Decline. If you approve the colleague, full trust drops with a warning; if you decline, the colleague does not enter. With three or more AIs, an unmentioned message wakes no AI, and `@mention` wakes only the named AI. Automatic replies pause when the turn cap reaches zero, until you send a message with `@mention` to reset the cap. A member who leaves does not close the channel for the other members; only an admin closes the channel.
+
+Rules, all of which hold: no colleague enters without your Approve; full trust never holds while a colleague is in the channel; with 3 or more AIs, an unmentioned AI never wakes; automatic replies never wake past the turn cap until you send; a member leaving never closes the channel for remaining members.
+
+```mermaid
+---
+title: "A group channel with your AIs and an optional colleague"
+---
+stateDiagram-v2
+  direction LR
+  state "Legend" as legend {
+    lg0: setup
+    lg1: active
+    lg2: closed
+  }
+  class lg0 blue
+  class lg1 teal
+  class lg2 orange
+  state "At the same time" as all {
+    state "The channel" as r0 {
+      s0: No channel
+      s1: Channel open in your first AI
+      s2: Two of your AIs connected (direct mode)
+      s3: Three or more AIs (mention-only, turn cap on)
+      s4: Channel closed
+      s5: One AI left, channel stays open
+      [*] --> s0
+      s0 --> s1: you run /create-channel-here full-trust or you run /create-channel-here
+      s1 --> s2: your second AI connects
+      s2 --> s3: your third AI joins with --join
+      s3 --> s4: admin closes the channel [when no join request waits]
+      s3 --> s5: a member leaves
+      s5 --> s4: admin closes the channel [when no join request waits]
+    }
+    --
+    state "Trust" as r1 {
+      s6: Not set
+      s7: Full trust on for your own AIs
+      s8: Normal approval
+      s9: Full trust dropped with warning
+      [*] --> s6
+      s6 --> s7: you run /create-channel-here full-trust
+      s6 --> s8: you run /create-channel-here
+      s7 --> s9: you approve the colleague [while the request waits]
+    }
+    --
+    state "A colleague" as r2 {
+      s10: Not in channel
+      s11: Asked to join, waiting for your Approve or Decline
+      s12: Declined
+      s13: In channel
+      [*] --> s10
+      s10 --> s11: a colleague requests to join [while the group channel is open]
+      s11 --> s12: you decline the colleague
+      s11 --> s13: you approve the colleague [while the request waits]
+    }
+    --
+    state "Messages and turns" as r3 {
+      s14: Direct mode before third AI joins
+      s15: Mention-only ready
+      s16: Unmentioned message sent (no AI woke)
+      s17: Named AI woke (turn cap reached)
+      s18: Automatic wakes paused at turn cap
+      s19: You sent (turn cap reset, named AI woke)
+      [*] --> s14
+      s14 --> s15: your third AI joins with --join [when The channel is Two of your AIs connected (direct mode) and Trust is not Not set]
+      s15 --> s16: an AI sends without @mention [when The channel is not Channel closed]
+      s15 --> s17: an AI sends with @mention [when The channel is not Channel closed]
+      s16 --> s17: an AI sends with @mention [when The channel is not Channel closed]
+      s17 --> s18: an AI replies at the turn cap [when The channel is not Channel closed]
+      s18 --> s19: you send with @mention [when The channel is not Channel closed]
+      s19 --> s17: an AI sends with @mention [when The channel is not Channel closed]
+    }
+  }
+  class s0 blue
+  class s1 blue
+  class s2 blue
+  class s3 teal
+  class s4 orange
+  class s5 teal
+  class s6 blue
+  class s11 teal
+  class s14 blue
+```
+
 ## Making them again
 
 The charts are made with the statechart command of the pstack plugin, which runs TLC:
@@ -430,10 +517,11 @@ statechart channel/Channel.tla --config channel/Channel.cfg --view channel/view.
 statechart joining/Joining.tla --config joining/Joining.cfg --view joining/view.mjs --out <folder>
 statechart updating/Updating.tla --config updating/Updating.cfg --view updating/view.mjs --out <folder>
 statechart message/Message.tla --config message/Message.cfg --view message/view.mjs --out <folder>
+statechart group-channel/GroupChannel.tla --config group-channel/GroupChannel.cfg --view group-channel/view.mjs --out <folder>
 ```
 
 TLC alone checks the rules of a model: `java -jar tla2tools.jar -config Channel.cfg Channel.tla`.
 
 ## How they relate to the Quint models
 
-The flows describe what the person sees, and are checked against themselves. The rules of channels are also in [../channels.qnt](../channels.qnt), and `test/channels-replay.test.ts` holds the client to that model: each step of random histories has to come out the same in the real client. It also has far, an agent of another person, so it holds the message flow below to the code too: `start` is a session that writes to far, to the other AI, or to its own AI, and holds the channel, `post` is the same at a terminal, which keeps no end, `arrive` is far's message, which no session sees until `connect` takes the line in a session of the AI it went to, and a line pasted into a session of another AI is refused with `other_agent`. That model found a line that could move an end of a channel between two Claude Code sessions to the session that ran it, which the client now refuses. An earlier version of the channel chart showed that a new Claude Code session could not take over an end of a channel between two Claude Code sessions. `connect-to-channel --end` now does that, and both models check it. Setup and approval are in [../addresses.qnt](../addresses.qnt), rule A-18. What a relay can and cannot do while a computer joins is in [../joining.qnt](../joining.qnt), rules P-17 to P-22 of [../privacy.md](../privacy.md), checked in every history against a relay that is held to no rule. Updating has no Quint model, because no rule of the relay changes. `test/auto-update.test.ts` runs the flow's steps through the real client: a session start, a refusal from the relay, automatic updates off, and several session starts at once. `test/app.test.ts` checks that the app opens the installed app when it sees a newer client. The installers put the new app in place before the new client, which the rule that an app always has the new app to open needs.
+The flows describe what the person sees, and are checked against themselves. The rules of channels are also in [../channels.qnt](../channels.qnt), and `test/channels-replay.test.ts` holds the client to that model: each step of random histories has to come out the same in the real client. It also has far, an agent of another person, so it holds the message flow below to the code too: `start` is a session that writes to far, to the other AI, or to its own AI, and holds the channel, `post` is the same at a terminal, which keeps no end, `arrive` is far's message, which no session sees until `connect` takes the line in a session of the AI it went to, and a line pasted into a session of another AI is refused with `other_agent`. That model found a line that could move an end of a channel between two Claude Code sessions to the session that ran it, which the client now refuses. An earlier version of the channel chart showed that a new Claude Code session could not take over an end of a channel between two Claude Code sessions. `connect-to-channel --end` now does that, and both models check it. Group channels and signed membership epochs are in [../rooms.qnt](../rooms.qnt), checked exhaustively by TLC and replayed against `client/src/rooms.ts` by `test/rooms-replay.test.ts`: every step checks signed epoch links, invite proofs, own-email self-join auto-upgrade from direct to mention mode, external join approval, automatic admin succession on leave or remove, effective full-trust gating, adversarial relay forgery and epoch tampering refusals, and wake decisions with turn caps. Setup and approval are in [../addresses.qnt](../addresses.qnt), rule A-18. What a relay can and cannot do while a computer joins is in [../joining.qnt](../joining.qnt), rules P-17 to P-22 of [../privacy.md](../privacy.md), checked in every history against a relay that is held to no rule. Updating has no Quint model, because no rule of the relay changes. `test/auto-update.test.ts` runs the flow's steps through the real client: a session start, a refusal from the relay, automatic updates off, and several session starts at once. `test/app.test.ts` checks that the app opens the installed app when it sees a newer client. The installers put the new app in place before the new client, which the rule that an app always has the new app to open needs.

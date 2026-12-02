@@ -342,6 +342,7 @@ export function verifyMembershipChain(chain: readonly SignedMembership[], grants
 
       switch (body.action) {
         case "join": {
+          if (prior.members.length === 0) return fail(`epoch ${expectedEpoch}: cannot join an empty room`);
           if (body.members.length !== prior.members.length + 1) return fail(`epoch ${expectedEpoch}: join must add exactly 1 member`);
           const nextByKey = new Map(body.members.map((m) => [memberKey(m), m]));
           for (const pm of prior.members) {

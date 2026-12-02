@@ -562,6 +562,42 @@ test("verifyMembershipChain handles multi-seat leave and last-member leave clean
 
   const res = verifyMembershipChain([e1, e2, e3]);
   assert.equal(res.ok, true);
+
+  // Self-joining an empty room after the last member left is refused (preserves adminAlwaysExistsWhileNonEmpty).
+  const inv = newInviteKey();
+  const grant = signInviteGrant(
+    {
+      kind: "room-invite",
+      v: 1,
+      room,
+      invitePub: inv.public,
+      by: ana.address,
+      bySign: ana.keys.sign.public,
+      autoEmail: "ana@acme.test",
+      role: "member",
+      maxUses: 1,
+      expiresAt: 1_900_000_000_000,
+      at: T1,
+    },
+    ana.keys,
+  );
+  const e4Body: MembershipBody = {
+    kind: "room-membership",
+    v: 1,
+    room,
+    epoch: 4,
+    prevHash: membershipHash(e3Body),
+    members: [memberOf(anaLaptop, "member")],
+    policy: e3Body.policy,
+    actor: anaLaptop.address,
+    actorSign: anaLaptop.keys.sign.public,
+    action: "join",
+    at: T4,
+    invitePub: inv.public,
+  };
+  const e4 = signMembership(e4Body, anaLaptop.keys, inv.seed);
+  const afterEmpty = verifyMembershipChain([e1, e2, e3, e4], [grant]);
+  assert.equal(afterEmpty.ok, false);
 });
 
 test("verifyMembershipChain rejects every authorization, integrity, and policy attack", () => {
