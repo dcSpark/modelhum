@@ -43,7 +43,7 @@ export interface Args {
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(["export", "release", "help", "once", "sent", "listen", "json", "check", "background", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes", "full-trust"]);
+const BOOLEAN_FLAGS = new Set(["export", "release", "help", "once", "sent", "listen", "json", "check", "background", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes", "full-trust", "fyi", "all"]);
 export const GLOBAL_FLAGS = { as: "MODELHUM_AGENT", harness: "MODELHUM_HARNESS" } as const;
 
 export function parseArgs(argv: string[]): Args {
@@ -429,7 +429,7 @@ function deviceNames(chosen: string | undefined, devices: number): string[] {
   return Array.from({ length: devices + 1 }, (_, i) => (i === 0 ? own : `${own.slice(0, 24 - `-${i + 1}`.length).replace(/-+$/, "")}-${i + 1}`));
 }
 
-const sameKeys = (a: PublicKeys | null, b: PublicKeys) => a !== null && a.sign === b.sign && a.box === b.box;
+const sameRegisteredKeys = (a: PublicKeys | null, b: PublicKeys) => a !== null && a.sign === b.sign && a.box === b.box;
 
 async function settleLocked(stored: Stored, chosen?: string, signal?: AbortSignal): Promise<Machine> {
   signal?.throwIfAborted();
@@ -484,7 +484,7 @@ async function settleLocked(stored: Stored, chosen?: string, signal?: AbortSigna
     agent.registered = false;
     saveStored(stored);
     const address = fullAddress({ email: stored.email, device: stored.device!, agent: me.agent });
-    if (!sameKeys(me.keys, publicKeysOf(agent.keys)) || !statementHolds(me.statement, address, publicKeysOf(agent.keys))) await api(stored.relay, "POST", "/v1/agents/keys", { token: agent.token, body: registration(agent.keys, address), signal });
+    if (!sameRegisteredKeys(me.keys, publicKeysOf(agent.keys)) || !statementHolds(me.statement, address, publicKeysOf(agent.keys))) await api(stored.relay, "POST", "/v1/agents/keys", { token: agent.token, body: registration(agent.keys, address), signal });
     agent.registered = true;
     saveStored(stored);
   }

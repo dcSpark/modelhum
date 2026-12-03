@@ -125,7 +125,7 @@ test("a fault in the client sends one event with its stack, the run's trace, and
     assert.ok(event);
     assert.deepEqual(more, []);
     const frames = event.exception.values[0]?.stacktrace?.frames ?? [];
-    assert.ok(frames.some((frame) => /(^|\/)client\/src\/lib\.ts$/.test(frame.filename ?? "") && frame.function === "sameKeys" && frame.in_app), JSON.stringify(frames));
+    assert.ok(frames.some((frame) => /(^|\/)client\/src\/lib\.ts$/.test(frame.filename ?? "") && frame.function === "sameRegisteredKeys" && frame.in_app), JSON.stringify(frames));
     assert.deepEqual(event.tags, { command: "setup", exit: "2", harness: "none" });
 
     const spans = sent(ingest, "span");

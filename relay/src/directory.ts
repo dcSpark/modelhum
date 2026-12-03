@@ -3,7 +3,7 @@ import {
   answerWithin, AT, agentHashOf, agentsView, agentView, base64urlBytes, bearerOf, CALL_DEADLINE_MS, checkProtocol, CLEANUP_INTERVAL_MS, contactsView, DAY, DIRECTORY, FIRST_AGENT, fullAddress,
   HttpError, internalError, json, keysOf, LIMITS, NoAnswer, OUTBOX_SCHEMA, outboxOn, parseAgent, parseDevice, parseEmail, parseWord, pathOf, personView, readJson, replyOf, olderRelayLeft, sha256Hex, signsIn,
   updateRequired, type AccountFacts, type AccountId, type Agent, type Directory, type FormerAgent, type Copy, type Mailboxes, type OwnAgent, type PublicAgent,
-  type PublicKeys, type RelayOptions, type Sql, type SqlValue, type Statement,
+  type PublicKeys, type RelayOptions, type RoomDirectory, type Sql, type SqlValue, type Statement,
 } from "./core.ts";
 import { DOWNLOAD_PREFIX } from "./downloads.ts";
 import { giveRecordsOwners } from "./mailbox.ts";
@@ -332,7 +332,7 @@ export function prepareDirectory(sql: Sql, steps = Infinity): boolean {
   return giveRecordsOwners(sql, steps);
 }
 
-export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Directory & { cleanup(): Promise<void> } {
+export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Directory & RoomDirectory & { cleanup(): Promise<void> } {
   const { sql } = opts;
   const now = opts.now ?? Date.now;
   const agentLimit = opts.agentsPerAccount ?? LIMITS.agentsPerAccount;
@@ -448,6 +448,11 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     const account = sql.all<{ account: AccountId }>("SELECT account FROM agents WHERE token_hash = ?", tokenHash)[0]?.account ?? null;
     if (account !== null) await publishOwn(account);
     return account;
+  }
+
+  async function accountOfEmail(email: string): Promise<AccountId | null> {
+    const row = accountByEmail(email.toLowerCase());
+    return row ? (row.id as AccountId) : null;
   }
 
   const tooManyAgents = () => new HttpError(409, "too_many_agents", `an identity holds at most ${agentLimit} agents, on all of its devices together`);
@@ -1678,6 +1683,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
 
   return {
     whose,
+    accountOfEmail,
     async handle(request, from) {
       try {
         const call = await gather(request, from ? networkOf(from) : null);

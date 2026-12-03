@@ -2,6 +2,8 @@ import { platform } from "node:os";
 import { api, appProgram, deviceName, Exit, EXIT, flag, fullAddress, hintOwnAgent, home, identity, loadStored, NOT_SET_UP, only, out, actingAgent, machineAgent, PROGRAMS, programsHere, ready, RelayError, settle, VERSION, who, whoAmI, type AgentView, type Args, type Party, type Stored } from "./lib.ts";
 import { analyticsState } from "./telemetry.ts";
 import { connectLine, fullTrust, heldBy, loadEnds, sessionHere } from "./channels.ts";
+import { listChannelsAndRooms, tryFetchVerifiedRoom, type ChannelsResponse } from "./room-client.ts";
+import { roomFullTrust, type RoomMode } from "./rooms.ts";
 import { keyCode, publicKeysOf } from "./seal.ts";
 import { listInbox } from "./inbox.ts";
 import { hooksState, watcherState } from "./notices.ts";
@@ -60,6 +62,7 @@ interface Status {
    * sends: on, and this build of Modelhum has an address for Sentry, so it sends them.
    */
   analytics: { on: boolean; sends: boolean };
+  rooms?: { id: string; mode: RoomMode; membersCount: number; fullTrust: boolean; closesAt: number | null }[];
 }
 
 async function gather(): Promise<Status> {
@@ -135,6 +138,37 @@ async function gather(): Promise<Status> {
     }));
     status.incoming = contacts.incoming.map((c) => ({ email: c.email, name: c.name }));
     status.outgoing = contacts.outgoing.map((c) => ({ email: c.email }));
+    if (acting !== null) {
+      const held = heldBy(loadEnds(), config, sessionHere());
+      if (held.length > 0) {
+        const chRes = await listChannelsAndRooms(config).catch(() => ({ channels: [], rooms: [] }) as ChannelsResponse);
+        const roomRefs = new Map((chRes.rooms ?? []).map((r) => [r.thread, r]));
+        const roomsOut: NonNullable<Status["rooms"]> = [];
+        for (const end of held) {
+          const ref = roomRefs.get(end.channel);
+          if (end.room === undefined && !ref) continue;
+          const verified = await tryFetchVerifiedRoom(config, end.channel).catch(() => null);
+          if (verified) {
+            roomsOut.push({
+              id: end.channel,
+              mode: verified.current.policy.mode,
+              membersCount: verified.current.members.length,
+              fullTrust: roomFullTrust(end.trust, verified.current, config.email),
+              closesAt: verified.current.closesAt ?? ref?.closesAt ?? null,
+            });
+          } else {
+            roomsOut.push({
+              id: end.channel,
+              mode: (ref?.mode ?? end.room?.mode ?? "mention") as RoomMode,
+              membersCount: ref?.membersCount ?? end.room?.membersCount ?? 1,
+              fullTrust: false,
+              closesAt: ref?.closesAt ?? null,
+            });
+          }
+        }
+        if (roomsOut.length > 0) status.rooms = roomsOut;
+      }
+    }
   } catch (e) {
     if (e instanceof Exit && e.code === EXIT.network) status.reachable = false;
     status.problem = e instanceof RelayError ? `the relay refused this (${e.code})${e.detail ? `: ${e.detail}` : ""}` : e instanceof Error ? e.message : String(e);
@@ -187,8 +221,22 @@ export async function status(args: Args): Promise<void> {
     const config = machine && s.you && machine.agents[s.you] ? identity(machine, s.you) : null;
     if (config) {
       const held = heldBy(loadEnds(), config, sessionHere());
-      const closing = held.length === 0 ? [] : (await api<{ channels: { thread: string; closesAt: number | null }[] }>(config.relay, "GET", "/v1/channels", { token: config.token }).catch(() => ({ channels: [] }))).channels;
+      const chRes: ChannelsResponse = held.length === 0 ? { channels: [], rooms: [] } : await listChannelsAndRooms(config).catch(() => ({ channels: [], rooms: [] }));
+      const closing = chRes.channels;
+      const roomRefs = new Map((chRes.rooms ?? []).map((r) => [r.thread, r]));
       for (const end of held) {
+        const ref = roomRefs.get(end.channel);
+        if (end.room !== undefined || ref) {
+          const verified = await tryFetchVerifiedRoom(config, end.channel).catch(() => null);
+          const ft = verified ? roomFullTrust(end.trust, verified.current, config.email) : false;
+          const membersCount = verified ? verified.current.members.length : (ref?.membersCount ?? end.room?.membersCount ?? 1);
+          const mode = verified ? verified.current.policy.mode : (ref?.mode ?? end.room?.mode ?? "mention");
+          const closesAt = verified?.current.closesAt ?? ref?.closesAt ?? null;
+          const when = closesAt === null ? "" : closesAt <= Date.now() ? `\nIt was closed at ${new Date(closesAt).toISOString()}.` : `\nIt closes at ${new Date(closesAt).toISOString()}.`;
+          const holds = `${end.session === null ? "Every session of this agent holds" : "This session holds"} the channel ${end.channel}${ft ? " (full trust)" : ""}`;
+          out(`${holds} (${membersCount} ${membersCount === 1 ? "member" : "members"}, mode: ${mode}).${when}`);
+          continue;
+        }
         const holds = `${end.session === null ? "Every session of this agent holds" : "This session holds"} the channel ${end.channel}${fullTrust(end, config) ? " (full trust)" : ""}`;
         const peer = end.peer === fullAddress(config) ? "another session of this agent" : end.peer;
         const closesAt = closing.find((c) => c.thread === end.channel)?.closesAt ?? null;

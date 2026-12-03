@@ -43,6 +43,11 @@ const maybe =
   (value, path) =>
     value === undefined || value === null ? null : read(value, path);
 
+const optional =
+  <T>(read: Reader<T>): Reader<T | undefined> =>
+  (value, path) =>
+    value === undefined || value === null ? undefined : read(value, path);
+
 const list =
   <T>(read: Reader<T>): Reader<T[]> =>
   (value, path) => {
@@ -52,13 +57,14 @@ const list =
   };
 
 const shape =
-  <T>(fields: { [K in keyof T]: Reader<T[K]> }): Reader<T> =>
+  <T>(fields: { [K in keyof T]-?: Reader<T[K]> }): Reader<T> =>
   (value, path) => {
     if (value === undefined) throw new Unreadable(`${path || "the answer"} is missing`);
     if (typeof value !== "object" || value === null || Array.isArray(value)) throw wrongKind(path);
     const read = {} as T;
     for (const key of Object.keys(fields) as (keyof T & string)[]) {
-      read[key] = fields[key]((value as Record<string, unknown>)[key], path ? `${path}.${key}` : key);
+      const parsed = fields[key]((value as Record<string, unknown>)[key], path ? `${path}.${key}` : key);
+      if (parsed !== undefined) read[key] = parsed;
     }
     return read;
   };
@@ -212,6 +218,12 @@ const side = shape<Side>({ email: text, name: maybe(text), device: maybe(text), 
  */
 export type Content = { held: string } | { title: string; text: string };
 
+export type MessageKind = "message" | "fyi" | "handoff" | "control";
+
+const messageKind = required(
+  (value): value is MessageKind => value === "message" || value === "fyi" || value === "handoff" || value === "control",
+);
+
 export interface Message {
   id: string;
   thread: string;
@@ -227,6 +239,10 @@ export interface Message {
   /** The version of Modelhum that sent it, which its sender signed (rule P-23). Null for a held one. */
   client: string | null;
   content: Content;
+  /** Resolved mention targets on a group channel message, such as "all" or full agent addresses. */
+  mentions?: string[];
+  kind?: MessageKind;
+  seq?: number;
 }
 
 interface PrintedMessage extends Omit<Message, "content"> {
@@ -250,6 +266,9 @@ const printedMessage = shape<PrintedMessage>({
   held: maybe(text),
   preview: maybe(text),
   body: maybe(text),
+  mentions: optional(list(text)),
+  kind: optional(messageKind),
+  seq: optional(count),
 });
 
 /** The title, and the text: all of it in one conversation, its first line in a list. */
@@ -267,6 +286,32 @@ export interface Conversation {
   started: number;
   last: Message;
 }
+
+export interface RoomMemberInfo {
+  address: string;
+  role: string;
+  introducedBy?: string;
+  seat?: string;
+}
+
+export interface PendingRoomJoin {
+  id: string;
+  address: string;
+  at: number;
+}
+
+const roomMemberInfo = shape<RoomMemberInfo>({
+  address: text,
+  role: text,
+  introducedBy: optional(text),
+  seat: optional(text),
+});
+
+const pendingRoomJoin = shape<PendingRoomJoin>({
+  id: text,
+  address: text,
+  at: count,
+});
 
 /** One of this computer's ends of a channel (rule A-21). A channel with both ends here comes twice, once for each agent. */
 export interface ChannelEnd {
@@ -295,9 +340,34 @@ export interface ChannelEnd {
   session: string | null;
   /** The folder that the session worked in when it took this end, with ~ for the home folder. */
   folder: string | null;
+  isGroup?: boolean;
+  mode?: string;
+  maxAutoTurns?: number;
+  members?: RoomMemberInfo[];
+  pendingJoins?: PendingRoomJoin[];
 }
 
-const channelEnd = shape<ChannelEnd>({ id: text, agent: text, address: text, peer: maybe(text), role: text, opened: count, closesAt: maybe(count), closed: flag, line: maybe(text), session: maybe(text), folder: maybe(text) });
+const channelEnd = shape<ChannelEnd>({
+  id: text,
+  agent: text,
+  address: text,
+  peer: maybe(text),
+  role: text,
+  opened: count,
+  closesAt: maybe(count),
+  closed: flag,
+  line: maybe(text),
+  session: maybe(text),
+  folder: maybe(text),
+  isGroup: optional(flag),
+  mode: optional(text),
+  maxAutoTurns: optional(count),
+  members: optional(list(roomMemberInfo)),
+  pendingJoins: optional(list(pendingRoomJoin)),
+});
+
+/** What `modelhum channel invite <channel-id> --json` prints. */
+export const channelInvite = shape<{ line: string }>({ line: text });
 
 /**
  * The version of Modelhum on one of the computers that sent a message here: the one that its

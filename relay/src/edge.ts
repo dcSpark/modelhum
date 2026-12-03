@@ -1,6 +1,7 @@
 import {
-  agentHashOf, base64urlBytes, bearerOf, checkProtocol, HttpError, json, noToken, notAWebSocket, pathOf, readJson, replyOf, sendIn, SOCKET_PATH, unknownToken, type AccountId,
-  type Directory, type Mailbox, type Reply,
+  agentHashOf, base64urlBytes, bearerOf, checkProtocol, HttpError, json, LIMITS, noToken, notAWebSocket, pathOf, readJson, replyOf, ROOM_ROUTES,
+  sendIn, signedRoomMembershipIn, SOCKET_PATH, THREAD_ID, unknownToken,
+  type AccountId, type Directory, type Mailbox, type Reply, type RoomCaller, type Rooms,
 } from "./core.ts";
 
 export interface Edge {
@@ -9,7 +10,7 @@ export interface Edge {
   watch(request: Request): Promise<Response>;
 }
 
-type AgentMailbox = Pick<Mailbox, "handle" | "knows" | "send" | "watch">;
+type AgentMailbox = Pick<Mailbox, "handle" | "knows" | "callerOf" | "send" | "watch">;
 
 export interface AgentMailboxes {
   of(account: AccountId): AgentMailbox;
@@ -37,7 +38,7 @@ const unknownTokenResponse = () => {
   return json(reply.status, reply.body);
 };
 
-export function createEdge(directory: Directory, mailboxes: AgentMailboxes): Edge {
+export function createEdge(directory: Directory, mailboxes: AgentMailboxes, rooms?: Rooms): Edge {
   const accounts = new Map<string, AccountId>();
   const remember = (tokenHash: string, account: AccountId) => {
     accounts.delete(tokenHash);
@@ -107,11 +108,41 @@ export function createEdge(directory: Directory, mailboxes: AgentMailboxes): Edg
     }
   };
 
+  async function toRoom(request: Request, path: string, tokenHash: string): Promise<Response> {
+    if (!rooms) throw new HttpError(404, "not_found");
+    const caller = await inMailbox<RoomCaller | null>(
+      tokenHash,
+      namedAccount(request),
+      (mailbox) => mailbox.callerOf(tokenHash),
+      (found) => found === null,
+      () => null,
+    );
+    if (caller === null) return unknownTokenResponse();
+
+    if (request.method === "POST" && path === "/v1/rooms") {
+      const body = await readJson(request, LIMITS.roomRequestBytes);
+      const roomId = signedRoomMembershipIn(body.membership).body.room;
+      const forwarded = new Request(request.url, { method: request.method, headers: request.headers, body: JSON.stringify(body) });
+      return rooms.of(roomId).handle(forwarded, caller);
+    }
+
+    const roomId = path.slice("/v1/rooms/".length).split("/")[0] ?? "";
+    if (!THREAD_ID.test(roomId)) throw new HttpError(404, "no_such_room");
+    return rooms.of(roomId).handle(request, caller);
+  }
+
   return {
     handle: (request, from) =>
       answered(async () => {
         const path = pathOf(new URL(request.url));
         if (path === SOCKET_PATH) throw notAWebSocket();
+        if (ROOM_ROUTES.test(`${request.method} ${path}`)) {
+          const bearer = bearerOf(request);
+          checkProtocol(request, bearer);
+          const tokenHash = await agentHashOf(bearer);
+          if (tokenHash === null) throw noToken();
+          return toRoom(request, path, tokenHash);
+        }
         const by = askedBy(request.method, path);
         if (by === null) return directory.handle(request, from);
         const bearer = bearerOf(request);
