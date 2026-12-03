@@ -79,9 +79,9 @@ import { join } from "node:path";
 import { connectLine, endsOf, fullTrust, heard, learn, loadEnds, offerLine, toItself, updateEnds } from "./channels.ts";
 import { listInbox } from "./inbox.ts";
 import { MESSAGE_ID, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
-import { api, Exit, EXIT, flag, fullAddress, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, settle, withLock, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
-import { fetchAllRoomEvents, fetchVerifiedRoom, listChannelsAndRooms, type RoomRef, type VerifiedRoom } from "./room-client.ts";
-import { verifyInviteGrant, verifyRoomJoinRequest, type RoomMode } from "./rooms.ts";
+import { api, Exit, EXIT, flag, fullAddress, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, RelayError, settle, withLock, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
+import { fetchAllRoomEvents, fetchVerifiedRoom, listChannelsAndRooms, loadRoomWatermark, recordRoomWatermark, type RoomRef, type VerifiedRoom } from "./room-client.ts";
+import { membershipHash, validateEventStreamOrder, verifyInviteGrant, verifyRoomJoinRequest, type RoomMode } from "./rooms.ts";
 import { INVISIBLE } from "./scan.ts";
 import { isSealedV5, openRoomMessage, SealError, type MessageKind } from "./seal.ts";
 import { sessionName, shortFolder } from "./sessions.ts";
@@ -242,13 +242,9 @@ function verifiedPendingJoinsOf(verified: VerifiedRoom): { id: string; address: 
   const out: { id: string; address: string; at: number }[] = [];
   for (const req of verified.raw.pendingJoins) {
     if (req.state !== "waiting") continue;
-    const grant = verified.raw.invites.find((g) => {
-      if (g.body.invitePub !== req.body.invitePub) return false;
-      for (const epoch of verified.byEpoch.values()) {
-        if (verifyInviteGrant(g, epoch.body)) return true;
-      }
-      return false;
-    });
+    const grant = verified.raw.invites.find(
+      (g) => g.body.invitePub === req.body.invitePub && verifyInviteGrant(g, verified.current),
+    );
     if (!grant || !verifyRoomJoinRequest(req, grant)) continue;
     out.push({ id: req.id, address: req.body.address, at: req.createdAt });
   }
@@ -280,8 +276,9 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
     let primary = localList[0]!.config;
     try {
       verified = await fetchVerifiedRoom(primary, roomId);
-    } catch {
-      continue;
+    } catch (e) {
+      if (e instanceof RelayError && (e.status === 404 || e.status === 403)) continue;
+      throw e;
     }
     const adminLocal = localList.find((item) =>
       verified.current.members.some((m) => m.sign === item.config.keys.sign.public && m.role === "admin"),
@@ -290,7 +287,8 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
       try {
         verified = await fetchVerifiedRoom(adminLocal.config, roomId);
         primary = adminLocal.config;
-      } catch {
+      } catch (e) {
+        if (!(e instanceof RelayError && (e.status === 404 || e.status === 403))) throw e;
       }
     }
 
@@ -317,16 +315,92 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
       localAgents,
     });
 
-    const eventsRes = await fetchAllRoomEvents(primary, roomId, 0).catch(() => null);
+    let eventsRes = await fetchAllRoomEvents(primary, roomId, 0).catch(() => null);
     if (!eventsRes) continue;
+    if (eventsRes.epoch > verified.current.epoch) {
+      verified = await fetchVerifiedRoom(primary, roomId);
+      eventsRes = await fetchAllRoomEvents(primary, roomId, 0).catch(() => null);
+      if (!eventsRes) continue;
+    }
 
+    const knownEpochSeqs = new Map<number, number>();
+    for (const a of localAgents) {
+      const wm = loadRoomWatermark(roomId, a.config.keys.sign.public);
+      if (!wm) continue;
+      for (const [epStr, seq] of Object.entries(wm.epochSeqs)) {
+        const ep = Number(epStr);
+        if (Number.isInteger(ep) && !knownEpochSeqs.has(ep)) knownEpochSeqs.set(ep, seq);
+      }
+    }
+
+    let scanPrevSeq = 0;
+    let streamMaxEpoch = 0;
+    let tamperFromSeq = Infinity;
+    for (const ev of eventsRes.events) {
+      if (!Number.isInteger(ev.seq) || ev.seq <= scanPrevSeq) break;
+      scanPrevSeq = ev.seq;
+      if (ev.kind === "membership") {
+        const expected = verified.byEpoch.get(ev.epoch);
+        if (
+          ev.epoch === streamMaxEpoch + 1 &&
+          expected &&
+          ev.membership?.body &&
+          membershipHash(ev.membership.body) === membershipHash(expected.body)
+        ) {
+          streamMaxEpoch = ev.epoch;
+          const recorded = knownEpochSeqs.get(ev.epoch);
+          if (recorded !== undefined && recorded !== ev.seq) {
+            tamperFromSeq = Math.min(tamperFromSeq, recorded, ev.seq);
+          }
+        }
+      }
+    }
+    for (const [ep, recorded] of knownEpochSeqs.entries()) {
+      if (ep > streamMaxEpoch) tamperFromSeq = Math.min(tamperFromSeq, recorded);
+    }
+
+    const order = validateEventStreamOrder({
+      events: eventsRes.events,
+      byEpoch: verified.byEpoch,
+      roomId,
+      afterSeq: 0,
+      initialEpoch: 0,
+    });
+    if (order.ok && order.finalEpoch === verified.current.epoch && tamperFromSeq === Infinity) {
+      await recordRoomWatermark(roomId, primary.keys.sign.public, {
+        epoch: verified.current.epoch,
+        epochHash: verified.hash,
+        epochSeqs: order.epochSeqs,
+        lastSeq: order.finalSeq,
+        epochAtLastSeq: order.finalEpoch,
+      });
+    }
+
+    let prevSeq = 0;
+    let activeEpoch = 0;
     for (const event of eventsRes.events) {
-      if (event.kind !== "message") continue;
+      const seqOk = Number.isInteger(event.seq) && event.seq > prevSeq;
+      if (seqOk) prevSeq = event.seq;
+
+      if (event.kind === "membership") {
+        const expected = verified.byEpoch.get(event.epoch);
+        if (
+          seqOk &&
+          event.epoch === activeEpoch + 1 &&
+          expected &&
+          event.membership?.body &&
+          membershipHash(event.membership.body) === membershipHash(expected.body)
+        ) {
+          activeEpoch = event.epoch;
+        }
+        continue;
+      }
+
       allMessageIds.add(event.id);
       if (deleted.has(event.id)) continue;
 
       const { envelope, sealed } = event;
-      const epochEntry = verified.byEpoch.get(envelope.epoch);
+      const epochEntry = activeEpoch >= 1 ? verified.byEpoch.get(activeEpoch) : undefined;
       const fromSide = addressSide(envelope.from, primary.email, primary.name);
       const bytes = isSealedV5(sealed) ? Buffer.from(sealed.text, "base64url").length : 0;
 
@@ -351,7 +425,18 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
       let mentions: string[] | undefined;
       let kind: MessageKind | undefined;
 
-      if (envelope.room !== roomId || envelope.id !== event.id || envelope.epoch !== event.epoch || !isSealedV5(sealed)) {
+      if (!seqOk) {
+        heldReason = "This message appeared out of order in the room event stream.";
+      } else if (event.seq >= tamperFromSeq) {
+        heldReason = "The relay changed the order of room membership events.";
+      } else if (
+        activeEpoch < 1 ||
+        event.epoch !== activeEpoch ||
+        envelope.epoch !== activeEpoch ||
+        (streamMaxEpoch < verified.current.epoch && activeEpoch >= streamMaxEpoch)
+      ) {
+        heldReason = "This message used a superseded or wrong room epoch.";
+      } else if (envelope.room !== roomId || envelope.id !== event.id || !isSealedV5(sealed)) {
         heldReason = "What the relay says about this room message is not valid.";
       } else if (!epochEntry) {
         heldReason = `Unknown membership epoch ${envelope.epoch}.`;

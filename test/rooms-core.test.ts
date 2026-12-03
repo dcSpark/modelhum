@@ -13,8 +13,11 @@ import {
   signMembership,
   signRoomJoinRequest,
   sortMembers,
+  validateEventStreamOrder,
   verifyInviteGrant,
   verifyMembershipChain,
+  verifyNoRollback,
+  verifyPromotionAgainstPeer,
   verifyRoomJoinRequest,
   type InviteGrantBody,
   type MembershipBody,
@@ -327,12 +330,26 @@ test("invite grants and room join requests enforce authorization and dual signat
   assert.equal(verifyInviteGrant(grant, { ...membership, room: newId("thr") }), false);
   assert.equal(verifyInviteGrant({ ...grant, signature: flip(grant.signature) }, membership), false);
 
-  const bobGrant = signInviteGrant({ ...grantBody, by: bob.address, bySign: bob.keys.sign.public }, bob.keys);
+  const bobGrant = signInviteGrant({ ...grantBody, by: bob.address, bySign: bob.keys.sign.public, autoEmail: "bob@acme.test" }, bob.keys);
   assert.equal(verifyInviteGrant(bobGrant, membership), false);
 
   const openMembership: MembershipBody = { ...membership, policy: { ...membership.policy, whoCanInvite: "any_member" } };
   assert.equal(verifyInviteGrant(bobGrant, openMembership), true);
-  const bobEscalation = signInviteGrant({ ...grantBody, by: bob.address, bySign: bob.keys.sign.public, role: "admin" }, bob.keys);
+  assert.equal(
+    verifyInviteGrant(signInviteGrant({ ...grantBody, by: bob.address, bySign: bob.keys.sign.public, autoEmail: "" }, bob.keys), openMembership),
+    true,
+  );
+  assert.equal(
+    verifyInviteGrant(signInviteGrant({ ...grantBody, by: bob.address, bySign: bob.keys.sign.public, autoEmail: "eve@evil.test" }, bob.keys), openMembership),
+    false,
+    "member cannot bind autoEmail to another person's email",
+  );
+  assert.equal(
+    verifyInviteGrant(signInviteGrant({ ...grantBody, autoEmail: "eve@evil.test" }, ana.keys), openMembership),
+    false,
+    "even admin cannot bind autoEmail to another person's email",
+  );
+  const bobEscalation = signInviteGrant({ ...grantBody, by: bob.address, bySign: bob.keys.sign.public, autoEmail: "bob@acme.test", role: "admin" }, bob.keys);
   assert.equal(verifyInviteGrant(bobEscalation, openMembership), false);
 
   const reqBody: RoomJoinRequestBody = {
@@ -1222,4 +1239,158 @@ test("relay core readJson honors custom maxBytes and room boundary validators en
     () => signedRoomJoinRequestIn({ ...joinReq, body: { ...joinReq.body, id: newId("msg") } }),
     (err: unknown) => err instanceof HttpError && err.status === 400,
   );
+});
+
+test("verifyPromotionAgainstPeer, verifyNoRollback, and validateEventStreamOrder enforce Findings 1, 2, 3", () => {
+  const room = newId("thr");
+  const anaPeer = { address: ana.address, sign: ana.keys.sign.public, box: ana.keys.box.public };
+  const bobPeer = { address: bob.address, sign: bob.keys.sign.public, box: bob.keys.box.public };
+
+  const validPromote: MembershipBody = {
+    kind: "room-membership",
+    v: 1,
+    room,
+    epoch: 1,
+    prevHash: null,
+    members: [memberOf(ana, "admin"), memberOf(bob, "member")],
+    policy: defaultPolicy(2),
+    actor: ana.address,
+    actorSign: ana.keys.sign.public,
+    action: "promote",
+    at: T1,
+  };
+  assert.equal(verifyPromotionAgainstPeer(validPromote, anaPeer, bobPeer).ok, true);
+  assert.equal(verifyPromotionAgainstPeer(validPromote, bobPeer, anaPeer).ok, true);
+  assert.equal(verifyPromotionAgainstPeer(validPromote, anaPeer, null).ok, false, "unjoined channel cannot be promoted");
+  assert.equal(verifyPromotionAgainstPeer({ ...validPromote, action: "create" }, anaPeer, bobPeer).ok, false, "action must be promote");
+
+  const hijackedPromote: MembershipBody = {
+    ...validPromote,
+    members: [memberOf(eve, "admin"), memberOf(ana, "member")],
+    actor: eve.address,
+    actorSign: eve.keys.sign.public,
+  };
+  assert.equal(verifyPromotionAgainstPeer(hijackedPromote, anaPeer, bobPeer).ok, false, "outsider actor rejected");
+  assert.equal(
+    verifyPromotionAgainstPeer({ ...validPromote, members: [memberOf(ana, "admin"), { ...memberOf(bob, "member"), box: eve.keys.box.public }] }, anaPeer, bobPeer).ok,
+    false,
+    "tampered peer box key rejected",
+  );
+
+  const selfPromote: MembershipBody = {
+    ...validPromote,
+    members: [memberOf(ana, "admin", { seat: "opened" }), memberOf(ana, "member", { seat: "joined" })],
+  };
+  assert.equal(verifyPromotionAgainstPeer(selfPromote, anaPeer, anaPeer).ok, true);
+  assert.equal(
+    verifyPromotionAgainstPeer({ ...selfPromote, members: [memberOf(ana, "admin", { seat: "opened" }), memberOf(ana, "member", { seat: "opened" })] }, anaPeer, anaPeer).ok,
+    false,
+    "self-channel requires distinct seats",
+  );
+
+  const e1 = signMembership(validPromote, ana.keys);
+  const e2Body: MembershipBody = {
+    ...validPromote,
+    epoch: 2,
+    prevHash: membershipHash(validPromote),
+    members: [memberOf(ana, "admin"), memberOf(bob, "member"), memberOf(carol, "member")],
+    policy: { mode: "mention", maxAutoTurns: 8, whoCanInvite: "admins" },
+    action: "join",
+    at: T2,
+  };
+  const e2 = signMembership(e2Body, ana.keys);
+  const e3Body: MembershipBody = {
+    ...e2Body,
+    epoch: 3,
+    prevHash: membershipHash(e2Body),
+    members: [memberOf(ana, "admin"), memberOf(bob, "member")],
+    actor: carol.address,
+    actorSign: carol.keys.sign.public,
+    action: "leave",
+    at: T3,
+  };
+  const e3 = signMembership(e3Body, carol.keys);
+
+  const checked2 = verifyMembershipChain([e1, e2]);
+  const checked3 = verifyMembershipChain([e1, e2, e3]);
+  assert.equal(checked2.ok, true);
+  assert.equal(checked3.ok, true);
+  if (!checked2.ok || !checked3.ok) return;
+
+  assert.equal(verifyNoRollback(checked3, { epoch: 3, epochHash: checked3.hash }).ok, true);
+  assert.equal(verifyNoRollback(checked2, { epoch: 3, epochHash: checked3.hash }).ok, false, "epoch rollback rejected");
+  assert.equal(
+    verifyNoRollback(checked3, { epoch: 3, epochHash: flip(checked3.hash) }).ok,
+    false,
+    "equivocation at same epoch rejected",
+  );
+  assert.equal(
+    verifyNoRollback(checked3, { epoch: 2, epochHash: flip(membershipHash(e2Body)) }).ok,
+    false,
+    "forked ancestor epoch rejected",
+  );
+
+  const msgE2 = {
+    seq: 3,
+    kind: "message" as const,
+    epoch: 2,
+    id: newId("msg"),
+    envelope: {
+      room,
+      id: "",
+      epoch: 2,
+      membersHash: checked3.byEpoch.get(2)!.membersHash,
+      from: carol.address,
+      fromSign: carol.keys.sign.public,
+    },
+  };
+  msgE2.envelope.id = msgE2.id;
+
+  const validStream = validateEventStreamOrder({
+    events: [
+      { seq: 1, kind: "membership", epoch: 1, membership: e1 },
+      { seq: 2, kind: "membership", epoch: 2, membership: e2 },
+      msgE2,
+      { seq: 4, kind: "membership", epoch: 3, membership: e3 },
+    ],
+    byEpoch: checked3.byEpoch,
+    roomId: room,
+    afterSeq: 0,
+    initialEpoch: 0,
+  });
+  assert.equal(validStream.ok, true);
+  if (validStream.ok) {
+    assert.equal(validStream.finalEpoch, 3);
+    assert.equal(validStream.finalSeq, 4);
+    assert.deepEqual(validStream.epochSeqs, { "1": 1, "2": 2, "3": 4 });
+  }
+
+  const supersededId = newId("msg");
+  const supersededStream = validateEventStreamOrder({
+    events: [
+      { seq: 1, kind: "membership", epoch: 1, membership: e1 },
+      { seq: 2, kind: "membership", epoch: 2, membership: e2 },
+      { seq: 4, kind: "membership", epoch: 3, membership: e3 },
+      {
+        seq: 5,
+        kind: "message",
+        epoch: 2,
+        id: supersededId,
+        envelope: {
+          room,
+          id: supersededId,
+          epoch: 2,
+          membersHash: checked3.byEpoch.get(2)!.membersHash,
+          from: carol.address,
+          fromSign: carol.keys.sign.public,
+        },
+      },
+    ],
+    byEpoch: checked3.byEpoch,
+    roomId: room,
+    afterSeq: 0,
+    initialEpoch: 0,
+  });
+  assert.equal(supersededStream.ok, false, "superseded epoch message after leave rejected");
+  if (!supersededStream.ok) assert.equal(supersededStream.badId, supersededId);
 });

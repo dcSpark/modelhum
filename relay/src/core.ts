@@ -144,6 +144,7 @@ export interface Mailbox {
   /** Whether the token is one of this account's agents in its copy, which decides for the edge (rule S-5). */
   knows(tokenHash: string): Promise<boolean>;
   callerOf(tokenHash: string): Promise<RoomCaller | null>;
+  channelPeers(thread: string, callerAgent: string): Promise<ChannelPeersResult>;
   roomWake(wake: RoomWake): Promise<void>;
   roomRead(thread: string, agent: string, readSeq: number): Promise<void>;
   /** An agent's socket. Only a host's upgrade path asks for one (rule S-12). */
@@ -447,6 +448,19 @@ export interface RoomCaller {
   agent: string;
   address: string;
   sign: string | null;
+}
+
+export interface ChannelPeerInfo {
+  address: string;
+  sign: string;
+  box: string;
+}
+
+export interface ChannelPeersResult {
+  exists: boolean;
+  isParticipant: boolean;
+  selfChannel: boolean;
+  peers: ChannelPeerInfo[];
 }
 
 export type RoomEventWire =

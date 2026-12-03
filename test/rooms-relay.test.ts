@@ -166,6 +166,54 @@ function buildMessage(sender: TestAgent, room: string, epoch: number, members: r
   return { envelope, sealed, payload };
 }
 
+async function createRoomAndAdd(
+  room: string,
+  admin: TestAgent,
+  extraMembers: readonly RoomMember[],
+  policy: MembershipBody["policy"],
+  invite?: SignedInviteGrant,
+): Promise<MembershipBody> {
+  let current: MembershipBody = {
+    kind: "room-membership",
+    v: 1,
+    room,
+    epoch: 1,
+    prevHash: null,
+    members: [asMember(admin, "admin")],
+    policy,
+    actor: admin.address,
+    actorSign: admin.keys.sign.public,
+    action: "create",
+    at: atOf(now()),
+  };
+  await ok("POST", "/v1/rooms", admin.token, {
+    membership: signMembership(current, admin.keys),
+    ...(invite ? { invite } : {}),
+  });
+  for (const extra of extraMembers) {
+    const nextPolicy =
+      current.members.length === 2 && current.policy.mode === "direct"
+        ? { ...current.policy, mode: "mention" as const }
+        : current.policy;
+    const next: MembershipBody = {
+      kind: "room-membership",
+      v: 1,
+      room,
+      epoch: current.epoch + 1,
+      prevHash: membershipHash(current),
+      members: [...current.members, extra],
+      policy: nextPolicy,
+      actor: admin.address,
+      actorSign: admin.keys.sign.public,
+      action: "join",
+      at: atOf(now()),
+    };
+    await ok("POST", `/v1/rooms/${room}/membership`, admin.token, { membership: signMembership(next, admin.keys) });
+    current = next;
+  }
+  return current;
+}
+
 test("promote 1:1 channel blocks v4 messages with 409 channel_promoted, lists rooms, and wakes WebSocket", async () => {
   const [ana, bob] = [await makeAccount("ana"), await makeAccount("bob")];
   await connectContacts(ana, bob);
@@ -212,7 +260,7 @@ test("promote 1:1 channel blocks v4 messages with 409 channel_promoted, lists ro
   const retry = await req("POST", "/v1/rooms", ana.token, { membership: e1 });
   assert.equal(retry.status, 201);
   const conflict = await req("POST", "/v1/rooms", ana.token, {
-    membership: signMembership({ ...e1Body, action: "create" }, ana.keys),
+    membership: signMembership({ ...e1Body, policy: { ...e1Body.policy, maxAutoTurns: 4 } }, ana.keys),
   });
   assert.deepEqual([conflict.status, conflict.body.error], [409, "room_exists"]);
 
@@ -277,21 +325,7 @@ test("own-account self-join with ephemeral invite key auto-upgrades 2->3 to ment
   };
   const grant = signInviteGrant(grantBody, ana.keys);
 
-  const e1Body: MembershipBody = {
-    kind: "room-membership",
-    v: 1,
-    room,
-    epoch: 1,
-    prevHash: null,
-    members: [asMember(ana, "admin"), asMember(bob, "member")],
-    policy: defaultPolicy(2),
-    actor: ana.address,
-    actorSign: ana.keys.sign.public,
-    action: "create",
-    at: atOf(now()),
-  };
-  const e1 = signMembership(e1Body, ana.keys);
-  await ok("POST", "/v1/rooms", ana.token, { membership: e1, invite: grant });
+  const e2Body = await createRoomAndAdd(room, ana, [asMember(bob, "member")], defaultPolicy(2), grant);
 
   const denied = await req("GET", `/v1/rooms/${room}`, anaLaptop.token);
   assert.deepEqual([denied.status, denied.body.error], [403, "not_room_member"]);
@@ -303,7 +337,7 @@ test("own-account self-join with ephemeral invite key auto-upgrades 2->3 to ment
     pendingJoins: unknown[];
     readSeq: number;
   }>("GET", `/v1/rooms/${room}?invite=${encodeURIComponent(inv.public)}`, anaLaptop.token);
-  assert.equal(peeked.epoch, 1);
+  assert.equal(peeked.epoch, 2);
   assert.deepEqual(peeked.pendingJoins, []);
   assert.equal(peeked.readSeq, 0);
   assert.equal(verifyMembershipChain(peeked.chain, peeked.invites).ok, true);
@@ -312,9 +346,9 @@ test("own-account self-join with ephemeral invite key auto-upgrades 2->3 to ment
     kind: "room-membership",
     v: 1,
     room,
-    epoch: 2,
-    prevHash: membershipHash(e1Body),
-    members: [...e1Body.members, asMember(anaLaptop, "member")],
+    epoch: 3,
+    prevHash: membershipHash(e2Body),
+    members: [...e2Body.members, asMember(anaLaptop, "member")],
     policy: { mode: "direct", maxAutoTurns: 8, whoCanInvite: "admins" },
     actor: anaLaptop.address,
     actorSign: anaLaptop.keys.sign.public,
@@ -329,7 +363,7 @@ test("own-account self-join with ephemeral invite key auto-upgrades 2->3 to ment
 
   const carolSelfJoin: MembershipBody = {
     ...badDirect,
-    members: [...e1Body.members, asMember(carol, "member")],
+    members: [...e2Body.members, asMember(carol, "member")],
     policy: { mode: "mention", maxAutoTurns: 8, whoCanInvite: "admins" },
     actor: carol.address,
     actorSign: carol.keys.sign.public,
@@ -339,24 +373,24 @@ test("own-account self-join with ephemeral invite key auto-upgrades 2->3 to ment
   });
   assert.deepEqual([carolDenied.status, carolDenied.body.error], [403, "invite_email_mismatch"]);
 
-  const e2Body: MembershipBody = {
+  const e3Body: MembershipBody = {
     ...badDirect,
     policy: { mode: "mention", maxAutoTurns: 8, whoCanInvite: "admins" },
   };
-  const e2 = signMembership(e2Body, anaLaptop.keys, inv.seed);
+  const e3 = signMembership(e3Body, anaLaptop.keys, inv.seed);
   const joined = await ok<{ epoch: number; seq: number; membersCount: number; mode: string }>(
-    "POST", `/v1/rooms/${room}/membership`, anaLaptop.token, { membership: e2 },
+    "POST", `/v1/rooms/${room}/membership`, anaLaptop.token, { membership: e3 },
   );
-  assert.deepEqual(joined, { room, epoch: 2, seq: 2, membersCount: 3, mode: "mention", closesAt: null });
+  assert.deepEqual(joined, { room, epoch: 3, seq: 3, membersCount: 3, mode: "mention", closesAt: null });
 
-  const e3Body: MembershipBody = {
+  const e4Body: MembershipBody = {
     kind: "room-membership",
     v: 1,
     room,
-    epoch: 3,
-    prevHash: membershipHash(e2Body),
-    members: [...e2Body.members, asMember(anaExtra, "member")],
-    policy: e2Body.policy,
+    epoch: 4,
+    prevHash: membershipHash(e3Body),
+    members: [...e3Body.members, asMember(anaExtra, "member")],
+    policy: e3Body.policy,
     actor: anaExtra.address,
     actorSign: anaExtra.keys.sign.public,
     action: "join",
@@ -364,7 +398,7 @@ test("own-account self-join with ephemeral invite key auto-upgrades 2->3 to ment
     invitePub: inv.public,
   };
   const exhausted = await req("POST", `/v1/rooms/${room}/membership`, anaExtra.token, {
-    membership: signMembership(e3Body, anaExtra.keys, inv.seed),
+    membership: signMembership(e4Body, anaExtra.keys, inv.seed),
   });
   assert.deepEqual([exhausted.status, exhausted.body.error], [403, "invite_exhausted"]);
 
@@ -383,20 +417,7 @@ test("external join request wakes admin WebSocket, supports approve, decline, an
   ];
   const room = newId("thr", now());
 
-  const e1Body: MembershipBody = {
-    kind: "room-membership",
-    v: 1,
-    room,
-    epoch: 1,
-    prevHash: null,
-    members: [asMember(ana, "admin"), asMember(bob, "member")],
-    policy: defaultPolicy(2),
-    actor: ana.address,
-    actorSign: ana.keys.sign.public,
-    action: "create",
-    at: atOf(now()),
-  };
-  await ok("POST", "/v1/rooms", ana.token, { membership: signMembership(e1Body, ana.keys) });
+  const e2Body = await createRoomAndAdd(room, ana, [asMember(bob, "member")], defaultPolicy(2));
 
   const inv = newInviteKey();
   const grant = signInviteGrant(
@@ -473,13 +494,13 @@ test("external join request wakes admin WebSocket, supports approve, decline, an
   const danPolled = await ok<{ request: RoomJoinView }>("GET", `/v1/rooms/${room}/joins?id=${danReqBody.id}`, dan.token);
   assert.equal(danPolled.request.state, "declined");
 
-  const e2Body: MembershipBody = {
+  const e3Body: MembershipBody = {
     kind: "room-membership",
     v: 1,
     room,
-    epoch: 2,
-    prevHash: membershipHash(e1Body),
-    members: [...e1Body.members, asMember(carol, "member", { introducedBy: ana.address })],
+    epoch: 3,
+    prevHash: membershipHash(e2Body),
+    members: [...e2Body.members, asMember(carol, "member", { introducedBy: ana.address })],
     policy: { mode: "mention", maxAutoTurns: 8, whoCanInvite: "admins" },
     actor: ana.address,
     actorSign: ana.keys.sign.public,
@@ -487,14 +508,14 @@ test("external join request wakes admin WebSocket, supports approve, decline, an
     at: atOf(now()),
   };
   await ok("POST", `/v1/rooms/${room}/membership`, ana.token, {
-    membership: signMembership(e2Body, ana.keys),
+    membership: signMembership(e3Body, ana.keys),
     joinRequestId: carolReqBody.id,
   });
 
   const carolPolled = await ok<{ request: RoomJoinView }>("GET", `/v1/rooms/${room}/joins?id=${carolReqBody.id}`, carol.token);
   assert.equal(carolPolled.request.state, "approved");
   const carolRoom = await ok<{ epoch: number; lastSeq: number }>("GET", `/v1/rooms/${room}`, carol.token);
-  assert.equal(carolRoom.epoch, 2);
+  assert.equal(carolRoom.epoch, 3);
 
   anaSocket.socket.close();
   bobSocket.socket.close();
@@ -509,34 +530,26 @@ test("v5 room messages, events pagination, error guards, read receipts, leave, c
   ];
   const room = newId("thr", now());
   const members1 = [asMember(ana, "admin"), asMember(bob, "member"), asMember(carol, "member")];
-  const e1Body: MembershipBody = {
-    kind: "room-membership",
-    v: 1,
+  const e3Body = await createRoomAndAdd(
     room,
-    epoch: 1,
-    prevHash: null,
-    members: members1,
-    policy: { mode: "mention", maxAutoTurns: 8, whoCanInvite: "admins" },
-    actor: ana.address,
-    actorSign: ana.keys.sign.public,
-    action: "create",
-    at: atOf(now()),
-  };
-  await ok("POST", "/v1/rooms", ana.token, { membership: signMembership(e1Body, ana.keys) });
+    ana,
+    [asMember(bob, "member"), asMember(carol, "member")],
+    { mode: "mention", maxAutoTurns: 8, whoCanInvite: "admins" },
+  );
 
   const bobSocket = watch(bob.token);
   await bobSocket.settled();
   const bobFramesBefore = bobSocket.states().length;
 
-  const m1 = buildMessage(ana, room, 1, members1, "Hello room!");
+  const m1 = buildMessage(ana, room, 3, members1, "Hello room!");
   const sent1 = await ok<{ id: string; room: string; seq: number; epoch: number }>(
     "POST", `/v1/rooms/${room}/messages`, ana.token, { envelope: m1.envelope, sealed: m1.sealed },
   );
-  assert.equal(sent1.seq, 2);
-  assert.equal(sent1.epoch, 1);
+  assert.equal(sent1.seq, 4);
+  assert.equal(sent1.epoch, 3);
 
   const dupOk = await ok<{ seq: number }>("POST", `/v1/rooms/${room}/messages`, ana.token, { envelope: m1.envelope, sealed: m1.sealed });
-  assert.equal(dupOk.seq, 2);
+  assert.equal(dupOk.seq, 4);
   const dupConflict = await req("POST", `/v1/rooms/${room}/messages`, ana.token, {
     envelope: m1.envelope,
     sealed: sealRoomMessage({ ...m1.payload, body: "tampered" }, m1.envelope, ana.keys, members1.map((m) => m.box)),
@@ -545,90 +558,90 @@ test("v5 room messages, events pagination, error guards, read receipts, leave, c
 
   await until(() => bobSocket.states().length > bobFramesBefore, "Bob socket wake on v5 message");
 
-  const mMissing = buildMessage(ana, room, 1, [members1[0]!, members1[1]!], "forgot carol");
+  const mMissing = buildMessage(ana, room, 3, [members1[0]!, members1[1]!], "forgot carol");
   const missingRes = await req("POST", `/v1/rooms/${room}/messages`, ana.token, {
     envelope: { ...mMissing.envelope, membersHash: membersHash(members1) },
     sealed: mMissing.sealed,
   });
   assert.deepEqual([missingRes.status, missingRes.body.error], [400, "missing_member_keys"]);
 
-  const mStale = buildMessage(ana, room, 2, members1, "wrong epoch");
+  const mStale = buildMessage(ana, room, 4, members1, "wrong epoch");
   const staleRes = await req("POST", `/v1/rooms/${room}/messages`, ana.token, { envelope: mStale.envelope, sealed: mStale.sealed });
-  assert.deepEqual([staleRes.status, staleRes.body.error, staleRes.body.currentEpoch], [409, "stale_epoch", 1]);
+  assert.deepEqual([staleRes.status, staleRes.body.error, staleRes.body.currentEpoch], [409, "stale_epoch", 3]);
 
   assert.equal((await req("GET", `/v1/rooms/${room}`, eve.token)).status, 403);
   assert.equal((await req("GET", `/v1/rooms/${room}/events`, eve.token)).status, 403);
   assert.equal((await req("POST", `/v1/rooms/${room}/read`, eve.token, { seq: 1 })).status, 403);
-  const mEve = buildMessage(eve, room, 1, members1, "intruder");
+  const mEve = buildMessage(eve, room, 3, members1, "intruder");
   assert.equal((await req("POST", `/v1/rooms/${room}/messages`, eve.token, { envelope: mEve.envelope, sealed: mEve.sealed })).status, 403);
 
-  const m2 = buildMessage(bob, room, 1, members1, "Hi Ana!", m1.envelope.id);
+  const m2 = buildMessage(bob, room, 3, members1, "Hi Ana!", m1.envelope.id);
   const sent2 = await ok<{ seq: number }>("POST", `/v1/rooms/${room}/messages`, bob.token, { envelope: m2.envelope, sealed: m2.sealed });
-  assert.equal(sent2.seq, 3);
+  assert.equal(sent2.seq, 5);
 
   const page1 = await ok<{ events: RoomEventWire[]; lastSeq: number; readSeq: number }>(
-    "GET", `/v1/rooms/${room}/events?after=0&limit=2`, carol.token,
+    "GET", `/v1/rooms/${room}/events?after=2&limit=2`, carol.token,
   );
   assert.equal(page1.events.length, 2);
-  assert.deepEqual(page1.events.map((e) => [e.seq, e.kind]), [[1, "membership"], [2, "message"]]);
+  assert.deepEqual(page1.events.map((e) => [e.seq, e.kind]), [[3, "membership"], [4, "message"]]);
   const ev2 = page1.events[1]!;
   assert.equal(ev2.kind, "message");
   if (ev2.kind === "message") {
     assert.deepEqual(openRoomMessage(ev2.sealed, ev2.envelope, ana.keys.sign.public, carol.keys.box), m1.payload);
   }
 
-  const page2 = await ok<{ events: RoomEventWire[] }>("GET", `/v1/rooms/${room}/events?after=2&limit=10`, carol.token);
+  const page2 = await ok<{ events: RoomEventWire[] }>("GET", `/v1/rooms/${room}/events?after=4&limit=10`, carol.token);
   assert.equal(page2.events.length, 1);
-  assert.equal(page2.events[0]!.seq, 3);
+  assert.equal(page2.events[0]!.seq, 5);
 
-  assert.equal((await ok<{ rooms: RoomRef[] }>("GET", "/v1/channels", carol.token)).rooms[0]!.unread, 3);
-  await ok("POST", `/v1/rooms/${room}/read`, carol.token, { seq: 3 });
+  assert.equal((await ok<{ rooms: RoomRef[] }>("GET", "/v1/channels", carol.token)).rooms[0]!.unread, 5);
+  await ok("POST", `/v1/rooms/${room}/read`, carol.token, { seq: 5 });
   assert.equal((await ok<{ rooms: RoomRef[] }>("GET", "/v1/channels", carol.token)).rooms[0]!.unread, 0);
 
   const members2 = [asMember(ana, "admin"), asMember(bob, "member")];
-  const e2Body: MembershipBody = {
+  const e4Body: MembershipBody = {
     kind: "room-membership",
     v: 1,
     room,
-    epoch: 2,
-    prevHash: membershipHash(e1Body),
+    epoch: 4,
+    prevHash: membershipHash(e3Body),
     members: members2,
-    policy: e1Body.policy,
+    policy: e3Body.policy,
     actor: carol.address,
     actorSign: carol.keys.sign.public,
     action: "leave",
     at: atOf(now()),
   };
   const left = await ok<{ epoch: number; seq: number; membersCount: number }>(
-    "POST", `/v1/rooms/${room}/membership`, carol.token, { membership: signMembership(e2Body, carol.keys) },
+    "POST", `/v1/rooms/${room}/membership`, carol.token, { membership: signMembership(e4Body, carol.keys) },
   );
-  assert.deepEqual([left.epoch, left.seq, left.membersCount], [2, 4, 2]);
+  assert.deepEqual([left.epoch, left.seq, left.membersCount], [4, 6, 2]);
 
   assert.deepEqual((await ok<{ rooms: RoomRef[] }>("GET", "/v1/channels", carol.token)).rooms, []);
-  const carolAfterLeave = buildMessage(carol, room, 2, members2, "ghost");
+  const carolAfterLeave = buildMessage(carol, room, 4, members2, "ghost");
   assert.equal((await req("POST", `/v1/rooms/${room}/messages`, carol.token, { envelope: carolAfterLeave.envelope, sealed: carolAfterLeave.sealed })).status, 403);
 
-  const staleAfterLeave = buildMessage(ana, room, 1, members1, "old epoch");
+  const staleAfterLeave = buildMessage(ana, room, 3, members1, "old epoch");
   const staleRes2 = await req("POST", `/v1/rooms/${room}/messages`, ana.token, { envelope: staleAfterLeave.envelope, sealed: staleAfterLeave.sealed });
-  assert.deepEqual([staleRes2.status, staleRes2.body.error, staleRes2.body.currentEpoch], [409, "stale_epoch", 2]);
+  assert.deepEqual([staleRes2.status, staleRes2.body.error, staleRes2.body.currentEpoch], [409, "stale_epoch", 4]);
 
-  const m3 = buildMessage(ana, room, 2, members2, "After Carol left");
+  const m3 = buildMessage(ana, room, 4, members2, "After Carol left");
   const sent3 = await ok<{ seq: number }>("POST", `/v1/rooms/${room}/messages`, ana.token, { envelope: m3.envelope, sealed: m3.sealed });
-  assert.equal(sent3.seq, 5);
+  assert.equal(sent3.seq, 7);
 
   const carolEvents = await ok<{ lastSeq: number; events: RoomEventWire[] }>("GET", `/v1/rooms/${room}/events?after=0&limit=50`, carol.token);
-  assert.equal(carolEvents.lastSeq, 4);
-  assert.deepEqual(carolEvents.events.map((e) => e.seq), [1, 2, 3, 4]);
+  assert.equal(carolEvents.lastSeq, 6);
+  assert.deepEqual(carolEvents.events.map((e) => e.seq), [1, 2, 3, 4, 5, 6]);
 
   const closesAt = now();
-  const e3Body: MembershipBody = {
+  const e5Body: MembershipBody = {
     kind: "room-membership",
     v: 1,
     room,
-    epoch: 3,
-    prevHash: membershipHash(e2Body),
+    epoch: 5,
+    prevHash: membershipHash(e4Body),
     members: members2,
-    policy: e2Body.policy,
+    policy: e4Body.policy,
     actor: ana.address,
     actorSign: ana.keys.sign.public,
     action: "close",
@@ -636,11 +649,11 @@ test("v5 room messages, events pagination, error guards, read receipts, leave, c
     closesAt,
   };
   const closed = await ok<{ epoch: number; closesAt: number }>(
-    "POST", `/v1/rooms/${room}/membership`, ana.token, { membership: signMembership(e3Body, ana.keys) },
+    "POST", `/v1/rooms/${room}/membership`, ana.token, { membership: signMembership(e5Body, ana.keys) },
   );
-  assert.deepEqual([closed.epoch, closed.closesAt], [3, closesAt]);
+  assert.deepEqual([closed.epoch, closed.closesAt], [5, closesAt]);
 
-  const mClosed = buildMessage(bob, room, 3, members2, "too late");
+  const mClosed = buildMessage(bob, room, 5, members2, "too late");
   const closedRes = await req("POST", `/v1/rooms/${room}/messages`, bob.token, { envelope: mClosed.envelope, sealed: mClosed.sealed });
   assert.deepEqual([closedRes.status, closedRes.body.error], [409, "channel_closed"]);
 
@@ -648,7 +661,7 @@ test("v5 room messages, events pagination, error guards, read receipts, leave, c
   try {
     await relay.cleanup();
     const afterCleanup = await ok<{ events: RoomEventWire[] }>("GET", `/v1/rooms/${room}/events?after=0&limit=50`, ana.token);
-    assert.deepEqual(afterCleanup.events.map((e) => e.kind), ["membership", "membership", "membership"]);
+    assert.deepEqual(afterCleanup.events.map((e) => e.kind), ["membership", "membership", "membership", "membership", "membership"]);
     const synced = await ok<{ chain: SignedMembership[]; invites: SignedInviteGrant[] }>("GET", `/v1/rooms/${room}`, ana.token);
     assert.equal(verifyMembershipChain(synced.chain, synced.invites).ok, true);
   } finally {
@@ -665,28 +678,12 @@ test("max-size 20-member v5 message passes Node HTTP server room request limit",
   });
   const members = [asMember(ana, "admin"), ...extra];
   const room = newId("thr", now());
-  const e1 = signMembership(
-    {
-      kind: "room-membership",
-      v: 1,
-      room,
-      epoch: 1,
-      prevHash: null,
-      members,
-      policy: { mode: "mention", maxAutoTurns: 8, whoCanInvite: "admins" },
-      actor: ana.address,
-      actorSign: ana.keys.sign.public,
-      action: "create",
-      at: atOf(now()),
-    },
-    ana.keys,
-  );
-  await ok("POST", "/v1/rooms", ana.token, { membership: e1 });
+  const finalBody = await createRoomAndAdd(room, ana, extra, { mode: "mention", maxAutoTurns: 8, whoCanInvite: "admins" });
 
   const envelope: RoomEnvelope = {
     id: newId("msg", now()),
     room,
-    epoch: 1,
+    epoch: finalBody.epoch,
     membersHash: membersHash(members),
     from: ana.address,
     fromSign: ana.keys.sign.public,
@@ -702,7 +699,7 @@ test("max-size 20-member v5 message passes Node HTTP server room request limit",
   };
   const sealed = sealRoomMessage(payload, envelope, ana.keys, members.map((m) => m.box));
   const res = await ok<{ seq: number }>("POST", `/v1/rooms/${room}/messages`, ana.token, { envelope, sealed });
-  assert.equal(res.seq, 2);
+  assert.equal(res.seq, finalBody.epoch + 1);
 });
 
 test("long-poll wakes on room message, policy/remove/succession work, and cleanup preserves used invites", async () => {
@@ -753,37 +750,8 @@ test("long-poll wakes on room message, policy/remove/succession work, and cleanu
     ana.keys,
   );
 
-  const e1Body: MembershipBody = {
-    kind: "room-membership",
-    v: 1,
-    room,
-    epoch: 1,
-    prevHash: null,
-    members: [asMember(ana, "admin"), asMember(bob, "member")],
-    policy: defaultPolicy(2),
-    actor: ana.address,
-    actorSign: ana.keys.sign.public,
-    action: "create",
-    at: atOf(now()),
-  };
-  await ok("POST", "/v1/rooms", ana.token, { membership: signMembership(e1Body, ana.keys), invite: usedGrant });
+  const e2Body = await createRoomAndAdd(room, ana, [asMember(bob, "member")], defaultPolicy(2), usedGrant);
   await ok("POST", `/v1/rooms/${room}/invites`, ana.token, { invite: unusedGrant });
-
-  const e2Body: MembershipBody = {
-    kind: "room-membership",
-    v: 1,
-    room,
-    epoch: 2,
-    prevHash: membershipHash(e1Body),
-    members: [...e1Body.members, asMember(anaLaptop, "member")],
-    policy: { mode: "mention", maxAutoTurns: 8, whoCanInvite: "admins" },
-    actor: anaLaptop.address,
-    actorSign: anaLaptop.keys.sign.public,
-    action: "join",
-    at: atOf(now()),
-    invitePub: usedInv.public,
-  };
-  await ok("POST", `/v1/rooms/${room}/membership`, anaLaptop.token, { membership: signMembership(e2Body, anaLaptop.keys, usedInv.seed) });
 
   const e3Body: MembershipBody = {
     kind: "room-membership",
@@ -791,14 +759,30 @@ test("long-poll wakes on room message, policy/remove/succession work, and cleanu
     room,
     epoch: 3,
     prevHash: membershipHash(e2Body),
-    members: e2Body.members,
+    members: [...e2Body.members, asMember(anaLaptop, "member")],
+    policy: { mode: "mention", maxAutoTurns: 8, whoCanInvite: "admins" },
+    actor: anaLaptop.address,
+    actorSign: anaLaptop.keys.sign.public,
+    action: "join",
+    at: atOf(now()),
+    invitePub: usedInv.public,
+  };
+  await ok("POST", `/v1/rooms/${room}/membership`, anaLaptop.token, { membership: signMembership(e3Body, anaLaptop.keys, usedInv.seed) });
+
+  const e4Body: MembershipBody = {
+    kind: "room-membership",
+    v: 1,
+    room,
+    epoch: 4,
+    prevHash: membershipHash(e3Body),
+    members: e3Body.members,
     policy: { mode: "mention", maxAutoTurns: 6, whoCanInvite: "any_member" },
     actor: ana.address,
     actorSign: ana.keys.sign.public,
     action: "policy",
     at: atOf(now()),
   };
-  await ok("POST", `/v1/rooms/${room}/membership`, ana.token, { membership: signMembership(e3Body, ana.keys) });
+  await ok("POST", `/v1/rooms/${room}/membership`, ana.token, { membership: signMembership(e4Body, ana.keys) });
 
   const bobGoodInv = newInviteKey();
   const bobInvBody: InviteGrantBody = {
@@ -828,26 +812,11 @@ test("long-poll wakes on room message, policy/remove/succession work, and cleanu
     bob.token,
   );
   await sleep(80);
-  const msg = buildMessage(ana, room, 3, e3Body.members, "wake long-poller");
+  const msg = buildMessage(ana, room, 4, e4Body.members, "wake long-poller");
   await ok("POST", `/v1/rooms/${room}/messages`, ana.token, { envelope: msg.envelope, sealed: msg.sealed });
   const woken = await polling;
   assert.ok(Date.now() - startedAt < 2500, "long-poll woke promptly instead of timing out");
   assert.notEqual(woken.revision, initialInbox.revision);
-
-  const e4Body: MembershipBody = {
-    kind: "room-membership",
-    v: 1,
-    room,
-    epoch: 4,
-    prevHash: membershipHash(e3Body),
-    members: [asMember(ana, "admin"), asMember(bob, "member")],
-    policy: e3Body.policy,
-    actor: ana.address,
-    actorSign: ana.keys.sign.public,
-    action: "remove",
-    at: atOf(now()),
-  };
-  await ok("POST", `/v1/rooms/${room}/membership`, ana.token, { membership: signMembership(e4Body, ana.keys) });
 
   const e5Body: MembershipBody = {
     kind: "room-membership",
@@ -855,14 +824,29 @@ test("long-poll wakes on room message, policy/remove/succession work, and cleanu
     room,
     epoch: 5,
     prevHash: membershipHash(e4Body),
-    members: [asMember(ana, "admin"), asMember(bob, "member"), asMember(carol, "member")],
+    members: [asMember(ana, "admin"), asMember(bob, "member")],
     policy: e4Body.policy,
+    actor: ana.address,
+    actorSign: ana.keys.sign.public,
+    action: "remove",
+    at: atOf(now()),
+  };
+  await ok("POST", `/v1/rooms/${room}/membership`, ana.token, { membership: signMembership(e5Body, ana.keys) });
+
+  const e6Body: MembershipBody = {
+    kind: "room-membership",
+    v: 1,
+    room,
+    epoch: 6,
+    prevHash: membershipHash(e5Body),
+    members: [asMember(ana, "admin"), asMember(bob, "member"), asMember(carol, "member")],
+    policy: e5Body.policy,
     actor: ana.address,
     actorSign: ana.keys.sign.public,
     action: "join",
     at: atOf(now()),
   };
-  await ok("POST", `/v1/rooms/${room}/membership`, ana.token, { membership: signMembership(e5Body, ana.keys) });
+  await ok("POST", `/v1/rooms/${room}/membership`, ana.token, { membership: signMembership(e6Body, ana.keys) });
 
   clockOffset += 120_000;
   try {

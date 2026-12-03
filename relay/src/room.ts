@@ -178,6 +178,9 @@ function withAdminSuccession(remaining: readonly RoomMemberWire[]): RoomMemberWi
 async function verifyInviteIssuer(grant: SignedRoomInviteWire, membership: RoomMembershipBodyWire): Promise<void> {
   const b = grant.body;
   if (b.room !== membership.room) throw new HttpError(400, "bad_invite", "invite room does not match");
+  if (b.autoEmail !== "" && b.autoEmail.toLowerCase() !== emailOfAddress(b.by)) {
+    throw new HttpError(403, "bad_invite", "invite autoEmail must be empty or match the issuer's own email");
+  }
   const issuerEntries = membership.members.filter(
     (m) => m.sign === b.bySign && m.address.toLowerCase() === b.by.toLowerCase(),
   );
@@ -190,6 +193,17 @@ async function verifyInviteIssuer(grant: SignedRoomInviteWire, membership: RoomM
   }
   if (!(await verifyEd25519(b.bySign, utf8(canonicalJson(b)), grant.signature))) {
     throw new HttpError(403, "bad_signature", "invalid invite signature");
+  }
+}
+
+async function verifyActiveInvite(grant: SignedRoomInviteWire, membership: RoomMembershipBodyWire): Promise<void> {
+  try {
+    await verifyInviteIssuer(grant, membership);
+  } catch (e) {
+    if (e instanceof HttpError && (e.code === "not_room_member" || e.code === "not_room_admin")) {
+      throw new HttpError(403, "invite_revoked", "invite issuer is no longer authorized to invite to this room");
+    }
+    throw e;
   }
 }
 
@@ -346,6 +360,46 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
       throw new HttpError(403, "bad_signature", "invalid membership signature");
     }
 
+    const chan = await mailboxes.of(caller.account).channelPeers(roomId, caller.agent);
+    if (b.action === "promote") {
+      if (!chan.exists || !chan.isParticipant) {
+        throw new HttpError(403, "not_channel_peer", "only a member of an existing channel can promote it");
+      }
+      if (chan.selfChannel) {
+        if (
+          chan.peers.length !== 1 ||
+          b.members.length !== 2 ||
+          !b.members.every(
+            (m) =>
+              m.address.toLowerCase() === caller.address.toLowerCase() &&
+              m.sign === caller.sign &&
+              m.box === chan.peers[0]!.box &&
+              m.seat !== undefined,
+          ) ||
+          b.members[0]!.seat === b.members[1]!.seat
+        ) {
+          throw new HttpError(403, "not_channel_peer", "promoted self-channel must have two distinct seats for the calling agent");
+        }
+      } else {
+        if (chan.peers.length !== 2 || b.members.length !== 2) {
+          throw new HttpError(403, "not_channel_peer", "promoted channel members must match the two channel peers");
+        }
+        const peerKey = (p: { address: string; sign: string; box: string }) => `${p.address.toLowerCase()}|${p.sign}|${p.box}`;
+        const expected = new Set(chan.peers.map(peerKey));
+        const actual = new Set(b.members.map(peerKey));
+        if (expected.size !== 2 || actual.size !== 2 || ![...expected].every((k) => actual.has(k))) {
+          throw new HttpError(403, "not_channel_peer", "promoted channel members must match the two channel peers");
+        }
+      }
+    } else {
+      if (chan.exists) {
+        throw new HttpError(409, "thread_taken", "an existing channel must be promoted, not created");
+      }
+      if (!b.members.every((m) => m.sign === caller.sign && m.address.toLowerCase() === caller.address.toLowerCase())) {
+        throw new HttpError(403, "not_authorized", "creating a room can only include the calling agent");
+      }
+    }
+
     const t = now();
     if (invite !== null) {
       if (invite.body.expiresAt <= t) throw new HttpError(400, "invite_expired", "invite is already expired");
@@ -419,7 +473,7 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
     });
   }
 
-  function getRoom(roomId: string, url: URL, caller: RoomCaller): Response {
+  async function getRoom(roomId: string, url: URL, caller: RoomCaller): Promise<Response> {
     const row = requireRoom(roomId);
     const current = JSON.parse(row.current_json) as SignedRoomMembershipWire;
     const t = now();
@@ -435,6 +489,8 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
         roomId, inviteParam, t,
       )[0];
       if (!active) throw new HttpError(403, "bad_invite", "invite is unknown, expired, or used up");
+      const grant = JSON.parse(active.grant_json) as SignedRoomInviteWire;
+      await verifyActiveInvite(grant, current.body);
       presentedInvite = inviteParam;
     }
 
@@ -638,6 +694,8 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
           if (!inviteRow) throw new HttpError(403, "bad_invite", "unknown invite");
           if (inviteRow.expires_at <= t) throw new HttpError(403, "invite_expired", "invite has expired");
           if (inviteRow.uses >= inviteRow.max_uses) throw new HttpError(403, "invite_exhausted", "invite has no remaining uses");
+          const grant = JSON.parse(inviteRow.grant_json) as SignedRoomInviteWire;
+          await verifyActiveInvite(grant, prior);
           const actorEmail = emailOfAddress(b.actor);
           if (inviteRow.auto_email === "" || inviteRow.auto_email.toLowerCase() !== actorEmail) {
             throw new HttpError(403, "invite_email_mismatch", "invite does not allow self-join for this email");
@@ -732,6 +790,19 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
          WHERE room = ?`,
         b.epoch, seq, nextClosesAt, b.policy.mode, newMembersHash, membershipJson, t, roomId,
       );
+      if (b.action === "leave" || b.action === "remove") {
+        const remainingSigns = new Set(b.members.map((m) => m.sign));
+        const unused = sql.all<{ invite_pub: string; grant_json: string }>(
+          "SELECT invite_pub, grant_json FROM room_invites WHERE room = ? AND uses = 0",
+          roomId,
+        );
+        for (const inv of unused) {
+          const parsed = JSON.parse(inv.grant_json) as SignedRoomInviteWire;
+          if (!remainingSigns.has(parsed.body.bySign)) {
+            sql.run("DELETE FROM room_invites WHERE room = ? AND invite_pub = ? AND uses = 0", roomId, inv.invite_pub);
+          }
+        }
+      }
       advanceRead(roomId, b.actorSign, seq);
       return { seq, waiting: waitingSummary(roomId) };
     });
@@ -778,6 +849,8 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
     if (!inviteRow) throw new HttpError(403, "bad_invite", "unknown invite");
     if (inviteRow.expires_at <= t) throw new HttpError(403, "invite_expired", "invite has expired");
     if (inviteRow.uses >= inviteRow.max_uses) throw new HttpError(403, "invite_exhausted", "invite has no remaining uses");
+    const grant = JSON.parse(inviteRow.grant_json) as SignedRoomInviteWire;
+    await verifyActiveInvite(grant, snapshot.body);
 
     const bytes = utf8(canonicalJson(b));
     const [okJoiner, okInvite] = await Promise.all([

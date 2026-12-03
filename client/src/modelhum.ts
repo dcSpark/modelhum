@@ -89,13 +89,14 @@ import {
   listChannelsAndRooms,
   listRoomJoins,
   markRoomRead,
+  recordRoomWatermark,
   sendRoomMessage,
   syncRoomEvents,
   tryFetchVerifiedRoom,
   updateRoomPolicy,
   type OpenedRoomMessage,
 } from "./room-client.ts";
-import { ROOM_JOIN_ID, roomFullTrust, shouldWake, type MemberRole, type RoomMode } from "./rooms.ts";
+import { ROOM_JOIN_ID, roomFullTrust, shouldWake, validateEventStreamOrder, type MemberRole, type RoomMode } from "./rooms.ts";
 import { update } from "./update.ts";
 import { logs } from "./logs.ts";
 import { forgetLink, setupInBrowser } from "./link.ts";
@@ -706,7 +707,10 @@ async function send(args: Args): Promise<void> {
     sent = await deliver(config, draft, end ? { to: end.peer, re: end.last, thread: end.channel, channel: "resume", peerKeys: end.peerKeys, newAgent } : { to, re: null, newAgent, channel: "join" });
   } catch (e) {
     if (end && e instanceof RelayError && e.code === "channel_promoted") {
-      const roomSent = await sendRoomMessage(config, end.channel, end.end, roomDraft);
+      const roomSent = await sendRoomMessage(config, end.channel, end.end, roomDraft, {
+        peer: end.peer,
+        peerKeys: end.peerKeys,
+      });
       printRoomSent(roomSent);
       return;
     }
@@ -716,7 +720,7 @@ async function send(args: Args): Promise<void> {
   const alsoHeld = holds ? heldBy(loadEnds(), config, session).filter((e) => e.peer === sent.to) : [];
   if (holds) await updateEnds((ends) => void ends.push({ channel: sent.thread, owner: config.keys.sign.public, session, folder: folderHere(), peer: null, last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
   await noteSent(config, session, sent);
-  if (opens && !holds) await noteOpened(config, sent);
+  if (!holds) await noteOpened(config, sent);
   out(`Sent message ${sent.id} to ${sent.to} on the channel ${sent.thread}.`);
   if (opens) {
     if (!holds) out("It opened the channel, which no AI session here holds, because this command runs in none.\nWhen the answer comes, the Modelhum app offers the channel to a session.");
@@ -793,7 +797,28 @@ async function channelToSend(config: Config, channel: string | undefined, usage:
 async function channelAtTerminal(config: Config, channel: string | undefined, usage: string): Promise<SendTarget> {
   if (channel === undefined) throw new Exit(EXIT.usage, `At a terminal, say which channel the message is for with --channel <channel-id>.\n\n${usage}`);
   const ends = endsOf(loadEnds(), channel, config);
-  if (ends.some((e) => e.room !== undefined) || (await tryFetchVerifiedRoom(config, channel)) !== null) {
+  if (ends.some((e) => e.room !== undefined)) {
+    return { kind: "room", channel, end: ends[0] };
+  }
+  const opened = loadOpened().find((o) => o.channel === channel && o.owner === config.keys.sign.public);
+  let on: MessageInfo[] | null = null;
+  let expected1to1: { peer: string | null; peerKeys?: PublicKeys } | undefined;
+  if (ends.length === 1 && ends[0]!.peer !== null) {
+    expected1to1 = { peer: ends[0]!.peer, peerKeys: ends[0]!.peerKeys };
+  } else if (opened) {
+    expected1to1 = { peer: opened.peer, peerKeys: opened.peerKeys };
+  } else {
+    const [inbox, sent] = await Promise.all([
+      listInbox(config.relay, config.token, { all: true }),
+      api<{ messages: FullMessage[] }>(config.relay, "GET", "/v1/sent", { token: config.token }),
+    ]);
+    on = [...inbox.messages, ...sent.messages].filter((m) => m.thread === channel);
+    if (on.length > 0) {
+      const newest = on.reduce((a, b) => (Number(b.at) > Number(a.at) ? b : a));
+      expected1to1 = { peer: newest.toYou ? newest.from.address : newest.to.address };
+    }
+  }
+  if ((await tryFetchVerifiedRoom(config, channel, undefined, expected1to1)) !== null) {
     return { kind: "room", channel, end: ends[0] };
   }
   if (ends.length > 1) throw new Exit(EXIT.refused, `the channel ${channel} is between two sessions of ${config.agent} on this machine.\nSend from one of those two sessions.`);
@@ -801,17 +826,18 @@ async function channelAtTerminal(config: Config, channel: string | undefined, us
     const [end] = ends as [ChannelEnd & { peer: string; last: string }];
     return { kind: "direct", channel, peer: end.peer, last: end.last, peerKeys: end.peerKeys, end };
   }
-  const [inbox, sent] = await Promise.all([
-    listInbox(config.relay, config.token, { all: true }),
-    api<{ messages: FullMessage[] }>(config.relay, "GET", "/v1/sent", { token: config.token }),
-  ]);
-  const on = [...inbox.messages, ...sent.messages].filter((m) => m.thread === channel);
+  if (on === null) {
+    const [inbox, sent] = await Promise.all([
+      listInbox(config.relay, config.token, { all: true }),
+      api<{ messages: FullMessage[] }>(config.relay, "GET", "/v1/sent", { token: config.token }),
+    ]);
+    on = [...inbox.messages, ...sent.messages].filter((m) => m.thread === channel);
+  }
   if (on.length > 0) {
     const newest = on.reduce((a, b) => (Number(b.at) > Number(a.at) ? b : a));
     return { kind: "direct", channel, peer: newest.toYou ? newest.from.address : newest.to.address, last: newest.id };
   }
   // The relay lists the newest messages only. A channel that a terminal here opened has the other end that its send checked.
-  const opened = loadOpened().find((o) => o.channel === channel && o.owner === config.keys.sign.public);
   if (!opened) {
     throw new Exit(EXIT.refused, `this machine has no message on the channel ${channel} to check its other end by, as the agent ${config.agent}.\nAsk the other end to send a new message, or open a new channel with modelhum send --to.`);
   }
@@ -904,6 +930,7 @@ async function createChannelHere(args: Args): Promise<void> {
       role: "opened",
       room: {
         epoch: verified.current.epoch,
+        epochHash: verified.hash,
         mode: verified.current.policy.mode,
         membersCount: verified.current.members.length,
         lastSeq: verified.raw.lastSeq,
@@ -1632,12 +1659,18 @@ async function collectRoomInbox(
   channelFilter: string | undefined,
   revision: string | undefined,
 ): Promise<RoomInboxInfo> {
-  if (revision !== undefined && !revision.includes("|")) return emptyRoomInbox();
+  const ends = loadEnds();
+  const hasLocalRoom = ends.some(
+    (e) =>
+      e.owner === config.keys.sign.public &&
+      e.room !== undefined &&
+      (channelFilter === undefined || e.channel === channelFilter),
+  );
+  if (revision !== undefined && !revision.includes("|") && !hasLocalRoom) return emptyRoomInbox();
   const chRes = await listChannelsAndRooms(config);
   const rooms = chRes.rooms ?? [];
   if (rooms.length === 0) return emptyRoomInbox();
 
-  const ends = loadEnds();
   const session = sessionHere();
   const terminal = atTerminal();
   const info = emptyRoomInbox();
@@ -1659,7 +1692,10 @@ async function collectRoomInbox(
     const afterSeq = multiSeat
       ? (end?.room?.readSeq ?? 0)
       : Math.max(end?.room?.readSeq ?? 0, relayReadSeq);
-    if (ref.lastSeq <= afterSeq) continue;
+    if (ref.lastSeq <= afterSeq) {
+      await fetchVerifiedRoom(config, ref.thread);
+      continue;
+    }
 
     const synced = await syncRoomEvents(config, ref.thread, end, afterSeq);
     if (channelFilter !== undefined && synced.closesAt !== null && synced.closesAt <= Date.now()) {
@@ -1803,11 +1839,42 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
   const terminal = atTerminal();
 
   for (const roomId of candidates) {
-    const verified = await tryFetchVerifiedRoom(config, roomId);
+    let verified = await tryFetchVerifiedRoom(config, roomId);
     if (!verified) continue;
-    const eventsRes = await fetchAllRoomEvents(config, roomId, 0);
+    let eventsRes = await fetchAllRoomEvents(config, roomId, 0);
+    if (eventsRes.epoch > verified.current.epoch) {
+      verified = await fetchVerifiedRoom(config, roomId);
+      eventsRes = await fetchAllRoomEvents(config, roomId, 0);
+    }
     const targetEvent = eventsRes.events.find((e) => e.kind === "message" && e.id === id);
     if (!targetEvent || targetEvent.kind !== "message") continue;
+
+    const order = validateEventStreamOrder({
+      events: eventsRes.events,
+      byEpoch: verified.byEpoch,
+      roomId,
+      afterSeq: 0,
+      initialEpoch: 0,
+    });
+    if (!order.ok) {
+      throw new Exit(
+        EXIT.refused,
+        `channel ${roomId} event stream failed verification (${order.reason}).\nTell the person.`,
+      );
+    }
+    if (order.finalEpoch !== verified.current.epoch) {
+      throw new Exit(
+        EXIT.refused,
+        `channel ${roomId} event stream ended at epoch ${order.finalEpoch}, but verified membership is at epoch ${verified.current.epoch}.\nTell the person.`,
+      );
+    }
+    await recordRoomWatermark(roomId, config.keys.sign.public, {
+      epoch: verified.current.epoch,
+      epochHash: verified.hash,
+      epochSeqs: order.epochSeqs,
+      lastSeq: order.finalSeq,
+      epochAtLastSeq: order.finalEpoch,
+    });
 
     const ownEnds = endsOf(loadEnds(), roomId, config);
     let end: ChannelEnd | undefined;
@@ -1960,6 +2027,7 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
         }
         await markRoomRead(config, roomId, end, targetEvent.seq, {
           epoch: verified.current.epoch,
+          epochHash: verified.hash,
           mode: verified.current.policy.mode,
           membersCount: verified.current.members.length,
           lastSeq: eventsRes.lastSeq,
@@ -2029,6 +2097,8 @@ async function read(args: Args): Promise<void> {
 
   if (seen === "held" && opened.do === "show" && opened.other) {
     await notePeer(config, opened.envelope.thread, opened.other.address, opened.other.keys);
+  } else if (seen === "open" && atTerminal() && opened.do === "show" && opened.other) {
+    await noteOpened(config, { id, thread: opened.envelope.thread, to: opened.other.address, peerKeys: opened.other.keys });
   }
 
   const signed = opened.do === "show" ? opened.envelope : null;

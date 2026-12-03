@@ -1,6 +1,6 @@
 import {
   agentsView, CLEANUP_INTERVAL_MS, contactsView, DAY, fullAddress, fullAddressIn, HttpError, internalError, json, keysOf, LIMITS, meView, notAContact, notAWebSocket, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
-  reached, readJson, replyOf, olderRelayLeft, SOCKET_PATH, SOCKET_REFUSED, unknownToken, type AccountFacts, type AccountId, type Address, type Contact, type Delivery,
+  reached, readJson, replyOf, olderRelayLeft, SOCKET_PATH, SOCKET_REFUSED, unknownToken, type AccountFacts, type AccountId, type Address, type ChannelPeerInfo, type ChannelPeersResult, type Contact, type Delivery,
   type Envelope, type FormerAgent, type Copy, type Mailbox, type Mailboxes, type OutboxEntry, type Outgoing, type OwnAgent, type PublicAgent, type PublicKeys,
   type Receipt, type Refusal, type Reply, type RoomRef, type Sealed, type Sql, type WakeNoLaterThan, type Watcher, type Watchers,
 } from "./core.ts";
@@ -929,11 +929,77 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
           sign: agent.sign_key,
         };
       },
+      async channelPeers(thread, callerAgent): Promise<ChannelPeersResult> {
+        const known = knownOf(owner);
+        const resolveAgents = (ids: string[], allowedAccounts: Set<string>): ChannelPeerInfo[] => {
+          if (!known) return [];
+          const peers: ChannelPeerInfo[] = [];
+          for (const id of ids) {
+            const entry = known.agents.get(id);
+            if (!entry || !entry.here || !allowedAccounts.has(entry.account.id)) continue;
+            const keys = keysOf(entry.agent);
+            if (!keys) continue;
+            peers.push({ address: fullAddress(entry.account.email, entry.agent), sign: keys.sign, box: keys.box });
+          }
+          return peers;
+        };
+        const route = routeOf(owner, thread);
+        if (route) {
+          const isParticipant = route.first_agent === callerAgent || route.second_agent === callerAgent;
+          const selfChannel = route.first_agent === route.second_agent && route.peer === NO_PEER;
+          const allowed = route.peer === NO_PEER ? new Set<string>([owner]) : new Set<string>([owner, route.peer]);
+          const ids = selfChannel ? [route.first_agent] : [route.first_agent, route.second_agent];
+          return { exists: true, isParticipant, selfChannel, peers: resolveAgents(ids, allowed) };
+        }
+        const earlier = sql.all<Participants>(
+          "SELECT from_account, from_agent, to_account, to_agent FROM messages WHERE owner = ? AND thread = ? AND undelivered IS NULL ORDER BY created_at, rowid LIMIT 1",
+          owner, thread,
+        )[0];
+        if (!earlier) return { exists: false, isParticipant: false, selfChannel: false, peers: [] };
+        const first = earlier.from_agent;
+        const second = earlier.to_agent;
+        const isParticipant = first === callerAgent || second === callerAgent;
+        const selfChannel = earlier.from_account === owner && earlier.to_account === owner && first !== null && first === second;
+        const allowed = new Set<string>([earlier.from_account, earlier.to_account]);
+        const ids = selfChannel ? [first!] : [first, second].filter((id): id is string => id !== null);
+        return { exists: true, isParticipant, selfChannel, peers: resolveAgents(ids, allowed) };
+      },
       async roomWake(wake) {
         const t = now();
-        const agentsJson = JSON.stringify(wake.agents.map((a) => a.toLowerCase()));
+        const lowerAgents = wake.agents.map((a) => a.toLowerCase());
+        const agentsJson = JSON.stringify(lowerAgents);
         const adminsJson = wake.admins ? JSON.stringify(wake.admins.map((a) => a.toLowerCase())) : null;
-        const promoted = wake.promoted ? 1 : 0;
+        let promoted = 0;
+        if (wake.promoted) {
+          const wakeAgents = new Set(lowerAgents);
+          const known = knownOf(owner);
+          const route = routeOf(owner, wake.thread);
+          const candidateIds: string[] = [];
+          if (route) {
+            candidateIds.push(route.first_agent, route.second_agent);
+          } else {
+            const earlier = sql.all<Participants>(
+              "SELECT from_account, from_agent, to_account, to_agent FROM messages WHERE owner = ? AND thread = ? AND undelivered IS NULL ORDER BY created_at, rowid LIMIT 1",
+              owner, wake.thread,
+            )[0];
+            if (earlier) {
+              if (earlier.from_account === owner && earlier.from_agent !== null) candidateIds.push(earlier.from_agent);
+              if (earlier.to_account === owner && earlier.to_agent !== null) candidateIds.push(earlier.to_agent);
+            }
+          }
+          if (known && candidateIds.length > 0) {
+            const ownAddrs: string[] = [];
+            for (const id of new Set(candidateIds)) {
+              const entry = known.agents.get(id);
+              if (entry && entry.here && entry.account.id === owner) {
+                ownAddrs.push(fullAddress(entry.account.email, entry.agent).toLowerCase());
+              }
+            }
+            if (ownAddrs.length > 0 && ownAddrs.every((addr) => wakeAgents.has(addr))) {
+              promoted = 1;
+            }
+          }
+        }
         const pendingJoins = wake.pendingJoins ?? 0;
         const latestJoin = wake.latestJoin ?? null;
         sql.tx(() => {

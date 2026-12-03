@@ -86,6 +86,7 @@ function mailboxObjects(env: Env): Mailboxes {
         handle: (request: Request, tokenHash: string) => stub.handle(request, tokenHash),
         knows: (tokenHash: string) => stub.knows(tokenHash),
         callerOf: (tokenHash: string) => stub.callerOf(tokenHash),
+        channelPeers: (thread: string, callerAgent: string) => stub.channelPeers(thread, callerAgent),
         roomWake: (wake: RoomWake) => stub.roomWake(wake),
         roomRead: (thread: string, agent: string, readSeq: number) => stub.roomRead(thread, agent, readSeq),
         watch(request: Request, tokenHash: string) {
@@ -279,6 +280,10 @@ class MailboxObjectBase extends DurableObject<Env> implements MailboxCalls {
 
   callerOf(tokenHash: string) {
     return this.mailbox.callerOf(tokenHash);
+  }
+
+  channelPeers(thread: string, callerAgent: string) {
+    return this.mailbox.channelPeers(thread, callerAgent);
   }
 
   roomWake(wake: RoomWake) {

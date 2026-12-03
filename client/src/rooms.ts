@@ -172,6 +172,8 @@ export function verifyInviteGrant(grant: SignedInviteGrant, atMembership: Member
     typeof b.at !== "string" || !AT.test(b.at)
   ) return false;
 
+  if (b.autoEmail !== "" && b.autoEmail.toLowerCase() !== emailOf(b.by).toLowerCase()) return false;
+
   const issuerEntries = atMembership.members.filter(
     (m) => m.sign === b.bySign && m.address.toLowerCase() === b.by.toLowerCase(),
   );
@@ -375,10 +377,7 @@ export function verifyMembershipChain(chain: readonly SignedMembership[], grants
               if (!isObj(grant) || !isObj(grant.body)) return false;
               if (grant.body.invitePub !== body.invitePub || grant.body.room !== body.room) return false;
               if (grant.body.autoEmail === "" || grant.body.autoEmail.toLowerCase() !== actorEmail) return false;
-              for (const entry of byEpoch.values()) {
-                if (verifyInviteGrant(grant, entry.body)) return true;
-              }
-              return false;
+              return verifyInviteGrant(grant, prior);
             });
             if (!matchingGrant) return fail(`epoch ${expectedEpoch}: no valid invite grant for self-join`);
             const used = inviteUses.get(body.invitePub) ?? 0;
@@ -448,6 +447,202 @@ export function verifyMembershipChain(chain: readonly SignedMembership[], grants
   }
 
   return { ok: true, current: prev!, hash: prevDigest, byEpoch };
+}
+
+export interface PeerIdentity {
+  address: string;
+  sign: string;
+  box: string;
+}
+
+export function verifyPromotionAgainstPeer(
+  epoch1: MembershipBody,
+  me: PeerIdentity,
+  peer: PeerIdentity | null,
+): { ok: true } | { ok: false; reason: string } {
+  if (peer === null) {
+    return { ok: false, reason: "an unjoined 1:1 channel cannot be promoted by another agent" };
+  }
+  if (epoch1.action !== "promote") {
+    return { ok: false, reason: `expected epoch 1 action "promote" for existing 1:1 channel, got "${epoch1.action}"` };
+  }
+  if (epoch1.actorSign !== me.sign && epoch1.actorSign !== peer.sign) {
+    return { ok: false, reason: "epoch 1 promotion was not signed by either 1:1 channel peer" };
+  }
+  if (epoch1.members.length !== 2) {
+    return { ok: false, reason: `expected 2 members in promoted 1:1 channel, got ${epoch1.members.length}` };
+  }
+  if (me.sign === peer.sign) {
+    const myAddr = me.address.toLowerCase();
+    if (epoch1.actorSign !== me.sign || epoch1.actor.toLowerCase() !== myAddr) {
+      return { ok: false, reason: "self-channel promotion actor does not match this agent" };
+    }
+    const [a, b] = epoch1.members;
+    const matchesMe = (m: RoomMember) =>
+      m.address.toLowerCase() === myAddr && m.sign === me.sign && m.box === me.box && m.seat !== undefined;
+    if (!a || !b || !matchesMe(a) || !matchesMe(b) || a.seat === b.seat) {
+      return { ok: false, reason: "self-channel promotion must contain two distinct seats of this agent" };
+    }
+    return { ok: true };
+  }
+  const expectedActorAddr = epoch1.actorSign === me.sign ? me.address : peer.address;
+  if (epoch1.actor.toLowerCase() !== expectedActorAddr.toLowerCase()) {
+    return { ok: false, reason: "epoch 1 promotion actor address does not match the signing peer" };
+  }
+  const idKey = (p: PeerIdentity) => `${p.address.toLowerCase()}|${p.sign}|${p.box}`;
+  const expected = new Set([idKey(me), idKey(peer)]);
+  const actual = new Set(epoch1.members.map(idKey));
+  if (expected.size !== 2 || actual.size !== 2 || ![...expected].every((k) => actual.has(k))) {
+    return { ok: false, reason: "epoch 1 promotion members do not match the verified 1:1 channel peers" };
+  }
+  return { ok: true };
+}
+
+export interface RoomWatermarkData {
+  epoch: number;
+  epochHash: string | null;
+  epochSeqs: Record<string, number>;
+  lastSeq: number;
+  epochAtLastSeq: number;
+}
+
+export function verifyNoRollback(
+  checked: Extract<MembershipChainResult, { ok: true }>,
+  watermark: Pick<RoomWatermarkData, "epoch" | "epochHash"> | null,
+): { ok: true } | { ok: false; reason: string } {
+  if (watermark === null || watermark.epoch <= 0) return { ok: true };
+  if (checked.current.epoch < watermark.epoch) {
+    return {
+      ok: false,
+      reason: `membership epoch rolled back from ${watermark.epoch} to ${checked.current.epoch}`,
+    };
+  }
+  if (watermark.epochHash !== null) {
+    const entry = checked.byEpoch.get(watermark.epoch);
+    if (!entry || membershipHash(entry.body) !== watermark.epochHash) {
+      return {
+        ok: false,
+        reason: `membership history diverged at epoch ${watermark.epoch}`,
+      };
+    }
+  }
+  return { ok: true };
+}
+
+export type ValidatableRoomEvent =
+  | { seq: number; kind: "membership"; epoch: number; membership: SignedMembership }
+  | {
+      seq: number;
+      kind: "message";
+      epoch: number;
+      id: string;
+      envelope: { room: string; id: string; epoch: number; membersHash: string; from: string; fromSign: string };
+    };
+
+export type EventStreamValidationResult =
+  | { ok: true; finalEpoch: number; finalSeq: number; epochSeqs: Record<string, number> }
+  | { ok: false; reason: string; badId?: string; badSeq?: number };
+
+export function validateEventStreamOrder(params: {
+  events: readonly ValidatableRoomEvent[];
+  byEpoch: Map<number, { body: MembershipBody; membersHash: string }>;
+  roomId: string;
+  afterSeq: number;
+  initialEpoch: number;
+}): EventStreamValidationResult {
+  let prevSeq = params.afterSeq;
+  let activeEpoch = params.initialEpoch;
+  const epochSeqs: Record<string, number> = {};
+
+  for (const event of params.events) {
+    if (!Number.isInteger(event.seq) || event.seq <= prevSeq || event.seq <= params.afterSeq) {
+      return {
+        ok: false,
+        reason: `event seq ${event.seq} is not strictly increasing after ${prevSeq}`,
+        badSeq: event.seq,
+        ...(event.kind === "message" ? { badId: event.id } : {}),
+      };
+    }
+    prevSeq = event.seq;
+
+    if (event.kind === "membership") {
+      if (event.epoch !== activeEpoch + 1) {
+        return {
+          ok: false,
+          reason: `membership event at seq ${event.seq} has epoch ${event.epoch}, expected ${activeEpoch + 1}`,
+          badSeq: event.seq,
+        };
+      }
+      const expected = params.byEpoch.get(event.epoch);
+      if (
+        !expected ||
+        !isObj(event.membership) ||
+        !isObj(event.membership.body) ||
+        membershipHash(event.membership.body) !== membershipHash(expected.body)
+      ) {
+        return {
+          ok: false,
+          reason: `membership event at seq ${event.seq} does not match verified epoch ${event.epoch}`,
+          badSeq: event.seq,
+        };
+      }
+      activeEpoch = event.epoch;
+      epochSeqs[String(event.epoch)] = event.seq;
+      continue;
+    }
+
+    if (event.kind === "message") {
+      if (activeEpoch < 1) {
+        return {
+          ok: false,
+          reason: `message ${event.id} at seq ${event.seq} appeared before any membership epoch`,
+          badId: event.id,
+          badSeq: event.seq,
+        };
+      }
+      if (event.epoch !== activeEpoch || event.envelope.epoch !== activeEpoch) {
+        return {
+          ok: false,
+          reason: `message ${event.id} at seq ${event.seq} used superseded or wrong epoch ${event.envelope.epoch} (active epoch is ${activeEpoch})`,
+          badId: event.id,
+          badSeq: event.seq,
+        };
+      }
+      if (event.envelope.room !== params.roomId || event.envelope.id !== event.id) {
+        return {
+          ok: false,
+          reason: `message ${event.id} at seq ${event.seq} has mismatched room or id`,
+          badId: event.id,
+          badSeq: event.seq,
+        };
+      }
+      const epochEntry = params.byEpoch.get(activeEpoch);
+      if (!epochEntry || event.envelope.membersHash !== epochEntry.membersHash) {
+        return {
+          ok: false,
+          reason: `message ${event.id} at seq ${event.seq} has mismatched membersHash for epoch ${activeEpoch}`,
+          badId: event.id,
+          badSeq: event.seq,
+        };
+      }
+      const senderIsMember = epochEntry.body.members.some(
+        (m) => m.sign === event.envelope.fromSign && m.address.toLowerCase() === event.envelope.from.toLowerCase(),
+      );
+      if (!senderIsMember) {
+        return {
+          ok: false,
+          reason: `message ${event.id} at seq ${event.seq} is signed by non-member ${event.envelope.from} in epoch ${activeEpoch}`,
+          badId: event.id,
+          badSeq: event.seq,
+        };
+      }
+      continue;
+    }
+
+    return { ok: false, reason: `unknown room event kind at seq ${prevSeq}`, badSeq: prevSeq };
+  }
+
+  return { ok: true, finalEpoch: activeEpoch, finalSeq: prevSeq, epochSeqs };
 }
 
 export function roomFullTrust(localTrust: "full" | undefined, membership: MembershipBody, ownEmail: string): boolean {

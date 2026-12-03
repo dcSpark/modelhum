@@ -208,6 +208,7 @@ export function movedFirst(mailboxes: Mailboxes, moved: (account: AccountId) => 
         handle: first(box.handle),
         knows: first(box.knows),
         callerOf: first(box.callerOf),
+        channelPeers: first(box.channelPeers),
         roomWake: first(box.roomWake),
         roomRead: first(box.roomRead),
         watch: first(box.watch),

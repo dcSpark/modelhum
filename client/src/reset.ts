@@ -30,7 +30,7 @@ import { serviceInstalled, stopService } from "./notices.ts";
  * client in bin, the app, the skill, and the logs. config.lock goes with the lock that this
  * command holds.
  */
-const SETUP_STATE = ["config.json", "keys.json", "channels.json", "channels.lock", "opened.json", "opened.lock", "link.json", "invites.json", "answered.json", "join.json", "watch.json", "relay-check.json", "active-session", "sessions", "deleted.json", "deleted.lock"];
+const SETUP_STATE = ["config.json", "keys.json", "channels.json", "channels.lock", "opened.json", "opened.lock", "room-watermarks.json", "room-watermarks.lock", "link.json", "invites.json", "answered.json", "join.json", "watch.json", "relay-check.json", "active-session", "sessions", "deleted.json", "deleted.lock"];
 
 const WHAT = "modelhum reset removes this machine's device and its agents from the relay.\nThis machine then forgets its agents, keys and channels.\nThe client and the Modelhum app stay.";
 

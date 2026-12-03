@@ -8,6 +8,7 @@ import { emailOf, sameKeys } from "./trust.ts";
 
 export interface RoomState {
   epoch: number;
+  epochHash?: string;
   mode: RoomMode;
   membersCount: number;
   lastSeq: number;
@@ -58,6 +59,7 @@ const isRoomState = (value: unknown): value is RoomState => {
   const r = value as Partial<RoomState>;
   return (
     typeof r.epoch === "number" && Number.isInteger(r.epoch) && r.epoch >= 1 &&
+    (r.epochHash === undefined || isKey(r.epochHash)) &&
     typeof r.mode === "string" && ROOM_MODES.has(r.mode) &&
     typeof r.membersCount === "number" && Number.isInteger(r.membersCount) && r.membersCount >= 0 &&
     typeof r.lastSeq === "number" && Number.isInteger(r.lastSeq) && r.lastSeq >= 0 &&
@@ -161,7 +163,9 @@ export function loadOpened(): OpenedHere[] {
 export function noteOpened(config: Config, sent: { id: string; thread: string; to: string; peerKeys: PublicKeys }): Promise<void> {
   return withLock(join(home(), "opened.lock"), () => {
     const oldest = Date.now() - SENT_KEPT_MS;
-    const kept = loadOpened().filter((o) => o.at > oldest);
+    const kept = loadOpened().filter(
+      (o) => o.at > oldest && !(o.channel === sent.thread && o.owner === config.keys.sign.public),
+    );
     kept.push({ channel: sent.thread, owner: config.keys.sign.public, peer: sent.to, peerKeys: sent.peerKeys, last: sent.id, at: Date.now() });
     writeAtomic(openedFile(), `${JSON.stringify(kept, null, 2)}\n`);
   }, true);
