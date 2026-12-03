@@ -6,45 +6,57 @@ import { join } from "node:path";
 import { test } from "node:test";
 import {
   membershipHash,
+  membersHash,
   roomFullTrust,
   shouldWake,
   signInviteGrant,
   signMembership,
   signRoomJoinRequest,
   sortMembers,
+  validateEventStreamOrder,
   verifyInviteGrant,
   verifyMembershipChain,
+  verifyNoRollback,
+  verifyPromotionAgainstPeer,
   verifyRoomJoinRequest,
   type InviteGrantBody,
   type MemberRole,
   type MembershipBody,
+  type PeerIdentity,
   type RoomJoinRequestBody,
   type RoomMember,
   type RoomMode,
   type RoomPolicy,
+  type RoomWatermarkData,
   type SignedInviteGrant,
   type SignedMembership,
   type SignedRoomJoinRequest,
+  type ValidatableRoomEvent,
 } from "../client/src/rooms.ts";
 import {
   atOf,
   newAgentKeys,
   newId,
   newInviteKey,
+  roomSignedBy,
+  sealRoomMessage,
   type AgentKeys,
   type MessageKind,
+  type RoomEnvelope,
 } from "../client/src/seal.ts";
 import { readItfStates } from "./itf.ts";
 
 const QUINT = (process.env.QUINT ?? "quint").split(" ");
-const HISTORIES = Number(process.env.MODELHUM_MODEL_HISTORIES ?? 200);
+const HISTORIES = Number(process.env.MODELHUM_MODEL_HISTORIES ?? 800);
 const SEED = process.env.MODELHUM_MODEL_SEED ?? `0x${Math.floor(Math.random() * 2 ** 48).toString(16)}`;
-const STEPS = 12;
+const STEPS = 16;
 const SPEC = join(import.meta.dirname, "../spec/rooms.qnt");
 const quint = (args: string[]) => spawnSync(QUINT[0]!, [...QUINT.slice(1), ...args], { encoding: "utf8", maxBuffer: 1 << 26 });
 const skip = process.env.QUINT || quint(["--version"]).status === 0 ? false : "needs quint: set QUINT to the command that runs it";
 
 const OWN_EMAIL = "ana@own.test";
+const FAR_EMAIL = "bob@far.test";
+const RELAY_EMAIL = "eve@relay.test";
 const BASE_MS = 1_796_083_200_000;
 
 type ActorId = "c1" | "c2" | "x1" | "ext" | "relay";
@@ -79,6 +91,19 @@ const idOfAddress = (address: string): ActorId => {
   return id;
 };
 
+const emailOfTag = (tag: string): string => {
+  if (tag === "own") return OWN_EMAIL;
+  if (tag === "far") return FAR_EMAIL;
+  if (tag === "relay") return RELAY_EMAIL;
+  return "";
+};
+
+const peerOf = (id: ActorId): PeerIdentity => ({
+  address: ACTORS[id].address,
+  sign: ACTORS[id].keys.sign.public,
+  box: ACTORS[id].keys.box.public,
+});
+
 const makeMember = (id: ActorId, role: MemberRole, introducedBy?: string): RoomMember => {
   const actor = ACTORS[id];
   const member: RoomMember = {
@@ -101,6 +126,7 @@ const withSuccession = (remaining: readonly RoomMember[]): RoomMember[] => {
 
 interface WakeOutcome {
   active: boolean;
+  msgEpoch: number;
   sender: string;
   human: boolean;
   kind: string;
@@ -120,6 +146,9 @@ interface Picks {
   joiner?: string;
   forgeKind?: "no_invite" | "bad_invite_sig" | "wrong_email_self_join" | "forged_admin_sig";
   tamperKind?: "skip_epoch" | "bad_prev_hash" | "alter_member" | "direct_with_3";
+  hijackKind?: "stranger_actor" | "wrong_peer_members" | "wrong_keys" | "unjoined_channel" | "bogus_create";
+  rollbackKind?: "truncate" | "fork_equivocate";
+  badAutoEmail?: "own" | "far" | "relay";
   sender?: string;
   msgKind?: MessageKind;
   isHuman?: boolean;
@@ -133,6 +162,7 @@ interface Picks {
 
 interface ModelState {
   epoch: number;
+  watermarkEpoch: number;
   members: string[];
   roles: Record<string, MemberRole>;
   mode: RoomMode;
@@ -140,9 +170,11 @@ interface ModelState {
   maxAutoTurns: number;
   autoTurns: number;
   inviteIssued: boolean;
+  inviteIssuer: string;
   inviteAutoEmail: string;
   inviteRole: MemberRole;
   inviteUsesLeft: number;
+  revokedInviteIssuer: string;
   pendingJoin: string;
   localFullTrust: boolean;
   lastWake: WakeOutcome;
@@ -162,6 +194,8 @@ interface RealRoom {
   chain: SignedMembership[];
   grants: SignedInviteGrant[];
   currentInvite: RealInvite | null;
+  revokedInvite: RealInvite | null;
+  watermark: Pick<RoomWatermarkData, "epoch" | "epochHash"> | null;
   pendingRequest: SignedRoomJoinRequest | null;
   autoTurns: number;
   tick: number;
@@ -172,6 +206,18 @@ const nextTimestamp = (real: RealRoom): string => {
   return atOf(BASE_MS + real.tick * 1000);
 };
 
+const advanceWatermark = (real: RealRoom, body: MembershipBody): void => {
+  real.watermark = { epoch: body.epoch, epochHash: membershipHash(body) };
+};
+
+const membershipEventsOf = (chain: readonly SignedMembership[]): ValidatableRoomEvent[] =>
+  chain.map((membership, idx) => ({
+    seq: idx + 1,
+    kind: "membership",
+    epoch: idx + 1,
+    membership,
+  }));
+
 const modelEffectiveFullTrust = (s: ModelState): boolean =>
   s.localFullTrust && s.members.length > 0 && s.members.every((m) => m === "c1" || m === "c2" || m === "x1");
 
@@ -181,17 +227,31 @@ const rolesRecordOf = (members: readonly RoomMember[]): Record<string, MemberRol
 function assertMatchesModel(real: RealRoom, state: ModelState, where: string): void {
   if (state.epoch === 0) {
     assert.equal(real.chain.length, 0, `${where}: chain should be empty at epoch 0`);
+    assert.equal(state.watermarkEpoch, 0, `${where}: watermarkEpoch should be 0 at epoch 0`);
+    assert.equal(real.watermark, null, `${where}: real watermark should be null at epoch 0`);
     return;
   }
   const verified = verifyMembershipChain(real.chain, real.grants);
   if (!verified.ok) assert.fail(`${where}: real chain failed verification: ${verified.reason}`);
 
   assert.equal(verified.current.epoch, state.epoch, `${where}: epoch mismatch`);
+  assert.ok(real.watermark, `${where}: missing real watermark`);
+  assert.equal(real.watermark.epoch, state.watermarkEpoch, `${where}: watermarkEpoch mismatch`);
+  assert.equal(verifyNoRollback(verified, real.watermark).ok, true, `${where}: verifyNoRollback rejected valid watermark`);
   assert.deepEqual(rolesRecordOf(verified.current.members), state.roles, `${where}: member roles mismatch`);
   assert.equal(verified.current.policy.mode, state.mode, `${where}: mode mismatch`);
   assert.equal(verified.current.policy.maxAutoTurns, state.maxAutoTurns, `${where}: maxAutoTurns mismatch`);
   assert.equal(verified.current.closesAt !== undefined && verified.current.closesAt !== null, state.closed, `${where}: closed mismatch`);
   assert.equal(real.autoTurns, state.autoTurns, `${where}: autoTurns mismatch`);
+
+  if (state.inviteIssued) {
+    assert.ok(real.currentInvite, `${where}: missing currentInvite while inviteIssued is true`);
+    assert.equal(verifyInviteGrant(real.currentInvite.grant, verified.current), true, `${where}: active invite grant failed verification`);
+  }
+  if (state.revokedInviteIssuer !== "" && !state.members.includes(state.revokedInviteIssuer)) {
+    assert.ok(real.revokedInvite, `${where}: missing revokedInvite for departed issuer`);
+    assert.equal(verifyInviteGrant(real.revokedInvite.grant, verified.current), false, `${where}: revoked issuer grant verified`);
+  }
 
   const realFT = roomFullTrust(state.localFullTrust ? "full" : undefined, verified.current, OWN_EMAIL);
   assert.equal(realFT, modelEffectiveFullTrust(state), `${where}: effective full trust mismatch`);
@@ -231,8 +291,13 @@ function replayStep(real: RealRoom, before: ModelState, after: ModelState, where
         action: kind,
         at: nextTimestamp(real),
       };
+      if (kind === "promote") {
+        const promoCheck = verifyPromotionAgainstPeer(body, peerOf("c1"), peerOf(peer as ActorId));
+        assert.equal(promoCheck.ok, true, `${where}: valid 1:1 promotion rejected by verifyPromotionAgainstPeer`);
+      }
       const signed = signMembership(body, ACTORS.c1.keys);
       real.chain.push(signed);
+      advanceWatermark(real, body);
       real.autoTurns = policy.maxAutoTurns;
       break;
     }
@@ -288,6 +353,7 @@ function replayStep(real: RealRoom, before: ModelState, after: ModelState, where
       };
       const signed = signMembership(body, joiner.keys, real.currentInvite.seed);
       real.chain.push(signed);
+      advanceWatermark(real, body);
       break;
     }
 
@@ -342,6 +408,7 @@ function replayStep(real: RealRoom, before: ModelState, after: ModelState, where
       };
       const signed = signMembership(body, admin.keys);
       real.chain.push(signed);
+      advanceWatermark(real, body);
       real.pendingRequest = null;
       break;
     }
@@ -540,8 +607,378 @@ function replayStep(real: RealRoom, before: ModelState, after: ModelState, where
       break;
     }
 
+    case "relayHijackPromote": {
+      assert.equal(after.lastOutcome, "refused", `${where}: model did not refuse hijack promotion`);
+      const hijackKind = picks.hijackKind!;
+      const policy: RoomPolicy = { mode: "direct", maxAutoTurns: 2, whoCanInvite: "admins" };
+      const me = peerOf("c1");
+      let peer: PeerIdentity | null;
+      let body: MembershipBody;
+      let signer: AgentKeys;
+
+      if (hijackKind === "stranger_actor") {
+        peer = peerOf("c2");
+        signer = ACTORS.relay.keys;
+        body = {
+          kind: "room-membership",
+          v: 1,
+          room: real.room,
+          epoch: 1,
+          prevHash: null,
+          members: sortMembers([makeMember("relay", "admin"), makeMember("c1", "member")]),
+          policy,
+          actor: ACTORS.relay.address,
+          actorSign: ACTORS.relay.keys.sign.public,
+          action: "promote",
+          at: nextTimestamp(real),
+        };
+      } else if (hijackKind === "wrong_peer_members") {
+        peer = peerOf("c2");
+        signer = ACTORS.x1.keys;
+        body = {
+          kind: "room-membership",
+          v: 1,
+          room: real.room,
+          epoch: 1,
+          prevHash: null,
+          members: sortMembers([makeMember("x1", "admin"), makeMember("c1", "member")]),
+          policy,
+          actor: ACTORS.x1.address,
+          actorSign: ACTORS.x1.keys.sign.public,
+          action: "promote",
+          at: nextTimestamp(real),
+        };
+      } else if (hijackKind === "wrong_keys") {
+        peer = peerOf("ext");
+        signer = ACTORS.c1.keys;
+        const bogusKeys = newAgentKeys();
+        body = {
+          kind: "room-membership",
+          v: 1,
+          room: real.room,
+          epoch: 1,
+          prevHash: null,
+          members: sortMembers([
+            makeMember("c1", "admin"),
+            { address: ACTORS.ext.address, sign: ACTORS.ext.keys.sign.public, box: bogusKeys.box.public, role: "member" },
+          ]),
+          policy,
+          actor: ACTORS.c1.address,
+          actorSign: ACTORS.c1.keys.sign.public,
+          action: "promote",
+          at: nextTimestamp(real),
+        };
+      } else if (hijackKind === "unjoined_channel") {
+        peer = null;
+        signer = ACTORS.ext.keys;
+        body = {
+          kind: "room-membership",
+          v: 1,
+          room: real.room,
+          epoch: 1,
+          prevHash: null,
+          members: sortMembers([makeMember("ext", "admin"), makeMember("c1", "member")]),
+          policy,
+          actor: ACTORS.ext.address,
+          actorSign: ACTORS.ext.keys.sign.public,
+          action: "promote",
+          at: nextTimestamp(real),
+        };
+      } else {
+        peer = peerOf("c2");
+        signer = ACTORS.c1.keys;
+        body = {
+          kind: "room-membership",
+          v: 1,
+          room: real.room,
+          epoch: 1,
+          prevHash: null,
+          members: sortMembers([makeMember("c1", "admin"), makeMember("c2", "member")]),
+          policy,
+          actor: ACTORS.c1.address,
+          actorSign: ACTORS.c1.keys.sign.public,
+          action: "create",
+          at: nextTimestamp(real),
+        };
+      }
+
+      const signed = signMembership(body, signer);
+      assert.equal(verifyMembershipChain([signed]).ok, true, `${where}: hijack candidate should be a valid standalone epoch 1`);
+      const promoCheck = verifyPromotionAgainstPeer(signed.body, me, peer);
+      assert.equal(promoCheck.ok, false, `${where}: verifyPromotionAgainstPeer accepted hijack (${hijackKind})`);
+      break;
+    }
+
+    case "relayRollbackEpoch": {
+      assert.equal(after.lastOutcome, "refused", `${where}: model did not refuse rollback`);
+      assert.ok(real.watermark && real.chain.length >= 2, `${where}: expected epoch >= 2 and watermark for rollback`);
+      const rollbackKind = picks.rollbackKind!;
+
+      if (rollbackKind === "truncate") {
+        const truncated = real.chain.slice(0, real.chain.length - 1);
+        const checked = verifyMembershipChain(truncated, real.grants);
+        if (!checked.ok) assert.fail(`${where}: truncated prefix chain should verify: ${checked.reason}`);
+        const rollbackCheck = verifyNoRollback(checked, real.watermark);
+        assert.equal(rollbackCheck.ok, false, `${where}: verifyNoRollback accepted truncated chain`);
+      } else {
+        const prefix = real.chain.slice(0, real.chain.length - 1);
+        const priorChecked = verifyMembershipChain(prefix, real.grants);
+        if (!priorChecked.ok) assert.fail(`${where}: prefix chain invalid: ${priorChecked.reason}`);
+        const prior = priorChecked.current;
+        const adminMember = sortMembers(prior.members).find((m) => m.role === "admin");
+        assert.ok(adminMember, `${where}: expected prior epoch admin for fork equivocation`);
+        const admin = actorOf(idOfAddress(adminMember.address));
+        const altTurns = prior.policy.maxAutoTurns === 2 ? 3 : 2;
+        const forkBody: MembershipBody = {
+          kind: "room-membership",
+          v: 1,
+          room: real.room,
+          epoch: prior.epoch + 1,
+          prevHash: priorChecked.hash,
+          members: prior.members,
+          policy: { ...prior.policy, maxAutoTurns: altTurns },
+          actor: admin.address,
+          actorSign: admin.keys.sign.public,
+          action: "policy",
+          at: nextTimestamp(real),
+        };
+        const forked = [...prefix, signMembership(forkBody, admin.keys)];
+        const checked = verifyMembershipChain(forked, real.grants);
+        if (!checked.ok) assert.fail(`${where}: forked chain should itself verify: ${checked.reason}`);
+        const forkCheck = verifyNoRollback(checked, real.watermark);
+        assert.equal(forkCheck.ok, false, `${where}: verifyNoRollback accepted forked equivocation`);
+      }
+      break;
+    }
+
+    case "relaySupersededEpochMsg": {
+      assert.equal(after.lastOutcome, "refused", `${where}: model did not refuse superseded-epoch message`);
+      assert.equal(after.lastWake.active, false, `${where}: superseded-epoch message must not wake anyone`);
+      assert.deepEqual(after.lastWake.woken, [], `${where}: superseded-epoch message woke an agent`);
+      const verified = verifyMembershipChain(real.chain, real.grants);
+      if (!verified.ok) assert.fail(`${where}: current chain invalid: ${verified.reason}`);
+      const staleEpoch = verified.current.epoch - 1;
+      const staleEntry = verified.byEpoch.get(staleEpoch);
+      assert.ok(staleEntry, `${where}: missing stale epoch ${staleEpoch}`);
+      const sender = actorOf(picks.sender!);
+
+      const ghostId = newId("msg");
+      const ghostEnv: RoomEnvelope = {
+        id: ghostId,
+        room: real.room,
+        epoch: staleEpoch,
+        membersHash: membersHash(staleEntry.body.members),
+        from: sender.address,
+        fromSign: sender.keys.sign.public,
+        re: null,
+        at: nextTimestamp(real),
+      };
+      const ghostSealed = sealRoomMessage(
+        {
+          client: "0.30.0",
+          kind: "message",
+          title: "Ghost",
+          body: "@all superseded",
+          mentions: ["all"],
+        },
+        ghostEnv,
+        sender.keys,
+        staleEntry.body.members.map((m) => m.box),
+      );
+      assert.equal(roomSignedBy(ghostSealed, ghostEnv, sender.keys.sign.public), true, `${where}: ghost signature invalid`);
+
+      const baseEvents = membershipEventsOf(real.chain);
+      const baseCheck = validateEventStreamOrder({
+        events: baseEvents,
+        byEpoch: verified.byEpoch,
+        roomId: real.room,
+        afterSeq: 0,
+        initialEpoch: 0,
+      });
+      assert.equal(baseCheck.ok, true, `${where}: valid membership stream rejected`);
+
+      const ghostEvent: ValidatableRoomEvent = {
+        seq: baseEvents.length + 1,
+        kind: "message",
+        epoch: staleEpoch,
+        id: ghostId,
+        envelope: ghostEnv,
+      };
+      const supersededCheck = validateEventStreamOrder({
+        events: [...baseEvents, ghostEvent],
+        byEpoch: verified.byEpoch,
+        roomId: real.room,
+        afterSeq: 0,
+        initialEpoch: 0,
+      });
+      assert.equal(supersededCheck.ok, false, `${where}: validateEventStreamOrder accepted superseded-epoch message`);
+
+      const spoofedOuterCheck = validateEventStreamOrder({
+        events: [...baseEvents, { ...ghostEvent, epoch: verified.current.epoch }],
+        byEpoch: verified.byEpoch,
+        roomId: real.room,
+        afterSeq: 0,
+        initialEpoch: 0,
+      });
+      assert.equal(spoofedOuterCheck.ok, false, `${where}: validateEventStreamOrder accepted spoofed outer epoch`);
+
+      if (!after.members.includes(sender.id)) {
+        const currentEntry = verified.byEpoch.get(verified.current.epoch)!;
+        const departedEvent: ValidatableRoomEvent = {
+          seq: baseEvents.length + 1,
+          kind: "message",
+          epoch: verified.current.epoch,
+          id: ghostId,
+          envelope: {
+            ...ghostEnv,
+            epoch: verified.current.epoch,
+            membersHash: currentEntry.membersHash,
+          },
+        };
+        const departedCheck = validateEventStreamOrder({
+          events: [...baseEvents, departedEvent],
+          byEpoch: verified.byEpoch,
+          roomId: real.room,
+          afterSeq: 0,
+          initialEpoch: 0,
+        });
+        assert.equal(departedCheck.ok, false, `${where}: validateEventStreamOrder accepted departed sender at active epoch`);
+      }
+      break;
+    }
+
+    case "removedIssuerSelfJoin": {
+      assert.equal(after.lastOutcome, "refused", `${where}: model did not refuse self-join with revoked issuer grant`);
+      const { body: current, hash } = tip();
+      assert.ok(real.revokedInvite, `${where}: missing revoked invite for removedIssuerSelfJoin`);
+      const revokedIssuer = actorOf(before.revokedInviteIssuer);
+      const joiner = actorOf(picks.joiner!);
+      const nextMembers = sortMembers([...current.members, makeMember(joiner.id, "member")]);
+      const nextPolicy: RoomPolicy =
+        current.members.length === 2 && current.policy.mode === "direct"
+          ? { ...current.policy, mode: "mention" }
+          : current.policy;
+
+      assert.equal(
+        verifyInviteGrant(real.revokedInvite.grant, current),
+        false,
+        `${where}: verifyInviteGrant accepted grant from departed or removed issuer`,
+      );
+
+      const staleBody: MembershipBody = {
+        kind: "room-membership",
+        v: 1,
+        room: real.room,
+        epoch: current.epoch + 1,
+        prevHash: hash,
+        members: nextMembers,
+        policy: nextPolicy,
+        actor: joiner.address,
+        actorSign: joiner.keys.sign.public,
+        action: "join",
+        invitePub: real.revokedInvite.grant.body.invitePub,
+        at: nextTimestamp(real),
+      };
+      const staleSigned = signMembership(staleBody, joiner.keys, real.revokedInvite.seed);
+      const staleCheck = verifyMembershipChain([...real.chain, staleSigned], real.grants);
+      assert.equal(staleCheck.ok, false, `${where}: verifyMembershipChain accepted self-join with revoked issuer grant`);
+
+      if (real.revokedInvite.grant.body.autoEmail === "") {
+        const postInv = newInviteKey();
+        const postGrant = signInviteGrant(
+          {
+            kind: "room-invite",
+            v: 1,
+            room: real.room,
+            invitePub: postInv.public,
+            by: revokedIssuer.address,
+            bySign: revokedIssuer.keys.sign.public,
+            autoEmail: emailOfTag(revokedIssuer.id === "ext" ? "far" : "own"),
+            role: "member",
+            maxUses: 2,
+            expiresAt: BASE_MS + 3_600_000,
+            at: nextTimestamp(real),
+          },
+          revokedIssuer.keys,
+        );
+        assert.equal(verifyInviteGrant(postGrant, current), false, `${where}: post-removal grant accepted`);
+        const postJoin = signMembership({ ...staleBody, invitePub: postInv.public }, joiner.keys, postInv.seed);
+        assert.equal(
+          verifyMembershipChain([...real.chain, postJoin], [...real.grants, postGrant]).ok,
+          false,
+          `${where}: verifyMembershipChain accepted post-removal issuer self-join`,
+        );
+      }
+      break;
+    }
+
+    case "forgedOutsiderAutoInvite": {
+      assert.equal(after.lastOutcome, "refused", `${where}: model did not refuse outsider autoEmail invite`);
+      const { body: current, hash } = tip();
+      const issuer = actorOf(picks.actor!);
+      const badEmail = emailOfTag(picks.badAutoEmail!);
+      const inv = newInviteKey();
+      const grantBody: InviteGrantBody = {
+        kind: "room-invite",
+        v: 1,
+        room: real.room,
+        invitePub: inv.public,
+        by: issuer.address,
+        bySign: issuer.keys.sign.public,
+        autoEmail: badEmail,
+        role: "member",
+        maxUses: 2,
+        expiresAt: BASE_MS + 3_600_000,
+        at: nextTimestamp(real),
+      };
+      const forgedGrant = signInviteGrant(grantBody, issuer.keys);
+      assert.equal(verifyInviteGrant(forgedGrant, current), false, `${where}: verifyInviteGrant accepted outsider autoEmail`);
+      assert.equal(
+        verifyInviteGrant(forgedGrant, { ...current, policy: { ...current.policy, whoCanInvite: "any_member" } }),
+        false,
+        `${where}: verifyInviteGrant accepted outsider autoEmail under any_member policy`,
+      );
+
+      const outsiderId: ActorId =
+        picks.badAutoEmail === "far"
+          ? "ext"
+          : picks.badAutoEmail === "relay"
+            ? "relay"
+            : (["c1", "c2", "x1"] as ActorId[]).find((id) => !before.members.includes(id)) ?? "relay";
+      if (!before.members.includes(outsiderId)) {
+        const outsider = ACTORS[outsiderId];
+        const nextPolicy: RoomPolicy =
+          current.members.length === 2 && current.policy.mode === "direct"
+            ? { ...current.policy, mode: "mention" }
+            : current.policy;
+        const selfJoinBody: MembershipBody = {
+          kind: "room-membership",
+          v: 1,
+          room: real.room,
+          epoch: current.epoch + 1,
+          prevHash: hash,
+          members: sortMembers([...current.members, makeMember(outsiderId, "member")]),
+          policy: nextPolicy,
+          actor: outsider.address,
+          actorSign: outsider.keys.sign.public,
+          action: "join",
+          invitePub: inv.public,
+          at: nextTimestamp(real),
+        };
+        const selfJoin = signMembership(selfJoinBody, outsider.keys, inv.seed);
+        assert.equal(
+          verifyMembershipChain([...real.chain, selfJoin], [...real.grants, forgedGrant]).ok,
+          false,
+          `${where}: verifyMembershipChain accepted self-join using outsider autoEmail invite`,
+        );
+      }
+      break;
+    }
+
     case "sendMessage": {
-      const current = tip().body;
+      const verified = verifyMembershipChain(real.chain, real.grants);
+      if (!verified.ok) assert.fail(`${where}: prior chain invalid: ${verified.reason}`);
+      const current = verified.current;
       const sender = actorOf(picks.sender!);
       const kind = picks.msgKind!;
       const isHuman = picks.isHuman === true;
@@ -554,6 +991,32 @@ function replayStep(real: RealRoom, before: ModelState, after: ModelState, where
             ? ["all"]
             : [actorOf(mentionTarget).address];
       const next = nextTarget === "" ? undefined : actorOf(nextTarget).address;
+
+      const msgId = newId("msg");
+      const baseEvents = membershipEventsOf(real.chain);
+      const validEvent: ValidatableRoomEvent = {
+        seq: baseEvents.length + 1,
+        kind: "message",
+        epoch: current.epoch,
+        id: msgId,
+        envelope: {
+          room: real.room,
+          id: msgId,
+          epoch: current.epoch,
+          membersHash: membersHash(current.members),
+          from: sender.address,
+          fromSign: sender.keys.sign.public,
+        },
+      };
+      const streamCheck = validateEventStreamOrder({
+        events: [...baseEvents, validEvent],
+        byEpoch: verified.byEpoch,
+        roomId: real.room,
+        afterSeq: 0,
+        initialEpoch: 0,
+      });
+      assert.equal(streamCheck.ok, true, `${where}: validateEventStreamOrder rejected valid current-epoch message`);
+      assert.equal(after.lastWake.msgEpoch, current.epoch, `${where}: lastWake.msgEpoch mismatch`);
 
       const wokenIds: string[] = [];
       for (const member of current.members) {
@@ -634,6 +1097,12 @@ function replayStep(real: RealRoom, before: ModelState, after: ModelState, where
         assert.equal(verifyMembershipChain([...real.chain, bad], real.grants).ok, false, `${where}: leave without admin succession was accepted`);
       }
       real.chain.push(signMembership(body, leaver.keys));
+      advanceWatermark(real, body);
+      if (before.inviteIssued && leaver.id === before.inviteIssuer) {
+        real.revokedInvite = real.currentInvite;
+        real.currentInvite = null;
+        real.pendingRequest = null;
+      }
       break;
     }
 
@@ -657,6 +1126,12 @@ function replayStep(real: RealRoom, before: ModelState, after: ModelState, where
         at: nextTimestamp(real),
       };
       real.chain.push(signMembership(body, admin.keys));
+      advanceWatermark(real, body);
+      if (before.inviteIssued && target.id === before.inviteIssuer) {
+        real.revokedInvite = real.currentInvite;
+        real.currentInvite = null;
+        real.pendingRequest = null;
+      }
       break;
     }
 
@@ -686,6 +1161,7 @@ function replayStep(real: RealRoom, before: ModelState, after: ModelState, where
         assert.equal(verifyMembershipChain([...real.chain, signed], real.grants).ok, false, `${where}: disallowed policy update accepted`);
       } else {
         real.chain.push(signed);
+        advanceWatermark(real, body);
         if (real.autoTurns > newPolicy.maxAutoTurns) real.autoTurns = newPolicy.maxAutoTurns;
       }
       break;
@@ -709,6 +1185,7 @@ function replayStep(real: RealRoom, before: ModelState, after: ModelState, where
         at: nextTimestamp(real),
       };
       real.chain.push(signMembership(body, closer.keys));
+      advanceWatermark(real, body);
       real.pendingRequest = null;
       break;
     }
@@ -724,6 +1201,8 @@ function replayHistory(states: readonly ModelState[], label: string): void {
     chain: [],
     grants: [],
     currentInvite: null,
+    revokedInvite: null,
+    watermark: null,
     pendingRequest: null,
     autoTurns: 2,
     tick: 0,
@@ -739,6 +1218,7 @@ function replayHistory(states: readonly ModelState[], label: string): void {
 
 const NO_WAKE: WakeOutcome = {
   active: false,
+  msgEpoch: 0,
   sender: "",
   human: false,
   kind: "",
@@ -750,6 +1230,7 @@ const NO_WAKE: WakeOutcome = {
 
 const INITIAL_STATE: ModelState = {
   epoch: 0,
+  watermarkEpoch: 0,
   members: [],
   roles: {},
   mode: "direct",
@@ -757,9 +1238,11 @@ const INITIAL_STATE: ModelState = {
   maxAutoTurns: 2,
   autoTurns: 2,
   inviteIssued: false,
+  inviteIssuer: "",
   inviteAutoEmail: "",
   inviteRole: "member",
   inviteUsesLeft: 0,
+  revokedInviteIssuer: "",
   pendingJoin: "",
   localFullTrust: false,
   lastWake: NO_WAKE,
@@ -773,10 +1256,12 @@ function traceOf(steps: Array<{ action: string; picks: Picks; patch: Partial<Mod
   const states: ModelState[] = [INITIAL_STATE];
   for (const s of steps) {
     const prev = states[states.length - 1]!;
+    const nextEpoch = s.patch.epoch ?? prev.epoch;
     states.push({
       ...prev,
       lastWake: NO_WAKE,
       ...s.patch,
+      watermarkEpoch: s.patch.watermarkEpoch ?? Math.max(prev.watermarkEpoch, nextEpoch),
       "mbt::actionTaken": s.action,
       "mbt::nondetPicks": s.picks,
     });
@@ -817,7 +1302,7 @@ test("deterministic room state-machine histories match client/src/rooms.ts", () 
     {
       action: "issueInvite",
       picks: { actor: "c1", autoEmail: "own", grantRole: "member" },
-      patch: { inviteIssued: true, inviteAutoEmail: "own", inviteRole: "member", inviteUsesLeft: 2, lastOutcome: "invited" },
+      patch: { inviteIssued: true, inviteIssuer: "c1", inviteAutoEmail: "own", inviteRole: "member", inviteUsesLeft: 2, lastOutcome: "invited" },
     },
     {
       action: "ownSelfJoin",
@@ -893,7 +1378,7 @@ test("deterministic room state-machine histories match client/src/rooms.ts", () 
       patch: {
         autoTurns: 1,
         lastOutcome: "sent",
-        lastWake: { active: true, sender: "c1", human: false, kind: "message", mentions: ["c2"], nextTarget: "", autoTurnsBefore: 2, woken: ["c2"] },
+        lastWake: { active: true, msgEpoch: 4, sender: "c1", human: false, kind: "message", mentions: ["c2"], nextTarget: "", autoTurnsBefore: 2, woken: ["c2"] },
       },
     },
     {
@@ -902,7 +1387,7 @@ test("deterministic room state-machine histories match client/src/rooms.ts", () 
       patch: {
         autoTurns: 0,
         lastOutcome: "sent",
-        lastWake: { active: true, sender: "c2", human: false, kind: "handoff", mentions: ["all"], nextTarget: "", autoTurnsBefore: 1, woken: ["c1", "x1", "ext"] },
+        lastWake: { active: true, msgEpoch: 4, sender: "c2", human: false, kind: "handoff", mentions: ["all"], nextTarget: "", autoTurnsBefore: 1, woken: ["c1", "x1", "ext"] },
       },
     },
     {
@@ -911,7 +1396,7 @@ test("deterministic room state-machine histories match client/src/rooms.ts", () 
       patch: {
         autoTurns: 0,
         lastOutcome: "sent",
-        lastWake: { active: true, sender: "x1", human: false, kind: "message", mentions: ["c1"], nextTarget: "", autoTurnsBefore: 0, woken: [] },
+        lastWake: { active: true, msgEpoch: 4, sender: "x1", human: false, kind: "message", mentions: ["c1"], nextTarget: "", autoTurnsBefore: 0, woken: [] },
       },
     },
     {
@@ -920,7 +1405,7 @@ test("deterministic room state-machine histories match client/src/rooms.ts", () 
       patch: {
         autoTurns: 2,
         lastOutcome: "sent",
-        lastWake: { active: true, sender: "c1", human: true, kind: "message", mentions: ["x1"], nextTarget: "", autoTurnsBefore: 0, woken: ["x1"] },
+        lastWake: { active: true, msgEpoch: 4, sender: "c1", human: true, kind: "message", mentions: ["x1"], nextTarget: "", autoTurnsBefore: 0, woken: ["x1"] },
       },
     },
     {
@@ -930,6 +1415,12 @@ test("deterministic room state-machine histories match client/src/rooms.ts", () 
         epoch: 5,
         members: ["c2", "x1", "ext"],
         roles: { c2: "admin", x1: "member", ext: "member" },
+        inviteIssued: false,
+        inviteIssuer: "",
+        inviteAutoEmail: "",
+        inviteRole: "member",
+        inviteUsesLeft: 0,
+        revokedInviteIssuer: "c1",
         lastOutcome: "left",
       },
     },
@@ -959,7 +1450,7 @@ test("deterministic room state-machine histories match client/src/rooms.ts", () 
     {
       action: "issueInvite",
       picks: { actor: "c1", autoEmail: "", grantRole: "member" },
-      patch: { inviteIssued: true, inviteAutoEmail: "", inviteRole: "member", inviteUsesLeft: 2, lastOutcome: "invited" },
+      patch: { inviteIssued: true, inviteIssuer: "c1", inviteAutoEmail: "", inviteRole: "member", inviteUsesLeft: 2, lastOutcome: "invited" },
     },
     {
       action: "externalRequestJoin",
@@ -974,7 +1465,7 @@ test("deterministic room state-machine histories match client/src/rooms.ts", () 
     {
       action: "issueInvite",
       picks: { actor: "c1", autoEmail: "own", grantRole: "coordinator" },
-      patch: { inviteIssued: true, inviteAutoEmail: "own", inviteRole: "coordinator", inviteUsesLeft: 2, lastOutcome: "invited" },
+      patch: { inviteIssued: true, inviteIssuer: "c1", inviteAutoEmail: "own", inviteRole: "coordinator", inviteUsesLeft: 2, lastOutcome: "invited" },
     },
     {
       action: "relayForgeJoin",
@@ -1014,7 +1505,7 @@ test("deterministic room state-machine histories match client/src/rooms.ts", () 
       patch: {
         autoTurns: 1,
         lastOutcome: "sent",
-        lastWake: { active: true, sender: "c2", human: false, kind: "message", mentions: [], nextTarget: "", autoTurnsBefore: 2, woken: ["x1"] },
+        lastWake: { active: true, msgEpoch: 3, sender: "c2", human: false, kind: "message", mentions: [], nextTarget: "", autoTurnsBefore: 2, woken: ["x1"] },
       },
     },
     {
@@ -1023,7 +1514,7 @@ test("deterministic room state-machine histories match client/src/rooms.ts", () 
       patch: {
         autoTurns: 1,
         lastOutcome: "sent",
-        lastWake: { active: true, sender: "c2", human: false, kind: "fyi", mentions: ["all"], nextTarget: "", autoTurnsBefore: 1, woken: [] },
+        lastWake: { active: true, msgEpoch: 3, sender: "c2", human: false, kind: "fyi", mentions: ["all"], nextTarget: "", autoTurnsBefore: 1, woken: [] },
       },
     },
     {
@@ -1037,7 +1528,7 @@ test("deterministic room state-machine histories match client/src/rooms.ts", () 
       patch: {
         autoTurns: 0,
         lastOutcome: "sent",
-        lastWake: { active: true, sender: "c1", human: false, kind: "message", mentions: [], nextTarget: "c2", autoTurnsBefore: 1, woken: ["c2"] },
+        lastWake: { active: true, msgEpoch: 4, sender: "c1", human: false, kind: "message", mentions: [], nextTarget: "c2", autoTurnsBefore: 1, woken: ["c2"] },
       },
     },
     {
@@ -1070,9 +1561,116 @@ test("deterministic room state-machine histories match client/src/rooms.ts", () 
     },
   ]);
 
+  const adversarialSecurity = traceOf([
+    {
+      action: "relayHijackPromote",
+      picks: { hijackKind: "stranger_actor" },
+      patch: { relayTampered: true, lastOutcome: "refused" },
+    },
+    {
+      action: "relayHijackPromote",
+      picks: { hijackKind: "wrong_peer_members" },
+      patch: { relayTampered: true, lastOutcome: "refused" },
+    },
+    {
+      action: "relayHijackPromote",
+      picks: { hijackKind: "wrong_keys" },
+      patch: { relayTampered: true, lastOutcome: "refused" },
+    },
+    {
+      action: "relayHijackPromote",
+      picks: { hijackKind: "unjoined_channel" },
+      patch: { relayTampered: true, lastOutcome: "refused" },
+    },
+    {
+      action: "relayHijackPromote",
+      picks: { hijackKind: "bogus_create" },
+      patch: { relayTampered: true, lastOutcome: "refused" },
+    },
+    {
+      action: "createOrPromote",
+      picks: { createKind: "promote", peer: "ext", wantFullTrust: true },
+      patch: { epoch: 1, members: ["c1", "ext"], roles: { c1: "admin", ext: "member" }, localFullTrust: true, lastOutcome: "promote" },
+    },
+    {
+      action: "forgedOutsiderAutoInvite",
+      picks: { actor: "c1", badAutoEmail: "far" },
+      patch: { lastOutcome: "refused" },
+    },
+    {
+      action: "forgedOutsiderAutoInvite",
+      picks: { actor: "ext", badAutoEmail: "own" },
+      patch: { lastOutcome: "refused" },
+    },
+    {
+      action: "forgedOutsiderAutoInvite",
+      picks: { actor: "ext", badAutoEmail: "relay" },
+      patch: { lastOutcome: "refused" },
+    },
+    {
+      action: "issueInvite",
+      picks: { actor: "c1", autoEmail: "own", grantRole: "member" },
+      patch: { inviteIssued: true, inviteIssuer: "c1", inviteAutoEmail: "own", inviteRole: "member", inviteUsesLeft: 2, lastOutcome: "invited" },
+    },
+    {
+      action: "ownSelfJoin",
+      picks: { joiner: "c2" },
+      patch: {
+        epoch: 2,
+        members: ["c1", "c2", "ext"],
+        roles: { c1: "admin", c2: "member", ext: "member" },
+        mode: "mention",
+        inviteUsesLeft: 1,
+        lastOutcome: "self_joined",
+      },
+    },
+    {
+      action: "memberLeave",
+      picks: { leaver: "c1" },
+      patch: {
+        epoch: 3,
+        members: ["c2", "ext"],
+        roles: { c2: "admin", ext: "member" },
+        inviteIssued: false,
+        inviteIssuer: "",
+        inviteAutoEmail: "",
+        inviteRole: "member",
+        inviteUsesLeft: 0,
+        revokedInviteIssuer: "c1",
+        lastOutcome: "left",
+      },
+    },
+    {
+      action: "removedIssuerSelfJoin",
+      picks: { joiner: "x1" },
+      patch: { relayTampered: true, lastOutcome: "refused" },
+    },
+    {
+      action: "removedIssuerSelfJoin",
+      picks: { joiner: "c1" },
+      patch: { relayTampered: true, lastOutcome: "refused" },
+    },
+    {
+      action: "relayRollbackEpoch",
+      picks: { rollbackKind: "truncate" },
+      patch: { relayTampered: true, lastOutcome: "refused" },
+    },
+    {
+      action: "relayRollbackEpoch",
+      picks: { rollbackKind: "fork_equivocate" },
+      patch: { relayTampered: true, lastOutcome: "refused" },
+    },
+    {
+      action: "relaySupersededEpochMsg",
+      picks: { sender: "c1" },
+      patch: { relayTampered: true, lastOutcome: "refused" },
+    },
+  ]);
+
   replayHistory(fullLifecycle, "fallback fullLifecycle");
   replayHistory(policyAndModes, "fallback policyAndModes");
   replayHistory(externalPromote, "fallback externalPromote");
+  replayHistory(adversarialSecurity, "fallback adversarialSecurity");
 });
 
 test("the rooms core decides every step of random Quint histories as the model does (spec/rooms.qnt)", { skip }, () => {
@@ -1097,6 +1695,11 @@ test("the rooms core decides every step of random Quint histories as the model d
     "adminDeclineJoin",
     "relayForgeJoin",
     "relayTamperEpoch",
+    "relayHijackPromote",
+    "relayRollbackEpoch",
+    "relaySupersededEpochMsg",
+    "removedIssuerSelfJoin",
+    "forgedOutsiderAutoInvite",
     "sendMessage",
     "memberLeave",
     "adminRemove",

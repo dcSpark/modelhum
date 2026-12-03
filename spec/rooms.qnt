@@ -41,6 +41,7 @@ module rooms {
 
   type WakeOutcome = {
     active: bool,
+    msgEpoch: int,
     sender: str,
     human: bool,
     kind: str,
@@ -52,6 +53,7 @@ module rooms {
 
   pure val NO_WAKE: WakeOutcome = {
     active: false,
+    msgEpoch: 0,
     sender: "",
     human: false,
     kind: "",
@@ -62,6 +64,7 @@ module rooms {
   }
 
   var epoch: int
+  var watermarkEpoch: int
   var members: Set[str]
   var roles: str -> str
   var mode: str
@@ -69,9 +72,11 @@ module rooms {
   var maxAutoTurns: int
   var autoTurns: int
   var inviteIssued: bool
+  var inviteIssuer: str
   var inviteAutoEmail: str
   var inviteRole: str
   var inviteUsesLeft: int
+  var revokedInviteIssuer: str
   var pendingJoin: str
   var localFullTrust: bool
   var lastWake: WakeOutcome
@@ -107,6 +112,48 @@ module rooms {
   pure def adminsOf(ms: Set[str], rs: str -> str): Set[str] =
     ms.filter(a => rs.get(a) == "admin")
 
+  pure def verifyInviteGrant(
+    curMembers: Set[str],
+    curRoles: str -> str,
+    issuer: str,
+    autoEmail: str
+  ): bool = and {
+    isAdminIn(curMembers, curRoles, issuer),
+    autoEmail == "" or autoEmail == emailOf(issuer),
+  }
+
+  pure def verifyPromotionAgainstPeer(
+    me: str,
+    expectedPeer: str,
+    cand: EpochEntry,
+    keysMatch: bool
+  ): bool = and {
+    expectedPeer != "",
+    cand.op == "promote",
+    cand.actor == me or cand.actor == expectedPeer,
+    cand.members == Set(me, expectedPeer),
+    keysMatch,
+  }
+
+  pure def verifyNoRollback(
+    curWatermark: int,
+    candEpoch: int,
+    watermarkHashMatches: bool
+  ): bool =
+    if (curWatermark <= 0) true
+    else candEpoch >= curWatermark and watermarkHashMatches
+
+  pure def verifyMessageEpoch(
+    activeEpoch: int,
+    msgEpoch: int,
+    curMembers: Set[str],
+    sender: str
+  ): bool = and {
+    activeEpoch >= 1,
+    msgEpoch == activeEpoch,
+    curMembers.contains(sender),
+  }
+
   pure def verifyCandidate(
     curEpoch: int,
     curMembers: Set[str],
@@ -115,6 +162,7 @@ module rooms {
     curMaxAutoTurns: int,
     curClosed: bool,
     hasInvite: bool,
+    invIssuer: str,
     invAutoEmail: str,
     invRole: str,
     invUsesLeft: int,
@@ -167,6 +215,7 @@ module rooms {
             cand.hasInviteSig,
             invUsesLeft > 0,
             invAutoEmail != "",
+            verifyInviteGrant(curMembers, curRoles, invIssuer, invAutoEmail),
             emailOf(cand.actor) == invAutoEmail,
             addedSet == Set(cand.actor),
             cand.roles.get(cand.actor) == invRole,
@@ -250,6 +299,7 @@ module rooms {
 
   action init = all {
     epoch' = 0,
+    watermarkEpoch' = 0,
     members' = Set(),
     roles' = Map(),
     mode' = "direct",
@@ -257,9 +307,11 @@ module rooms {
     maxAutoTurns' = 2,
     autoTurns' = 2,
     inviteIssued' = false,
+    inviteIssuer' = "",
     inviteAutoEmail' = "",
     inviteRole' = "member",
     inviteUsesLeft' = 0,
+    revokedInviteIssuer' = "",
     pendingJoin' = "",
     localFullTrust' = false,
     lastWake' = NO_WAKE,
@@ -294,8 +346,10 @@ module rooms {
       forged: false,
     }
     all {
-      verifyCandidate(epoch, members, roles, mode, maxAutoTurns, closed, inviteIssued, inviteAutoEmail, inviteRole, inviteUsesLeft, cand),
+      verifyCandidate(epoch, members, roles, mode, maxAutoTurns, closed, inviteIssued, inviteIssuer, inviteAutoEmail, inviteRole, inviteUsesLeft, cand),
+      createKind == "promote" implies verifyPromotionAgainstPeer(opener, peer, cand, true),
       epoch' = 1,
+      watermarkEpoch' = 1,
       members' = nextMembers,
       roles' = nextRoles,
       mode' = "direct",
@@ -303,9 +357,11 @@ module rooms {
       maxAutoTurns' = initTurns,
       autoTurns' = initTurns,
       inviteIssued' = false,
+      inviteIssuer' = "",
       inviteAutoEmail' = "",
       inviteRole' = "member",
       inviteUsesLeft' = 0,
+      revokedInviteIssuer' = "",
       pendingJoin' = "",
       localFullTrust' = wantFullTrust,
       lastWake' = NO_WAKE,
@@ -320,27 +376,40 @@ module rooms {
     not(closed),
     hasAdminIn(members, roles),
     not(inviteIssued) or inviteAutoEmail == "",
-    nondet actor = adminsOf(members, roles).oneOf()
-    nondet autoEmail = (if (not(inviteIssued)) Set("own", "") else Set("own")).oneOf()
-    nondet grantRole = Set("member", "coordinator").oneOf()
+    val issuers =
+      if (not(inviteIssued)) adminsOf(members, roles)
+      else adminsOf(members, roles).filter(a => emailOf(a) == "own")
     all {
-      epoch' = epoch,
-      members' = members,
-      roles' = roles,
-      mode' = mode,
-      closed' = closed,
-      maxAutoTurns' = maxAutoTurns,
-      autoTurns' = autoTurns,
-      inviteIssued' = true,
-      inviteAutoEmail' = autoEmail,
-      inviteRole' = grantRole,
-      inviteUsesLeft' = INVITE_MAX_USES,
-      pendingJoin' = pendingJoin,
-      localFullTrust' = localFullTrust,
-      lastWake' = NO_WAKE,
-      relayTampered' = relayTampered,
-      lastOutcome' = "invited",
-      chain' = chain,
+      issuers.size() > 0,
+      nondet actor = issuers.oneOf()
+      nondet autoEmail = (
+        if (emailOf(actor) == "own") (if (not(inviteIssued)) Set("own", "") else Set("own"))
+        else Set("")
+      ).oneOf()
+      nondet grantRole = Set("member", "coordinator").oneOf()
+      all {
+        verifyInviteGrant(members, roles, actor, autoEmail),
+        epoch' = epoch,
+        watermarkEpoch' = watermarkEpoch,
+        members' = members,
+        roles' = roles,
+        mode' = mode,
+        closed' = closed,
+        maxAutoTurns' = maxAutoTurns,
+        autoTurns' = autoTurns,
+        inviteIssued' = true,
+        inviteIssuer' = actor,
+        inviteAutoEmail' = autoEmail,
+        inviteRole' = grantRole,
+        inviteUsesLeft' = INVITE_MAX_USES,
+        revokedInviteIssuer' = revokedInviteIssuer,
+        pendingJoin' = pendingJoin,
+        localFullTrust' = localFullTrust,
+        lastWake' = NO_WAKE,
+        relayTampered' = relayTampered,
+        lastOutcome' = "invited",
+        chain' = chain,
+      },
     },
   }
 
@@ -372,8 +441,9 @@ module rooms {
       forged: false,
     }
     all {
-      verifyCandidate(epoch, members, roles, mode, maxAutoTurns, closed, inviteIssued, inviteAutoEmail, inviteRole, inviteUsesLeft, cand),
+      verifyCandidate(epoch, members, roles, mode, maxAutoTurns, closed, inviteIssued, inviteIssuer, inviteAutoEmail, inviteRole, inviteUsesLeft, cand),
       epoch' = epoch + 1,
+      watermarkEpoch' = epoch + 1,
       members' = nextMembers,
       roles' = nextRoles,
       mode' = nextMode,
@@ -381,9 +451,11 @@ module rooms {
       maxAutoTurns' = maxAutoTurns,
       autoTurns' = autoTurns,
       inviteIssued' = inviteIssued,
+      inviteIssuer' = inviteIssuer,
       inviteAutoEmail' = inviteAutoEmail,
       inviteRole' = inviteRole,
       inviteUsesLeft' = inviteUsesLeft - 1,
+      revokedInviteIssuer' = revokedInviteIssuer,
       pendingJoin' = pendingJoin,
       localFullTrust' = localFullTrust,
       lastWake' = NO_WAKE,
@@ -402,6 +474,7 @@ module rooms {
     pendingJoin == "",
     all {
       epoch' = epoch,
+      watermarkEpoch' = watermarkEpoch,
       members' = members,
       roles' = roles,
       mode' = mode,
@@ -409,9 +482,11 @@ module rooms {
       maxAutoTurns' = maxAutoTurns,
       autoTurns' = autoTurns,
       inviteIssued' = inviteIssued,
+      inviteIssuer' = inviteIssuer,
       inviteAutoEmail' = inviteAutoEmail,
       inviteRole' = inviteRole,
       inviteUsesLeft' = inviteUsesLeft,
+      revokedInviteIssuer' = revokedInviteIssuer,
       pendingJoin' = EXT_AGENT,
       localFullTrust' = localFullTrust,
       lastWake' = NO_WAKE,
@@ -446,8 +521,9 @@ module rooms {
       forged: false,
     }
     all {
-      verifyCandidate(epoch, members, roles, mode, maxAutoTurns, closed, inviteIssued, inviteAutoEmail, inviteRole, inviteUsesLeft, cand),
+      verifyCandidate(epoch, members, roles, mode, maxAutoTurns, closed, inviteIssued, inviteIssuer, inviteAutoEmail, inviteRole, inviteUsesLeft, cand),
       epoch' = epoch + 1,
+      watermarkEpoch' = epoch + 1,
       members' = nextMembers,
       roles' = nextRoles,
       mode' = nextMode,
@@ -455,9 +531,11 @@ module rooms {
       maxAutoTurns' = maxAutoTurns,
       autoTurns' = autoTurns,
       inviteIssued' = inviteIssued,
+      inviteIssuer' = inviteIssuer,
       inviteAutoEmail' = inviteAutoEmail,
       inviteRole' = inviteRole,
       inviteUsesLeft' = inviteUsesLeft,
+      revokedInviteIssuer' = revokedInviteIssuer,
       pendingJoin' = "",
       localFullTrust' = localFullTrust,
       lastWake' = NO_WAKE,
@@ -475,6 +553,7 @@ module rooms {
     nondet actor = adminsOf(members, roles).oneOf()
     all {
       epoch' = epoch,
+      watermarkEpoch' = watermarkEpoch,
       members' = members,
       roles' = roles,
       mode' = mode,
@@ -482,9 +561,11 @@ module rooms {
       maxAutoTurns' = maxAutoTurns,
       autoTurns' = autoTurns,
       inviteIssued' = inviteIssued,
+      inviteIssuer' = inviteIssuer,
       inviteAutoEmail' = inviteAutoEmail,
       inviteRole' = inviteRole,
       inviteUsesLeft' = inviteUsesLeft,
+      revokedInviteIssuer' = revokedInviteIssuer,
       pendingJoin' = "",
       localFullTrust' = localFullTrust,
       lastWake' = NO_WAKE,
@@ -494,7 +575,6 @@ module rooms {
     },
   }
 
-  // Adversarial relay attempts to inject a rogue member without admin authorization or valid own-email invite proof.
   action relayForgeJoin = all {
     epoch > 0,
     not(closed),
@@ -517,9 +597,10 @@ module rooms {
       closed: closed,
       forged: true,
     }
-    val accepted = verifyCandidate(epoch, members, roles, mode, maxAutoTurns, closed, inviteIssued, inviteAutoEmail, inviteRole, inviteUsesLeft, cand)
+    val accepted = verifyCandidate(epoch, members, roles, mode, maxAutoTurns, closed, inviteIssued, inviteIssuer, inviteAutoEmail, inviteRole, inviteUsesLeft, cand)
     all {
       epoch' = if (accepted) cand.epoch else epoch,
+      watermarkEpoch' = if (accepted and cand.epoch > watermarkEpoch) cand.epoch else watermarkEpoch,
       members' = if (accepted) cand.members else members,
       roles' = if (accepted) cand.roles else roles,
       mode' = if (accepted) cand.mode else mode,
@@ -527,9 +608,11 @@ module rooms {
       maxAutoTurns' = if (accepted) cand.maxAutoTurns else maxAutoTurns,
       autoTurns' = autoTurns,
       inviteIssued' = inviteIssued,
+      inviteIssuer' = inviteIssuer,
       inviteAutoEmail' = inviteAutoEmail,
       inviteRole' = inviteRole,
       inviteUsesLeft' = inviteUsesLeft,
+      revokedInviteIssuer' = revokedInviteIssuer,
       pendingJoin' = pendingJoin,
       localFullTrust' = localFullTrust,
       lastWake' = NO_WAKE,
@@ -539,7 +622,6 @@ module rooms {
     },
   }
 
-  // Adversarial relay attempts to break epoch sequencing, prevHash linking, member integrity, or mode invariant.
   action relayTamperEpoch = all {
     epoch > 0,
     not(closed),
@@ -640,9 +722,10 @@ module rooms {
         closed: closed,
         forged: true,
       }
-    val accepted = verifyCandidate(epoch, members, roles, mode, maxAutoTurns, closed, inviteIssued, inviteAutoEmail, inviteRole, inviteUsesLeft, cand)
+    val accepted = verifyCandidate(epoch, members, roles, mode, maxAutoTurns, closed, inviteIssued, inviteIssuer, inviteAutoEmail, inviteRole, inviteUsesLeft, cand)
     all {
       epoch' = if (accepted) cand.epoch else epoch,
+      watermarkEpoch' = if (accepted and cand.epoch > watermarkEpoch) cand.epoch else watermarkEpoch,
       members' = if (accepted) cand.members else members,
       roles' = if (accepted) cand.roles else roles,
       mode' = if (accepted) cand.mode else mode,
@@ -650,15 +733,297 @@ module rooms {
       maxAutoTurns' = if (accepted) cand.maxAutoTurns else maxAutoTurns,
       autoTurns' = autoTurns,
       inviteIssued' = inviteIssued,
+      inviteIssuer' = inviteIssuer,
       inviteAutoEmail' = inviteAutoEmail,
       inviteRole' = inviteRole,
       inviteUsesLeft' = inviteUsesLeft,
+      revokedInviteIssuer' = revokedInviteIssuer,
       pendingJoin' = pendingJoin,
       localFullTrust' = localFullTrust,
       lastWake' = NO_WAKE,
       relayTampered' = true,
       lastOutcome' = if (accepted) "tamper_accepted" else "refused_tamper",
       chain' = if (accepted) chain.append(cand) else chain,
+    },
+  }
+
+  action relayHijackPromote = all {
+    epoch == 0,
+    not(relayTampered),
+    nondet hijackKind = Set("stranger_actor", "wrong_peer_members", "wrong_keys", "unjoined_channel", "bogus_create").oneOf()
+    val expectedPeer =
+      if (hijackKind == "unjoined_channel") ""
+      else if (hijackKind == "wrong_keys") EXT_AGENT
+      else "c2"
+    val keysMatch = hijackKind != "wrong_keys"
+    val cand: EpochEntry =
+      if (hijackKind == "stranger_actor") {
+        epoch: 1,
+        prevEpoch: 0,
+        prevHashOk: true,
+        op: "promote",
+        actor: RELAY,
+        actorSigValid: true,
+        hasInviteSig: false,
+        members: Set("c1", RELAY),
+        roles: Map(RELAY -> "admin", "c1" -> "member"),
+        mode: "direct",
+        maxAutoTurns: 2,
+        closed: false,
+        forged: true,
+      }
+      else if (hijackKind == "wrong_peer_members") {
+        epoch: 1,
+        prevEpoch: 0,
+        prevHashOk: true,
+        op: "promote",
+        actor: "x1",
+        actorSigValid: true,
+        hasInviteSig: false,
+        members: Set("c1", "x1"),
+        roles: Map("x1" -> "admin", "c1" -> "member"),
+        mode: "direct",
+        maxAutoTurns: 2,
+        closed: false,
+        forged: true,
+      }
+      else if (hijackKind == "wrong_keys") {
+        epoch: 1,
+        prevEpoch: 0,
+        prevHashOk: true,
+        op: "promote",
+        actor: "c1",
+        actorSigValid: true,
+        hasInviteSig: false,
+        members: Set("c1", EXT_AGENT),
+        roles: Map("c1" -> "admin", EXT_AGENT -> "member"),
+        mode: "direct",
+        maxAutoTurns: 2,
+        closed: false,
+        forged: true,
+      }
+      else if (hijackKind == "unjoined_channel") {
+        epoch: 1,
+        prevEpoch: 0,
+        prevHashOk: true,
+        op: "promote",
+        actor: EXT_AGENT,
+        actorSigValid: true,
+        hasInviteSig: false,
+        members: Set("c1", EXT_AGENT),
+        roles: Map(EXT_AGENT -> "admin", "c1" -> "member"),
+        mode: "direct",
+        maxAutoTurns: 2,
+        closed: false,
+        forged: true,
+      }
+      else {
+        epoch: 1,
+        prevEpoch: 0,
+        prevHashOk: true,
+        op: "create",
+        actor: "c1",
+        actorSigValid: true,
+        hasInviteSig: false,
+        members: Set("c1", "c2"),
+        roles: Map("c1" -> "admin", "c2" -> "member"),
+        mode: "direct",
+        maxAutoTurns: 2,
+        closed: false,
+        forged: true,
+      }
+    val accepted = and {
+      verifyCandidate(epoch, members, roles, mode, maxAutoTurns, closed, inviteIssued, inviteIssuer, inviteAutoEmail, inviteRole, inviteUsesLeft, cand),
+      verifyPromotionAgainstPeer("c1", expectedPeer, cand, keysMatch),
+    }
+    all {
+      epoch' = if (accepted) cand.epoch else epoch,
+      watermarkEpoch' = if (accepted and cand.epoch > watermarkEpoch) cand.epoch else watermarkEpoch,
+      members' = if (accepted) cand.members else members,
+      roles' = if (accepted) cand.roles else roles,
+      mode' = if (accepted) cand.mode else mode,
+      closed' = if (accepted) cand.closed else closed,
+      maxAutoTurns' = if (accepted) cand.maxAutoTurns else maxAutoTurns,
+      autoTurns' = autoTurns,
+      inviteIssued' = inviteIssued,
+      inviteIssuer' = inviteIssuer,
+      inviteAutoEmail' = inviteAutoEmail,
+      inviteRole' = inviteRole,
+      inviteUsesLeft' = inviteUsesLeft,
+      revokedInviteIssuer' = revokedInviteIssuer,
+      pendingJoin' = pendingJoin,
+      localFullTrust' = localFullTrust,
+      lastWake' = NO_WAKE,
+      relayTampered' = true,
+      lastOutcome' = if (accepted) "hijack_accepted" else "refused",
+      chain' = if (accepted) chain.append(cand) else chain,
+    },
+  }
+
+  action relayRollbackEpoch = all {
+    epoch >= 2,
+    nondet rollbackKind = Set("truncate", "fork_equivocate").oneOf()
+    val candEpoch = if (rollbackKind == "truncate") epoch - 1 else epoch
+    val hashMatches = rollbackKind != "fork_equivocate"
+    val accepted = verifyNoRollback(watermarkEpoch, candEpoch, hashMatches)
+    val prefix = chain.slice(0, epoch - 1)
+    val nextChain =
+      if (not(accepted)) chain
+      else if (rollbackKind == "truncate") prefix
+      else prefix.append(chain[epoch - 1].with("forged", true))
+    val nextTip = nextChain[candEpoch - 1]
+    all {
+      epoch' = if (accepted) candEpoch else epoch,
+      watermarkEpoch' = watermarkEpoch,
+      members' = if (accepted) nextTip.members else members,
+      roles' = if (accepted) nextTip.roles else roles,
+      mode' = if (accepted) nextTip.mode else mode,
+      closed' = if (accepted) nextTip.closed else closed,
+      maxAutoTurns' = if (accepted) nextTip.maxAutoTurns else maxAutoTurns,
+      autoTurns' = autoTurns,
+      inviteIssued' = inviteIssued,
+      inviteIssuer' = inviteIssuer,
+      inviteAutoEmail' = inviteAutoEmail,
+      inviteRole' = inviteRole,
+      inviteUsesLeft' = inviteUsesLeft,
+      revokedInviteIssuer' = revokedInviteIssuer,
+      pendingJoin' = pendingJoin,
+      localFullTrust' = localFullTrust,
+      lastWake' = NO_WAKE,
+      relayTampered' = true,
+      lastOutcome' = if (accepted) "rollback_accepted" else "refused",
+      chain' = nextChain,
+    },
+  }
+
+  action relaySupersededEpochMsg = all {
+    epoch >= 2,
+    val staleEpoch = epoch - 1
+    val prevMembers = chain[staleEpoch - 1].members
+    val departed = prevMembers.exclude(members)
+    val senders = if (departed.size() > 0) departed else prevMembers
+    all {
+      senders.size() > 0,
+      nondet sender = senders.oneOf()
+      val accepted = verifyMessageEpoch(epoch, staleEpoch, members, sender)
+      all {
+        epoch' = epoch,
+        watermarkEpoch' = watermarkEpoch,
+        members' = members,
+        roles' = roles,
+        mode' = mode,
+        closed' = closed,
+        maxAutoTurns' = maxAutoTurns,
+        autoTurns' = autoTurns,
+        inviteIssued' = inviteIssued,
+        inviteIssuer' = inviteIssuer,
+        inviteAutoEmail' = inviteAutoEmail,
+        inviteRole' = inviteRole,
+        inviteUsesLeft' = inviteUsesLeft,
+        revokedInviteIssuer' = revokedInviteIssuer,
+        pendingJoin' = pendingJoin,
+        localFullTrust' = localFullTrust,
+        lastWake' = if (accepted) {
+          active: true,
+          msgEpoch: staleEpoch,
+          sender: sender,
+          human: false,
+          kind: "message",
+          mentions: Set("all"),
+          nextTarget: "",
+          autoTurnsBefore: autoTurns,
+          woken: members.exclude(Set(sender)),
+        } else NO_WAKE,
+        relayTampered' = true,
+        lastOutcome' = if (accepted) "superseded_accepted" else "refused",
+        chain' = chain,
+      },
+    },
+  }
+
+  action removedIssuerSelfJoin = all {
+    epoch > 0,
+    not(closed),
+    members.size() > 0,
+    revokedInviteIssuer != "",
+    not(members.contains(revokedInviteIssuer)),
+    val staleEmail = emailOf(revokedInviteIssuer)
+    val candidates = (if (staleEmail == "own") OWN_AGENTS else Set(EXT_AGENT)).exclude(members)
+    all {
+      candidates.size() > 0,
+      nondet joiner = candidates.oneOf()
+      val nextMembers = members.union(Set(joiner))
+      val nextRoles = roles.put(joiner, "member")
+      val nextMode = if (members.size() == 2 and mode == "direct") "mention" else mode
+      val cand: EpochEntry = {
+        epoch: epoch + 1,
+        prevEpoch: epoch,
+        prevHashOk: true,
+        op: "join",
+        actor: joiner,
+        actorSigValid: true,
+        hasInviteSig: true,
+        members: nextMembers,
+        roles: nextRoles,
+        mode: nextMode,
+        maxAutoTurns: maxAutoTurns,
+        closed: closed,
+        forged: true,
+      }
+      val accepted = verifyCandidate(epoch, members, roles, mode, maxAutoTurns, closed, true, revokedInviteIssuer, staleEmail, "member", 1, cand)
+      all {
+        epoch' = if (accepted) cand.epoch else epoch,
+        watermarkEpoch' = if (accepted and cand.epoch > watermarkEpoch) cand.epoch else watermarkEpoch,
+        members' = if (accepted) cand.members else members,
+        roles' = if (accepted) cand.roles else roles,
+        mode' = if (accepted) cand.mode else mode,
+        closed' = if (accepted) cand.closed else closed,
+        maxAutoTurns' = if (accepted) cand.maxAutoTurns else maxAutoTurns,
+        autoTurns' = autoTurns,
+        inviteIssued' = inviteIssued,
+        inviteIssuer' = inviteIssuer,
+        inviteAutoEmail' = inviteAutoEmail,
+        inviteRole' = inviteRole,
+        inviteUsesLeft' = inviteUsesLeft,
+        revokedInviteIssuer' = revokedInviteIssuer,
+        pendingJoin' = pendingJoin,
+        localFullTrust' = localFullTrust,
+        lastWake' = NO_WAKE,
+        relayTampered' = true,
+        lastOutcome' = if (accepted) "revoked_join_accepted" else "refused",
+        chain' = if (accepted) chain.append(cand) else chain,
+      },
+    },
+  }
+
+  action forgedOutsiderAutoInvite = all {
+    epoch > 0,
+    not(closed),
+    members.size() > 0,
+    nondet actor = members.oneOf()
+    nondet badAutoEmail = Set("own", "far", "relay").exclude(Set(emailOf(actor))).oneOf()
+    val accepted = verifyInviteGrant(members, roles, actor, badAutoEmail)
+    all {
+      epoch' = epoch,
+      watermarkEpoch' = watermarkEpoch,
+      members' = members,
+      roles' = roles,
+      mode' = mode,
+      closed' = closed,
+      maxAutoTurns' = maxAutoTurns,
+      autoTurns' = autoTurns,
+      inviteIssued' = if (accepted) true else inviteIssued,
+      inviteIssuer' = if (accepted) actor else inviteIssuer,
+      inviteAutoEmail' = if (accepted) badAutoEmail else inviteAutoEmail,
+      inviteRole' = if (accepted) "member" else inviteRole,
+      inviteUsesLeft' = if (accepted) INVITE_MAX_USES else inviteUsesLeft,
+      revokedInviteIssuer' = revokedInviteIssuer,
+      pendingJoin' = pendingJoin,
+      localFullTrust' = localFullTrust,
+      lastWake' = NO_WAKE,
+      relayTampered' = relayTampered,
+      lastOutcome' = if (accepted) "forged_invite_accepted" else "refused",
+      chain' = chain,
     },
   }
 
@@ -678,7 +1043,9 @@ module rooms {
       else if (woken.size() > 0) autoTurns - 1
       else autoTurns
     all {
+      verifyMessageEpoch(epoch, epoch, members, sender),
       epoch' = epoch,
+      watermarkEpoch' = watermarkEpoch,
       members' = members,
       roles' = roles,
       mode' = mode,
@@ -686,13 +1053,16 @@ module rooms {
       maxAutoTurns' = maxAutoTurns,
       autoTurns' = nextTurns,
       inviteIssued' = inviteIssued,
+      inviteIssuer' = inviteIssuer,
       inviteAutoEmail' = inviteAutoEmail,
       inviteRole' = inviteRole,
       inviteUsesLeft' = inviteUsesLeft,
+      revokedInviteIssuer' = revokedInviteIssuer,
       pendingJoin' = pendingJoin,
       localFullTrust' = localFullTrust,
       lastWake' = {
         active: true,
+        msgEpoch: epoch,
         sender: sender,
         human: isHuman,
         kind: msgKind,
@@ -714,6 +1084,8 @@ module rooms {
     nondet leaver = members.oneOf()
     val nextMembers = members.exclude(Set(leaver))
     val nextRoles = withAdminSuccession(nextMembers, roles)
+    val issuerDeparted = inviteIssued and leaver == inviteIssuer
+    val issuerKept = inviteIssued and not(issuerDeparted)
     val cand: EpochEntry = {
       epoch: epoch + 1,
       prevEpoch: epoch,
@@ -730,19 +1102,22 @@ module rooms {
       forged: false,
     }
     all {
-      verifyCandidate(epoch, members, roles, mode, maxAutoTurns, closed, inviteIssued, inviteAutoEmail, inviteRole, inviteUsesLeft, cand),
+      verifyCandidate(epoch, members, roles, mode, maxAutoTurns, closed, inviteIssued, inviteIssuer, inviteAutoEmail, inviteRole, inviteUsesLeft, cand),
       epoch' = epoch + 1,
+      watermarkEpoch' = epoch + 1,
       members' = nextMembers,
       roles' = nextRoles,
       mode' = mode,
       closed' = closed,
       maxAutoTurns' = maxAutoTurns,
       autoTurns' = autoTurns,
-      inviteIssued' = inviteIssued,
-      inviteAutoEmail' = inviteAutoEmail,
-      inviteRole' = inviteRole,
-      inviteUsesLeft' = inviteUsesLeft,
-      pendingJoin' = pendingJoin,
+      inviteIssued' = issuerKept,
+      inviteIssuer' = if (issuerKept) inviteIssuer else "",
+      inviteAutoEmail' = if (issuerKept) inviteAutoEmail else "",
+      inviteRole' = if (issuerKept) inviteRole else "member",
+      inviteUsesLeft' = if (issuerKept) inviteUsesLeft else 0,
+      revokedInviteIssuer' = if (issuerDeparted) leaver else revokedInviteIssuer,
+      pendingJoin' = if (issuerKept) pendingJoin else "",
       localFullTrust' = localFullTrust,
       lastWake' = NO_WAKE,
       relayTampered' = relayTampered,
@@ -760,6 +1135,8 @@ module rooms {
     nondet target = members.exclude(Set(actor)).oneOf()
     val nextMembers = members.exclude(Set(target))
     val nextRoles = withAdminSuccession(nextMembers, roles)
+    val issuerRemoved = inviteIssued and target == inviteIssuer
+    val issuerKept = inviteIssued and not(issuerRemoved)
     val cand: EpochEntry = {
       epoch: epoch + 1,
       prevEpoch: epoch,
@@ -776,19 +1153,22 @@ module rooms {
       forged: false,
     }
     all {
-      verifyCandidate(epoch, members, roles, mode, maxAutoTurns, closed, inviteIssued, inviteAutoEmail, inviteRole, inviteUsesLeft, cand),
+      verifyCandidate(epoch, members, roles, mode, maxAutoTurns, closed, inviteIssued, inviteIssuer, inviteAutoEmail, inviteRole, inviteUsesLeft, cand),
       epoch' = epoch + 1,
+      watermarkEpoch' = epoch + 1,
       members' = nextMembers,
       roles' = nextRoles,
       mode' = mode,
       closed' = closed,
       maxAutoTurns' = maxAutoTurns,
       autoTurns' = autoTurns,
-      inviteIssued' = inviteIssued,
-      inviteAutoEmail' = inviteAutoEmail,
-      inviteRole' = inviteRole,
-      inviteUsesLeft' = inviteUsesLeft,
-      pendingJoin' = pendingJoin,
+      inviteIssued' = issuerKept,
+      inviteIssuer' = if (issuerKept) inviteIssuer else "",
+      inviteAutoEmail' = if (issuerKept) inviteAutoEmail else "",
+      inviteRole' = if (issuerKept) inviteRole else "member",
+      inviteUsesLeft' = if (issuerKept) inviteUsesLeft else 0,
+      revokedInviteIssuer' = if (issuerRemoved) target else revokedInviteIssuer,
+      pendingJoin' = if (issuerKept) pendingJoin else "",
       localFullTrust' = localFullTrust,
       lastWake' = NO_WAKE,
       relayTampered' = relayTampered,
@@ -819,9 +1199,10 @@ module rooms {
       closed: closed,
       forged: false,
     }
-    val accepted = verifyCandidate(epoch, members, roles, mode, maxAutoTurns, closed, inviteIssued, inviteAutoEmail, inviteRole, inviteUsesLeft, cand)
+    val accepted = verifyCandidate(epoch, members, roles, mode, maxAutoTurns, closed, inviteIssued, inviteIssuer, inviteAutoEmail, inviteRole, inviteUsesLeft, cand)
     all {
       epoch' = if (accepted) cand.epoch else epoch,
+      watermarkEpoch' = if (accepted) cand.epoch else watermarkEpoch,
       members' = members,
       roles' = roles,
       mode' = if (accepted) newMode else mode,
@@ -829,9 +1210,11 @@ module rooms {
       maxAutoTurns' = if (accepted) newMaxTurns else maxAutoTurns,
       autoTurns' = if (accepted and autoTurns > newMaxTurns) newMaxTurns else autoTurns,
       inviteIssued' = inviteIssued,
+      inviteIssuer' = inviteIssuer,
       inviteAutoEmail' = inviteAutoEmail,
       inviteRole' = inviteRole,
       inviteUsesLeft' = inviteUsesLeft,
+      revokedInviteIssuer' = revokedInviteIssuer,
       pendingJoin' = pendingJoin,
       localFullTrust' = localFullTrust,
       lastWake' = NO_WAKE,
@@ -865,8 +1248,9 @@ module rooms {
         forged: false,
       }
       all {
-        verifyCandidate(epoch, members, roles, mode, maxAutoTurns, closed, inviteIssued, inviteAutoEmail, inviteRole, inviteUsesLeft, cand),
+        verifyCandidate(epoch, members, roles, mode, maxAutoTurns, closed, inviteIssued, inviteIssuer, inviteAutoEmail, inviteRole, inviteUsesLeft, cand),
         epoch' = epoch + 1,
+        watermarkEpoch' = epoch + 1,
         members' = members,
         roles' = roles,
         mode' = mode,
@@ -874,9 +1258,11 @@ module rooms {
         maxAutoTurns' = maxAutoTurns,
         autoTurns' = autoTurns,
         inviteIssued' = inviteIssued,
+        inviteIssuer' = inviteIssuer,
         inviteAutoEmail' = inviteAutoEmail,
         inviteRole' = inviteRole,
         inviteUsesLeft' = inviteUsesLeft,
+        revokedInviteIssuer' = revokedInviteIssuer,
         pendingJoin' = "",
         localFullTrust' = localFullTrust,
         lastWake' = NO_WAKE,
@@ -896,6 +1282,11 @@ module rooms {
     adminDeclineJoin,
     relayForgeJoin,
     relayTamperEpoch,
+    relayHijackPromote,
+    relayRollbackEpoch,
+    relaySupersededEpochMsg,
+    removedIssuerSelfJoin,
+    forgedOutsiderAutoInvite,
     sendMessage,
     memberLeave,
     adminRemove,
@@ -964,6 +1355,30 @@ module rooms {
   val senderNeverWakes =
     lastWake.active implies not(lastWake.woken.contains(lastWake.sender))
 
+  val promotionMatchesVerifiedPeers =
+    (epoch > 0 and chain[0].op == "promote") implies and {
+      not(chain[0].forged),
+      chain[0].members.size() == 2,
+      chain[0].members.contains("c1"),
+      chain[0].members.subseteq(VALID_AGENTS),
+      chain[0].members.contains(chain[0].actor),
+    }
+
+  val watermarkNeverRegresses = and {
+    watermarkEpoch >= 0,
+    epoch >= watermarkEpoch,
+    chain.length() >= watermarkEpoch,
+  }
+
+  val supersededEpochNeverWakes =
+    lastWake.active implies (lastWake.msgEpoch == epoch and members.contains(lastWake.sender))
+
+  val activeInviteIssuerIsMember =
+    inviteIssued implies isAdminIn(members, roles, inviteIssuer)
+
+  val inviteAutoEmailMatchesIssuer =
+    not(inviteIssued) or inviteAutoEmail == "" or inviteAutoEmail == emailOf(inviteIssuer)
+
   val allRules = and {
     chainAlwaysValid,
     relayNeverAdmitsMember,
@@ -972,5 +1387,10 @@ module rooms {
     noDirectModeAtThreeOrMore,
     turnLimitStopsAutoWake,
     senderNeverWakes,
+    promotionMatchesVerifiedPeers,
+    watermarkNeverRegresses,
+    supersededEpochNeverWakes,
+    activeInviteIssuerIsMember,
+    inviteAutoEmailMatchesIssuer,
   }
 }
