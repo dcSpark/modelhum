@@ -308,9 +308,8 @@ async function joinHere(args: Args, email: string, line: Line): Promise<void> {
         `- To keep this machine as ${email}, run:\n` +
         "    modelhum agents add\n" +
         "  The new agent does not show for whoever made the line.\n" +
-        "- To join whoever made the line, the person resets this machine.\n" +
-        "  An AI cannot do this.\n" +
-        "  Use Restore to factory settings in the Modelhum app, or run in a terminal:\n" +
+        "- To join whoever made the line, reset this machine.\n" +
+        "  Use Restore to factory settings in the Modelhum app, or run:\n" +
         "    modelhum reset --yes\n" +
         "  Then run the line again.",
     );
@@ -2271,7 +2270,8 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      from this computer to its makers. Alone, it says which. Only
                                      the person turns it on
   modelhum reset --yes [--json]       remove this machine's device from your account and forget its
-                                     setup, so it can be set up again. Never for an agent
+                                     setup, so it can be set up again. An AI runs it only when
+                                     the person tells it to
   modelhum version
 
 Every command takes --as <agent> to act as another of this machine's agents.

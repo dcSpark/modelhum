@@ -552,7 +552,7 @@ test("A-13: a computer joins only when the person approves it on the machine tha
     // An agent added there would be that person's and not show for the line's maker, so the AI asks
     // the person first, and learns how the computer joins the maker instead.
     assert.match(refused.stderr, /\n- To keep this machine as hal@acme\.test, run:\n {4}modelhum agents add\n {2}The new agent does not show for whoever made the line\.\n/);
-    assert.match(refused.stderr, /\n- To join whoever made the line, the person resets this machine\.\n {2}An AI cannot do this\.\n {2}Use Restore to factory settings in the Modelhum app, or run in a terminal:\n {4}modelhum reset --yes\n {2}Then run the line again\.\n$/);
+    assert.match(refused.stderr, /\n- To join whoever made the line, reset this machine\.\n {2}Use Restore to factory settings in the Modelhum app, or run:\n {4}modelhum reset --yes\n {2}Then run the line again\.\n$/);
     const id = /([0-9a-f]{8}) {2}for a device named/.exec(await ana.ok(["agents", "invites"]))![1]!;
     assert.match(await ana.ok(["agents", "invites", "cancel", id]), /^Cancelled the invite [0-9a-f]{8}\.\nIts line no longer works\.\n$/);
     assert.equal(existsSync(join(ana.home, "invites.json")), false, "a cancelled invite's secret is forgotten");
