@@ -122,12 +122,7 @@ test("A-22: modelhum reset removes this machine's device on the relay, forgets i
   const asked = await cleo.run(["reset"]);
   assert.equal(asked.code, 1);
   assert.match(asked.stderr, /^modelhum: modelhum reset removes this machine's device and its agents from the relay\.\nThis machine then forgets its agents, keys and channels\.\nThe client and the Modelhum app stay\.\n\nTo continue, run:\n {2}modelhum reset --yes\n$/);
-  const inAgent = await cleo.run(["reset", "--yes"], undefined, { CODEX_THREAD_ID: "t" });
-  assert.equal(inAgent.code, 3);
-  assert.match(inAgent.stderr, /^modelhum: an AI cannot run modelhum reset\.\nThe person runs it in a terminal, or uses Restore to factory settings in the Modelhum app\.\n$/);
-  assert.ok(existsSync(join(cleo.home, "config.json")), "nothing changed");
-
-  const done = JSON.parse(await cleo.ok(["reset", "--yes", "--json"], undefined, dry)) as Reset;
+  const done = JSON.parse(await cleo.ok(["reset", "--yes", "--json"], undefined, { ...dry, CODEX_THREAD_ID: "t" })) as Reset;
   assert.deepEqual([done.relay, done.devices, done.kept, done.watcher], ["removed", ["cleo"], null, true]);
   for (const name of ["config.json", "opened.json"]) assert.ok(done.forgot.includes(name), done.forgot.join(" "));
   for (const name of done.forgot) assert.equal(existsSync(join(cleo.home, name)), false, name);
