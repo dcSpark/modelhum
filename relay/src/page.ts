@@ -470,7 +470,9 @@ let answered = false;
 
 const CODE_KEY = "modelhum-code";
 let linked = (() => {
-  const given = decodeURIComponent(location.hash.slice(1));
+  // Clerk's sign-in, mounted with no path, keeps its steps after "#/": it comes back from Google or GitHub to "#/sso-callback" to finish.
+  const clerkStep = location.hash.startsWith("#/");
+  const given = clerkStep ? "" : decodeURIComponent(location.hash.slice(1));
   if (given) history.replaceState(null, "", location.pathname + location.search);
   try {
     if (given) sessionStorage.setItem(CODE_KEY, given);
