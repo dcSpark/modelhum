@@ -2078,6 +2078,9 @@ test("A-18: the relay's page signs the person in with Clerk's script, runs nothi
   assert.ok(nonce, csp);
   assert.match(csp, /frame-ancestors 'none'/);
   assert.match(csp, /connect-src 'self' https:\/\/clerk\.modelhum\.test /);
+  const sources = (directive: string) => csp.split(";").map((part) => part.trim().split(" ")).find(([name]) => name === directive)?.slice(1) ?? [];
+  assert.ok(sources("connect-src").includes("https://*.protect.clerk.com:*"), "Clerk Protect answers on ports other than 443");
+  assert.ok(sources("frame-src").includes("https://*.protect.clerk.com"), csp);
   const html = await response.text();
   assert.match(html, new RegExp(`<script nonce="${nonce}" [^>]*data-clerk-publishable-key="pk_test_example" src="https://clerk\\.modelhum\\.test/npm/@clerk/clerk-js@5/dist/clerk\\.browser\\.js"></script>`));
   assert.equal(html.match(/<script/g)?.length, html.match(new RegExp(`<script nonce="${nonce}"`, "g"))?.length, "every script carries the nonce");
