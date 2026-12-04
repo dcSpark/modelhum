@@ -238,7 +238,7 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     # in 0.21.0 open-channel. The skill of the other kind goes.
     $opener = if (-not (Test-Listed "create-channel-here.SKILL.md") -and (Test-Listed "open-channel.SKILL.md")) { "open-channel" } else { "create-channel-here" }
     $older = if ($opener -eq "open-channel") { @("create-channel-here") } else { @("open-channel") }
-    foreach ($name in @($opener, "connect-to-channel")) {
+    foreach ($name in @($opener, "connect-to-channel", "disconnect-from-channel-here")) {
       if (Test-Listed "$name.SKILL.md") {
         Get-ReleaseFile "$name.SKILL.md"
         Confirm-ReleaseFile "$name.SKILL.md"
@@ -405,7 +405,7 @@ function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [str
     if ($muse) { $skills += Install-Skill ".agents\skills" }
     $dropped = $false
     if (-not $muse) {
-      foreach ($name in @("modelhum", "create-channel-here", "open-channel", "connect-to-channel")) {
+      foreach ($name in @("modelhum", "create-channel-here", "open-channel", "connect-to-channel", "disconnect-from-channel-here")) {
         $old = Join-Path $UserHome ".agents\skills\$name"
         $file = Join-Path $old "SKILL.md"
         if ((Test-Path -LiteralPath $file -PathType Leaf) -and ((Get-Content -LiteralPath $file -TotalCount 6) -ccontains "name: $name")) {

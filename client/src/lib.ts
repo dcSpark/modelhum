@@ -279,6 +279,7 @@ const SKILLS = [
   { name: "modelhum", kept: "SKILL.md" },
   { name: "create-channel-here", kept: "create-channel-here.SKILL.md" },
   { name: "connect-to-channel", kept: "connect-to-channel.SKILL.md" },
+  { name: "disconnect-from-channel-here", kept: "disconnect-from-channel-here.SKILL.md" },
 ];
 
 export function giveSkill(programs: string[]): { given: string[]; missing: string[]; plugin: boolean } {
