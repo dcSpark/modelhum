@@ -18,6 +18,7 @@ const SKILLS: Record<string, string> = {
   modelhum: "skill/SKILL.md",
   "create-channel-here": "skill/create-channel-here.SKILL.md",
   "connect-to-channel": "skill/connect-to-channel.SKILL.md",
+  "disconnect-from-channel-here": "skill/disconnect-from-channel-here.SKILL.md",
 };
 const onWindows = process.platform === "win32" && "these tests run sh scripts";
 
@@ -103,7 +104,7 @@ test("the plugin's hooks are the hooks that notices on writes into settings.json
 
 // The version that a release of the plugin has, and a hash of all of its files then. Claude Code takes
 // a plugin's new files only with a new version (https://code.claude.com/docs/en/plugins/loading.md).
-const RELEASED = { version: "0.21.3", files: "ddf8c2451799e15908a2c906406a8e82a835db56b4b3b804e7fd3da59f50524a" };
+const RELEASED = { version: "0.21.4", files: "dcec96cfdc79401d1bda40b0d9cb87fb5c61f01680fb25725ed7b51957867c8e" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -573,7 +574,7 @@ test("the installer leaves the skills out of ~/.claude/skills where Claude Code'
   mkdirSync(join(without, ".claude"));
   const plain = await install(without, from, PATH_WITHOUT_CLAUDE);
   assert.equal(plain.code, 0, plain.out);
-  assert.match(plain.out, /\nInstalled the skills modelhum create-channel-here connect-to-channel in: ~\/\.claude\/skills\n/);
+  assert.match(plain.out, /\nInstalled the skills modelhum create-channel-here connect-to-channel disconnect-from-channel-here in: ~\/\.claude\/skills\n/);
   assert.doesNotMatch(plain.out, /from the Modelhum plugin/);
   for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(without, ".claude", "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"));
 });

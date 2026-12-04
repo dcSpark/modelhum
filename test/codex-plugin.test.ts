@@ -16,6 +16,7 @@ const SKILLS: Record<string, string> = {
   modelhum: "skill/SKILL.md",
   "create-channel-here": "skill/create-channel-here.SKILL.md",
   "connect-to-channel": "skill/connect-to-channel.SKILL.md",
+  "disconnect-from-channel-here": "skill/disconnect-from-channel-here.SKILL.md",
 };
 const ICONS: Record<string, string> = {
   "assets/logo.png": "app/src-tauri/icons/128x128@2x.png",
@@ -32,7 +33,7 @@ const sha256 = (data: string | Buffer) => createHash("sha256").update(data).dige
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
 // Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
-const RELEASED = { version: "0.21.3", files: "b9963c5fd50e77c517e22f2472e68672dd63b331456df6e2b0f127c85bb0aac6" };
+const RELEASED = { version: "0.21.4", files: "abea5d3a91ce7d55fe75251f22e0be2c49e5895bc799cbf03fdc6d93d4eb3fa1" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -584,6 +585,7 @@ function release(withPlugin: boolean, opener = "create-channel-here"): string {
   const asset = `modelhum-${process.platform}-${process.arch}`;
   writeFileSync(join(folder, asset), '#!/bin/sh\nif [ "$1" = version ]; then echo 9.8.7; exit 0; fi\nprintf \'%s\\n\' "$*" >> "${MODELHUM_HOME:-$HOME/.modelhum}/client-calls.log"\necho "The client ran: $*"\n', { mode: 0o755 });
   for (const [name, source] of Object.entries(SKILLS)) {
+    if (opener !== "create-channel-here" && name === "disconnect-from-channel-here") continue;
     const named = name === "create-channel-here" ? opener : name;
     writeFileSync(join(folder, named === "modelhum" ? "SKILL.md" : `${named}.SKILL.md`), readFileSync(join(REPO, source)));
   }
@@ -705,7 +707,7 @@ test("the installer puts each program's skills in its own folder, none in ~/.age
   for (const folder of [".claude", ".grok", ".openclaw", ".hermes", ".gemini/config"]) {
     for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(local, folder, "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"), `${folder} ${name}`);
   }
-  assert.match(run.out, /\nInstalled the skills modelhum create-channel-here connect-to-channel in: ~\/\.claude\/skills ~\/\.grok\/skills ~\/\.openclaw\/skills ~\/\.hermes\/skills ~\/\.gemini\/config\/skills\nRemoved the Modelhum skills that an earlier install put in ~\/\.agents\/skills\.\nCodex gets them from the Modelhum plugin now\.\n/);
+  assert.match(run.out, /\nInstalled the skills modelhum create-channel-here connect-to-channel disconnect-from-channel-here in: ~\/\.claude\/skills ~\/\.grok\/skills ~\/\.openclaw\/skills ~\/\.hermes\/skills ~\/\.gemini\/config\/skills\nRemoved the Modelhum skills that an earlier install put in ~\/\.agents\/skills\.\nCodex gets them from the Modelhum plugin now\.\n/);
   assert.deepEqual(readdirSync(shared).sort(), ["find-skills", "open-channel"]);
   for (const old of olds) {
     assert.deepEqual(readdirSync(join(shared, old)), ["notes.txt"]);
@@ -724,7 +726,7 @@ test("the installer puts each program's skills in its own folder, none in ~/.age
 
   const muse = mkdtempSync(join(root, "muse-"));
   mkdirSync(join(muse, ".config", "muse"), { recursive: true });
-  assert.match((await install(muse, release(false))).out, /\nInstalled the skills modelhum create-channel-here connect-to-channel in: ~\/\.agents\/skills\n/);
+  assert.match((await install(muse, release(false))).out, /\nInstalled the skills modelhum create-channel-here connect-to-channel disconnect-from-channel-here in: ~\/\.agents\/skills\n/);
   const sandbox = mkdtempSync(join(root, "muse-harness-"));
   await install(sandbox, release(false), ["--harness", "muse"]);
   assert.equal(readFileSync(join(sandbox, ".agents", "skills", "modelhum", "SKILL.md"), "utf8"), readFileSync(join(REPO, "skill", "SKILL.md"), "utf8"));

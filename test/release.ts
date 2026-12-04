@@ -9,6 +9,7 @@ export function testRelease(tag = "v9.9.9") {
     "SKILL.md": "Modelhum skill for " + tag,
     "create-channel-here.SKILL.md": "Create a channel here",
     "connect-to-channel.SKILL.md": "Connect to a channel",
+    "disconnect-from-channel-here.SKILL.md": "Disconnect from a channel here",
   };
   files["checksums.txt"] = Object.entries(files).map(([name, contents]) => `${createHash("sha256").update(contents).digest("hex")}  ${name}\n`).join("");
   const entries: Record<string, string> = { latest: tag };
