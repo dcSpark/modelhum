@@ -133,6 +133,7 @@ const STAND_IN = `(() => {
   const clerk = {
     user: null,
     session: null,
+    hashAtLoad: location.hash,
     async load() {},
     addListener(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     mountSignIn(node) {

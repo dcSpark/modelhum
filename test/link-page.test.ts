@@ -112,6 +112,31 @@ test("A-18: in a browser, the page that setup opens has its code, and the person
   }
 });
 
+test("after Google or GitHub, Clerk comes back to the page at #/sso-callback: the page leaves that to Clerk, which makes a new person's account, and keeps the machine's code", { skip }, async () => {
+  const lee = machine("lee");
+  mkdirSync(join(lee.userHome, ".claude"), { recursive: true });
+  const started = await lee.run(["setup", "--relay", relay.url, "--no-browser", "--wait", "0"], undefined, { CLAUDECODE: "1" });
+  const code = CODE_SHOWN.exec(started.stdout)?.[1];
+  assert.ok(code, started.stderr);
+  clerkScript.as("lee@acme.test", "Lee");
+  const browser = await launch(chrome!);
+  try {
+    const page = await browser.open(`${relay.url}/link#${code}`);
+    await eventually(() => page.run<boolean>(shown("#stand-in-sign-in")), "the sign-in");
+    const clerkStep = "#/sso-callback?after_sign_in_url=%2Flink";
+    await page.run(`location.assign("/link?from=google${clerkStep}")`);
+    const back = () => page.run<boolean>(`location.search === "?from=google" && ${shown("#stand-in-sign-in")}`).catch(() => false);
+    await eventually(back, "the page again, after Google");
+    assert.deepEqual([await page.run("window.Clerk.hashAtLoad"), await page.run("location.hash")], [clerkStep, clerkStep], "Clerk finds its step in the address");
+    await page.run(`document.querySelector("#stand-in-sign-in").click()`);
+    await eventually(() => page.run<boolean>(shown("#approve")), "what the machine asks, without typing the code");
+    assert.equal(await page.run(text("#shown-code")), code);
+    assert.deepEqual(page.problems, [], "the page threw nothing");
+  } finally {
+    await browser.close();
+  }
+});
+
 test("in a browser, a relay with terms approves a machine only after the person ticks that they accept them, and analytics is their choice", { skip }, async () => {
   const browser = await launch(chrome!);
   try {
