@@ -38,7 +38,8 @@ jobs:
           fi
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
-  # Each target on dcSpark's own runners, as CI builds them on main: see build.yml.
+  # Each target as CI builds them on main: macOS on GitHub's hosted Mac, the others on dcSpark's
+  # own runners. See build.yml.
   build:
     name: Build
     needs: check
@@ -57,8 +58,8 @@ jobs:
       client-tests: true
       keep-days: 30
       targets: >-
-        [{"target":"darwin-arm64","runner":["self-hosted","macos"],"native":true},
-         {"target":"darwin-x64","runner":["self-hosted","macos"],"native":false},
+        [{"target":"darwin-arm64","runner":"macos-latest","native":true},
+         {"target":"darwin-x64","runner":"macos-latest","native":false},
          {"target":"linux-x64","runner":["self-hosted","linux","x64"],"native":true},
          {"target":"linux-arm64","runner":["self-hosted","linux","arm64"],"native":true},
          {"target":"windows-x64","runner":["self-hosted","linux"],"native":false},

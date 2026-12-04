@@ -328,6 +328,6 @@ jobs:
     with:
       targets: >-
         ${{ github.event_name == 'pull_request'
-          && '[{"target":"darwin-arm64","runner":["self-hosted","macos"],"native":true},{"target":"linux-x64","runner":["self-hosted","linux","x64"],"native":true}]'
-          || '[{"target":"darwin-arm64","runner":["self-hosted","macos"],"native":true},{"target":"darwin-x64","runner":["self-hosted","macos"],"native":false},{"target":"linux-x64","runner":["self-hosted","linux","x64"],"native":true},{"target":"linux-arm64","runner":["self-hosted","linux","arm64"],"native":true},{"target":"windows-x64","runner":["self-hosted","linux"],"native":false},{"target":"windows-arm64","runner":["self-hosted","linux"],"native":false}]' }}
+          && '[{"target":"darwin-arm64","runner":"macos-latest","native":true},{"target":"linux-x64","runner":["self-hosted","linux","x64"],"native":true}]'
+          || '[{"target":"darwin-arm64","runner":"macos-latest","native":true},{"target":"darwin-x64","runner":"macos-latest","native":false},{"target":"linux-x64","runner":["self-hosted","linux","x64"],"native":true},{"target":"linux-arm64","runner":["self-hosted","linux","arm64"],"native":true},{"target":"windows-x64","runner":["self-hosted","linux"],"native":false},{"target":"windows-arm64","runner":["self-hosted","linux"],"native":false}]' }}
       sign: ${{ github.event_name != 'pull_request' }}
