@@ -79,7 +79,7 @@ const body = async (request: IncomingMessage) => {
 };
 const nextProtocol = createServer(async (request, response) => {
   if (refusing && request.headers.authorization) {
-    response.writeHead(426, { "content-type": "application/json", "modelhum-protocol": "5" });
+    response.writeHead(426, { "content-type": "application/json", "modelhum-protocol": "6" });
     return response.end(JSON.stringify({ error: "update_required", detail: "This relay needs a newer modelhum." }));
   }
   const sent = await body(request);

@@ -743,7 +743,7 @@ export const updateRequired = (change: string) => new HttpError(426, "update_req
  * The version of the requests and answers between an agent's client and the relay. The client
  * sends it with every request, and the relay with every answer, each in a header of this name.
  */
-const PROTOCOL = { header: "modelhum-protocol", version: "4" } as const;
+const PROTOCOL = { header: "modelhum-protocol", version: "5" } as const;
 
 export function base64urlBytes(text: unknown): number {
   if (typeof text !== "string" || !/^[A-Za-z0-9_-]*$/.test(text) || text.length % 4 === 1) return -1;

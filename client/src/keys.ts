@@ -32,7 +32,7 @@ function readPins(): Pin[] {
   } catch {
     throw unreadable();
   }
-  if (parsed?.v !== 3 || !Array.isArray(parsed.pins) || !parsed.pins.every(isPin)) throw unreadable();
+  if (parsed?.v !== 4 || !Array.isArray(parsed.pins) || !parsed.pins.every(isPin)) throw unreadable();
   return parsed.pins.map((pin) => ({ keys: { sign: pin.keys.sign, box: pin.keys.box }, email: pin.email, address: pin.address, comparison: pin.comparison, statedAt: pin.statedAt }));
 }
 
@@ -62,7 +62,7 @@ function pinsWith(own: Pins, kept: Pins): Pins {
 export const currentPins = (): Pins => pinsWith(ownPins(loadStored()), readPins());
 
 function writePins(own: Pins, pins: Pins): void {
-  writeAtomic(pinsFile(), `${JSON.stringify({ v: 3, pins: pins.filter((pin) => pin.comparison === "mismatched" || !isOwn(own, pin)) }, null, 2)}\n`);
+  writeAtomic(pinsFile(), `${JSON.stringify({ v: 4, pins: pins.filter((pin) => pin.comparison === "mismatched" || !isOwn(own, pin)) }, null, 2)}\n`);
 }
 
 /**

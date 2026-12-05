@@ -23,7 +23,7 @@ async function relayWithBrokenStore() {
   return relay;
 }
 
-const askMe = () => new Request("https://relay.test/v1/me", { headers: { "modelhum-protocol": "4", authorization: `Bearer hk_${"a".repeat(43)}` } });
+const askMe = () => new Request("https://relay.test/v1/me", { headers: { "modelhum-protocol": "5", authorization: `Bearer hk_${"a".repeat(43)}` } });
 
 test("with no reporter, the relay answers an internal error with 500 and prints its message, as a self-hosted relay always did", async (t) => {
   const printed = t.mock.method(console, "error", () => {});

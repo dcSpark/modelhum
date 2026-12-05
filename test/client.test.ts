@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fitDeviceName } from "../client/src/lib.ts";
 import { canonical, fingerprint, parseToken, proofOf, signApproval } from "../client/src/join.ts";
-import { keyCode, newAgentKeys, publicKeysOf, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
+import { isPublicKeys, keyCode, newAgentKeys, publicKeysOf, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
 import type { Mailboxes } from "../relay/src/core.ts";
 import { sqliteSql } from "../relay/src/node.ts";
 import { joinWith, messageId, PROTOCOL_HEADER, relayAndMachines, sleep, threadId, until, waitingJoin, wrapped } from "./harness.ts";
@@ -1196,4 +1196,22 @@ test("S-4: a change that the account's mailbox does not have yet is no refusal, 
     if (Date.now() > deadline) assert.fail("the change did not take effect once the mailbox could be reached");
     await sleep(50);
   }
+});
+
+test("keys of the form from before ML-KEM and ML-DSA are no keys: the machine makes new ones and gives them to the relay", async () => {
+  const quill = machine("quill");
+  await quill.ok(["setup", "--email", "quill@acme.test"]);
+  const file = join(quill.home, "config.json");
+  const stored = JSON.parse(readFileSync(file, "utf8")) as { agents: Record<string, { token: string; keys: AgentKeys; registered: boolean }> };
+  const first = publicKeysOf(stored.agents.main!.keys);
+  const pair = () => ({ public: randomBytes(32).toString("base64url"), private: randomBytes(32).toString("base64url") });
+  stored.agents.main!.keys = { sign: pair(), box: pair() };
+  writeFileSync(file, JSON.stringify(stored));
+
+  await quill.ok(["status"]);
+  const now = quill.config().agents.main!;
+  assert.ok(isPublicKeys(publicKeysOf(now.keys)), "the machine has keys of the form that is used now");
+  assert.notDeepEqual(publicKeysOf(now.keys), first);
+  assert.equal(now.registered, true);
+  assert.deepEqual((JSON.parse(await asked(now.token, "/v1/me")) as { keys: PublicKeys }).keys, publicKeysOf(now.keys), "and the relay has them");
 });

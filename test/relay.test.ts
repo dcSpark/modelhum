@@ -6,12 +6,13 @@ import { atOf, newAgentKeys, newId, openMessage, publicKeysOf, registration, sea
 import { statementFor, checkApproval, fingerprint, inviteId, checkProof, proofOf, signApproval, type JoinRequest, type KnownAgent, type WaitingJoin } from "../client/src/join.ts";
 import { CALL_DEADLINE_MS, CLEANUP_INTERVAL_MS, KEY_BYTES, LIMITS, type Copy, type Mailboxes, type RelayOptions } from "../relay/src/core.ts";
 import { createEdge } from "../relay/src/edge.ts";
+import { prepareDirectory } from "../relay/src/directory.ts";
 import { localRelay, serve, sqliteSql } from "../relay/src/node.ts";
 import { createParts } from "../relay/src/parts.ts";
 import { b64, clerk, ISSUER, signedIn, strangerKey } from "./fake-clerk.ts";
 import { messageBody } from "./load.ts";
 
-const PROTOCOL_HEADER = { "modelhum-protocol": "4" };
+const PROTOCOL_HEADER = { "modelhum-protocol": "5" };
 const machineOf = (device: string) => `machine-of-${device.toLowerCase()}`;
 
 type Fields = Record<string, unknown>;
@@ -3521,4 +3522,22 @@ test("S-4, S-8: the reader's mailbox refuses a sender that it has as no contact,
   assert.equal((await call("POST", "/v1/contacts", { token: ana, body: { email: "bob@acme.test" } })).status, 202);
   assert.deepEqual(await send(), [403, "not_a_contact"], "asked again after the removal, and not accepted");
   assert.deepEqual(await inboxIds(call, ana), []);
+});
+
+test("the relay forgets public keys of the sizes from before ML-KEM and ML-DSA, and keeps the others", () => {
+  const sql = sqliteSql(":memory:");
+  prepareDirectory(sql);
+  const now = publicKeysOf(newAgentKeys());
+  const before = { sign: randomBytes(32).toString("base64url"), box: randomBytes(32).toString("base64url") };
+  for (const [id, keys] of [["agt_new", now], ["agt_old", before]] as const) {
+    sql.run("INSERT INTO accounts (id, email, name, token_hash, created_at) VALUES (?, ?, '', ?, 0)", `acc_${id}`, `${id}@acme.test`, `agents:${id}`);
+    sql.run("INSERT INTO agents (id, account, device, name, token_hash, created_at, sign_key, box_key, statement) VALUES (?, ?, 'studio', 'main', ?, 0, ?, ?, '{}')", id, `acc_${id}`, `hash-${id}`, keys.sign, keys.box);
+  }
+  prepareDirectory(sql);
+  const kept = sql.all<{ id: string; sign_key: string | null; box_key: string | null; statement: string | null }>("SELECT id, sign_key, box_key, statement FROM agents ORDER BY id");
+  assert.deepEqual(kept.map((row) => ({ ...row })), [
+    { id: "agt_new", sign_key: now.sign, box_key: now.box, statement: "{}" },
+    { id: "agt_old", sign_key: null, box_key: null, statement: null },
+  ]);
+  sql.close();
 });

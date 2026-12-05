@@ -36,7 +36,7 @@ import {
 import { DAY, FIRST_AGENT, LIMITS, type RoomEventWire, type RoomJoinView, type RoomRef } from "../relay/src/core.ts";
 import { serve, sqliteSql } from "../relay/src/node.ts";
 
-const PROTOCOL = { "modelhum-protocol": "4" };
+const PROTOCOL = { "modelhum-protocol": "5" };
 const NodeWebSocket = WebSocket as unknown as typeof UndiciWebSocket;
 
 let clockOffset = 0;

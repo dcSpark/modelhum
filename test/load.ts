@@ -60,7 +60,7 @@ interface Account {
   reader?: Account;
 }
 
-const PROTOCOL = { "modelhum-protocol": "4" };
+const PROTOCOL = { "modelhum-protocol": "5" };
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 export const ulid = (): string => Array.from(randomBytes(26), (b) => CROCKFORD[b & 31]).join("");

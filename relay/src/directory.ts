@@ -290,6 +290,10 @@ export function prepareDirectory(sql: Sql, steps = Infinity): boolean {
   for (const column of ["sign_key", "box_key", "machine"]) {
     if (!has(`SELECT ${column} FROM agents LIMIT 1`)) sql.run(`ALTER TABLE agents ADD COLUMN ${column} TEXT`);
   }
+  // Keys from before ML-DSA-65 and ML-KEM-768 have other sizes, and no client can use them. An
+  // agent whose keys are gone gives its new ones when its machine is up to date.
+  const chars = (bytes: number) => Math.ceil((bytes * 4) / 3);
+  sql.run("UPDATE agents SET sign_key = NULL, box_key = NULL, statement = NULL WHERE length(sign_key) <> ? OR length(box_key) <> ?", chars(KEY_BYTES.sign), chars(KEY_BYTES.box));
   for (const [column, type] of [["verified_at", "INTEGER"], ["clerk_sub", "TEXT"], ["terms_at", "INTEGER"]] as const) {
     if (!has(`SELECT ${column} FROM accounts LIMIT 1`)) sql.run(`ALTER TABLE accounts ADD COLUMN ${column} ${type}`);
   }
@@ -1412,7 +1416,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //             a message from before encryption, which stays in the clear until it is deleted.
   //
   // Every request under /v1/ but /v1/config, except one with the person's sign-in, carries the
-  // header modelhum-protocol: 4, and every answer carries it back. A request without it is from an
+  // header modelhum-protocol: 5, and every answer carries it back. A request without it is from an
   // older client, and is answered 426 update_required before
   // anything is read or changed for it. So is a body from the app that names no device, and a
   // send with its text in the clear.

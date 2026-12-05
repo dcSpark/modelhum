@@ -11,7 +11,7 @@ import type { FileStore } from "../relay/src/downloads.ts";
 import { atOf, newId, sealMessage, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
 import { serve, sqliteSql } from "../relay/src/node.ts";
 
-export const PROTOCOL_HEADER = { "modelhum-protocol": "4" };
+export const PROTOCOL_HEADER = { "modelhum-protocol": "5" };
 
 const SOURCE = join(import.meta.dirname, "../client/src/modelhum.ts");
 export const [BIN, BIN_ARGS]: [string, string[]] = process.env.MODELHUM_BIN ? [process.env.MODELHUM_BIN, []] : [process.execPath, [SOURCE]];

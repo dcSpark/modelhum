@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type KeyPair, type PublicKeys, type Statement } from "./seal.ts";
+import { isBoxKey, isBoxSeed, isSignKey, isSignSeed, newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type PublicKeys, type Statement } from "./seal.ts";
 import { claudePluginOn, claudeSkills } from "./claude.ts";
 import { codexPluginOn } from "./codex.ts";
 import { report, timed, type Failure } from "./telemetry.ts";
@@ -142,7 +142,9 @@ export function appProgram(): string | null {
 }
 export const configPath = () => join(home(), "config.json");
 
-const isPair = (pair: Partial<KeyPair> | undefined): pair is KeyPair => typeof pair?.public === "string" && typeof pair.private === "string";
+/** Keys of another form, such as those from before ML-KEM and ML-DSA, are no keys: settle() then makes new ones and gives them to the relay. */
+const isAgentKeys = (keys: Partial<AgentKeys> | undefined): keys is AgentKeys =>
+  isSignKey(keys?.sign?.public) && isSignSeed(keys.sign.private) && isBoxKey(keys.box?.public) && isBoxSeed(keys.box.private);
 
 export function loadStored(): Stored | null {
   if (!existsSync(configPath())) return null;
@@ -154,7 +156,7 @@ export function loadStored(): Stored | null {
       const agents: Record<string, LocalAgent> = {};
       for (const [name, value] of Object.entries((raw.agents ?? {}) as Record<string, Partial<LocalAgent> | null>)) {
         if (AGENT_NAME.test(name) && value && typeof value.token === "string") {
-          const keys = isPair(value.keys?.sign) && isPair(value.keys.box) ? { sign: value.keys.sign, box: value.keys.box } : undefined;
+          const keys = isAgentKeys(value.keys) ? { sign: value.keys.sign, box: value.keys.box } : undefined;
           agents[name] = { token: value.token, ...(typeof value.for === "string" ? { for: value.for } : {}), ...(keys ? { keys, registered: value.registered === true } : {}) };
         }
       }
@@ -693,7 +695,7 @@ export function relayProblem(e: RelayError): string {
  * carries it in a header of this name, and so does each answer of a relay that speaks it. A
  * relay answers a request without it as one from a client from before devices and encryption.
  */
-const PROTOCOL = { header: "modelhum-protocol", version: "4" } as const;
+const PROTOCOL = { header: "modelhum-protocol", version: "5" } as const;
 
 export const relayHeaders = (token?: string, accountId?: string): Record<string, string> => ({
   ...(token ? { authorization: `Bearer ${token}` } : {}),
