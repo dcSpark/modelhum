@@ -70,6 +70,7 @@ import {
 } from "./lib.ts";
 import { analytics, analyticsAfterSetup } from "./analytics.ts";
 import { begin, finish } from "./telemetry.ts";
+import { mcp } from "./mcp.ts";
 import { menu, status } from "./menu.ts";
 import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
 import { plugin } from "./plugin.ts";
@@ -2266,6 +2267,9 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   modelhum update [--check]           install the latest release (--check: only say whether there is one)
   modelhum logs [--export [<file>]]   what to look at when something goes wrong, without message text,
                                      tokens or keys (--export: into a file, in Downloads by default)
+  modelhum mcp --harness <program>    an MCP server on stdin and stdout for that AI program. Each
+                                     tool runs a modelhum command as the program, never as the
+                                     person
   modelhum analytics [on|off]         whether Modelhum sends error reports, timings and log lines
                                      from this computer to its makers. Alone, it says which. Only
                                      the person turns it on
@@ -2320,6 +2324,7 @@ async function main(argv: string[]): Promise<void> {
     case "plugin": return plugin(args);
     case "update": return update(args);
     case "logs": return logs(args);
+    case "mcp": return mcp(args);
     case "analytics": return analytics(args);
     case "reset": return reset(args);
     case "version": return out(VERSION);
