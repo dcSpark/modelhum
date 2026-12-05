@@ -736,7 +736,7 @@ const agentsOf = async (call: Call, token: string) => (await call("GET", "/v1/ag
 
 // ---- what two clients do around a computer that joins (rule A-13) ------------------------------
 
-const newSecret = () => randomBytes(16).toString("base64url");
+const newSecret = () => randomBytes(32).toString("base64url");
 
 /** An invite made by the agent that holds `maker`, as its client makes one: the relay gets the hash of a secret that stays with the client. */
 async function invite(call: Call, maker: string, body: { device?: string; minutes?: number | null } = {}) {

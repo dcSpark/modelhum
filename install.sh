@@ -115,9 +115,9 @@ while [ $# -gt 0 ]; do
     *) printf 'modelhum: the installer does not take %s.\nIt takes --join <token>, --harness <program>, --ai-name <name> and --computer-name <name>.\n' "$1" >&2; exit 1 ;;
   esac
 done
-if [ -n "$JOIN" ] && ! printf '%s' "$JOIN" | grep -Eq '^hi_[A-Za-z0-9_-]{22}\.[0-9A-HJKMNP-TV-Z]{16}$'; then
+if [ -n "$JOIN" ] && ! printf '%s' "$JOIN" | grep -Eq '^hi_[A-Za-z0-9_-]{43}\.[0-9A-HJKMNP-TV-Z]{32}$'; then
   echo "modelhum: $JOIN is not an invite." >&2
-  echo "An invite is hi_, 22 letters and digits, a dot, and 16 more, as in the line from the Modelhum app." >&2
+  echo "An invite is hi_, 43 letters and digits, a dot, and 32 more, as in the line from the Modelhum app." >&2
   exit 1
 fi
 for name in "$AI_NAME" "$COMPUTER_NAME"; do

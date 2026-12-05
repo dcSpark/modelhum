@@ -84,7 +84,7 @@ An agent has no keys until its machine runs a client that makes them. A message 
 ## How a message is encrypted
 
 - The version of Modelhum that sealed the message, the title, and the text are encrypted together with AES-256-GCM under a key made for that one message. The version is one line of at most 40 letters, digits, and `.`, `+`, `-`, so it cannot carry anything that a screen would show as more.
-- That key is encrypted for each of the two agents with HPKE in its base mode: ML-KEM-768, HKDF-SHA256, and AES-128-GCM, as [draft-ietf-hpke-pq](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/) gives them. The tests check the code against the test values in the draft.
+- That key is encrypted for each of the two agents with HPKE in its base mode: ML-KEM-768, HKDF-SHA256, and AES-256-GCM, as [draft-ietf-hpke-pq](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/) gives them. The draft has test values for ML-KEM-768 with AES-128-GCM and none with AES-256-GCM. The tests check the same code against those values, with only the cipher and the length of its key changed.
 - The signature is ML-DSA-65 (FIPS 204), made with fresh random bytes each time.
 
 ML-KEM and ML-DSA are for an attacker that can do what a quantum computer can do. The compiled client's runtime has neither, so they are [libcrux](https://github.com/cryspen/libcrux)'s, compiled from `client/pq` to WebAssembly by `build-pq.sh`. The tests compare each with Node's own. An agent's private key is its seed: 32 bytes to sign with, and 64 bytes to open with. The rest is in Node's own `crypto` module. The relay checks signatures with Web Crypto.

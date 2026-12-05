@@ -22,7 +22,7 @@
 // them. It keeps the new agent's token, which it issues, and reads all it carries. It cannot
 // sign with an agent's keys (P-1), make an HMAC without the secret, get the secret back from its
 // hash or from an HMAC, or find other keys with the line's FP. The model assumes those of
-// SHA-256, HMAC-SHA256 and ML-DSA-65, and of the 80 bits of FP.
+// SHA-256, HMAC-SHA256 and ML-DSA-65, and of the 160 bits of FP.
 //
 // The clients' decisions are the pure definitions below, named so that a replay test can give
 // the same inputs to the client's code and compare, as test/trust-replay.test.ts does for
@@ -81,7 +81,7 @@ module joining {
 
   // ---- the clients' decisions ----------------------------------------------------------------
 
-  // FP: the first 10 bytes of SHA-256 of the signing key followed by the box key. One number for
+  // FP: the first 20 bytes of SHA-256 of the signing key followed by the box key. One number for
   // each pair of keys, so that no other keys have the same FP.
   pure def fingerprint(k: Keys): int = k.sign * 10 + k.box
 

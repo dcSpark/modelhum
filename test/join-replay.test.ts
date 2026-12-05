@@ -332,7 +332,7 @@ function modelKeys(k: PublicKeys): Keys {
 // Each secret is 16 random bytes, made once. The model's 0, a value made without the secret, is
 // a key that the relay makes and that no line has.
 const secrets = new Map<number, string>();
-const secretOf = (n: number) => once(secrets, n, () => randomBytes(16).toString("base64url"));
+const secretOf = (n: number) => once(secrets, n, () => randomBytes(32).toString("base64url"));
 const joinId = (n: number) => `join_${String(n).padStart(26, "0")}`;
 const joinNumber = (id: string) => Number(id.slice("join_".length));
 

@@ -106,8 +106,8 @@ param(
 function Install-Modelhum([string]$Join, [string]$Harness, [string]$AiName, [string]$ComputerName) {
   $ErrorActionPreference = "Stop"
   # All are checked before anything is downloaded.
-  if ($Join -and $Join -cnotmatch "^hi_[A-Za-z0-9_-]{22}\.[0-9A-HJKMNP-TV-Z]{16}$") {
-    throw "modelhum: $Join is not an invite.`nAn invite is hi_, 22 letters and digits, a dot, and 16 more, as in the line from the Modelhum app."
+  if ($Join -and $Join -cnotmatch "^hi_[A-Za-z0-9_-]{43}\.[0-9A-HJKMNP-TV-Z]{32}$") {
+    throw "modelhum: $Join is not an invite.`nAn invite is hi_, 43 letters and digits, a dot, and 32 more, as in the line from the Modelhum app."
   }
   foreach ($name in @($AiName, $ComputerName)) {
     if ($name -and $name -cnotmatch "^[a-z0-9]([a-z0-9-]{0,22}[a-z0-9])?$") {

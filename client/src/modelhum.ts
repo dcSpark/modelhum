@@ -224,7 +224,7 @@ async function setup(args: Args): Promise<SetupOutcome> {
   if (given !== undefined && !line) {
     throw new Exit(
       EXIT.usage,
-      "--invite takes the invite from the line.\nThe invite is hi_, 22 letters and digits, a dot, and 16 more.\n\nThe Modelhum app gives the line under Add an AI.\nOn a machine that is set up, you can also run:\n  modelhum agents invite",
+      "--invite takes the invite from the line.\nThe invite is hi_, 43 letters and digits, a dot, and 32 more.\n\nThe Modelhum app gives the line under Add an AI.\nOn a machine that is set up, you can also run:\n  modelhum agents invite",
     );
   }
   if (line && email) throw new Exit(EXIT.usage, "--invite takes no --email.\nThe line says whose computer this becomes.");

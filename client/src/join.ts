@@ -8,7 +8,7 @@
 //
 //   TOKEN = hi_<SECRET>.<FP>
 //
-// SECRET is 16 random bytes that the inviting machine made, in base64url. The relay knows only
+// SECRET is 32 random bytes that the inviting machine made, in base64url. The relay knows only
 // INVITE, the SHA-256 of those bytes, so the secret never reaches it. FP is the fingerprint of
 // the inviting agent's two public keys. The joining computer proves to the inviting machine
 // that it holds the line with an HMAC of its request under SECRET, and the inviting machine
@@ -25,8 +25,15 @@ const raw = (text: string) => Buffer.from(text, "base64url");
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
-/** The token in the line: hi_, 22 characters of base64url, a dot, and 16 of Crockford base32. */
-export const TOKEN = /^hi_([A-Za-z0-9_-]{22})\.([0-9A-HJKMNP-TV-Z]{16})$/;
+/** The token in the line: hi_, the 32 bytes of the secret in base64url, a dot, and the 20 bytes of the fingerprint in Crockford base32. */
+export const TOKEN = /^hi_([A-Za-z0-9_-]{43})\.([0-9A-HJKMNP-TV-Z]{32})$/;
+
+/**
+ * The sizes of the secret and of the fingerprint. An attacker that searches as a quantum computer
+ * does has half of these bits against it, so each is two times the strength that it must have.
+ */
+export const SECRET_BYTES = 32;
+const FINGERPRINT_BYTES = 20;
 
 /** What a line holds: the secret, the fingerprint of the inviting agent's keys, and the invite's id on the relay. */
 export interface Line {
@@ -41,7 +48,7 @@ export const inviteId = (secret: string): string => createHash("sha256").update(
 /** A token as the person pasted it, or null when it is not one. */
 export function parseToken(text: string): Line | null {
   const m = TOKEN.exec(text.trim());
-  if (!m || raw(m[1]!).length !== 16) return null;
+  if (!m || raw(m[1]!).length !== SECRET_BYTES) return null;
   return { secret: m[1]!, fingerprint: m[2]!, invite: inviteId(m[1]!) };
 }
 
@@ -64,10 +71,10 @@ function base32(bytes: Uint8Array): string {
 }
 
 /**
- * FP, the fingerprint of an agent's two public keys: the first 10 bytes of SHA-256 of the raw
+ * FP, the fingerprint of an agent's two public keys: the first 20 bytes of SHA-256 of the raw
  * sign key followed by the raw box key, in Crockford base32. One fingerprint covers both keys.
  */
-export const fingerprint = (keys: PublicKeys): string => base32(createHash("sha256").update(raw(keys.sign)).update(raw(keys.box)).digest().subarray(0, 10));
+export const fingerprint = (keys: PublicKeys): string => base32(createHash("sha256").update(raw(keys.sign)).update(raw(keys.box)).digest().subarray(0, FINGERPRINT_BYTES));
 
 // ---- the request ---------------------------------------------------------------------------
 

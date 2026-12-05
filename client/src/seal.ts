@@ -1,8 +1,8 @@
 //   - The title and text, and the version of Modelhum that sealed them, are encrypted with
 //     AES-256-GCM under a key made for that one message.
 //   - That key is encrypted for each of the two agents with HPKE in its base mode, with
-//     ML-KEM-768, HKDF-SHA256, and AES-128-GCM (draft-ietf-hpke-pq). The tests check it against
-//     the draft's values.
+//     ML-KEM-768, HKDF-SHA256, and AES-256-GCM (draft-ietf-hpke-pq). The draft has test values
+//     for this KEM with AES-128-GCM only, and the tests check the same code against those.
 //   - The signature is ML-DSA-65 (FIPS 204).
 //
 // ML-KEM and ML-DSA are for an attacker that can do what a quantum computer can do. They are
@@ -68,16 +68,34 @@ export const isPublicKeys = (value: unknown): value is PublicKeys => {
   return isSignKey(keys?.sign) && isBoxKey(keys.box);
 };
 
+/**
+ * A key code is 40 digits, about 133 bits. An attacker that searches as a quantum computer does
+ * has half of these bits against it when it looks for other keys with the same code.
+ */
+const KEY_CODE_GROUPS = 10;
+
 export function keyCode(keys: PublicKeys): string {
   const digest = createHash("sha256").update("modelhum key code v2\n").update(raw(keys.sign)).update(raw(keys.box)).digest();
   const groups: string[] = [];
-  for (let i = 0; i < 5; i++) groups.push(String(digest.readUInt16BE(i * 2) % 10000).padStart(4, "0"));
+  for (let i = 0; i < KEY_CODE_GROUPS; i++) groups.push(String(digest.readUInt16BE(i * 2) % 10000).padStart(4, "0"));
   return groups.join(" ");
 }
 
 const u16 = (n: number) => Buffer.from([n >> 8, n & 0xff]);
-// ML-KEM-768, HKDF-SHA256, AES-128-GCM.
-const HPKE_SUITE = Buffer.concat([Buffer.from("HPKE"), u16(0x0041), u16(0x0001), u16(0x0001)]);
+
+/** An AEAD of HPKE, by its number in RFC 9180, section 7.3. */
+export interface HpkeAead {
+  id: number;
+  cipher: "aes-128-gcm" | "aes-256-gcm";
+  keyBytes: number;
+}
+
+const AES_256_GCM: HpkeAead = { id: 0x0002, cipher: "aes-256-gcm", keyBytes: 32 };
+/** Only for the test of the draft's values. Modelhum encrypts with AES_256_GCM. */
+export const AES_128_GCM: HpkeAead = { id: 0x0001, cipher: "aes-128-gcm", keyBytes: 16 };
+
+/** ML-KEM-768 (0x0041), HKDF-SHA256 (0x0001), and the AEAD. */
+const suiteOf = (aead: HpkeAead) => Buffer.concat([Buffer.from("HPKE"), u16(0x0041), u16(0x0001), u16(aead.id)]);
 const VERSION = Buffer.from("HPKE-v1");
 const NONE = Buffer.alloc(0);
 
@@ -97,19 +115,20 @@ function labeledExpand(suite: Buffer, prk: Uint8Array, label: string, info: Uint
   return Buffer.concat(blocks).subarray(0, length);
 }
 
-function keySchedule(shared: Uint8Array, info: Uint8Array): { key: Buffer; nonce: Buffer } {
-  const context = Buffer.concat([Buffer.from([0]), labeledExtract(HPKE_SUITE, NONE, "psk_id_hash", NONE), labeledExtract(HPKE_SUITE, NONE, "info_hash", info)]);
-  const secret = labeledExtract(HPKE_SUITE, shared, "secret", NONE);
-  return { key: labeledExpand(HPKE_SUITE, secret, "key", context, 16), nonce: labeledExpand(HPKE_SUITE, secret, "base_nonce", context, 12) };
+function keySchedule(shared: Uint8Array, info: Uint8Array, aead: HpkeAead): { key: Buffer; nonce: Buffer } {
+  const suite = suiteOf(aead);
+  const context = Buffer.concat([Buffer.from([0]), labeledExtract(suite, NONE, "psk_id_hash", NONE), labeledExtract(suite, NONE, "info_hash", info)]);
+  const secret = labeledExtract(suite, shared, "secret", NONE);
+  return { key: labeledExpand(suite, secret, "key", context, aead.keyBytes), nonce: labeledExpand(suite, secret, "base_nonce", context, 12) };
 }
 
-function aead(algorithm: "aes-128-gcm" | "aes-256-gcm", key: Uint8Array, nonce: Uint8Array, aad: Uint8Array, plain: Uint8Array): Buffer {
+function encrypt(algorithm: "aes-128-gcm" | "aes-256-gcm", key: Uint8Array, nonce: Uint8Array, aad: Uint8Array, plain: Uint8Array): Buffer {
   const cipher = createCipheriv(algorithm, key, nonce);
   cipher.setAAD(aad);
   return Buffer.concat([cipher.update(plain), cipher.final(), cipher.getAuthTag()]);
 }
 
-function unaead(algorithm: "aes-128-gcm" | "aes-256-gcm", key: Uint8Array, nonce: Uint8Array, aad: Uint8Array, sealed: Uint8Array): Buffer {
+function decrypt(algorithm: "aes-128-gcm" | "aes-256-gcm", key: Uint8Array, nonce: Uint8Array, aad: Uint8Array, sealed: Uint8Array): Buffer {
   if (sealed.length < 16) throw new SealError("it is too short to be encrypted text");
   const decipher = createDecipheriv(algorithm, key, nonce);
   decipher.setAAD(aad);
@@ -121,8 +140,8 @@ function unaead(algorithm: "aes-128-gcm" | "aes-256-gcm", key: Uint8Array, nonce
   }
 }
 
-/** `plain` for the holder of the box key `recipient`: the ML-KEM ciphertext, then the encrypted text. `random` is for the tests. */
-export function hpkeSeal(recipient: Uint8Array, info: Uint8Array, aad: Uint8Array, plain: Uint8Array, random?: Uint8Array): Buffer {
+/** `plain` for the holder of the box key `recipient`: the ML-KEM ciphertext, then the encrypted text. `random` and `aead` are for the tests. */
+export function hpkeSeal(recipient: Uint8Array, info: Uint8Array, aad: Uint8Array, plain: Uint8Array, random?: Uint8Array, aead: HpkeAead = AES_256_GCM): Buffer {
   let made: { ciphertext: Buffer; shared: Buffer };
   try {
     made = kemEncapsulate(recipient, random);
@@ -130,15 +149,15 @@ export function hpkeSeal(recipient: Uint8Array, info: Uint8Array, aad: Uint8Arra
     if (e instanceof PqError) throw new SealError("a recipient box key is not a key");
     throw e;
   }
-  const { key, nonce } = keySchedule(made.shared, info);
-  return Buffer.concat([made.ciphertext, aead("aes-128-gcm", key, nonce, aad, plain)]);
+  const { key, nonce } = keySchedule(made.shared, info, aead);
+  return Buffer.concat([made.ciphertext, encrypt(aead.cipher, key, nonce, aad, plain)]);
 }
 
-export function hpkeOpen(recipient: KeyPair, info: Uint8Array, aad: Uint8Array, sealed: Uint8Array): Buffer {
+export function hpkeOpen(recipient: KeyPair, info: Uint8Array, aad: Uint8Array, sealed: Uint8Array, aead: HpkeAead = AES_256_GCM): Buffer {
   if (sealed.length < PQ_BYTES.kemCiphertext) throw new SealError("it is too short to be an encrypted key");
   if (!isBoxSeed(recipient.private)) throw new SealError("a private box key is not a key");
-  const { key, nonce } = keySchedule(kemDecapsulate(raw(recipient.private), sealed.subarray(0, PQ_BYTES.kemCiphertext)), info);
-  return unaead("aes-128-gcm", key, nonce, aad, sealed.subarray(PQ_BYTES.kemCiphertext));
+  const { key, nonce } = keySchedule(kemDecapsulate(raw(recipient.private), sealed.subarray(0, PQ_BYTES.kemCiphertext)), info, aead);
+  return decrypt(aead.cipher, key, nonce, aad, sealed.subarray(PQ_BYTES.kemCiphertext));
 }
 
 /** Whether `signature` is the ML-DSA-65 signature of `data` by the holder of the sign key `signer`, each in base64url. */
@@ -258,7 +277,7 @@ export function sealMessage(content: Content, envelope: Envelope, sender: AgentK
   const unsigned = {
     v: 4 as const,
     nonce: b64(nonce),
-    text: b64(aead("aes-256-gcm", key, nonce, aad, Buffer.from(`${client}\n${content.title}\n${content.body}`, "utf8"))),
+    text: b64(encrypt("aes-256-gcm", key, nonce, aad, Buffer.from(`${client}\n${content.title}\n${content.body}`, "utf8"))),
     keyTo: b64(hpkeSeal(raw(recipientBox), KEY_INFO, aad, key)),
     keyFrom: b64(hpkeSeal(raw(sender.box.public), KEY_INFO, aad, key)),
   };
@@ -281,7 +300,7 @@ export function openMessage(sealed: Sealed, envelope: Envelope, senderSign: stri
   const key = hpkeOpen(reader, KEY_INFO, aad, raw(as === "to" ? sealed.keyTo : sealed.keyFrom));
   const nonce = raw(sealed.nonce);
   if (nonce.length !== 12) throw new SealError("it does not open with this key");
-  const plain = unaead("aes-256-gcm", key, nonce, aad, raw(sealed.text)).toString("utf8");
+  const plain = decrypt("aes-256-gcm", key, nonce, aad, raw(sealed.text)).toString("utf8");
   const [client = "", title, ...body] = plain.split("\n");
   if (!CLIENT.test(client) || title === undefined) throw new SealError("it does not hold a version of Modelhum, a title and a text");
   return { content: { title, body: body.join("\n") }, client };
@@ -380,7 +399,7 @@ export function sealRoomMessage(payload: RoomPayload, envelope: RoomEnvelope, se
   const unsigned = {
     v: 5 as const,
     nonce: b64(nonce),
-    text: b64(aead("aes-256-gcm", key, nonce, aad, Buffer.from(JSON.stringify(clean), "utf8"))),
+    text: b64(encrypt("aes-256-gcm", key, nonce, aad, Buffer.from(JSON.stringify(clean), "utf8"))),
     keys: boxes
       .map((box) => ({ box: keyHash(box), wrapped: b64(hpkeSeal(raw(box), KEY_INFO, aad, key)) }))
       .sort((a, b) => (a.box < b.box ? -1 : 1)),
@@ -423,7 +442,7 @@ export function openRoomMessage(sealed: SealedV5, envelope: RoomEnvelope, sender
   if (key.length !== 32) throw new SealError("it does not open with this key");
   const nonce = raw(sealed.nonce);
   if (nonce.length !== 12) throw new SealError("it does not open with this key");
-  const plain = unaead("aes-256-gcm", key, nonce, aad, raw(sealed.text)).toString("utf8");
+  const plain = decrypt("aes-256-gcm", key, nonce, aad, raw(sealed.text)).toString("utf8");
   let parsed: unknown;
   try {
     parsed = JSON.parse(plain);

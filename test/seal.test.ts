@@ -3,18 +3,24 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { BODY_BYTES, TITLE_CHARS } from "../client/src/lib.ts";
 import { LIMITS } from "../relay/src/core.ts";
-import { hpkeOpen, hpkeSeal, isSealed, keyCode, keyHash, newAgentKeys, newId, openMessage, publicKeysOf, sealMessage, SealError, signStatement, statementHolds, type Envelope, type Sealed } from "../client/src/seal.ts";
+import { AES_128_GCM, hpkeOpen, hpkeSeal, isSealed, keyCode, keyHash, newAgentKeys, newId, openMessage, publicKeysOf, sealMessage, SealError, signStatement, statementHolds, type Envelope, type Sealed } from "../client/src/seal.ts";
 
 const hex = (text: string) => Buffer.from(text, "hex");
 
-test("the key exchange gives the values of the HPKE draft for ML-KEM-768", () => {
+test("the key exchange gives the values of the HPKE draft for ML-KEM-768, which the draft has with AES-128-GCM", () => {
   const v = JSON.parse(readFileSync(new URL("./hpke-pq-vector.json", import.meta.url), "utf8")) as Record<string, string>;
   const recipient = { public: hex(v.pkRm!).toString("base64url"), private: hex(v.skRm!).toString("base64url") };
 
-  const sealed = hpkeSeal(hex(v.pkRm!), hex(v.info!), hex(v.aad!), hex(v.pt!), hex(v.ikmE!));
+  const sealed = hpkeSeal(hex(v.pkRm!), hex(v.info!), hex(v.aad!), hex(v.pt!), hex(v.ikmE!), AES_128_GCM);
   assert.equal(sealed.subarray(0, 1088).toString("hex"), v.enc, "the ML-KEM ciphertext");
   assert.equal(sealed.subarray(1088).toString("hex"), v.ct, "the encrypted text");
-  assert.deepEqual(hpkeOpen(recipient, hex(v.info!), hex(v.aad!), sealed), hex(v.pt!));
+  assert.deepEqual(hpkeOpen(recipient, hex(v.info!), hex(v.aad!), sealed, AES_128_GCM), hex(v.pt!));
+
+  const used = hpkeSeal(hex(v.pkRm!), hex(v.info!), hex(v.aad!), hex(v.pt!), hex(v.ikmE!));
+  assert.equal(used.subarray(0, 1088).toString("hex"), v.enc, "Modelhum's own suite has the same ML-KEM ciphertext");
+  assert.notEqual(used.subarray(1088).toString("hex"), v.ct, "and another key, because the suite is in the key's derivation");
+  assert.deepEqual(hpkeOpen(recipient, hex(v.info!), hex(v.aad!), used), hex(v.pt!));
+  assert.throws(() => hpkeOpen(recipient, hex(v.info!), hex(v.aad!), used, AES_128_GCM), SealError);
 });
 
 const ana = newAgentKeys();
@@ -118,7 +124,7 @@ test("P-6: a message signed with other keys than the reader remembers for the se
 });
 
 test("P-10: the code for an agent's keys is the same on both machines and differs between agents", () => {
-  assert.match(keyCode(publicKeysOf(ana)), /^\d{4}( \d{4}){4}$/);
+  assert.match(keyCode(publicKeysOf(ana)), /^\d{4}( \d{4}){9}$/);
   assert.equal(keyCode(publicKeysOf(ana)), keyCode(JSON.parse(JSON.stringify(publicKeysOf(ana)))));
   assert.notEqual(keyCode(publicKeysOf(ana)), keyCode(publicKeysOf(bob)));
   assert.notEqual(keyCode(publicKeysOf(ana)), keyCode({ sign: ana.sign.public, box: eve.box.public }), "a swapped encryption key changes the code");
