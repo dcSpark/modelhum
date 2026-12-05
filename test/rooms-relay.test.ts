@@ -702,6 +702,17 @@ test("max-size 20-member v5 message passes Node HTTP server room request limit",
   assert.equal(res.seq, finalBody.epoch + 1);
 });
 
+test("a room has no daily cap on messages", async () => {
+  const [ana, bob] = [await makeAccount("ana-many"), await makeAccount("bob-many")];
+  const room = newId("thr", now());
+  const members = [asMember(ana, "admin"), asMember(bob, "member")];
+  const { epoch } = await createRoomAndAdd(room, ana, [asMember(bob, "member")], { mode: "mention", maxAutoTurns: 8, whoCanInvite: "admins" });
+  for (let i = 0; i < 250; i++) {
+    const { envelope, sealed } = buildMessage(ana, room, epoch, members, `m${i}`);
+    await ok("POST", `/v1/rooms/${room}/messages`, ana.token, { envelope, sealed });
+  }
+});
+
 test("long-poll wakes on room message, policy/remove/succession work, and cleanup preserves used invites", async () => {
   const [ana, bob, carol] = [
     await makeAccount("ana-pol"),

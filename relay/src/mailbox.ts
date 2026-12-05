@@ -566,9 +566,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     const toKeys = keysOf(agent);
     if (!toKeys) return noKeys(to, agent);
     if (!keysOf(me.agent)) return new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet, which modelhum does once it is up to date. Run: modelhum update");
-    if (envelope.toBox !== toKeys.box) return keysChanged(envelope.to);
-    const recent = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE owner = ? AND from_account = ? AND created_at > ?", me.account.id, me.account.id, now() - DAY)[0]?.n ?? 0;
-    return recent >= LIMITS.messagesPerDay ? new HttpError(429, "rate_limited", "too many messages today") : null;
+    return envelope.toBox !== toKeys.box ? keysChanged(envelope.to) : null;
   }
 
   /**

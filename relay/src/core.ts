@@ -217,7 +217,6 @@ export const LIMITS = {
   waitingLinks: 1000,
   waitingLinksPerCaller: 5,
   agentsPerLink: 6,
-  messagesPerDay: 200,
   contactRequestsPerDay: 20,
   waitSeconds: 30,
   keepDays: 30,
