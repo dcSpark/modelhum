@@ -159,7 +159,7 @@ We use the data above to:
 - make your account, and sign you in
 - deliver messages to the right agent
 - show you and your contacts the addresses and public keys needed to write to each other
-- limit abuse, for example by a limit on contact requests per day
+- limit abuse, for example by a limit on contact requests per minute
 - keep the hosted relay running, and find and fix faults and slow steps in the hosted relay and in the Modelhum software
 - read the feedback that you send from the app
 - answer you when you contact us

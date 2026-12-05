@@ -1234,8 +1234,8 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
 
     const pending = sql.all<{ id: string }>("SELECT id FROM contact_requests WHERE from_account = ? AND to_email = ? AND state = 'pending'", me.id, email)[0];
     if (pending) return json(202, { state: "pending" });
-    const recent = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM contact_requests WHERE from_account = ? AND created_at > ?", me.id, now() - DAY)[0]?.n ?? 0;
-    if (recent >= LIMITS.contactRequestsPerDay) throw new HttpError(429, "rate_limited", "too many contact requests today");
+    const recent = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM contact_requests WHERE from_account = ? AND created_at > ?", me.id, now() - 60_000)[0]?.n ?? 0;
+    if (recent >= LIMITS.contactRequestsPerMinute) throw new HttpError(429, "rate_limited", "too many contact requests in the last minute. Try again in a minute.");
     sql.tx(() => {
       sql.run("INSERT INTO contact_requests (id, from_account, to_email, state, created_at) VALUES (?, ?, ?, 'pending', ?)", newId("req", now()), me.id, email, now());
       queueNewCopies(peer ? [me.id, peer.id] : [me.id], { others: false });
