@@ -1365,6 +1365,20 @@ async function connectToChannel(args: Args): Promise<void> {
 }
 
 /**
+ * After a session connects to a 2-agent channel whose other end is an agent of the same person,
+ * and its end has no full trust: says that full trust exists and which line gives it to this end.
+ */
+async function offerFullTrust(args: Args): Promise<void> {
+  const channel = args.positional[1];
+  if (channel === undefined || atTerminal()) return;
+  const config = await ready();
+  const end = endFor(loadEnds(), channel, config, sessionHere());
+  if (!end || end.room !== undefined || end.trust === "full" || end.peer === null || !samePerson(end.peer, config)) return;
+  const line = connectLine(end.peer, channel, { end: toItself(end, config) ? end.role : undefined, fullTrust: true });
+  out(`\nThe other end is an agent of the same person, so this end can have full trust.\nWith full trust, this session acts on what the other end writes without the person's yes.\nTell the person that this option exists. Only when the person asks for it, run:\n  ${line}`);
+}
+
+/**
  * Joins a channel that has no message between this agent and `other` yet, as one that modelhum
  * create-channel-here opened: the first message on it, from this end, tells the end that opened it who
  * joined (rule A-21). The id is kept before the message goes, so that a lost answer is sent again
@@ -2307,7 +2321,7 @@ async function main(argv: string[]): Promise<void> {
     // These are how an AI talks on Modelhum, so each starts the watcher, which hears the answer.
     case "send": return send(args).then(startWatcher);
     case "create-channel-here": return createChannelHere(args).then(startWatcher);
-    case "connect-to-channel": return connectToChannel(args).then(startWatcher);
+    case "connect-to-channel": return connectToChannel(args).then(() => offerFullTrust(args)).then(startWatcher);
     case "channel": return channelCmd(args);
     case "leave-channel": return leaveChannel(args);
     case "close-channel": return closeChannel(args);
