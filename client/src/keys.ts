@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { api, Exit, EXIT, FULL_ADDRESS, fullAddress, home, loadStored, locked, RelayError, writeAtomic, type Config, type MessageInfo, type Stored } from "./lib.ts";
-import { AT, isKey, isPublicKeys, isSealed, isStatement, publicKeysOf, type Envelope, type PublicKeys } from "./seal.ts";
+import { AT, isBoxKey, isPublicKeys, isSealed, isStatement, publicKeysOf, type Envelope, type PublicKeys } from "./seal.ts";
 import { decideOpen, sameKeys, type KeyAnswer, type OpenDecision, type Pin, type Pins, type Received, type RelaySays } from "./trust.ts";
 
 const pinsFile = () => join(home(), "keys.json");
@@ -131,7 +131,7 @@ function envelopeOf(raw: unknown): Envelope | null {
     typeof e.thread === "string" && THREAD_ID.test(e.thread) &&
     typeof e.from === "string" && FULL_ADDRESS.test(e.from) &&
     typeof e.to === "string" && FULL_ADDRESS.test(e.to) &&
-    isKey(e.toBox) &&
+    isBoxKey(e.toBox) &&
     (e.re === null || (typeof e.re === "string" && MESSAGE_ID.test(e.re))) &&
     typeof e.at === "string" && AT.test(e.at);
   return fits ? { id: e.id!, thread: e.thread!, from: e.from!, to: e.to!, toBox: e.toBox!, re: e.re!, at: e.at! } : null;

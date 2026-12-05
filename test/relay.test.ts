@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { MessageInfo, Party } from "../client/src/lib.ts";
 import { atOf, newAgentKeys, newId, openMessage, publicKeysOf, registration, sealMessage, SealError, signStatement, statementHolds, type AgentKeys, type Content, type Envelope, type PublicKeys, type Sealed, type Statement } from "../client/src/seal.ts";
 import { statementFor, checkApproval, fingerprint, inviteId, checkProof, proofOf, signApproval, type JoinRequest, type KnownAgent, type WaitingJoin } from "../client/src/join.ts";
-import { CALL_DEADLINE_MS, CLEANUP_INTERVAL_MS, LIMITS, type Copy, type Mailboxes, type RelayOptions } from "../relay/src/core.ts";
+import { CALL_DEADLINE_MS, CLEANUP_INTERVAL_MS, KEY_BYTES, LIMITS, type Copy, type Mailboxes, type RelayOptions } from "../relay/src/core.ts";
 import { createEdge } from "../relay/src/edge.ts";
 import { localRelay, serve, sqliteSql } from "../relay/src/node.ts";
 import { createParts } from "../relay/src/parts.ts";
@@ -1076,7 +1076,7 @@ test("A-13: the maker declines a request, cancelling the invite or removing its 
   const asked = await askToJoin(call, made.secret, { device: "laptop" });
   assert.deepEqual((await call("POST", "/v1/joins/decline", { token: claude, body: { id: asked.id } })).body, { state: "declined" });
   assert.equal((await call("POST", "/v1/joins/decline", { token: claude, body: { id: asked.id } })).body.error, "answered");
-  assert.equal((await call("POST", "/v1/joins/approve", { token: claude, body: { id: asked.id, statement: "{}", signature: "A".repeat(86) } })).body.error, "answered");
+  assert.equal((await call("POST", "/v1/joins/approve", { token: claude, body: { id: asked.id, statement: "{}", signature: "A".repeat(4412) } })).body.error, "answered");
   assert.deepEqual((await asked.poll()).body, { state: "declined" });
   assert.equal((await asked.poll()).body.error, "no_such_join");
 
@@ -3291,7 +3291,7 @@ test("S-8: the reader's refusals of a thread still come before the sender's refu
   await call("POST", "/v1/contacts", { token: bob, body: { email: "carol@acme.test" } });
   await call("POST", "/v1/contacts/accept", { token: carol, body: { email: "bob@acme.test" } });
   assert.equal((await call("POST", "/v1/agents", { token: bob, body: { device: "studio", agent: "grok", machine: machineOf("studio") } })).status, 201);
-  const otherBox = randomBytes(32).toString("base64url");
+  const otherBox = randomBytes(KEY_BYTES.box).toString("base64url");
   const post = async (to: string, toBox: string, thread?: string, channel?: string) => {
     const body = JSON.parse(messageBody(`${ANA}/studio/main`, to, toBox, randomBytes(64).toString("base64url"), null, thread).json) as Fields;
     const answer = await call("POST", "/v1/messages", { token: ana, body: { ...body, ...(channel ? { channel } : {}) } });

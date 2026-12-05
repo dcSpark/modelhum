@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { approvable, checkApproval, fingerprint, inviteId, listedAgents, pinsOf, proofOf, requestOf, shows, signApproval, statementFor, tokenOf, verify, type JoinRequest, type KnownAgent, type Line, type WaitingJoin } from "./join.ts";
 import { updatePins } from "./keys.ts";
 import { AGENT_NAME, api, enroll, Exit, EXIT, home, identities, identity, locked, newMachineId, NEXT, out, RelayError, throughOutages, who, whoAmI, writeAtomic, type Config, type Machine } from "./lib.ts";
-import { atOf, isKey, isPublicKeys, keyCode, newAgentKeys, publicKeysOf, type AgentKeys } from "./seal.ts";
+import { atOf, isBoxKey, isSignKey, isPublicKeys, keyCode, newAgentKeys, publicKeysOf, type AgentKeys } from "./seal.ts";
 
 // ---- invites.json, on the machine that makes invites ---------------------------------------
 
@@ -245,8 +245,8 @@ function pending(): Pending | null {
   try {
     const p = JSON.parse(readFileSync(pendingPath(), "utf8")) as Partial<Pending>;
     const text = (v: unknown): v is string => typeof v === "string" && v !== "";
-    const pair = (v: unknown) => isKey((v as { public?: unknown } | null)?.public) && typeof (v as { private?: unknown }).private === "string";
-    if (text(p.relay) && text(p.invite) && text(p.fingerprint) && text(p.machine) && text(p.device) && text(p.agent) && (p.program === null || text(p.program)) && pair(p.keys?.sign) && pair(p.keys?.box) && (p.join === null || text(p.join)) && (p.email === null || text(p.email))) {
+    const pair = (v: unknown, isPublic: (key: unknown) => boolean) => isPublic((v as { public?: unknown } | null)?.public) && typeof (v as { private?: unknown }).private === "string";
+    if (text(p.relay) && text(p.invite) && text(p.fingerprint) && text(p.machine) && text(p.device) && text(p.agent) && (p.program === null || text(p.program)) && pair(p.keys?.sign, isSignKey) && pair(p.keys?.box, isBoxKey) && (p.join === null || text(p.join)) && (p.email === null || text(p.email))) {
       return p as Pending;
     }
   } catch {

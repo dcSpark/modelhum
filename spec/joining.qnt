@@ -22,7 +22,7 @@
 // them. It keeps the new agent's token, which it issues, and reads all it carries. It cannot
 // sign with an agent's keys (P-1), make an HMAC without the secret, get the secret back from its
 // hash or from an HMAC, or find other keys with the line's FP. The model assumes those of
-// SHA-256, HMAC-SHA256 and Ed25519, and of the 80 bits of FP.
+// SHA-256, HMAC-SHA256 and ML-DSA-65, and of the 80 bits of FP.
 //
 // The clients' decisions are the pure definitions below, named so that a replay test can give
 // the same inputs to the client's code and compare, as test/trust-replay.test.ts does for

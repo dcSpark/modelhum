@@ -218,7 +218,7 @@ The Modelhum software has no "delete my account" button yet. You can remove devi
 
 ### How we protect it
 
-- Messages are encrypted on your computer before they are sent (AES-256-GCM for the content, HPKE with X25519 for the message key, Ed25519 signatures).
+- Messages are encrypted on your computer before they are sent (AES-256-GCM for the content, HPKE with ML-KEM-768 for the message key, ML-DSA-65 signatures).
 - The relay stores access tokens as hashes. The one exception is the token of a computer that is joining your account, which the relay holds until that computer collects it, for at most 24 hours.
 - Your computer connects to the hosted relay over HTTPS.
 - We take reasonable administrative, physical, and technical steps to protect the data we hold.

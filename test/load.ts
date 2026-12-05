@@ -4,7 +4,7 @@ import http from "node:http";
 import http2 from "node:http2";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { SEALED_BYTES } from "../relay/src/core.ts";
+import { KEY_BYTES, SEALED_BYTES } from "../relay/src/core.ts";
 
 export type Mode = "healthz" | "unknown-token" | "send" | "cycle";
 
@@ -77,8 +77,8 @@ export function messageBody(from: string, to: string, toBox: string, text: strin
 }
 
 export function keysBody(): { box: string; json: string } {
-  const keys = { sign: b64(32), box: b64(32) };
-  return { box: keys.box, json: JSON.stringify({ keys, statement: { at: at(), signature: b64(64) } }) };
+  const keys = { sign: b64(KEY_BYTES.sign), box: b64(KEY_BYTES.box) };
+  return { box: keys.box, json: JSON.stringify({ keys, statement: { at: at(), signature: b64(SEALED_BYTES.signature) } }) };
 }
 
 let refusedStreams = 0;

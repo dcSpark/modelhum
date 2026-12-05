@@ -26,7 +26,7 @@ import {
   type RoomPolicy,
 } from "../client/src/rooms.ts";
 import {
-  ed25519Verifies,
+  signatureHolds,
   idTime,
   invitePublicOf,
   isSealedV5,
@@ -94,14 +94,14 @@ test("newId supports rjn prefix and encodes timestamp recoverable by idTime", ()
   assert.equal(idTime(id), ts);
 });
 
-test("ephemeral Ed25519 invite keys derive matching public key and sign/verify data", () => {
+test("ephemeral invite keys derive matching public key and sign/verify data", () => {
   const inv = newInviteKey();
   assert.equal(invitePublicOf(inv.seed), inv.public);
   const data = Buffer.from("invite payload", "utf8");
   const sig = signWithSeed(inv.seed, data);
-  assert.equal(ed25519Verifies(inv.public, data, sig), true);
-  assert.equal(ed25519Verifies(inv.public, Buffer.from("tampered", "utf8"), sig), false);
-  assert.equal(ed25519Verifies(newInviteKey().public, data, sig), false);
+  assert.equal(signatureHolds(inv.public, data, sig), true);
+  assert.equal(signatureHolds(inv.public, Buffer.from("tampered", "utf8"), sig), false);
+  assert.equal(signatureHolds(newInviteKey().public, data, sig), false);
 
   for (const bad of ["", "short", "!".repeat(43), "A".repeat(42), "A".repeat(44)]) {
     assert.throws(() => invitePublicOf(bad), SealError, `invitePublicOf(${JSON.stringify(bad)})`);

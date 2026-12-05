@@ -73,7 +73,7 @@ import { mask, scanHidden, scanSecrets, type Finding } from "./scan.ts";
 import {
   atOf,
   invitePublicOf,
-  isKey,
+  isDigest,
   isSealedV5,
   keyCode,
   newId,
@@ -251,7 +251,7 @@ function isWatermark(raw: unknown): raw is RoomWatermarkData {
   const w = raw as Partial<RoomWatermarkData>;
   if (
     typeof w.epoch !== "number" || !Number.isInteger(w.epoch) || w.epoch < 0 ||
-    !(w.epochHash === null || isKey(w.epochHash)) ||
+    !(w.epochHash === null || isDigest(w.epochHash)) ||
     typeof w.lastSeq !== "number" || !Number.isInteger(w.lastSeq) || w.lastSeq < 0 ||
     typeof w.epochAtLastSeq !== "number" || !Number.isInteger(w.epochAtLastSeq) || w.epochAtLastSeq < 0 ||
     typeof w.epochSeqs !== "object" || w.epochSeqs === null || Array.isArray(w.epochSeqs)

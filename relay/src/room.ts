@@ -1,7 +1,7 @@
 import {
-  base64urlBytes, canonicalJson, DAY, HttpError, internalError, json, LIMITS, parseAddress, parseRoomRoute, pathOf, readJson, replyOf,
+  base64urlBytes, canonicalJson, DAY, HttpError, internalError, json, KEY_BYTES, LIMITS, parseAddress, parseRoomRoute, pathOf, readJson, replyOf,
   ROOM_JOIN_ID, roomEnvelopeIn, sealedV5In, sha256Base64Url, signedRoomInviteIn, signedRoomJoinRequestIn, signedRoomMembershipIn,
-  verifyEd25519,
+  signatureHolds,
   type AccountId, type Mailboxes, type Room, type RoomCaller, type RoomDirectory, type RoomEnvelope, type RoomEventWire, type RoomJoinView,
   type RoomMemberWire, type RoomPolicyWire, type RoomMembershipBodyWire, type RoomStore, type SealedV5, type SignedRoomInviteWire,
   type SignedRoomJoinRequestWire, type SignedRoomMembershipWire, type Sql,
@@ -185,7 +185,7 @@ async function verifyInviteIssuer(grant: SignedRoomInviteWire, membership: RoomM
   } else if (!isAdmin && b.role !== "member") {
     throw new HttpError(403, "not_room_admin", "non-admins can only invite with role member");
   }
-  if (!(await verifyEd25519(b.bySign, utf8(canonicalJson(b)), grant.signature))) {
+  if (!(await signatureHolds(b.bySign, utf8(canonicalJson(b)), grant.signature))) {
     throw new HttpError(403, "bad_signature", "invalid invite signature");
   }
 }
@@ -350,7 +350,7 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
     );
     if (!creatorIsAdmin) throw new HttpError(403, "not_room_admin", "creator must be an admin member");
 
-    if (!(await verifyEd25519(b.actorSign, utf8(canonicalJson(b)), membership.signature))) {
+    if (!(await signatureHolds(b.actorSign, utf8(canonicalJson(b)), membership.signature))) {
       throw new HttpError(403, "bad_signature", "invalid membership signature");
     }
 
@@ -477,7 +477,7 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
     let presentedInvite: string | null = null;
     if (!isMember) {
       if (inviteParam === null) throw new HttpError(403, "not_room_member", "you are not a member of this room");
-      if (base64urlBytes(inviteParam) !== 32) throw new HttpError(403, "bad_invite", "invalid invite key");
+      if (base64urlBytes(inviteParam) !== KEY_BYTES.sign) throw new HttpError(403, "bad_invite", "invalid invite key");
       const active = sql.all<InviteRow>(
         "SELECT invite_pub, grant_json, auto_email, role, max_uses, uses, expires_at FROM room_invites WHERE room = ? AND invite_pub = ? AND expires_at > ? AND uses < max_uses",
         roomId, inviteParam, t,
@@ -620,7 +620,7 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
     }
 
     const bodyBytes = utf8(canonicalJson(b));
-    if (!(await verifyEd25519(b.actorSign, bodyBytes, membership.signature))) {
+    if (!(await signatureHolds(b.actorSign, bodyBytes, membership.signature))) {
       throw new HttpError(403, "bad_signature", "invalid membership signature");
     }
 
@@ -671,7 +671,7 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
           if (!b.invitePub || !membership.inviteSignature) {
             throw new HttpError(403, "not_room_admin", "join requires admin role or valid self-join invite signature");
           }
-          if (!(await verifyEd25519(b.invitePub, bodyBytes, membership.inviteSignature))) {
+          if (!(await signatureHolds(b.invitePub, bodyBytes, membership.inviteSignature))) {
             throw new HttpError(403, "bad_signature", "invalid invite signature");
           }
           const inviteRow = sql.all<InviteRow>(
@@ -841,8 +841,8 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
 
     const bytes = utf8(canonicalJson(b));
     const [okJoiner, okInvite] = await Promise.all([
-      verifyEd25519(b.sign, bytes, joinReq.signature),
-      verifyEd25519(b.invitePub, bytes, joinReq.inviteSignature),
+      signatureHolds(b.sign, bytes, joinReq.signature),
+      signatureHolds(b.invitePub, bytes, joinReq.inviteSignature),
     ]);
     if (!okJoiner || !okInvite) throw new HttpError(403, "bad_signature", "invalid join request signature");
 

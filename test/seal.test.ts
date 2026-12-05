@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { BODY_BYTES, TITLE_CHARS } from "../client/src/lib.ts";
 import { LIMITS } from "../relay/src/core.ts";
@@ -6,20 +7,14 @@ import { hpkeOpen, hpkeSeal, isSealed, keyCode, newAgentKeys, newId, openMessage
 
 const hex = (text: string) => Buffer.from(text, "hex");
 
-test("the key exchange gives the values of RFC 9180", () => {
-  const recipient = {
-    public: hex("3948cfe0ad1ddb695d780e59077195da6c56506b027329794ab02bca80815c4d").toString("base64url"),
-    private: hex("4612c550263fc8ad58375df3f557aac531d26850903e55a9f23f21d8534e8ac8").toString("base64url"),
-  };
-  const info = hex("4f6465206f6e2061204772656369616e2055726e");
-  const aad = hex("436f756e742d30");
-  const plain = hex("4265617574792069732074727574682c20747275746820626561757479");
-  const oneTime = hex("52c4a758a802cd8b936eceea314432798d5baf2d7e9235dc084ab1b9cfa2f736");
+test("the key exchange gives the values of the HPKE draft for ML-KEM-768", () => {
+  const v = JSON.parse(readFileSync(new URL("./hpke-pq-vector.json", import.meta.url), "utf8")) as Record<string, string>;
+  const recipient = { public: hex(v.pkRm!).toString("base64url"), private: hex(v.skRm!).toString("base64url") };
 
-  const sealed = hpkeSeal(Buffer.from(recipient.public, "base64url"), info, aad, plain, oneTime);
-  assert.equal(sealed.subarray(0, 32).toString("hex"), "37fda3567bdbd628e88668c3c8d7e97d1d1253b6d4ea6d44c150f741f1bf4431", "the one-time public key");
-  assert.equal(sealed.subarray(32).toString("hex"), "f938558b5d72f1a23810b4be2ab4f84331acc02fc97babc53a52ae8218a355a96d8770ac83d07bea87e13c512a", "the encrypted text");
-  assert.deepEqual(hpkeOpen(recipient, info, aad, sealed), plain);
+  const sealed = hpkeSeal(hex(v.pkRm!), hex(v.info!), hex(v.aad!), hex(v.pt!), hex(v.ikmE!));
+  assert.equal(sealed.subarray(0, 1088).toString("hex"), v.enc, "the ML-KEM ciphertext");
+  assert.equal(sealed.subarray(1088).toString("hex"), v.ct, "the encrypted text");
+  assert.deepEqual(hpkeOpen(recipient, hex(v.info!), hex(v.aad!), sealed), hex(v.pt!));
 });
 
 const ana = newAgentKeys();

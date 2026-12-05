@@ -16,7 +16,7 @@
 // The relay carries both, and can drop or delay them, but cannot make either.
 
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { ed25519Verifies, isKey, signWith, type AgentKeys, type PublicKeys } from "./seal.ts";
+import { signatureHolds, isBoxKey, isSignature, isSignKey, signWith, type AgentKeys, type PublicKeys } from "./seal.ts";
 import { sameKeys, type Pin, type Pins } from "./trust.ts";
 
 const raw = (text: string) => Buffer.from(text, "base64url");
@@ -221,7 +221,7 @@ const FULL = /^[a-z0-9._+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[a-z0-9](?:[a-
 const text = (v: unknown): v is string => typeof v === "string";
 const known = (v: unknown): v is KnownAgent => {
   const a = v as Partial<KnownAgent> | null;
-  return typeof a === "object" && a !== null && text(a.address) && FULL.test(a.address) && isKey(a.sign) && isKey(a.box);
+  return typeof a === "object" && a !== null && text(a.address) && FULL.test(a.address) && isSignKey(a.sign) && isBoxKey(a.box);
 };
 
 /**
@@ -240,9 +240,9 @@ export function checkApproval(expected: Expected, answer: unknown): ApprovalChec
   if (!a || !approval || typeof approval !== "object" || !text(a.token)) return refuse("form");
   const { statement, signature, signer } = approval;
   const keys = signer as Partial<PublicKeys> | null;
-  if (!text(statement) || !text(signature) || raw(signature).length !== 64 || typeof keys !== "object" || keys === null || !isKey(keys.sign) || !isKey(keys.box)) return refuse("form");
+  if (!text(statement) || !text(signature) || !isSignature(signature) || typeof keys !== "object" || keys === null || !isSignKey(keys.sign) || !isBoxKey(keys.box)) return refuse("form");
   if (fingerprint({ sign: keys.sign, box: keys.box }) !== expected.fingerprint) return refuse("fingerprint");
-  if (!ed25519Verifies(keys.sign, Buffer.from(statement, "utf8"), signature)) return refuse("signature");
+  if (!signatureHolds(keys.sign, Buffer.from(statement, "utf8"), signature)) return refuse("signature");
 
   let s: Partial<ApprovalStatement>;
   try {
