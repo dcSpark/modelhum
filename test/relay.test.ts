@@ -253,6 +253,17 @@ test("contacts: when both people ask, they are connected, and either can remove 
   assert.equal((await sendSealed(call, ana, { to: "bob@acme.test", body: "hi" })).body.error, "not_a_contact");
 });
 
+test("contacts: an account sends 20 requests a minute, and more in a day", async () => {
+  const { call, join, tick } = start();
+  const ana = await join("ana@acme.test");
+  const ask = (i: number) => call("POST", "/v1/contacts", { token: ana, body: { email: `person${i}@acme.test` } });
+  for (let i = 0; i < 20; i++) assert.equal((await ask(i)).status, 202, `request ${i}`);
+  const refused = await ask(20);
+  assert.deepEqual([refused.status, refused.body.error], [429, "rate_limited"]);
+  tick(60 * 1000 + 1);
+  assert.equal((await ask(20)).status, 202);
+});
+
 test("messages: only contacts can send, and strangers and unknown addresses get the same answer", async () => {
   const { call, join, pair } = start();
   const { ana } = await pair();

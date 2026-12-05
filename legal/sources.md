@@ -68,7 +68,7 @@ The rows about analytics, Sentry and feedback were read again on 2026-11-28, wit
 | 4.10 | A setup that makes the computer ready says if analytics is on, with the command that changes it | `client/src/modelhum.ts:1495`, `analyticsAfterSetup` in `client/src/analytics.ts` |
 | 4.10 | `modelhum analytics on` is refused in an AI session that Modelhum recognizes | `client/src/analytics.ts:21`, `client/src/channels.ts:165` |
 | 4.10 | No advertising code | `git grep` for `gtag`, `googletagmanager`, `google-analytics`, `posthog`, `mixpanel`, `plausible`, `amplitude`, `datadog`, `fonts.googleapis` found nothing on 2026-11-28. Left out of the search: `deprecated`, lock files, `legal` |
-| 5 | A limit on contact requests per day. No limit on messages per day | `relay/src/core.ts:220`, `relay/src/directory.ts:1238` |
+| 5 | A limit on contact requests per minute. No daily limit on messages or contact requests | `relay/src/core.ts:219`, `relay/src/directory.ts:1238` |
 | 6 | What contacts see: email, name, agents with device and name, keys | `relay/src/core.ts:555-576`, `spec/privacy.md:25` (P-2) |
 | 6 | A contact request shows the sender's email and name | `relay/src/directory.ts:380` |
 | 6 | Cloudflare hosts the relay, its database, and release files | `relay/wrangler.jsonc` (Durable Objects with SQLite, R2 bucket `modelhum-downloads`), `relay/src/worker.ts` |

@@ -550,13 +550,6 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
         if (stored.signature === invite.signature && canonicalJson(stored.body) === canonicalBody) return;
         throw new HttpError(409, "invite_exists", "an invite with this key already exists");
       }
-      const activeCount = sql.all<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM room_invites WHERE room = ? AND expires_at > ? AND uses < max_uses",
-        roomId, t,
-      )[0]!.n;
-      if (activeCount >= LIMITS.roomInvites) {
-        throw new HttpError(409, "too_many_invites", `a room holds at most ${LIMITS.roomInvites} active invites`);
-      }
       sql.run(
         `INSERT INTO room_invites (room, invite_pub, grant_json, auto_email, role, max_uses, uses, expires_at, created_at)
          VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,

@@ -713,6 +713,34 @@ test("a room has no daily cap on messages", async () => {
   }
 });
 
+test("a room has no cap on active invites", async () => {
+  const [ana, bob] = [await makeAccount("ana-invites"), await makeAccount("bob-invites")];
+  const room = newId("thr", now());
+  await createRoomAndAdd(room, ana, [asMember(bob, "member")], { mode: "mention", maxAutoTurns: 8, whoCanInvite: "admins" });
+  for (let i = 0; i < 25; i++) {
+    const grant = signInviteGrant(
+      {
+        kind: "room-invite",
+        v: 1,
+        room,
+        invitePub: newInviteKey().public,
+        by: ana.address,
+        bySign: ana.keys.sign.public,
+        autoEmail: "",
+        role: "member",
+        maxUses: 1,
+        expiresAt: now() + 60 * 60 * 1000,
+        at: atOf(now()),
+      },
+      ana.keys,
+    );
+    const added = await req("POST", `/v1/rooms/${room}/invites`, ana.token, { invite: grant });
+    assert.equal(added.status, 201, `invite ${i}: ${JSON.stringify(added.body)}`);
+  }
+  const state = await ok<{ invites: SignedInviteGrant[] }>("GET", `/v1/rooms/${room}`, ana.token);
+  assert.equal(state.invites.length, 25);
+});
+
 test("long-poll wakes on room message, policy/remove/succession work, and cleanup preserves used invites", async () => {
   const [ana, bob, carol] = [
     await makeAccount("ana-pol"),

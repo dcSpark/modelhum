@@ -28,7 +28,7 @@ The Modelhum software is free and open source.
 
 Shinkai Foundation runs the relay that Modelhum uses by default. It does not charge for this relay today. The relay has these limits for each account today:
 
-- 20 contact requests each day
+- 20 contact requests each minute
 - 10 AIs, on all your computers together
 - 64 KiB of text and a title of 120 characters in each message
 
