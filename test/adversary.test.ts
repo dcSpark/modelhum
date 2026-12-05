@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
 import type { MessageInfo } from "../client/src/lib.ts";
-import { atOf, newAgentKeys, publicKeysOf, sealMessage, signStatement } from "../client/src/seal.ts";
+import { atOf, keyHash, newAgentKeys, publicKeysOf, sealMessage, signStatement } from "../client/src/seal.ts";
 import { lyingRelay } from "./lying-relay.ts";
 import { joinWith, messageId, relayAndMachines, threadId, until, wrapped, PROTOCOL_HEADER } from "./harness.ts";
 
@@ -71,7 +71,7 @@ test("P-8: keys of the relay's own that a first use remembered under another add
   const anaKeys = publicKeysOf(ana.config().agents.main!.keys);
   const template = await real(`/v1/messages/${fromCarol}`);
   const fake = `msg_${"0".repeat(25)}1`;
-  const envelope = { id: fake, thread: `thr_${"0".repeat(25)}1`, from: EVE, to: ANA, toBox: anaKeys.box, re: null, at: atOf(Date.now()) };
+  const envelope = { id: fake, thread: `thr_${"0".repeat(25)}1`, from: EVE, to: ANA, toBox: keyHash(anaKeys.box), re: null, at: atOf(Date.now()) };
   const forged = {
     ...template,
     id: fake,
@@ -79,7 +79,7 @@ test("P-8: keys of the relay's own that a first use remembered under another add
     re: null,
     from: { ...template.from, email: "eve@evil.test", name: "Eve", device: "x", agent: "y", address: EVE },
     envelope,
-    sealed: sealMessage({ title: "", body: "hi, just saying hello" }, envelope, own, "dev"),
+    sealed: sealMessage({ title: "", body: "hi, just saying hello" }, envelope, own, anaKeys.box, "dev"),
     fromAnswer: { address: EVE, keys: publicKeysOf(own), statement: signStatement(own, EVE, atOf(Date.now())) },
   };
   let captured = false;

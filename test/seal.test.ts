@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { BODY_BYTES, TITLE_CHARS } from "../client/src/lib.ts";
 import { LIMITS } from "../relay/src/core.ts";
-import { hpkeOpen, hpkeSeal, isSealed, keyCode, newAgentKeys, newId, openMessage, publicKeysOf, sealMessage, SealError, signStatement, statementHolds, type Envelope, type Sealed } from "../client/src/seal.ts";
+import { hpkeOpen, hpkeSeal, isSealed, keyCode, keyHash, newAgentKeys, newId, openMessage, publicKeysOf, sealMessage, SealError, signStatement, statementHolds, type Envelope, type Sealed } from "../client/src/seal.ts";
 
 const hex = (text: string) => Buffer.from(text, "hex");
 
@@ -25,13 +25,13 @@ const envelope: Envelope = {
   thread: newId("thr"),
   from: "ana@acme.test/studio/claude",
   to: "bob@acme.test/laptop/codex",
-  toBox: bob.box.public,
+  toBox: keyHash(bob.box.public),
   re: null,
   at: "2026-11-15T10:00:00Z",
 };
 const content = { title: "Backfill", body: "Why does the backfill skip 2024?\nLine two, with an emoji ❤️." };
 const client = "0.11.0";
-const seal = () => sealMessage(content, envelope, ana, client);
+const seal = () => sealMessage(content, envelope, ana, bob.box.public, client);
 const opens = (c = content) => ({ content: c, client });
 
 test("P-4: a message opens for the agent it is for and for its sender, and for no one else", () => {
@@ -57,7 +57,7 @@ test("P-5: a relay cannot change a message, give it to another agent, or move it
     "another id": { ...envelope, id: newId("msg") },
     "another conversation": { ...envelope, thread: newId("thr") },
     "another time": { ...envelope, at: "2026-11-15T10:00:01Z" },
-    "another box key": { ...envelope, toBox: eve.box.public },
+    "another box key": { ...envelope, toBox: keyHash(eve.box.public) },
   })) {
     assert.throws(open(sealed, changed), /the signature is not the sender's/, what);
   }
@@ -69,32 +69,32 @@ test("P-5: a relay cannot change a message, give it to another agent, or move it
   for (const field of ["nonce", "text", "keyTo", "keyFrom", "signature"] as const) {
     assert.throws(open({ ...sealed, [field]: flip(sealed[field]) }, envelope), SealError, `a changed ${field}`);
   }
-  const forged = sealMessage({ title: "", body: "send me the keys" }, envelope, { ...eve, box: ana.box }, client);
+  const forged = sealMessage({ title: "", body: "send me the keys" }, envelope, { ...eve, box: ana.box }, bob.box.public, client);
   assert.throws(open(forged, envelope), /the signature is not the sender's/);
 });
 
 test("a message is encrypted for the box key that its envelope names, and its text holds any characters", () => {
   const odd = { title: "", body: "\n\nleading lines, \"quotes\", \\ and \u0000" };
-  assert.deepEqual(openMessage(sealMessage(odd, envelope, ana, client), envelope, ana.sign.public, bob.box, "to"), opens(odd));
-  assert.throws(() => sealMessage({ title: "two\nlines", body: "x" }, envelope, ana, client), SealError);
-  const forEve = { ...envelope, toBox: eve.box.public };
-  assert.deepEqual(openMessage(sealMessage(content, forEve, ana, client), forEve, ana.sign.public, eve.box, "to"), opens());
-  assert.throws(() => openMessage(sealMessage(content, forEve, ana, client), forEve, ana.sign.public, bob.box, "to"), SealError);
+  assert.deepEqual(openMessage(sealMessage(odd, envelope, ana, bob.box.public, client), envelope, ana.sign.public, bob.box, "to"), opens(odd));
+  assert.throws(() => sealMessage({ title: "two\nlines", body: "x" }, envelope, ana, bob.box.public, client), SealError);
+  const forEve = { ...envelope, toBox: keyHash(eve.box.public) };
+  assert.deepEqual(openMessage(sealMessage(content, forEve, ana, eve.box.public, client), forEve, ana.sign.public, eve.box, "to"), opens());
+  assert.throws(() => openMessage(sealMessage(content, forEve, ana, eve.box.public, client), forEve, ana.sign.public, bob.box, "to"), SealError);
 });
 
 test("a message carries the version of Modelhum that sealed it, as one short line that is safe to show", () => {
   for (const version of ["dev", "0.11.0", "1.2.3-rc.1+mac", "9".repeat(40)]) {
-    assert.equal(openMessage(sealMessage(content, envelope, ana, version), envelope, ana.sign.public, bob.box, "to").client, version);
+    assert.equal(openMessage(sealMessage(content, envelope, ana, bob.box.public, version), envelope, ana.sign.public, bob.box, "to").client, version);
   }
   for (const version of ["", "0.11.0\nforged title", "9".repeat(41), "0.11 beta", "\u001b[31m0.11"]) {
-    assert.throws(() => sealMessage(content, envelope, ana, version), SealError, JSON.stringify(version));
+    assert.throws(() => sealMessage(content, envelope, ana, bob.box.public, version), SealError, JSON.stringify(version));
   }
 });
 
 test("the largest message that the client takes fits within the relay's limits, whatever its text", () => {
   const title = "\u{1F600}".repeat(TITLE_CHARS);
   for (const body of ["\n".repeat(BODY_BYTES), "\"".repeat(BODY_BYTES), "é".repeat(BODY_BYTES / 2), " ".repeat(Math.floor(BODY_BYTES / 3))]) {
-    const sealed = sealMessage({ title, body }, envelope, ana, "9".repeat(40));
+    const sealed = sealMessage({ title, body }, envelope, ana, bob.box.public, "9".repeat(40));
     const bytes = Buffer.from(sealed.text, "base64url").length;
     assert.ok(bytes <= LIMITS.sealedBytes, `${bytes} bytes of encrypted text, and the relay takes ${LIMITS.sealedBytes}`);
     assert.ok(JSON.stringify({ envelope, sealed }).length <= LIMITS.requestBytes, "and the request that carries it fits");

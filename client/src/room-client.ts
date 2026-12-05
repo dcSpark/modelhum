@@ -74,6 +74,7 @@ import {
   atOf,
   invitePublicOf,
   isDigest,
+  keyHash,
   isSealedV5,
   keyCode,
   newId,
@@ -483,7 +484,7 @@ export async function fetchVerifiedRoom(
   expected1to1?: ExpectedPromotionPeer,
 ): Promise<VerifiedRoom> {
   if (!THREAD_ID.test(roomId)) throw new Exit(EXIT.usage, "a channel id is thr_ and 26 letters and digits.");
-  const query = invitePub ? `?invite=${encodeURIComponent(invitePub)}` : "";
+  const query = invitePub ? `?invite=${keyHash(invitePub)}` : "";
   const raw = await api<RoomStateResponse>(config.relay, "GET", `/v1/rooms/${encodeURIComponent(roomId)}${query}`, {
     token: config.token,
     timeoutMs,
@@ -1474,7 +1475,7 @@ export async function sendRoomMessage(
       epoch: verified.current.epoch,
       membersHash: membersHash(verified.current.members),
       from,
-      fromSign: config.keys.sign.public,
+      fromSign: keyHash(config.keys.sign.public),
       re: null,
       at: atOf(Date.now()),
     };
@@ -1651,18 +1652,18 @@ export async function syncRoomEvents(
       throw new Exit(EXIT.refused, `message ${event.id} in channel ${roomId} has a mismatched membership hash.\nTell the person.`);
     }
     const matchingSenders = epochEntry.body.members.filter(
-      (m) => m.sign === envelope.fromSign && m.address.toLowerCase() === envelope.from.toLowerCase(),
+      (m) => keyHash(m.sign) === envelope.fromSign && m.address.toLowerCase() === envelope.from.toLowerCase(),
     );
     if (matchingSenders.length === 0) {
       throw new Exit(EXIT.refused, `message ${event.id} in channel ${roomId} is signed by a non-member.\nTell the person.`);
     }
-    if (!sealed.keys.some((k) => k.box === config.keys.box.public)) {
+    if (!sealed.keys.some((k) => k.box === keyHash(config.keys.box.public))) {
       continue;
     }
 
     let payload: RoomPayload;
     try {
-      payload = openRoomMessage(sealed, envelope, envelope.fromSign, config.keys.box);
+      payload = openRoomMessage(sealed, envelope, matchingSenders[0]!.sign, config.keys.box);
     } catch (e) {
       if (e instanceof SealError) {
         throw new Exit(EXIT.refused, `message ${event.id} in channel ${roomId} failed verification (${e.message}).\nTell the person.`);
@@ -1676,7 +1677,7 @@ export async function syncRoomEvents(
 
     const currentSender =
       verified.current.members.find(
-        (m) => m.sign === envelope.fromSign && (payload.fromSeat === undefined || m.seat === payload.fromSeat),
+        (m) => keyHash(m.sign) === envelope.fromSign && (payload.fromSeat === undefined || m.seat === payload.fromSeat),
       ) ?? matchingSenders.find((m) => payload.fromSeat === undefined || m.seat === payload.fromSeat);
 
     const decision = shouldWake({

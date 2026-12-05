@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { looksLikeJwt, type ClerkOptions } from "./clerk.ts";
 
 export type SqlValue = string | number | null;
@@ -294,7 +295,7 @@ export interface Sealed {
 /**
  * What the sender's signature covers besides the encrypted text (rule P-5), which is Envelope in
  * client/src/seal.ts: the id and thread that the sender made, both full addresses as they were
- * when the message was sent, the box key it was encrypted for, the message it replies to,
+ * when the message was sent, the SHA-256 of the box key it was encrypted for, the message it replies to,
  * and the sender's time.
  */
 export interface Envelope {
@@ -302,7 +303,7 @@ export interface Envelope {
   thread: string;
   from: string;
   to: string;
-  toBox: string;
+  toBox: KeyHash;
   re: string | null;
   at: string;
 }
@@ -332,7 +333,7 @@ export interface RoomEnvelope {
   epoch: number;
   membersHash: string;
   from: string;
-  fromSign: string;
+  fromSign: KeyHash;
   re: string | null;
   at: string;
 }
@@ -753,6 +754,14 @@ export function base64urlBytes(text: unknown): number {
 /** The sizes of an agent's public keys and of a SHA-256. */
 export const KEY_BYTES = { sign: 1952, box: 1184, digest: 32 } as const;
 
+/**
+ * The SHA-256 of a public key, in base64url (KeyHash in client/src/seal.ts). A field that only
+ * names a key holds this in place of the key.
+ */
+export type KeyHash = string;
+
+export const keyHash = (keyBase64Url: string): KeyHash => createHash("sha256").update(fromBase64Url(keyBase64Url)).digest("base64url");
+
 /** `key` is a message's key as HPKE encrypts it: an ML-KEM-768 ciphertext, the 32 bytes of the key, and a tag. */
 export const SEALED_BYTES = { nonce: 12, key: 1088 + 32 + 16, signature: 3309, tag: 16 } as const;
 
@@ -828,11 +837,11 @@ export function sealedV5In(raw: unknown): SealedV5 {
   const seen = new Set<string>();
   const keys: RoomKeySlot[] = [];
   for (const item of keysRaw) {
-    if (!isObj(item) || base64urlBytes(item.box) !== KEY_BYTES.box || base64urlBytes(item.wrapped) !== SEALED_BYTES.key) {
+    if (!isObj(item) || base64urlBytes(item.box) !== KEY_BYTES.digest || base64urlBytes(item.wrapped) !== SEALED_BYTES.key) {
       throw new HttpError(400, "bad_sealed", "each key slot in sealed.keys is { box, wrapped }");
     }
     const box = item.box as string;
-    if (seen.has(box)) throw new HttpError(400, "bad_sealed", "sealed.keys contains duplicate box keys");
+    if (seen.has(box)) throw new HttpError(400, "bad_sealed", "sealed.keys names a box key more than one time");
     seen.add(box);
     keys.push({ box, wrapped: item.wrapped as string });
   }
@@ -856,7 +865,7 @@ export function roomEnvelopeIn(raw: unknown): RoomEnvelope {
     typeof e.epoch === "number" && Number.isInteger(e.epoch) && e.epoch >= 1 &&
     base64urlBytes(e.membersHash) === KEY_BYTES.digest &&
     isFullAddressWire(e.from) &&
-    base64urlBytes(e.fromSign) === KEY_BYTES.sign &&
+    base64urlBytes(e.fromSign) === KEY_BYTES.digest &&
     (e.re === null || (typeof e.re === "string" && MESSAGE_ID.test(e.re))) &&
     typeof e.at === "string" && AT.test(e.at);
   if (!fits) {
@@ -1048,7 +1057,7 @@ function envelopeIn(raw: unknown): Envelope {
     typeof e.id === "string" && MESSAGE_ID.test(e.id) &&
     typeof e.thread === "string" && THREAD_ID.test(e.thread) &&
     typeof e.from === "string" && typeof e.to === "string" &&
-    base64urlBytes(e.toBox) === KEY_BYTES.box &&
+    base64urlBytes(e.toBox) === KEY_BYTES.digest &&
     (e.re === null || (typeof e.re === "string" && MESSAGE_ID.test(e.re))) &&
     typeof e.at === "string" && AT.test(e.at);
   if (!fits) throw new HttpError(400, "bad_envelope", "envelope is { id: msg_<ULID>, thread: thr_<ULID>, from, to, toBox, re, at }, as the client signed it");

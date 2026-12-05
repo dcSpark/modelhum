@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { canonical } from "./join.ts";
-import { AT, isBoxKey, isSignKey, MAX_ROOM_MEMBERS, signatureHolds, signWith, signWithSeed, type AgentKeys, type MessageKind } from "./seal.ts";
+import { AT, isBoxKey, isSignKey, keyHash, MAX_ROOM_MEMBERS, signatureHolds, signWith, signWithSeed, type AgentKeys, type MessageKind } from "./seal.ts";
 import { emailOf } from "./trust.ts";
 
 export { canonical };
@@ -626,7 +626,7 @@ export function validateEventStreamOrder(params: {
         };
       }
       const senderIsMember = epochEntry.body.members.some(
-        (m) => m.sign === event.envelope.fromSign && m.address.toLowerCase() === event.envelope.from.toLowerCase(),
+        (m) => keyHash(m.sign) === event.envelope.fromSign && m.address.toLowerCase() === event.envelope.from.toLowerCase(),
       );
       if (!senderIsMember) {
         return {

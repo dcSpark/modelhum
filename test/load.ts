@@ -4,7 +4,7 @@ import http from "node:http";
 import http2 from "node:http2";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { KEY_BYTES, SEALED_BYTES } from "../relay/src/core.ts";
+import { KEY_BYTES, keyHash, SEALED_BYTES } from "../relay/src/core.ts";
 
 export type Mode = "healthz" | "unknown-token" | "send" | "cycle";
 
@@ -71,7 +71,7 @@ export function messageBody(from: string, to: string, toBox: string, text: strin
   const id = `msg_${ulid()}`;
   const json = JSON.stringify({
     sealed: { v: 4, nonce: b64(SEALED_BYTES.nonce), text, keyTo: b64(SEALED_BYTES.key), keyFrom: b64(SEALED_BYTES.key), signature: b64(SEALED_BYTES.signature) },
-    envelope: { id, thread, from, to, toBox, re, at: at() },
+    envelope: { id, thread, from, to, toBox: keyHash(toBox), re, at: at() },
   });
   return { id, thread, json };
 }

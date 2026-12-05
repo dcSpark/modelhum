@@ -1406,8 +1406,8 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //   ENVELOPE = { id, thread, from, to, toBox, re, at }
   //             Envelope in client/src/seal.ts, stored and given back as it came: the ids the
   //             sender made, the full addresses of the day the message was sent, which a
-  //             rename does not change, so the signature can be checked, and the box key it was
-  //             encrypted for. id, thread, and re of the MESSAGE are the envelope's.
+  //             rename does not change, so the signature can be checked, and the SHA-256 of the box
+  //             key it was encrypted for. id, thread, and re of the MESSAGE are the envelope's.
   //   CONTENT = { sealed: SEALED, envelope: ENVELOPE, fromAnswer: ANSWER | null }
   //             fromAnswer is what GET /v1/keys answers for the sender now. It is null when that
   //             agent is gone or has no keys, when the caller may not write to it (rule P-2),
@@ -1488,9 +1488,9 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   //                              reader. When there is none, 409 channel_expired.
   //                              from is the calling agent's full address, or 409
   //                              address_changed. to is a full address exactly as GET /v1/keys
-  //                              answered it, or 400 full_address_required, and its agent's box
-  //                              key is toBox, or 409 keys_changed. 409 duplicate for an id that
-  //                              was used. re names a message that the caller sent or received,
+  //                              answered it, or 400 full_address_required, and toBox is the
+  //                              SHA-256 of its agent's box key, or 409 keys_changed. 409
+  //                              duplicate for an id that was used. re names a message that the caller sent or received,
   //                              or 400 bad_re, in the same thread, or 400 bad_thread. 409 no_keys when the
   //                              agent it is for has no keys, 409 keys_not_set when the caller
   //                              has none, 400 bad_envelope and bad_sealed for a wrong shape,

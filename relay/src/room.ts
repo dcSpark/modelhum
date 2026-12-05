@@ -1,5 +1,5 @@
 import {
-  base64urlBytes, canonicalJson, DAY, HttpError, internalError, json, KEY_BYTES, LIMITS, parseAddress, parseRoomRoute, pathOf, readJson, replyOf,
+  base64urlBytes, canonicalJson, DAY, HttpError, internalError, json, KEY_BYTES, keyHash, LIMITS, parseAddress, parseRoomRoute, pathOf, readJson, replyOf,
   ROOM_JOIN_ID, roomEnvelopeIn, sealedV5In, sha256Base64Url, signedRoomInviteIn, signedRoomJoinRequestIn, signedRoomMembershipIn,
   signatureHolds,
   type AccountId, type Mailboxes, type Room, type RoomCaller, type RoomDirectory, type RoomEnvelope, type RoomEventWire, type RoomJoinView,
@@ -477,15 +477,17 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
     let presentedInvite: string | null = null;
     if (!isMember) {
       if (inviteParam === null) throw new HttpError(403, "not_room_member", "you are not a member of this room");
-      if (base64urlBytes(inviteParam) !== KEY_BYTES.sign) throw new HttpError(403, "bad_invite", "invalid invite key");
-      const active = sql.all<InviteRow>(
-        "SELECT invite_pub, grant_json, auto_email, role, max_uses, uses, expires_at FROM room_invites WHERE room = ? AND invite_pub = ? AND expires_at > ? AND uses < max_uses",
-        roomId, inviteParam, t,
-      )[0];
+      if (base64urlBytes(inviteParam) !== KEY_BYTES.digest) throw new HttpError(403, "bad_invite", "invalid invite key");
+      const active = sql
+        .all<InviteRow>(
+          "SELECT invite_pub, grant_json, auto_email, role, max_uses, uses, expires_at FROM room_invites WHERE room = ? AND expires_at > ? AND uses < max_uses",
+          roomId, t,
+        )
+        .find((invite) => keyHash(invite.invite_pub) === inviteParam);
       if (!active) throw new HttpError(403, "bad_invite", "invite is unknown, expired, or used up");
       const grant = JSON.parse(active.grant_json) as SignedRoomInviteWire;
       await verifyActiveInvite(grant, current.body);
-      presentedInvite = inviteParam;
+      presentedInvite = active.invite_pub;
     }
 
     const chain = sql
@@ -936,7 +938,7 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
 
     if (envelope.room !== roomId) throw new HttpError(400, "bad_envelope", "envelope room does not match route");
     if (!caller.sign) throw new HttpError(409, "keys_not_set", "this agent has no registered keys yet");
-    if (caller.sign !== envelope.fromSign) {
+    if (keyHash(caller.sign) !== envelope.fromSign) {
       throw new HttpError(403, "actor_mismatch", "envelope fromSign does not match caller");
     }
     if (caller.address.toLowerCase() !== envelope.from.toLowerCase()) {
@@ -979,7 +981,7 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
 
       const keyBoxes = new Set(sealed.keys.map((k) => k.box));
       for (const m of current.body.members) {
-        if (!keyBoxes.has(m.box)) {
+        if (!keyBoxes.has(keyHash(m.box))) {
           throw new HttpError(400, "missing_member_keys", "sealed.keys must include every current member box key");
         }
       }

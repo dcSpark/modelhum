@@ -76,7 +76,7 @@ import { mcp } from "./mcp.ts";
 import { menu, status } from "./menu.ts";
 import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
 import { plugin } from "./plugin.ts";
-import { atOf, isSealedV5, keyCode, newId, openRoomMessage, publicKeysOf, SealError, sealMessage, type MessageKind, type PublicKeys, type RoomPayload } from "./seal.ts";
+import { atOf, isSealedV5, keyCode, keyHash, newId, openRoomMessage, publicKeysOf, SealError, sealMessage, type MessageKind, type PublicKeys, type RoomPayload } from "./seal.ts";
 import {
   approveRoomJoin,
   attachExistingRoomEnd,
@@ -1573,10 +1573,10 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
     const answer = await keysAt(config, asked);
     const decision = await decided(config, (pins, incumbent) => decideSend(pins, asked, answer, { newAgent: route.newAgent, writer: route.peerKeys ?? reply?.writer, incumbent }));
     if (decision.do === "refuse") refused(decision.why, asked, decision.address, re);
-    const envelope = { id: route.id ?? newId("msg"), thread, from, to: decision.to, toBox: decision.keys.box, re, at: atOf(Date.now()) };
+    const envelope = { id: route.id ?? newId("msg"), thread, from, to: decision.to, toBox: keyHash(decision.keys.box), re, at: atOf(Date.now()) };
     try {
       const receipt = await api<{ id: string; thread: string; to: { address: string } } | null>(config.relay, "POST", "/v1/messages", {
-        token: config.token, body: { envelope, sealed: sealMessage({ title, body }, envelope, config.keys, VERSION), channel: route.channel },
+        token: config.token, body: { envelope, sealed: sealMessage({ title, body }, envelope, config.keys, decision.keys.box, VERSION), channel: route.channel },
       });
       if (receipt?.id !== envelope.id || receipt.thread !== thread || receipt.to?.address !== envelope.to) {
         throw new Exit(EXIT.network, `the relay did not confirm message ${envelope.id}.\nTo retry a channel connection, run the same command again.\n\nTo see whether it was sent, run:\n  modelhum inbox --sent`);
@@ -1908,20 +1908,20 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
       throw new Exit(EXIT.refused, `message ${id} has a mismatched membership hash.\nTell the person.`);
     }
     const matchingSenders = epochEntry.body.members.filter(
-      (m) => m.sign === envelope.fromSign && m.address.toLowerCase() === envelope.from.toLowerCase(),
+      (m) => keyHash(m.sign) === envelope.fromSign && m.address.toLowerCase() === envelope.from.toLowerCase(),
     );
     if (matchingSenders.length === 0) {
       throw new Exit(EXIT.refused, `message ${id} is signed by a non-member.\nTell the person.`);
     }
     const pins = currentPins();
-    const mismatched = pins.find((p) => p.comparison === "mismatched" && p.keys.sign === envelope.fromSign);
+    const mismatched = pins.find((p) => p.comparison === "mismatched" && keyHash(p.keys.sign) === envelope.fromSign);
     if (mismatched) {
       throw new Exit(EXIT.refused, `the person reported a different key code for ${envelope.from}.\nCompare the codes again before you read.`);
     }
 
     let payload: RoomPayload;
     try {
-      payload = openRoomMessage(sealed, envelope, envelope.fromSign, config.keys.box);
+      payload = openRoomMessage(sealed, envelope, matchingSenders[0]!.sign, config.keys.box);
     } catch (e) {
       if (e instanceof SealError) {
         throw new Exit(EXIT.refused, `message ${id} did not open (${e.message}).`);
@@ -1934,7 +1934,7 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
 
     const myMembers = verified.current.members.filter((m) => m.sign === config.keys.sign.public);
     const viewerSeat = end?.seat ?? (myMembers.length === 1 ? myMembers[0]!.seat : undefined);
-    const fromMe = envelope.fromSign === config.keys.sign.public && (payload.fromSeat ?? "") === (viewerSeat ?? "");
+    const fromMe = envelope.fromSign === keyHash(config.keys.sign.public) && (payload.fromSeat ?? "") === (viewerSeat ?? "");
     const incoming = !fromMe;
 
     const text = payload.title ? `title: ${payload.title}\n\n${payload.body}` : payload.body;
@@ -1956,7 +1956,7 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
     const hadFullTrust = end?.trust === "full";
     const senderRecord =
       verified.current.members.find(
-        (m) => m.sign === envelope.fromSign && (payload.fromSeat === undefined || m.seat === payload.fromSeat),
+        (m) => keyHash(m.sign) === envelope.fromSign && (payload.fromSeat === undefined || m.seat === payload.fromSeat),
       ) ?? matchingSenders.find((m) => payload.fromSeat === undefined || m.seat === payload.fromSeat);
 
     out(`modelhum message ${id} in channel ${roomId} (seq ${targetEvent.seq}, mode: ${verified.current.policy.mode})`);
@@ -2007,9 +2007,10 @@ async function readRoomMessage(config: Config, id: string, explicitChannel: stri
             continue;
           }
           const ep = verified.byEpoch.get(ev.envelope.epoch);
-          if (!ep || !isSealedV5(ev.sealed) || !ev.sealed.keys.some((k) => k.box === config.keys.box.public)) continue;
+          const sender = ep?.body.members.find((m) => keyHash(m.sign) === ev.envelope.fromSign);
+          if (!ep || !sender || !isSealedV5(ev.sealed) || !ev.sealed.keys.some((k) => k.box === keyHash(config.keys.box.public))) continue;
           try {
-            const p = openRoomMessage(ev.sealed, ev.envelope, ev.envelope.fromSign, config.keys.box);
+            const p = openRoomMessage(ev.sealed, ev.envelope, sender.sign, config.keys.box);
             const decision = shouldWake({
               policy: ep.body.policy,
               members: ep.body.members,

@@ -55,6 +55,14 @@ export const isSignature = (value: unknown): value is string => isBytes(value, P
 /** A SHA-256 in base64url. */
 export const isDigest = (value: unknown): value is string => isBytes(value, 32);
 
+/**
+ * The SHA-256 of a public key, in base64url. A field that only names a key holds this in place
+ * of the key, which is 1184 or 1952 bytes. Its reader finds the key among those that it knows.
+ */
+export type KeyHash = string;
+
+export const keyHash = (key: string): KeyHash => b64(createHash("sha256").update(raw(key)).digest());
+
 export const isPublicKeys = (value: unknown): value is PublicKeys => {
   const keys = value as Partial<PublicKeys> | null;
   return isSignKey(keys?.sign) && isBoxKey(keys.box);
@@ -190,8 +198,8 @@ export interface Envelope {
   from: string;
   /** The full address of the one agent it is for. */
   to: string;
-  /** The box key of that agent that the message was encrypted for. */
-  toBox: string;
+  /** The box key of that agent that the message was encrypted for, by its SHA-256. */
+  toBox: KeyHash;
   /** The message it replies to, or null. */
   re: string | null;
   /** When it was sent, by the sender's clock. */
@@ -240,7 +248,8 @@ const envelopeBytes = (e: Envelope) => Buffer.from(`modelhum message v4\n${e.id}
 
 const signedBytes = (e: Envelope, s: Omit<Sealed, "signature">) => Buffer.concat([envelopeBytes(e), Buffer.from(`${s.v}\n${s.nonce}\n${s.text}\n${s.keyTo}\n${s.keyFrom}\n`)]);
 
-export function sealMessage(content: Content, envelope: Envelope, sender: AgentKeys, client: string): Sealed {
+export function sealMessage(content: Content, envelope: Envelope, sender: AgentKeys, recipientBox: string, client: string): Sealed {
+  if (!isBoxKey(recipientBox) || keyHash(recipientBox) !== envelope.toBox) throw new SealError("the envelope names another box key");
   if (content.title.includes("\n")) throw new SealError("a title is one line");
   if (!CLIENT.test(client)) throw new SealError("a version of Modelhum is one line of at most 40 letters, digits and . + -");
   const key = randomBytes(32);
@@ -250,7 +259,7 @@ export function sealMessage(content: Content, envelope: Envelope, sender: AgentK
     v: 4 as const,
     nonce: b64(nonce),
     text: b64(aead("aes-256-gcm", key, nonce, aad, Buffer.from(`${client}\n${content.title}\n${content.body}`, "utf8"))),
-    keyTo: b64(hpkeSeal(raw(envelope.toBox), KEY_INFO, aad, key)),
+    keyTo: b64(hpkeSeal(raw(recipientBox), KEY_INFO, aad, key)),
     keyFrom: b64(hpkeSeal(raw(sender.box.public), KEY_INFO, aad, key)),
   };
   return { ...unsigned, signature: signWith(sender, signedBytes(envelope, unsigned)) };
@@ -303,13 +312,13 @@ export interface RoomEnvelope {
   epoch: number;
   membersHash: string;
   from: string;
-  fromSign: string;
+  fromSign: KeyHash;
   re: string | null;
   at: string;
 }
 
 export interface KeySlot {
-  box: string;
+  box: KeyHash;
   wrapped: string;
 }
 
@@ -362,7 +371,7 @@ function parseRoomPayload(value: unknown): RoomPayload {
 
 export function sealRoomMessage(payload: RoomPayload, envelope: RoomEnvelope, sender: AgentKeys, recipientBoxes: readonly string[]): SealedV5 {
   const clean = parseRoomPayload(payload);
-  const boxes = [...new Set([...recipientBoxes, sender.box.public])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const boxes = [...new Set([...recipientBoxes, sender.box.public])];
   if (boxes.length < 1 || boxes.length > MAX_ROOM_MEMBERS) throw new SealError(`a room holds 1 to ${MAX_ROOM_MEMBERS} members`);
   for (const box of boxes) if (!isBoxKey(box)) throw new SealError("a recipient box key is not a key");
   const key = randomBytes(32);
@@ -372,7 +381,9 @@ export function sealRoomMessage(payload: RoomPayload, envelope: RoomEnvelope, se
     v: 5 as const,
     nonce: b64(nonce),
     text: b64(aead("aes-256-gcm", key, nonce, aad, Buffer.from(JSON.stringify(clean), "utf8"))),
-    keys: boxes.map((box) => ({ box, wrapped: b64(hpkeSeal(raw(box), KEY_INFO, aad, key)) })),
+    keys: boxes
+      .map((box) => ({ box: keyHash(box), wrapped: b64(hpkeSeal(raw(box), KEY_INFO, aad, key)) }))
+      .sort((a, b) => (a.box < b.box ? -1 : 1)),
   };
   return { ...unsigned, signature: signWith(sender, roomSignedBytes(envelope, unsigned)) };
 }
@@ -390,7 +401,7 @@ export function isSealedV5(value: unknown): value is SealedV5 {
   const seen = new Set<string>();
   for (const slot of s.keys) {
     const k = slot as Partial<KeySlot> | null;
-    if (typeof k !== "object" || k === null || !isBoxKey(k.box) || typeof k.wrapped !== "string" || !B64URL.test(k.wrapped) || seen.has(k.box)) return false;
+    if (typeof k !== "object" || k === null || !isDigest(k.box) || typeof k.wrapped !== "string" || !B64URL.test(k.wrapped) || seen.has(k.box)) return false;
     seen.add(k.box);
   }
   return true;
@@ -403,8 +414,9 @@ export const roomSignedBy = (sealed: SealedV5, envelope: RoomEnvelope, signer: s
 };
 
 export function openRoomMessage(sealed: SealedV5, envelope: RoomEnvelope, senderSign: string, readerBox: KeyPair): RoomPayload {
-  if (envelope.fromSign !== senderSign || !roomSignedBy(sealed, envelope, senderSign)) throw new SealError("the signature is not the sender's");
-  const slot = sealed.keys.find((k) => k.box === readerBox.public);
+  if (envelope.fromSign !== keyHash(senderSign) || !roomSignedBy(sealed, envelope, senderSign)) throw new SealError("the signature is not the sender's");
+  const mine = keyHash(readerBox.public);
+  const slot = sealed.keys.find((k) => k.box === mine);
   if (!slot) throw new SealError("it does not open with this key");
   const aad = roomEnvelopeBytes(envelope);
   const key = hpkeOpen(readerBox, KEY_INFO, aad, raw(slot.wrapped));
