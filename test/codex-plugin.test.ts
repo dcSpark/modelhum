@@ -33,7 +33,7 @@ const sha256 = (data: string | Buffer) => createHash("sha256").update(data).dige
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
 // Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
-const RELEASED = { version: "0.21.4", files: "abea5d3a91ce7d55fe75251f22e0be2c49e5895bc799cbf03fdc6d93d4eb3fa1" };
+const RELEASED = { version: "0.21.5", files: "221ac04c23947a676139a46b8a12b44ef18fa4cd42f8020992df4751152f599d" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -131,7 +131,9 @@ test("the release's archive holds the marketplace and the plugin as they are in 
   const manifest = json(join(unpacked, "plugins", "modelhum", ".codex-plugin", "plugin.json"));
   assert.deepEqual(manifest, json(join(PLUGIN, ".codex-plugin", "plugin.json")));
   for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(unpacked, "plugins", "modelhum", "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"));
-  assert.deepEqual(readdirSync(join(unpacked, "plugins", "modelhum")).sort(), [".codex-plugin", "assets", "hooks", "skills"]);
+  assert.deepEqual(json(join(unpacked, "plugins", "modelhum", ".mcp.json")), json(join(PLUGIN, ".mcp.json")));
+  assert.ok(statSync(join(unpacked, "plugins", "modelhum", "hooks", "mcp.sh")).mode & 0o100);
+  assert.deepEqual(readdirSync(join(unpacked, "plugins", "modelhum")).sort(), [".codex-plugin", ".mcp.json", "assets", "hooks", "skills"]);
   assert.deepEqual(readdirSync(join(unpacked, "plugins")).sort(), ["claude-code", "modelhum"]);
   assert.deepEqual(readdirSync(unpacked).sort(), [".agents", ".claude-plugin", "plugins"]);
   assert.equal(readdirSync(unpacked).some((name) => name.startsWith("._")), false, "no files of macOS's own");
@@ -233,6 +235,50 @@ esac
 }
 
 const NO_CODEX = "/usr/bin:/bin";
+
+/**
+ * Starts the plugin's MCP server as Codex does: the server in the file that the manifest names, in
+ * its folder under the plugin, with only Codex's own variables and the ones that the server lists.
+ */
+function startServer(env: Record<string, string>, input: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  const file = json(join(PLUGIN, ".codex-plugin", "plugin.json")).mcpServers as string;
+  const server = json(join(PLUGIN, file)).mcpServers.modelhum as { cwd: string; command: string; args: string[]; env_vars: string[] };
+  const passed = Object.fromEntries(["HOME", "PATH", ...server.env_vars].flatMap((name) => (env[name] === undefined ? [] : [[name, env[name]]])));
+  return new Promise((resolve) => {
+    const child = spawn(server.command, server.args, { cwd: join(PLUGIN, server.cwd), env: passed });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (d) => (stdout += d));
+    child.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
+    child.on("close", (code) => resolve({ code, stdout, stderr }));
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
+  });
+}
+
+test("the plugin's MCP server is the client's modelhum mcp, as Codex, and without a client it says so", { skip: onWindows }, async () => {
+  const empty = mkdtempSync(join(root, "no-client-"));
+  const missing = await startServer({ HOME: empty, PATH: NO_CODEX }, "");
+  assert.deepEqual([missing.code, missing.stdout], [1, ""]);
+  assert.match(missing.stderr, /^modelhum: the Modelhum MCP server did not start, because the modelhum client is not installed\.\n\nTo install it, run:\n/);
+
+  const cora = machine("cora");
+  await cora.ok(["setup", "--email", "cora@acme.test"]);
+  const quoted = [BIN, ...BIN_ARGS].map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ");
+  write(join(cora.home, "bin", "modelhum"), `#!/bin/sh\nexport MODELHUM_SENTRY_DSN=off MODELHUM_AUTO_UPDATE=off MODELHUM_SERVICE_DRY_RUN=1 NODE_NO_WARNINGS=1\nexec ${quoted} "$@"\n`);
+  chmodSync(join(cora.home, "bin", "modelhum"), 0o755);
+  const requests = [
+    { jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "codex", version: "1" } } },
+    { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "agents_add", arguments: {} } },
+  ];
+  const served = await startServer({ HOME: cora.userHome, PATH: NO_CODEX, MODELHUM_HOME: cora.home }, requests.map((r) => `${JSON.stringify(r)}\n`).join(""));
+  assert.equal(served.code, 0, served.stderr);
+  const answers = served.stdout.trim().split("\n").map((line) => JSON.parse(line) as { id: number; result: Record<string, any> });
+  assert.equal(answers.find((a) => a.id === 0)!.result.serverInfo.name, "modelhum");
+  const added = answers.find((a) => a.id === 1)!.result;
+  assert.equal(added.isError, false, added.content[0].text);
+  assert.match(added.content[0].text, /^Added the agent cora@acme\.test\/cora\/codex\.\nCommands run from Codex on this machine now act as it\./);
+});
 
 const config = (who: Machine) => join(who.userHome, ".codex", "config.toml");
 const write = (file: string, text: string) => {
