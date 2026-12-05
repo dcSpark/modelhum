@@ -57,12 +57,6 @@ const ROOM_SCHEMA = [
      agent_sign TEXT NOT NULL,
      read_seq INTEGER NOT NULL,
      PRIMARY KEY (room, agent_sign))`,
-  `CREATE TABLE IF NOT EXISTS room_quota (
-     room TEXT NOT NULL,
-     account TEXT NOT NULL,
-     day TEXT NOT NULL,
-     sent INTEGER NOT NULL,
-     PRIMARY KEY (room, account, day))`,
 ];
 
 interface RoomRow {
@@ -957,7 +951,6 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
     }
 
     const t = now();
-    const day = new Date(t).toISOString().slice(0, 10);
 
     const committed = sql.tx(() => {
       const row = requireRoom(roomId);
@@ -997,19 +990,6 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
           throw new HttpError(400, "missing_member_keys", "sealed.keys must include every current member box key");
         }
       }
-
-      const sentToday = sql.all<{ sent: number }>(
-        "SELECT sent FROM room_quota WHERE room = ? AND account = ? AND day = ?",
-        roomId, caller.account, day,
-      )[0]?.sent ?? 0;
-      if (sentToday >= LIMITS.messagesPerDay) {
-        throw new HttpError(429, "rate_limited", "too many messages in this room today");
-      }
-      sql.run(
-        `INSERT INTO room_quota (room, account, day, sent) VALUES (?, ?, ?, 1)
-         ON CONFLICT (room, account, day) DO UPDATE SET sent = sent + 1`,
-        roomId, caller.account, day,
-      );
 
       const seq = row.last_seq + 1;
       sql.run(
@@ -1172,7 +1152,6 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
       async cleanup() {
         const t = now();
         const cutoff = t - LIMITS.keepDays * DAY;
-        const today = new Date(t).toISOString().slice(0, 10);
         sql.tx(() => {
           sql.run("DELETE FROM room_events WHERE room = ? AND kind = 'message' AND created_at <= ?", roomId, cutoff);
           sql.run("DELETE FROM room_invites WHERE room = ? AND expires_at <= ? AND uses = 0", roomId, t);
@@ -1187,7 +1166,6 @@ export function createRooms({ sql, now = Date.now, mailboxes, accounts, wakeNoLa
              )`,
             roomId, cutoff, t,
           );
-          sql.run("DELETE FROM room_quota WHERE room = ? AND day < ?", roomId, today);
         });
       },
     };

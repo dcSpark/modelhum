@@ -548,8 +548,8 @@ test("the Node relay retries a failed retention sweep and stops scheduling on cl
   assert.equal(cleanup.mock.callCount(), 2);
 });
 
-test("limits: size, shape, and a daily cap", async () => {
-  const { call, pair, tick } = start();
+test("limits: size and shape, and no daily cap on messages", async () => {
+  const { call, pair } = start();
   const { ana } = await pair();
   const send = (message: Partial<Message>) => sendSealed(call, ana, { to: "bob@acme.test", body: "x", ...message });
   for (const body of ["x".repeat(LIMITS.bodyBytes), "\n".repeat(LIMITS.bodyBytes), '"'.repeat(LIMITS.bodyBytes)]) {
@@ -593,11 +593,7 @@ test("limits: size, shape, and a daily cap", async () => {
   const again = await post(sealed);
   assert.deepEqual([again.status, again.body.error], [409, "duplicate"], "and no other message gets it");
 
-  const before = (await call("GET", "/v1/sent", { token: ana })).body.messages.length;
-  for (let i = before; i < LIMITS.messagesPerDay; i++) assert.equal((await send({ body: `m${i}` })).status, 201);
-  assert.equal((await send({ body: "one too many" })).status, 429);
-  tick(24 * 60 * 60 * 1000 + 1);
-  assert.equal((await send({ body: "next day" })).status, 201);
+  for (let i = 0; i < 250; i++) assert.equal((await send({ body: `m${i}` })).status, 201, `message ${i} of the day`);
 });
 
 test("limits: a request over the size limit is refused before the relay has taken all of it", async () => {
