@@ -104,7 +104,7 @@ test("the plugin's hooks are the hooks that notices on writes into settings.json
 
 // The version that a release of the plugin has, and a hash of all of its files then. Claude Code takes
 // a plugin's new files only with a new version (https://code.claude.com/docs/en/plugins/loading.md).
-const RELEASED = { version: "0.21.4", files: "dcec96cfdc79401d1bda40b0d9cb87fb5c61f01680fb25725ed7b51957867c8e" };
+const RELEASED = { version: "0.21.5", files: "f8074f9b05968f1825066c882f99d04f4d184ab75e5c0e3003a7efe0f8d5cee9" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");
@@ -236,6 +236,47 @@ test("with the real client, the plugin's hooks wake an idle Claude Code session:
   assert.match(JSON.parse(held.stdout).hookSpecificOutput.permissionDecisionReason, /^A Modelhum message started this turn while the person was away\./);
   await runHook("UserPromptSubmit", 0, { ...env, MODELHUM_WAKE_GRACE_MS: "0" }, event("other-session", "UserPromptSubmit"));
   assert.equal((await gate("other-session", id)).stdout, "", "the person typed");
+});
+
+/** Starts the plugin's MCP server as Claude Code does: its command, with no shell, and the plugin's folder in place of ${CLAUDE_PLUGIN_ROOT}. */
+function startServer(env: Record<string, string>, input: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  const server = json(join(PLUGIN, ".claude-plugin", "plugin.json")).mcpServers.modelhum as { command: string; args: string[] };
+  const placed = (word: string) => word.replaceAll("${CLAUDE_PLUGIN_ROOT}", PLUGIN);
+  return new Promise((resolve) => {
+    const child = spawn(placed(server.command), server.args.map(placed), { env: { PATH: PATH_WITHOUT_CLAUDE, CLAUDE_PLUGIN_ROOT: PLUGIN, ...env } });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (d) => (stdout += d));
+    child.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
+    child.on("close", (code) => resolve({ code, stdout, stderr }));
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
+  });
+}
+
+test("the plugin's MCP server is the client's modelhum mcp, as Claude Code, and without a client it says so", { skip: onWindows }, async () => {
+  const empty = mkdtempSync(join(root, "no-client-"));
+  const missing = await startServer({ HOME: empty }, "");
+  assert.deepEqual([missing.code, missing.stdout], [1, ""]);
+  assert.match(missing.stderr, /^modelhum: the Modelhum MCP server did not start, because the modelhum client is not installed\.\n\nTo install it, run:\n/);
+
+  const ivy = machine("ivy");
+  await ivy.ok(["setup", "--email", "ivy@acme.test"]);
+  const quoted = [BIN, ...BIN_ARGS].map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ");
+  write(join(ivy.home, "bin", "modelhum"), `#!/bin/sh\nexec ${quoted} "$@"\n`);
+  execFileSync("chmod", ["755", join(ivy.home, "bin", "modelhum")]);
+  const env = Object.fromEntries(Object.entries(ivy.env({ PATH: PATH_WITHOUT_CLAUDE })).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+  const requests = [
+    { jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude-code", version: "2" } } },
+    { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "agents_add", arguments: {} } },
+  ];
+  const served = await startServer(env, requests.map((r) => `${JSON.stringify(r)}\n`).join(""));
+  assert.equal(served.code, 0, served.stderr);
+  const answers = served.stdout.trim().split("\n").map((line) => JSON.parse(line) as { id: number; result: Json });
+  assert.equal(answers.find((a) => a.id === 0)!.result.serverInfo.name, "modelhum");
+  const added = answers.find((a) => a.id === 1)!.result;
+  assert.equal(added.isError, false, added.content[0].text);
+  assert.match(added.content[0].text, /^Added the agent ivy@acme\.test\/ivy\/claude\.\nCommands run from Claude Code on this machine now act as it\./);
 });
 
 /**

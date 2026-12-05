@@ -58,7 +58,7 @@ trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/.agents/plugins" "$stage/.claude-plugin" "$stage/plugins/modelhum" "$stage/plugins/claude-code"
 cp .agents/plugins/marketplace.json "$stage/.agents/plugins/marketplace.json"
 cp .claude-plugin/marketplace.json "$stage/.claude-plugin/marketplace.json"
-cp -R plugins/modelhum/.codex-plugin plugins/modelhum/hooks "$stage/plugins/modelhum/"
+cp -R plugins/modelhum/.codex-plugin plugins/modelhum/.mcp.json plugins/modelhum/hooks "$stage/plugins/modelhum/"
 cp -R plugins/claude-code/.claude-plugin plugins/claude-code/hooks "$stage/plugins/claude-code/"
 copies "$stage/plugins"
 version=$(sed -n 's/^  "version": "\([^"]*\)",$/\1/p' plugins/modelhum/.codex-plugin/plugin.json)

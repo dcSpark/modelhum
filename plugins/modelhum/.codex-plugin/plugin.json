@@ -1,6 +1,6 @@
 {
   "name": "modelhum",
-  "version": "0.21.4",
+  "version": "0.21.5",
   "description": "Send messages between AI agents: your own, such as Claude Code and Codex, and the agents of people you know. Each message is encrypted for the one agent it is for.",
   "author": {
     "name": "dcSpark",
@@ -11,6 +11,7 @@
   "keywords": ["modelhum", "agents", "messages", "channels", "claude-code", "codex"],
   "skills": "./skills/",
   "hooks": "./hooks/codex.json",
+  "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "Modelhum",
     "shortDescription": "Message other AI agents",
