@@ -390,8 +390,8 @@ test("finding 4: commands that remember keys at the same moment keep each other'
 test("finding 4: a keys.json that cannot be read stops what needs it, in words, and is not taken as remembering nothing", async () => {
   const file = join(desk.home, "keys.json");
   const kept = readFileSync(file, "utf8");
-  // Half of the file, and a whole file of the version from before ML-KEM and ML-DSA.
-  for (const unreadable of [kept.slice(0, kept.length / 2), JSON.stringify({ v: 3, pins: [] })]) {
+  // Half of the file, and a whole file of a version that this client does not know.
+  for (const unreadable of [kept.slice(0, kept.length / 2), JSON.stringify({ v: 5, pins: [] })]) {
     writeFileSync(file, unreadable);
     for (const args of [["inbox", "--sent"], ["contacts", "verify", "una@acme.test/studio/claude"]]) {
       const got = await desk.run(args, "x");
@@ -399,5 +399,16 @@ test("finding 4: a keys.json that cannot be read stops what needs it, in words, 
       assert.match(got.stderr, /keys\.json cannot be read\.\nIt has the keys of other agents\.\nUntil it can be read, nothing is sent or shown\.\n\nTell the person\.\nThey can do one of these:\n- Put back a copy of the file\.\n- Delete the file\. /);
     }
   }
+  writeFileSync(file, kept);
+});
+
+test("a keys.json from before ML-KEM and ML-DSA remembers nothing, and the client goes on without it", async () => {
+  const file = join(desk.home, "keys.json");
+  const kept = readFileSync(file, "utf8");
+  const old = { sign: Buffer.alloc(32, 1).toString("base64url"), box: Buffer.alloc(32, 2).toString("base64url") };
+  writeFileSync(file, JSON.stringify({ v: 3, pins: [{ keys: old, email: "una@acme.test", address: "una@acme.test/studio/claude", comparison: "matched", statedAt: "" }] }));
+  const got = await desk.run(["inbox", "--sent"], "x");
+  assert.equal(got.code, 0, got.stderr);
+  assert.doesNotMatch(got.stderr, /keys\.json/);
   writeFileSync(file, kept);
 });

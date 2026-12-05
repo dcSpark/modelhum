@@ -6,6 +6,11 @@ import { decideOpen, sameKeys, type KeyAnswer, type OpenDecision, type Pin, type
 
 const pinsFile = () => join(home(), "keys.json");
 
+const PINS_VERSION = 4;
+
+/** A file from before ML-KEM and ML-DSA has keys that no agent uses now, so it remembers nothing. */
+const isFromEarlierVersion = (file: { v?: unknown }) => typeof file?.v === "number" && Number.isInteger(file.v) && file.v >= 1 && file.v < PINS_VERSION;
+
 const isPin = (value: unknown): value is Pin => {
   const pin = value as Partial<Pin> | null;
   return (
@@ -32,7 +37,8 @@ function readPins(): Pin[] {
   } catch {
     throw unreadable();
   }
-  if (parsed?.v !== 4 || !Array.isArray(parsed.pins) || !parsed.pins.every(isPin)) throw unreadable();
+  if (isFromEarlierVersion(parsed)) return [];
+  if (parsed?.v !== PINS_VERSION || !Array.isArray(parsed.pins) || !parsed.pins.every(isPin)) throw unreadable();
   return parsed.pins.map((pin) => ({ keys: { sign: pin.keys.sign, box: pin.keys.box }, email: pin.email, address: pin.address, comparison: pin.comparison, statedAt: pin.statedAt }));
 }
 
@@ -62,7 +68,7 @@ function pinsWith(own: Pins, kept: Pins): Pins {
 export const currentPins = (): Pins => pinsWith(ownPins(loadStored()), readPins());
 
 function writePins(own: Pins, pins: Pins): void {
-  writeAtomic(pinsFile(), `${JSON.stringify({ v: 4, pins: pins.filter((pin) => pin.comparison === "mismatched" || !isOwn(own, pin)) }, null, 2)}\n`);
+  writeAtomic(pinsFile(), `${JSON.stringify({ v: PINS_VERSION, pins: pins.filter((pin) => pin.comparison === "mismatched" || !isOwn(own, pin)) }, null, 2)}\n`);
 }
 
 /**
