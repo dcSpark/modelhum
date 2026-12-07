@@ -3,7 +3,7 @@
   "main": "src/worker.ts",
   "compatibility_date": "2025-06-01",
   "compatibility_flags": ["nodejs_compat"],
-  // The address relay.modelhum.com is a --domain flag of the deploy in relay.yml and not a route
+  // The address relay.modelhum.com is a --domain flag of the deploy in relay-deploy.yml and not a route
   // here, because wrangler dev takes the request origin from the first route, and the relay makes
   // its install scripts and pages from that origin. The deploy replaces the Worker's custom
   // domains with the ones that it names, and modelhum.com belongs to the Worker modelhum-website.
