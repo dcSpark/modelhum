@@ -12,9 +12,13 @@
 //   MODELHUM_CLERK_PUBLISHABLE_KEY  when set, people sign in with this Clerk application, and
 //                                  accounts are only made by signing in
 //   MODELHUM_CLERK_AUDIENCE   when set, a sign-in token must name this audience
+//   MODELHUM_FLAVOR           the flavor of Modelhum in flavors.json that the relay is for
+//                            (default production). /download/latest gives that flavor's newest
+//                            release, and the installers that the relay serves install that flavor.
 
 import { readFileSync } from "node:fs";
 import { clerkFromPublishableKey } from "./clerk.ts";
+import { parseFlavor } from "./flavor.ts";
 import { folderStore, serve, sqliteSql } from "./node.ts";
 
 const env = (name: string) => {
@@ -30,6 +34,7 @@ function installScript(name: "install.sh" | "install.ps1"): string | undefined {
   }
 }
 
+const flavor = parseFlavor(env("MODELHUM_FLAVOR"));
 const port = Number(env("PORT") ?? 8787);
 const dbPath = env("MODELHUM_DB") ?? "./modelhum-relay.db";
 const sql = sqliteSql(dbPath);
@@ -42,6 +47,7 @@ const { server } = serve(
     installCommand: env("MODELHUM_INSTALL_COMMAND"),
     installScript: installScript("install.sh"),
     windowsInstallScript: installScript("install.ps1"),
+    flavor,
     version: env("MODELHUM_RELAY_VERSION"),
     clerk: env("MODELHUM_CLERK_PUBLISHABLE_KEY") ? clerkFromPublishableKey(env("MODELHUM_CLERK_PUBLISHABLE_KEY")!, env("MODELHUM_CLERK_AUDIENCE")) : undefined,
   },

@@ -12,6 +12,7 @@ import {
 import { createDirectory, prepareDirectory } from "./directory.ts";
 import { serveDownload, type FileStore } from "./downloads.ts";
 import { createEdge, type Edge } from "./edge.ts";
+import { latestKey, parseFlavor } from "./flavor.ts";
 import { createMailboxes, type MailboxStore } from "./mailbox.ts";
 import { eachMovedOnce, moveMailbox, movedFirst, moveSome, storedMailboxes, type MoveCursor, type StoredMailboxes, type StoredRows } from "./move.ts";
 import { createRooms } from "./room.ts";
@@ -48,6 +49,8 @@ interface Env extends SentryEnv {
   MODELHUM_CLERK_AUDIENCE?: string;
   /** "on" for the relay that Shinkai Foundation runs, whose Terms of Service and Privacy Policy the documents in legal/ are. */
   MODELHUM_TERMS?: string;
+  /** The flavor of Modelhum in flavors.json that the relay is for. See flavor in RelayOptions. */
+  MODELHUM_FLAVOR?: string;
 }
 
 // A Durable Object is reached only through the Worker's binding, so a mailbox object may trust a
@@ -136,6 +139,7 @@ class RelayObjectBase extends DurableObject<Env> implements DirectoryCalls {
           installScript,
           windowsInstallScript,
           downloads: env.DOWNLOADS !== undefined,
+          flavor: parseFlavor(set(env.MODELHUM_FLAVOR)),
           legal: env.MODELHUM_TERMS === "on" ? { terms, privacy } : undefined,
           version: set(env.MODELHUM_RELAY_VERSION),
           clerk: set(env.MODELHUM_CLERK_PUBLISHABLE_KEY) ? clerkFromPublishableKey(env.MODELHUM_CLERK_PUBLISHABLE_KEY!, set(env.MODELHUM_CLERK_AUDIENCE)) : undefined,
@@ -422,7 +426,7 @@ export default withSentry({
     const toSite = browserToSite(request, set(env.MODELHUM_SITE_URL));
     if (toSite) return toSite;
     if (env.DOWNLOADS) {
-      const download = await serveDownload(request, bucketStore(env.DOWNLOADS));
+      const download = await serveDownload(request, bucketStore(env.DOWNLOADS), latestKey(parseFlavor(set(env.MODELHUM_FLAVOR))));
       if (download) return download;
     }
     // The Workers runtime gives a Worker a WebSocket upgrade as a request with Upgrade: websocket.

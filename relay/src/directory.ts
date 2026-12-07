@@ -69,12 +69,17 @@ export const INSTALLER_RELAY_LINE = 'RELAY="${MODELHUM_RELAY:-}"';
 
 export const INSTALLER_SIGN_IN_LINE = 'SIGN_IN_RELAY="${MODELHUM_SIGN_IN_RELAY:-}"';
 
-/** The same two lines of install.ps1, the installer for Windows. */
+/** The flavor that the installer installs, which a relay serves as its own. */
+export const INSTALLER_FLAVOR_LINE = 'FLAVOR="${MODELHUM_FLAVOR:-production}"';
+
+/** The same lines of install.ps1, the installer for Windows. */
 export const WINDOWS_INSTALLER_DOWNLOADS_LINE = '$Downloads = if ($env:MODELHUM_DOWNLOADS) { $env:MODELHUM_DOWNLOADS } else { "" }';
 
 export const WINDOWS_INSTALLER_RELAY_LINE = '$Relay = if ($env:MODELHUM_RELAY) { $env:MODELHUM_RELAY } else { "" }';
 
 export const WINDOWS_INSTALLER_SIGN_IN_LINE = '$SignInRelay = if ($env:MODELHUM_SIGN_IN_RELAY) { $env:MODELHUM_SIGN_IN_RELAY } else { "" }';
+
+export const WINDOWS_INSTALLER_FLAVOR_LINE = '$Flavor = if ($env:MODELHUM_FLAVOR) { $env:MODELHUM_FLAVOR } else { "production" }';
 
 interface Account {
   id: string;
@@ -1368,6 +1373,10 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
   function installer(url: URL, windows: boolean): Response {
     let script = windows ? opts.windowsInstallScript : opts.installScript;
     if (script === undefined) throw new HttpError(404, "not_found");
+    const flavor = opts.flavor ?? "production";
+    script = windows
+      ? script.replace(WINDOWS_INSTALLER_FLAVOR_LINE, () => WINDOWS_INSTALLER_FLAVOR_LINE.replace('"production"', `"${flavor}"`))
+      : script.replace(INSTALLER_FLAVOR_LINE, () => INSTALLER_FLAVOR_LINE.replace(":-production}", `:-${flavor}}`));
     const { base } = facts(url);
     const downloads = `${filesAt(url)}${DOWNLOAD_PREFIX}`;
     const plain = /^https?:\/\/[A-Za-z0-9._~:/[\]-]+$/;
