@@ -555,7 +555,7 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
   const before = await lia.ok(["notices", "on", "--only", "codex"], undefined, dry);
   assert.match(before, /^Codex: notices are on in \S+hooks\.json\.\n.*\n\nReview the two Modelhum hooks and trust the ones you want to use\.\n\n- In the ChatGPT or Codex desktop app, open a local Codex chat, then go to Settings > Hooks\.\n- In a Codex terminal session, enter:\n {2}\/hooks\n\nTo get these hooks and the Modelhum skills as one Codex plugin instead, run:\n {2}modelhum plugin install --only codex\n\n/s);
   assert.equal(modelhumHooks(), 2);
-  assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: false, plugin: null });
+  assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: false, plugin: null, twice: false });
 
   write(config(lia), '[plugins."modelhum@modelhum"]\nenabled = false\n');
   assert.equal(await lia.ok(["notices", "status", "--only", "codex"], undefined, dry), "Codex: on.\nWatcher: not running.\n");
@@ -565,6 +565,7 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
     await lia.ok(["notices", "status", "--only", "codex"], undefined, dry),
     `Codex: on, through the plugin modelhum@modelhum and through ${hooksFile}, so each hook runs twice.\n\nTo take the hooks out of ${hooksFile}, run:\n  modelhum notices on --only codex\n\nWatcher: not running.\n`,
   );
+  assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: false, plugin: "modelhum@modelhum", twice: true });
 
   const on = await lia.ok(["notices", "on", "--only", "codex"], undefined, dry);
   assert.match(
@@ -575,7 +576,7 @@ test("notices with the plugin on: Codex gets its hooks from the plugin, not from
   );
   assert.equal(modelhumHooks(), 0);
   assert.equal(await lia.ok(["notices", "status", "--only", "codex"], undefined, dry), "Codex: on, through the plugin modelhum@modelhum.\nWatcher: not running.\n");
-  assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: false, plugin: "modelhum@modelhum" });
+  assert.deepEqual(await codexState(), { program: "codex", name: "Codex", present: true, on: true, wake: false, plugin: "modelhum@modelhum", twice: false });
   assert.match(await lia.ok(["status"]), /\nNotices in sessions: (?:Claude Code \w+, )?Codex on \(plugin modelhum@modelhum\)\.\n/);
 
   assert.match(await lia.ok(["notices", "on", "--only", "codex"], undefined, dry), /^Codex: notices come from the plugin modelhum@modelhum\.\nSessions hear/);
