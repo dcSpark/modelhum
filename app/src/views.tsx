@@ -19,9 +19,12 @@ import {
   joinsAs,
   linkCode,
   nameProblem,
+  parseRelayUrl,
   problemText,
+  relayHostOf,
   routeLabel,
   routes,
+  sameRelay,
   programName,
   SECTIONS,
   selectionLimit,
@@ -31,6 +34,7 @@ import {
   shellAddress,
   spoken,
   windowsSetupCommand,
+  stepOptional,
   stepTitle,
   type AgentRow,
   type DeviceGroup,
@@ -48,7 +52,7 @@ import { BrandMark, Card, ComputerMark, CopyBox, Drawn, Empty, Icon, Menu, Middl
 import privacy from "../../legal/privacy-policy.md" with { type: "text" };
 import terms from "../../legal/terms-of-service.md" with { type: "text" };
 import { MarkdownSheet } from "./markdown-view.tsx";
-import { Welcome } from "./welcome-view.tsx";
+import { Welcome, WelcomeIntro } from "./welcome-view.tsx";
 
 export function Root() {
   const { model, state } = useModel();
@@ -156,15 +160,24 @@ function Onboarding() {
   return (
     <div className="onboarding scroll" style={{ height: "100%" }}>
       <div className="inner">
-        <BrandMark size={40} />
-        <div className="column" style={{ gap: 6, paddingBottom: 4 }}>
-          <h1 className="display" style={{ fontSize: 26 }}>
+        <div className="row" style={{ gap: 10 }}>
+          <BrandMark size={32} />
+          <span className="display" style={{ fontSize: 18 }}>
+            Modelhum
+          </span>
+        </div>
+        <div className="onboarding-welcome">
+          <WelcomeIntro />
+        </div>
+        <div className="column onboarding-setup-head" style={{ gap: 4 }}>
+          <h1 className="display" style={{ fontSize: 22 }}>
             Set up Modelhum
           </h1>
           <span className="secondary">
-            Your AI can hand work to another AI, on your other computer or a colleague's. Messages are encrypted on {here(model.platform)}, so the relay in between can't read them.
+            Messages are encrypted on {here(model.platform)}, so the relay in between can't read them.
           </span>
         </div>
+        <RelayCard compact />
         {model.onboardingSteps.map((step, index) => (
           <StepCard key={step} number={index + 1} step={step} state={model.stepState(step)} />
         ))}
@@ -219,6 +232,7 @@ function StepCard({ number, step, state }: { number: number; step: OnboardingSte
         );
     }
   };
+  const optional = stepOptional(step);
   return (
     <Card className={state === "later" ? "later" : state === "current" ? "current" : ""}>
       <div className="row" style={{ gap: 10 }}>
@@ -227,9 +241,10 @@ function StepCard({ number, step, state }: { number: number; step: OnboardingSte
             <Icon name="check" size={24} />
           </span>
         ) : (
-          <StepNumber number={number} current={state === "current"} />
+          <StepNumber number={number} current={state === "current" && !optional} />
         )}
         <span style={{ fontSize: 15, fontWeight: 600 }}>{stepTitle(step, platform)}</span>
+        {optional && <Pill text="Optional" />}
       </div>
       {content()}
     </Card>
@@ -1018,11 +1033,17 @@ function ThisComputerSetup() {
     );
   }
   if (pending?.thisComputer) return <ApproveHere pending={pending} />;
-  if (state.settingUp) {
+  if (state.settingUp !== null) {
+    const text =
+      state.settingUp === "browser"
+        ? `Approve ${here(platform)} on the page in your browser. This waits up to ten minutes.`
+        : state.settingUp === "finishing"
+          ? `Finishing setup on ${here(platform)}…`
+          : `Setting up ${here(platform)}…`;
     return (
       <div className="row">
         <Spinner />
-        <span className="secondary">Approve {here(platform)} on the page in your browser. This waits up to ten minutes.</span>
+        <span className="secondary">{text}</span>
       </div>
     );
   }
@@ -1073,7 +1094,7 @@ function ThisComputerSetup() {
  */
 function ApproveHere({ pending }: { pending: PendingApproval }) {
   const { model } = useModel();
-  const [answering, setAnswering] = useState(false);
+  const [answering, setAnswering] = useState<"approving" | "declining" | null>(null);
   const request = pending.request;
   const becomes = pending.thisComputer
     ? `${here(model.platform, true)} becomes your computer ${request.address}.`
@@ -1081,8 +1102,8 @@ function ApproveHere({ pending }: { pending: PendingApproval }) {
   const renamed = request.device === request.asked ? "" : ` It asked to be ${request.asked}, which is another machine of yours.`;
   const count = pending.ticked.length;
   const answer = (approve: boolean) => {
-    setAnswering(true);
-    void model.answerHere(approve).finally(() => setAnswering(false));
+    setAnswering(approve ? "approving" : "declining");
+    void model.answerHere(approve).finally(() => setAnswering(null));
   };
   return (
     <>
@@ -1094,8 +1115,11 @@ function ApproveHere({ pending }: { pending: PendingApproval }) {
       <Ticks pending={pending} />
       <Consents pending={pending} />
       <div className="row">
-        {answering ? (
-          <Spinner />
+        {answering !== null ? (
+          <>
+            <Spinner />
+            <span className="secondary">{answering === "approving" ? "Approving…" : "Declining…"}</span>
+          </>
         ) : (
           <>
             <button type="button" className="button" disabled={!canApprove(pending)} onClick={() => answer(true)}>
@@ -1240,6 +1264,146 @@ function CodeField() {
   );
 }
 
+/** Lets the person pick the default relay or enter a self-hosted relay URL. */
+function RelayCard({ compact = false }: { compact?: boolean }) {
+  const { model, state } = useModel();
+  const isCustom = model.isCustomRelay;
+  const isSetUp = state.status?.setUp === true;
+  const [mode, setMode] = useState<"default" | "custom">(isCustom ? "custom" : "default");
+  const [customUrl, setCustomUrl] = useState(isCustom ? state.relay : "");
+  const [error, setError] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<{ target: string | null; address: string } | null>(null);
+
+  useEffect(() => {
+    setMode(isCustom ? "custom" : "default");
+    if (isCustom) setCustomUrl(state.relay);
+  }, [isCustom, state.relay]);
+
+  const apply = async (target: string | null) => {
+    setError(null);
+    const problem = await model.setRelay(target);
+    if (problem !== null) setError(problem);
+  };
+
+  const requestSwitch = (target: string | null) => {
+    setError(null);
+    let address: string;
+    if (target === null) {
+      address = model.builtInRelay;
+    } else {
+      const parsed = parseRelayUrl(target);
+      if (!parsed.ok) {
+        setError(parsed.problem);
+        return;
+      }
+      address = parsed.url;
+    }
+    if (sameRelay(address, state.relay) && state.config !== null) return;
+    if (isSetUp) {
+      setConfirm({ target: sameRelay(address, model.builtInRelay) ? null : address, address });
+      return;
+    }
+    void apply(sameRelay(address, model.builtInRelay) ? null : address);
+  };
+
+  const busy = state.switchingRelay;
+  const parsedCustom = parseRelayUrl(customUrl);
+  const customMatchesActive = parsedCustom.ok && sameRelay(parsedCustom.url, state.relay) && state.config !== null;
+
+  return (
+    <Card>
+      <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+        <span className="label">Relay</span>
+        <Pill text={isCustom ? "Self-hosted" : "Default"} tone={isCustom ? "accent" : "tertiary"} />
+        <span className="spacer" />
+        <div className="choices" role="group" aria-label="Relay server">
+          <button
+            type="button"
+            className={`choice ${mode === "default" ? "on" : ""}`}
+            aria-pressed={mode === "default"}
+            disabled={busy}
+            onClick={() => {
+              setMode("default");
+              setError(null);
+            }}
+          >
+            Default relay
+          </button>
+          <button
+            type="button"
+            className={`choice ${mode === "custom" ? "on" : ""}`}
+            aria-pressed={mode === "custom"}
+            disabled={busy}
+            onClick={() => {
+              setMode("custom");
+              setError(null);
+            }}
+          >
+            Self-hosted
+          </button>
+        </div>
+      </div>
+
+      {mode === "default" ? (
+        <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+          <span className="mono select cut">{model.builtInRelay}</span>
+          {!isCustom && compact && state.config?.version && <span className="tertiary small">Version {state.config.version}</span>}
+          <span className="spacer" />
+          {isCustom && (
+            <button type="button" className="button quiet" disabled={busy} onClick={() => requestSwitch(null)}>
+              {busy ? "Checking…" : isSetUp ? "Switch to default relay" : "Use default relay"}
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="column" style={{ gap: 8 }}>
+          <span className="secondary">Enter the web address of your Modelhum relay.</span>
+          <div className="row">
+            <input
+              className={`field mono ${error ? "bad-field" : ""}`}
+              type="url"
+              aria-label="Self-hosted relay URL"
+              placeholder="https://relay.example.com"
+              spellCheck={false}
+              value={customUrl}
+              disabled={busy}
+              onChange={(event) => {
+                setCustomUrl(event.target.value);
+                if (error) setError(null);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !busy && !customMatchesActive) requestSwitch(customUrl);
+              }}
+            />
+            {busy && <Spinner />}
+            <button type="button" className="button" disabled={busy || customUrl.trim() === "" || customMatchesActive} onClick={() => requestSwitch(customUrl)}>
+              {busy ? "Checking…" : customMatchesActive ? "In use" : isSetUp ? "Switch relay" : "Use relay"}
+            </button>
+          </div>
+          {error !== null && <span className="warn select">{error}</span>}
+        </div>
+      )}
+
+      {(!compact || isCustom || (state.config !== null && !model.relayHasSignIn)) && (
+        <span className="secondary">
+          {isCustom && mode === "default" ? `Active relay: ${state.relay}. ` : ""}
+          Version {state.config?.version ?? "unknown"}.{state.config !== null && !model.relayHasSignIn ? " Accounts are made without sign-in, so addresses are not verified." : ""}
+        </span>
+      )}
+
+      {confirm !== null && (
+        <Question
+          title={`Switch relay to ${relayHostOf(confirm.address)}?`}
+          text={`${here(model.platform, true)} is set up on ${relayHostOf(state.relay)}. Switching relays removes this setup on ${relayHostOf(state.relay)} and opens setup for ${relayHostOf(confirm.address)}.`}
+          danger
+          confirm={{ title: "Switch relay", run: () => void apply(confirm.target) }}
+          close={() => setConfirm(null)}
+        />
+      )}
+    </Card>
+  );
+}
+
 // ---- settings ---------------------------------------------------------------------------------
 
 /** The documents that Settings links to. Their text is in legal/, built into the app. */
@@ -1335,13 +1499,7 @@ function Settings() {
         )}
       </Card>
 
-      <Card>
-        <span className="label">Relay</span>
-        <span className="mono select">{state.relay}</span>
-        <span className="secondary">
-          Version {state.config?.version ?? "unknown"}.{model.relayHasSignIn ? "" : " Accounts are made without sign-in, so addresses are not verified."}
-        </span>
-      </Card>
+      <RelayCard />
 
       <Card>
         <div className="row" style={{ gap: 12 }}>

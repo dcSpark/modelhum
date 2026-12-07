@@ -247,6 +247,12 @@ export function stepTitle(step: OnboardingStep, platform: Platform): string {
   }
 }
 
+export function stepOptional(step: OnboardingStep): boolean {
+  return step === "otherComputers" || step === "people";
+}
+
+export type SetupPhase = "preparing" | "finishing" | "browser";
+
 /** Where the app stands with a newer release. */
 export type UpdateState =
   /** Nobody has looked yet. */
@@ -957,6 +963,49 @@ export function refusesSignIn(relay: string, launch: Launch): string | null {
   return null;
 }
 
+/** Validates and normalizes a self-hosted relay address typed by the person. */
+export function parseRelayUrl(raw: string): { ok: true; url: string } | { ok: false; problem: string } {
+  const trimmed = raw.trim();
+  if (trimmed === "") return { ok: false, problem: "Enter a relay address." };
+  if (!/^https?:\/\//i.test(trimmed)) return { ok: false, problem: "Start the address with https:// or http://." };
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, problem: "Enter a valid web address, such as https://relay.example.com." };
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return { ok: false, problem: "Start the address with https:// or http://." };
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    return { ok: false, problem: "Leave out a username or password." };
+  }
+  if (parsed.search !== "" || parsed.hash !== "") {
+    return { ok: false, problem: "Leave out ? or # from the relay address." };
+  }
+  if (parsed.hostname === "") {
+    return { ok: false, problem: "Enter a valid web address, such as https://relay.example.com." };
+  }
+  const path = parsed.pathname.replace(/\/+$/, "");
+  return { ok: true, url: `${parsed.origin}${path}` };
+}
+
+export function relayHostOf(address: string): string {
+  try {
+    return new URL(address).host || address;
+  } catch {
+    return address;
+  }
+}
+
+export function sameRelay(a: string, b: string): boolean {
+  const normalized = (value: string) => {
+    const parsed = parseRelayUrl(value);
+    return parsed.ok ? parsed.url.toLowerCase() : value.trim().replace(/\/+$/, "").toLowerCase();
+  };
+  return normalized(a) === normalized(b);
+}
+
 /** What the relay said was wrong. `code` is its short name for it, such as agent_taken. */
 export class RelayProblem extends Error {
   readonly code: string | null;
@@ -977,13 +1026,13 @@ function answered<T>(read: Reader<T>, body: string): T {
   }
 }
 
-/** Extracts the `modelhum connect-to-channel ... --join ...` line from JSON or text client output. */
+/** Extracts the `modelhum connect-to-channel ... --join ...` line, with the comment that ends it, from JSON or text client output. */
 export function parseInviteLine(printed: string): string | null {
   try {
     const parsed = parse(channelInvite, printed).line.trim();
     if (parsed !== "") return parsed;
   } catch {}
-  const match = /^\s*(modelhum connect-to-channel\s+\S+\s+thr_[0-9A-Z]{26}\s+--join\s+\S+(?:\s+--full-trust)?)\s*$/m.exec(printed);
+  const match = /^\s*(modelhum connect-to-channel\s+\S+\s+thr_[0-9A-Z]{26}\s+--join\s+\S+(?:\s+--full-trust)?(?:[ \t]+#.*\S)?)\s*$/m.exec(printed);
   return match?.[1] ?? null;
 }
 
@@ -1029,8 +1078,8 @@ export interface State {
   loginItemOff: boolean;
   update: UpdateState;
   doctor: DoctorState;
-  /** Whether the client is setting this computer up, and waits for the person to approve it in the browser. */
-  settingUp: boolean;
+  /** What the app is doing to set this computer up. */
+  settingUp: SetupPhase | null;
   /** A request shown for the signed-in person to approve here. */
   approval: PendingApproval | null;
   /** What the person last approved for another computer, which that computer picks up by itself. */
@@ -1059,6 +1108,8 @@ export interface State {
   joinsProblem: string | null;
   /** Whether Restore to factory settings is under way. */
   resetting: boolean;
+  /** Whether the app is checking or switching to another relay. */
+  switchingRelay: boolean;
   /** Whether the removal of all of the account's agents is under way. */
   startingFresh: boolean;
   /**
@@ -1103,7 +1154,7 @@ export class AppModel {
     loginItemOff: false,
     update: { kind: "unknown" },
     doctor: { kind: "unknown" },
-    settingUp: false,
+    settingUp: null,
     approval: null,
     approvedElsewhere: null,
     addingDevice: false,
@@ -1117,6 +1168,7 @@ export class AppModel {
     joins: [],
     joinsProblem: null,
     resetting: false,
+    switchingRelay: false,
     startingFresh: false,
     onboarding: false,
     signInRefused: null,
@@ -1190,6 +1242,14 @@ export class AppModel {
 
   get platform(): Platform {
     return this.launch.platform;
+  }
+
+  get builtInRelay(): string {
+    return this.launch.builtInRelay.replace(/\/+$/, "");
+  }
+
+  get isCustomRelay(): boolean {
+    return !sameRelay(this.state.relay, this.builtInRelay);
   }
 
   // ---- what follows from what the app knows ----
@@ -1414,8 +1474,10 @@ export class AppModel {
   async start(): Promise<void> {
     this.launch = await this.backend.launch();
     const launch = this.launch;
+    const saved = launch.relay === null ? await this.backend.savedRelay().catch(() => null) : null;
+    const savedUrl = saved ? parseRelayUrl(saved) : null;
     this.set({
-      relay: (launch.relay ?? launch.builtInRelay).replace(/\/+$/, ""),
+      relay: (launch.relay ?? (savedUrl?.ok ? savedUrl.url : null) ?? launch.builtInRelay).replace(/\/+$/, ""),
       signedIn: launch.personToken !== null,
       ...(isSection(launch.section) ? { section: launch.section } : {}),
     });
@@ -1429,8 +1491,12 @@ export class AppModel {
     this.set({ onboarding: status ? !status.setUp : clientProblem?.kind === "notInstalled" });
     if (launch.relay === null && status?.relay) this.set({ relay: status.relay.replace(/\/+$/, "") });
     await this.loadSignIn();
-    this.set({ loaded: true });
-    await this.refreshState();
+    this.set({ loaded: true, ...(this.willAutoSetUp() ? { settingUp: "preparing" as const } : {}) });
+    try {
+      await this.refreshState();
+    } finally {
+      if (this.state.settingUp === "preparing") this.set({ settingUp: null });
+    }
     if (!isSection(launch.section) && !this.startDone) this.set({ section: "welcome" });
     if (launch.mode === "window" || launch.mode === "background") {
       this.timer = setInterval(() => void this.refresh(), 20_000);
@@ -1474,6 +1540,109 @@ export class AppModel {
     }
   }
 
+  /**
+   * Switches between the default relay and a self-hosted relay URL. Verifies `/v1/config` on the
+   * target relay before changing local setup. Returns null on success, or an explanation when the
+   * address is invalid, unreachable, or local setup could not be reset.
+   */
+  async setRelay(target: string | null): Promise<string | null> {
+    let next: string;
+    if (target === null) {
+      next = this.builtInRelay;
+    } else {
+      const parsed = parseRelayUrl(target);
+      if (!parsed.ok) return parsed.problem;
+      next = parsed.url;
+    }
+    const isCustom = !sameRelay(next, this.builtInRelay);
+    const changing = !sameRelay(next, this.state.relay);
+    this.set({ switchingRelay: true });
+    try {
+      let config: RelayConfig;
+      try {
+        const answer = await this.backend.http({ method: "GET", url: `${next}/v1/config`, headers: {} });
+        if (answer.status >= 400) return `The relay at ${relayHostOf(next)} answered with HTTP ${answer.status}.`;
+        config = answered(relayConfig, answer.body);
+      } catch (problem) {
+        return problem instanceof RelayProblem ? problem.message : `Could not reach a Modelhum relay at ${relayHostOf(next)}.`;
+      }
+
+      let notice = this.state.notice;
+      if (changing && this.state.status?.setUp === true) {
+        const status = this.state.status;
+        const setUpFor = status.email?.toLowerCase() ?? null;
+        const reset = await this.json(resetDone, ["reset", "--yes", "--json"]);
+        if (!reset.ok) return problemText(reset.why, this.platform);
+        notice = reset.value.kept;
+        if (reset.value.relay === "kept" && this.state.signedIn && setUpFor !== null && this.state.email?.toLowerCase() === setUpFor) {
+          let removed = true;
+          for (const device of reset.value.devices) {
+            try {
+              await this.request("/v1/devices/remove", "POST", { device });
+            } catch {
+              removed = false;
+            }
+          }
+          if (removed) notice = null;
+        }
+        if (this.clerk) await this.clerk.signOut();
+      }
+
+      await this.backend.saveRelay(isCustom ? next : null);
+      if (changing) this.launch = { ...this.launch, personToken: null };
+      this.clerk = null;
+      this.signInLoad = null;
+      this.setUpAfterSignIn = false;
+      this.showedSetUpUnasked = false;
+      const key = config.clerk?.publishableKey;
+      const signInRefused = this.launch.personToken === null && key ? refusesSignIn(next, this.launch) : null;
+      if (this.launch.personToken === null && key && signInRefused === null) {
+        this.clerk = new ClerkSignIn(this.backend, key);
+        this.clerk.changed = () => void this.sessionChanged();
+      }
+      this.set({
+        relay: next,
+        config,
+        signInRefused,
+        problem: null,
+        update: { kind: "unknown" },
+        ...(changing
+          ? {
+              notice,
+              signedIn: this.launch.personToken !== null,
+              signingIn: false,
+              email: null,
+              name: null,
+              accountAgents: [],
+              people: { contacts: [], incoming: [], outgoing: [] },
+              conversations: [],
+              channels: [],
+              clients: [],
+              messages: [],
+              selectedThread: null,
+              channelsProblem: null,
+              approval: null,
+              approvedElsewhere: null,
+              addingDevice: false,
+              addingAI: false,
+              aiCode: null,
+              waitingCodes: [],
+              joins: [],
+              joinsProblem: null,
+              onboarding: this.state.status?.setUp === true ? true : this.state.onboarding,
+            }
+          : {}),
+      });
+      if (this.clerk) {
+        await this.loadSignIn();
+      }
+      await this.refreshState();
+      return null;
+    } finally {
+      this.set({ switchingRelay: false });
+    }
+  }
+
   /** Stops looking again every 20 seconds. */
   stop(): void {
     if (this.timer !== null) clearInterval(this.timer);
@@ -1510,12 +1679,20 @@ export class AppModel {
   /** Called when a sign-in finishes, and when the person signs out. */
   async sessionChanged(): Promise<void> {
     this.syncSession();
-    await this.refresh();
+    if (this.willAutoSetUp()) this.set({ settingUp: "preparing" });
+    try {
+      await this.refresh();
+    } finally {
+      if (this.state.settingUp === "preparing") this.set({ settingUp: null });
+    }
   }
 
   private syncSession(): void {
     const signedIn = this.launch.personToken !== null || this.clerk?.signedIn === true;
-    this.set({ signedIn, ...(signedIn ? { signingIn: false } : { email: null, accountAgents: [], approval: null }) });
+    this.set({
+      signedIn,
+      ...(signedIn ? { signingIn: false } : { email: null, accountAgents: [], approval: null, ...(this.state.settingUp === "preparing" ? { settingUp: null } : {}) }),
+    });
   }
 
   /** Signs the person out. A token given from outside is not their sign-in any more either, for the rest of this run. */
@@ -1593,17 +1770,31 @@ export class AppModel {
     await this.loadJoins();
     this.lastRefresh = new Date().toISOString();
     this.saveState();
-    if (this.state.signedIn && (this.setUpAfterSignIn || this.showsSetUpUnasked())) {
+    if (this.willAutoSetUp()) {
       this.setUpAfterSignIn = false;
       this.showedSetUpUnasked = true;
       await this.setUpHere();
     }
   }
 
+  private willAutoSetUp(): boolean {
+    return this.state.signedIn && (this.setUpAfterSignIn || this.showsSetUpUnasked());
+  }
+
   /** A signed-in person on a computer that is not set up sees what it asks for at once, with no button to press first. A run that does one action does only that. */
   private showsSetUpUnasked(): boolean {
     const status = this.state.status;
-    return !this.showedSetUpUnasked && this.launch.action === null && this.state.onboarding && this.relayHasSignIn && status !== null && !status.setUp && this.state.approval === null;
+    return (
+      !this.showedSetUpUnasked &&
+      this.launch.action === null &&
+      this.state.onboarding &&
+      this.relayHasSignIn &&
+      status !== null &&
+      !status.setUp &&
+      this.state.approval === null &&
+      this.state.settingUp !== "finishing" &&
+      this.state.settingUp !== "browser"
+    );
   }
 
   // ---- what the app keeps for a look into a problem ----
@@ -1836,6 +2027,7 @@ export class AppModel {
       }
       // A token given from outside is not the person's sign-in any more either.
       this.launch = { ...this.launch, personToken: null };
+      await this.backend.saveRelay(null);
       this.setUpAfterSignIn = false;
       this.set({
         notice,
@@ -1849,6 +2041,7 @@ export class AppModel {
         messages: [],
         selectedThread: null,
         channelsProblem: null,
+        settingUp: null,
         approval: null,
         approvedElsewhere: null,
         addingDevice: false,
@@ -1959,16 +2152,21 @@ export class AppModel {
       }
       return this.setUpInBrowser();
     }
-    if (this.state.status?.asking == null) {
-      // The client makes the request and stops waiting at once. status --json names it then.
-      const made = await this.backend.client(["setup", "--relay", this.state.relay, "--no-browser", "--wait", "0"]);
-      await this.readStatus();
+    this.set({ settingUp: "preparing" });
+    try {
       if (this.state.status?.asking == null) {
-        this.set({ problem: made.code === 0 ? `${here(this.platform, true)} is set up already.` : complaint(made, this.platform) });
-        return this.refresh();
+        const made = await this.backend.client(["setup", "--relay", this.state.relay, "--no-browser", "--wait", "0"]);
+        await this.readStatus();
+        if (this.state.status?.asking == null) {
+          this.set({ problem: made.code === 0 ? `${here(this.platform, true)} is set up already.` : complaint(made, this.platform) });
+          await this.refresh();
+          return;
+        }
       }
+      await this.reviewWaitingRequest();
+    } finally {
+      if (this.state.settingUp === "preparing") this.set({ settingUp: null });
     }
-    await this.reviewWaitingRequest();
   }
 
   /** Shows this computer's waiting request for the person to approve here: what the relay says it asks for. */
@@ -2020,27 +2218,37 @@ export class AppModel {
   async answerHere(approve: boolean): Promise<void> {
     const pending = this.state.approval;
     if (!pending) return;
+    let answered = false;
     try {
       const body = approve
         ? { code: pending.code, approve: true, address: pending.request.address, agents: pending.request.agents.map((asked) => asked.agent).filter((agent) => pending.ticked.includes(agent)), analytics: pending.analytics, ...(pending.request.terms === true ? { terms: true } : {}) }
         : { code: pending.code, approve: false };
       await this.request("/v1/links/answer", "POST", body);
-      this.set({ approval: null });
-      if (!pending.thisComputer) {
-        this.set({
-          approvedElsewhere: approve
-            ? `Approved ${pending.request.address}. That computer finishes setting up by itself, or when its setup runs again, within 10 minutes.`
-            : "Declined. That computer gets no agent.",
-        });
-      }
+      answered = true;
+      if (pending.thisComputer && approve) this.set({ approval: null, settingUp: "finishing" });
     } catch (problem) {
       if (problem instanceof RelayProblem && problem.code === "address_changed") {
-        // Another machine took the name meanwhile. The person sees the new address before approving.
         await this.review(pending.code, pending.thisComputer);
       }
       this.set({ problem: said(problem) });
     }
-    await this.refresh();
+    try {
+      await this.refresh();
+    } finally {
+      if (answered) {
+        if (!pending.thisComputer) {
+          this.set({
+            approval: null,
+            approvedElsewhere: approve
+              ? `Approved ${pending.request.address}. That computer finishes setting up by itself, or when its setup runs again, within 10 minutes.`
+              : "Declined. That computer gets no agent.",
+          });
+        } else if (!approve) {
+          this.set({ approval: null });
+        }
+      }
+      if (this.state.settingUp === "finishing") this.set({ settingUp: null });
+    }
   }
 
   /**
@@ -2049,11 +2257,15 @@ export class AppModel {
    * to ten minutes.
    */
   async setUpInBrowser(): Promise<void> {
-    this.set({ settingUp: true });
-    const result = await this.backend.client(["setup", "--relay", this.state.relay, "--wait", "600"]);
-    this.set({ settingUp: false });
-    if (result.code !== 0) this.set({ problem: complaint(result, this.platform) });
-    await this.refresh();
+    this.set({ settingUp: "browser" });
+    try {
+      const result = await this.backend.client(["setup", "--relay", this.state.relay, "--wait", "600"]);
+      if (result.code !== 0) this.set({ problem: complaint(result, this.platform) });
+      this.set({ settingUp: "finishing" });
+      await this.refresh();
+    } finally {
+      this.set({ settingUp: null });
+    }
   }
 
   /** Opens the page for this computer's request that waits, with its code in it. */

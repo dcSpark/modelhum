@@ -347,6 +347,8 @@ async fn notify(text: String, section: String) -> bool {
 
 /// The ids that a notification of the app's own told the person about, kept in Modelhum's folder.
 const TOLD: &str = "app-told-joins.json";
+/// A custom self-hosted relay URL picked in the app before setup, kept in Modelhum's folder.
+const SAVED_RELAY: &str = "app-relay.json";
 
 #[tauri::command]
 fn told() -> Vec<String> {
@@ -356,6 +358,28 @@ fn told() -> Vec<String> {
 #[tauri::command]
 fn keep_told(ids: Vec<String>) {
     let _ = std::fs::write(place::home().join(TOLD), serde_json::to_string(&ids).unwrap_or_default());
+}
+
+#[tauri::command]
+fn saved_relay() -> Option<String> {
+    std::fs::read_to_string(place::home().join(SAVED_RELAY))
+        .ok()
+        .and_then(|kept| serde_json::from_str::<String>(&kept).ok())
+        .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
+}
+
+#[tauri::command]
+fn save_relay(relay: Option<String>) {
+    let file = place::home().join(SAVED_RELAY);
+    match relay.filter(|url| url.starts_with("https://") || url.starts_with("http://")) {
+        Some(url) => {
+            let _ = std::fs::create_dir_all(place::home());
+            let _ = std::fs::write(file, serde_json::to_string(&url).unwrap_or_default());
+        }
+        None => {
+            let _ = std::fs::remove_file(file);
+        }
+    }
 }
 
 #[tauri::command]
@@ -452,6 +476,8 @@ fn main() {
             notify,
             told,
             keep_told,
+            saved_relay,
+            save_relay,
             open_notice_settings,
             login_item_off,
             open_login_items,
@@ -470,8 +496,8 @@ fn main() {
                 .title("Modelhum")
                 .inner_size(1040.0, 680.0)
                 .min_inner_size(940.0, 620.0)
-                // The window's own colour, so that it does not flash white before it is drawn.
-                .background_color(tauri::window::Color(31, 31, 31, 255))
+                // The window's own colour, so that it does not flash dark before it is drawn.
+                .background_color(tauri::window::Color(246, 245, 240, 255))
                 .visible(false);
             // macOS draws the window's buttons over the content, which leaves room for them.
             #[cfg(target_os = "macos")]

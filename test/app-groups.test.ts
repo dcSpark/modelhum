@@ -367,7 +367,7 @@ test("types and model parse unified group channels without breaking 1:1 payloads
   assert.equal(closeVerb(bobChannel), "Leave");
   assert.equal(bobChannel.members.find((m) => m.side.address === bobMain.address)?.introducedBy, anaClaude.address);
 
-  const line = `modelhum connect-to-channel ${anaClaude.address} ${groupId} --join ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefg --full-trust`;
+  const line = `modelhum connect-to-channel ${anaClaude.address} ${groupId} --join ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefg --full-trust  # If modelhum is not installed here, run curl -fsSL https://relay.test/install.sh | sh and follow what it prints. Then run this line with ~/.modelhum/bin/modelhum in place of modelhum.`;
   assert.equal(parseInviteLine(JSON.stringify({ line, room: groupId })), line);
   assert.equal(parseInviteLine(`Created an invite.\n\nTo connect another AI session, paste this line:\n  ${line}\n`), line);
 });
@@ -481,7 +481,7 @@ test("unified group channel renders members, mode, mentions, invite, approve/dec
       () => page.run<string | null>(`document.querySelector(".detail-panel .copybox .said")?.textContent ?? null`).catch(() => null),
       "Invite button to produce a --join invite line",
     );
-    assert.match(createdInvite!, new RegExp(`^modelhum connect-to-channel \\S+ ${channel} --join [A-Za-z0-9_-]{43}(?: --full-trust)?$`));
+    assert.match(createdInvite!, new RegExp(`^modelhum connect-to-channel \\S+ ${channel} --join [A-Za-z0-9_-]{43}(?: --full-trust)?  # .+install\\.sh .+$`));
     assert.equal(await page.run<number>(`document.querySelectorAll("[role=alertdialog]").length`), 0, "no error dialog on invite");
     await saveShot(page, "group-1-pending-and-invite");
 

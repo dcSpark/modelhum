@@ -40,6 +40,7 @@
 //   approve-join | decline-join <join-id>         answers a computer that asks to join, as its card in Devices does
 //   sign-in                                       opens the sign-in screen
 //   sign-out                                      signs the person out, also of a token given from outside
+//   set-relay default|<url>                       switches between the default relay and a self-hosted relay URL
 //
 // The exit code is 3 when the action left a problem for the person, and 1 when the action or
 // what it names is unknown.
@@ -218,6 +219,13 @@ export async function perform(model: AppModel, action: string, values: string[])
     case "sign-out":
       await model.signOut();
       break;
+    case "set-relay": {
+      const target = value(0);
+      if (target === "") return unknown("set-relay takes default or a relay URL");
+      const problem = await model.setRelay(target === "default" ? null : target);
+      if (problem !== null) model.set({ problem });
+      break;
+    }
     default:
       return unknown(`unknown action ${action}`);
   }
@@ -234,6 +242,7 @@ export function seen(model: AppModel): Record<string, unknown> {
   const channels = model.channelList;
   const checks = state.doctor.kind === "done" ? state.doctor.report.checks : [];
   return {
+    relay: state.relay,
     signedIn: state.signedIn,
     relayHasSignIn: model.relayHasSignIn,
     email: state.email ?? "",

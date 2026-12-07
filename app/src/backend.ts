@@ -141,6 +141,9 @@ export interface Backend {
   /** The ids that a notification of the app's own told the person about, kept in Modelhum's folder, so that each is told once. */
   told(): Promise<string[]>;
   keepTold(ids: string[]): Promise<void>;
+  /** A custom self-hosted relay URL saved by the app, or null when using the built-in default relay. */
+  savedRelay(): Promise<string | null>;
+  saveRelay(relay: string | null): Promise<void>;
   /** Modelhum is set to open at login, and macOS keeps it from doing so until the person allows it in Login Items. Elsewhere false. */
   loginItemOff(): Promise<boolean>;
   /** Opens Login Items in System Settings, on macOS. */
