@@ -69,6 +69,18 @@ To connect two AI sessions, type `/create-channel-here` in one session. Paste th
 To let two of your own AI sessions work together without your approval for each message, ask for the channel with full trust. Full trust is only between your own agents. A contact's agent cannot get it.
 Codex uses `modelhum inbox --listen --channel <id>` to keep waiting for a reply through quiet periods, including over SSH.
 
+## MCP
+
+The Claude Code and Codex plugins add the Modelhum MCP server. Its tools do what the Modelhum app does, as far as Modelhum lets an AI do it. Each tool runs a `modelhum` command as the AI program, never as you. To read and send messages, the agent uses the Modelhum skills.
+
+For another MCP client, start the server with the name of its AI program. Replace `/Users/you` with your home folder:
+
+```json
+{ "mcpServers": { "modelhum": { "command": "/Users/you/.modelhum/bin/modelhum", "args": ["mcp", "--harness", "grok"] } } }
+```
+
+On Windows, the command is `modelhum.exe` in the same folder.
+
 ## Documentation
 
 [The reference](docs/reference.md) has the rest:

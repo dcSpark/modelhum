@@ -14,6 +14,7 @@ import { CODEX_HOOK_REVIEW } from "../../client/src/codex-hook-review.ts";
 import type { AppEvent, Backend, Launch, Output, Platform, Tray, TrayDot, TrayRow } from "./backend.ts";
 import { ClerkSignIn } from "./signin.ts";
 import {
+  channelInvite,
   clientStatus,
   contactList,
   channelsListed,
@@ -39,6 +40,7 @@ import {
   type JoinRequest,
   type LinkRequest,
   type Message,
+  type PendingRoomJoin,
   type Person,
   type Reader,
   type RelayConfig,
@@ -230,6 +232,12 @@ export function stepTitle(step: OnboardingStep, platform: Platform): string {
   }
 }
 
+export function stepOptional(step: OnboardingStep): boolean {
+  return step === "otherComputers" || step === "people";
+}
+
+export type SetupPhase = "preparing" | "finishing" | "browser";
+
 /** Where the app stands with a newer release. */
 export type UpdateState =
   /** Nobody has looked yet. */
@@ -389,29 +397,51 @@ export function menuLines(list: MenuList): string[] {
  */
 function menuChannel(channel: ChannelItem & { state: TrayDot }, now: number): MenuChannel {
   const { opener, joiner } = channel;
-  const apart = joiner !== null && (joiner.device !== opener.device || !joiner.own || !opener.own);
+  const group = isGroupChannel(channel);
+  const apart = group
+    ? channel.members.some((m) => m.side.device !== opener.device || !m.side.own || !opener.own)
+    : joiner !== null && (joiner.device !== opener.device || !joiner.own || !opener.own);
   const last = channel.conversation?.last ?? null;
+  const pending = channel.pendingJoins.length;
   const detail =
-    channel.state === "waiting" && channel.waitsHere !== null
-      ? `Connect a ${sideAI(channel.waitsHere)} session to read it`
-      : channel.state === "waiting"
-        ? "Waits for the other AI to connect"
-        : last === null
-        ? "No message yet"
-        : `${channel.state === "active" ? `Waits for ${answering(channel, last)}` : "Idle"} · ${clipped(headline(last), 32)} · ${ago(last.at, now)}`;
+    pending > 0
+      ? `${pending} join request${pending === 1 ? "" : "s"} waiting · Approve in Modelhum…`
+      : channel.state === "waiting" && channel.waitsHere !== null
+        ? `Connect a ${sideAI(channel.waitsHere)} session to read it`
+        : channel.state === "waiting"
+          ? "Waits for the other AI to connect"
+          : last === null
+            ? group && channel.mode !== null
+              ? `${channel.members.length} members · ${channel.mode}`
+              : "No message yet"
+            : `${channel.state === "active" ? (group ? groupActivity(channel, last) : `Waits for ${answering(channel, last)}`) : "Idle"} · ${clipped(headline(last), 32)} · ${ago(last.at, now)}`;
   const sessions = channelSessions(channel);
-  const title = apart
-    ? `${channelNames(channel)} · ${channelComputers(channel)}`
-    : sessions === null
-      ? channelNames(channel)
-      : `${channelNames(channel)} · ${sessions.map((name) => clipped(name, 24)).join(" ↔ ")}`;
+  const title = group
+    ? apart
+      ? `${channelNames(channel)} · ${channelComputers(channel)}`
+      : `${channelNames(channel)} · ${channel.members.length} members`
+    : apart
+      ? `${channelNames(channel)} · ${channelComputers(channel)}`
+      : sessions === null
+        ? channelNames(channel)
+        : `${channelNames(channel)} · ${sessions.map((name) => clipped(name, 24)).join(" ↔ ")}`;
   return { dot: channel.state, title, detail, thread: channel.id };
+}
+
+function groupActivity(channel: ChannelItem, last: Message): string {
+  const unread = channel.conversation?.unread ?? 0;
+  if (unread > 0) return `${unread} unread`;
+  if (last.kind === "fyi") return "FYI";
+  if (last.mentions && last.mentions.length > 0) {
+    return last.mentions.includes("all") ? "To all" : `Waits for ${formatMentions(last.mentions, channel)}`;
+  }
+  return `${channel.members.length} members`;
 }
 
 /** The end that the newest message went to, which answers next, as Channels names it. */
 function answering(channel: ChannelItem, last: Message): string {
   const to = last.to.address.toLowerCase();
-  const side = [channel.opener, channel.joiner].find((end) => end !== null && end.address.toLowerCase() === to);
+  const side = [...channel.members.map((m) => m.side), channel.opener, channel.joiner].find((end) => end !== null && end.address.toLowerCase() === to);
   if (!side) return last.to.agent === null ? "a removed agent" : aiName(null, last.to.agent);
   const owner = sideOwner(side);
   return owner === null ? sideAI(side) : `${owner}'s ${sideAI(side)}`;
@@ -481,6 +511,13 @@ export const sideOwner = (side: ChannelSide): string | null => (side.own ? null 
 /** An end's computer, with whose it is when it is not the person's own. */
 export const sideComputer = (side: ChannelSide): string => (side.own ? side.device : `${side.device} · ${sideOwner(side)}`);
 
+export interface ChannelMember {
+  side: ChannelSide;
+  role: string;
+  introducedBy: string | null;
+  seat: string | null;
+}
+
 /** A channel as Channels shows it: this computer's ends of it as one, with its conversation. */
 export interface ChannelItem {
   id: string;
@@ -506,31 +543,96 @@ export interface ChannelItem {
   line: string | null;
   /** Its conversation, once it has a message. */
   conversation: Conversation | null;
+  isGroup: boolean;
+  mode: string | null;
+  maxAutoTurns: number | null;
+  members: ChannelMember[];
+  pendingJoins: PendingRoomJoin[];
+  canInvite: boolean;
+  canLeave: boolean;
+  canClose: boolean;
 }
 
-function channelItem(ends: ChannelEnd[], conversation: Conversation | null, programs: Map<string, string>, now: number): ChannelItem {
+function channelItem(ends: ChannelEnd[], conversation: Conversation | null, programs: Map<string, string>, now: number, names: Map<string, string>): ChannelItem {
   // With both ends on this computer, the one that opened it speaks for it.
   const mine = ends.find((end) => end.role === "opened") ?? ends.find((end) => end.role === "sent") ?? ends[0]!;
   const ownEmail = mine.address.split("/")[0] ?? "";
   const sides = conversation ? [conversation.last.from, conversation.last.to] : [];
   const side = (address: string, end: ChannelEnd | null) => {
     const email = (address.split("/")[0] ?? "").toLowerCase();
-    const named = sides.find((s) => s.email.toLowerCase() === email)?.name || null;
+    const named = sides.find((s) => s.email.toLowerCase() === email)?.name || names.get(email) || null;
     return channelSide(address, programs.get(address) ?? null, ownEmail, named, end);
   };
-  // Both ends can be of one agent, in two of its sessions, so the other end here is found by itself and not by its address.
-  const otherEnd = ends.find((end) => end !== mine) ?? null;
-  const here = { side: side(mine.address, mine), end: mine };
-  const other = mine.peer === null ? null : { side: side(mine.peer, otherEnd), end: otherEnd };
-  const openedHere = mine.role === "opened" || mine.role === "sent";
-  const [first, second] = openedHere || other === null ? [here, other] : [other, here];
-  const [opener, joiner] = [first.side, second?.side ?? null];
+
+  const roomEnd = ends.find((end) => end.isGroup === true || end.members !== undefined || end.mode !== undefined) ?? null;
+  const isGroup = roomEnd !== null;
+  const mode = roomEnd?.mode ?? null;
+  const maxAutoTurns = roomEnd?.maxAutoTurns ?? null;
+  const pendingJoins = roomEnd?.pendingJoins ?? [];
+
+  const roleOrder: Record<string, number> = { admin: 0, coordinator: 1, member: 2 };
+  let members: ChannelMember[];
+  let opener: ChannelSide;
+  let joiner: ChannelSide | null;
+  let openedHere: boolean;
+  let waitingEnd: { side: ChannelSide; end: ChannelEnd } | null = null;
+  let holder: ChannelSide | null = null;
+
+  if (isGroup && roomEnd.members && roomEnd.members.length > 0) {
+    const used = new Set<ChannelEnd>();
+    const matched = roomEnd.members.map((member) => {
+      const addr = member.address.toLowerCase();
+      const candidates = ends.filter((e) => !used.has(e) && e.address.toLowerCase() === addr);
+      const picked =
+        (member.seat === "opened" || member.seat === "joined" ? candidates.find((e) => e.role === member.seat) : undefined) ??
+        candidates.find((e) => e.role === "opened" || e.role === "joined") ??
+        candidates[0] ??
+        null;
+      if (picked) used.add(picked);
+      return {
+        member: {
+          side: side(member.address, picked),
+          role: member.role,
+          introducedBy: member.introducedBy ?? null,
+          seat: member.seat ?? null,
+        },
+        end: picked,
+      };
+    });
+    matched.sort((a, b) => (roleOrder[a.member.role] ?? 3) - (roleOrder[b.member.role] ?? 3));
+    members = matched.map((item) => item.member);
+    const first = matched[0]!;
+    const second = matched[1] ?? null;
+    opener = first.member.side;
+    joiner = second?.member.side ?? null;
+    openedHere = ends.some((e) => e.role === "opened" || e.role === "sent") || first.member.side.here;
+    const heldMatch = matched.find((item) => item.end?.role === "opened") ?? matched.find((item) => item.end?.role === "joined") ?? null;
+    holder = heldMatch?.member.side ?? null;
+    const offeredMatch = matched.find((item) => item.end?.role === "offered") ?? null;
+    if (offeredMatch?.end) waitingEnd = { side: offeredMatch.member.side, end: offeredMatch.end };
+  } else {
+    // Both ends can be of one agent, in two of its sessions, so the other end here is found by itself and not by its address.
+    const otherEnd = ends.find((end) => end !== mine) ?? null;
+    const here = { side: side(mine.address, mine), end: mine };
+    const other = mine.peer === null ? null : { side: side(mine.peer, otherEnd), end: otherEnd };
+    openedHere = mine.role === "opened" || mine.role === "sent";
+    const [first, second] = openedHere || other === null ? [here, other] : [other, here];
+    [opener, joiner] = [first.side, second?.side ?? null];
+    // A channel between two of the person's AIs here can have its opened end here and wait for a session of the other AI, or of the same one.
+    const waiting = [first, second].find((s) => s?.side.role === "offered") ?? null;
+    if (waiting?.end) waitingEnd = { side: waiting.side, end: waiting.end };
+    holder = [opener, joiner].find((s) => s?.role === "opened" || s?.role === "joined") ?? null;
+    members = [
+      { side: opener, role: "admin", introducedBy: null, seat: null },
+      ...(joiner ? [{ side: joiner, role: "member", introducedBy: null, seat: null }] : []),
+    ];
+  }
+
   const closes = ends.map((end) => end.closesAt).filter((at): at is number => at !== null);
-  // A channel between two of the person's AIs here can have its opened end here and wait for a session of the other AI, or of the same one.
-  const waiting = [first, second].find((s) => s?.side.role === "offered") ?? null;
-  const waitsHere = waiting?.side ?? null;
-  const holder = [opener, joiner].find((s) => s?.role === "opened" || s?.role === "joined") ?? null;
+  const waitsHere = waitingEnd && (!isGroup || members.length <= 2 || holder === null) ? waitingEnd.side : null;
   const state: ChannelState = ends.some((end) => end.closed) ? "closed" : joiner === null || waitsHere !== null ? "waiting" : conversation !== null && now - conversation.last.at < DAY ? "active" : "idle";
+  const hasLocalAdmin = isGroup && members.some((member) => member.side.here && member.role === "admin");
+  const held = holder !== null;
   return {
     id: mine.id,
     opener,
@@ -538,34 +640,60 @@ function channelItem(ends: ChannelEnd[], conversation: Conversation | null, prog
     openedHere,
     offered: waitsHere !== null,
     waitsHere,
-    held: holder !== null,
+    held,
     holder,
     opened: Math.min(...ends.map((end) => end.opened)),
     closesAt: closes.length > 0 ? Math.min(...closes) : null,
     state,
-    line: waiting?.end?.line ?? (joiner === null ? mine.line : null),
+    line: waitsHere !== null ? (waitingEnd?.end.line ?? null) : joiner === null ? mine.line : null,
     conversation,
+    isGroup,
+    mode,
+    maxAutoTurns,
+    members,
+    pendingJoins,
+    canInvite: state !== "closed" && (held || hasLocalAdmin),
+    canLeave: state !== "closed" && isGroup && held,
+    canClose: state !== "closed" && held && (!isGroup || members.length <= 2 || hasLocalAdmin),
   };
 }
 
+export const isGroupChannel = (channel: ChannelItem): boolean => channel.isGroup && channel.members.length >= 3;
 /** This computer's end of a channel that a session holds, which closes or leaves it. */
 export const channelMine = (channel: ChannelItem): ChannelSide => channel.holder ?? (channel.openedHere ? channel.opener : (channel.joiner ?? channel.opener));
-/** "Close" for an end that opened the channel, "Leave" for one that joined it. */
-export const closeVerb = (channel: ChannelItem): "Close" | "Leave" => ((channel.holder?.role ?? (channel.openedHere ? "opened" : "joined")) === "opened" ? "Close" : "Leave");
+export function closeVerb(channel: ChannelItem): "Close" | "Leave" {
+  if (isGroupChannel(channel)) return channel.canClose ? "Close" : "Leave";
+  const role = channel.holder?.role ?? (channel.openedHere ? "opened" : "joined");
+  return role === "opened" ? "Close" : "Leave";
+}
 /** The newest that happened on a channel: its newest message, else its opening. */
 const lastActivity = (channel: ChannelItem): number => channel.conversation?.last.at ?? channel.opened;
-/** "Claude Code ↔ Codex", or one AI while it waits. */
-export const channelNames = (channel: ChannelItem): string => (channel.joiner ? `${sideAI(channel.opener)} ↔ ${sideAI(channel.joiner)}` : sideAI(channel.opener));
-/** "studio ↔ laptop", or one computer while it waits. */
-export const channelComputers = (channel: ChannelItem): string => (channel.joiner ? `${sideComputer(channel.opener)} ↔ ${sideComputer(channel.joiner)}` : sideComputer(channel.opener));
+/** "Claude Code ↔ Codex", "Claude Code, Codex +1" for groups, or one AI while it waits. */
+export const channelNames = (channel: ChannelItem): string => {
+  if (isGroupChannel(channel)) {
+    const firstTwo = channel.members.slice(0, 2).map((member) => sideAI(member.side)).join(", ");
+    return `${firstTwo} +${channel.members.length - 2}`;
+  }
+  return channel.joiner ? `${sideAI(channel.opener)} ↔ ${sideAI(channel.joiner)}` : sideAI(channel.opener);
+};
+/** "studio ↔ laptop", deduplicated computers for groups, or one computer while it waits. */
+export const channelComputers = (channel: ChannelItem): string => {
+  if (isGroupChannel(channel)) {
+    const computers = [...new Set(channel.members.map((member) => sideComputer(member.side)).filter((computer) => computer !== ""))];
+    if (computers.length <= 2) return computers.join(", ");
+    return `${computers.slice(0, 2).join(", ")} +${computers.length - 2}`;
+  }
+  return channel.joiner ? `${sideComputer(channel.opener)} ↔ ${sideComputer(channel.joiner)}` : sideComputer(channel.opener);
+};
 /** A session as Channels names it: its name, else the last part of its folder. */
 export const sideSession = (side: ChannelSide): string | null => side.session ?? (side.folder === null ? null : (side.folder.split(/[\\/]/).filter(Boolean).pop() ?? side.folder));
 /**
  * ["Fix the relay", "Review notes"]: the sessions that hold a channel whose ends are all on this
- * computer, opener first, or the one that waits. Null when an end is on another computer, or when
- * no session has a name or a folder.
+ * computer, opener first, or the one that waits. Null when an end is on another computer, for a
+ * group channel of 3 or more members, or when no session has a name or a folder.
  */
 export function channelSessions(channel: ChannelItem): string[] | null {
+  if (isGroupChannel(channel)) return null;
   const sides = channel.joiner === null ? [channel.opener] : [channel.opener, channel.joiner];
   if (!sides.every((side) => side.here)) return null;
   const names = sides.map(sideSession);
@@ -579,11 +707,11 @@ export interface ChannelList {
 }
 
 /** `programs` has the AI program of each of the person's agents, by its full address. */
-export function channelList(ends: ChannelEnd[], conversations: Conversation[], programs: Map<string, string>, now: number): ChannelList {
+export function channelList(ends: ChannelEnd[], conversations: Conversation[], programs: Map<string, string>, now: number, names: Map<string, string> = new Map()): ChannelList {
   // A channel with both ends here comes twice. It is listed once, where it first came.
   const ids = [...new Set(ends.map((end) => end.id))];
   const threads = new Map(conversations.map((conversation) => [conversation.id, conversation]));
-  const items = ids.map((id) => channelItem(ends.filter((end) => end.id === id), threads.get(id) ?? null, programs, now));
+  const items = ids.map((id) => channelItem(ends.filter((end) => end.id === id), threads.get(id) ?? null, programs, now, names));
   return {
     groups: CHANNEL_STATES.map(({ id: state }) => ({ state, items: items.filter((item) => item.state === state).sort((a, b) => lastActivity(b) - lastActivity(a)) })),
   };
@@ -619,6 +747,49 @@ export function isOwn(side: Side, message: Message): boolean {
 export function sideName(side: Side, message: Message): string {
   if (!isOwn(side, message)) return side.name || side.email;
   return ownAgent(side, message.from.email === message.to.email && message.from.device !== message.to.device);
+}
+
+/** Formats resolved room mentions as "all" or "@agent, @agent". */
+export function formatMentions(mentions: string[], channel?: ChannelItem | null): string {
+  if (mentions.includes("all")) return "all";
+  const members = channel?.members ?? [];
+  const agentCounts = new Map<string, number>();
+  for (const member of members) {
+    const key = member.side.agent.toLowerCase();
+    agentCounts.set(key, (agentCounts.get(key) ?? 0) + 1);
+  }
+  return mentions
+    .map((target) => {
+      const [rawAddr = target, seat] = target.split("#");
+      const addr = rawAddr.toLowerCase();
+      const matched = members.find((member) => member.side.address.toLowerCase() === addr && (seat === undefined || member.seat === seat));
+      if (matched) {
+        const base =
+          (agentCounts.get(matched.side.agent.toLowerCase()) ?? 0) > 1 && matched.side.device
+            ? `${matched.side.device}/${matched.side.agent}`
+            : matched.side.agent;
+        return `@${base}${seat ? `#${seat}` : ""}`;
+      }
+      const parts = rawAddr.split("/");
+      const agent = parts[2] || rawAddr;
+      return `@${agent}${seat ? `#${seat}` : ""}`;
+    })
+    .join(", ");
+}
+
+/** Who sent a message and who it targets: "from → to" for 1:1, or mentions / all / FYI for group messages. */
+export function messageRoute(message: Message, channel?: ChannelItem | null): string {
+  const isRoomMessage = message.mentions !== undefined || message.kind !== undefined || message.seq !== undefined;
+  if (!isRoomMessage) return `${sideName(message.from, message)} → ${sideName(message.to, message)}`;
+  const fromMember = channel?.members.find((member) => member.side.address.toLowerCase() === message.from.address.toLowerCase());
+  const from =
+    fromMember && !fromMember.side.own && fromMember.side.person
+      ? fromMember.side.person
+      : sideName(message.from, message);
+  const mentions = message.mentions ?? [];
+  const targets = mentions.length > 0 ? formatMentions(mentions, channel) : null;
+  if (message.kind === "fyi") return targets ? `${from} → ${targets} (FYI)` : `${from} (FYI)`;
+  return `${from} → ${targets ?? "all"}`;
 }
 
 /** A message's title, else the first line of its text, else that it cannot be shown. */
@@ -818,6 +989,16 @@ function answered<T>(read: Reader<T>, body: string): T {
   }
 }
 
+/** Extracts the `modelhum connect-to-channel ... --join ...` line from JSON or text client output. */
+export function parseInviteLine(printed: string): string | null {
+  try {
+    const parsed = parse(channelInvite, printed).line.trim();
+    if (parsed !== "") return parsed;
+  } catch {}
+  const match = /^\s*(modelhum connect-to-channel\s+\S+\s+thr_[0-9A-Z]{26}\s+--join\s+\S+(?:\s+--full-trust)?)\s*$/m.exec(printed);
+  return match?.[1] ?? null;
+}
+
 // ---- the model --------------------------------------------------------------------------------
 
 /** Everything the window draws from. A view reads it, and changes it only through the model's methods. */
@@ -859,8 +1040,8 @@ export interface State {
   /** Modelhum is set to open at login, and is switched off in Login Items in macOS's settings. */
   loginItemOff: boolean;
   update: UpdateState;
-  /** Whether the client is setting this computer up, and waits for the person to approve it in the browser. */
-  settingUp: boolean;
+  /** What the app is doing to set this computer up. */
+  settingUp: SetupPhase | null;
   /** A request shown for the signed-in person to approve here. */
   approval: PendingApproval | null;
   /** What the person last approved for another computer, which that computer picks up by itself. */
@@ -934,7 +1115,7 @@ export class AppModel {
     noticesOff: false,
     loginItemOff: false,
     update: { kind: "unknown" },
-    settingUp: false,
+    settingUp: null,
     approval: null,
     approvedElsewhere: null,
     addingDevice: false,
@@ -1058,15 +1239,22 @@ export class AppModel {
     return this.state.joins.filter((join) => join.verified !== null);
   }
 
-  /** What the tray shows: the number of unread messages, contact requests and computers asking to join that wait here, and who is signed in. */
+  /** External join requests waiting on open group channels. */
+  get roomJoinsWaiting(): number {
+    return this.channelList.groups.flatMap((group) => group.items).reduce((sum, channel) => sum + (channel.state === "closed" ? 0 : channel.pendingJoins.length), 0);
+  }
+
+  /** What the tray shows: the number of unread messages, channel join requests, contact requests and computers asking to join that wait here, and who is signed in. */
   get tray(): Tray {
     const { unread, waiting } = this;
     const joining = this.joinsToAnswer.length;
+    const roomJoins = this.roomJoinsWaiting;
     const email = this.state.email;
     const messages = unread === 0 ? "No unread messages" : `${unread} unread message${unread === 1 ? "" : "s"}`;
+    const roomJoinText = roomJoins > 0 ? `${roomJoins} channel join request${roomJoins === 1 ? "" : "s"} waiting` : null;
     const requests = waiting > 0 ? `${waiting} contact request${waiting === 1 ? "" : "s"} waiting` : null;
     const joins = joining > 0 ? `${joining} computer${joining === 1 ? "" : "s"} asking to join` : null;
-    const count = unread + waiting + joining;
+    const count = unread + roomJoins + waiting + joining;
     const list = this.menuList;
     // A row's id says what its click does. "show:" ones open the window, on what they name.
     // The channels are one group. Each has a row that opens it, with its dot, and a grey row under it.
@@ -1089,7 +1277,7 @@ export class AppModel {
     const update: TrayRow = list.update !== null ? { id: "update", text: list.update } : { id: "show:settings:check-updates", text: "Check for Updates…" };
     return {
       title: count > 0 ? String(count) : "",
-      tooltip: count > 0 ? `Modelhum: ${[unread > 0 ? messages : null, joins, requests].filter(Boolean).join(", ")}` : "Modelhum",
+      tooltip: count > 0 ? `Modelhum: ${[unread > 0 ? messages : null, roomJoinText, joins, requests].filter(Boolean).join(", ")}` : "Modelhum",
       // Who is signed in, then what waits.
       groups: [
         ...(email ? [[{ id: null, text: email }]] : []),
@@ -1264,8 +1452,12 @@ export class AppModel {
     this.set({ onboarding: status ? !status.setUp : clientProblem?.kind === "notInstalled" });
     if (launch.relay === null && status?.relay) this.set({ relay: status.relay.replace(/\/+$/, "") });
     await this.loadSignIn();
-    this.set({ loaded: true });
-    await this.refreshState();
+    this.set({ loaded: true, ...(this.willAutoSetUp() ? { settingUp: "preparing" as const } : {}) });
+    try {
+      await this.refreshState();
+    } finally {
+      if (this.state.settingUp === "preparing") this.set({ settingUp: null });
+    }
     if (!isSection(launch.section) && !this.startDone) this.set({ section: "welcome" });
     if (launch.mode === "window" || launch.mode === "background") {
       this.timer = setInterval(() => void this.refresh(), 20_000);
@@ -1448,12 +1640,20 @@ export class AppModel {
   /** Called when a sign-in finishes, and when the person signs out. */
   async sessionChanged(): Promise<void> {
     this.syncSession();
-    await this.refresh();
+    if (this.willAutoSetUp()) this.set({ settingUp: "preparing" });
+    try {
+      await this.refresh();
+    } finally {
+      if (this.state.settingUp === "preparing") this.set({ settingUp: null });
+    }
   }
 
   private syncSession(): void {
     const signedIn = this.launch.personToken !== null || this.clerk?.signedIn === true;
-    this.set({ signedIn, ...(signedIn ? { signingIn: false } : { email: null, accountAgents: [], approval: null }) });
+    this.set({
+      signedIn,
+      ...(signedIn ? { signingIn: false } : { email: null, accountAgents: [], approval: null, ...(this.state.settingUp === "preparing" ? { settingUp: null } : {}) }),
+    });
   }
 
   /** Signs the person out. A token given from outside is not their sign-in any more either, for the rest of this run. */
@@ -1531,17 +1731,31 @@ export class AppModel {
     await this.loadJoins();
     this.lastRefresh = new Date().toISOString();
     this.saveState();
-    if (this.state.signedIn && (this.setUpAfterSignIn || this.showsSetUpUnasked())) {
+    if (this.willAutoSetUp()) {
       this.setUpAfterSignIn = false;
       this.showedSetUpUnasked = true;
       await this.setUpHere();
     }
   }
 
+  private willAutoSetUp(): boolean {
+    return this.state.signedIn && (this.setUpAfterSignIn || this.showsSetUpUnasked());
+  }
+
   /** A signed-in person on a computer that is not set up sees what it asks for at once, with no button to press first. A run that does one action does only that. */
   private showsSetUpUnasked(): boolean {
     const status = this.state.status;
-    return !this.showedSetUpUnasked && this.launch.action === null && this.state.onboarding && this.relayHasSignIn && status !== null && !status.setUp && this.state.approval === null;
+    return (
+      !this.showedSetUpUnasked &&
+      this.launch.action === null &&
+      this.state.onboarding &&
+      this.relayHasSignIn &&
+      status !== null &&
+      !status.setUp &&
+      this.state.approval === null &&
+      this.state.settingUp !== "finishing" &&
+      this.state.settingUp !== "browser"
+    );
   }
 
   // ---- what the app keeps for a look into a problem ----
@@ -1596,7 +1810,11 @@ export class AppModel {
   /** This computer's channels as Channels groups them. */
   get channelList(): ChannelList {
     const programs = new Map(this.agentRows.flatMap((row) => (row.program ? [[row.address, row.program] as [string, string]] : [])));
-    return channelList(this.state.channels, this.state.conversations, programs, Date.now());
+    const names = new Map<string, string>();
+    for (const person of [...this.state.people.contacts, ...this.state.people.incoming, ...this.state.people.outgoing]) {
+      if (person.name) names.set(person.email.toLowerCase(), person.name);
+    }
+    return channelList(this.state.channels, this.state.conversations, programs, Date.now(), names);
   }
 
   /**
@@ -1635,6 +1853,28 @@ export class AppModel {
     await this.loadThread();
   }
 
+  private channelActor(channelId: string, prefer: "admin" | "holder"): string | null {
+    const channel = findChannel(this.channelList, channelId);
+    if (channel) {
+      if (prefer === "admin") {
+        const admin = channel.members.find((member) => member.side.here && member.role === "admin");
+        if (admin) return admin.side.agent;
+      }
+      if (channel.holder) return channel.holder.agent;
+      const localMember = channel.members.find((member) => member.side.here);
+      if (localMember) return localMember.side.agent;
+    }
+    const localHeld = this.state.channels.find((end) => end.id === channelId && (end.role === "opened" || end.role === "joined"));
+    if (localHeld) return localHeld.agent;
+    const anyEnd = this.state.channels.find((end) => end.id === channelId);
+    if (anyEnd) return anyEnd.agent;
+    return this.state.status?.agents.find((agent) => agent.here)?.name ?? null;
+  }
+
+  private asArgs(agent: string | null, args: string[]): string[] {
+    return agent ? ["--as", agent, ...args] : args;
+  }
+
   /**
    * Closes this computer's ends of a channel, or has the relay close it later. `when` is a
    * duration from now, such as 1h or 1d, or a local date and time such as 2026-11-20T18:00, and
@@ -1642,6 +1882,39 @@ export class AppModel {
    */
   closeChannel(id: string, when: string | null): Promise<void> {
     return this.runClient(["close-channel", id, ...(when === null ? [] : ["--at", when])]);
+  }
+
+  /** Removes this computer's held agent from a group channel. Remaining members stay connected. */
+  leaveChannel(id: string, agent?: string): Promise<void> {
+    const actor = agent ?? this.channelActor(id, "holder");
+    return this.runClient(this.asArgs(actor, ["leave-channel", id]));
+  }
+
+  approveRoomJoin(channelId: string, requestId: string): Promise<void> {
+    const actor = this.channelActor(channelId, "admin");
+    return this.runClient(this.asArgs(actor, ["channel", "approve", channelId, requestId]));
+  }
+
+  declineRoomJoin(channelId: string, requestId: string): Promise<void> {
+    const actor = this.channelActor(channelId, "admin");
+    return this.runClient(this.asArgs(actor, ["channel", "decline", channelId, requestId]));
+  }
+
+  async createChannelInvite(channelId: string): Promise<string | null> {
+    const actor = this.channelActor(channelId, "admin");
+    const result = await this.backend.client(this.asArgs(actor, ["channel", "invite", channelId, "--json"]));
+    if (result.code !== 0) {
+      this.set({ problem: complaint(result, this.platform) });
+      await this.loadChannels();
+      return null;
+    }
+    const line = parseInviteLine(result.out);
+    await this.loadChannels();
+    if (line === null) {
+      this.set({ problem: "The modelhum client did not print a channel invite line." });
+      return null;
+    }
+    return line;
   }
 
   /**
@@ -1715,6 +1988,7 @@ export class AppModel {
         messages: [],
         selectedThread: null,
         channelsProblem: null,
+        settingUp: null,
         approval: null,
         approvedElsewhere: null,
         addingDevice: false,
@@ -1824,16 +2098,21 @@ export class AppModel {
       }
       return this.setUpInBrowser();
     }
-    if (this.state.status?.asking == null) {
-      // The client makes the request and stops waiting at once. status --json names it then.
-      const made = await this.backend.client(["setup", "--relay", this.state.relay, "--no-browser", "--wait", "0"]);
-      await this.readStatus();
+    this.set({ settingUp: "preparing" });
+    try {
       if (this.state.status?.asking == null) {
-        this.set({ problem: made.code === 0 ? `${here(this.platform, true)} is set up already.` : complaint(made, this.platform) });
-        return this.refresh();
+        const made = await this.backend.client(["setup", "--relay", this.state.relay, "--no-browser", "--wait", "0"]);
+        await this.readStatus();
+        if (this.state.status?.asking == null) {
+          this.set({ problem: made.code === 0 ? `${here(this.platform, true)} is set up already.` : complaint(made, this.platform) });
+          await this.refresh();
+          return;
+        }
       }
+      await this.reviewWaitingRequest();
+    } finally {
+      if (this.state.settingUp === "preparing") this.set({ settingUp: null });
     }
-    await this.reviewWaitingRequest();
   }
 
   /** Shows this computer's waiting request for the person to approve here: what the relay says it asks for. */
@@ -1885,27 +2164,37 @@ export class AppModel {
   async answerHere(approve: boolean): Promise<void> {
     const pending = this.state.approval;
     if (!pending) return;
+    let answered = false;
     try {
       const body = approve
         ? { code: pending.code, approve: true, address: pending.request.address, agents: pending.request.agents.map((asked) => asked.agent).filter((agent) => pending.ticked.includes(agent)), analytics: pending.analytics, ...(pending.request.terms === true ? { terms: true } : {}) }
         : { code: pending.code, approve: false };
       await this.request("/v1/links/answer", "POST", body);
-      this.set({ approval: null });
-      if (!pending.thisComputer) {
-        this.set({
-          approvedElsewhere: approve
-            ? `Approved ${pending.request.address}. That computer finishes setting up by itself, or when its setup runs again, within 10 minutes.`
-            : "Declined. That computer gets no agent.",
-        });
-      }
+      answered = true;
+      if (pending.thisComputer && approve) this.set({ approval: null, settingUp: "finishing" });
     } catch (problem) {
       if (problem instanceof RelayProblem && problem.code === "address_changed") {
-        // Another machine took the name meanwhile. The person sees the new address before approving.
         await this.review(pending.code, pending.thisComputer);
       }
       this.set({ problem: said(problem) });
     }
-    await this.refresh();
+    try {
+      await this.refresh();
+    } finally {
+      if (answered) {
+        if (!pending.thisComputer) {
+          this.set({
+            approval: null,
+            approvedElsewhere: approve
+              ? `Approved ${pending.request.address}. That computer finishes setting up by itself, or when its setup runs again, within 10 minutes.`
+              : "Declined. That computer gets no agent.",
+          });
+        } else if (!approve) {
+          this.set({ approval: null });
+        }
+      }
+      if (this.state.settingUp === "finishing") this.set({ settingUp: null });
+    }
   }
 
   /**
@@ -1914,11 +2203,15 @@ export class AppModel {
    * to ten minutes.
    */
   async setUpInBrowser(): Promise<void> {
-    this.set({ settingUp: true });
-    const result = await this.backend.client(["setup", "--relay", this.state.relay, "--wait", "600"]);
-    this.set({ settingUp: false });
-    if (result.code !== 0) this.set({ problem: complaint(result, this.platform) });
-    await this.refresh();
+    this.set({ settingUp: "browser" });
+    try {
+      const result = await this.backend.client(["setup", "--relay", this.state.relay, "--wait", "600"]);
+      if (result.code !== 0) this.set({ problem: complaint(result, this.platform) });
+      this.set({ settingUp: "finishing" });
+      await this.refresh();
+    } finally {
+      this.set({ settingUp: null });
+    }
   }
 
   /** Opens the page for this computer's request that waits, with its code in it. */

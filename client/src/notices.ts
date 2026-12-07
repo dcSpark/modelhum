@@ -2,13 +2,14 @@ import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { join } from "node:path";
-import { appProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, logFailure, only, out, plural, PROGRAMS, readStdin, readyAsMachine, RelayError, VERSION, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
+import { api, appProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, logFailure, only, out, plural, PROGRAMS, readStdin, readyAsMachine, RelayError, VERSION, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 import { CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
 import { codexPluginOn } from "./codex.ts";
 import { claudePluginOn, tidyClaudeSkills } from "./claude.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
-import { learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
+import { endsOf, heldBy, learn, loadEnds, sight, SESSION_ID, type ChannelEnd } from "./channels.ts";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
+import { syncRoomEvents, type ChannelsResponse } from "./room-client.ts";
 import { watcherAtLogin } from "./startup.ts";
 import { updateItself, updateNews } from "./update.ts";
 
@@ -37,9 +38,16 @@ interface Item {
   at: number;
 }
 
+interface RoomSnap {
+  thread: string;
+  lastSeq: number;
+  unread: number;
+}
+
 interface Snapshot {
   unread: Item[];
   requests: number;
+  rooms?: RoomSnap[];
 }
 
 interface AgentWatch extends Snapshot {
@@ -109,17 +117,83 @@ const itemOf = (raw: { id: string; thread?: unknown; from?: unknown; at: unknown
 
 const toItems = (messages: MessageInfo[]): Item[] => messages.filter((m) => MESSAGE_ID.test(m.id)).map((m) => itemOf({ ...m, from: m.from?.address }));
 
+function cleanRooms(raw: unknown): RoomSnap[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: RoomSnap[] = [];
+  for (const item of raw) {
+    const r = item as Partial<RoomSnap> | null;
+    if (
+      typeof r?.thread === "string" &&
+      THREAD_ID.test(r.thread) &&
+      typeof r.lastSeq === "number" &&
+      Number.isInteger(r.lastSeq) &&
+      r.lastSeq >= 0 &&
+      typeof r.unread === "number" &&
+      Number.isInteger(r.unread) &&
+      r.unread >= 0
+    ) {
+      out.push({ thread: r.thread, lastSeq: r.lastSeq, unread: r.unread });
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 function cleanSnapshot(raw: Partial<Snapshot> | null): Snapshot {
   const unread = Array.isArray(raw?.unread) ? raw.unread : [];
+  const rooms = cleanRooms(raw?.rooms);
   return {
     unread: unread.filter((i) => typeof i?.id === "string" && MESSAGE_ID.test(i.id)).map(itemOf),
     requests: Number.isInteger(raw?.requests) && raw!.requests! > 0 ? raw!.requests! : 0,
+    ...(rooms ? { rooms } : {}),
   };
+}
+
+async function fetchRoomSnaps(relay: string, token: string, revision: string | undefined, timeoutMs?: number): Promise<RoomSnap[] | undefined> {
+  if (!revision?.includes("|")) return undefined;
+  try {
+    const res = await api<ChannelsResponse>(relay, "GET", "/v1/channels", { token, timeoutMs });
+    return cleanRooms(res.rooms);
+  } catch {
+    return undefined;
+  }
 }
 
 function seenBy(ends: ChannelEnd[], config: Config, session: string, snap: Snapshot): { snap: Snapshot; held: Set<string> } {
   const look = (i: Item) => sight(ends, config, i, { session });
   return { snap: { unread: snap.unread.filter((i) => look(i) === "held" || look(i) === "open"), requests: snap.requests }, held: new Set(snap.unread.filter((i) => look(i) === "held").map((i) => i.thread)) };
+}
+
+async function seenWithRooms(
+  ends: ChannelEnd[],
+  config: Config,
+  session: string,
+  snap: Snapshot,
+  timeoutMs?: number,
+): Promise<{ snap: Snapshot; held: Set<string> }> {
+  const base = seenBy(ends, config, session, snap);
+  if (!snap.rooms || snap.rooms.length === 0) return base;
+  const heldEnds = heldBy(ends, config, session);
+  const existingIds = new Set(base.snap.unread.map((i) => i.id));
+  for (const ref of snap.rooms) {
+    const end = heldEnds.find((e) => e.channel === ref.thread);
+    if (!end) continue;
+    const multiSeat = endsOf(ends, ref.thread, config).length > 1;
+    const afterSeq = multiSeat
+      ? (end.room?.readSeq ?? 0)
+      : Math.max(end.room?.readSeq ?? 0, Math.max(0, ref.lastSeq - ref.unread));
+    if (ref.lastSeq <= afterSeq) continue;
+    try {
+      const synced = await syncRoomEvents(config, ref.thread, end, afterSeq, timeoutMs);
+      for (const msg of synced.messages) {
+        if (!msg.wake || end.sent.includes(msg.id) || existingIds.has(msg.id)) continue;
+        existingIds.add(msg.id);
+        base.snap.unread.push(itemOf({ id: msg.id, thread: msg.envelope.room, from: msg.envelope.from, at: msg.at }));
+        base.held.add(ref.thread);
+      }
+    } catch {
+    }
+  }
+  return base;
 }
 
 function describe(items: Item[], newRequests: number, held = new Set<string>()): string {
@@ -257,20 +331,21 @@ async function runWatcher(once: boolean): Promise<void> {
   async function follow(agent: string, token: string): Promise<void> {
     const mail = watchInbox(stored.relay, token);
     let revision: string | undefined;
-    const snapshotOf = (listing: InboxListing): Snapshot => {
+    const snapshotOf = async (listing: InboxListing): Promise<Snapshot> => {
       revision = listing.revision;
-      return cleanSnapshot({ unread: toItems(listing.messages), requests: listing.requests });
+      const rooms = await fetchRoomSnaps(stored.relay, token, revision);
+      return cleanSnapshot({ unread: toItems(listing.messages), requests: listing.requests, ...(rooms ? { rooms } : {}) });
     };
     const heardSince = async (before: Snapshot): Promise<Snapshot> => {
       const waited = await mail.next({ unread: before.unread.length, requests: before.requests, revision }, Date.now() + POLL_SECONDS * 1000);
-      return waited.kind === "listed" ? snapshotOf(waited.listing) : before;
+      return waited.kind === "listed" ? await snapshotOf(waited.listing) : before;
     };
     let first = true;
     let backoff = 1000;
     for (;;) {
       try {
         const before = first ? undefined : known.get(agent);
-        const now = before ? await heardSince(before) : snapshotOf(await listInbox(stored.relay, token));
+        const now = before ? await heardSince(before) : await snapshotOf(await listInbox(stored.relay, token));
         backoff = 1000;
         if (!once && loadStored()?.agents[agent]?.token !== token) break;
         record(agent, now);
@@ -479,7 +554,8 @@ async function currentSnapshot(config: Config, every = RELAY_CHECK_EVERY_MS): Pr
   const keep = (check: Check) => writeAtomic(cacheFile(), JSON.stringify({ ...(readJson<Record<string, Check>>(cacheFile()) ?? {}), [config.agent]: { at: Date.now(), email: config.email, ...check } }));
   try {
     const result = await listInbox(config.relay, config.token, { timeoutMs: RELAY_CHECK_TIMEOUT_MS });
-    const snap = cleanSnapshot({ unread: toItems(result.messages), requests: result.requests });
+    const rooms = await fetchRoomSnaps(config.relay, config.token, result.revision, RELAY_CHECK_TIMEOUT_MS);
+    const snap = cleanSnapshot({ unread: toItems(result.messages), requests: result.requests, ...(rooms ? { rooms } : {}) });
     keep(snap);
     return snap;
   } catch {
@@ -509,7 +585,7 @@ async function hookAnnounce(config: Config, session: string, input: HookInput): 
   writeAtomic(activeFile(), session);
   const snap = await currentSnapshot(config);
   if (snap) await learn(config, snap.unread.map((i) => ({ id: i.id, thread: i.thread, at: i.at, from: i.from || null })));
-  const seen = snap ? seenBy(loadEnds(), config, session, snap) : null;
+  const seen = snap ? await seenWithRooms(loadEnds(), config, session, snap, RELAY_CHECK_TIMEOUT_MS) : null;
   const unheard = await updateSession(session, (state) => {
     // The person typing lifts the hold that a wake put on reading. A prompt event right after
     // a wake is the wake itself, so it does not count.
@@ -613,7 +689,7 @@ async function hookWaiter(config: Config, session: string): Promise<void> {
     // Without a watcher, as over SSH where launchd does not start one, the waiter asks the relay.
     const snap = await currentSnapshot(config, WAITER_RELAY_EVERY_MS);
     if (!snap) continue;
-    const seen = seenBy(loadEnds(), config, session, snap);
+    const seen = await seenWithRooms(loadEnds(), config, session, snap, RELAY_CHECK_TIMEOUT_MS);
     const last = readText(activeFile()) === session;
     if (!last && seen.held.size === 0) continue;
     const news = await updateSession(session, (state) => {

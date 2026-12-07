@@ -3,7 +3,7 @@ import {
   answerWithin, AT, agentHashOf, agentsView, agentView, base64urlBytes, bearerOf, CALL_DEADLINE_MS, checkProtocol, CLEANUP_INTERVAL_MS, contactsView, DAY, DIRECTORY, FIRST_AGENT, fullAddress,
   HttpError, internalError, json, keysOf, LIMITS, NoAnswer, OUTBOX_SCHEMA, outboxOn, parseAgent, parseDevice, parseEmail, parseWord, pathOf, personView, readJson, replyOf, olderRelayLeft, sha256Hex, signsIn,
   updateRequired, type AccountFacts, type AccountId, type Agent, type Directory, type FormerAgent, type Copy, type Mailboxes, type OwnAgent, type PublicAgent,
-  type PublicKeys, type RelayOptions, type Sql, type SqlValue, type Statement,
+  type PublicKeys, type RelayOptions, type RoomDirectory, type Sql, type SqlValue, type Statement,
 } from "./core.ts";
 import { DOWNLOAD_PREFIX } from "./downloads.ts";
 import { giveRecordsOwners } from "./mailbox.ts";
@@ -332,7 +332,7 @@ export function prepareDirectory(sql: Sql, steps = Infinity): boolean {
   return giveRecordsOwners(sql, steps);
 }
 
-export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Directory & { cleanup(): Promise<void> } {
+export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Directory & RoomDirectory & { cleanup(): Promise<void> } {
   const { sql } = opts;
   const now = opts.now ?? Date.now;
   const agentLimit = opts.agentsPerAccount ?? LIMITS.agentsPerAccount;
@@ -448,6 +448,11 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     const account = sql.all<{ account: AccountId }>("SELECT account FROM agents WHERE token_hash = ?", tokenHash)[0]?.account ?? null;
     if (account !== null) await publishOwn(account);
     return account;
+  }
+
+  async function accountOfEmail(email: string): Promise<AccountId | null> {
+    const row = accountByEmail(email.toLowerCase());
+    return row ? (row.id as AccountId) : null;
   }
 
   const tooManyAgents = () => new HttpError(409, "too_many_agents", `an identity holds at most ${agentLimit} agents, on all of its devices together`);
@@ -1229,8 +1234,8 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
 
     const pending = sql.all<{ id: string }>("SELECT id FROM contact_requests WHERE from_account = ? AND to_email = ? AND state = 'pending'", me.id, email)[0];
     if (pending) return json(202, { state: "pending" });
-    const recent = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM contact_requests WHERE from_account = ? AND created_at > ?", me.id, now() - DAY)[0]?.n ?? 0;
-    if (recent >= LIMITS.contactRequestsPerDay) throw new HttpError(429, "rate_limited", "too many contact requests today");
+    const recent = sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM contact_requests WHERE from_account = ? AND created_at > ?", me.id, now() - 60_000)[0]?.n ?? 0;
+    if (recent >= LIMITS.contactRequestsPerMinute) throw new HttpError(429, "rate_limited", "too many contact requests in the last minute. Try again in a minute.");
     sql.tx(() => {
       sql.run("INSERT INTO contact_requests (id, from_account, to_email, state, created_at) VALUES (?, ?, ?, 'pending', ?)", newId("req", now()), me.id, email, now());
       queueNewCopies(peer ? [me.id, peer.id] : [me.id], { others: false });
@@ -1334,14 +1339,16 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
         "cache-control": "no-store",
         // Clerk's script loads the rest of itself and a bot check, which 'strict-dynamic' lets
         // the nonce's script do. Its sign-in talks to its own address, and draws a picture of
-        // the person from img.clerk.com.
+        // the person from img.clerk.com. Clerk Protect, its fraud check, answers on
+        // *.protect.clerk.com on ports other than 443:
+        // https://clerk.com/docs/guides/secure/best-practices/csp-headers
         "content-security-policy": [
           "default-src 'none'",
           `script-src 'nonce-${nonce}' 'strict-dynamic' https:`,
-          `connect-src 'self' ${clerkAt} https://challenges.cloudflare.com`,
+          `connect-src 'self' ${clerkAt} https://challenges.cloudflare.com https://*.protect.clerk.com:*`,
           "img-src 'self' https://img.clerk.com data:",
           "style-src 'unsafe-inline'",
-          "frame-src https://challenges.cloudflare.com",
+          "frame-src https://challenges.cloudflare.com https://*.protect.clerk.com",
           "worker-src 'self' blob:",
           "base-uri 'none'",
           "form-action 'self'",
@@ -1678,6 +1685,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
 
   return {
     whose,
+    accountOfEmail,
     async handle(request, from) {
       try {
         const call = await gather(request, from ? networkOf(from) : null);

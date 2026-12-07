@@ -328,12 +328,13 @@ details.sees p{margin:.500rem 0 0}
 .steps{list-style:none;margin:0;padding:0;display:grid;gap:1rem}
 .step{background:var(--bg-raised);border:1px solid var(--divider);border-radius:calc(var(--radius) * 1.500);padding:1.250rem 1.500rem}
 .step h2{display:flex;align-items:center;gap:.750rem;margin:0}
+.step h2 .pill{font:500 .750rem/1.200 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:0}
 .step[data-state="later"]{opacity:.550}
 .step[data-state="later"] .body{display:none}
 .step[data-state="current"]{border-color:var(--border)}
 .num{display:grid;place-items:center;width:1.750rem;height:1.750rem;border-radius:999px;border:1px solid var(--border);font:600 .875rem/1 Inter,ui-sans-serif,system-ui,sans-serif;flex:none}
 .num svg{display:none;width:1rem;height:1rem;stroke-width:2.400}
-.step[data-state="current"] .num{background:var(--brand);border-color:var(--brand);color:var(--brand-text)}
+.step[data-state="current"]:not([data-optional]) .num{background:var(--brand);border-color:var(--brand);color:var(--brand-text)}
 .step[data-state="done"] .num{border-color:var(--success);color:var(--success)}
 .step[data-state="done"] .num span{display:none}
 .step[data-state="done"] .num svg{display:block}
@@ -436,8 +437,8 @@ export function linkHtml(facts: LinkFacts, nonce: string): string {
         </div>
       </div>
     </li>
-    <li class="step" id="step-more" data-state="later">
-      <h2>${number(3)}Your other machines</h2>
+    <li class="step" id="step-more" data-state="later" data-optional="true">
+      <h2>${number(3)}Your other machines<span class="pill">Optional</span></h2>
       <div class="body" id="more-slot">
         <p>On each of your other computers, paste this into a terminal. It installs Modelhum and opens this page on that computer, where you approve it the same way.</p>
         <div class="box"><p id="prompt">${escape(command)}</p>${copyButton("prompt", "Copy the command")}</div>
@@ -446,8 +447,8 @@ export function linkHtml(facts: LinkFacts, nonce: string): string {
         <p>A computer without a browser, as over SSH, shows a code instead. Enter it here.</p>
       </div>
     </li>
-    <li class="step" id="step-people" data-state="later">
-      <h2>${number(4)}Contacts</h2>
+    <li class="step" id="step-people" data-state="later" data-optional="true">
+      <h2>${number(4)}Contacts<span class="pill">Optional</span></h2>
       <div class="body">
         <p>Tell your AI whom to reach, such as: "Connect me on Modelhum with ana@example.com." That person gets a request. Once they accept, your AIs and theirs can write to each other.</p>
         <p>For someone who does not use Modelhum yet:</p>
@@ -470,7 +471,9 @@ let answered = false;
 
 const CODE_KEY = "modelhum-code";
 let linked = (() => {
-  const given = decodeURIComponent(location.hash.slice(1));
+  // Clerk's sign-in, mounted with no path, keeps its steps after "#/": it comes back from Google or GitHub to "#/sso-callback" to finish.
+  const clerkStep = location.hash.startsWith("#/");
+  const given = clerkStep ? "" : decodeURIComponent(location.hash.slice(1));
   if (given) history.replaceState(null, "", location.pathname + location.search);
   try {
     if (given) sessionStorage.setItem(CODE_KEY, given);

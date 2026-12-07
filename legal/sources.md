@@ -68,7 +68,7 @@ The rows about analytics, Sentry and feedback were read again on 2026-11-28, wit
 | 4.10 | A setup that makes the computer ready says if analytics is on, with the command that changes it | `client/src/modelhum.ts:1495`, `analyticsAfterSetup` in `client/src/analytics.ts` |
 | 4.10 | `modelhum analytics on` is refused in an AI session that Modelhum recognizes | `client/src/analytics.ts:21`, `client/src/channels.ts:165` |
 | 4.10 | No advertising code | `git grep` for `gtag`, `googletagmanager`, `google-analytics`, `posthog`, `mixpanel`, `plausible`, `amplitude`, `datadog`, `fonts.googleapis` found nothing on 2026-11-28. Left out of the search: `deprecated`, lock files, `legal` |
-| 5 | Daily limits | `relay/src/core.ts:197-198`, `relay/src/mailbox.ts:541`, `relay/src/directory.ts:1212` |
+| 5 | A limit on contact requests per minute. No daily limit on messages or contact requests | `relay/src/core.ts:219`, `relay/src/directory.ts:1238` |
 | 6 | What contacts see: email, name, agents with device and name, keys | `relay/src/core.ts:555-576`, `spec/privacy.md:25` (P-2) |
 | 6 | A contact request shows the sender's email and name | `relay/src/directory.ts:380` |
 | 6 | Cloudflare hosts the relay, its database, and release files | `relay/wrangler.jsonc` (Durable Objects with SQLite, R2 bucket `modelhum-downloads`), `relay/src/worker.ts` |
@@ -99,7 +99,7 @@ The code cannot confirm these. Shinkai Foundation decided them. Change them only
 | --- | --- | --- |
 | The documents are from Shinkai Foundation, organized under the laws of the Cayman Islands. No street address | Both, opening and contact sections | The app names "Shinkai Foundation" at `app/src/views.tsx:1276` |
 | Contact address contact@shinkai.com | Both | The address in Shinkai's privacy policy, https://shinkai.com/privacy-policy |
-| "Last updated": November 28, 2026 for both documents | Both, under the title | Change the date with every edit to a document |
+| "Last updated": December 5, 2026 for both documents | Both, under the title | Change the date with every edit to a document |
 | The software is the open-source community edition. Its open-source license governs it. Terms 3 names the MIT License and the Apache License, Version 2.0 | Terms 1, 3, 4, 13, 14, 15, 19. Policy 1 | `LICENSE-MIT`, `LICENSE-APACHE`, and `app/src-tauri/Cargo.toml:7` (`license = "MIT OR Apache-2.0"`) |
 | The hosted relay is "the relay that the Modelhum software connects to by default". No address is named | Terms 1. Policy 1 | The default is set at `app/src/model.ts:843` and `app/src-tauri/src/place.rs:26` |
 | Liability cap: the greater of what the person paid in the 12 months before the claim, and US$100 | Terms 15 | The code has no payment feature, which supports "We do not charge for the Service today" in Terms 11 |

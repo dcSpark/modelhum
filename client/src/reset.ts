@@ -22,7 +22,7 @@
 
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { api, Exit, EXIT, flag, harness, home, loadStored, locked, markedBy, only, out, RelayError, type Args, type Stored } from "./lib.ts";
+import { api, Exit, EXIT, flag, home, loadStored, locked, only, out, RelayError, type Args, type Stored } from "./lib.ts";
 import { serviceInstalled, stopService } from "./notices.ts";
 
 /**
@@ -30,7 +30,7 @@ import { serviceInstalled, stopService } from "./notices.ts";
  * client in bin, the app, the skill, and the logs. config.lock goes with the lock that this
  * command holds.
  */
-const SETUP_STATE = ["config.json", "keys.json", "channels.json", "channels.lock", "opened.json", "opened.lock", "link.json", "invites.json", "answered.json", "join.json", "watch.json", "relay-check.json", "active-session", "sessions", "deleted.json", "deleted.lock"];
+const SETUP_STATE = ["config.json", "keys.json", "channels.json", "channels.lock", "opened.json", "opened.lock", "room-watermarks.json", "room-watermarks.lock", "link.json", "invites.json", "answered.json", "join.json", "watch.json", "relay-check.json", "active-session", "sessions", "deleted.json", "deleted.lock"];
 
 const WHAT = "modelhum reset removes this machine's device and its agents from the relay.\nThis machine then forgets its agents, keys and channels.\nThe client and the Modelhum app stay.";
 
@@ -88,9 +88,6 @@ async function removeDevices(stored: Stored): Promise<Removal> {
 export async function reset(args: Args): Promise<void> {
   only(args, ["yes", "json"]);
   if (args.positional.length > 0) throw new Exit(EXIT.usage, "usage: modelhum reset --yes [--json]");
-  if (markedBy() !== null || harness() !== null) {
-    throw new Exit(EXIT.refused, "an AI cannot run modelhum reset.\nThe person runs it in a terminal, or uses Restore to factory settings in the Modelhum app.");
-  }
   if (flag(args, "yes") !== "true") throw new Exit(EXIT.usage, `${WHAT}\n\nTo continue, run:\n  modelhum reset --yes`);
   const json = flag(args, "json") === "true";
 

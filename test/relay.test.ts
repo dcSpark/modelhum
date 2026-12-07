@@ -253,6 +253,17 @@ test("contacts: when both people ask, they are connected, and either can remove 
   assert.equal((await sendSealed(call, ana, { to: "bob@acme.test", body: "hi" })).body.error, "not_a_contact");
 });
 
+test("contacts: an account sends 20 requests a minute, and more in a day", async () => {
+  const { call, join, tick } = start();
+  const ana = await join("ana@acme.test");
+  const ask = (i: number) => call("POST", "/v1/contacts", { token: ana, body: { email: `person${i}@acme.test` } });
+  for (let i = 0; i < 20; i++) assert.equal((await ask(i)).status, 202, `request ${i}`);
+  const refused = await ask(20);
+  assert.deepEqual([refused.status, refused.body.error], [429, "rate_limited"]);
+  tick(60 * 1000 + 1);
+  assert.equal((await ask(20)).status, 202);
+});
+
 test("messages: only contacts can send, and strangers and unknown addresses get the same answer", async () => {
   const { call, join, pair } = start();
   const { ana } = await pair();
@@ -548,8 +559,8 @@ test("the Node relay retries a failed retention sweep and stops scheduling on cl
   assert.equal(cleanup.mock.callCount(), 2);
 });
 
-test("limits: size, shape, and a daily cap", async () => {
-  const { call, pair, tick } = start();
+test("limits: size and shape, and no daily cap on messages", async () => {
+  const { call, pair } = start();
   const { ana } = await pair();
   const send = (message: Partial<Message>) => sendSealed(call, ana, { to: "bob@acme.test", body: "x", ...message });
   for (const body of ["x".repeat(LIMITS.bodyBytes), "\n".repeat(LIMITS.bodyBytes), '"'.repeat(LIMITS.bodyBytes)]) {
@@ -593,11 +604,7 @@ test("limits: size, shape, and a daily cap", async () => {
   const again = await post(sealed);
   assert.deepEqual([again.status, again.body.error], [409, "duplicate"], "and no other message gets it");
 
-  const before = (await call("GET", "/v1/sent", { token: ana })).body.messages.length;
-  for (let i = before; i < LIMITS.messagesPerDay; i++) assert.equal((await send({ body: `m${i}` })).status, 201);
-  assert.equal((await send({ body: "one too many" })).status, 429);
-  tick(24 * 60 * 60 * 1000 + 1);
-  assert.equal((await send({ body: "next day" })).status, 201);
+  for (let i = 0; i < 250; i++) assert.equal((await send({ body: `m${i}` })).status, 201, `message ${i} of the day`);
 });
 
 test("limits: a request over the size limit is refused before the relay has taken all of it", async () => {
@@ -2078,6 +2085,9 @@ test("A-18: the relay's page signs the person in with Clerk's script, runs nothi
   assert.ok(nonce, csp);
   assert.match(csp, /frame-ancestors 'none'/);
   assert.match(csp, /connect-src 'self' https:\/\/clerk\.modelhum\.test /);
+  const sources = (directive: string) => csp.split(";").map((part) => part.trim().split(" ")).find(([name]) => name === directive)?.slice(1) ?? [];
+  assert.ok(sources("connect-src").includes("https://*.protect.clerk.com:*"), "Clerk Protect answers on ports other than 443");
+  assert.ok(sources("frame-src").includes("https://*.protect.clerk.com"), csp);
   const html = await response.text();
   assert.match(html, new RegExp(`<script nonce="${nonce}" [^>]*data-clerk-publishable-key="pk_test_example" src="https://clerk\\.modelhum\\.test/npm/@clerk/clerk-js@5/dist/clerk\\.browser\\.js"></script>`));
   assert.equal(html.match(/<script/g)?.length, html.match(new RegExp(`<script nonce="${nonce}"`, "g"))?.length, "every script carries the nonce");

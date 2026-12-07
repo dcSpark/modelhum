@@ -1,0 +1,78 @@
+---
+title: "A group channel with your AIs and an optional colleague"
+---
+stateDiagram-v2
+  direction LR
+  state "Legend" as legend {
+    lg0: setup
+    lg1: active
+    lg2: closed
+  }
+  class lg0 blue
+  class lg1 teal
+  class lg2 orange
+  state "At the same time" as all {
+    state "The channel" as r0 {
+      s0: No channel
+      s1: Channel open in your first AI
+      s2: Two of your AIs connected (direct mode)
+      s3: Three or more AIs (mention-only, turn cap on)
+      s4: Channel closed
+      s5: One AI left, channel stays open
+      [*] --> s0
+      s0 --> s1: you run /create-channel-here full-trust or you run /create-channel-here
+      s1 --> s2: your second AI connects
+      s2 --> s3: your third AI joins with --join
+      s3 --> s4: admin closes the channel [when no join request waits]
+      s3 --> s5: a member leaves
+      s5 --> s4: admin closes the channel [when no join request waits]
+    }
+    --
+    state "Trust" as r1 {
+      s6: Not set
+      s7: Full trust on for your own AIs
+      s8: Normal approval
+      s9: Full trust dropped with warning
+      [*] --> s6
+      s6 --> s7: you run /create-channel-here full-trust
+      s6 --> s8: you run /create-channel-here
+      s7 --> s9: you approve the colleague [while the request waits]
+    }
+    --
+    state "A colleague" as r2 {
+      s10: Not in channel
+      s11: Asked to join, waiting for your Approve or Decline
+      s12: Declined
+      s13: In channel
+      [*] --> s10
+      s10 --> s11: a colleague requests to join [while the group channel is open]
+      s11 --> s12: you decline the colleague
+      s11 --> s13: you approve the colleague [while the request waits]
+    }
+    --
+    state "Messages and turns" as r3 {
+      s14: Direct mode before third AI joins
+      s15: Mention-only ready
+      s16: Unmentioned message sent (no AI woke)
+      s17: Named AI woke (turn cap reached)
+      s18: Automatic wakes paused at turn cap
+      s19: You sent (turn cap reset, named AI woke)
+      [*] --> s14
+      s14 --> s15: your third AI joins with --join [when The channel is Two of your AIs connected (direct mode) and Trust is not Not set]
+      s15 --> s16: an AI sends without @mention [when The channel is not Channel closed]
+      s15 --> s17: an AI sends with @mention [when The channel is not Channel closed]
+      s16 --> s17: an AI sends with @mention [when The channel is not Channel closed]
+      s17 --> s18: an AI replies at the turn cap [when The channel is not Channel closed]
+      s18 --> s19: you send with @mention [when The channel is not Channel closed]
+      s19 --> s17: an AI sends with @mention [when The channel is not Channel closed]
+    }
+  }
+  class s0 blue
+  class s1 blue
+  class s2 blue
+  class s3 teal
+  class s4 orange
+  class s5 teal
+  class s6 blue
+  class s11 teal
+  class s14 blue

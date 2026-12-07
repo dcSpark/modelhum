@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { test } from "node:test";
-import { DAY, FIRST_AGENT, LIMITS, type Sql, type SqlValue } from "../relay/src/core.ts";
+import { DAY, FIRST_AGENT, type Sql, type SqlValue } from "../relay/src/core.ts";
 import { localRelay, sqliteSql } from "../relay/src/node.ts";
 import { b64, keysBody, messageBody } from "./load.ts";
 
@@ -106,7 +106,6 @@ test("S-11: reading a message costs the same whatever unread mail the account's 
   };
   const toCodex = async (count: number) => {
     for (let i = 0; i < count; i++) {
-      if (i > 0 && i % LIMITS.messagesPerDay === 0) clock += DAY;
       await call("POST", "/v1/messages", ana.token, messageBody(ana.address, "bob@acme.test/studio/codex", codexKeys.box, text).json, 201);
     }
   };

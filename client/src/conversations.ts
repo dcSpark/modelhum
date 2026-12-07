@@ -76,11 +76,14 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { connectLine, fullTrust, heard, learn, loadEnds, offerLine, toItself } from "./channels.ts";
+import { connectLine, endsOf, fullTrust, heard, learn, loadEnds, offerLine, toItself, updateEnds } from "./channels.ts";
 import { listInbox } from "./inbox.ts";
 import { MESSAGE_ID, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
-import { api, Exit, EXIT, flag, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, settle, withLock, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
+import { api, Exit, EXIT, flag, fullAddress, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, RelayError, settle, withLock, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
+import { fetchAllRoomEvents, fetchVerifiedRoom, listChannelsAndRooms, loadRoomWatermark, recordRoomWatermark, type RoomRef, type VerifiedRoom } from "./room-client.ts";
+import { membershipHash, validateEventStreamOrder, verifyInviteGrant, verifyRoomJoinRequest, type RoomMode } from "./rooms.ts";
 import { INVISIBLE } from "./scan.ts";
+import { isSealedV5, openRoomMessage, SealError, type MessageKind } from "./seal.ts";
 import { sessionName, shortFolder } from "./sessions.ts";
 
 const PREVIEW_CHARS = 160;
@@ -103,16 +106,42 @@ interface Known {
   sender?: { config: Config; message: FullMessage };
 }
 
-interface Seen {
-  one: Known;
-  opened: Opened;
+interface Entry {
   id: string;
   thread: string;
   re: string | null;
   at: number;
+  bytes: number;
+  state: string;
   from: ReturnType<typeof side>;
   to: ReturnType<typeof side>;
   incoming: boolean;
+  encrypted: boolean;
+  title: string | null;
+  body: string | null;
+  client: string | null;
+  held: string | null;
+  unread: boolean;
+  mentions?: string[];
+  kind?: MessageKind;
+  seq?: number;
+  one?: Known;
+}
+
+interface RoomSnapshot {
+  roomId: string;
+  verified: VerifiedRoom;
+  closesAt: number | null;
+  pendingJoins: { id: string; address: string; at: number }[];
+  members: { address: string; role: string; introducedBy?: string; seat?: string }[];
+  localAgents: { config: Config; ref: RoomRef; readSeq: number }[];
+}
+
+interface GatheredRooms {
+  closing: Map<string, number | null>;
+  rooms: Map<string, RoomSnapshot>;
+  entries: Entry[];
+  allMessageIds: Set<string>;
 }
 
 async function known(configs: Config[]): Promise<Map<string, Known>> {
@@ -146,35 +175,315 @@ function signedSide(address: string, listed: Side) {
   return { email, name: same ? listed.name : "", device, agent, address, verified: same && listed.verified === true };
 }
 
-function seen(one: Known, opened: Opened, boxes: Set<string>): Seen {
-  const { info } = one;
-  if (opened.do === "show") {
-    const e = opened.envelope;
-    return { one, opened, id: e.id, thread: e.thread, re: e.re, at: Date.parse(e.at), from: signedSide(e.from, info.from), to: signedSide(e.to, info.to), incoming: boxes.has(e.toBox) };
-  }
-  return { one, opened, id: info.id, thread: info.thread, re: info.re, at: info.at, from: side(info.from), to: side(info.to), incoming: one.reader !== undefined };
+function addressSide(address: string, ownEmail: string, ownName: string): ReturnType<typeof side> {
+  const [email = "", device = null, agent = null] = address.split("/");
+  const same = email.toLowerCase() === ownEmail.toLowerCase();
+  return { email, name: same ? ownName : "", device, agent, address, verified: false };
 }
 
-function described(s: Seen) {
-  const { opened } = s;
+function entryOf(one: Known, opened: Opened, boxes: Set<string>): Entry {
+  const { info } = one;
+  const base =
+    opened.do === "show"
+      ? {
+          id: opened.envelope.id,
+          thread: opened.envelope.thread,
+          re: opened.envelope.re,
+          at: Date.parse(opened.envelope.at),
+          from: signedSide(opened.envelope.from, info.from),
+          to: signedSide(opened.envelope.to, info.to),
+          incoming: boxes.has(opened.envelope.toBox),
+        }
+      : {
+          id: info.id,
+          thread: info.thread,
+          re: info.re,
+          at: info.at,
+          from: side(info.from),
+          to: side(info.to),
+          incoming: one.reader !== undefined,
+        };
   return {
-    id: s.id,
-    thread: s.thread,
-    re: s.re,
-    at: s.at,
-    bytes: s.one.info.bytes,
-    state: s.one.info.state,
-    from: s.from,
-    to: s.to,
-    incoming: s.incoming,
+    ...base,
+    bytes: info.bytes,
+    state: info.state,
     encrypted: opened.do !== "show plain",
     title: opened.do === "hold" ? null : opened.content.title,
+    body: opened.do === "hold" ? null : opened.content.body,
     client: opened.do === "show" ? opened.client : null,
     held: opened.do === "hold" ? whyHeld(opened) : null,
+    unread: one.reader !== undefined && info.state !== "read",
+    one,
   };
 }
 
-const bodyOf = (opened: Opened) => (opened.do === "hold" ? null : opened.content.body);
+function described(e: Entry) {
+  return {
+    id: e.id,
+    thread: e.thread,
+    re: e.re,
+    at: e.at,
+    bytes: e.bytes,
+    state: e.state,
+    from: e.from,
+    to: e.to,
+    incoming: e.incoming,
+    encrypted: e.encrypted,
+    title: e.title,
+    client: e.client,
+    held: e.held,
+    ...(e.mentions !== undefined ? { mentions: e.mentions } : {}),
+    ...(e.kind !== undefined ? { kind: e.kind } : {}),
+    ...(e.seq !== undefined ? { seq: e.seq } : {}),
+  };
+}
+
+function verifiedPendingJoinsOf(verified: VerifiedRoom): { id: string; address: string; at: number }[] {
+  const out: { id: string; address: string; at: number }[] = [];
+  for (const req of verified.raw.pendingJoins) {
+    if (req.state !== "waiting") continue;
+    const grant = verified.raw.invites.find(
+      (g) => g.body.invitePub === req.body.invitePub && verifyInviteGrant(g, verified.current),
+    );
+    if (!grant || !verifyRoomJoinRequest(req, grant)) continue;
+    out.push({ id: req.id, address: req.body.address, at: req.createdAt });
+  }
+  return out;
+}
+
+async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<GatheredRooms> {
+  const closing = new Map<string, number | null>();
+  const refsByRoom = new Map<string, { config: Config; ref: RoomRef }[]>();
+  const held = loadEnds();
+
+  await Promise.all(
+    agents.map(async (config) => {
+      const res = await listChannelsAndRooms(config);
+      for (const c of res.channels) closing.set(c.thread, c.closesAt);
+      for (const ref of res.rooms ?? []) {
+        if (ref.closesAt !== null) closing.set(ref.thread, ref.closesAt);
+        refsByRoom.set(ref.thread, [...(refsByRoom.get(ref.thread) ?? []), { config, ref }]);
+      }
+    }),
+  );
+
+  const rooms = new Map<string, RoomSnapshot>();
+  const entries: Entry[] = [];
+  const allMessageIds = new Set<string>();
+
+  for (const [roomId, localList] of refsByRoom) {
+    let verified: VerifiedRoom;
+    let primary = localList[0]!.config;
+    try {
+      verified = await fetchVerifiedRoom(primary, roomId);
+    } catch (e) {
+      if (e instanceof RelayError && (e.status === 404 || e.status === 403)) continue;
+      throw e;
+    }
+    const adminLocal = localList.find((item) =>
+      verified.current.members.some((m) => m.sign === item.config.keys.sign.public && m.role === "admin"),
+    );
+    if (adminLocal && adminLocal.config !== primary) {
+      try {
+        verified = await fetchVerifiedRoom(adminLocal.config, roomId);
+        primary = adminLocal.config;
+      } catch (e) {
+        if (!(e instanceof RelayError && (e.status === 404 || e.status === 403))) throw e;
+      }
+    }
+
+    const localAgents = localList.map(({ config, ref }) => ({
+      config,
+      ref,
+      readSeq: Math.max(0, ref.lastSeq - ref.unread),
+    }));
+    const readSeqBySign = new Map(localAgents.map((a) => [a.config.keys.sign.public, a.readSeq]));
+
+    const closesAt = verified.current.closesAt ?? localList[0]!.ref.closesAt ?? null;
+    if (closesAt !== null) closing.set(roomId, closesAt);
+    rooms.set(roomId, {
+      roomId,
+      verified,
+      closesAt,
+      pendingJoins: verifiedPendingJoinsOf(verified),
+      members: verified.current.members.map((m) => ({
+        address: m.address,
+        role: m.role,
+        ...(m.introducedBy ? { introducedBy: m.introducedBy } : {}),
+        ...(m.seat ? { seat: m.seat } : {}),
+      })),
+      localAgents,
+    });
+
+    let eventsRes = await fetchAllRoomEvents(primary, roomId, 0).catch(() => null);
+    if (!eventsRes) continue;
+    if (eventsRes.epoch > verified.current.epoch) {
+      verified = await fetchVerifiedRoom(primary, roomId);
+      eventsRes = await fetchAllRoomEvents(primary, roomId, 0).catch(() => null);
+      if (!eventsRes) continue;
+    }
+
+    const knownEpochSeqs = new Map<number, number>();
+    for (const a of localAgents) {
+      const wm = loadRoomWatermark(roomId, a.config.keys.sign.public);
+      if (!wm) continue;
+      for (const [epStr, seq] of Object.entries(wm.epochSeqs)) {
+        const ep = Number(epStr);
+        if (Number.isInteger(ep) && !knownEpochSeqs.has(ep)) knownEpochSeqs.set(ep, seq);
+      }
+    }
+
+    let scanPrevSeq = 0;
+    let streamMaxEpoch = 0;
+    let tamperFromSeq = Infinity;
+    for (const ev of eventsRes.events) {
+      if (!Number.isInteger(ev.seq) || ev.seq <= scanPrevSeq) break;
+      scanPrevSeq = ev.seq;
+      if (ev.kind === "membership") {
+        const expected = verified.byEpoch.get(ev.epoch);
+        if (
+          ev.epoch === streamMaxEpoch + 1 &&
+          expected &&
+          ev.membership?.body &&
+          membershipHash(ev.membership.body) === membershipHash(expected.body)
+        ) {
+          streamMaxEpoch = ev.epoch;
+          const recorded = knownEpochSeqs.get(ev.epoch);
+          if (recorded !== undefined && recorded !== ev.seq) {
+            tamperFromSeq = Math.min(tamperFromSeq, recorded, ev.seq);
+          }
+        }
+      }
+    }
+    for (const [ep, recorded] of knownEpochSeqs.entries()) {
+      if (ep > streamMaxEpoch) tamperFromSeq = Math.min(tamperFromSeq, recorded);
+    }
+
+    const order = validateEventStreamOrder({
+      events: eventsRes.events,
+      byEpoch: verified.byEpoch,
+      roomId,
+      afterSeq: 0,
+      initialEpoch: 0,
+    });
+    if (order.ok && order.finalEpoch === verified.current.epoch && tamperFromSeq === Infinity) {
+      await recordRoomWatermark(roomId, primary.keys.sign.public, {
+        epoch: verified.current.epoch,
+        epochHash: verified.hash,
+        epochSeqs: order.epochSeqs,
+        lastSeq: order.finalSeq,
+        epochAtLastSeq: order.finalEpoch,
+      });
+    }
+
+    let prevSeq = 0;
+    let activeEpoch = 0;
+    for (const event of eventsRes.events) {
+      const seqOk = Number.isInteger(event.seq) && event.seq > prevSeq;
+      if (seqOk) prevSeq = event.seq;
+
+      if (event.kind === "membership") {
+        const expected = verified.byEpoch.get(event.epoch);
+        if (
+          seqOk &&
+          event.epoch === activeEpoch + 1 &&
+          expected &&
+          event.membership?.body &&
+          membershipHash(event.membership.body) === membershipHash(expected.body)
+        ) {
+          activeEpoch = event.epoch;
+        }
+        continue;
+      }
+
+      allMessageIds.add(event.id);
+      if (deleted.has(event.id)) continue;
+
+      const { envelope, sealed } = event;
+      const epochEntry = activeEpoch >= 1 ? verified.byEpoch.get(activeEpoch) : undefined;
+      const fromSide = addressSide(envelope.from, primary.email, primary.name);
+      const bytes = isSealedV5(sealed) ? Buffer.from(sealed.text, "base64url").length : 0;
+
+      const localReceivers = epochEntry
+        ? localAgents.filter((a) => {
+            const seats = epochEntry.body.members.filter((m) => m.sign === a.config.keys.sign.public);
+            if (seats.length === 0) return false;
+            return a.config.keys.sign.public !== envelope.fromSign || seats.length > 1 || endsOf(held, roomId, a.config).length > 1;
+          })
+        : [];
+      const incoming = localReceivers.length > 0;
+      const isUnread = localReceivers.some((a) => (readSeqBySign.get(a.config.keys.sign.public) ?? 0) < event.seq);
+      const toMember = incoming
+        ? fullAddress(localReceivers[0]!.config)
+        : (verified.current.members.find((m) => m.sign !== envelope.fromSign)?.address ?? fullAddress(primary));
+      const toSide = addressSide(toMember, primary.email, primary.name);
+
+      let heldReason: string | null = null;
+      let title: string | null = null;
+      let body: string | null = null;
+      let client: string | null = null;
+      let mentions: string[] | undefined;
+      let kind: MessageKind | undefined;
+
+      if (!seqOk) {
+        heldReason = "This message appeared out of order in the room event stream.";
+      } else if (event.seq >= tamperFromSeq) {
+        heldReason = "The relay changed the order of room membership events.";
+      } else if (
+        activeEpoch < 1 ||
+        event.epoch !== activeEpoch ||
+        envelope.epoch !== activeEpoch ||
+        (streamMaxEpoch < verified.current.epoch && activeEpoch >= streamMaxEpoch)
+      ) {
+        heldReason = "This message used a superseded or wrong room epoch.";
+      } else if (envelope.room !== roomId || envelope.id !== event.id || !isSealedV5(sealed)) {
+        heldReason = "What the relay says about this room message is not valid.";
+      } else if (!epochEntry) {
+        heldReason = `Unknown membership epoch ${envelope.epoch}.`;
+      } else if (envelope.membersHash !== epochEntry.membersHash) {
+        heldReason = "The message membership hash does not match the verified room chain.";
+      } else if (!epochEntry.body.members.some((m) => m.sign === envelope.fromSign && m.address.toLowerCase() === envelope.from.toLowerCase())) {
+        heldReason = "The sender is not in the verified membership for that epoch.";
+      } else {
+        const opener = localAgents.find((a) => sealed.keys.some((k) => k.box === a.config.keys.box.public));
+        if (!opener) continue;
+        try {
+          const payload = openRoomMessage(sealed, envelope, envelope.fromSign, opener.config.keys.box);
+          title = payload.title;
+          body = payload.body;
+          client = payload.client;
+          mentions = payload.mentions;
+          kind = payload.kind;
+        } catch (e) {
+          heldReason = e instanceof SealError ? e.message : "Could not open this room message.";
+        }
+      }
+
+      entries.push({
+        id: event.id,
+        thread: roomId,
+        re: envelope.re,
+        at: Date.parse(envelope.at) || event.at,
+        bytes,
+        state: isUnread ? "delivered" : "read",
+        from: fromSide,
+        to: toSide,
+        incoming,
+        encrypted: true,
+        title,
+        body,
+        client,
+        held: heldReason,
+        unread: isUnread,
+        ...(mentions !== undefined ? { mentions } : {}),
+        ...(kind !== undefined ? { kind } : {}),
+        seq: event.seq,
+      });
+    }
+  }
+
+  return { closing, rooms, entries, allMessageIds };
+}
 
 function preview(text: string): string {
   const line = [...text.replace(/\s+/g, " ").trim()];
@@ -233,11 +542,13 @@ async function putAway(action: "mark-read" | "delete", target: string | undefine
   if (!machine) throw new Exit(EXIT.refused, NOT_SET_UP);
   // What was deleted before the relay is asked. Only those ids may be dropped below.
   const deleted = loadDeleted();
-  const listed = await known(identities(machine));
+  const agents = identities(machine);
+  const [listed, gathered] = await Promise.all([known(agents), gatherRooms(agents, deleted)]);
   // The thread and id are the relay's word. A message whose envelope says otherwise is held, and
   // then the conversations list shows it under the relay's word too.
   const chosen = [...listed.values()].filter((one) => !deleted.has(one.info.id) && (one.info.id === target || one.info.thread === target));
-  if (chosen.length === 0) {
+  const chosenRooms = gathered.entries.filter((e) => !deleted.has(e.id) && (e.id === target || e.thread === target));
+  if (chosen.length === 0 && chosenRooms.length === 0) {
     throw new Exit(EXIT.refused, THREAD_ID.test(target) ? `this machine's agents have no message in the conversation ${target}` : `this machine's agents have no message ${target}`);
   }
   // Each is marked read as the agent here that it is for, which is what the relay takes.
@@ -245,17 +556,40 @@ async function putAway(action: "mark-read" | "delete", target: string | undefine
   for (const one of unread) {
     await api(one.reader!.relay, "POST", `/v1/messages/${encodeURIComponent(one.info.id)}/read`, { token: one.reader!.token });
   }
-  const gone = action === "delete" ? chosen.map((one) => one.info.id) : [];
+  const roomReadIds: string[] = [];
+  const roomSeqByRoom = new Map<string, number>();
+  for (const e of chosenRooms) {
+    if (e.seq !== undefined) roomSeqByRoom.set(e.thread, Math.max(roomSeqByRoom.get(e.thread) ?? 0, e.seq));
+    if (e.unread) roomReadIds.push(e.id);
+  }
+  for (const [roomId, maxSeq] of roomSeqByRoom) {
+    const snap = gathered.rooms.get(roomId);
+    if (!snap) continue;
+    for (const { config, readSeq } of snap.localAgents) {
+      if (maxSeq > readSeq) {
+        await api(config.relay, "POST", `/v1/rooms/${encodeURIComponent(roomId)}/read`, {
+          token: config.token,
+          body: { seq: maxSeq },
+        });
+      }
+      await updateEnds((ends) => {
+        for (const end of endsOf(ends, roomId, config)) {
+          if (end.room) end.room.readSeq = Math.max(end.room.readSeq, maxSeq);
+        }
+      });
+    }
+  }
+  const gone = action === "delete" ? [...new Set([...chosen.map((one) => one.info.id), ...chosenRooms.map((e) => e.id)])] : [];
   if (gone.length > 0) {
     await withLock(join(home(), "deleted.lock"), () => {
       // The relay lists the newest messages, so one that was deleted before it was asked, and
       // that it no longer lists, cannot come back, and its id need not be kept. An id that
       // another command added meanwhile may be newer than this listing, and stays.
-      const kept = [...loadDeleted()].filter((id) => listed.has(id) || !deleted.has(id));
+      const kept = [...loadDeleted()].filter((id) => listed.has(id) || gathered.allMessageIds.has(id) || !deleted.has(id));
       writeAtomic(deletedFile(), `${JSON.stringify({ v: 1, ids: [...new Set([...kept, ...gone])] })}\n`);
     });
   }
-  const read = unread.map((one) => one.info.id);
+  const read = [...new Set([...unread.map((one) => one.info.id), ...roomReadIds])];
   if (json) return out(JSON.stringify({ read, deleted: gone }, null, 2));
   const them = (n: number) => (n === 1 ? "it" : "them");
   if (action === "delete") {
@@ -302,37 +636,41 @@ export async function conversations(args: Args): Promise<void> {
   const boxes = new Set(agents.map((config) => config.keys.box.public));
   // What the person deleted here is not fetched or opened again (rule P-16).
   const deleted = loadDeleted();
-  const knownHere = [...(await known(agents)).values()].filter((one) => !deleted.has(one.info.id));
+  const [knownMap, gathered] = await Promise.all([known(agents), gatherRooms(agents, deleted)]);
+  const knownHere = [...knownMap.values()].filter((one) => !deleted.has(one.info.id));
   const got = await Promise.all(knownHere.map(fetched));
-  const all: Seen[] = [];
+  const byId = new Map<string, Entry>();
   for (const [i, one] of knownHere.entries()) {
     const { info } = one;
     const message = { ...got[i]!.message, thread: info.thread, re: info.re, from: info.from, to: info.to };
-    all.push(seen(one, await openAndUpdatePins(got[i]!.config, message, info.id), boxes));
+    const entry = entryOf(one, await openAndUpdatePins(got[i]!.config, message, info.id), boxes);
+    byId.set(entry.id, entry);
   }
-  all.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+  for (const entry of gathered.entries) {
+    if (!byId.has(entry.id)) byId.set(entry.id, entry);
+  }
+  const all = [...byId.values()].sort((a, b) => a.at - b.at || (a.seq ?? 0) - (b.seq ?? 0) || a.id.localeCompare(b.id));
 
   if (thread !== undefined) {
     const inThread = all.filter((s) => s.thread === thread);
     if (inThread.length === 0) throw new Exit(EXIT.refused, `this machine's agents have no message in the conversation ${thread}`);
-    const messages: Shown[] = inThread.map((s) => ({ ...described(s), body: bodyOf(s.opened) }));
+    const messages: Shown[] = inThread.map((s) => ({ ...described(s), body: s.body }));
     return json ? out(JSON.stringify({ id: thread, messages }, null, 2)) : printThread(thread, messages);
   }
 
-  const threads = new Map<string, Seen[]>();
+  const threads = new Map<string, Entry[]>();
   for (const s of all) threads.set(s.thread, [...(threads.get(s.thread) ?? []), s]);
-  const ends = await channelsOf(agents, all);
+  const ends = channelsOf(agents, all, gathered);
   const listed: Listed[] = [...threads]
     .sort(([, a], [, b]) => b.at(-1)!.at - a.at(-1)!.at || b.at(-1)!.id.localeCompare(a.at(-1)!.id))
     .map(([id, messages]) => {
       const last = messages.at(-1)!;
-      const body = bodyOf(last.opened);
       return {
         id,
         messages: messages.length,
-        unread: messages.filter((s) => s.one.reader !== undefined && s.one.info.state !== "read").length,
+        unread: messages.filter((s) => s.unread).length,
         started: messages[0]!.at,
-        last: { ...described(last), preview: body === null ? null : preview(body) },
+        last: { ...described(last), preview: last.body === null ? null : preview(last.body) },
       };
     });
   if (json) return out(JSON.stringify({ conversations: listed, channels: ends, clients: clientsOf(all) }, null, 2));
@@ -340,37 +678,62 @@ export async function conversations(args: Args): Promise<void> {
   printChannels(ends);
 }
 
-/** For each device that sent a message here that opened, the version of Modelhum in its newest one. `seen` is oldest first. */
-function clientsOf(seen: Seen[]): { device: string; client: string; at: number }[] {
+/** For each device that sent a message here that opened, the version of Modelhum in its newest one. `entries` is oldest first. */
+function clientsOf(entries: Entry[]): { device: string; client: string; at: number }[] {
   const newest = new Map<string, { device: string; client: string; at: number }>();
-  for (const s of seen) {
-    if (s.opened.do !== "show") continue;
+  for (const s of entries) {
+    if (s.client === null) continue;
     const device = s.from.address.split("/").slice(0, 2).join("/");
-    newest.set(device, { device, client: s.opened.client, at: s.at });
+    newest.set(device, { device, client: s.client, at: s.at });
   }
   return [...newest.values()].sort((a, b) => b.at - a.at);
 }
 
-type ChannelInfo = { id: string; agent: string; address: string; peer: string | null; role: "opened" | "joined" | "offered" | "sent"; opened: number; closesAt: number | null; closed: boolean; line: string | null; session: string | null; folder: string | null };
+type ChannelInfo = {
+  id: string;
+  agent: string;
+  address: string;
+  peer: string | null;
+  role: "opened" | "joined" | "offered" | "sent";
+  opened: number;
+  closesAt: number | null;
+  closed: boolean;
+  line: string | null;
+  session: string | null;
+  folder: string | null;
+  isGroup?: boolean;
+  mode?: RoomMode;
+  maxAutoTurns?: number;
+  members?: { address: string; role: string; introducedBy?: string; seat?: string }[];
+  pendingJoins?: { id: string; address: string; at: number }[];
+};
+
+function roomAddon(room: RoomSnapshot | undefined): Pick<ChannelInfo, "isGroup" | "mode" | "maxAutoTurns" | "members" | "pendingJoins"> {
+  if (!room) return {};
+  return {
+    isGroup: true,
+    mode: room.verified.current.policy.mode,
+    maxAutoTurns: room.verified.current.policy.maxAutoTurns,
+    members: room.members,
+    pendingJoins: room.pendingJoins,
+  };
+}
 
 /**
  * Each conversation is a channel (rule A-21), so each has an entry here: this machine's ends of it,
  * and for an agent here that holds no end, the end that a message to it offers, or else the one it
- * wrote on from a terminal. Newest first, with when the relay closes each. `seen` is oldest first.
+ * wrote on from a terminal. Newest first, with when the relay closes each. `entries` is oldest first.
  */
-async function channelsOf(configs: Config[], seen: Seen[]): Promise<ChannelInfo[]> {
-  const closing = new Map<string, number | null>();
-  for (const config of configs) {
-    const { channels } = await api<{ channels: { thread: string; closesAt: number | null }[] }>(config.relay, "GET", "/v1/channels", { token: config.token });
-    for (const c of channels) closing.set(c.thread, c.closesAt);
-  }
+function channelsOf(configs: Config[], entries: Entry[], gathered: GatheredRooms): ChannelInfo[] {
+  const { closing, rooms } = gathered;
   const held = loadEnds();
   const closes = (thread: string) => {
-    const closesAt = closing.get(thread) ?? null;
+    const closesAt = closing.get(thread) ?? rooms.get(thread)?.closesAt ?? null;
     return { closesAt, closed: closesAt !== null && closesAt <= Date.now() };
   };
   const unheld = new Map<string, ChannelInfo>();
-  for (const s of seen) {
+  for (const s of entries) {
+    if (!s.one) continue;
     const sides: [Config | undefined, "offered" | "sent"][] = [[s.one.reader, "offered"], [s.one.sender?.config, "sent"]];
     for (const [config, role] of sides) {
       if (!config || held.some((end) => end.channel === s.thread && end.owner === config.keys.sign.public)) continue;
@@ -388,6 +751,29 @@ async function channelsOf(configs: Config[], seen: Seen[]): Promise<ChannelInfo[
         line: role === "offered" ? offerLine(s.one.info, config) : null,
         session: null,
         folder: null,
+        ...roomAddon(rooms.get(s.thread)),
+      });
+    }
+  }
+  for (const [roomId, room] of rooms) {
+    for (const { config, ref } of room.localAgents) {
+      if (held.some((end) => end.channel === roomId && end.owner === config.keys.sign.public)) continue;
+      const key = `${roomId} ${config.agent}`;
+      if (unheld.has(key)) continue;
+      const address = fullAddress(config);
+      const other = room.members.find((m) => m.address.toLowerCase() !== address.toLowerCase())?.address ?? null;
+      unheld.set(key, {
+        id: roomId,
+        agent: config.agent,
+        address,
+        peer: other,
+        role: "offered",
+        opened: ref.updatedAt,
+        ...closes(roomId),
+        line: other ? connectLine(other, roomId) : null,
+        session: null,
+        folder: null,
+        ...roomAddon(room),
       });
     }
   }
@@ -397,6 +783,7 @@ async function channelsOf(configs: Config[], seen: Seen[]): Promise<ChannelInfo[
       if (!config) return [];
       const role = end.role ?? "opened";
       const address = `${config.email}/${config.device}/${config.agent}`;
+      const room = rooms.get(end.channel);
       const info: ChannelInfo = {
         id: end.channel,
         agent: config.agent,
@@ -405,12 +792,13 @@ async function channelsOf(configs: Config[], seen: Seen[]): Promise<ChannelInfo[
         role,
         opened: end.at,
         ...closes(end.channel),
-        line: end.peer === null && role === "opened" ? connectLine(address, end.channel, { fullTrust: fullTrust(end, config) }) : null,
+        line: end.peer === null && role === "opened" && !room ? connectLine(address, end.channel, { fullTrust: fullTrust(end, config) }) : null,
         session: end.session === null ? null : sessionName(end.session),
         folder: end.folder === undefined ? null : shortFolder(end.folder),
+        ...roomAddon(room),
       };
       // A channel that a session opened to its own agent offers its second end to another session of it.
-      const waitsForSecond = toItself(end, config) && held.filter((other) => other.channel === end.channel && other.owner === end.owner).length === 1;
+      const waitsForSecond = !room && toItself(end, config) && held.filter((other) => other.channel === end.channel && other.owner === end.owner).length === 1;
       return waitsForSecond ? [info, { ...info, peer: address, role: "offered", line: connectLine(address, end.channel, { fullTrust: fullTrust(end, config) }), session: null, folder: null }] : [info];
     })
     .concat([...unheld.values()])

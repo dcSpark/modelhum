@@ -98,6 +98,15 @@ test("A-18: in a browser, the page that setup opens has its code, and the person
       "Approved kim@acme.test/kim/claude and kim@acme.test/kim/codex. That machine is set up.",
     );
     assert.deepEqual(await page.run(`[...document.querySelectorAll(".step")].map((step) => step.dataset.state)`), ["done", "done", "current", "current"]);
+    assert.deepEqual(
+      await page.run(`[...document.querySelectorAll(".step")].map((step) => [step.id, step.dataset.optional ?? "", step.querySelector("h2 .pill")?.textContent ?? ""])`),
+      [
+        ["step-sign-in", "", ""],
+        ["step-machine", "", ""],
+        ["step-more", "true", "Optional"],
+        ["step-people", "true", "Optional"],
+      ],
+    );
     assert.equal(await page.run<boolean>(`document.querySelector("#more-slot").contains(document.querySelector("#code-form"))`), true, "the next code goes in the step for other machines");
     assert.equal(await page.run<string>(text("#prompt")), `curl -fsSL ${relay.url}/install.sh | sh && ~/.modelhum/bin/modelhum setup --relay ${relay.url}`);
     assert.match(await page.run<string>(text("#invite")), /^I use Modelhum, so that our AI agents can pass work to each other\. To set it up, paste this into your AI: Set up Modelhum for me\./);
@@ -107,6 +116,31 @@ test("A-18: in a browser, the page that setup opens has its code, and the person
     const done = await setup.done;
     assert.equal(done.code, 0, done.stderr);
     assert.match(done.stdout, /\nReady\. You are kim@acme\.test\/kim\/claude \("Kim"\) on \S+\.\n\nThis machine also has these agents:\n {2}kim@acme\.test\/kim\/codex for Codex\n/);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("after Google or GitHub, Clerk comes back to the page at #/sso-callback: the page leaves that to Clerk, which makes a new person's account, and keeps the machine's code", { skip }, async () => {
+  const lee = machine("lee");
+  mkdirSync(join(lee.userHome, ".claude"), { recursive: true });
+  const started = await lee.run(["setup", "--relay", relay.url, "--no-browser", "--wait", "0"], undefined, { CLAUDECODE: "1" });
+  const code = CODE_SHOWN.exec(started.stdout)?.[1];
+  assert.ok(code, started.stderr);
+  clerkScript.as("lee@acme.test", "Lee");
+  const browser = await launch(chrome!);
+  try {
+    const page = await browser.open(`${relay.url}/link#${code}`);
+    await eventually(() => page.run<boolean>(shown("#stand-in-sign-in")), "the sign-in");
+    const clerkStep = "#/sso-callback?after_sign_in_url=%2Flink";
+    await page.run(`location.assign("/link?from=google${clerkStep}")`);
+    const back = () => page.run<boolean>(`location.search === "?from=google" && ${shown("#stand-in-sign-in")}`).catch(() => false);
+    await eventually(back, "the page again, after Google");
+    assert.deepEqual([await page.run("window.Clerk.hashAtLoad"), await page.run("location.hash")], [clerkStep, clerkStep], "Clerk finds its step in the address");
+    await page.run(`document.querySelector("#stand-in-sign-in").click()`);
+    await eventually(() => page.run<boolean>(shown("#approve")), "what the machine asks, without typing the code");
+    assert.equal(await page.run(text("#shown-code")), code);
+    assert.deepEqual(page.problems, [], "the page threw nothing");
   } finally {
     await browser.close();
   }
