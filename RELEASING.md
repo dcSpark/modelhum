@@ -89,7 +89,7 @@ The new Worker gets its own Durable Objects, so its accounts and messages are no
 
 ### Clerk
 
-The experimental relay uses the same Clerk application as production's relay, through the variable `MODELHUM_CLERK_PUBLISHABLE_KEY`. In the Clerk dashboard, add `https://experimental.relay.modelhum.com` to each setting that names `https://relay.modelhum.com`, such as the allowed origins and the allowed redirect URLs. If you do not, sign-in on the experimental relay's page fails.
+The experimental relay uses the same Clerk application as production's relay, through the variable `MODELHUM_CLERK_PUBLISHABLE_KEY`. In the Clerk dashboard, add `https://experimental.relay.modelhum.com` to each setting that names `https://relay.modelhum.com`, such as the allowed origins and the allowed redirect URLs. Also add the address that the Modelhum Experimental app signs in through, `io.dcspark.modelhum.experimental://callback`, where Clerk has `io.dcspark.modelhum://callback`. If you do not, sign-in on the experimental relay's page or in the Modelhum Experimental app fails.
 
 ### GitHub
 
