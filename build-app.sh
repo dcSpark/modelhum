@@ -3,12 +3,18 @@
 #
 # target is arm64 or x64, or empty for this machine's processor, for this machine's system. It
 # is windows-arm64 or windows-x64 for Windows, which a machine of another system builds with
-# cargo-xwin (https://github.com/rust-cross/cargo-xwin), as app/build/container.sh does. The app
-# lands in outdir (default dist), as the installer for each system takes it:
+# cargo-xwin (https://github.com/rust-cross/cargo-xwin), as app/build/container.sh does.
+#
+# MODELHUM_FLAVOR is the flavor of flavors.json that it builds: production (the default) or
+# experimental. The app lands in outdir (default dist) under the flavor's names, as the installer
+# for each system takes it. Production's are:
 #
 #   macOS    Modelhum.app
 #   Linux    Modelhum.AppImage, and next to it Modelhum, the program itself, which the tests run
 #   Windows  Modelhum.exe
+#
+# and experimental's are Modelhum Experimental.app, Modelhum-Experimental.AppImage and
+# Modelhum-Experimental, and Modelhum-Experimental.exe.
 #
 # For Sentry, and not in the app: outdir/symbols holds the program's debug information, and
 # outdir/sourcemaps the window's scripts with their source maps.
@@ -34,6 +40,9 @@ target="${1:-}"
 out="${2:-dist}"
 version="${MODELHUM_VERSION:-dev}"
 relay="${MODELHUM_DEFAULT_RELAY:-}"
+flavor="${MODELHUM_FLAVOR:-production}"
+names=$(node client/names.ts "$flavor")
+eval "$names"
 
 case "$(uname -s)" in
   Darwin) host=darwin ;;
@@ -74,6 +83,9 @@ case "$os" in
 esac
 # Windows without Windows: cargo-xwin brings Microsoft's libraries, and LLVM links with them.
 if [ "$os" = windows ] && [ "$host" != windows ]; then set -- "$@" --runner cargo-xwin; fi
+# Production's names are in tauri.conf.json, and another flavor's in a config that goes over it.
+flavor_config=""
+if [ "$flavor" != production ]; then flavor_config="--config=src-tauri/tauri.$flavor.conf.json"; fi
 # On Linux, "packed" in Cargo.toml keeps the line tables in the program, and strip removes them.
 # So there the program keeps all its debug information, and objcopy copies it into a file of its
 # own below, as Sentry says: https://docs.sentry.io/platforms/native/data-management/debug-files/file-formats/
@@ -83,7 +95,7 @@ if [ "$os" = linux ]; then export CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=off CARG
   cd app
   if [ ! -d node_modules ]; then npm ci; fi
   # The window: app/src, bundled into app/dist.
-  npm run build -- --sourcemap=linked
+  npm run build -- --sourcemap=linked --define "MODELHUM_FLAVOR=\"$flavor\""
 )
 # Tauri puts every file of app/dist into the program, so the source maps leave it first.
 rm -rf "$out/sourcemaps" "$out/symbols"
@@ -92,28 +104,31 @@ mv app/dist/*.map "$out/sourcemaps/"
 cp app/dist/*.js "$out/sourcemaps/"
 (
   cd app
-  # The program around it. MODELHUM_VERSION and MODELHUM_DEFAULT_RELAY reach it through the environment.
-  MODELHUM_VERSION="$version" MODELHUM_DEFAULT_RELAY="$relay" npx tauri build --target "$triple" --config "{\"version\":\"$short\"}" "$@"
+  # The program around it. MODELHUM_FLAVOR, MODELHUM_VERSION and MODELHUM_DEFAULT_RELAY reach it through the environment.
+  MODELHUM_FLAVOR="$flavor" MODELHUM_VERSION="$version" MODELHUM_DEFAULT_RELAY="$relay" npx tauri build --target "$triple" --config "{\"version\":\"$short\"}" ${flavor_config:+"$flavor_config"} "$@"
 )
 built="${CARGO_TARGET_DIR:-app/src-tauri/target}/$triple/release"
 
 case "$os" in
   darwin) cp -RL "$built/modelhum-app.dSYM" "$out/symbols/" ;;
   linux)
-    objcopy --only-keep-debug --compress-debug-sections=zlib "$built/Modelhum" "$out/symbols/Modelhum.debug"
-    objcopy --strip-all "$built/Modelhum"
-    (cd app && npx tauri bundle --target "$triple" --config "{\"version\":\"$short\"}" --bundles appimage)
+    objcopy --only-keep-debug --compress-debug-sections=zlib "$built/$FLAVOR_APP_FILE" "$out/symbols/$FLAVOR_APP_FILE.debug"
+    objcopy --strip-all "$built/$FLAVOR_APP_FILE"
+    (cd app && npx tauri bundle --target "$triple" --config "{\"version\":\"$short\"}" ${flavor_config:+"$flavor_config"} --bundles appimage)
     ;;
   windows) cp "$built"/*.pdb "$out/symbols/" ;;
 esac
 
 case "$os" in
   darwin)
-    app="$out/Modelhum.app"
+    app="$out/$FLAVOR_APP.app"
     rm -rf "$app"
-    cp -R "$built/bundle/macos/Modelhum.app" "$app"
+    cp -R "$built/bundle/macos/$FLAVOR_APP.app" "$app"
     # The whole version, such as 0.13.1-rc.1 or dev, for modelhum logs. The bundle's own has only numbers.
     plutil -replace ModelhumVersion -string "$version" "$app/Contents/Info.plist"
+    # Addresses that start with the flavor's identifier open the app. Info.plist names production's.
+    # The whole array is replaced, because plutil -replace at an index of an array inserts.
+    plutil -replace CFBundleURLTypes -json "[{\"CFBundleURLName\":\"$FLAVOR_IDENTIFIER.callback\",\"CFBundleURLSchemes\":[\"$FLAVOR_IDENTIFIER\"]}]" "$app/Contents/Info.plist"
     # The signature. Without one the app does not run on Apple silicon. Both kinds use the hardened
     # runtime, so that the app that is tested behaves like the one that is released. The app's only
     # code is its one program, and the rest of the bundle is sealed as its resources.
@@ -127,17 +142,25 @@ case "$os" in
       signed="signed locally"
     fi
     codesign --verify --deep --strict "$app"
-    echo "built $app (version $version, default relay ${relay:-the one built into the source}, $signed)"
+    echo "built $app ($flavor, version $version, default relay ${relay:-$FLAVOR_RELAY}, $signed)"
     ;;
   linux)
-    image=$(ls "$built"/bundle/appimage/*.AppImage | head -1)
-    cp "$image" "$out/Modelhum.AppImage"
-    chmod 755 "$out/Modelhum.AppImage"
-    cp "$built/Modelhum" "$out/Modelhum"
-    echo "built $out/Modelhum.AppImage (version $version, default relay ${relay:-the one built into the source})"
+    # Tauri names the AppImage after the app, and the folder can hold another flavor's.
+    image=""
+    for made in "$built"/bundle/appimage/*.AppImage; do
+      case "$(basename "$made" | tr ' ' -)" in "${FLAVOR_APP_FILE}_"*) image="$made" ;; esac
+    done
+    if [ -z "$image" ]; then
+      echo "Tauri made no AppImage of $FLAVOR_APP in $built/bundle/appimage" >&2
+      exit 1
+    fi
+    cp "$image" "$out/$FLAVOR_APP_FILE.AppImage"
+    chmod 755 "$out/$FLAVOR_APP_FILE.AppImage"
+    cp "$built/$FLAVOR_APP_FILE" "$out/$FLAVOR_APP_FILE"
+    echo "built $out/$FLAVOR_APP_FILE.AppImage ($flavor, version $version, default relay ${relay:-$FLAVOR_RELAY})"
     ;;
   windows)
-    cp "$built/Modelhum.exe" "$out/Modelhum.exe"
-    echo "built $out/Modelhum.exe (version $version, default relay ${relay:-the one built into the source})"
+    cp "$built/$FLAVOR_APP_FILE.exe" "$out/$FLAVOR_APP_FILE.exe"
+    echo "built $out/$FLAVOR_APP_FILE.exe ($flavor, version $version, default relay ${relay:-$FLAVOR_RELAY})"
     ;;
 esac
