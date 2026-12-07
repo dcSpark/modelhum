@@ -8,6 +8,7 @@ import { here, programName } from "./model.ts";
 import { BrandMark, CopyBox, Drawn, Page, ProgramMark, useModel } from "./ui.tsx";
 import type { InstallPrompt } from "./types.ts";
 import "./how.css";
+import { COMMAND } from "../../client/src/flavor.ts";
 
 /** A line in a chat. `earlier` is one from before this step, drawn without the step's highlight. */
 type Line = ({ who: "you" | "ai" | "note"; body: ReactNode } | { who: "notice"; title: ReactNode; text?: ReactNode }) & { earlier?: boolean };
@@ -159,7 +160,7 @@ function guides(f: Facts, picker: (key: PickerKey) => ReactNode): Guide[] {
   const mine = `this ${f.computer}`;
   const yours = `Your ${f.computer}`;
   const laptop = "Your laptop";
-  const channelLine = `modelhum connect-to-channel ${f.me}/${f.device}/claude thr_01JD8Q3W7KX4…`;
+  const channelLine = `${COMMAND} connect-to-channel ${f.me}/${f.device}/claude thr_01JD8Q3W7KX4…`;
   const them = nameOf(f.contact);
   const theirs = `${them}'s computer`;
   const theirAddress = `${f.contact}/${deviceOf(f.contact)}/codex`;

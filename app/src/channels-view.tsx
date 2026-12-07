@@ -36,6 +36,7 @@ import {
 import { PROGRAM_ICONS } from "./program-icons.ts";
 import type { Message } from "./types.ts";
 import { CopyBox, Drawn, Empty, Icon, MiddleCut, Pill, Question, Sheet, useContextMenu, useModel, VersionLabel, when } from "./ui.tsx";
+import { COMMAND } from "../../client/src/flavor.ts";
 
 const memberCountLabel = (count: number): string => (count === 1 ? "1 member" : `${count} members`);
 const pendingJoinLabel = (count: number): string => (count === 1 ? "1 join request" : `${count} join requests`);
@@ -79,7 +80,7 @@ export function Channels() {
     </>
   );
 
-  if (state.clientProblem) return <Empty icon="warning" title="The modelhum client gave no answer" text={problemText(state.clientProblem, platform)} />;
+  if (state.clientProblem) return <Empty icon="warning" title={`The ${COMMAND} client gave no answer`} text={problemText(state.clientProblem, platform)} />;
   if (!model.hasAgentHere) {
     return (
       <Empty

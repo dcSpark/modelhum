@@ -16,6 +16,7 @@ import { closeSync, existsSync, mkdirSync, openSync, rmSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { Exit, EXIT, unmarked, writeAtomic } from "./lib.ts";
+import { COMMAND } from "./flavor.ts";
 
 /** Something that starts at login. */
 export interface AtLogin {
@@ -292,7 +293,7 @@ export function watcherAtLogin(command: string[], log: string, stop: () => void)
     const line = `conhost.exe --headless cmd.exe /d /s /c "${home}${watch.map(windowsQuote).join(" ")} >> ${windowsQuote(log)} 2>&1"`;
     return runValue("ModelhumWatch", line, apart, stop);
   }
-  throw new Exit(EXIT.refused, "the background watcher works only on macOS, Linux and Windows.\nOn other systems, keep modelhum watch open in a terminal.");
+  throw new Exit(EXIT.refused, `the background watcher works only on macOS, Linux and Windows.\nOn other systems, keep ${COMMAND} watch open in a terminal.`);
 }
 
 /** The Modelhum app, opened at login in the tray only. `program` is the app's program on this machine. */

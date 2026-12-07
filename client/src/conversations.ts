@@ -85,6 +85,7 @@ import { membershipHash, validateEventStreamOrder, verifyInviteGrant, verifyRoom
 import { INVISIBLE } from "./scan.ts";
 import { isSealedV5, openRoomMessage, SealError, type MessageKind } from "./seal.ts";
 import { sessionName, shortFolder } from "./sessions.ts";
+import { COMMAND } from "./flavor.ts";
 
 const PREVIEW_CHARS = 160;
 
@@ -506,8 +507,8 @@ function printList(listed: Listed[]): void {
     const what = last.held !== null ? `held: ${oneLine(last.held)}` : [last.title ? `"${oneLine(last.title)}"` : "", oneLine(last.preview ?? "")].filter(Boolean).join(" ");
     out(`    ${iso(last.at)}  ${last.incoming ? "received" : "sent"}: ${what}`);
   }
-  out("\nTo show one, run:\n  modelhum channels <thread-id>");
-  out("To put one away, run one of these:\n  modelhum channels mark-read <thread-id>\n  modelhum channels delete <thread-id>");
+  out(`\nTo show one, run:\n  ${COMMAND} channels <thread-id>`);
+  out(`To put one away, run one of these:\n  ${COMMAND} channels mark-read <thread-id>\n  ${COMMAND} channels delete <thread-id>`);
 }
 
 function printThread(id: string, messages: Shown[]): void {
@@ -536,7 +537,7 @@ function printThread(id: string, messages: Shown[]): void {
  */
 async function putAway(action: "mark-read" | "delete", target: string | undefined, json: boolean): Promise<void> {
   if (target === undefined || !(THREAD_ID.test(target) || MESSAGE_ID.test(target))) {
-    throw new Exit(EXIT.usage, `usage: modelhum channels ${action} <thread-id>|<message-id> [--json]`);
+    throw new Exit(EXIT.usage, `usage: ${COMMAND} channels ${action} <thread-id>|<message-id> [--json]`);
   }
   const machine = await settle();
   if (!machine) throw new Exit(EXIT.refused, NOT_SET_UP);
@@ -608,27 +609,27 @@ export async function conversations(args: Args): Promise<void> {
   const [first, ...extra] = args.positional;
   const action = first === "mark-read" || first === "delete" ? first : null;
   if (action !== null) {
-    if (extra.length > 1) throw new Exit(EXIT.usage, `usage: modelhum channels ${action} <thread-id>|<message-id> [--json]`);
+    if (extra.length > 1) throw new Exit(EXIT.usage, `usage: ${COMMAND} channels ${action} <thread-id>|<message-id> [--json]`);
     if (markedBy() !== null || harness() !== null) {
       throw new Exit(
         EXIT.refused,
-        `an AI cannot run modelhum channels ${action}.\nOnly the person puts away unread or held messages, in the Modelhum app or in a terminal.`,
+        `an AI cannot run ${COMMAND} channels ${action}.\nOnly the person puts away unread or held messages, in the Modelhum app or in a terminal.`,
       );
     }
     return putAway(action, extra[0], json);
   }
   const thread = first;
   if (extra.length > 0 || (thread !== undefined && !THREAD_ID.test(thread))) {
-    throw new Exit(EXIT.usage, "usage: modelhum channels [<thread-id>] [--json], or modelhum channels mark-read|delete <thread-id>|<message-id> [--json]");
+    throw new Exit(EXIT.usage, `usage: ${COMMAND} channels [<thread-id>] [--json], or ${COMMAND} channels mark-read|delete <thread-id>|<message-id> [--json]`);
   }
   if (markedBy() !== null || harness() !== null) {
     throw new Exit(
       EXIT.refused,
-      "an AI cannot run modelhum channels.\nIt shows message text without the marks that say it is data.\n\nTo read one message, run:\n  modelhum read <message-id>",
+      `an AI cannot run ${COMMAND} channels.\nIt shows message text without the marks that say it is data.\n\nTo read one message, run:\n  ${COMMAND} read <message-id>`,
     );
   }
   if (!json && !process.stdin.isTTY) {
-    throw new Exit(EXIT.refused, "modelhum channels runs only in a terminal.\n\nTo read one message, run:\n  modelhum read <message-id>");
+    throw new Exit(EXIT.refused, `${COMMAND} channels runs only in a terminal.\n\nTo read one message, run:\n  ${COMMAND} read <message-id>`);
   }
   const machine = await settle();
   if (!machine) throw new Exit(EXIT.refused, NOT_SET_UP);
@@ -822,5 +823,5 @@ function printChannels(ends: ChannelInfo[]): void {
     out(`\nTo connect the other AI session to ${waiting.length === 1 ? "the channel that waits for it" : "a channel that waits for it"}, paste its line into that session:`);
     for (const end of waiting) if (end.line !== null) out(`  ${oneLine(end.line)}`);
   }
-  if (ends.some((end) => (end.role === "opened" || end.role === "joined") && !end.closed)) out("\nTo close one, run:\n  modelhum close-channel <channel-id> [--at <when>]");
+  if (ends.some((end) => (end.role === "opened" || end.role === "joined") && !end.closed)) out(`\nTo close one, run:\n  ${COMMAND} close-channel <channel-id> [--at <when>]`);
 }

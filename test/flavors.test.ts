@@ -1,9 +1,15 @@
 // The two flavors of Modelhum (client/src/flavor.ts): production keeps every name that it had
-// before there were flavors, and experimental shares none of them.
+// before there were flavors, experimental shares none of them, and no text of the client or of the
+// app's window names production's command or folder in place of the flavor's.
 
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
+import ts from "typescript";
 import { flavorNamed, SKILLS, skillFolder, skillReleaseFile } from "../client/src/flavor.ts";
+
+const ROOT = join(import.meta.dirname, "..");
 
 test("production's names are the ones that installed clients, services and plugins already have", () => {
   assert.deepEqual(flavorNamed("production"), {
@@ -55,4 +61,34 @@ test("experimental has a name of its own for everything that production names on
     assert.notEqual(skillReleaseFile(experimental, file), skillReleaseFile(production, file));
   }
   assert.throws(() => flavorNamed("nightly"), /production and experimental/);
+});
+
+/** The text of every string, template piece, JSX text and regular expression in the client and the app's window. */
+function texts(): { where: string; text: string }[] {
+  const found: { where: string; text: string }[] = [];
+  for (const folder of ["client/src", "app/src"]) {
+    for (const name of readdirSync(join(ROOT, folder)).filter((file) => /\.tsx?$/.test(file))) {
+      const file = join(ROOT, folder, name);
+      const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, name.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+      const visit = (node: ts.Node) => {
+        if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node) || ts.isJsxText(node) || ts.isRegularExpressionLiteral(node)) {
+          found.push({ where: `${folder}/${name}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`, text: node.text });
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+    }
+  }
+  return found;
+}
+
+// The labels that seal.ts signs and hashes under. They name the protocol, not the command, and
+// are the same in both flavors.
+const SIGNED_LABEL = /^modelhum (?:key code|address|message key|message) v\d/;
+
+test("no text of the client or of the app's window names the command modelhum directly: each names the flavor's", () => {
+  const all = texts();
+  assert.ok(all.length > 1000, `only ${all.length} texts were found`);
+  const command = all.filter(({ text }) => /(?<![\w.-])modelhum (?!-)/.test(text) && !SIGNED_LABEL.test(text));
+  assert.deepEqual(command.map(({ where, text }) => `${where}: ${JSON.stringify(text)}`), []);
 });

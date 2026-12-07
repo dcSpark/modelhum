@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { scrub } from "./scrub.ts";
 import type { Connection } from "./sentry.ts";
+import { COMMAND } from "./flavor.ts";
 
 declare const MODELHUM_CLIENT_SENTRY_DSN: string | undefined;
 
@@ -139,7 +140,7 @@ export async function timed(method: string, path: string, fetching: () => Promis
 function reportOf(failure: Failure, harness: string): Report | null {
   if (failure.kind === "usage") return null;
   const relay = failure.kind === "relay" ? ` ${failure.status} ${/^[a-z][a-z0-9_]{0,39}$/.test(failure.error) ? failure.error : "other"}` : "";
-  const line = `modelhum ${failure.command} exit=${failure.exit} ${failure.kind}${relay}`;
+  const line = `${COMMAND} ${failure.command} exit=${failure.exit} ${failure.kind}${relay}`;
   const attributes = { "modelhum.command": failure.command, "modelhum.exit": failure.exit, "modelhum.failure": failure.kind, "modelhum.harness": harness };
   if (failure.kind === "unexpected") return { level: "error", line, attributes, error: { thrown: failure.thrown, tags: { command: failure.command, exit: String(failure.exit), harness } } };
   if (failure.kind !== "relay") return { level: "info", line, attributes, error: null };
@@ -198,7 +199,7 @@ export async function finish(): Promise<void> {
     if (sentry === null) return;
     if (traces) {
       now.traced = true;
-      sentry.trace({ name: `modelhum ${now.command}`, start: now.start, end: Date.now(), rate: now.rand < now.rate ? now.rate : 1, requests: now.requests });
+      sentry.trace({ name: `${COMMAND} ${now.command}`, start: now.start, end: Date.now(), rate: now.rand < now.rate ? now.rate : 1, requests: now.requests });
     }
     await sentry.flush(FLUSH_MS);
   })().catch(() => {});

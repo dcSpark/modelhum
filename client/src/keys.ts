@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { api, Exit, EXIT, FULL_ADDRESS, fullAddress, home, loadStored, locked, RelayError, writeAtomic, type Config, type MessageInfo, type Stored } from "./lib.ts";
 import { AT, isKey, isPublicKeys, isSealed, isStatement, publicKeysOf, type Envelope, type PublicKeys } from "./seal.ts";
 import { decideOpen, sameKeys, type KeyAnswer, type OpenDecision, type Pin, type Pins, type Received, type RelaySays } from "./trust.ts";
+import { COMMAND } from "./flavor.ts";
 
 const pinsFile = () => join(home(), "keys.json");
 
@@ -163,13 +164,13 @@ export function openAndUpdatePins(config: Config, m: FullMessage, id = m.id): Pr
 export const howToTrust = (address: string) =>
   "This happens when the agent's machine was set up again, or when another agent got its name.\n" +
   "A relay that wants to read the messages can also do this.\n\n" +
-  `Only if the person says that the change is expected, run:\n  modelhum contacts trust ${address}`;
+  `Only if the person says that the change is expected, run:\n  ${COMMAND} contacts trust ${address}`;
 
 export function whyHeld(held: Extract<Opened, { do: "hold" }>): string {
   const { about } = held;
   switch (held.why) {
     case "unknown form":
-      return "The relay gave it in a form that this version of modelhum does not know.";
+      return `The relay gave it in a form that this version of ${COMMAND} does not know.`;
     case "relabelled":
       return "What the relay says about it is not what its sender signed.";
     case "not for this":

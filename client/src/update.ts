@@ -5,12 +5,13 @@ import { join } from "node:path";
 import { alive, api, appProgram, BUILT_IN_RELAY, checkRelayUrl, Exit, EXIT, flag, home, loadStored, logFailure, logsFolder, only, out, unmarked, VERSION, withLock, writeAtomic, type Args } from "./lib.ts";
 import { selfCommand, watcherState } from "./notices.ts";
 import { findPrograms } from "./plugin.ts";
+import { COMMAND } from "./flavor.ts";
 
 const TAG = /^v(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.]+)?$/;
 const INSTALL_MINUTES = 15;
 const LOOK_EVERY_MS = 6 * 60 * 60 * 1000;
 const LOOK_AGAIN_WHEN_REFUSED_MS = 60_000;
-const USAGE = "usage: modelhum update [--check] [--json]\n       modelhum update --auto on|off";
+const USAGE = `usage: ${COMMAND} update [--check] [--json]\n       ${COMMAND} update --auto on|off`;
 
 export function isNewer(latest: string, current: string): boolean {
   const there = TAG.exec(latest);
@@ -89,8 +90,8 @@ export async function update(args: Args): Promise<void> {
 
   if (flag(args, "check") === "true" || !available) {
     if (flag(args, "json") === "true") return out(JSON.stringify({ current, latest, available }));
-    if (available && latest === current) return out(`The Modelhum ${latest} update did not finish.\n\nTo finish it, run:\n  modelhum update`);
-    if (available) return out(`Modelhum ${latest} is available, and this machine has ${current}.\n\nTo update, run:\n  modelhum update`);
+    if (available && latest === current) return out(`The Modelhum ${latest} update did not finish.\n\nTo finish it, run:\n  ${COMMAND} update`);
+    if (available) return out(`Modelhum ${latest} is available, and this machine has ${current}.\n\nTo update, run:\n  ${COMMAND} update`);
     return out(current === latest ? `This machine has Modelhum ${current}, which is the latest release.` : `This machine has Modelhum ${current}.\nThe latest release is ${latest}, so there is nothing to update.`);
   }
   out(await install(found, pending, start));
@@ -128,7 +129,7 @@ async function install(found: Found, pending: ReturnType<typeof interrupted>, st
     const ran = spawnSync(command!, args as string[], { env, encoding: "utf8", timeout: INSTALL_MINUTES * 60_000, windowsHide: true });
     if (ran.status !== 0) {
       const said = `${ran.stderr ?? ""}${ran.stdout ?? ""}`.trim();
-      throw new Exit(EXIT.network, `the installer did not finish.${said ? `\n${said}` : ""}\n\nTo finish installing ${latest}, run:\n  modelhum update`);
+      throw new Exit(EXIT.network, `the installer did not finish.${said ? `\n${said}` : ""}\n\nTo finish installing ${latest}, run:\n  ${COMMAND} update`);
     }
   } finally {
     rmSync(folder, { recursive: true, force: true });
@@ -144,7 +145,7 @@ async function install(found: Found, pending: ReturnType<typeof interrupted>, st
   let watcher = "";
   if (watcherState().service && existsSync(installed)) {
     const restarted = spawnSync(installed, ["watch", "install"], { encoding: "utf8", timeout: 60_000 });
-    watcher = restarted.status === 0 ? "\nRestarted the background watcher." : "\nThe background watcher still runs the old version.\n\nTo restart it, run:\n  modelhum watch install";
+    watcher = restarted.status === 0 ? "\nRestarted the background watcher." : `\nThe background watcher still runs the old version.\n\nTo restart it, run:\n  ${COMMAND} watch install`;
   }
   return `Updated Modelhum from ${current} to ${latest}.${watcher}${plugin}`;
 }
@@ -269,7 +270,7 @@ async function turnAuto(value: string): Promise<void> {
   });
   out(
     value === "off"
-      ? "Automatic updates are off on this computer.\n\nTo update, run:\n  modelhum update"
+      ? `Automatic updates are off on this computer.\n\nTo update, run:\n  ${COMMAND} update`
       : "Automatic updates are on.\nThis computer looks for a new release when an AI session starts, at most every 6 hours, and at once when the relay refuses it.",
   );
 }

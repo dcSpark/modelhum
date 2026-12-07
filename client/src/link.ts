@@ -4,6 +4,7 @@ import { platform } from "node:os";
 import { join } from "node:path";
 import { chooseAnalytics } from "./analytics.ts";
 import { api, enrollLocked, Exit, EXIT, giveSkill, home, loadStored, locked, newMachineId, NEXT, out, PROGRAMS, RelayError, tellSkill, throughOutages, unmarked, who, writeAtomic, type NewAgents, type Stored } from "./lib.ts";
+import { COMMAND } from "./flavor.ts";
 
 export interface AskedAgent {
   agent: string;
@@ -72,7 +73,7 @@ const isKept = (link: Link) => kept()?.links.some((other) => other.poll === link
 const covers = (link: Link, relay: string, asked: Asked) =>
   link.relay === relay && link.device === asked.device && link.chosen === asked.chosen && link.agents.some((a) => a.agent === asked.agents[0]!.agent);
 
-const DECLINED = "the person declined this machine's request in the browser.\nNothing was set up.\n\nTo ask again, run:\n  modelhum setup";
+const DECLINED = `the person declined this machine's request in the browser.\nNothing was set up.\n\nTo ask again, run:\n  ${COMMAND} setup`;
 
 async function poll(link: Link): Promise<Answer | null> {
   try {
@@ -115,8 +116,8 @@ async function settleLink(link: Link, machine: string, ask: (link: Link) => Prom
       EXIT.refused,
       `this machine was set up as ${here.email}/${here.device ?? ""} while this request waited.\n` +
         `${answer.email} approved this request as ${addresses}.\n` +
-        `${all ? "The relay removed those agents again." : `This machine did not keep them.\n${answer.email} can remove them on another machine with modelhum agents remove.`}\n\n` +
-        "To add an agent to this machine, run:\n  modelhum agents add",
+        `${all ? "The relay removed those agents again." : `This machine did not keep them.\n${answer.email} can remove them on another machine with ${COMMAND} agents remove.`}\n\n` +
+        `To add an agent to this machine, run:\n  ${COMMAND} agents add`,
     );
   }
   if (typeof answer.analytics === "boolean") chooseAnalytics(answer.analytics);
@@ -189,9 +190,9 @@ export async function setupInBrowser(relay: string, asked: Asked, wait: number |
   const mine = asked.agents[0]!;
   if (ended.state === "elsewhere") {
     const stored = loadStored();
-    if (!stored) throw new Exit(EXIT.refused, "another modelhum setup on this machine ended the request.\nNothing was set up.\n\nTo ask again, run:\n  modelhum setup");
+    if (!stored) throw new Exit(EXIT.refused, `another ${COMMAND} setup on this machine ended the request.\nNothing was set up.\n\nTo ask again, run:\n  ${COMMAND} setup`);
     if (!stored.agents[mine.agent]) {
-      throw new Exit(EXIT.refused, `this machine is set up as ${stored.email}/${stored.device ?? ""}, but the person approved no agent for ${programName(mine)}.\n\nTo add one, run:\n  modelhum agents add`);
+      throw new Exit(EXIT.refused, `this machine is set up as ${stored.email}/${stored.device ?? ""}, but the person approved no agent for ${programName(mine)}.\n\nTo add one, run:\n  ${COMMAND} agents add`);
     }
     out(`Ready. You are ${who({ email: stored.email, name: stored.name, address: `${stored.email}/${stored.device}/${mine.agent}` })} on ${relay}.\n`);
     out(NEXT);
@@ -201,12 +202,12 @@ export async function setupInBrowser(relay: string, asked: Asked, wait: number |
   const own = made.agents.find((a) => a.agent === mine.agent);
   const others = made.agents.filter((a) => a !== own).map((a) => `${a.address} for ${programName(link.agents.find((b) => b.agent === a.agent)!)}`);
   if (own) out(`Ready. You are ${who({ email: made.email, name: made.name, address: own.address })} on ${relay}.`);
-  else out(`This machine is set up, but the person approved no agent for ${programName(mine)}.\nTo add one, run:\n  modelhum agents add`);
+  else out(`This machine is set up, but the person approved no agent for ${programName(mine)}.\nTo add one, run:\n  ${COMMAND} agents add`);
   if (others.length > 0) out(`\nThis machine also has these agents:\n${others.map((other) => `  ${other}`).join("\n")}`);
   tellSkill(ended.skills);
   if (made.device !== asked.device) {
     out(`\nThis machine is the device ${made.device}, because another machine of yours is ${asked.device}.`);
-    out(`If ${asked.device} was this machine before a new setup, take the name back with:\n  modelhum devices remove ${asked.device}\n  modelhum devices rename ${asked.device}`);
+    out(`If ${asked.device} was this machine before a new setup, take the name back with:\n  ${COMMAND} devices remove ${asked.device}\n  ${COMMAND} devices rename ${asked.device}`);
   }
   out(`\n${NEXT}`);
 }
@@ -228,12 +229,12 @@ async function approval(link: Link, machine: string, expires: number, fresh: boo
     if (Date.now() >= until) {
       throw new Exit(
         EXIT.refused,
-        `nobody approved this machine within ${seconds} seconds.\nThe code ${link.code} works until ${clock(expires)} UTC.\n\nWhen the person has approved it at ${link.page}, run:\n  modelhum setup`,
+        `nobody approved this machine within ${seconds} seconds.\nThe code ${link.code} works until ${clock(expires)} UTC.\n\nWhen the person has approved it at ${link.page}, run:\n  ${COMMAND} setup`,
       );
     }
     await sleep(Math.min(POLL_MS, until - Date.now()));
     const outcome = await locked(async () => (isKept(link) ? ((await settleLink(link, machine, (kept) => keepWaiting(() => poll(kept)))) ?? "expired") : ({ state: "elsewhere" } as const)));
-    if (outcome === "expired") throw new Exit(EXIT.refused, `the code ${link.code} expired before anyone approved it.\n\nTo get a new code, run:\n  modelhum setup`);
+    if (outcome === "expired") throw new Exit(EXIT.refused, `the code ${link.code} expired before anyone approved it.\n\nTo get a new code, run:\n  ${COMMAND} setup`);
     if (outcome.state !== "waiting") return outcome;
   }
 }

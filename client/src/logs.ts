@@ -6,6 +6,7 @@ import { appProgram, configPath, Exit, EXIT, flag, home, logsFolder, only, out, 
 import { hooksState, selfCommand, watcherState } from "./notices.ts";
 import { updatesSaid } from "./update.ts";
 import { analyticsState, sentryAddress } from "./telemetry.ts";
+import { COMMAND } from "./flavor.ts";
 
 const AGENT_VARIABLE = /^(?:CLAUDECODE$|CLAUDE_CODE_|CODEX_|OPENCLAW_)/;
 const TAIL = 60;
@@ -137,7 +138,7 @@ export async function logs(args: Args): Promise<void> {
   only(args, ["export"]);
   const exported = flag(args, "export");
   const [named, ...extra] = args.positional;
-  if (extra.length > 0 || (named !== undefined && exported !== "true")) throw new Exit(EXIT.usage, "usage: modelhum logs [--export [<file>]]");
+  if (extra.length > 0 || (named !== undefined && exported !== "true")) throw new Exit(EXIT.usage, `usage: ${COMMAND} logs [--export [<file>]]`);
   if (exported === undefined) return out(report());
   const file = exported === "true" ? (named ?? exportFile()) : exported;
   writeFileSync(file, report(), { mode: 0o600 });

@@ -47,6 +47,7 @@ import {
   type Side,
   type WaitingCode,
 } from "./types.ts";
+import { COMMAND, FLAVOR } from "../../client/src/flavor.ts";
 
 // ---- words ----------------------------------------------------------------------------------
 
@@ -82,7 +83,7 @@ export function here(platform: Platform, capital = false): string {
 }
 
 /** What a person types to run the client, as the installer puts it. */
-export const CLIENT = "~/.modelhum/bin/modelhum";
+export const CLIENT = `~/${FLAVOR.home}/bin/${COMMAND}`;
 
 /**
  * Whether the version `version` of Modelhum is older than `than`. A build from source ("dev")
@@ -114,7 +115,7 @@ export function versionSaid(version: string | null, mine: string | null, platfor
   const label = `Modelhum ${version}`;
   const older = mine !== null && isOlder(version, mine);
   if (!older) return { label, words: label, older, help: `The newest message from this computer came from Modelhum ${version}.` };
-  return { label, words: `${label}, older`, older, help: `${here(platform, true)} has Modelhum ${mine}. To update that computer, run modelhum update there.` };
+  return { label, words: `${label}, older`, older, help: `${here(platform, true)} has Modelhum ${mine}. To update that computer, run ${COMMAND} update there.` };
 }
 
 // ---- what the client says when it gives no answer --------------------------------------------
@@ -133,11 +134,11 @@ export type ClientProblem =
 export function problemText(problem: ClientProblem, platform: Platform): string {
   switch (problem.kind) {
     case "notInstalled":
-      return `The modelhum client is not installed on ${here(platform)}. Open My Devices for the install command.`;
+      return `The ${COMMAND} client is not installed on ${here(platform)}. Open My Devices for the install command.`;
     case "refused":
       return problem.said;
     case "unreadable":
-      return `This app could not read what the modelhum client on ${here(platform)} answered: ${problem.what}. The app and the client are probably of different versions. Updating Modelhum brings both to the same one.`;
+      return `This app could not read what the ${COMMAND} client on ${here(platform)} answered: ${problem.what}. The app and the client are probably of different versions. Updating Modelhum brings both to the same one.`;
   }
 }
 
@@ -145,7 +146,7 @@ export function problemText(problem: ClientProblem, platform: Platform): string 
 export function complaint(result: Output, platform: Platform): string {
   if (!result.launched) return problemText({ kind: "notInstalled" }, platform);
   let line = (result.err === "" ? result.out : result.err).trim();
-  if (line.startsWith("modelhum: ")) line = line.slice("modelhum: ".length);
+  if (line.startsWith(`${COMMAND}: `)) line = line.slice(`${COMMAND}: `.length);
   return line.slice(0, 1).toUpperCase() + line.slice(1);
 }
 
@@ -828,7 +829,7 @@ const powershellAddress = (relay: string): string => (/^[a-z0-9.:/_~-]+$/i.test(
 export const setupCommand = (install: string, relay: string): string => (install.startsWith("(") ? install : `${install} && ${CLIENT} setup --relay ${shellAddress(relay)}`);
 
 /** The same for a terminal on Windows, which is PowerShell. */
-export const windowsSetupCommand = (install: string, relay: string): string => `${install}; & "$env:USERPROFILE\\.modelhum\\bin\\modelhum.exe" setup --relay ${powershellAddress(relay)}`;
+export const windowsSetupCommand = (install: string, relay: string): string => `${install}; & "$env:USERPROFILE\\${FLAVOR.home}\\bin\\${COMMAND}.exe" setup --relay ${powershellAddress(relay)}`;
 
 /**
  * The Windows installer with an invite, from the relay's command for PowerShell. A script piped
@@ -989,13 +990,13 @@ function answered<T>(read: Reader<T>, body: string): T {
   }
 }
 
-/** Extracts the `modelhum connect-to-channel ... --join ...` line, with the comment that ends it, from JSON or text client output. */
+/** Extracts the `<command> connect-to-channel ... --join ...` line, with the comment that ends it, from JSON or text client output. */
 export function parseInviteLine(printed: string): string | null {
   try {
     const parsed = parse(channelInvite, printed).line.trim();
     if (parsed !== "") return parsed;
   } catch {}
-  const match = /^\s*(modelhum connect-to-channel\s+\S+\s+thr_[0-9A-Z]{26}\s+--join\s+\S+(?:\s+--full-trust)?(?:[ \t]+#.*\S)?)\s*$/m.exec(printed);
+  const match = new RegExp(String.raw`^\s*(${COMMAND} connect-to-channel\s+\S+\s+thr_[0-9A-Z]{26}\s+--join\s+\S+(?:\s+--full-trust)?(?:[ \t]+#.*\S)?)\s*$`, "m").exec(printed);
   return match?.[1] ?? null;
 }
 
@@ -1911,7 +1912,7 @@ export class AppModel {
     const line = parseInviteLine(result.out);
     await this.loadChannels();
     if (line === null) {
-      this.set({ problem: "The modelhum client did not print a channel invite line." });
+      this.set({ problem: `The ${COMMAND} client did not print a channel invite line.` });
       return null;
     }
     return line;
@@ -2462,7 +2463,7 @@ export class AppModel {
       return { ok: true, value: parse(read, result.out) };
     } catch (problem) {
       const what = problem instanceof Unreadable ? problem.part : "it is not JSON";
-      void this.backend.log(`modelhum ${args.join(" ")} answered what the app cannot read: ${what}`);
+      void this.backend.log(`${COMMAND} ${args.join(" ")} answered what the app cannot read: ${what}`);
       return { ok: false, why: { kind: "unreadable", what } };
     }
   }

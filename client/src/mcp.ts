@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { Exit, EXIT, harness, only, out, VERSION, type Args } from "./lib.ts";
 import { selfCommand } from "./notices.ts";
+import { COMMAND } from "./flavor.ts";
 
 /**
  * modelhum mcp: an MCP server on stdin and stdout, one JSON-RPC message on each line
@@ -193,7 +194,7 @@ function runAs(program: string, args: string[]): Promise<{ code: number | null; 
     const child = spawn(command!, [...script, ...args], { env: { ...process.env, MODELHUM_HARNESS: program }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => (printed += chunk));
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => (printed += chunk));
-    child.on("error", (e) => resolve({ code: null, printed: `modelhum mcp could not start the modelhum client: ${e.message}` }));
+    child.on("error", (e) => resolve({ code: null, printed: `${COMMAND} mcp could not start the ${COMMAND} client: ${e.message}` }));
     child.on("close", (code) => resolve({ code, printed }));
   });
 }
@@ -233,7 +234,7 @@ async function answer(line: string, program: string): Promise<object | null> {
   }
   if (id === undefined) return null;
   const method = Object.hasOwn(METHODS, message.method) ? METHODS[message.method]! : null;
-  if (method === null) return { jsonrpc: "2.0", id, ...failed(ERROR.method, `modelhum mcp has no method ${message.method}`) };
+  if (method === null) return { jsonrpc: "2.0", id, ...failed(ERROR.method, `${COMMAND} mcp has no method ${message.method}`) };
   try {
     return { jsonrpc: "2.0", id, ...(await method(message.params, program)) };
   } catch (e) {
@@ -243,12 +244,12 @@ async function answer(line: string, program: string): Promise<object | null> {
 
 export async function mcp(args: Args): Promise<void> {
   only(args, []);
-  if (args.positional.length > 0) throw new Exit(EXIT.usage, "usage: modelhum mcp --harness <program>");
+  if (args.positional.length > 0) throw new Exit(EXIT.usage, `usage: ${COMMAND} mcp --harness <program>`);
   const program = harness();
   if (program === null) {
     throw new Exit(
       EXIT.refused,
-      "modelhum mcp runs only for an AI program.\nIts tools act as that program, never as the person.\n\nTo start it, add --harness and the program, for example:\n  modelhum mcp --harness claude",
+      `${COMMAND} mcp runs only for an AI program.\nIts tools act as that program, never as the person.\n\nTo start it, add --harness and the program, for example:\n  ${COMMAND} mcp --harness claude`,
     );
   }
   // Calls overlap. When stdin closes, the server ends after the last answer.

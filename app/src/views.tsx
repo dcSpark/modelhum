@@ -49,6 +49,7 @@ import privacy from "../../legal/privacy-policy.md" with { type: "text" };
 import terms from "../../legal/terms-of-service.md" with { type: "text" };
 import { MarkdownSheet } from "./markdown-view.tsx";
 import { Welcome, WelcomeIntro } from "./welcome-view.tsx";
+import { COMMAND } from "../../client/src/flavor.ts";
 
 export function Root() {
   const { model, state } = useModel();
@@ -1414,7 +1415,7 @@ function Settings() {
     <Page title="Settings">
       {state.clientProblem && (
         <Card>
-          <span className="label">The modelhum client gave no answer</span>
+          <span className="label">The {COMMAND} client gave no answer</span>
           <span className="warn">{problemText(state.clientProblem, platform)}</span>
         </Card>
       )}
@@ -1524,12 +1525,12 @@ function Settings() {
                   ? `Modelhum sends no error reports, timings or log lines from ${here(platform)}.`
                   : status.analytics.sends
                     ? "To find and correct problems, Modelhum sends error reports, timings and log lines to its makers. They contain no message text, titles or email addresses. Your messages are always encrypted, and the makers of Modelhum cannot read them."
-                    : `The modelhum client on ${here(platform)} has no address for Sentry, so it sends no error reports, timings or log lines.`}
+                    : `The ${COMMAND} client on ${here(platform)} has no address for Sentry, so it sends no error reports, timings or log lines.`}
               </span>
               <Switch label={`Send analytics from ${here(platform)}`} on={status.analytics.on} change={(on) => void model.setAnalytics(on)} />
             </>
           ) : (
-            <span className="secondary">The modelhum client on {here(platform)} is too old for this setting. To change it, update Modelhum.</span>
+            <span className="secondary">The {COMMAND} client on {here(platform)} is too old for this setting. To change it, update Modelhum.</span>
           )}
         </Card>
       )}

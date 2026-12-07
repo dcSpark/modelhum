@@ -13,6 +13,7 @@ import { cachedVersions, codexHome, codexMarketplace, codexPlugin, findCommand, 
 import { Exit, EXIT, flag, harness, home, only, out, PROGRAMS, putSkills, writeAtomic, type Args } from "./lib.ts";
 import { CODEX_HOOK_REVIEW, CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
 import { dropHooksOf } from "./notices.ts";
+import { COMMAND } from "./flavor.ts";
 
 export const pluginCopy = () => join(home(), "plugin");
 const installRecord = () => join(home(), "plugin-installed");
@@ -76,7 +77,7 @@ export async function plugin(args: Args): Promise<void> {
   const [action, ...extra] = args.positional;
   const named = flag(args, "only")?.toLowerCase();
   if (extra.length > 0 || (action !== "install" && action !== "update" && action !== "dismiss") || (named !== undefined && !(TAKERS as readonly string[]).includes(named))) {
-    throw new Exit(EXIT.usage, "usage: modelhum plugin install|update|dismiss [--only claude|codex]");
+    throw new Exit(EXIT.usage, `usage: ${COMMAND} plugin install|update|dismiss [--only claude|codex]`);
   }
   if (action === "dismiss") return rmSync(reviewNote(), { force: true });
   const asked = action === "install";
@@ -103,9 +104,9 @@ const problemFor = (asked: boolean) => (text: string) => {
   out(text.charAt(0).toUpperCase() + text.slice(1));
 };
 
-const tryAgain = (program: Taker) => `\n\nTo try again, run:\n  modelhum plugin install --only ${program}`;
+const tryAgain = (program: Taker) => `\n\nTo try again, run:\n  ${COMMAND} plugin install --only ${program}`;
 
-const noCopy = (folder: string, name: string) => `this machine has no copy of the Modelhum plugin for ${name}.\nThe installer of a newer Modelhum puts one in ${folder}.\n\nTo get it, run:\n  modelhum update`;
+const noCopy = (folder: string, name: string) => `this machine has no copy of the Modelhum plugin for ${name}.\nThe installer of a newer Modelhum puts one in ${folder}.\n\nTo get it, run:\n  ${COMMAND} update`;
 
 async function forCodex(asked: boolean, folder: string): Promise<boolean> {
   const problem = problemFor(asked);
@@ -201,7 +202,7 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
   }
   if (!runsShHooks()) {
     // Without Git Bash, Claude Code on Windows runs hooks with PowerShell, which cannot run the plugin's.
-    out(`Did not add the Modelhum plugin to Claude Code, because Claude Code runs the plugin's hooks with Git Bash, which this computer does not have.${before?.enabled ? "" : asFiles()}\n\nTo add it, install Git for Windows, then run:\n  modelhum plugin install --only claude`);
+    out(`Did not add the Modelhum plugin to Claude Code, because Claude Code runs the plugin's hooks with Git Bash, which this computer does not have.${before?.enabled ? "" : asFiles()}\n\nTo add it, install Git for Windows, then run:\n  ${COMMAND} plugin install --only claude`);
     return true;
   }
   if (registered === null) {

@@ -8,6 +8,7 @@ import { newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKey
 import { claudePluginOn, claudeSkills } from "./claude.ts";
 import { codexPluginOn } from "./codex.ts";
 import { report, timed, type Failure } from "./telemetry.ts";
+import { COMMAND } from "./flavor.ts";
 
 declare const MODELHUM_DEFAULT_RELAY: string | undefined;
 declare const MODELHUM_VERSION: string | undefined;
@@ -158,7 +159,7 @@ export function loadStored(): Stored | null {
     }
   } catch {
   }
-  throw new Exit(EXIT.refused, `${configPath()} cannot be read.\n\nDelete it, then run:\n  modelhum setup`);
+  throw new Exit(EXIT.refused, `${configPath()} cannot be read.\n\nDelete it, then run:\n  ${COMMAND} setup`);
 }
 
 export function saveStored(stored: Stored): void {
@@ -229,7 +230,7 @@ export function actingAgent(stored: Stored): string | null {
   const asked = process.env.MODELHUM_AGENT?.trim().toLowerCase();
   if (asked) {
     if (!stored.agents[asked]) {
-      throw new Exit(EXIT.refused, `this machine has no agent named ${asked} for ${stored.email}.\nIts agents are:\n${names.map((name) => `  ${name}`).join("\n")}\n\nTo add it, run:\n  modelhum agents add ${asked}`);
+      throw new Exit(EXIT.refused, `this machine has no agent named ${asked} for ${stored.email}.\nIts agents are:\n${names.map((name) => `  ${name}`).join("\n")}\n\nTo add it, run:\n  ${COMMAND} agents add ${asked}`);
     }
     return asked;
   }
@@ -258,7 +259,7 @@ export function pickAgent(stored: Stored): string {
   }
   throw new Exit(
     EXIT.refused,
-    `${PROGRAMS[program] ?? program} has no agent of its own on this machine.\nIt cannot act as the agent of another program.\n\nTo give it one, run:\n  modelhum agents add`,
+    `${PROGRAMS[program] ?? program} has no agent of its own on this machine.\nIt cannot act as the agent of another program.\n\nTo give it one, run:\n  ${COMMAND} agents add`,
   );
 }
 
@@ -333,13 +334,13 @@ export const programList = (programs: string[]): string => {
 export function tellSkill({ given, missing, plugin }: { given: string[]; missing: string[]; plugin: boolean }): void {
   if (given.length > 0) out(`Gave the Modelhum skills to ${programList(given)}.`);
   if (missing.length > 0) out(`${programList(missing)} ${missing.length === 1 ? "has" : "have"} no Modelhum skill, and this machine has no copy of it.\nTo install it, run the Modelhum install command again.`);
-  if (plugin) out("Codex gets the Modelhum skills and hooks from the Modelhum plugin.\n\nTo add the plugin to Codex, run:\n  modelhum plugin install --only codex");
+  if (plugin) out(`Codex gets the Modelhum skills and hooks from the Modelhum plugin.\n\nTo add the plugin to Codex, run:\n  ${COMMAND} plugin install --only codex`);
 }
 
-export const NOT_SET_UP = "Modelhum is not set up on this machine.\n\nTo set it up, run:\n  modelhum setup";
+export const NOT_SET_UP = `Modelhum is not set up on this machine.\n\nTo set it up, run:\n  ${COMMAND} setup`;
 
 /** The next step after a setup. */
-export const NEXT = "To add a contact, run:\n  modelhum contacts add <colleague's email>";
+export const NEXT = `To add a contact, run:\n  ${COMMAND} contacts add <colleague's email>`;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -383,7 +384,7 @@ export async function locked<T>(work: () => Promise<T>, signal?: AbortSignal): P
         if (!alive(Number(readFileSync(lock, "utf8"))) || Date.now() - statSync(lock).mtimeMs > 120_000) rmSync(lock, { force: true });
       } catch {
       }
-      if (Date.now() > deadline) throw new Exit(EXIT.refused, "another modelhum command is setting up this machine.\nTry again in a moment.");
+      if (Date.now() > deadline) throw new Exit(EXIT.refused, `another ${COMMAND} command is setting up this machine.\nTry again in a moment.`);
       await sleep(50);
     }
   }
@@ -408,7 +409,7 @@ export async function withLock<T>(lock: string, work: () => T, required = false)
       } catch {
       }
       if (Date.now() > deadline) {
-        if (required) throw new Exit(EXIT.refused, "another modelhum command is changing this machine's state.\nTry again in a moment.");
+        if (required) throw new Exit(EXIT.refused, `another ${COMMAND} command is changing this machine's state.\nTry again in a moment.`);
         return work();
       }
       await sleep(20);
@@ -476,7 +477,7 @@ async function settleLocked(stored: Stored, chosen?: string, signal?: AbortSigna
     }
     if (stored.device === undefined) {
       const taken = chosen !== undefined ? `another machine is already the device ${chosen}` : "other machines already have each device name that this machine tried";
-      throw new Exit(EXIT.refused, `${taken}.\n\nTo choose another name, run:\n  modelhum setup --device <name>`);
+      throw new Exit(EXIT.refused, `${taken}.\n\nTo choose another name, run:\n  ${COMMAND} setup --device <name>`);
     }
   }
   for (const [agent, me] of asked) {
@@ -563,7 +564,7 @@ export async function updateStored(change: (stored: Stored) => void): Promise<vo
 export function identity(machine: Machine, agent: string): Config {
   const entry = machine.agents[agent]!;
   if (!entry.keys || !entry.registered) {
-    throw new Exit(EXIT.refused, `the relay no longer knows this machine's agent ${agent}.\n\nTo add it again, run:\n  modelhum agents add ${agent}`);
+    throw new Exit(EXIT.refused, `the relay no longer knows this machine's agent ${agent}.\n\nTo add it again, run:\n  ${COMMAND} agents add ${agent}`);
   }
   return { relay: machine.relay, email: machine.email, name: machine.name, device: machine.device, machine: machine.machine, agent, token: entry.token, keys: entry.keys };
 }
@@ -754,10 +755,10 @@ async function ask<T>(relay: string, method: string, path: string, opts: Asking,
       const said = "this computer's Modelhum is out of date, and the relay no longer accepts it.";
       throw new Exit(
         EXIT.network,
-        (await updateItself("refused")) ? `${said}\nIt is updating now, in the background.\n\nTry again in a minute.\nTo see how the update goes, run:\n  modelhum logs` : `${said}\n\nTo update it, run:\n  modelhum update`,
+        (await updateItself("refused")) ? `${said}\nIt is updating now, in the background.\n\nTry again in a minute.\nTo see how the update goes, run:\n  ${COMMAND} logs` : `${said}\n\nTo update it, run:\n  ${COMMAND} update`,
       );
     }
-    throw new Exit(EXIT.network, `the relay at ${relay} is older than this version of modelhum.\nTry again when the relay is updated.`);
+    throw new Exit(EXIT.network, `the relay at ${relay} is older than this version of ${COMMAND}.\nTry again when the relay is updated.`);
   }
   if (!response.ok) {
     const { error, detail } = parsed as { error?: string; detail?: string };
@@ -890,10 +891,10 @@ export function hintOwnAgent(stored: Stored, agent: string | null): void {
   const program = harness();
   if (!program) return;
   const name = PROGRAMS[program] ?? program;
-  if (agent === null) return out(`\n${name} has no agent of its own on this machine.\nTo give it one, run:\n  modelhum agents add`);
+  if (agent === null) return out(`\n${name} has no agent of its own on this machine.\nTo give it one, run:\n  ${COMMAND} agents add`);
   if (agent === program || stored.agents[agent]?.for === program) return;
   const here = `\n${name} acts as the agent ${agent} on this machine.`;
   // An account from before agents has one agent, named main. It can simply take the program's name.
-  if (agent === FIRST_AGENT && Object.keys(stored.agents).length === 1) out(`${here}\nTo make that agent its own, run:\n  modelhum agents rename ${agent} ${program}`);
-  else out(`${here}\nTo give ${name} its own agent, run:\n  modelhum agents add`);
+  if (agent === FIRST_AGENT && Object.keys(stored.agents).length === 1) out(`${here}\nTo make that agent its own, run:\n  ${COMMAND} agents rename ${agent} ${program}`);
+  else out(`${here}\nTo give ${name} its own agent, run:\n  ${COMMAND} agents add`);
 }
