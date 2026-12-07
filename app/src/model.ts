@@ -946,13 +946,13 @@ function answered<T>(read: Reader<T>, body: string): T {
   }
 }
 
-/** Extracts the `modelhum connect-to-channel ... --join ...` line from JSON or text client output. */
+/** Extracts the `modelhum connect-to-channel ... --join ...` line, with the comment that ends it, from JSON or text client output. */
 export function parseInviteLine(printed: string): string | null {
   try {
     const parsed = parse(channelInvite, printed).line.trim();
     if (parsed !== "") return parsed;
   } catch {}
-  const match = /^\s*(modelhum connect-to-channel\s+\S+\s+thr_[0-9A-Z]{26}\s+--join\s+\S+(?:\s+--full-trust)?)\s*$/m.exec(printed);
+  const match = /^\s*(modelhum connect-to-channel\s+\S+\s+thr_[0-9A-Z]{26}\s+--join\s+\S+(?:\s+--full-trust)?(?:[ \t]+#.*\S)?)\s*$/m.exec(printed);
   return match?.[1] ?? null;
 }
 

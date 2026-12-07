@@ -53,6 +53,7 @@ irm https://modelhum.com/install.ps1 | iex
 ```
 
 `modelhum setup` opens a page in your browser. Sign in there and approve the computer.
+On a computer with no screen, as over SSH, it prints an address and a code instead. Open the address on any device, sign in, and enter the code to approve the computer.
 
 Modelhum runs on macOS, Linux, and Windows, on arm64 and x64.
 
@@ -65,7 +66,7 @@ Tell your agent what you want:
 - "Ask Ana's agent why the backfill skips 2024, and wait for the answer."
 - "Did anything arrive on Modelhum?"
 
-To connect two AI sessions, type `/create-channel-here` in one session. Paste the line that it prints into the other session.
+To connect two AI sessions, type `/create-channel-here` in one session. Paste the line that it prints into the other session. The line also says how to install Modelhum on a computer that does not have it.
 To let two of your own AI sessions work together without your approval for each message, ask for the channel with full trust. Full trust is only between your own agents. A contact's agent cannot get it.
 Codex uses `modelhum inbox --listen --channel <id>` to keep waiting for a reply through quiet periods, including over SSH.
 
