@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { api, appProgram, Exit, EXIT, flag, harness, home, loadConfig, loadStored, logFailure, only, out, plural, PROGRAMS, readStdin, readyAsMachine, RelayError, VERSION, withLock, writeAtomic, type Args, type Config, type MessageInfo } from "./lib.ts";
 import { CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
 import { codexPluginOn } from "./codex.ts";
@@ -12,7 +12,7 @@ import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { syncRoomEvents, type ChannelsResponse } from "./room-client.ts";
 import { watcherAtLogin } from "./startup.ts";
 import { updateItself, updateNews } from "./update.ts";
-import { COMMAND } from "./flavor.ts";
+import { COMMAND, commandWord, FLAVOR } from "./flavor.ts";
 
 const POLL_SECONDS = 25;
 const STALE_MS = 90_000;
@@ -234,10 +234,10 @@ function desktopNotify(text: string): Promise<void> {
     if (log) return appendFileSync(log, `${text}\n`);
     const [command, args, env]: [string, string[], NodeJS.ProcessEnv?] =
       platform() === "darwin"
-        ? ["osascript", ["-e", "on run argv", "-e", 'display notification (item 1 of argv) with title "Modelhum"', "-e", "end run", text]]
+        ? ["osascript", ["-e", "on run argv", "-e", `display notification (item 1 of argv) with title "${FLAVOR.app}"`, "-e", "end run", text]]
         : platform() === "win32"
           ? ["powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", WINDOWS_TOAST], { ...process.env, MODELHUM_NOTICE_TEXT: text }]
-          : ["notify-send", ["Modelhum", text]];
+          : ["notify-send", [FLAVOR.app, text]];
     try {
       const child = spawn(command, args, { stdio: "ignore", detached: true, windowsHide: true, ...(env ? { env } : {}) });
       child.on("error", () => {});
@@ -387,9 +387,11 @@ async function runWatcher(once: boolean): Promise<void> {
   }
 }
 
+/** What runs this client again. From the source, another flavor than production runs from its own file, such as modelhum-experimental.ts. */
 export function selfCommand(): string[] {
   const script = process.argv[1] ?? "";
-  return /\.(?:ts|js|mjs)$/.test(script) ? [process.execPath, script] : [process.execPath];
+  if (!/\.(?:ts|js|mjs)$/.test(script)) return [process.execPath];
+  return [process.execPath, FLAVOR.name === "production" ? script : join(dirname(script), `${COMMAND}.ts`)];
 }
 
 const watchLog = () => join(home(), "watch.log");
@@ -418,9 +420,9 @@ function commandLineOf(pid: number): string {
   return asked.status === 0 ? asked.stdout.trim() : "";
 }
 
-/** Whether a command line is this client's watcher: modelhum, or the runtime with its script, then watch. */
+/** Whether a command line is this client's watcher: its command, or the runtime with its script, then watch. */
 export function isWatcherCommandLine(line: string): boolean {
-  return /modelhum/i.test(line) && /(^|[\s"])watch([\s"]|$)/.test(line);
+  return new RegExp(commandWord(FLAVOR), "i").test(line) && /(^|[\s"])watch([\s"]|$)/.test(line);
 }
 
 /** The watcher as something that starts at login, in this system's way (startup.ts). */
@@ -725,7 +727,7 @@ async function hookWaiter(config: Config, session: string): Promise<void> {
   }
 }
 
-const READS_A_MESSAGE = /(?:^|[\s;&|(/'"])[^\s/'"]*modelhum[^\s/'"]*["']?\s+(?:--[a-z-]+(?:=\S+|\s+\S+)\s+)*read\b/;
+const READS_A_MESSAGE = new RegExp(String.raw`(?:^|[\s;&|(/'"])${commandWord(FLAVOR)}["']?\s+(?:--[a-z-]+(?:=\S+|\s+\S+)\s+)*read\b`);
 
 function hookGate(session: string, input: HookInput): void {
   const command = typeof input.tool_input?.command === "string" ? input.tool_input.command : "";
@@ -796,7 +798,7 @@ const shellQuote = (parts: string[]) =>
     })
     .join(" ");
 
-const OURS = /(?:^|[\s/'"])[^\s/'"]*modelhum[^\s/'"]*["']?\s+notice\s+(?:hook|waiter|gate)(?:\s+--harness\s+[a-z0-9-]+)?\s*$/;
+const OURS = new RegExp(String.raw`(?:^|[\s/'"])${commandWord(FLAVOR)}["']?\s+notice\s+(?:hook|waiter|gate)(?:\s+--harness\s+[a-z0-9-]+)?\s*$`);
 const isOurs = (handler: Handler) => {
   if (typeof handler?.command !== "string") return false;
   const self = shellQuote(selfCommand());
@@ -879,7 +881,7 @@ function readHookFile(file: string): { doc: Record<string, unknown>; existed: bo
 function writeHookFile(file: string, doc: Record<string, unknown>, map: HookMap, existed: boolean): void {
   if (Object.keys(map).length > 0) doc.hooks = map;
   else delete doc.hooks;
-  if (existed && !existsSync(`${file}.modelhum-backup`)) copyFileSync(file, `${file}.modelhum-backup`);
+  if (existed && !existsSync(`${file}.${COMMAND}-backup`)) copyFileSync(file, `${file}.${COMMAND}-backup`);
   const mode = existed ? statSync(file).mode & 0o777 : 0o644;
   writeAtomic(file, `${JSON.stringify(doc, null, 2)}\n`, mode);
 }

@@ -1086,7 +1086,7 @@ export interface State {
   feedback: FeedbackForm | null;
 }
 
-const DEFAULT_RELAY = "https://relay.modelhum.com";
+const DEFAULT_RELAY = FLAVOR.relay;
 
 export class AppModel {
   readonly backend: Backend;
@@ -1278,7 +1278,7 @@ export class AppModel {
     const update: TrayRow = list.update !== null ? { id: "update", text: list.update } : { id: "show:settings:check-updates", text: "Check for Updates…" };
     return {
       title: count > 0 ? String(count) : "",
-      tooltip: count > 0 ? `Modelhum: ${[unread > 0 ? messages : null, roomJoinText, joins, requests].filter(Boolean).join(", ")}` : "Modelhum",
+      tooltip: count > 0 ? `${FLAVOR.app}: ${[unread > 0 ? messages : null, roomJoinText, joins, requests].filter(Boolean).join(", ")}` : FLAVOR.app,
       // Who is signed in, then what waits.
       groups: [
         ...(email ? [[{ id: null, text: email }]] : []),

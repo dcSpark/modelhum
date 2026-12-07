@@ -3,11 +3,11 @@
 // app's window names production's command or folder in place of the flavor's.
 
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import { test } from "node:test";
 import ts from "typescript";
-import { flavorNamed, SKILLS, skillFolder, skillReleaseFile } from "../client/src/flavor.ts";
+import { FLAVOR_NAMES, flavorNamed, SKILLS, skillFolder, skillReleaseFile } from "../client/src/flavor.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -63,6 +63,14 @@ test("experimental has a name of its own for everything that production names on
   assert.throws(() => flavorNamed("nightly"), /production and experimental/);
 });
 
+test("each flavor other than production runs from the source as a file named after its command, which its hooks and services name", () => {
+  for (const name of FLAVOR_NAMES.filter((name) => name !== "production")) {
+    const file = join(ROOT, "client", "src", `${flavorNamed(name).command}.ts`);
+    assert.ok(existsSync(file), `${relative(ROOT, file)} is missing`);
+    assert.match(readFileSync(file, "utf8"), new RegExp(`MODELHUM_FLAVOR = "${name}"`));
+  }
+});
+
 /** The text of every string, template piece, JSX text and regular expression in the client and the app's window. */
 function texts(): { where: string; text: string }[] {
   const found: { where: string; text: string }[] = [];
@@ -86,9 +94,11 @@ function texts(): { where: string; text: string }[] {
 // are the same in both flavors.
 const SIGNED_LABEL = /^modelhum (?:key code|address|message key|message) v\d/;
 
-test("no text of the client or of the app's window names the command modelhum directly: each names the flavor's", () => {
+test("no text of the client or of the app's window names the command modelhum or the folder .modelhum directly: each names the flavor's", () => {
   const all = texts();
   assert.ok(all.length > 1000, `only ${all.length} texts were found`);
   const command = all.filter(({ text }) => /(?<![\w.-])modelhum (?!-)/.test(text) && !SIGNED_LABEL.test(text));
   assert.deepEqual(command.map(({ where, text }) => `${where}: ${JSON.stringify(text)}`), []);
+  const folder = all.filter(({ text }) => /(?<![\w])\.modelhum(?![\w-])/.test(text));
+  assert.deepEqual(folder.map(({ where, text }) => `${where}: ${JSON.stringify(text)}`), []);
 });

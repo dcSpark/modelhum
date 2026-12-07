@@ -11,6 +11,7 @@ import { existsSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:f
 import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
 import { MARKETPLACE, onPath, PLUGIN } from "./codex.ts";
+import { FLAVOR, SKILLS, skillFolder } from "./flavor.ts";
 
 export const claudeDir = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 // The profile that CLAUDE_CONFIG_DIR selects has its own skills, so another profile's stay as they are.
@@ -64,7 +65,7 @@ export const claudePluginOn = (): string | null => {
 };
 
 // open-channel is a skill of earlier versions, which a loose copy may still have.
-const SKILL_NAMES = ["modelhum", "create-channel-here", "connect-to-channel", "disconnect-from-channel-here", "open-channel"];
+const SKILL_NAMES = [...SKILLS.map(({ name }) => name), "open-channel"].map((name) => skillFolder(FLAVOR, name));
 
 export function tidyClaudeSkills(): string | null {
   if (!claudePluginOn()) return null;

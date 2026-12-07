@@ -6,7 +6,7 @@ import { appProgram, configPath, Exit, EXIT, flag, home, logsFolder, only, out, 
 import { hooksState, selfCommand, watcherState } from "./notices.ts";
 import { updatesSaid } from "./update.ts";
 import { analyticsState, sentryAddress } from "./telemetry.ts";
-import { COMMAND } from "./flavor.ts";
+import { COMMAND, FLAVOR } from "./flavor.ts";
 
 const AGENT_VARIABLE = /^(?:CLAUDECODE$|CLAUDE_CODE_|CODEX_|OPENCLAW_)/;
 const TAIL = 60;
@@ -56,15 +56,15 @@ function variablesOf(names: string[]): string[] {
 function appProcesses(): string[] {
   const found: string[] = [];
   if (platform() === "win32") {
-    for (const line of run("tasklist", ["/FI", "IMAGENAME eq Modelhum.exe", "/FO", "CSV", "/NH"]).split("\n")) {
-      const m = /^"Modelhum\.exe","(\d+)"/.exec(line.trim());
-      if (m) found.push(`pid ${m[1]}, Modelhum.exe`);
+    for (const line of run("tasklist", ["/FI", `IMAGENAME eq ${FLAVOR.appFile}.exe`, "/FO", "CSV", "/NH"]).split("\n")) {
+      const m = /^"([^"]+)","(\d+)"/.exec(line.trim());
+      if (m?.[1] === `${FLAVOR.appFile}.exe`) found.push(`pid ${m[2]}, ${m[1]}`);
     }
     return found.length > 0 ? found : ["none running"];
   }
   // macOS names a process by its program's whole path. Linux names it by the program's file
   // alone, which is Modelhum inside an AppImage too.
-  const isApp = (program: string) => (platform() === "darwin" ? program.endsWith("/Modelhum.app/Contents/MacOS/Modelhum") : program === "Modelhum");
+  const isApp = (program: string) => (platform() === "darwin" ? program.endsWith(`/${FLAVOR.app}.app/Contents/MacOS/${FLAVOR.appFile}`) : program === FLAVOR.appFile);
   for (const line of run("ps", ["-axww", "-o", "pid=,lstart=,comm="]).split("\n")) {
     const m = /^\s*(\d+)\s+(\S+ \S+ +\d+ [\d:]+ \d+)\s+(.*)$/.exec(line);
     if (!m || !isApp(m[3]!)) continue;
@@ -131,7 +131,7 @@ function exportFile(): string {
   const downloads = join(homedir(), "Downloads");
   const folder = existsSync(downloads) ? downloads : logsFolder();
   mkdirSync(folder, { recursive: true });
-  return join(folder, `modelhum-logs-${stamp}.txt`);
+  return join(folder, `${COMMAND}-logs-${stamp}.txt`);
 }
 
 export async function logs(args: Args): Promise<void> {

@@ -8,7 +8,7 @@ import { newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKey
 import { claudePluginOn, claudeSkills } from "./claude.ts";
 import { codexPluginOn } from "./codex.ts";
 import { report, timed, type Failure } from "./telemetry.ts";
-import { COMMAND } from "./flavor.ts";
+import { COMMAND, FLAVOR, SKILLS as SKILL_FILES, skillFolder } from "./flavor.ts";
 
 declare const MODELHUM_DEFAULT_RELAY: string | undefined;
 declare const MODELHUM_VERSION: string | undefined;
@@ -120,18 +120,18 @@ const MACHINE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const ACCOUNT_ID = /^acc_[0-9A-Za-z]{1,64}$/;
 export const newMachineId = () => randomBytes(16).toString("base64url");
 
-export const home = () => process.env.MODELHUM_HOME || join(homedir(), ".modelhum");
+export const home = () => process.env.MODELHUM_HOME || join(homedir(), FLAVOR.home);
 
 export function appProgram(): string | null {
-  const inside = (app: string) => (app.endsWith(".app") ? join(app, "Contents", "MacOS", "Modelhum") : app);
+  const inside = (app: string) => (app.endsWith(".app") ? join(app, "Contents", "MacOS", FLAVOR.appFile) : app);
   if (process.env.MODELHUM_APP) return existsSync(inside(process.env.MODELHUM_APP)) ? inside(process.env.MODELHUM_APP) : null;
   if (platform() === "darwin") {
     const own = homedir() === userInfo().homedir;
     const folders = own ? ["/Applications", join(homedir(), "Applications")] : [join(homedir(), "Applications")];
-    return folders.map((folder) => inside(join(folder, "Modelhum.app"))).find((file) => existsSync(file)) ?? null;
+    return folders.map((folder) => inside(join(folder, `${FLAVOR.app}.app`))).find((file) => existsSync(file)) ?? null;
   }
-  const name = platform() === "win32" ? "Modelhum.exe" : "Modelhum.AppImage";
-  return [home(), join(homedir(), ".modelhum")].map((folder) => join(folder, name)).find((file) => existsSync(file)) ?? null;
+  const name = platform() === "win32" ? `${FLAVOR.appFile}.exe` : `${FLAVOR.appFile}.AppImage`;
+  return [home(), join(homedir(), FLAVOR.home)].map((folder) => join(folder, name)).find((file) => existsSync(file)) ?? null;
 }
 export const configPath = () => join(home(), "config.json");
 
@@ -276,12 +276,7 @@ const SKILL_FOLDERS: Record<string, string> = {
   antigravity: ".gemini/config/skills",
 };
 
-const SKILLS = [
-  { name: "modelhum", kept: "SKILL.md" },
-  { name: "create-channel-here", kept: "create-channel-here.SKILL.md" },
-  { name: "connect-to-channel", kept: "connect-to-channel.SKILL.md" },
-  { name: "disconnect-from-channel-here", kept: "disconnect-from-channel-here.SKILL.md" },
-];
+const SKILLS = SKILL_FILES.map(({ name, file }) => ({ name: skillFolder(FLAVOR, name), kept: file }));
 
 export function giveSkill(programs: string[]): { given: string[]; missing: string[]; plugin: boolean } {
   const given: string[] = [];
@@ -298,7 +293,7 @@ export function giveSkill(programs: string[]): { given: string[]; missing: strin
       const copy = join(home(), kept);
       if (existsSync(file)) continue;
       if (!existsSync(copy)) {
-        if (name === "modelhum") missing.push(program);
+        if (name === COMMAND) missing.push(program);
         continue;
       }
       mkdirSync(dirname(file), { recursive: true });

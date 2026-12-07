@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { alive, api, appProgram, BUILT_IN_RELAY, checkRelayUrl, Exit, EXIT, flag, home, loadStored, logFailure, logsFolder, only, out, unmarked, VERSION, withLock, writeAtomic, type Args } from "./lib.ts";
 import { selfCommand, watcherState } from "./notices.ts";
 import { findPrograms } from "./plugin.ts";
-import { COMMAND } from "./flavor.ts";
+import { COMMAND, FLAVOR } from "./flavor.ts";
 
 const TAG = /^v(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.]+)?$/;
 const INSTALL_MINUTES = 15;
@@ -72,7 +72,7 @@ async function look(pending: ReturnType<typeof interrupted>, current: string): P
 }
 
 function installedVersion(): string | null {
-  const bin = join(home(), "bin", platform() === "win32" ? "modelhum.exe" : "modelhum");
+  const bin = join(home(), "bin", platform() === "win32" ? `${COMMAND}.exe` : COMMAND);
   const ran = spawnSync(bin, ["version"], { encoding: "utf8", timeout: 5000 });
   if ((ran.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
   if (ran.status !== 0 || !ran.stdout.trim()) throw new Exit(EXIT.refused, `could not read the installed client version at ${bin}`);
@@ -124,7 +124,7 @@ async function install(found: Found, pending: ReturnType<typeof interrupted>, st
     const hasApp = (!process.env.MODELHUM_NO_APP || process.env.MODELHUM_NO_APP === "0") && (pending?.app ?? appProgram() !== null);
     // MODELHUM_UPDATING says that this is an update, for install.ps1: Windows keeps no variable
     // whose value is empty, as MODELHUM_UPDATE_FROM is when no client was installed.
-    const env = { ...process.env, MODELHUM_VERSION: `v${latest}`, MODELHUM_UPDATE_FROM: start ?? "", MODELHUM_UPDATING: "1", MODELHUM_PLUGIN_LATER: "1", MODELHUM_HOME: home(), MODELHUM_NO_APP: hasApp ? "0" : "1" };
+    const env = { ...process.env, MODELHUM_FLAVOR: FLAVOR.name, MODELHUM_VERSION: `v${latest}`, MODELHUM_UPDATE_FROM: start ?? "", MODELHUM_UPDATING: "1", MODELHUM_PLUGIN_LATER: "1", MODELHUM_HOME: home(), MODELHUM_NO_APP: hasApp ? "0" : "1" };
     const [command, args] = windows ? ["powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file]] : ["sh", [file]];
     const ran = spawnSync(command!, args as string[], { env, encoding: "utf8", timeout: INSTALL_MINUTES * 60_000, windowsHide: true });
     if (ran.status !== 0) {
@@ -136,7 +136,7 @@ async function install(found: Found, pending: ReturnType<typeof interrupted>, st
   }
   await placed();
 
-  const installed = join(home(), "bin", windows ? "modelhum.exe" : "modelhum");
+  const installed = join(home(), "bin", windows ? `${COMMAND}.exe` : COMMAND);
   let plugin = "";
   if (existsSync(installed) && existsSync(join(home(), "plugin", ".agents", "plugins", "marketplace.json"))) {
     const said = spawnSync(installed, ["plugin", "update"], { encoding: "utf8", timeout: 5 * 60_000 }).stdout?.trim() ?? "";

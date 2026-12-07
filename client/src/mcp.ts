@@ -213,7 +213,7 @@ const METHODS: Record<string, (params: unknown, program: string) => Reply | Prom
   initialize: (params) => {
     const asked = isRecord(params) ? params.protocolVersion : undefined;
     const protocolVersion = typeof asked === "string" && PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0];
-    return { result: { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "modelhum", version: VERSION } } };
+    return { result: { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: COMMAND, version: VERSION } } };
   },
   ping: () => ({ result: {} }),
   "tools/list": () => ({ result: { tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) } }),
