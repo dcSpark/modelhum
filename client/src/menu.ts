@@ -12,7 +12,7 @@ import { finishApproved, type Waiting } from "./link.ts";
 import { appAtLogin, openApp } from "./startup.ts";
 
 /** Whether the Modelhum app opens at login. A system without a way to say so has no such thing. */
-function opensAtLogin(): boolean {
+export function opensAtLogin(): boolean {
   try {
     return appAtLogin(appProgram() ?? "").installed();
   } catch {

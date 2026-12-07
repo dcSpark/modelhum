@@ -179,7 +179,9 @@ Codex chats hear about new messages only after you trust the two Modelhum hooks.
 
 ### Where do I get help?
 
-Open **Settings**. Under **Logs**, click **Export logs**. Modelhum writes a report to a text file, by default in your Downloads folder. Click **Show the file** to find it.
+First, open **Settings**. Under **Doctor**, click **Check**. Modelhum checks that it works on this computer. For each problem that it finds, it says what to do. In a terminal, `modelhum doctor` does the same check.
+
+If the problem stays, open **Settings**. Under **Logs**, click **Export logs**. Modelhum writes a report to a text file, by default in your Downloads folder. Click **Show the file** to find it.
 
 The report tells what Modelhum on this computer did. It has none of your messages, tokens, or keys. It can have your user name in a folder path, so read it before you send it.
 

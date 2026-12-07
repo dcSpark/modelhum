@@ -7,7 +7,7 @@ import { hooksState, selfCommand, watcherState } from "./notices.ts";
 import { updatesSaid } from "./update.ts";
 import { analyticsState, sentryAddress } from "./telemetry.ts";
 
-const AGENT_VARIABLE = /^(?:CLAUDECODE$|CLAUDE_CODE_|CODEX_|OPENCLAW_)/;
+export const AGENT_VARIABLE = /^(?:CLAUDECODE$|CLAUDE_CODE_|CODEX_|OPENCLAW_)/;
 const TAIL = 60;
 
 const read = (file: string): string | null => {
@@ -22,18 +22,34 @@ const run = (command: string, args: string[]): string => spawnSync(command, args
 
 /**
  * The app on this machine, and its version where a file says it. Nothing here starts the app: a
- * bundle on macOS carries its version in a file, and elsewhere app-state.json below has the
- * version of the app that last ran.
+ * bundle on macOS carries its version in a file, and elsewhere app-state.json has the version of
+ * the app that last ran. `path` is the bundle on macOS, and the program elsewhere.
  */
-function appVersion(): string {
+export function installedApp(): { path: string; version: string | null } | null {
   const program = appProgram();
-  if (!program) return "not installed";
-  if (platform() !== "darwin") return `at ${program} (app-state.json has the version of the app that last ran)`;
+  if (!program) return null;
+  if (platform() !== "darwin") return { path: program, version: lastRunVersion() };
   const app = dirname(dirname(dirname(program)));
   const plist = read(join(app, "Contents", "Info.plist")) ?? "";
   const key = (name: string) => new RegExp(`<key>${name}</key>\\s*<string>([^<]*)</string>`).exec(plist)?.[1];
   // build-app.sh writes the whole version as ModelhumVersion. The bundle's own has only numbers.
-  return `${key("ModelhumVersion") ?? key("CFBundleShortVersionString") ?? "unknown"} at ${app}`;
+  return { path: app, version: key("ModelhumVersion") ?? key("CFBundleShortVersionString") ?? null };
+}
+
+function lastRunVersion(): string | null {
+  try {
+    const state = JSON.parse(read(join(logsFolder(), "app-state.json")) ?? "null") as { version?: unknown } | null;
+    return typeof state?.version === "string" ? state.version : null;
+  } catch {
+    return null;
+  }
+}
+
+function appSaid(): string {
+  const app = installedApp();
+  if (!app) return "not installed";
+  if (platform() !== "darwin") return `at ${app.path} (app-state.json has the version of the app that last ran)`;
+  return `${app.version ?? "unknown"} at ${app.path}`;
 }
 
 function system(): string {
@@ -51,32 +67,48 @@ function variablesOf(names: string[]): string[] {
   ];
 }
 
-/** Windows does not show the environment of another process, so there only the processes are listed. */
-function appProcesses(): string[] {
-  const found: string[] = [];
+export interface AppProcess {
+  pid: number;
+  /** When it started, as ps says it. */
+  started: string | null;
+  program: string;
+  /** The names of the variables in its environment. */
+  variables: string[] | null;
+}
+
+/** The Modelhum app's running processes. Windows does not show when another process started or its environment, so there both are null. */
+export function appProcesses(): AppProcess[] {
   if (platform() === "win32") {
-    for (const line of run("tasklist", ["/FI", "IMAGENAME eq Modelhum.exe", "/FO", "CSV", "/NH"]).split("\n")) {
-      const m = /^"Modelhum\.exe","(\d+)"/.exec(line.trim());
-      if (m) found.push(`pid ${m[1]}, Modelhum.exe`);
-    }
-    return found.length > 0 ? found : ["none running"];
+    return run("tasklist", ["/FI", "IMAGENAME eq Modelhum.exe", "/FO", "CSV", "/NH"])
+      .split("\n")
+      .flatMap((line) => {
+        const m = /^"Modelhum\.exe","(\d+)"/.exec(line.trim());
+        return m ? [{ pid: Number(m[1]), started: null, program: "Modelhum.exe", variables: null }] : [];
+      });
   }
   // macOS names a process by its program's whole path. Linux names it by the program's file
   // alone, which is Modelhum inside an AppImage too.
   const isApp = (program: string) => (platform() === "darwin" ? program.endsWith("/Modelhum.app/Contents/MacOS/Modelhum") : program === "Modelhum");
-  for (const line of run("ps", ["-axww", "-o", "pid=,lstart=,comm="]).split("\n")) {
-    const m = /^\s*(\d+)\s+(\S+ \S+ +\d+ [\d:]+ \d+)\s+(.*)$/.exec(line);
-    if (!m || !isApp(m[3]!)) continue;
-    const [, pid, started, program] = m;
-    let names: string[];
-    if (platform() === "darwin") {
-      names = [...run("ps", ["-wwE", "-p", pid!, "-o", "command="]).matchAll(/(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=/g)].map((n) => n[1]!);
-    } else {
-      names = (read(`/proc/${pid}/environ`) ?? "").split("\0").map((pair) => pair.split("=")[0]!).filter(Boolean);
-    }
-    found.push(`pid ${pid}, started ${started}, ${program}`, ...variablesOf([...new Set(names)].sort()));
-  }
-  return found.length > 0 ? found : ["none running"];
+  return run("ps", ["-axww", "-o", "pid=,lstart=,comm="])
+    .split("\n")
+    .flatMap((line) => {
+      const m = /^\s*(\d+)\s+(\S+ \S+ +\d+ [\d:]+ \d+)\s+(.*)$/.exec(line);
+      if (!m || !isApp(m[3]!)) return [];
+      const [, pid, started, program] = m;
+      const names =
+        platform() === "darwin"
+          ? [...run("ps", ["-wwE", "-p", pid!, "-o", "command="]).matchAll(/(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=/g)].map((n) => n[1]!)
+          : (read(`/proc/${pid}/environ`) ?? "").split("\0").map((pair) => pair.split("=")[0]!).filter(Boolean);
+      return [{ pid: Number(pid), started: started!, program: program!, variables: [...new Set(names)].sort() }];
+    });
+}
+
+function processLines(): string[] {
+  const lines = appProcesses().flatMap(({ pid, started, program, variables }) => [
+    started === null ? `pid ${pid}, ${program}` : `pid ${pid}, started ${started}, ${program}`,
+    ...(variables === null ? [] : variablesOf(variables)),
+  ]);
+  return lines.length > 0 ? lines : ["none running"];
 }
 
 function tail(file: string): string[] {
@@ -96,7 +128,7 @@ function report(): string {
     "",
     "## This machine",
     `client: ${VERSION}, run as ${selfCommand().join(" ")}`,
-    `app: ${appVersion()}`,
+    `app: ${appSaid()}`,
     `system: ${system()}`,
     `MODELHUM_HOME: ${home()}`,
     `set up: ${existsSync(configPath()) ? "yes, config.json is there (it is not read)" : "no, there is no config.json"}`,
@@ -107,7 +139,7 @@ function report(): string {
     `Sentry address: ${sentryAddress().said}`,
     "",
     "## Modelhum app processes",
-    ...appProcesses(),
+    ...processLines(),
     "",
     "## app-state.json (what the app last knew)",
     read(join(logsFolder(), "app-state.json"))?.trim() ?? "none",

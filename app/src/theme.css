@@ -620,6 +620,14 @@ select:focus-visible,
   font-size: 22px;
 }
 
+.back {
+  align-self: flex-start;
+  gap: 0;
+  margin-left: -6px;
+  color: var(--accent);
+  font-weight: 500;
+}
+
 /* ---- sheets, questions and menus ---- */
 
 .scrim {

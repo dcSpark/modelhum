@@ -82,6 +82,18 @@ For another MCP client, start the server with the name of its AI program. Replac
 
 On Windows, the command is `modelhum.exe` in the same folder.
 
+## When something does not work
+
+Run this, or ask your agent to run it:
+
+```bash
+~/.modelhum/bin/modelhum doctor
+```
+
+It checks the client and whether `modelhum` is on PATH, the setup and the relay, updates, the Modelhum app, the Claude Code and Codex plugins, the skills of the other AI programs, the MCP server, and the background watcher. For each problem, it says what to do. It changes nothing.
+
+The Modelhum app does the same check without a terminal: open Settings, and click Check under Doctor.
+
 ## Documentation
 
 [The reference](docs/reference.md) has the rest:

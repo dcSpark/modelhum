@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { AppModel, canApprove, channelList, channelMine, closeVerb, findChannel, here, isOlder, menuLines, menuList, sideAI } from "../app/src/model.ts";
+import { AppModel, canApprove, channelList, channelMine, closeVerb, doctorParagraphs, findChannel, here, isOlder, menuLines, menuList, sideAI } from "../app/src/model.ts";
 import type { ChannelEnd, ClientStatus, Conversation, JoinRequest, Side } from "../app/src/types.ts";
 import type { Tray } from "../app/src/backend.ts";
 import { doInNode, fakeClerk, standIn, windowBuilt, windowServer, type WindowServer } from "./app-backend.ts";
@@ -12,7 +12,8 @@ import { clerk, signedIn } from "./fake-clerk.ts";
 import { startIngest } from "./ingest.ts";
 import { newAgentKeys } from "../client/src/seal.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
-import { BIN, BIN_ARGS, messageId, relayAndMachines, threadId, until, wrapped } from "./harness.ts";
+import { runOnce } from "../app/src/perform.ts";
+import { BIN, BIN_ARGS, installClient, messageId, PATH_WITHOUT_MODELHUM, relayAndMachines, threadId, until, wrapped } from "./harness.ts";
 
 /** Where build-app.sh leaves the app: a bundle on macOS, and the program itself elsewhere. */
 const BUILT = process.env.MODELHUM_APP ?? join(import.meta.dirname, "../dist", process.platform === "darwin" ? "Modelhum.app" : process.platform === "win32" ? "Modelhum.exe" : "Modelhum");
@@ -85,6 +86,8 @@ interface Seen {
   /** The tray's menu: what waits, line by line, from the channels to the contact requests. */
   menu: string[];
   exportedLogs: string;
+  /** What the doctor found: its state, the problems, the notes, each checked part as "<part>: <found>", and why it could not check. */
+  doctor: { state: "unknown" | "checking" | "done" | "failed"; problems: string[]; notes: string[]; checked: string[]; failed: string };
   prompts: string[];
   problem: string;
   clientProblem: string;
@@ -1129,6 +1132,8 @@ test("Welcome opens the FAQ that is in app/src/faq.md, a page that the sidebar d
   assert.ok(shown.text.includes(first.answer), "a pressed question shows its answer");
   assert.ok(!shown.text.includes(second.answer), "the other answers stay closed");
   assert.ok(!shown.nav.some((item) => /FAQ|Frequently/i.test(item)), `the sidebar lists ${shown.nav.join(", ")}`);
+  const back = await drawn(ana, anaToken(), "welcome-faq-back", "welcome", ["show"], {}, ["Read the FAQ", "Back to Welcome"]);
+  assert.ok(back.text.includes("Read the FAQ") && !back.text.includes(title), "the FAQ's Back goes to Welcome");
 });
 
 test("Settings opens the Terms of Service and the Privacy Policy that are in legal/", { skip: onlyWithPictures }, async () => {
@@ -1206,6 +1211,129 @@ test("Settings keeps the emoji at the middle of an exported path in one piece", 
   } finally {
     await page.close();
   }
+});
+
+const DOCTOR_TOO_OLD = 'modelhum: unknown command "doctor".\n\nTo see the commands, run:\n  modelhum help\n';
+
+test("Doctor: the client's doctor checks this computer, its problems are not an error of the app, a client too old for it says to update, and a second check waits for the first", { skip }, async () => {
+  const doc = plain.machine("doc");
+  await doc.ok(["setup", "--email", "doc@acme.test", "--name", "Doc"]);
+  assert.equal((await press(doc, "", "show")).doctor.state, "unknown");
+
+  const checked = await run(doc, "", ["--do", "doctor"], { PATH: PATH_WITHOUT_MODELHUM });
+  assert.equal(checked.code, 0, "the doctor's exit 3 for a problem is no problem of the app");
+  const seen = seenIn(checked.out);
+  assert.equal(seen.problem, "");
+  assert.equal(seen.doctor.state, "done");
+  const client = join(doc.home, "bin", "modelhum");
+  const notInstalled = `The modelhum client is not installed at ${client}.\nThe plugins' hooks, the MCP server and the Modelhum app run it from there.\n\nTo install it, run:\n  curl -fsSL ${plain.relay.url}/install.sh | sh`;
+  assert.ok(seen.doctor.problems.includes(notInstalled), seen.doctor.problems.join("\n\n"));
+  assert.ok(seen.doctor.checked.includes(`client: not installed at ${client}`), seen.doctor.checked.join("\n"));
+  assert.equal(seen.doctor.failed, "");
+
+  const backend = standIn(environment(doc, ""), { mode: "do", section: null, action: ["doctor"] });
+  const clientOf = backend.client;
+  let asked = 0;
+  backend.client = (args, options) => {
+    if (args[0] !== "doctor") return clientOf(args, options);
+    asked += 1;
+    return Promise.resolve({ code: 1, launched: true, out: "", err: DOCTOR_TOO_OLD });
+  };
+  const model = new AppModel(backend);
+  const old = await runOnce(model, "doctor", []);
+  assert.equal(old.code, 0);
+  assert.deepEqual(seenIn(old.out).doctor, {
+    state: "failed",
+    problems: [],
+    notes: [],
+    checked: [],
+    failed: `The modelhum client on ${here(model.platform)} is too old for this check. To use it, update Modelhum.`,
+  });
+  asked = 0;
+  await Promise.all([model.checkThisComputer(), model.checkThisComputer()]);
+  assert.equal(asked, 1, "a check that starts while one runs asks the client nothing");
+});
+
+test("Doctor reads a block as the client prints it: paragraphs, choices, and the commands to type under each", () => {
+  const gone = "The relay does not accept the agent claude of this computer.\nIt was removed from the person's account.\n\n- To add it again, run:\n    modelhum agents add claude\n- To forget it here, run:\n    modelhum setup";
+  assert.deepEqual(doctorParagraphs(gone), [
+    [
+      { kind: "text", text: "The relay does not accept the agent claude of this computer." },
+      { kind: "text", text: "It was removed from the person's account." },
+    ],
+    [
+      { kind: "choice", text: "To add it again, run:" },
+      { kind: "command", text: "modelhum agents add claude", underChoice: true },
+      { kind: "choice", text: "To forget it here, run:" },
+      { kind: "command", text: "modelhum setup", underChoice: true },
+    ],
+  ]);
+  assert.deepEqual(doctorParagraphs("To install it, run:\n  curl -fsSL https://modelhum.com/install.sh | sh\nThen open a new terminal.")[0], [
+    { kind: "text", text: "To install it, run:" },
+    { kind: "command", text: "curl -fsSL https://modelhum.com/install.sh | sh", underChoice: false },
+    { kind: "text", text: "Then open a new terminal." },
+  ]);
+});
+
+test("Check in Settings opens the Doctor screen, which shows each problem with its commands to copy and each part it checked, and Back goes to Settings again", { skip: onlyWithPictures || (process.platform === "win32" ? "the installed client of this test is a sh script" : false) }, async () => {
+  const who = plain.machine("doctor");
+  await who.ok(["setup", "--email", "doctor@acme.test", "--name", "Doctor"]);
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  /** Opens Settings, presses Check in the Doctor row, reads the Doctor screen once the report is in, and presses Back. */
+  const doctorScreen = async (name: string, path: string) => {
+    const page = await (await browser!).open((await served!).page(environment(who, "", { PATH: path }), "settings", ["show"]), { width: 1040, height: 680 });
+    try {
+      await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), `the window for ${name}`, 60_000);
+      const shown = () =>
+        page.run<{ title: string; marked: string; top: number; text: string; code: string[] }>(`(() => {
+          const page = document.querySelector(".page");
+          return {
+            title: page?.querySelector(".page-title")?.textContent ?? "",
+            marked: document.querySelector(".sidebar .nav.on")?.textContent ?? "",
+            top: page?.scrollTop ?? -1,
+            text: page?.innerText ?? "",
+            code: [...(page?.querySelectorAll(".copybox .said.mono") ?? [])].map((one) => one.textContent),
+          };
+        })()`);
+      const scrolled = await page.run<number>(`(() => {
+        const row = [...document.querySelectorAll(".card")].find((one) => one.querySelector(".label")?.textContent === "Doctor");
+        row?.scrollIntoView({ block: "start" });
+        const top = document.querySelector(".page").scrollTop;
+        const button = [...(row?.querySelectorAll("button") ?? [])].find((one) => one.textContent === "Check");
+        button?.click();
+        return button === undefined ? -1 : top;
+      })()`);
+      assert.ok(scrolled > 0, `${name}: Settings scrolls down to the Doctor row, which has a Check button`);
+      await eventually(async () => (await shown()).text.includes("Check again"), `${name}: the doctor's report`);
+      const report = await shown();
+      assert.deepEqual([report.title, report.marked, report.top], ["Doctor", "Settings", 0], `${name}: the Doctor screen opens at its top, and the sidebar marks Settings`);
+      assert.deepEqual(page.problems, [], `${name}: the window reported a problem`);
+      if (SHOTS) {
+        mkdirSync(SHOTS, { recursive: true });
+        writeFileSync(join(SHOTS, `${name}.png`), await page.shot());
+      }
+      assert.ok(await page.run<boolean>(`(() => { const back = document.querySelector('.page button[aria-label="Back to Settings"]'); back?.click(); return back !== null; })()`), `${name}: the Doctor screen has Back`);
+      await eventually(async () => (await shown()).title === "Settings", `${name}: Settings after Back`);
+      assert.equal((await shown()).marked, "Settings");
+      return report;
+    } finally {
+      await page.close();
+    }
+  };
+  const client = join(who.home, "bin", "modelhum");
+
+  const problems = await doctorScreen("doctor-problems", PATH_WITHOUT_MODELHUM);
+  assert.ok(problems.text.includes("\nFound 2 problems.\n"), problems.text);
+  assert.ok(problems.text.includes(`The modelhum client is not installed at ${client}.\n`), problems.text);
+  assert.ok(problems.text.includes("The modelhum command is not on PATH.\n"), problems.text);
+  assert.ok(problems.code.includes(`curl -fsSL ${plain.relay.url}/install.sh | sh`), `the install command is code to copy: ${problems.code.join(", ")}`);
+  assert.ok(problems.text.includes(`\nclient: not installed at ${client}\nPATH: no modelhum command\n`), problems.text);
+
+  const none = await doctorScreen("doctor-no-problems", installClient(who, "dev"));
+  assert.ok(none.text.includes("\nFound no problems.\n"), none.text);
+  assert.deepEqual(none.code, []);
+  assert.ok(none.text.includes(`\nclient: dev at ${client}\nPATH: modelhum is ${client}\n`), none.text);
 });
 
 test("the person's own sign-in is not used at a relay the app was not built for", { skip }, async () => {
