@@ -3,7 +3,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent as ReactClipboardEvent, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { ICONS, type IconName } from "./icons.ts";
-import { PROGRAMS, type AppModel, type State } from "./model.ts";
+import { backTo, PROGRAMS, SECTIONS, type AppModel, type State } from "./model.ts";
 import { PROGRAM_ICONS } from "./program-icons.ts";
 
 // ---- the model ----
@@ -65,6 +65,7 @@ const DRAWN = {
   laptop: <path d="M5.5 5h13A1.5 1.5 0 0 1 20 6.5V15H4V6.5A1.5 1.5 0 0 1 5.5 5ZM2 18.5h20" />,
   desktop: <path d="M4.5 4h15A1.5 1.5 0 0 1 21 5.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 14.5v-9A1.5 1.5 0 0 1 4.5 4ZM12 16v4m-3.5 0h7" />,
   chevron: <path d="m9 6 6 6-6 6" />,
+  back: <path d="m15 6-6 6 6 6" />,
   tick: <path d="m5 12.5 4.5 4.5L19 7" />,
 } as const;
 
@@ -204,20 +205,33 @@ export function Empty({ icon, title, text, action }: { icon: IconName; title: st
   );
 }
 
-/** A section's page: its title, a button at the top right for what the page adds, and its cards. */
+/**
+ * A section's page: its title, a button at the top right for what the page adds, and its cards.
+ * A screen that another one opens has a Back control above its title, as on iOS.
+ */
 export function Page({ title, action, children }: { title: string; action?: { title: string; run: () => void }; children: ReactNode }) {
+  const { model, state } = useModel();
+  const back = SECTIONS.find((section) => section.id === backTo(state.section));
   return (
     <div className="page scroll">
       <div className="inner">
-        <div className="row top" style={{ paddingBottom: 2 }}>
-          <h1 className="display page-title">{title}</h1>
-          <span className="spacer" />
-          {action && (
-            <button type="button" className="button row" style={{ gap: 5 }} onClick={action.run}>
-              <Icon name="plus" size={13} />
-              {action.title}
+        <div className="column" style={{ gap: 4 }}>
+          {back && (
+            <button type="button" className="back row" aria-label={`Back to ${back.title}`} onClick={() => model.set({ section: back.id })}>
+              <Drawn name="back" size={18} weight={2.4} />
+              {back.title}
             </button>
           )}
+          <div className="row top" style={{ paddingBottom: 2 }}>
+            <h1 className="display page-title">{title}</h1>
+            <span className="spacer" />
+            {action && (
+              <button type="button" className="button row" style={{ gap: 5 }} onClick={action.run}>
+                <Icon name="plus" size={13} />
+                {action.title}
+              </button>
+            )}
+          </div>
         </div>
         {children}
       </div>

@@ -518,7 +518,7 @@ test("notices with the plugin on: Claude Code gets its hooks from the plugin, an
   assert.deepEqual(json(settings).enabledPlugins, { "modelhum@modelhum": true });
   for (const name of Object.keys(SKILLS)) assert.equal(existsSync(claudeSkill(gus, name)), false);
   assert.equal(await gus.ok(["notices", "status", "--only", "claude"]), "Claude Code: on, through the plugin modelhum@modelhum, and an idle session is woken.\nWatcher: not running.\n");
-  assert.deepEqual(await claudeState(), { program: "claude", name: "Claude Code", present: true, on: true, wake: true, plugin: "modelhum@modelhum" });
+  assert.deepEqual(await claudeState(), { program: "claude", name: "Claude Code", present: true, on: true, wake: true, plugin: "modelhum@modelhum", twice: false });
   assert.match(await gus.ok(["status"]), /\nNotices in sessions: Claude Code on \(plugin modelhum@modelhum\)\.\n/);
 
   const off = await gus.run(["notices", "off", "--only", "claude"]);

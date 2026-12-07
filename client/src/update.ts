@@ -1,10 +1,10 @@
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
-import { alive, api, appProgram, BUILT_IN_RELAY, checkRelayUrl, Exit, EXIT, flag, home, loadStored, logFailure, logsFolder, only, out, unmarked, VERSION, withLock, writeAtomic, type Args } from "./lib.ts";
+import { alive, api, appProgram, BUILT_IN_RELAY, checkRelayUrl, Exit, EXIT, flag, home, installedClient, loadStored, logFailure, logsFolder, only, out, unmarked, VERSION, withLock, writeAtomic, type Args } from "./lib.ts";
 import { selfCommand, watcherState } from "./notices.ts";
-import { findPrograms } from "./plugin.ts";
+import { findPrograms, firstLine } from "./plugin.ts";
 
 const TAG = /^v(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.]+)?$/;
 const INSTALL_MINUTES = 15;
@@ -36,7 +36,7 @@ async function text(url: string, what: string): Promise<string> {
 }
 
 /** Written by the installer before publishing any component, cleared after the client is in place. */
-function interrupted(): { tag: string; app: boolean } | null {
+export function interrupted(): { tag: string; app: boolean } | null {
   const file = join(home(), "update-pending");
   let note: string;
   try {
@@ -57,12 +57,16 @@ interface Found {
   available: boolean;
 }
 
+export class NoReleases extends Exit {
+  constructor(relay: string) {
+    super(EXIT.refused, `the relay at ${relay} does not hold Modelhum's releases.\n\nTo update, run the install command again.`);
+  }
+}
+
 async function look(pending: ReturnType<typeof interrupted>, current: string): Promise<Found> {
   const relay = loadStored()?.relay ?? checkRelayUrl(process.env.MODELHUM_RELAY ?? BUILT_IN_RELAY);
   const config = await api<{ downloads?: string | null }>(relay, "GET", "/v1/config");
-  if (typeof config.downloads !== "string" || config.downloads === "") {
-    throw new Exit(EXIT.refused, `the relay at ${relay} does not hold Modelhum's releases.\n\nTo update, run the install command again.`);
-  }
+  if (typeof config.downloads !== "string" || config.downloads === "") throw new NoReleases(relay);
   let tag = (await text(`${relay}/download/latest`, "the latest release")).trim();
   if (!TAG.test(tag)) throw new Exit(EXIT.network, `the relay at ${relay} named a latest release that does not look like one`);
   if (pending && isNewer(pending.tag, tag)) tag = pending.tag;
@@ -70,12 +74,23 @@ async function look(pending: ReturnType<typeof interrupted>, current: string): P
   return { relay, current, latest, available: isNewer(tag, current) || (pending?.tag === tag && latest === current) };
 }
 
-function installedVersion(): string | null {
-  const bin = join(home(), "bin", platform() === "win32" ? "modelhum.exe" : "modelhum");
-  const ran = spawnSync(bin, ["version"], { encoding: "utf8", timeout: 5000 });
-  if ((ran.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
-  if (ran.status !== 0 || !ran.stdout.trim()) throw new Exit(EXIT.refused, `could not read the installed client version at ${bin}`);
-  return ran.stdout.trim();
+export type ClientVersion = { state: "missing" } | { state: "runs"; version: string } | { state: "fails"; said: string };
+
+/** What the modelhum client at this path says its version is. `said` is the first line it printed when it gave none. */
+export function clientVersion(bin: string): Promise<ClientVersion> {
+  return new Promise((resolve) => {
+    execFile(bin, ["version"], { encoding: "utf8", timeout: 5000, windowsHide: true }, (error, stdout, stderr) => {
+      if (error?.code === "ENOENT") return resolve({ state: "missing" });
+      if (!error && stdout.trim() !== "") return resolve({ state: "runs", version: stdout.trim() });
+      resolve({ state: "fails", said: error?.killed ? "nothing in 5 seconds" : firstLine(`${stderr}\n${stdout}\n${error?.message ?? ""}`) });
+    });
+  });
+}
+
+async function installedVersion(): Promise<string | null> {
+  const asked = await clientVersion(installedClient());
+  if (asked.state === "fails") throw new Exit(EXIT.refused, `could not read the version of the installed client at ${installedClient()}.\nIt said: ${asked.said}`);
+  return asked.state === "runs" ? asked.version : null;
 }
 
 export async function update(args: Args): Promise<void> {
@@ -84,7 +99,7 @@ export async function update(args: Args): Promise<void> {
   const auto = flag(args, "auto");
   if (auto !== undefined) return turnAuto(auto);
   if (flag(args, "background") === "true") return updateInBackground();
-  const { found, pending, start } = await lookNow();
+  const { found, pending, start } = await lookNow(await installedVersion());
   const { current, latest, available } = found;
 
   if (flag(args, "check") === "true" || !available) {
@@ -96,9 +111,9 @@ export async function update(args: Args): Promise<void> {
   out(await install(found, pending, start));
 }
 
-async function lookNow(): Promise<{ found: Found; pending: ReturnType<typeof interrupted>; start: string | null }> {
+/** `start` is the version of the installed client, or null without one. */
+export async function lookNow(start: string | null): Promise<{ found: Found; pending: ReturnType<typeof interrupted>; start: string | null }> {
   const pending = interrupted();
-  const start = installedVersion();
   const active = start && isNewer(start.startsWith("v") ? start : `v${start}`, VERSION) ? start : VERSION;
   return { found: await look(pending, active), pending, start };
 }
@@ -135,7 +150,7 @@ async function install(found: Found, pending: ReturnType<typeof interrupted>, st
   }
   await placed();
 
-  const installed = join(home(), "bin", windows ? "modelhum.exe" : "modelhum");
+  const installed = installedClient();
   let plugin = "";
   if (existsSync(installed) && existsSync(join(home(), "plugin", ".agents", "plugins", "marketplace.json"))) {
     const said = spawnSync(installed, ["plugin", "update"], { encoding: "utf8", timeout: 5 * 60_000 }).stdout?.trim() ?? "";
@@ -193,7 +208,7 @@ function changeAuto<T>(change: (state: AutoUpdate) => T): Promise<T> {
 }
 
 /** A build from source, or one for a test, never replaces the installed release by itself. */
-const isRelease = /^\d+\.\d+\.\d+$/.test(VERSION);
+export const isRelease = /^\d+\.\d+\.\d+$/.test(VERSION);
 const autoOff = () => !isRelease || process.env.MODELHUM_AUTO_UPDATE === "off";
 const updating = (state: AutoUpdate) => state.running !== null && Date.now() - state.lookedAt < INSTALL_MINUTES * 60_000 && alive(state.running);
 
@@ -247,7 +262,7 @@ function startInBackground(): number | null {
 async function updateInBackground(): Promise<void> {
   out(`${new Date().toISOString()} Modelhum ${VERSION} looks for a new release.`);
   try {
-    const { found, pending, start } = await lookNow();
+    const { found, pending, start } = await lookNow(await installedVersion());
     if (!found.available) return out(`This computer has Modelhum ${found.current}, and the latest release is ${found.latest}.`);
     const told = async () => {
       await changeAuto((state) => {

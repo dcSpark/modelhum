@@ -121,6 +121,9 @@ export const newMachineId = () => randomBytes(16).toString("base64url");
 
 export const home = () => process.env.MODELHUM_HOME || join(homedir(), ".modelhum");
 
+/** The client that the installer puts in place. The plugins' hooks, the MCP server and the Modelhum app run it from here. */
+export const installedClient = () => join(home(), "bin", platform() === "win32" ? "modelhum.exe" : "modelhum");
+
 export function appProgram(): string | null {
   const inside = (app: string) => (app.endsWith(".app") ? join(app, "Contents", "MacOS", "Modelhum") : app);
   if (process.env.MODELHUM_APP) return existsSync(inside(process.env.MODELHUM_APP)) ? inside(process.env.MODELHUM_APP) : null;
@@ -309,20 +312,25 @@ export function giveSkill(programs: string[]): { given: string[]; missing: strin
   return { given, missing, plugin };
 }
 
+const skillsFolderOf = (program: string): string | null => (program === "claude" ? claudeSkills() : SKILL_FOLDERS[program] ? join(homedir(), SKILL_FOLDERS[program]) : null);
+
+/** The skills that the installer kept a copy of, and that this program's skills folder lacks or has in another version. */
+export function skillsToPut(program: string): { name: string; copy: string; file: string }[] {
+  const folder = skillsFolderOf(program);
+  if (!folder) return [];
+  return SKILLS.map(({ name, kept }) => ({ name, copy: join(home(), kept), file: join(folder, name, "SKILL.md") })).filter(
+    ({ copy, file }) => existsSync(copy) && !(existsSync(file) && readFileSync(file).equals(readFileSync(copy))),
+  );
+}
+
 /** Writes the installer's kept copies of the skills where this program reads skills. Returns the folder when a file changed. */
 export function putSkills(program: string): string | null {
-  const folder = program === "claude" ? claudeSkills() : SKILL_FOLDERS[program] ? join(homedir(), SKILL_FOLDERS[program]) : null;
-  if (!folder) return null;
-  let changed = false;
-  for (const { name, kept } of SKILLS) {
-    const copy = join(home(), kept);
-    const file = join(folder, name, "SKILL.md");
-    if (!existsSync(copy) || (existsSync(file) && readFileSync(file).equals(readFileSync(copy)))) continue;
+  const stale = skillsToPut(program);
+  for (const { copy, file } of stale) {
     mkdirSync(dirname(file), { recursive: true });
     copyFileSync(copy, file);
-    changed = true;
   }
-  return changed ? folder : null;
+  return stale.length > 0 ? skillsFolderOf(program) : null;
 }
 
 export const programList = (programs: string[]): string => {

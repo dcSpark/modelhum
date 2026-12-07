@@ -28,6 +28,7 @@ import {
   resetDone,
   Unreadable,
   updateFound,
+  doctorReport,
   waitingCodes,
   type AgentAddress,
   type ClientStatus,
@@ -35,6 +36,7 @@ import {
   type ChannelEnd,
   type ClientVersion,
   type Conversation,
+  type DoctorReport,
   type Hook,
   type InviteCode,
   type JoinRequest,
@@ -151,9 +153,22 @@ export function complaint(result: Output, platform: Platform): string {
 
 // ---- what the window shows --------------------------------------------------------------------
 
-/** What the window shows. The sidebar lists each of them but the FAQ, which Welcome opens. */
-export type Section = "welcome" | "how" | "faq" | "channels" | "devices" | "people" | "settings";
-export const SECTIONS: { id: Exclude<Section, "faq">; title: string }[] = [
+/** What the window shows. */
+export type Section = "welcome" | "how" | "faq" | "channels" | "devices" | "people" | "settings" | "doctor";
+
+/**
+ * The screens that another screen opens, as a view pushed on a navigation stack, each with the
+ * screen that its Back control goes to. The sidebar does not list them, and marks the screen that
+ * they go back to.
+ */
+const BACK_TO = { faq: "welcome", doctor: "settings" } as const satisfies Partial<Record<Section, Section>>;
+const pushed = (section: Section): section is keyof typeof BACK_TO => Object.hasOwn(BACK_TO, section);
+/** A screen that the sidebar lists. */
+export type Listed = Exclude<Section, keyof typeof BACK_TO>;
+/** The screen that a pushed screen goes back to, and null for a screen that the sidebar lists. */
+export const backTo = (section: Section): Listed | null => (pushed(section) ? BACK_TO[section] : null);
+
+export const SECTIONS: { id: Listed; title: string }[] = [
   { id: "welcome", title: "Welcome" },
   { id: "how", title: "How To Use It" },
   { id: "channels", title: "Channels" },
@@ -251,6 +266,28 @@ export type UpdateState =
   /** The app was updated, and reopens. */
   | { kind: "installed"; latest: string }
   | { kind: "failed"; why: string };
+
+/** What the doctor of the modelhum client found on this computer, as the Doctor screen shows it. */
+export type DoctorState = { kind: "unknown" } | { kind: "checking" } | { kind: "done"; report: DoctorReport } | { kind: "failed"; why: string };
+
+/** A line of a block that the doctor prints: text, a choice, or a command to type, which can belong to the choice above it. */
+export type DoctorLine = { kind: "text" | "choice"; text: string } | { kind: "command"; text: string; underChoice: boolean };
+
+/**
+ * A block that the doctor prints, as its paragraphs. In the client's terminal format, a line that
+ * starts with two spaces is a command to type, and one that starts with "- " is a choice.
+ */
+export function doctorParagraphs(block: string): DoctorLine[][] {
+  return block.split(/\n{2,}/).map((paragraph) => {
+    let underChoice = false;
+    return paragraph.split("\n").map((line): DoctorLine => {
+      if (line.startsWith("  ")) return { kind: "command", text: line.trim(), underChoice };
+      if (!line.startsWith("- ")) return { kind: "text", text: line };
+      underChoice = true;
+      return { kind: "choice", text: line.slice(2) };
+    });
+  });
+}
 
 /** The feedback form while it is open: what the person typed, and where its send stands. */
 export interface FeedbackForm {
@@ -1040,6 +1077,7 @@ export interface State {
   /** Modelhum is set to open at login, and is switched off in Login Items in macOS's settings. */
   loginItemOff: boolean;
   update: UpdateState;
+  doctor: DoctorState;
   /** What the app is doing to set this computer up. */
   settingUp: SetupPhase | null;
   /** A request shown for the signed-in person to approve here. */
@@ -1115,6 +1153,7 @@ export class AppModel {
     noticesOff: false,
     loginItemOff: false,
     update: { kind: "unknown" },
+    doctor: { kind: "unknown" },
     settingUp: null,
     approval: null,
     approvedElsewhere: null,
@@ -1784,6 +1823,20 @@ export class AppModel {
       .catch(() => {});
   }
 
+  /**
+   * Has the client's doctor check that Modelhum works on this computer, unless a check runs now.
+   * The client exits 3 when it finds a problem, with its report all the same.
+   */
+  async checkThisComputer(): Promise<void> {
+    if (this.state.doctor.kind === "checking") return;
+    this.set({ doctor: { kind: "checking" } });
+    const checked = await this.json(doctorReport, ["doctor", "--json"], [0, 3]);
+    if (checked.ok) return this.set({ doctor: { kind: "done", report: checked.value } });
+    // A client from before doctor refuses it in these words.
+    const tooOld = checked.why.kind === "refused" && checked.why.said.startsWith('Unknown command "doctor"');
+    this.set({ doctor: { kind: "failed", why: tooOld ? `The modelhum client on ${here(this.platform)} is too old for this check. To use it, update Modelhum.` : problemText(checked.why, this.platform) } });
+  }
+
   /** Has the client write `modelhum logs` into a file, which Settings then points to. */
   async exportLogs(): Promise<void> {
     const result = await this.backend.client(["logs", "--export"]);
@@ -1998,6 +2051,7 @@ export class AppModel {
         joins: [],
         joinsProblem: null,
         exportedLogs: null,
+        doctor: { kind: "unknown" },
         section: "channels",
         onboarding: true,
       });
@@ -2453,11 +2507,11 @@ export class AppModel {
     await this.refresh();
   }
 
-  /** Runs a command that prints JSON for the app, and reads the answer. */
-  private async json<T>(read: Reader<T>, args: string[]): Promise<{ ok: true; value: T } | { ok: false; why: ClientProblem }> {
+  /** Runs a command that prints JSON for the app, and reads the answer, which comes with one of the exit codes `answers`. */
+  private async json<T>(read: Reader<T>, args: string[], answers = [0]): Promise<{ ok: true; value: T } | { ok: false; why: ClientProblem }> {
     const result = await this.backend.client(args);
     if (!result.launched) return { ok: false, why: { kind: "notInstalled" } };
-    if (result.code !== 0) return { ok: false, why: { kind: "refused", said: complaint(result, this.platform) } };
+    if (!answers.includes(result.code)) return { ok: false, why: { kind: "refused", said: complaint(result, this.platform) } };
     try {
       return { ok: true, value: parse(read, result.out) };
     } catch (problem) {

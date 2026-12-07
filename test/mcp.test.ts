@@ -67,7 +67,7 @@ test("modelhum mcp answers initialize, and lists the app's actions as tools, wit
 
   const tools = answer(1).result!.tools as { name: string; description: string; inputSchema: Record<string, any> }[];
   const names = tools.map((t) => t.name);
-  for (const name of ["status", "contacts", "contacts_add", "agents_invite", "agents_approve", "set_default", "notices", "analytics", "update", "inbox", "close_channel", "reset"]) {
+  for (const name of ["status", "doctor", "contacts", "contacts_add", "agents_invite", "agents_approve", "set_default", "notices", "analytics", "update", "inbox", "close_channel", "reset"]) {
     assert.ok(names.includes(name), `${name} is a tool`);
   }
   for (const name of ["read", "send", "channels", "setup", "create_channel_here", "connect_to_channel"]) assert.ok(!names.includes(name), `${name} is not a tool`);

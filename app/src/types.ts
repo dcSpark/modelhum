@@ -395,6 +395,22 @@ export const conversationDetail = shape<{ messages: Message[] }>({ messages: lis
 /** What `modelhum update --check --json` prints. */
 export const updateFound = shape<{ latest: string; available: boolean }>({ latest: text, available: flag });
 
+/** What `modelhum doctor` found about one part of Modelhum on this computer. Each problem and note is a block of lines, as the client prints it. */
+export interface DoctorCheck {
+  part: string;
+  found: string;
+  problems: string[];
+  notes: string[];
+}
+
+/** What `modelhum doctor --json` prints, as client/src/doctor.ts has it. */
+export interface DoctorReport {
+  problems: number;
+  checks: DoctorCheck[];
+}
+
+export const doctorReport = shape<DoctorReport>({ problems: count, checks: list(shape<DoctorCheck>({ part: text, found: text, problems: list(text), notes: list(text) })) });
+
 // ---- what the relay says --------------------------------------------------------------------
 
 export interface InstallPrompt {

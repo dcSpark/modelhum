@@ -468,12 +468,13 @@ export function serviceInstalled(): boolean {
 }
 
 
-export function watcherState(): { running: boolean; service: boolean; unread: Record<string, string[]> } {
+/** `version` is that of the client that runs the watcher, null when none runs or when it is a client that wrote none. */
+export function watcherState(): { running: boolean; service: boolean; version: string | null; unread: Record<string, string[]> } {
   const installed = serviceInstalled();
   const state = readWatch();
   const running = state !== null && alive(state.pid) && Date.now() - state.heartbeat < STALE_MS;
   const unread = running ? Object.fromEntries(Object.entries(state.agents).map(([agent, last]) => [agent, cleanSnapshot(last).unread.map((i) => i.id)])) : {};
-  return { running, service: installed, unread };
+  return { running, service: installed, version: running ? (state.version ?? null) : null, unread };
 }
 
 /**
@@ -901,7 +902,8 @@ export function dropHooksOf(program: "claude" | "codex"): string | null {
   return dropHooks(target) ? target.file : null;
 }
 
-export function hooksState(): { program: string; name: string; present: boolean; on: boolean; wake: boolean; plugin: string | null }[] {
+/** `twice` says that the settings file has the Modelhum hooks while the plugin is on, so that each hook runs twice. */
+export function hooksState(): { program: string; name: string; present: boolean; on: boolean; wake: boolean; plugin: string | null; twice: boolean }[] {
   return targets().map((target) => {
     let ours: Handler[] = [];
     try {
@@ -910,7 +912,8 @@ export function hooksState(): { program: string; name: string; present: boolean;
     }
     const plugin = target.plugin();
     // Claude Code's plugin has the waiter too, so an idle session wakes.
-    return { program: target.harness, name: target.name, present: existsSync(target.dir), on: ours.length > 0 || plugin !== null, wake: ours.some((h) => h.asyncRewake === true) || (plugin !== null && target.canWake), plugin };
+    const wake = ours.some((h) => h.asyncRewake === true) || (plugin !== null && target.canWake);
+    return { program: target.harness, name: target.name, present: existsSync(target.dir), on: ours.length > 0 || plugin !== null, wake, plugin, twice: plugin !== null && ours.length > 0 };
   });
 }
 

@@ -189,7 +189,7 @@ export function codexMarketplace(): string | null {
 }
 
 // On macOS, /tmp is a link to /private/tmp.
-export function sameFolder(a: string, b: string): boolean {
+export function samePath(a: string, b: string): boolean {
   const real = (path: string) => {
     try {
       return realpathSync(path);
