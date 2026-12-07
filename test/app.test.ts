@@ -35,9 +35,11 @@ const updates = relayAndMachines(
   memoryStore({ latest: "v9.9.9\n" }),
 );
 
-/** The app that the client finds on a test's machine: the built one, or an empty stand-in, which is enough for the client to say that the app is there. */
-function appFor(root: string): string {
-  if (REAL) return BUILT;
+/** The app that the client finds on a test's machine: the built one, or a stand-in. */
+const appFor = (root: string) => (REAL ? BUILT : standInApp(root));
+
+/** An empty stand-in for the app, of no version, which is enough for the client to say that the app is there. */
+function standInApp(root: string): string {
   const app = join(root, process.platform === "darwin" ? "Modelhum.app" : process.platform === "win32" ? "Modelhum.exe" : "Modelhum.AppImage");
   if (!existsSync(programOf(app))) {
     mkdirSync(join(programOf(app), ".."), { recursive: true });
@@ -1282,7 +1284,9 @@ test("Check in Settings opens the Doctor screen, which shows each problem with i
   served ??= windowServer();
   /** Opens Settings, presses Check in the Doctor row, reads the Doctor screen once the report is in, and presses Back. */
   const doctorScreen = async (name: string, path: string) => {
-    const page = await (await browser!).open((await served!).page(environment(who, "", { PATH: path }), "settings", ["show"]), { width: 1040, height: 680 });
+    // A release's built app has the release's version, and this test's client is dev, so Doctor would rightly report that the two differ.
+    const env = environment(who, "", { PATH: path, MODELHUM_APP: standInApp(relay.root) });
+    const page = await (await browser!).open((await served!).page(env, "settings", ["show"]), { width: 1040, height: 680 });
     try {
       await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), `the window for ${name}`, 60_000);
       const shown = () =>
