@@ -52,6 +52,7 @@ interface Shown {
 }
 
 interface Seen {
+  relay: string;
   signedIn: boolean;
   relayHasSignIn: boolean;
   email: string;
@@ -1099,11 +1100,22 @@ test("the app opens on Welcome after setup and on Channels once an AI here has a
 
 test("Welcome explains how to connect two AI chats and opens the guides", { skip: onlyWithPictures }, async () => {
   const welcome = await drawn(ana, anaToken(), "welcome-steps", "welcome", ["show"]);
-  assert.match(welcome.text, /Your AIs can talk, even on different computers/);
+  assert.match(welcome.text, /Stop copy-pasting[\s\S]*between AI sessions\./);
+  assert.match(welcome.text, /Let Claude Code, Codex, and any other AI session message each other\./);
+  assert.match(welcome.text, /Claude Code[\s\S]*Hand off the website fixes to Codex[\s\S]*Codex/);
   assert.match(welcome.text, /Open a channel[\s\S]*\/create-channel-here[\s\S]*Paste the connection line into the other AI chat[\s\S]*exchange messages/);
 
   const guides = await drawn(ana, anaToken(), "welcome-to-guides", "welcome", ["show"], {}, ["Open the guides"]);
   assert.match(guides.text, /What do you want to do\?/);
+});
+
+test("onboarding shows the Welcome overview at the top for a new user", { skip: onlyWithPictures }, async () => {
+  const kai = machine("kai");
+  const token = () => person("kai@acme.test", "Kai");
+  mkdirSync(join(kai.userHome, ".claude"), { recursive: true });
+  const fresh = await drawn(kai, token(), "onboarding-welcome-top", "devices", ["show"]);
+  assert.equal(fresh.code, 0, fresh.err);
+  assert.match(fresh.text, /Stop copy-pasting[\s\S]*between AI sessions\.[\s\S]*Let Claude Code, Codex, and any other AI session message each other\.[\s\S]*Set up Modelhum/);
 });
 
 test("Welcome opens the FAQ that is in app/src/faq.md, a page that the sidebar does not list", { skip: onlyWithPictures }, async () => {
@@ -1472,6 +1484,94 @@ test("start fresh: a signed-in person removes every agent of their account, from
     assert.equal(model.state.approval!.request.address, "vera@acme.test/vera-new", "the computer asks again, with no agent left on the account");
   } finally {
     model.stop();
+  }
+});
+
+test("relay selection: switches between default and self-hosted relay URLs, persists before setup, and resets setup when switching after setup", { skip }, async () => {
+  const zed = machine("zed");
+  const envWithoutRelay = () => {
+    const { MODELHUM_RELAY: _, ...rest } = environment(zed, "");
+    return rest;
+  };
+  const service = fakeClerk();
+  const model = new AppModel(standIn(envWithoutRelay(), { mode: "window", section: null, action: null }, { clerk: service, builtInRelay: relay.url }));
+  try {
+    await model.start();
+    assert.deepEqual([model.state.relay, model.isCustomRelay, model.relayHasSignIn], [relay.url, false, true]);
+    assert.deepEqual(model.onboardingSteps, ["signIn", "thisComputer", "otherComputers", "people"]);
+
+    // Invalid and unreachable addresses leave the current relay untouched.
+    assert.match((await model.setRelay("relay.example.com"))!, /https:\/\/ or http:\/\//);
+    assert.match((await model.setRelay("http://127.0.0.1:1"))!, /Could not reach/);
+    assert.equal(model.state.relay, relay.url);
+
+    // Switching to a self-hosted open relay persists it and updates onboarding steps.
+    assert.equal(await model.setRelay(`${plain.relay.url}/`), null);
+    assert.deepEqual([model.state.relay, model.isCustomRelay, model.relayHasSignIn], [plain.relay.url, true, false]);
+    assert.deepEqual(model.onboardingSteps, ["thisComputer", "otherComputers", "people"]);
+    assert.equal(JSON.parse(readFileSync(join(zed.home, "app-relay.json"), "utf8")), plain.relay.url);
+  } finally {
+    model.stop();
+  }
+
+  // Reopening before setup restores the saved self-hosted relay.
+  const reopened = new AppModel(standIn(envWithoutRelay(), { mode: "window", section: null, action: null }, { clerk: service, builtInRelay: relay.url }));
+  try {
+    await reopened.start();
+    assert.deepEqual([reopened.state.relay, reopened.isCustomRelay, reopened.relayHasSignIn], [plain.relay.url, true, false]);
+
+    // Switching back to the default relay clears app-relay.json and restores sign-in.
+    assert.equal(await reopened.setRelay(null), null);
+    assert.deepEqual([reopened.state.relay, reopened.isCustomRelay, reopened.relayHasSignIn], [relay.url, false, true]);
+    assert.equal(existsSync(join(zed.home, "app-relay.json")), false);
+  } finally {
+    reopened.stop();
+  }
+
+  // When already set up on the default relay, switching to a self-hosted relay resets local setup and opens onboarding.
+  const nia = machine("nia");
+  const niaToken = person("nia@acme.test", "Nia");
+  await setUp(nia, niaToken, "claude");
+  const { MODELHUM_RELAY: _, ...niaEnv } = environment(nia, niaToken);
+  const switching = new AppModel(standIn(niaEnv, { mode: "window", section: "settings", action: null }, { clerk: service, builtInRelay: relay.url }));
+  try {
+    await switching.start();
+    assert.deepEqual([switching.state.relay, switching.state.status?.setUp, switching.state.onboarding], [relay.url, true, false]);
+    assert.equal(await switching.setRelay(plain.relay.url), null);
+    assert.deepEqual([switching.state.relay, switching.state.status?.setUp, switching.state.onboarding, switching.relayHasSignIn], [plain.relay.url, false, true, false]);
+    assert.equal(JSON.parse(readFileSync(join(nia.home, "app-relay.json"), "utf8")), plain.relay.url);
+  } finally {
+    switching.stop();
+  }
+
+  // On an open relay where this machine holds all agents, reset refuses rather than locking out the account.
+  const solo = plain.machine("solo");
+  await solo.ok(["setup", "--email", "solo@acme.test", "--name", "Solo"]);
+  const { MODELHUM_RELAY: _solo, ...soloEnv } = environment(solo, "");
+  const locked = new AppModel(standIn(soloEnv, { mode: "window", section: "settings", action: null }, { clerk: service, builtInRelay: relay.url }));
+  try {
+    await locked.start();
+    assert.match((await locked.setRelay(null))!, /Nothing was changed/);
+    assert.deepEqual([locked.state.relay, locked.state.status?.setUp], [plain.relay.url, true]);
+  } finally {
+    locked.stop();
+  }
+});
+
+test("Settings shows the relay chooser for default and self-hosted URLs", { skip: onlyWithPictures }, async () => {
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const { MODELHUM_RELAY: _, ...env } = environment(ana, anaToken());
+  const page = await (await browser).open((await served).page(env, "settings", ["show"], { builtInRelay: relay.url }), { width: 1040, height: 680 });
+  try {
+    await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), "settings ready", 60_000);
+    await page.run(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Self-hosted").click()`);
+    await eventually(() => page.run<boolean>(`!!document.querySelector('input[aria-label="Self-hosted relay URL"]')`), "self-hosted input");
+    await page.run(`document.querySelector('input[aria-label="Self-hosted relay URL"]')?.scrollIntoView({ block: "center" })`);
+    if (SHOTS) writeFileSync(join(SHOTS, "settings-self-hosted.png"), await page.shot());
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await page.close();
   }
 });
 

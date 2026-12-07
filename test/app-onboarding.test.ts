@@ -92,6 +92,8 @@ function makeHarness(overrides: {
     reopen: async () => {},
     finish: async () => {},
     listen: () => {},
+    savedRelay: async () => null,
+    saveRelay: async () => {},
   };
   const model = new AppModel(backend);
   const snapshots: State[] = [];
