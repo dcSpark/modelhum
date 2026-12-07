@@ -21,6 +21,7 @@
 //   hook <program> on|off, open-at-login on|off, analytics on|off
 //   check-updates, update
 //   export-logs                                   has the client write `modelhum logs` into a file
+//   doctor                                        has the client's doctor check this computer, as Check in Settings does
 //   open-feedback                                 opens the feedback form, in an app that can send it
 //   feedback <message> [<email>]                  opens the feedback form, types in it, and presses Send
 //   thread <thread-id>                            shows a channel
@@ -161,6 +162,9 @@ export async function perform(model: AppModel, action: string, values: string[])
     case "export-logs":
       await model.exportLogs();
       break;
+    case "doctor":
+      await model.checkThisComputer();
+      break;
     case "open-feedback":
     case "feedback":
       model.openFeedback();
@@ -228,6 +232,7 @@ export function seen(model: AppModel): Record<string, unknown> {
   const { state } = model;
   const status = state.status;
   const channels = model.channelList;
+  const checks = state.doctor.kind === "done" ? state.doctor.report.checks : [];
   return {
     signedIn: state.signedIn,
     relayHasSignIn: model.relayHasSignIn,
@@ -258,6 +263,14 @@ export function seen(model: AppModel): Record<string, unknown> {
     analytics: status?.analytics ?? null,
     update: updateSummary(state.update),
     exportedLogs: state.exportedLogs ?? "",
+    // What the doctor found, each checked part as "<part>: <found>", and why it could not check.
+    doctor: {
+      state: state.doctor.kind,
+      problems: checks.flatMap((check) => check.problems),
+      notes: checks.flatMap((check) => check.notes),
+      checked: checks.map(({ part, found }) => `${part}: ${found}`),
+      failed: state.doctor.kind === "failed" ? state.doctor.why : "",
+    },
     // The feedback form: "" while it is closed, else writing, sending, sent, or "failed: " and why.
     feedback: state.feedback === null ? "" : state.feedback.stage.kind === "failed" ? `failed: ${state.feedback.stage.why}` : state.feedback.stage.kind,
     prompts: (state.config?.install?.prompts ?? []).map((p) => p.id),

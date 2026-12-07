@@ -13,6 +13,7 @@ import {
   CLIENT,
   CODE_LIFETIMES,
   codeSummary,
+  doctorParagraphs,
   here,
   joinsAs,
   linkCode,
@@ -32,6 +33,7 @@ import {
   stepTitle,
   type AgentRow,
   type DeviceGroup,
+  type DoctorLine,
   type OnboardingStep,
   type PendingApproval,
   type Section,
@@ -1337,6 +1339,8 @@ function Settings() {
         </span>
       </Card>
 
+      <DoctorCard />
+
       <Card>
         <span className="label">Logs</span>
         <span className="secondary">When something goes wrong, export a report for whoever helps you. It says what Modelhum on {here(platform)} did, and has none of your messages, tokens or keys.</span>
@@ -1415,6 +1419,80 @@ function Settings() {
         />
       )}
     </Page>
+  );
+}
+
+/** Settings' card that has the client's doctor check that Modelhum works on this computer, and shows what it found. */
+function DoctorCard() {
+  const { model, state } = useModel();
+  const doctor = state.doctor;
+  const checks = doctor.kind === "done" ? doctor.report.checks : [];
+  const count = doctor.kind === "done" ? doctor.report.problems : 0;
+  return (
+    <Card>
+      <span className="label">Doctor</span>
+      <span className="secondary">Checks that Modelhum works on {here(model.platform)}: the client, the setup, the relay, this app, the plugins, the MCP server and the watcher. It changes nothing.</span>
+      <div className="row">
+        {doctor.kind === "done" && <span className={count === 0 ? "good" : undefined}>{count === 0 ? "Found no problems." : `Found ${count} problem${count === 1 ? "" : "s"}.`}</span>}
+        <span className="spacer" />
+        {doctor.kind === "checking" ? (
+          <Spinner />
+        ) : (
+          <button type="button" className="button quiet" onClick={() => void model.checkThisComputer()}>
+            {doctor.kind === "unknown" ? "Check" : "Check again"}
+          </button>
+        )}
+      </div>
+      {doctor.kind === "failed" && <span className="warn select as-written">{doctor.why}</span>}
+      {checks.flatMap((check) => check.problems).map((text, at) => (
+        <DoctorBlock key={`problem ${at}`} text={text} tone="warn" />
+      ))}
+      {checks.flatMap((check) => check.notes).map((text, at) => (
+        <DoctorBlock key={`note ${at}`} text={text} tone="secondary" />
+      ))}
+      {checks.length > 0 && (
+        <>
+          <div className="divider" />
+          <div className="column small tertiary select" style={{ gap: 2 }}>
+            {checks.map(({ part, found }) => (
+              <span key={part} className="as-written">
+                {part}: {found}
+              </span>
+            ))}
+          </div>
+        </>
+      )}
+    </Card>
+  );
+}
+
+/** A problem or a note, in paragraphs, with each command to type in a box to copy. */
+function DoctorBlock({ text, tone }: { text: string; tone: "warn" | "secondary" }) {
+  const line = (shown: DoctorLine, at: number) => {
+    if (shown.kind === "command") {
+      return (
+        <div key={at} style={{ margin: "4px 0", marginLeft: shown.underChoice ? 14 : 0 }}>
+          <CopyBox text={shown.text} />
+        </div>
+      );
+    }
+    return (
+      <span key={at} className={`${tone} as-written`}>
+        {shown.kind === "choice" ? `• ${shown.text}` : shown.text}
+      </span>
+    );
+  };
+  return (
+    <>
+      <div className="divider" />
+      <div className="column select" style={{ gap: 14 }}>
+        {doctorParagraphs(text).map((paragraph, at) => (
+          <div key={at} className="column" style={{ gap: 2 }}>
+            {paragraph.map(line)}
+          </div>
+        ))}
+      </div>
+    </>
   );
 }
 
