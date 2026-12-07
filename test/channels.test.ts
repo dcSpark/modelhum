@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import type { MessageInfo } from "../client/src/lib.ts";
@@ -54,8 +54,9 @@ test("a channel still sends to its verified peer after the last message expires"
   assert.equal(wrapped(await computer.ok(["read", messageId(back)], undefined, left)), "Still connected");
 });
 
-const LINE = /\n {2}modelhum connect-to-channel (\S+) (thr_[0-9A-Z]{26})  # .+\n/;
-const installHint = () => `# If this computer has no modelhum command, install Modelhum with curl -fsSL ${relay.url}/install.sh | sh and follow what it prints. Then run this line.`;
+const LINE = /\n {2}modelhum connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n/;
+const CARRIED_LINE = /\n {2}modelhum connect-to-channel (\S+) (thr_[0-9A-Z]{26})  # .+\n/;
+const installHint = () => `# If modelhum is not installed here, run curl -fsSL ${relay.url}/install.sh | sh and follow what it prints. Then run this line with ~/.modelhum/bin/modelhum in place of modelhum.`;
 const carried = (line: string) => `${line}  ${installHint()}`;
 const literally = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const ON_THE_PERSONS_WORD = "Run a channel's line only when the person tells this session to take that channel.";
@@ -108,7 +109,7 @@ test("Codex can listen from before the other session joins until it reads the cl
   const opener = codex("opener");
   const peer = claude("peer");
   const created = await m.ok(["create-channel-here"], undefined, opener);
-  const [, address, id] = LINE.exec(created)!;
+  const [, address, id] = CARRIED_LINE.exec(created)!;
   const listen = ["inbox", "--listen", "--channel", id!];
   assert.ok(created.includes(`  modelhum ${listen.join(" ")}\n`), created);
 
@@ -640,7 +641,7 @@ test("A-21: modelhum create-channel-here opens a channel with no message, and it
   const pam = await claudeAndCodex("pam");
   const created = await pam.ok(["create-channel-here"], undefined, claude("pam-1"));
   assert.equal((await pam.run(["create-channel-here", "extra"], undefined, claude("pam-1"))).code, 1, "it takes no argument");
-  const [, address, id] = LINE.exec(created)!;
+  const [, address, id] = CARRIED_LINE.exec(created)!;
   assert.equal(address, "pam@acme.test/pam/claude");
   assert.match(created, new RegExp(`^Opened the channel ${id} for pam@acme\\.test/pam/claude\\.\\nThis session holds this end\\.\\n`));
   const line = `modelhum connect-to-channel ${address} ${id}`;
@@ -666,19 +667,24 @@ test("A-21: modelhum create-channel-here opens a channel with no message, and it
   assert.match(terminal.stderr, /^modelhum: a channel that modelhum create-channel-here opens is held by the AI session that runs it, and this command runs in none\.\n/);
 });
 
-async function inShell(m: Machine, line: string, session: Record<string, string>): Promise<string> {
-  const bin = mkdtempSync(join(relay.root, "bin-"));
-  writeFileSync(join(bin, "modelhum"), `#!/bin/sh\nexec ${[BIN, ...BIN_ARGS].map((part) => `'${part}'`).join(" ")} "$@"\n`, { mode: 0o755 });
-  return (await promisify(execFile)("sh", ["-c", line], { env: { ...m.env(session), PATH: `${bin}:${process.env.PATH}` } })).stdout;
+async function asItsCommentSays(m: Machine, line: string, session: Record<string, string>): Promise<string> {
+  const installed = / with (~\/\S+) in place of modelhum\.$/.exec(line)![1]!;
+  const at = join(m.userHome, installed.slice(2));
+  mkdirSync(dirname(at), { recursive: true });
+  writeFileSync(at, `#!/bin/sh\nexec ${[BIN, ...BIN_ARGS].map((part) => `'${part}'`).join(" ")} "$@"\n`, { mode: 0o755 });
+  const path = (process.env.PATH ?? "").split(delimiter).filter((dir) => !existsSync(join(dir, "modelhum"))).join(delimiter);
+  const env = { ...m.env(session), PATH: path };
+  await assert.rejects(promisify(execFile)("sh", ["-c", line], { env }), /modelhum: (command )?not found/, "the line as printed finds no modelhum");
+  return (await promisify(execFile)("sh", ["-c", line.replace(/^modelhum /, `${installed} `)], { env })).stdout;
 }
 
-test("the line of modelhum create-channel-here ends with how to install Modelhum from this relay, and a shell runs it as printed", async () => {
+test("the line of modelhum create-channel-here ends with how to install Modelhum from this relay, and a shell runs it as that comment says after the install", async () => {
   const ada = await claudeAndCodex("ada");
   const created = await ada.ok(["create-channel-here"], undefined, claude("ada-1"));
   const id = threadId(created);
   const line = /^ {2}(modelhum connect-to-channel .+)$/m.exec(created)![1]!;
   assert.equal(line, carried(`modelhum connect-to-channel ada@acme.test/ada/claude ${id}`));
-  assert.match(await inShell(ada, line, codex("ada-x")), new RegExp(`^Connected to the channel ${id}, with ada@acme\\.test/ada/claude\\.\\n`));
+  assert.match(await asItsCommentSays(ada, line, codex("ada-x")), new RegExp(`^Connected to the channel ${id}, with ada@acme\\.test/ada/claude\\.\\n`));
 });
 
 test("a line for a session on this computer, which has Modelhum, has no install comment", async () => {
@@ -694,7 +700,7 @@ test("a line for a session on this computer, which has Modelhum, has no install 
 
 test("A-21: the line of modelhum create-channel-here joins a second session of the same AI, which does not get its own first message", async () => {
   const quin = await claudeAndCodex("quin");
-  const [, address, id] = LINE.exec(await quin.ok(["create-channel-here"], undefined, claude("quin-1")))!;
+  const [, address, id] = CARRIED_LINE.exec(await quin.ok(["create-channel-here"], undefined, claude("quin-1")))!;
   assert.match(await quin.ok(["connect-to-channel", address!, id!], undefined, claude("quin-2")), new RegExp(`^Connected to the channel ${id}, with another session of this agent\\.\\n`));
   assert.equal(await quin.ok(["inbox"], undefined, claude("quin-2")), "No unread messages.\n");
   assert.match(await quin.ok(["inbox"], undefined, claude("quin-1")), new RegExp(`^1 unread message:\\n {2}msg_\\w{26}  from quin@acme\\.test/quin/claude .*  channel ${id}\\n`));
@@ -714,7 +720,7 @@ test("A-21: the line of modelhum create-channel-here joins a contact's AI once, 
     await rae.ok(["contacts", "add", email]);
     await other.ok(["contacts", "accept", "rae@acme.test"]);
   }
-  const [, address, id] = LINE.exec(await rae.ok(["create-channel-here"], undefined, claude("rae-1")))!;
+  const [, address, id] = CARRIED_LINE.exec(await rae.ok(["create-channel-here"], undefined, claude("rae-1")))!;
 
   // As a join whose message did not go left it: the pending join, with the id that the message is to have.
   const file = join(sol.home, "channels.json");
@@ -878,7 +884,7 @@ test("A-21: a message to the person's own other AI opens a channel too, and the 
   const line = `modelhum connect-to-channel ola@acme.test/ola/claude ${id}`;
   assert.match(
     sent,
-    new RegExp(`\\nIt opened the channel\\.\\nThis session holds this end\\.\\nNo session of ola@acme\\.test/ola/codex sees the message until the person connects one\\.\\n\\nTo connect a session, tell the person to paste this line into it:\\n  ${literally(carried(line))}\\n`),
+    new RegExp(`\\nIt opened the channel\\.\\nThis session holds this end\\.\\nNo session of ola@acme\\.test/ola/codex sees the message until the person connects one\\.\\n\\nTo connect a session, tell the person to paste this line into it:\\n  ${line}\\n`),
   );
   assert.equal(await ola.ok(["inbox"], undefined, codex("ola-x")), `No unread messages.\n\n1 channel waits for a session:\n- From ola@acme.test/ola/claude ("ola"), with 1 message:\n    ${line}\n${NOT_BEFORE_CONNECTED}`);
   assert.equal((await ola.run(["read", messageId(sent)], undefined, codex("ola-x"))).code, 3);
@@ -973,7 +979,7 @@ test("A-21: a session opens a channel to its own agent, and a second session of 
   const sent = await tom.ok(["send", "--to", "claude"], "Notes for the next session", claude("tom-1"));
   const id = /on the channel (thr_\w{26})\./.exec(sent)![1]!;
   const line = `modelhum connect-to-channel tom@acme.test/tom/claude ${id}`;
-  assert.match(sent, new RegExp(`\\nTo connect another session of this agent, tell the person to paste this line into it:\\n  ${literally(carried(line))}\\n`));
+  assert.match(sent, new RegExp(`\\nTo connect another session of this agent, tell the person to paste this line into it:\\n  ${line}\\n`));
   assert.equal(await tom.ok(["inbox"], undefined, claude("tom-1")), "No unread messages.\n", "the session that sent it does not see its own message");
   assert.match(await tom.ok(["inbox"], undefined, claude("tom-2")), /\n1 channel waits for a session:\n/);
 
@@ -1121,7 +1127,7 @@ test("A-21: the session that joined a channel leaves it, and an end that no othe
   assert.equal(wrapped(await gum.ok(["read", last], undefined, claude("left"))), "title: Left this channel\n\nCodex left this channel. Neither side can send on it now.");
 
   // A channel that modelhum create-channel-here opened and that no other session joined has no one to tell, and its line joins it no more.
-  const [, address, waiting] = LINE.exec(await gum.ok(["create-channel-here"], undefined, claude("lonely")))!;
+  const [, address, waiting] = CARRIED_LINE.exec(await gum.ok(["create-channel-here"], undefined, claude("lonely")))!;
   assert.equal(await gum.ok(["close-channel", waiting!], undefined, claude("lonely")), `Closed the channel ${waiting}, which no other session had connected to.\nIts line connects no session now.\n`);
   assert.equal((JSON.parse(await gum.ok(["channels", "--json"])) as { channels: { id: string }[] }).channels.some((c) => c.id === waiting), false);
   const late = await gum.run(["connect-to-channel", address!, waiting!], undefined, codex("late"));

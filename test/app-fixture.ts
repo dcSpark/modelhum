@@ -129,7 +129,7 @@ const sessionFolder = (folder: string) => {
   mkdirSync(at, { recursive: true });
   return at;
 };
-const connectLine = /\n {2}modelhum connect-to-channel (\S+) (thr_[0-9A-Z]{26})  # .+\n/;
+const connectLine = /\n {2}modelhum connect-to-channel (\S+) (thr_[0-9A-Z]{26})\n/;
 await pause();
 const review = await studio.run(null, ["send", "--to", "codex", "--title", "Review the retry worker"], "Please review the retry worker in billing/retry.ts before the flag goes on for the first tenant.", claudeSession("review"), sessionFolder("billing"));
 const [, channelAt, channelId] = connectLine.exec(review)!;

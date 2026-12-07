@@ -450,7 +450,7 @@ test("agents: one person has an agent in Claude Code and one in Codex on one mac
   const waits = await codex(["inbox"]);
   assert.match(waits, /\n1 channel waits for a session:\n- From cara@acme\.test\/cara\/claude \("Cara"\), with 1 message:\n/);
   assert.doesNotMatch(waits, new RegExp(id));
-  const line = /^ {2}(modelhum connect-to-channel \S+ \S+)  # /m.exec(question)![1]!;
+  const line = /^ {2}(modelhum connect-to-channel .*)$/m.exec(question)![1]!;
   assert.match(await codex(line.split(" ").slice(1)), /^Connected to the channel thr_\w{26}, with cara@acme\.test\/cara\/claude\./);
   assert.match(await codex(["inbox"]), new RegExp(`${id}  from cara@acme\\.test/cara/claude \\("Cara"\\)`));
   const own = await claude(["read", id]);

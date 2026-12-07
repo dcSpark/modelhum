@@ -367,7 +367,7 @@ test("types and model parse unified group channels without breaking 1:1 payloads
   assert.equal(closeVerb(bobChannel), "Leave");
   assert.equal(bobChannel.members.find((m) => m.side.address === bobMain.address)?.introducedBy, anaClaude.address);
 
-  const line = `modelhum connect-to-channel ${anaClaude.address} ${groupId} --join ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefg --full-trust  # If this computer has no modelhum command, install Modelhum with curl -fsSL https://relay.test/install.sh | sh and follow what it prints. Then run this line.`;
+  const line = `modelhum connect-to-channel ${anaClaude.address} ${groupId} --join ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefg --full-trust  # If modelhum is not installed here, run curl -fsSL https://relay.test/install.sh | sh and follow what it prints. Then run this line with ~/.modelhum/bin/modelhum in place of modelhum.`;
   assert.equal(parseInviteLine(JSON.stringify({ line, room: groupId })), line);
   assert.equal(parseInviteLine(`Created an invite.\n\nTo connect another AI session, paste this line:\n  ${line}\n`), line);
 });
