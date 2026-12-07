@@ -223,7 +223,7 @@ async function setup(args: Args): Promise<SetupOutcome> {
   if (given !== undefined && !line) {
     throw new Exit(
       EXIT.usage,
-      `--invite takes the invite from the line.\nThe invite is hi_, 22 letters and digits, a dot, and 16 more.\n\nThe Modelhum app gives the line under Add an AI.\nOn a machine that is set up, you can also run:\n  ${COMMAND} agents invite`,
+      `--invite takes the invite from the line.\nThe invite is hi_, 22 letters and digits, a dot, and 16 more.\n\nThe ${FLAVOR.app} app gives the line under Add an AI.\nOn a machine that is set up, you can also run:\n  ${COMMAND} agents invite`,
     );
   }
   if (line && email) throw new Exit(EXIT.usage, "--invite takes no --email.\nThe line says whose computer this becomes.");
@@ -311,7 +311,7 @@ async function joinHere(args: Args, email: string, line: Line): Promise<void> {
         `    ${COMMAND} agents add\n` +
         "  The new agent does not show for whoever made the line.\n" +
         "- To join whoever made the line, reset this machine.\n" +
-        "  Use Restore to factory settings in the Modelhum app, or run:\n" +
+        `  Use Restore to factory settings in the ${FLAVOR.app} app, or run:\n` +
         `    ${COMMAND} reset --yes\n` +
         "  Then run the line again.",
     );
@@ -389,7 +389,7 @@ async function agents(args: Args): Promise<void> {
     out(`Each AI on it then runs ${COMMAND} agents add, with no approval.`);
     out("Give the line only to that machine.");
     out(`${lasts(invite)}\n`);
-    out(`When it asks, approve it in the Modelhum app, or here with:\n  ${COMMAND} agents joins\n  ${COMMAND} agents approve <join-id>`);
+    out(`When it asks, approve it in the ${FLAVOR.app} app, or here with:\n  ${COMMAND} agents joins\n  ${COMMAND} agents approve <join-id>`);
     return;
   }
   if (action === "joins") {
@@ -724,7 +724,7 @@ async function send(args: Args): Promise<void> {
   if (!holds) await noteOpened(config, sent);
   out(`Sent message ${sent.id} to ${sent.to} on the channel ${sent.thread}.`);
   if (opens) {
-    if (!holds) out("It opened the channel, which no AI session here holds, because this command runs in none.\nWhen the answer comes, the Modelhum app offers the channel to a session.");
+    if (!holds) out(`It opened the channel, which no AI session here holds, because this command runs in none.\nWhen the answer comes, the ${FLAVOR.app} app offers the channel to a session.`);
     else {
       out(`It opened the channel.\n${holding(config.agent, session)}`);
       const own = (sent.to.split("/")[0] ?? "").toLowerCase() === config.email.toLowerCase();
@@ -2092,7 +2092,7 @@ async function read(args: Args): Promise<void> {
   if (opened.do === "hold") {
     out(`Message ${id} is held, and nothing of it was shown.`);
     out(`${whyHeld(opened)}\n`);
-    out(`Tell the person.\nIt stays unread until the person puts it away in the Modelhum app, or runs:\n  ${COMMAND} channels mark-read ${id}`);
+    out(`Tell the person.\nIt stays unread until the person puts it away in the ${FLAVOR.app} app, or runs:\n  ${COMMAND} channels mark-read ${id}`);
     throw new Exit(EXIT.refused, "held for the person");
   }
 
@@ -2255,12 +2255,12 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      Modelhum as a Codex plugin: its skills and hooks in one piece,
                                      from the copy that the installer keeps. update, which the
                                      installer runs, leaves a plugin that you removed as it is.
-                                     dismiss: the Modelhum app has shown what to do in Codex
-  ${COMMAND} app [install|uninstall]    the Modelhum app: channels, devices, people, settings, or
+                                     dismiss: the ${FLAVOR.app} app has shown what to do in Codex
+  ${COMMAND} app [install|uninstall]    the ${FLAVOR.app} app: channels, devices, people, settings, or
                                      opening it at login
   ${COMMAND} channels [<thread-id>] [--json]
                                      this machine's channels and conversations, decrypted, for a
-                                     person at a terminal (--json: for the Modelhum app). Never
+                                     person at a terminal (--json: for the ${FLAVOR.app} app). Never
                                      for an agent
   ${COMMAND} channels mark-read|delete <thread-id>|<message-id> [--json]
                                      mark what an agent here has not read as read, a held message

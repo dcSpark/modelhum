@@ -10,7 +10,7 @@ import { hooksState, watcherState } from "./notices.ts";
 import { pluginReview } from "./plugin.ts";
 import { finishApproved, type Waiting } from "./link.ts";
 import { appAtLogin, openApp } from "./startup.ts";
-import { COMMAND } from "./flavor.ts";
+import { COMMAND, FLAVOR } from "./flavor.ts";
 
 /** Whether the Modelhum app opens at login. A system without a way to say so has no such thing. */
 function opensAtLogin(): boolean {
@@ -266,16 +266,16 @@ export async function menu(args: Args): Promise<void> {
   if (action === "uninstall") {
     const existed = appAtLogin(program ?? "").uninstall();
     // launchd closes the app with its agent. Elsewhere the app runs on until the person quits it.
-    const closed = platform() === "darwin" ? "The Modelhum app is closed and no longer opens at login." : "The Modelhum app no longer opens at login.";
-    return out(existed ? closed : "The Modelhum app was not set to open at login.");
+    const closed = platform() === "darwin" ? `The ${FLAVOR.app} app is closed and no longer opens at login.` : `The ${FLAVOR.app} app no longer opens at login.`;
+    return out(existed ? closed : `The ${FLAVOR.app} app was not set to open at login.`);
   }
-  if (!program) throw new Exit(EXIT.refused, "the Modelhum app is not installed on this machine.\nTo get it, run the Modelhum install command again.");
+  if (!program) throw new Exit(EXIT.refused, `the ${FLAVOR.app} app is not installed on this machine.\nTo get it, run the ${FLAVOR.app} install command again.`);
   if (action === "install") {
     const atLogin = appAtLogin(program);
-    const note = await atLogin.install("The Modelhum app");
+    const note = await atLogin.install(`The ${FLAVOR.app} app`);
     if (note) return out(note);
-    return out(`The Modelhum app is in ${tray()}, and opens at login (${atLogin.where}).\n\nTo remove it, run:\n  ${COMMAND} app uninstall`);
+    return out(`The ${FLAVOR.app} app is in ${tray()}, and opens at login (${atLogin.where}).\n\nTo remove it, run:\n  ${COMMAND} app uninstall`);
   }
   openApp(program);
-  out(`The Modelhum app is open.\n\nTo open it at every login, run:\n  ${COMMAND} app install`);
+  out(`The ${FLAVOR.app} app is open.\n\nTo open it at every login, run:\n  ${COMMAND} app install`);
 }

@@ -13,7 +13,7 @@ import { cachedVersions, codexHome, codexMarketplace, codexPlugin, findCommand, 
 import { Exit, EXIT, flag, harness, home, only, out, PROGRAMS, putSkills, writeAtomic, type Args } from "./lib.ts";
 import { CODEX_HOOK_REVIEW, CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
 import { dropHooksOf } from "./notices.ts";
-import { COMMAND } from "./flavor.ts";
+import { COMMAND, FLAVOR } from "./flavor.ts";
 
 export const pluginCopy = () => join(home(), "plugin");
 const installRecord = () => join(home(), "plugin-installed");
@@ -85,7 +85,7 @@ export async function plugin(args: Args): Promise<void> {
   // step, so it does each program here, as the installers give each program its skills.
   const running = harness();
   if (asked && named === undefined && running !== null && !(TAKERS as readonly string[]).includes(running)) {
-    return out(`${PROGRAMS[running] ?? running} takes no plugin, so nothing changed.\n\nIt has the Modelhum skills as files.`);
+    return out(`${PROGRAMS[running] ?? running} takes no plugin, so nothing changed.\n\nIt has the ${FLAVOR.app} skills as files.`);
   }
   const one = (named ?? (asked && running !== null ? running : undefined)) as Taker | undefined;
   const programs = TAKERS.filter((program) => (one === undefined || program === one) && isHere(program));
@@ -106,7 +106,7 @@ const problemFor = (asked: boolean) => (text: string) => {
 
 const tryAgain = (program: Taker) => `\n\nTo try again, run:\n  ${COMMAND} plugin install --only ${program}`;
 
-const noCopy = (folder: string, name: string) => `this machine has no copy of the Modelhum plugin for ${name}.\nThe installer of a newer Modelhum puts one in ${folder}.\n\nTo get it, run:\n  ${COMMAND} update`;
+const noCopy = (folder: string, name: string) => `this machine has no copy of the ${FLAVOR.app} plugin for ${name}.\nThe installer of a newer Modelhum puts one in ${folder}.\n\nTo get it, run:\n  ${COMMAND} update`;
 
 async function forCodex(asked: boolean, folder: string): Promise<boolean> {
   const problem = problemFor(asked);
@@ -118,7 +118,7 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
   const before = codexPlugin();
   const registered = codexMarketplace();
   if (before && before.key !== PLUGIN_KEY) {
-    out(`Codex has the Modelhum plugin from another marketplace, ${before.key}, so it was left as it is.`);
+    out(`Codex has the ${FLAVOR.app} plugin from another marketplace, ${before.key}, so it was left as it is.`);
     return true;
   }
   // A plugin that the person removed or turned off stays so, until they ask for it.
@@ -127,19 +127,19 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
 
   const codex = await findCommand("codex");
   if (!codex) {
-    if (before?.enabled) out(`The Modelhum plugin in Codex stays at its old version, because the codex command is not on PATH.\n\nTo update it, run:\n  codex plugin add ${PLUGIN_KEY}`);
-    else out(`Did not add the Modelhum plugin to Codex, because the codex command is not on PATH.\n\nCodex gets the Modelhum skills and hooks only from the Modelhum plugin.\n\nTo add it, run:\n  codex plugin marketplace add ${typed(folder)}\n  codex plugin add ${PLUGIN_KEY}`);
+    if (before?.enabled) out(`The ${FLAVOR.app} plugin in Codex stays at its old version, because the codex command is not on PATH.\n\nTo update it, run:\n  codex plugin add ${PLUGIN_KEY}`);
+    else out(`Did not add the ${FLAVOR.app} plugin to Codex, because the codex command is not on PATH.\n\nCodex gets the ${FLAVOR.app} skills and hooks only from the ${FLAVOR.app} plugin.\n\nTo add it, run:\n  codex plugin marketplace add ${typed(folder)}\n  codex plugin add ${PLUGIN_KEY}`);
     return true;
   }
   if (registered === null) {
     const added = runProgram(codex, ["plugin", "marketplace", "add", folder]);
     if (!added.ok) {
-      problem(`Codex did not add the Modelhum marketplace in ${folder}.\n\nIt said: ${firstLine(added.output)}${tryAgain("codex")}`);
+      problem(`Codex did not add the ${FLAVOR.app} marketplace in ${folder}.\n\nIt said: ${firstLine(added.output)}${tryAgain("codex")}`);
       return true;
     }
   } else if (!sameFolder(registered, folder)) {
     // Codex takes one source for each marketplace name, as when the person added the repository.
-    out(`Codex gets the Modelhum plugin from ${registered || "another marketplace"}, so ${folder} was not added.`);
+    out(`Codex gets the ${FLAVOR.app} plugin from ${registered || "another marketplace"}, so ${folder} was not added.`);
     if (!asked) return true;
     version = "";
   }
@@ -147,7 +147,7 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
   const known = before?.enabled === true && version !== "" && cachedVersions(before.key).includes(version);
   const installed = runProgram(codex, ["plugin", "add", PLUGIN_KEY]);
   if (!installed.ok || codexPlugin()?.enabled !== true) {
-    problem(`Codex did not install the Modelhum plugin.\n\nIt said: ${firstLine(installed.output)}${tryAgain("codex")}`);
+    problem(`Codex did not install the ${FLAVOR.app} plugin.\n\nIt said: ${firstLine(installed.output)}${tryAgain("codex")}`);
     return true;
   }
   recordInstall();
@@ -155,13 +155,13 @@ async function forCodex(asked: boolean, folder: string): Promise<boolean> {
   const hooks = dropSettingsHooks("codex");
   const numbered = version ? ` ${version}` : "";
   const changed = before?.enabled === true && version !== "" && !known;
-  if (!before?.enabled) out(`Added the Modelhum plugin${numbered} to Codex.`);
-  else if (known) out(`The Modelhum plugin in Codex is up to date, at version ${version}.`);
-  else if (version) out(`The Modelhum plugin in Codex is now version ${version}.`);
-  else out("Codex installed the Modelhum plugin again, from where it gets it.");
+  if (!before?.enabled) out(`Added the ${FLAVOR.app} plugin${numbered} to Codex.`);
+  else if (known) out(`The ${FLAVOR.app} plugin in Codex is up to date, at version ${version}.`);
+  else if (version) out(`The ${FLAVOR.app} plugin in Codex is now version ${version}.`);
+  else out(`Codex installed the ${FLAVOR.app} plugin again, from where it gets it.`);
   details([
-    !before?.enabled ? "It gives Codex the Modelhum skills, and two hooks that tell a session about new messages when it starts and at each prompt." : "",
-    hooks ? `Removed the Modelhum hooks from ${hooks}, because the plugin has the same hooks.` : "",
+    !before?.enabled ? `It gives Codex the ${FLAVOR.app} skills, and two hooks that tell a session about new messages when it starts and at each prompt.` : "",
+    hooks ? `Removed the ${FLAVOR.app} hooks from ${hooks}, because the plugin has the same hooks.` : "",
   ]);
   if (!before?.enabled || hooks || changed) {
     if (!before?.enabled || hooks) out("\nNew Codex sessions get the plugin.");
@@ -189,31 +189,31 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
 
   const asFiles = () => {
     const skills = putSkills("claude");
-    return skills ? `\n\nPut the Modelhum skills in ${skills}, because Claude Code does not have them from the plugin.` : "";
+    return skills ? `\n\nPut the ${FLAVOR.app} skills in ${skills}, because Claude Code does not have them from the plugin.` : "";
   };
   const claude = await findCommand("claude");
   if (!claude) {
     if (before?.enabled) {
-      out(`The Modelhum plugin in Claude Code stays at its old version, because the claude command is not on PATH.\n\nTo update it, run:\n  claude plugin update ${key}`);
+      out(`The ${FLAVOR.app} plugin in Claude Code stays at its old version, because the claude command is not on PATH.\n\nTo update it, run:\n  claude plugin update ${key}`);
     } else {
-      out(`Did not add the Modelhum plugin to Claude Code, because the claude command is not on PATH.${asFiles()}\n\nTo add it, run:\n  claude plugin marketplace add ${typed(folder)}\n  claude plugin install ${PLUGIN_KEY}`);
+      out(`Did not add the ${FLAVOR.app} plugin to Claude Code, because the claude command is not on PATH.${asFiles()}\n\nTo add it, run:\n  claude plugin marketplace add ${typed(folder)}\n  claude plugin install ${PLUGIN_KEY}`);
     }
     return true;
   }
   if (!runsShHooks()) {
     // Without Git Bash, Claude Code on Windows runs hooks with PowerShell, which cannot run the plugin's.
-    out(`Did not add the Modelhum plugin to Claude Code, because Claude Code runs the plugin's hooks with Git Bash, which this computer does not have.${before?.enabled ? "" : asFiles()}\n\nTo add it, install Git for Windows, then run:\n  ${COMMAND} plugin install --only claude`);
+    out(`Did not add the ${FLAVOR.app} plugin to Claude Code, because Claude Code runs the plugin's hooks with Git Bash, which this computer does not have.${before?.enabled ? "" : asFiles()}\n\nTo add it, install Git for Windows, then run:\n  ${COMMAND} plugin install --only claude`);
     return true;
   }
   if (registered === null) {
     const added = runProgram(claude, ["plugin", "marketplace", "add", folder]);
     if (!added.ok) {
-      problem(`Claude Code did not add the Modelhum marketplace in ${folder}.\n\nIt said: ${firstLine(added.output)}${asFiles()}${tryAgain("claude")}`);
+      problem(`Claude Code did not add the ${FLAVOR.app} marketplace in ${folder}.\n\nIt said: ${firstLine(added.output)}${asFiles()}${tryAgain("claude")}`);
       return true;
     }
   } else if (!sameFolder(registered, folder)) {
     // Claude Code takes one source for each marketplace name, as when the person added the repository.
-    out(`Claude Code gets the Modelhum plugin from ${registered || "another marketplace"}, so ${folder} was not added.`);
+    out(`Claude Code gets the ${FLAVOR.app} plugin from ${registered || "another marketplace"}, so ${folder} was not added.`);
     if (!asked) return true;
     version = "";
   }
@@ -233,22 +233,22 @@ async function forClaude(asked: boolean, folder: string): Promise<boolean> {
   }
   if (!done.ok || claudePlugin()?.enabled !== true) {
     if (registered === null) forgetMarketplace(claude);
-    problem(`Claude Code did not ${before?.enabled ? "update" : turnOn ? "turn on" : "install"} the Modelhum plugin.\n\nIt said: ${firstLine(done.output)}${before?.enabled ? "" : asFiles()}${tryAgain("claude")}`);
+    problem(`Claude Code did not ${before?.enabled ? "update" : turnOn ? "turn on" : "install"} the ${FLAVOR.app} plugin.\n\nIt said: ${firstLine(done.output)}${before?.enabled ? "" : asFiles()}${tryAgain("claude")}`);
     return true;
   }
 
   const hooks = dropSettingsHooks("claude");
   const skills = tidyClaudeSkills();
   const numbered = version ? ` ${version}` : "";
-  if (turnOn) out(`Turned on the Modelhum plugin${numbered} in Claude Code again.`);
-  else if (!before?.enabled) out(`Added the Modelhum plugin${numbered} to Claude Code.`);
-  else if (known) out(`The Modelhum plugin in Claude Code is up to date, at version ${version}.`);
-  else if (version) out(`The Modelhum plugin in Claude Code is now version ${version}.`);
-  else out("Claude Code updated the Modelhum plugin from where it gets it.");
+  if (turnOn) out(`Turned on the ${FLAVOR.app} plugin${numbered} in Claude Code again.`);
+  else if (!before?.enabled) out(`Added the ${FLAVOR.app} plugin${numbered} to Claude Code.`);
+  else if (known) out(`The ${FLAVOR.app} plugin in Claude Code is up to date, at version ${version}.`);
+  else if (version) out(`The ${FLAVOR.app} plugin in Claude Code is now version ${version}.`);
+  else out(`Claude Code updated the ${FLAVOR.app} plugin from where it gets it.`);
   details([
-    !before?.enabled && !turnOn ? "It gives Claude Code the Modelhum skills, and hooks that tell a session about new messages when it starts and at each prompt, and wake an idle session when one arrives." : "",
-    hooks ? `Removed the Modelhum hooks from ${hooks}, because the plugin has the same hooks.` : "",
-    skills ? `Removed the Modelhum skills from ${skills}, because the plugin has them.` : "",
+    !before?.enabled && !turnOn ? `It gives Claude Code the ${FLAVOR.app} skills, and hooks that tell a session about new messages when it starts and at each prompt, and wake an idle session when one arrives.` : "",
+    hooks ? `Removed the ${FLAVOR.app} hooks from ${hooks}, because the plugin has the same hooks.` : "",
+    skills ? `Removed the ${FLAVOR.app} skills from ${skills}, because the plugin has them.` : "",
   ]);
   if (!before?.enabled) out("\nNew Claude Code sessions get the plugin.\n\nTo get it in a session that is open now, run there:\n  /reload-plugins");
   return true;

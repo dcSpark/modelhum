@@ -85,7 +85,7 @@ import { membershipHash, validateEventStreamOrder, verifyInviteGrant, verifyRoom
 import { INVISIBLE } from "./scan.ts";
 import { isSealedV5, openRoomMessage, SealError, type MessageKind } from "./seal.ts";
 import { sessionName, shortFolder } from "./sessions.ts";
-import { COMMAND } from "./flavor.ts";
+import { COMMAND, FLAVOR } from "./flavor.ts";
 
 const PREVIEW_CHARS = 160;
 
@@ -613,7 +613,7 @@ export async function conversations(args: Args): Promise<void> {
     if (markedBy() !== null || harness() !== null) {
       throw new Exit(
         EXIT.refused,
-        `an AI cannot run ${COMMAND} channels ${action}.\nOnly the person puts away unread or held messages, in the Modelhum app or in a terminal.`,
+        `an AI cannot run ${COMMAND} channels ${action}.\nOnly the person puts away unread or held messages, in the ${FLAVOR.app} app or in a terminal.`,
       );
     }
     return putAway(action, extra[0], json);

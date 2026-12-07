@@ -965,26 +965,26 @@ export async function notices(args: Args): Promise<void> {
   if (action === "off") {
     const byPlugin = present.filter((target) => target.plugin() !== null);
     if (byPlugin.length === present.length) {
-      for (const target of byPlugin) if (dropHooks(target)) out(`Removed the Modelhum hooks from ${target.file}.`);
+      for (const target of byPlugin) if (dropHooks(target)) out(`Removed the ${FLAVOR.app} hooks from ${target.file}.`);
       const [first] = byPlugin;
       throw new Exit(
         EXIT.refused,
-        `${first!.name}'s notices come from the Modelhum plugin ${first!.plugin()}, so they stay on.\n\nTo turn them off, turn off the Modelhum plugin in ${first!.name}.\nThat also takes away its Modelhum skills.`,
+        `${first!.name}'s notices come from the ${FLAVOR.app} plugin ${first!.plugin()}, so they stay on.\n\nTo turn them off, turn off the ${FLAVOR.app} plugin in ${first!.name}.\nThat also takes away its ${FLAVOR.app} skills.`,
       );
     }
     for (const target of present) {
       const plugin = target.plugin();
       if (plugin) {
         const dropped = dropHooks(target);
-        out(`${target.name}: notices stay on, because the plugin ${plugin} has the Modelhum hooks.`);
-        if (dropped) out(`Removed the Modelhum hooks from ${target.file}.`);
-        out(`\nTo turn them off, turn off the Modelhum plugin in ${target.name}.\nThat also takes away its Modelhum skills.\n`);
+        out(`${target.name}: notices stay on, because the plugin ${plugin} has the ${FLAVOR.app} hooks.`);
+        if (dropped) out(`Removed the ${FLAVOR.app} hooks from ${target.file}.`);
+        out(`\nTo turn them off, turn off the ${FLAVOR.app} plugin in ${target.name}.\nThat also takes away its ${FLAVOR.app} skills.\n`);
         continue;
       }
       const { doc, existed } = readHookFile(target.file);
       if (!existed) continue;
       writeHookFile(target.file, doc, withoutOurs(hookMapOf(doc)), existed);
-      out(`${target.name}: notices are off.\nRemoved the Modelhum hooks from ${target.file}.`);
+      out(`${target.name}: notices are off.\nRemoved the ${FLAVOR.app} hooks from ${target.file}.`);
     }
     if (!targets().some((t) => existsSync(t.dir) && (ours(t).length > 0 || t.plugin() !== null)) && stopService()) out("Stopped the watcher, because no sessions need it now.");
     return;
@@ -997,8 +997,8 @@ export async function notices(args: Args): Promise<void> {
       const dropped = dropHooks(target);
       const skills = target.tidySkills();
       out(`${target.name}: notices come from the plugin ${plugin}.`);
-      if (dropped) out(`Removed the Modelhum hooks from ${target.file}, because the plugin has the same hooks.`);
-      if (skills) out(`Removed the Modelhum skills from ${skills}, because the plugin has them.`);
+      if (dropped) out(`Removed the ${FLAVOR.app} hooks from ${target.file}, because the plugin has the same hooks.`);
+      if (skills) out(`Removed the ${FLAVOR.app} skills from ${skills}, because the plugin has them.`);
       out("Sessions hear about new messages when they start and at each prompt.");
       // Claude Code runs a plugin's hooks as soon as the plugin is on. Codex asks the person first.
       out(target.canWake ? "An idle session wakes when a message arrives.\n" : `\n${CODEX_HOOK_REVIEW_CLI}\n`);
@@ -1011,7 +1011,7 @@ export async function notices(args: Args): Promise<void> {
     out(target.canWake ? "An idle session wakes when a message arrives.\n" : `\n${CODEX_HOOK_REVIEW_CLI}\n`);
     // Where the installer left the plugin, it can take the place of these hooks and of the skills.
     if (existsSync(join(home(), "plugin", ...target.marketplaceInCopy))) {
-      out(`To get these hooks and the Modelhum skills as one ${target.name} plugin instead, run:\n  ${COMMAND} plugin install --only ${target.harness}\n`);
+      out(`To get these hooks and the ${FLAVOR.app} skills as one ${target.name} plugin instead, run:\n  ${COMMAND} plugin install --only ${target.harness}\n`);
     }
   }
   out("New sessions get notices.\nSessions that are open now keep their old settings.\n");

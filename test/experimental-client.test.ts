@@ -132,7 +132,7 @@ test("notices on writes hooks that run modelhum-experimental.ts into Claude Code
     "the join and the message",
   );
 
-  assert.match(await cy.ok(["notices", "off"]), new RegExp(`^Claude Code: notices are off\\.\\nRemoved the Modelhum hooks from ${claudeFile}\\.\\n`));
+  assert.match(await cy.ok(["notices", "off"]), new RegExp(`^Claude Code: notices are off\\.\\nRemoved the Modelhum Experimental hooks from ${claudeFile}\\.\\n`));
   assert.deepEqual(JSON.parse(readFileSync(claudeFile, "utf8")), { model: "some-model" });
 });
 

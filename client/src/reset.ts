@@ -24,7 +24,7 @@ import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { api, Exit, EXIT, flag, home, loadStored, locked, only, out, RelayError, type Args, type Stored } from "./lib.ts";
 import { serviceInstalled, stopService } from "./notices.ts";
-import { COMMAND } from "./flavor.ts";
+import { COMMAND, FLAVOR } from "./flavor.ts";
 
 /**
  * What setting this machine up left in the state folder. The rest is the installer's: the
@@ -33,7 +33,7 @@ import { COMMAND } from "./flavor.ts";
  */
 const SETUP_STATE = ["config.json", "keys.json", "channels.json", "channels.lock", "opened.json", "opened.lock", "room-watermarks.json", "room-watermarks.lock", "link.json", "invites.json", "answered.json", "join.json", "watch.json", "relay-check.json", "active-session", "sessions", "deleted.json", "deleted.lock"];
 
-const WHAT = `${COMMAND} reset removes this machine's device and its agents from the relay.\nThis machine then forgets its agents, keys and channels.\nThe client and the Modelhum app stay.`;
+const WHAT = `${COMMAND} reset removes this machine's device and its agents from the relay.\nThis machine then forgets its agents, keys and channels.\nThe client and the ${FLAVOR.app} app stay.`;
 
 type Removal = { relay: "removed" | "gone" | "kept"; devices: string[]; kept: string | null };
 
@@ -60,7 +60,7 @@ async function keptForThePerson(stored: Stored, devices: string[]): Promise<Remo
   return {
     relay: "kept",
     devices,
-    kept: `The relay still has the ${devices.length === 1 ? "device" : "devices"} ${named}.\nTo remove ${devices.length === 1 ? "it" : "them"}, sign in to the Modelhum app as ${stored.email} and open My Devices.`,
+    kept: `The relay still has the ${devices.length === 1 ? "device" : "devices"} ${named}.\nTo remove ${devices.length === 1 ? "it" : "them"}, sign in to the ${FLAVOR.app} app as ${stored.email} and open My Devices.`,
   };
 }
 

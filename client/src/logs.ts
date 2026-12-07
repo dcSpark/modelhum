@@ -107,7 +107,7 @@ function report(): string {
     `analytics: ${{ off: "off", sends: "on", "no-address": "on, but this build sends nothing" }[analyticsState(home())]}`,
     `Sentry address: ${sentryAddress().said}`,
     "",
-    "## Modelhum app processes",
+    `## ${FLAVOR.app} app processes`,
     ...appProcesses(),
     "",
     "## app-state.json (what the app last knew)",

@@ -3,7 +3,7 @@ import { createInterface } from "node:readline/promises";
 import { atTerminal } from "./channels.ts";
 import { Exit, EXIT, home, only, out, writeAtomic, type Args } from "./lib.ts";
 import { analyticsFile, analyticsState, sentryAddress, type Analytics } from "./telemetry.ts";
-import { COMMAND } from "./flavor.ts";
+import { COMMAND, FLAVOR } from "./flavor.ts";
 
 const SAID: Record<Analytics, string> = {
   sends:
@@ -19,7 +19,7 @@ export function analytics(args: Args): void {
   only(args, []);
   const [word, ...extra] = args.positional;
   if (extra.length > 0 || (word !== undefined && word !== "on" && word !== "off")) throw new Exit(EXIT.usage, `usage: ${COMMAND} analytics [on|off]`);
-  if (word === "on" && !atTerminal()) throw new Exit(EXIT.refused, "an AI cannot turn analytics on.\nOnly the person can turn it on, in the Modelhum app or in a terminal.");
+  if (word === "on" && !atTerminal()) throw new Exit(EXIT.refused, `an AI cannot turn analytics on.\nOnly the person can turn it on, in the ${FLAVOR.app} app or in a terminal.`);
   if (word !== undefined) chooseAnalytics(word === "on");
   out(SAID[analyticsState(home())]);
 }

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { Exit, EXIT, harness, only, out, VERSION, type Args } from "./lib.ts";
 import { selfCommand } from "./notices.ts";
-import { COMMAND } from "./flavor.ts";
+import { COMMAND, FLAVOR } from "./flavor.ts";
 
 /**
  * modelhum mcp: an MCP server on stdin and stdout, one JSON-RPC message on each line
@@ -145,7 +145,7 @@ const TOOLS: Tool[] = [
     },
     ({ action, only }) => ["notices", action, ...valueIf(only, "only")],
   ),
-  tool("open_at_login", "Whether the Modelhum app opens at login.", { action: { type: "string", description: "on or off.", enum: ["on", "off"] } }, ({ action }) => ["app", action === "on" ? "install" : "uninstall"]),
+  tool("open_at_login", `Whether the ${FLAVOR.app} app opens at login.`, { action: { type: "string", description: "on or off.", enum: ["on", "off"] } }, ({ action }) => ["app", action === "on" ? "install" : "uninstall"]),
   tool(
     "analytics",
     "Whether Modelhum sends error reports, timings and log lines from this computer to its makers. Without action, it says which. Only the person turns it on.",

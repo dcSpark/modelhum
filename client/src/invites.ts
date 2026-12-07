@@ -21,7 +21,7 @@ import { approvable, checkApproval, fingerprint, inviteId, listedAgents, pinsOf,
 import { updatePins } from "./keys.ts";
 import { AGENT_NAME, api, enroll, Exit, EXIT, home, identities, identity, locked, newMachineId, NEXT, out, RelayError, throughOutages, who, whoAmI, writeAtomic, type Config, type Machine } from "./lib.ts";
 import { atOf, isKey, isPublicKeys, keyCode, newAgentKeys, publicKeysOf, type AgentKeys } from "./seal.ts";
-import { COMMAND } from "./flavor.ts";
+import { COMMAND, FLAVOR } from "./flavor.ts";
 
 // ---- invites.json, on the machine that makes invites ---------------------------------------
 
@@ -277,7 +277,7 @@ const numbered = (name: string, n: number) => (n === 1 ? name : `${name.slice(0,
 /** The request that this computer makes, as join.json holds it. */
 const requestFor = (p: Pending): JoinRequest => requestOf({ secret: "", fingerprint: p.fingerprint, invite: p.invite }, p, publicKeysOf(p.keys));
 
-const NEW_LINE = `Ask the person for a new line.\nThey make one in the Modelhum app under Add an AI, or on a machine that is set up with:\n  ${COMMAND} agents invite`;
+const NEW_LINE = `Ask the person for a new line.\nThey make one in the ${FLAVOR.app} app under Add an AI, or on a machine that is set up with:\n  ${COMMAND} agents invite`;
 
 /** Asks the relay to join with the line, as the device asked for, or, for a name that the computer gave and another machine has, that name with -2, -3 and so on (rule A-15). */
 async function ask(p: Pending, line: Line, chosen: boolean): Promise<Pending> {
@@ -310,9 +310,9 @@ async function ask(p: Pending, line: Line, chosen: boolean): Promise<Pending> {
           );
         }
         case "join_waiting":
-          throw new Exit(EXIT.refused, "another computer already asked to join with this line, and waits for the person.\n\nTell the person.\nIf that computer is not theirs, they decline it in the Modelhum app.\nThen this computer can ask.");
+          throw new Exit(EXIT.refused, `another computer already asked to join with this line, and waits for the person.\n\nTell the person.\nIf that computer is not theirs, they decline it in the ${FLAVOR.app} app.\nThen this computer can ask.`);
         case "too_many_agents":
-          throw new Exit(EXIT.refused, `the person's account already has as many agents as it can have.\n\nTell the person.\nThey remove one in the Modelhum app, or on a machine that is set up with:\n  ${COMMAND} agents remove <agent>\nThen run this again.`);
+          throw new Exit(EXIT.refused, `the person's account already has as many agents as it can have.\n\nTell the person.\nThey remove one in the ${FLAVOR.app} app, or on a machine that is set up with:\n  ${COMMAND} agents remove <agent>\nThen run this again.`);
         default:
           throw e;
       }
@@ -361,7 +361,7 @@ export async function joinWithLine(relay: string, line: Line, asked: Asked, wait
     first = null;
     p = await ask(p, line, asked.chosen);
   }
-  out(`Asked ${p.email} to approve this computer, ${p.device}, as ${p.agent}.\nThey approve it in the Modelhum app on the computer that made the line.\n\nWaiting for the person to approve...`);
+  out(`Asked ${p.email} to approve this computer, ${p.device}, as ${p.agent}.\nThey approve it in the ${FLAVOR.app} app on the computer that made the line.\n\nWaiting for the person to approve...`);
   const until = Date.now() + wait * 1000;
   const joining = p;
   const keepWaiting = throughOutages<Poll>({ state: "waiting" });
@@ -380,7 +380,7 @@ export async function joinWithLine(relay: string, line: Line, asked: Asked, wait
     if (Date.now() >= until) {
       throw new Exit(
         EXIT.refused,
-        `nobody approved this computer within ${wait} seconds.\nThe request still waits.\n\nThe person approves it on the computer that made the line, in the Modelhum app or with ${COMMAND} agents approve.\nThen run the same line again, and it finishes the setup.`,
+        `nobody approved this computer within ${wait} seconds.\nThe request still waits.\n\nThe person approves it on the computer that made the line, in the ${FLAVOR.app} app or with ${COMMAND} agents approve.\nThen run the same line again, and it finishes the setup.`,
       );
     }
     await sleep(Math.min(POLL_MS, Math.max(0, until - Date.now())));
@@ -395,7 +395,7 @@ async function finish(p: Pending, answer: unknown): Promise<void> {
     throw new Exit(
       EXIT.refused,
       `the approval did not come from the machine that made the line.\nIts ${checked.why} does not hold.\nNothing was saved on this computer.\n\n` +
-        `Tell the person.\nThe relay may have added this computer as the device ${p.device}.\nThey remove it in the Modelhum app, or on a machine that is set up with:\n  ${COMMAND} devices remove ${p.device}`,
+        `Tell the person.\nThe relay may have added this computer as the device ${p.device}.\nThey remove it in the ${FLAVOR.app} app, or on a machine that is set up with:\n  ${COMMAND} devices remove ${p.device}`,
     );
   }
   // What the statement lists, as it lists it, and nothing that only the relay said (rule P-20).

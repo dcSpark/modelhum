@@ -319,8 +319,9 @@ test("both flavors' plugins on one computer: each client adds its own under its 
 
   for (const flavor of ["production", "experimental"] as const) {
     const said = client(flavor, ["plugin", "install"]);
-    assert.ok(said.startsWith(`Added the Modelhum plugin ${version} to Claude Code.\n`), said);
-    assert.ok(said.includes(`\nAdded the Modelhum plugin ${version} to Codex.\n`), said);
+    const { app } = flavorNamed(flavor);
+    assert.ok(said.startsWith(`Added the ${app} plugin ${version} to Claude Code.\n`), said);
+    assert.ok(said.includes(`\nAdded the ${app} plugin ${version} to Codex.\n`), said);
   }
   const both = state();
   assert.deepEqual(both, { production: placed("production", version), experimental: placed("experimental", version), keys: [KEYS.experimental, KEYS.production] });
@@ -328,7 +329,7 @@ test("both flavors' plugins on one computer: each client adds its own under its 
   assert.deepEqual(calls(".codex"), [`plugin marketplace add ${folders.production}`, `plugin add ${KEYS.production}`, `plugin marketplace add ${folders.experimental}`, `plugin add ${KEYS.experimental}`]);
 
   place("experimental", "9.9.9");
-  assert.match(client("experimental", ["plugin", "update"]), /^The Modelhum plugin in Claude Code is now version 9\.9\.9\.\n\nThe Modelhum plugin in Codex is now version 9\.9\.9\.\n/);
+  assert.match(client("experimental", ["plugin", "update"]), /^The Modelhum Experimental plugin in Claude Code is now version 9\.9\.9\.\n\nThe Modelhum Experimental plugin in Codex is now version 9\.9\.9\.\n/);
   const updated = state();
   assert.deepEqual(updated, { ...both, experimental: placed("experimental", "9.9.9") }, "production's plugin is as it was");
   assert.deepEqual(calls(".claude").slice(4), [`plugin update ${KEYS.experimental} --scope user`]);
