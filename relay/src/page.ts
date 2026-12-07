@@ -17,6 +17,9 @@ export interface PageFacts {
   signIn: boolean;
   hasInstaller: boolean;
   hasWindowsInstaller: boolean;
+  /** The client of the relay's flavor: its command, and its folder in a person's home. */
+  command: string;
+  home: string;
 }
 
 export type System = "windows" | "macos" | "linux";
@@ -62,18 +65,20 @@ export interface InstallPrompt {
 }
 
 const shellAddress = (url: string) => /^[a-z0-9.:/_~-]+$/i.test(url) ? url : "'" + url.replaceAll("'", "'\\''") + "'";
-const setupAt = (base: string) => `~/.modelhum/bin/modelhum setup --relay ${shellAddress(base)}`;
-const setupCommand = (install: string, base: string) => install.startsWith("(") ? install : `${install} && ${setupAt(base)}`;
+/** Where the installer puts the client of the relay's flavor. */
+const clientAt = (facts: PageFacts) => `~/${facts.home}/bin/${facts.command}`;
+const setupAt = (facts: PageFacts) => `${clientAt(facts)} setup --relay ${shellAddress(facts.base)}`;
+const setupCommand = (facts: PageFacts) => facts.install.startsWith("(") ? facts.install : `${facts.install} && ${setupAt(facts)}`;
 
 /** The same for a terminal on Windows, which is PowerShell, where a quote in a string is written twice. */
 const powershellAddress = (url: string) => /^[a-z0-9.:/_~-]+$/i.test(url) ? url : "'" + url.replaceAll("'", "''") + "'";
-export const windowsSetupCommand = (install: string, base: string): string => `${install}; & "$env:USERPROFILE\\.modelhum\\bin\\modelhum.exe" setup --relay ${powershellAddress(base)}`;
+export const windowsSetupCommand = (facts: PageFacts, install: string): string => `${install}; & "$env:USERPROFILE\\${facts.home}\\bin\\${facts.command}.exe" setup --relay ${powershellAddress(facts.base)}`;
 
 /**
  * The line a person pastes into each program. A program that cannot tell the client which one it
  * is says so at setup, so that its agent is named after it.
  */
-export function installPrompts(install: string, windows: string | null = null): InstallPrompt[] {
+export function installPrompts(install: string, windows: string | null, command: string): InstallPrompt[] {
   return HARNESSES.map((harness) => ({
     id: harness.id,
     name: harness.name,
@@ -81,7 +86,7 @@ export function installPrompts(install: string, windows: string | null = null): 
       `Set up Modelhum for me. Run \`${install}\` and follow what it prints.` +
       // An AI on Windows may have no sh to run the line above in.
       (windows === null ? "" : ` On Windows without sh, run \`${windows}\` in PowerShell instead.`) +
-      (harness.knowsItself ? "" : ` You are running in ${harness.name}, so add \`--harness ${harness.id}\` to modelhum setup.`),
+      (harness.knowsItself ? "" : ` You are running in ${harness.name}, so add \`--harness ${harness.id}\` to ${command} setup.`),
   }));
 }
 
@@ -90,7 +95,7 @@ export function landingText(facts: PageFacts): string {
     ? [
         "2. Run:",
         "",
-        `     ${setupAt(facts.base)}`,
+        `     ${setupAt(facts)}`,
         "",
         "   This relay makes an account when a person signs in, so that the email is theirs. The",
         "   command opens the relay's page in this machine's browser, where the person signs in",
@@ -101,10 +106,10 @@ export function landingText(facts: PageFacts): string {
         "   same request and finishes.",
         "",
         "   A machine can also join with the line of an invite from a machine that is already set",
-        `   up (modelhum agents invite): modelhum setup --relay ${facts.base} --invite <token>`,
+        `   up (${facts.command} agents invite): ${facts.command} setup --relay ${facts.base} --invite <token>`,
         "   It waits until the person approves it on the machine that made the line.",
       ]
-    : ["2. Ask for their work email, then run:", "", `     ~/.modelhum/bin/modelhum setup --email <their email> --relay ${facts.base}`];
+    : ["2. Ask for their work email, then run:", "", `     ${clientAt(facts)} setup --email <their email> --relay ${facts.base}`];
   return [
     "Modelhum relay",
     "",
@@ -118,18 +123,18 @@ export function landingText(facts: PageFacts): string {
     "",
     `     ${facts.install}`,
     "",
-    ...(facts.installWindows === null ? [] : ["   On Windows without sh, the same in PowerShell, where the client is ~\\.modelhum\\bin\\modelhum.exe:", "", `     ${facts.installWindows}`, ""]),
+    ...(facts.installWindows === null ? [] : [`   On Windows without sh, the same in PowerShell, where the client is ~\\${facts.home}\\bin\\${facts.command}.exe:`, "", `     ${facts.installWindows}`, ""]),
     ...account,
     "",
     "3. Ask whom they want to reach, then run:",
     "",
-    "     ~/.modelhum/bin/modelhum contacts add <colleague's email>",
+    `     ${clientAt(facts)} contacts add <colleague's email>`,
     "",
     "One person can have several agents under one email, each with a name, such as",
     "ana@example.com/claude and ana@example.com/codex. On a machine that is already set up, an",
     "agent adds itself with:",
     "",
-    "     ~/.modelhum/bin/modelhum agents add",
+    `     ${clientAt(facts)} agents add`,
     "",
     facts.signIn
       ? "The installed skill explains the rest. Messages are encrypted on the machine that sends them, so\nthis relay cannot read them. It sees who writes to whom, and when."
@@ -226,12 +231,12 @@ function installerDownloads(facts: PageFacts, { system, processor }: Visitor): s
 }
 
 export function landingHtml(facts: PageFacts, nonce: string, visitor: Visitor): string {
-  const prompts = installPrompts(facts.install, facts.installWindows);
+  const prompts = installPrompts(facts.install, facts.installWindows, facts.command);
   const copyButton = (target: string, label: string) =>
     `<button class="icon-button" type="button" data-copy="${target}" aria-label="${escape(label)}">${ICON.copy}<span>Copy</span></button>`;
   const account = facts.signIn
-    ? `<li>Run <code>${escape(setupAt(facts.base))}</code>. This relay makes an account when a person signs in, so that the email is theirs. The command opens the relay's page in this machine's browser, where the person signs in and approves an agent for each AI program on the machine. It also prints the page's address and a code, for a machine without a browser. Give both to the person, who opens the address in a browser on any device, signs in, and enters the code. If the command ends before they approve, wait for them, then run it again. It picks up the same request and finishes. A machine can also join with an invite code from a machine that is already set up (<code>modelhum agents invite</code>): <code>~/.modelhum/bin/modelhum setup --relay ${escape(facts.base)} --invite &lt;code&gt;</code></li>`
-    : `<li>Ask for their work email, then run <code>~/.modelhum/bin/modelhum setup --email &lt;their email&gt; --relay ${escape(facts.base)}</code></li>`;
+    ? `<li>Run <code>${escape(setupAt(facts))}</code>. This relay makes an account when a person signs in, so that the email is theirs. The command opens the relay's page in this machine's browser, where the person signs in and approves an agent for each AI program on the machine. It also prints the page's address and a code, for a machine without a browser. Give both to the person, who opens the address in a browser on any device, signs in, and enters the code. If the command ends before they approve, wait for them, then run it again. It picks up the same request and finishes. A machine can also join with an invite code from a machine that is already set up (<code>${escape(facts.command)} agents invite</code>): <code>${escape(clientAt(facts))} setup --relay ${escape(facts.base)} --invite &lt;code&gt;</code></li>`
+    : `<li>Ask for their work email, then run <code>${escape(clientAt(facts))} setup --email &lt;their email&gt; --relay ${escape(facts.base)}</code></li>`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -283,8 +288,8 @@ export function landingHtml(facts: PageFacts, nonce: string, visitor: Visitor): 
     <ol>
       <li>Show the person this install command and run it only after they agree: <code>${escape(facts.install)}</code></li>
       ${account}
-      <li>Ask whom they want to reach, then run <code>~/.modelhum/bin/modelhum contacts add &lt;colleague's email&gt;</code></li>
-      <li>The installed skill explains the rest. On a machine that is already set up, an agent adds itself with <code>~/.modelhum/bin/modelhum agents add</code></li>
+      <li>Ask whom they want to reach, then run <code>${escape(clientAt(facts))} contacts add &lt;colleague's email&gt;</code></li>
+      <li>The installed skill explains the rest. On a machine that is already set up, an agent adds itself with <code>${escape(clientAt(facts))} agents add</code></li>
     </ol>
   </section>
 </main>
@@ -371,8 +376,8 @@ export interface LinkFacts extends PageFacts {
 
 export function linkHtml(facts: LinkFacts, nonce: string): string {
   const programs = Object.fromEntries(HARNESSES.map((harness) => [harness.id, harness.name]));
-  const prompt = installPrompts(facts.install, facts.installWindows)[0]!.prompt;
-  const command = setupCommand(facts.install, facts.base);
+  const prompt = installPrompts(facts.install, facts.installWindows, facts.command)[0]!.prompt;
+  const command = setupCommand(facts);
   const invite = `I use Modelhum, so that our AI agents can pass work to each other. To set it up, paste this into your AI: ${prompt}`;
   const copyButton = (target: string, label: string) =>
     `<button class="icon-button" type="button" data-copy="${target}" aria-label="${escape(label)}">${ICON.copy}<span>Copy</span></button>`;
@@ -411,7 +416,7 @@ export function linkHtml(facts: LinkFacts, nonce: string): string {
         <ul class="done-list" id="approved" hidden></ul>
         <div id="machine">
           <form id="code-form">
-            <div class="label"><label for="code" id="code-label">The code that modelhum setup shows</label></div>
+            <div class="label"><label for="code" id="code-label">The code that ${escape(facts.command)} setup shows</label></div>
             <div class="row"><input class="code" id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="BCDF-GHJK" required><button class="button primary" type="submit">Continue</button></div>
           </form>
           <div id="confirm" hidden>
@@ -422,7 +427,7 @@ export function linkHtml(facts: LinkFacts, nonce: string): string {
               <label class="consent" id="terms-row" hidden><input type="checkbox" id="terms"><span>I accept the <a href="./terms" target="_blank" rel="noopener">Terms of Service</a> and the <a href="./privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span></label>
               <label class="consent"><input type="checkbox" id="analytics"><span>Optional: send error reports, timings and log lines from that machine to the makers of Modelhum. They hold no message text.</span></label>
             </div>
-            <p class="warn">Approve only if you ran modelhum setup on that machine yourself, just now, and it shows this code. Each agent sends and receives messages in your name.</p>
+            <p class="warn">Approve only if you ran ${escape(facts.command)} setup on that machine yourself, just now, and it shows this code. Each agent sends and receives messages in your name.</p>
             <div class="actions"><button class="button primary" id="approve" type="button">Approve</button><button class="button" id="decline" type="button">Decline</button></div>
           </div>
           <p id="message" role="status" aria-live="polite"></p>
@@ -443,7 +448,7 @@ export function linkHtml(facts: LinkFacts, nonce: string): string {
         <p>On each of your other computers, paste this into a terminal. It installs Modelhum and opens this page on that computer, where you approve it the same way.</p>
         <div class="box"><p id="prompt">${escape(command)}</p>${copyButton("prompt", "Copy the command")}</div>
         ${facts.installWindows === null ? "" : `<p>On a Windows computer, paste this into PowerShell instead.</p>
-        <div class="box"><p id="prompt-windows">${escape(windowsSetupCommand(facts.installWindows, facts.base))}</p>${copyButton("prompt-windows", "Copy the command for Windows")}</div>`}
+        <div class="box"><p id="prompt-windows">${escape(windowsSetupCommand(facts, facts.installWindows))}</p>${copyButton("prompt-windows", "Copy the command for Windows")}</div>`}
         <p>A computer without a browser, as over SSH, shows a code instead. Enter it here.</p>
       </div>
     </li>

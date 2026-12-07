@@ -16,6 +16,7 @@ import { INSTALLER_FLAVOR_LINE, INSTALLER_RELAY_LINE, WINDOWS_INSTALLER_FLAVOR_L
 import { memoryStore } from "../relay/src/downloads.ts";
 import { latestKey, parseFlavor } from "../relay/src/flavor.ts";
 import { folderStore, localRelay, serve, sqliteSql } from "../relay/src/node.ts";
+import { clerk } from "./fake-clerk.ts";
 
 const INSTALLER = readFileSync(new URL("../install.sh", import.meta.url), "utf8");
 const WINDOWS_INSTALLER = readFileSync(new URL("../install.ps1", import.meta.url), "utf8");
@@ -66,6 +67,20 @@ test("an experimental relay serves installers whose flavor is experimental, also
   const unsafe = await served({ flavor: "experimental", publicUrl: "https://relay.example.com/$(id)" });
   assert.equal(unsafe.sh, INSTALLER.replace(INSTALLER_FLAVOR_LINE, shLine));
   assert.equal(unsafe.ps1, WINDOWS_INSTALLER.replace(WINDOWS_INSTALLER_FLAVOR_LINE, ps1Line));
+});
+
+test("an experimental relay's pages give the steps with its own client, and never production's", async () => {
+  for (const options of [{}, { clerk, downloads: true }] as Partial<RelayOptions>[]) {
+    const relay = localRelay({ sql: sqliteSql(":memory:"), installScript: INSTALLER, windowsInstallScript: WINDOWS_INSTALLER, flavor: "experimental", publicUrl: "https://experimental.relay.example.com", ...options });
+    const get = async (path: string, accept: string) => (await relay.handle(new Request(`https://relay.test${path}`, { headers: { accept } }))).text();
+    const pages = [await get("/", "text/plain"), await get("/", "text/html"), await get("/v1/config", "application/json")];
+    if (options.clerk) pages.push(await get("/link", "text/html"));
+    for (const page of pages) {
+      assert.doesNotMatch(page, /\/\.modelhum\/|\.modelhum\\|[^-]modelhum (setup|agents|contacts)|bin\/modelhum |modelhum\.exe/);
+      assert.match(page, /modelhum-experimental setup/);
+    }
+    assert.match(pages[0]!, /^ {5}~\/\.modelhum-experimental\/bin\/modelhum-experimental contacts add <colleague's email>$/m);
+  }
 });
 
 const os = process.platform === "darwin" ? "darwin" : "linux";

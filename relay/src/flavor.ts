@@ -14,3 +14,6 @@ export function parseFlavor(name: string | undefined): FlavorName {
 
 /** The key in the downloads that holds the tag of the flavor's newest release. */
 export const latestKey = (flavor: FlavorName = "production"): string => table[flavor].latest;
+
+/** The flavor's client: its command, and its folder in a person's home, which the relay's pages name in their steps. */
+export const clientOf = (flavor: FlavorName = "production"): { command: string; home: string } => ({ command: table[flavor].command, home: table[flavor].home });

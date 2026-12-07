@@ -6,6 +6,7 @@ import {
   type PublicKeys, type RelayOptions, type RoomDirectory, type Sql, type SqlValue, type Statement,
 } from "./core.ts";
 import { DOWNLOAD_PREFIX } from "./downloads.ts";
+import { clientOf } from "./flavor.ts";
 import { giveRecordsOwners } from "./mailbox.ts";
 import { installPrompts, landingHtml, landingText, linkHtml, PROCESSOR_HINTS, visitorOf, type PageFacts } from "./page.ts";
 
@@ -1290,20 +1291,20 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     const install = opts.installCommand ?? (opts.installScript ? `curl -fsSL ${files}/install.sh | sh` : "(the install command is in the project's README)");
     // The line for Windows goes with the relay's own installer, and not with a command that someone set in its place.
     const installWindows = opts.installCommand === undefined && opts.installScript !== undefined && opts.windowsInstallScript !== undefined ? `irm ${files}/install.ps1 | iex` : null;
-    return { base, install, installWindows, version, signIn: opts.clerk !== undefined, hasInstaller: opts.installScript !== undefined, hasWindowsInstaller: opts.windowsInstallScript !== undefined };
+    return { base, install, installWindows, version, signIn: opts.clerk !== undefined, hasInstaller: opts.installScript !== undefined, hasWindowsInstaller: opts.windowsInstallScript !== undefined, ...clientOf(opts.flavor) };
   }
 
   /** Where people get the installers and the downloads: the relay's web site, else the relay. */
   const filesAt = (url: URL) => (opts.siteUrl ?? opts.publicUrl ?? url.origin).replace(/\/+$/, "");
 
   function config(url: URL): Response {
-    const { base, install, installWindows } = facts(url);
+    const { base, install, installWindows, command } = facts(url);
     return json(200, {
       version,
       signUp: opts.clerk ? "sign-in" : opts.joinCode ? "join-code" : "open",
       clerk: opts.clerk ? { publishableKey: opts.clerk.publishableKey ?? null, issuer: opts.clerk.issuer.replace(/\/+$/, "") } : null,
       // `windows` is the command for PowerShell, or null on a relay that has none.
-      install: { command: install, windows: installWindows, prompts: installPrompts(install, installWindows) },
+      install: { command: install, windows: installWindows, prompts: installPrompts(install, installWindows, command) },
       downloads: opts.downloads ? `${filesAt(url)}${DOWNLOAD_PREFIX}` : null,
       ...(opts.beforeSocket ? {} : { inboxSocket: true }),
     });
