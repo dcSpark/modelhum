@@ -152,6 +152,7 @@ const TOOLS: Tool[] = [
     ({ action }) => ["analytics", ...(action === undefined ? [] : [action])],
   ),
   tool("update", "Install the latest release of Modelhum.", { check: { type: "boolean", description: "Only say whether there is a newer release." } }, ({ check }) => ["update", ...flagIf(check, "check")]),
+  tool("doctor", "Check that Modelhum works on this computer, and say what to do about each problem. It changes nothing.", {}, () => ["doctor"]),
   tool(
     "logs",
     "What to look at when something goes wrong, without message text, tokens or keys.",

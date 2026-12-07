@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { after, before } from "node:test";
 import assert from "node:assert/strict";
 import type { RelayOptions } from "../relay/src/core.ts";
@@ -36,11 +36,29 @@ export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(r
  * A stand-in for the person's shell, for SHELL. The client starts it as `<shell> -ilc <command>`.
  * It runs `startup`, as a shell runs its startup file, then the command with `path` as PATH, and
  * adds a line to `<shell>.calls` at each start. A machine has no SHELL, so no test starts a real shell.
+ * `name` is the shell's file name, which the client reads to know which shell it is.
  */
-export function fakeShell(folder: string, path: string, startup = "echo 'Welcome back.'"): string {
-  const shell = join(mkdtempSync(join(folder, "shell-")), "sh");
+export function fakeShell(folder: string, path: string, startup = "echo 'Welcome back.'", name = "sh"): string {
+  const shell = join(mkdtempSync(join(folder, "shell-")), name);
   writeFileSync(shell, `#!/bin/sh\nprintf '%s\\n' "$1" >> "$0.calls"\n${startup}\nPATH='${path.replaceAll("'", `'\\''`)}' exec /bin/sh -c "$2"\n`, { mode: 0o755 });
   return shell;
+}
+
+/** This run's PATH without the folders that have a modelhum command, such as the person's own installed client. */
+export const PATH_WITHOUT_MODELHUM = (process.env.PATH ?? "")
+  .split(delimiter)
+  .filter((folder) => folder !== "" && !existsSync(join(folder, "modelhum")))
+  .join(delimiter);
+
+/**
+ * Puts a machine's installed client in place, as a sh script in MODELHUM_HOME/bin that says
+ * `version` and runs this repository's client for the rest. Gives the PATH that has it.
+ */
+export function installClient(who: { home: string }, version: string): string {
+  const quoted = [BIN, ...BIN_ARGS].map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ");
+  mkdirSync(join(who.home, "bin"), { recursive: true });
+  writeFileSync(join(who.home, "bin", "modelhum"), `#!/bin/sh\nif [ "$1" = version ]; then echo ${version}; exit 0; fi\nexec ${quoted} "$@"\n`, { mode: 0o755 });
+  return `${join(who.home, "bin")}${delimiter}${PATH_WITHOUT_MODELHUM}`;
 }
 
 export async function until<T>(check: () => T | null | undefined | false, what: string, timeoutMs = 8000): Promise<T> {

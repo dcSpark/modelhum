@@ -3,6 +3,7 @@
 import { randomBytes } from "node:crypto";
 import { atTerminal, connectLine, fullTrust, offerLine, endFor, toItself, endsOf, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
+import { doctor } from "./doctor.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { reset } from "./reset.ts";
 import { currentPins, decided, howToTrust, keysAt, keysOfKey, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage } from "./keys.ts";
@@ -2185,6 +2186,10 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   modelhum status [--key] [--json]    who this command acts as, this device, the agents and the
                                      address that reaches each, contacts, this session's
                                      channels, and notices (--key: the code of this agent's keys)
+  modelhum doctor [--json]            check that Modelhum works on this computer: the client, PATH,
+                                     the setup, the relay, updates, the app, the plugins, the skills,
+                                     the MCP server and the watcher. It says what to do about each
+                                     problem, and changes nothing
   modelhum agents add [<name>]        give the program this runs in its own agent on this machine
   modelhum agents invite [<device>] [--expires 15m|2h|7d|never] [--json]
                                      a line that asks to join another machine, as that device or
@@ -2306,6 +2311,7 @@ async function main(argv: string[]): Promise<void> {
     case "devices": return devices(args);
     case "default": return setDefault(args);
     case "status": return status(args);
+    case "doctor": return doctor(args);
     case "app": return menu(args);
     case "contacts": return contacts(args);
     // These are how an AI talks on Modelhum, so each starts the watcher, which hears the answer.
