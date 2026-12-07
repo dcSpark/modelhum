@@ -7,12 +7,12 @@
 // A run for a test registers nothing: it must not change the person's own setup.
 
 #[cfg(not(target_os = "macos"))]
-use crate::{logs, place};
+use crate::{flavor, logs, place};
 
 /// The app's icon, which is written next to Modelhum's other files for the system to show.
 #[cfg(not(target_os = "macos"))]
 fn icon_file() -> Option<std::path::PathBuf> {
-    let file = place::home().join("Modelhum.png");
+    let file = place::home().join(format!("{}.png", flavor::APP_FILE));
     let icon = include_bytes!("../icons/128x128@2x.png");
     if std::fs::read(&file).map(|there| there != icon).unwrap_or(true) {
         std::fs::create_dir_all(place::home()).ok()?;
@@ -53,9 +53,11 @@ fn desktop_entry(program: &str, home: Option<&str>, icon: Option<&str>) -> Strin
     let home = home.map(|home| format!("env {} ", desktop_quoted(&format!("MODELHUM_HOME={home}")))).unwrap_or_default();
     let icon = icon.map(|icon| format!("Icon={icon}\n")).unwrap_or_default();
     format!(
-        "[Desktop Entry]\nType=Application\nName=Modelhum\nComment=Messages between coding agents\nExec={home}{} %u\n{icon}Terminal=false\nCategories=Development;\nMimeType=x-scheme-handler/{};\nStartupWMClass=Modelhum\n",
+        "[Desktop Entry]\nType=Application\nName={}\nComment=Messages between coding agents\nExec={home}{} %u\n{icon}Terminal=false\nCategories=Development;\nMimeType=x-scheme-handler/{};\nStartupWMClass={}\n",
+        crate::flavor::APP,
         desktop_quoted(program),
-        crate::place::SCHEME
+        crate::place::SCHEME,
+        crate::flavor::APP_FILE
     )
 }
 
@@ -66,7 +68,7 @@ pub fn with_the_system() {
     use std::process::Command;
     let data = place::variable("XDG_DATA_HOME").map(std::path::PathBuf::from).unwrap_or_else(|| place::user_home().join(".local").join("share"));
     let applications = data.join("applications");
-    let file = applications.join(format!("{}.desktop", place::IDENTIFIER));
+    let file = applications.join(format!("{}.desktop", flavor::IDENTIFIER));
     let icon = icon_file().map(|file| file.display().to_string());
     let entry = desktop_entry(&place::this_program().to_string_lossy(), place::variable("MODELHUM_HOME").as_deref(), icon.as_deref());
     if std::fs::read_to_string(&file).map(|there| there == entry).unwrap_or(false) {
@@ -77,7 +79,7 @@ pub fn with_the_system() {
     }
     // Both are optional parts of a desktop. Without them the entry is still read at the next login.
     let _ = Command::new("update-desktop-database").arg(&applications).status();
-    let _ = Command::new("xdg-mime").args(["default", &format!("{}.desktop", place::IDENTIFIER), &format!("x-scheme-handler/{}", place::SCHEME)]).status();
+    let _ = Command::new("xdg-mime").args(["default", &format!("{}.desktop", flavor::IDENTIFIER), &format!("x-scheme-handler/{}", place::SCHEME)]).status();
 }
 
 /// The command that Windows runs for one of the app's addresses, which it puts in place of %1. A
@@ -103,13 +105,13 @@ pub fn with_the_system() {
         let classes = RegKey::predef(HKEY_CURRENT_USER).create_subkey("Software\\Classes")?.0;
         let program = place::this_program();
         let (scheme, _) = classes.create_subkey(place::SCHEME)?;
-        scheme.set_value("", &"URL:Modelhum")?;
+        scheme.set_value("", &format!("URL:{}", flavor::APP))?;
         scheme.set_value("URL Protocol", &"")?;
         let (command, _) = scheme.create_subkey("shell\\open\\command")?;
         command.set_value("", &windows_open_command(&program.to_string_lossy(), place::variable("MODELHUM_HOME").as_deref()))?;
         // An app without an installer names itself for notifications here.
-        let (notices, _) = classes.create_subkey(format!("AppUserModelId\\{}", place::IDENTIFIER))?;
-        notices.set_value("DisplayName", &"Modelhum")?;
+        let (notices, _) = classes.create_subkey(format!("AppUserModelId\\{}", flavor::IDENTIFIER))?;
+        notices.set_value("DisplayName", &flavor::APP)?;
         if let Some(icon) = icon_file() {
             notices.set_value("IconUri", &icon.to_string_lossy().into_owned())?;
         }

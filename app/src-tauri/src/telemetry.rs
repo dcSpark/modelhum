@@ -16,7 +16,7 @@ use sentry::{ClientInitGuard, ClientOptions, Envelope, TransactionContext, Trans
 use serde::Deserialize;
 
 use crate::scrub::{Places, Scrub};
-use crate::{client, logs, net, place};
+use crate::{client, flavor, logs, net, place};
 
 const BUILT_IN: Option<&str> = option_env!("MODELHUM_APP_SENTRY_DSN");
 const EXIT_FLUSH: Duration = Duration::from_millis(500);
@@ -94,7 +94,7 @@ fn chosen(mode: &str, address: Option<Dsn>) -> Option<ClientOptions> {
 }
 
 fn release() -> String {
-    format!("modelhum-app@{}", place::version())
+    format!("{}-app@{}", flavor::COMMAND, place::version())
 }
 
 fn environment() -> &'static str {

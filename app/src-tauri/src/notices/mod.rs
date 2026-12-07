@@ -10,7 +10,7 @@
 
 use std::io::Write;
 
-use crate::{logs, place};
+use crate::{flavor, logs, place};
 
 #[cfg(target_os = "macos")]
 #[path = "macos.rs"]
@@ -49,7 +49,7 @@ pub fn trace(line: &str) {
 /// click on it opens the app on that section, where the system tells the app about a click.
 pub fn show(text: &str, section: Option<&str>) -> ! {
     if text.is_empty() {
-        end(1, "usage: Modelhum --notify <text> [--section <name>]");
+        end(1, &format!("usage: {} --notify <text> [--section <name>]", flavor::APP_FILE));
     }
     // Tests collect notifications in a file instead of showing them, as the client does.
     if let Some(log) = place::variable("MODELHUM_NOTIFY_LOG") {
