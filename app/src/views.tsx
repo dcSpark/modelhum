@@ -10,6 +10,7 @@ import {
   ago,
   ais,
   aiName,
+  backTo,
   CLIENT,
   CODE_LIFETIMES,
   codeSummary,
@@ -34,6 +35,7 @@ import {
   type AgentRow,
   type DeviceGroup,
   type DoctorLine,
+  type Listed,
   type OnboardingStep,
   type PendingApproval,
   type Section,
@@ -85,12 +87,14 @@ function SectionView({ section }: { section: Section }) {
       return <People />;
     case "settings":
       return <Settings />;
+    case "doctor":
+      return <Doctor />;
   }
 }
 
 // ---- sidebar ----------------------------------------------------------------------------------
 
-const SECTION_ICONS: Record<Exclude<Section, "faq">, ReactNode> = {
+const SECTION_ICONS: Record<Listed, ReactNode> = {
   welcome: <Drawn name="mark" weight={1.65} />,
   how: <Icon name="info" />,
   channels: <Icon name="conversations" />,
@@ -101,6 +105,7 @@ const SECTION_ICONS: Record<Exclude<Section, "faq">, ReactNode> = {
 
 function Sidebar() {
   const { model, state } = useModel();
+  const marked = backTo(state.section) ?? state.section;
   const badge = (section: Section) => (section === "channels" ? model.unread + model.roomJoinsWaiting : section === "devices" ? (model.thisComputerWaits ? 1 : 0) + model.joinsToAnswer.length : section === "people" ? model.waiting : 0);
   return (
     <nav className="sidebar">
@@ -109,8 +114,7 @@ function Sidebar() {
         Modelhum
       </div>
       {SECTIONS.map((section) => (
-        // The FAQ is not in the list, so Welcome, which opens it, stays lit.
-        <button type="button" key={section.id} className={`nav ${(state.section === "faq" ? "welcome" : state.section) === section.id ? "on" : ""}`} onClick={() => model.set({ section: section.id })}>
+        <button type="button" key={section.id} className={`nav ${marked === section.id ? "on" : ""}`} onClick={() => model.set({ section: section.id })}>
           {SECTION_ICONS[section.id]}
           {section.title}
           {badge(section.id) > 0 && <span className="count">{badge(section.id)}</span>}
@@ -1339,7 +1343,24 @@ function Settings() {
         </span>
       </Card>
 
-      <DoctorCard />
+      <Card>
+        <div className="row" style={{ gap: 12 }}>
+          <div className="column fill" style={{ gap: 2 }}>
+            <span className="label">Doctor</span>
+            <span className="secondary">Checks that Modelhum works on {here(platform)}: the client, the setup, the relay, this app, the plugins, the MCP server and the watcher. It changes nothing.</span>
+          </div>
+          <button
+            type="button"
+            className="button quiet"
+            onClick={() => {
+              model.set({ section: "doctor" });
+              void model.checkThisComputer();
+            }}
+          >
+            Check
+          </button>
+        </div>
+      </Card>
 
       <Card>
         <span className="label">Logs</span>
@@ -1422,28 +1443,32 @@ function Settings() {
   );
 }
 
-/** Settings' card that has the client's doctor check that Modelhum works on this computer, and shows what it found. */
-function DoctorCard() {
+/** The screen that Check in Settings opens: what the client's doctor found on this computer. */
+function Doctor() {
   const { model, state } = useModel();
   const doctor = state.doctor;
   const checks = doctor.kind === "done" ? doctor.report.checks : [];
   const count = doctor.kind === "done" ? doctor.report.problems : 0;
   return (
-    <Card>
-      <span className="label">Doctor</span>
-      <span className="secondary">Checks that Modelhum works on {here(model.platform)}: the client, the setup, the relay, this app, the plugins, the MCP server and the watcher. It changes nothing.</span>
-      <div className="row">
-        {doctor.kind === "done" && <span className={count === 0 ? "good" : undefined}>{count === 0 ? "Found no problems." : `Found ${count} problem${count === 1 ? "" : "s"}.`}</span>}
-        <span className="spacer" />
-        {doctor.kind === "checking" ? (
-          <Spinner />
-        ) : (
-          <button type="button" className="button quiet" onClick={() => void model.checkThisComputer()}>
-            {doctor.kind === "unknown" ? "Check" : "Check again"}
-          </button>
-        )}
-      </div>
-      {doctor.kind === "failed" && <span className="warn select as-written">{doctor.why}</span>}
+    <Page title="Doctor">
+      <Card>
+        <div className="row">
+          {doctor.kind === "checking" && (
+            <>
+              <Spinner />
+              <span className="secondary">Checking {here(model.platform)}…</span>
+            </>
+          )}
+          {doctor.kind === "done" && <span className={count === 0 ? "good" : undefined}>{count === 0 ? "Found no problems." : `Found ${count} problem${count === 1 ? "" : "s"}.`}</span>}
+          <span className="spacer" />
+          {doctor.kind !== "checking" && (
+            <button type="button" className="button quiet" onClick={() => void model.checkThisComputer()}>
+              {doctor.kind === "unknown" ? "Check" : "Check again"}
+            </button>
+          )}
+        </div>
+        {doctor.kind === "failed" && <span className="warn select as-written">{doctor.why}</span>}
+      </Card>
       {checks.flatMap((check) => check.problems).map((text, at) => (
         <DoctorBlock key={`problem ${at}`} text={text} tone="warn" />
       ))}
@@ -1451,8 +1476,7 @@ function DoctorCard() {
         <DoctorBlock key={`note ${at}`} text={text} tone="secondary" />
       ))}
       {checks.length > 0 && (
-        <>
-          <div className="divider" />
+        <Card>
           <div className="column small tertiary select" style={{ gap: 2 }}>
             {checks.map(({ part, found }) => (
               <span key={part} className="as-written">
@@ -1460,9 +1484,9 @@ function DoctorCard() {
               </span>
             ))}
           </div>
-        </>
+        </Card>
       )}
-    </Card>
+    </Page>
   );
 }
 
@@ -1483,8 +1507,7 @@ function DoctorBlock({ text, tone }: { text: string; tone: "warn" | "secondary" 
     );
   };
   return (
-    <>
-      <div className="divider" />
+    <Card>
       <div className="column select" style={{ gap: 14 }}>
         {doctorParagraphs(text).map((paragraph, at) => (
           <div key={at} className="column" style={{ gap: 2 }}>
@@ -1492,7 +1515,7 @@ function DoctorBlock({ text, tone }: { text: string; tone: "warn" | "secondary" 
           </div>
         ))}
       </div>
-    </>
+    </Card>
   );
 }
 

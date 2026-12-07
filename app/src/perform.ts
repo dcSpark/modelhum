@@ -21,7 +21,7 @@
 //   hook <program> on|off, open-at-login on|off, analytics on|off
 //   check-updates, update
 //   export-logs                                   has the client write `modelhum logs` into a file
-//   doctor                                        has the client's doctor check this computer, as Check in Settings does
+//   doctor                                        has the client's doctor check this computer, as Check again on the Doctor screen does
 //   open-feedback                                 opens the feedback form, in an app that can send it
 //   feedback <message> [<email>]                  opens the feedback form, types in it, and presses Send
 //   thread <thread-id>                            shows a channel

@@ -153,9 +153,22 @@ export function complaint(result: Output, platform: Platform): string {
 
 // ---- what the window shows --------------------------------------------------------------------
 
-/** What the window shows. The sidebar lists each of them but the FAQ, which Welcome opens. */
-export type Section = "welcome" | "how" | "faq" | "channels" | "devices" | "people" | "settings";
-export const SECTIONS: { id: Exclude<Section, "faq">; title: string }[] = [
+/** What the window shows. */
+export type Section = "welcome" | "how" | "faq" | "channels" | "devices" | "people" | "settings" | "doctor";
+
+/**
+ * The screens that another screen opens, as a view pushed on a navigation stack, each with the
+ * screen that its Back control goes to. The sidebar does not list them, and marks the screen that
+ * they go back to.
+ */
+const BACK_TO = { faq: "welcome", doctor: "settings" } as const satisfies Partial<Record<Section, Section>>;
+const pushed = (section: Section): section is keyof typeof BACK_TO => Object.hasOwn(BACK_TO, section);
+/** A screen that the sidebar lists. */
+export type Listed = Exclude<Section, keyof typeof BACK_TO>;
+/** The screen that a pushed screen goes back to, and null for a screen that the sidebar lists. */
+export const backTo = (section: Section): Listed | null => (pushed(section) ? BACK_TO[section] : null);
+
+export const SECTIONS: { id: Listed; title: string }[] = [
   { id: "welcome", title: "Welcome" },
   { id: "how", title: "How To Use It" },
   { id: "channels", title: "Channels" },
@@ -248,7 +261,7 @@ export type UpdateState =
   | { kind: "installed"; latest: string }
   | { kind: "failed"; why: string };
 
-/** What the doctor of the modelhum client found on this computer, as Settings shows it. */
+/** What the doctor of the modelhum client found on this computer, as the Doctor screen shows it. */
 export type DoctorState = { kind: "unknown" } | { kind: "checking" } | { kind: "done"; report: DoctorReport } | { kind: "failed"; why: string };
 
 /** A line of a block that the doctor prints: text, a choice, or a command to type, which can belong to the choice above it. */
@@ -1619,8 +1632,12 @@ export class AppModel {
       .catch(() => {});
   }
 
-  /** Has the client's doctor check that Modelhum works on this computer. It exits 3 when it finds a problem, with its report all the same. */
+  /**
+   * Has the client's doctor check that Modelhum works on this computer, unless a check runs now.
+   * The client exits 3 when it finds a problem, with its report all the same.
+   */
   async checkThisComputer(): Promise<void> {
+    if (this.state.doctor.kind === "checking") return;
     this.set({ doctor: { kind: "checking" } });
     const checked = await this.json(doctorReport, ["doctor", "--json"], [0, 3]);
     if (checked.ok) return this.set({ doctor: { kind: "done", report: checked.value } });

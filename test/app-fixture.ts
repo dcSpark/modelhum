@@ -183,11 +183,18 @@ if (folder === undefined) {
   await ready(addAI);
   await eventually(() => addAI.run<boolean>(`document.body.textContent.includes("--join hi_")`), "the line with its code");
   await save(addAI, "add-an-ai");
-  // What Doctor in Settings found on Ana's computer, which has no installed client, and AI programs without Modelhum.
-  const doctor = await browser.open(served.page({ ...asAna, PATH: PATH_WITHOUT_MODELHUM }, "settings", ["doctor"]), size);
+  // Doctor in Settings, and the screen that its Check opens, with what the doctor found on Ana's
+  // computer, which has no installed client, and AI programs without Modelhum.
+  const doctorRow = `[...document.querySelectorAll(".card")].find((card) => card.querySelector(".label")?.textContent === "Doctor")`;
+  const settings = await browser.open(served.page(asAna, "settings", ["show"]), size);
+  await ready(settings);
+  await settings.run(`${doctorRow}.scrollIntoView({ block: "start" })`);
+  await save(settings, "settings-doctor");
+  const doctor = await browser.open(served.page({ ...asAna, PATH: PATH_WITHOUT_MODELHUM }, "settings", ["show"]), size);
   await ready(doctor);
-  await doctor.run(`[...document.querySelectorAll(".card")].find((card) => card.querySelector(".label")?.textContent === "Doctor").scrollIntoView({ block: "start" })`);
-  await save(doctor, "settings-doctor");
+  await doctor.run(`[...${doctorRow}.querySelectorAll("button")].find((button) => button.textContent === "Check").click()`);
+  await eventually(() => doctor.run<boolean>(`document.querySelector(".page").innerText.includes("Check again")`), "the doctor's report");
+  await save(doctor, "doctor");
   // A computer that is not set up, signed in, with its request on show to approve.
   const setup = await browser.open(served.page({ ...fresh.env, MODELHUM_APP_PERSON_TOKEN: person("ana@example.com", "Ana Pérez"), MODELHUM_BIN: bin }, null, ["set-up-here"]), size);
   await ready(setup);
