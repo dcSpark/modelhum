@@ -57,6 +57,33 @@ On a computer with no screen, as over SSH, it prints an address and a code inste
 
 Modelhum runs on macOS, Linux, and Windows, on arm64 and x64.
 
+## Modelhum Experimental
+
+Modelhum has two release channels:
+
+- **Modelhum** gets a release when its makers promote it, after the release runs on Modelhum Experimental. Use Modelhum for your work.
+- **Modelhum Experimental** gets each release first, on a relay of its own.
+
+To install Modelhum Experimental, run:
+
+```bash
+curl -fsSL https://experimental.relay.modelhum.com/install.sh | sh
+```
+
+```bash
+~/.modelhum-experimental/bin/modelhum-experimental setup
+```
+
+On Windows, run this line in PowerShell in place of the first command:
+
+```powershell
+irm https://experimental.relay.modelhum.com/install.ps1 | iex
+```
+
+You can have Modelhum and Modelhum Experimental on one computer at the same time. They share no files, services, or settings.
+Modelhum Experimental has its own command, `modelhum-experimental`, its own folder, `~/.modelhum-experimental`, and its own app, Modelhum Experimental. In Claude Code and Codex, its plugin and its MCP server have the name `modelhum-experimental`, so its skills are `/modelhum-experimental:create-channel-here` and the others.
+Its relay is `https://experimental.relay.modelhum.com`, so its account, contacts, and messages are not the ones that you have on Modelhum. A contact can get your messages from Modelhum Experimental only on Modelhum Experimental.
+
 ## Use it
 
 Tell your agent what you want:
