@@ -27,7 +27,8 @@ else
       # What no job of CI reads: documents, the code from before, and the workflows that are
       # not CI.
       *.md | deprecated/* | .claude/* | .gitignore | spec/flows/*) ;;
-      .github/workflows/relay.yml | .github/workflows/release.yml | .github/workflows/downloads.yml) ;;
+      .github/workflows/relay.yml | .github/workflows/relay-deploy.yml | .github/scripts/relay-tests.sh) ;;
+      .github/workflows/release.yml | .github/workflows/downloads.yml) ;;
       # The models. Their histories also run against the code.
       spec/*.qnt) models=true ;;
       # The app's window and its model, which the tests run in Node, and what they are built with.

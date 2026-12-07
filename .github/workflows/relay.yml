@@ -1,12 +1,17 @@
 name: Relay
 
+# Tests the relay on the Workers runtime, and checks its container image. It deploys no relay:
+# relay-deploy.yml does that, for a release, a promotion, or a fix of the relay alone. See
+# RELEASING.md.
+
 on:
   pull_request:
     paths:
-      - relay/Dockerfile
-      - relay/Dockerfile.dockerignore
+      - relay/**
       - install.sh
       - install.ps1
+      - flavors.json
+      - .github/scripts/relay-tests.sh
       - .github/workflows/relay.yml
   push:
     branches: [main]
@@ -16,8 +21,10 @@ on:
       - test/**
       - install.sh
       - install.ps1
+      - flavors.json
       - package.json
       - package-lock.json
+      - .github/scripts/relay-tests.sh
       - .github/workflows/relay.yml
   workflow_dispatch:
 
@@ -31,8 +38,9 @@ concurrency:
 
 jobs:
   workers:
-    name: Test on the Workers runtime and deploy
-    if: github.event_name != 'pull_request'
+    name: Test on the Workers runtime
+    # A fork's code does not run on dcSpark's own runners.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, linux]
     env:
       WRANGLER_VERSION: 4.160.0
@@ -45,71 +53,8 @@ jobs:
           node-version: 26
       - name: Install the npm packages
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Run the relay tests
-        run: node --test --test-reporter=spec test/relay.test.ts test/site.test.ts test/downloads.test.ts test/relay-imports.test.ts test/relay-internal-errors.test.ts
-      - name: Check what a Worker with the relay's Sentry options sends for each kind of fault
-        env:
-          MODELHUM_TEST_WRANGLER: "1"
-        run: node --test --test-reporter=spec test/sentry-worker.test.ts
-      - name: Run the end-to-end tests against the relay on the local Workers runtime
-        run: |
-          rm -f "$RUNNER_TEMP/ingest-port"
-          node test/ingest.ts --port-file "$RUNNER_TEMP/ingest-port" --out "$RUNNER_TEMP/envelopes.jsonl" > "$RUNNER_TEMP/ingest.log" 2>&1 &
-          for _ in $(seq 30); do if [ -s "$RUNNER_TEMP/ingest-port" ]; then break; fi; sleep 1; done
-          ingest=$(cat "$RUNNER_TEMP/ingest-port")
-          port=$(node -e 'const s = require("node:net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); })')
-          printf 'v9.9.9\n' > "$RUNNER_TEMP/latest"
-          printf 'checksums of v9.9.9\n' > "$RUNNER_TEMP/checksums.txt"
-          (cd relay && npx --yes "wrangler@$WRANGLER_VERSION" r2 object put modelhum-downloads/latest --file "$RUNNER_TEMP/latest" --local)
-          (cd relay && npx --yes "wrangler@$WRANGLER_VERSION" r2 object put modelhum-downloads/v9.9.9/checksums.txt --file "$RUNNER_TEMP/checksums.txt" --local)
-          (cd relay && npx --yes "wrangler@$WRANGLER_VERSION" dev --port "$port" --ip 127.0.0.1 --show-interactive-dev-session=false --test-scheduled --var "MODELHUM_SENTRY_DSN:http://public@127.0.0.1:$ingest/1" --var MODELHUM_SENTRY_TRACES:1 --var MODELHUM_SITE_URL:https://site.example > "$RUNNER_TEMP/wrangler.log" 2>&1 &)
-          if ! curl --fail --silent --retry 90 --retry-delay 1 --retry-connrefused "http://127.0.0.1:$port/healthz"; then
-            cat "$RUNNER_TEMP/wrangler.log"
-            exit 1
-          fi
-          test "$(curl --silent --output /dev/null --write-out '%{http_code} %{redirect_url}' --header 'accept: text/html' "http://127.0.0.1:$port/")" = "302 https://site.example/"
-          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:$port/")" = 200
-          curl --fail --silent "http://127.0.0.1:$port/cdn-cgi/local/scheduled?format=json" | grep -Eq '"outcome":[[:space:]]*"ok"'
-          test "$(curl --fail --silent "http://127.0.0.1:$port/download/latest")" = v9.9.9
-          test "$(curl --fail --silent "http://127.0.0.1:$port/download/latest/checksums.txt")" = "checksums of v9.9.9"
-          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:$port/download/v9.9.9/missing")" = 404
-          curl --fail --silent "http://127.0.0.1:$port/install.sh" | grep --quiet --fixed-strings "MODELHUM_DOWNLOADS:-https://site.example/download}"
-          curl --fail --silent "http://127.0.0.1:$port/install.ps1" | grep --quiet --fixed-strings "else { \"https://site.example/download\" }"
-          MODELHUM_TEST_RELAY="http://127.0.0.1:$port" node --test --test-reporter=spec test/client.test.ts test/notices.test.ts
-          node test/relay-sentry-check.ts "$RUNNER_TEMP/envelopes.jsonl"
-      - name: Deploy to Cloudflare Workers
-        id: deploy
-        if: github.ref == 'refs/heads/main'
-        working-directory: relay
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          MODELHUM_JOIN_CODE: ${{ secrets.MODELHUM_JOIN_CODE }}
-          MODELHUM_CLERK_PUBLISHABLE_KEY: ${{ vars.MODELHUM_CLERK_PUBLISHABLE_KEY }}
-          MODELHUM_RELAY_SENTRY_DSN: ${{ vars.MODELHUM_RELAY_SENTRY_DSN }}
-        run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::notice::Not deployed. Add the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, then run this workflow again."
-            exit 0
-          fi
-          set -- deploy --outdir dist --domain relay.modelhum.com
-          set -- "$@" --var "MODELHUM_PUBLIC_URL:https://relay.modelhum.com" --var "MODELHUM_SITE_URL:https://modelhum.com"
-          set -- "$@" --var "MODELHUM_RELAY_VERSION:${GITHUB_SHA::7}" --var "MODELHUM_TERMS:on"
-          if [ -n "$MODELHUM_CLERK_PUBLISHABLE_KEY" ]; then set -- "$@" --var "MODELHUM_CLERK_PUBLISHABLE_KEY:$MODELHUM_CLERK_PUBLISHABLE_KEY"; fi
-          if [ -n "$MODELHUM_RELAY_SENTRY_DSN" ]; then set -- "$@" --var "MODELHUM_SENTRY_DSN:$MODELHUM_RELAY_SENTRY_DSN"; fi
-          npx --yes "wrangler@$WRANGLER_VERSION" "$@"
-          echo "deployed=yes" >> "$GITHUB_OUTPUT"
-          if [ -n "$MODELHUM_JOIN_CODE" ]; then
-            printf '%s' "$MODELHUM_JOIN_CODE" | npx --yes "wrangler@$WRANGLER_VERSION" secret put MODELHUM_JOIN_CODE
-          fi
-      # dist holds the Worker as the deploy sent it, with its source map. The release is the one that
-      # the Worker reports: modelhum-relay@<MODELHUM_RELAY_VERSION> in relay/src/sentry.ts.
-      - name: Send the relay's source map to Sentry
-        if: steps.deploy.outputs.deployed == 'yes' && vars.MODELHUM_RELAY_SENTRY_DSN != ''
-        working-directory: relay
-        env:
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-        run: sh ../.github/scripts/sentry-upload.sh sourcemaps modelhum-relay "modelhum-relay@${GITHUB_SHA::7}" dist
+      - name: Run the relay tests, in Node and on the local Workers runtime
+        run: sh .github/scripts/relay-tests.sh
 
   image:
     name: Check the container image
