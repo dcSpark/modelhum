@@ -1,5 +1,10 @@
 name: Release
 
+# For a tag: builds Modelhum and Modelhum Experimental, publishes both on one GitHub release, as a
+# prerelease, and runs the end-to-end tests on it. Then it deploys the experimental relay at the
+# tag, puts the files on R2, and points "experimental/latest" at the tag. Production does not get
+# the release here: Promote gives it to production. See RELEASING.md.
+
 on:
   push:
     tags: ["v*"]
@@ -57,6 +62,7 @@ jobs:
       sign: true
       client-tests: true
       keep-days: 30
+      flavors: '["production","experimental"]'
       targets: >-
         [{"target":"darwin-arm64","runner":"macos-latest","native":true},
          {"target":"darwin-x64","runner":"macos-latest","native":false},
@@ -75,6 +81,9 @@ jobs:
           ref: ${{ env.TAG }}
       - name: Use a home directory of this job's own
         run: mkdir -p "$RUNNER_TEMP/home" && echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
       - name: Fetch gh where the machine has none
         env:
           VERSION: 2.105.0
@@ -96,12 +105,13 @@ jobs:
           path: dist
           pattern: modelhum-*
           merge-multiple: true
-      - name: Add the skills, the Codex plugin, the installers, and checksums
+      # The installers refuse a checksums.txt that names a file twice.
+      - name: Add each flavor's skills and plugin, the installers, and checksums
         run: |
-          cp skill/*.md install.sh install.ps1 dist/
-          sh build-plugin.sh dist/modelhum-plugin.tar.gz
+          cp install.sh install.ps1 dist/
+          for flavor in production experimental; do MODELHUM_FLAVOR="$flavor" sh build-plugin.sh --release dist; done
           cd dist
-          sha256sum modelhum-* Modelhum-* *.md install.sh install.ps1 > checksums.txt
+          sha256sum -- * > checksums.txt
           cat checksums.txt
       - name: Publish
         run: |
@@ -109,7 +119,7 @@ jobs:
             v*) ;;
             *) echo "::error::$TAG is not a release tag. Release tags start with v."; exit 1 ;;
           esac
-          gh release create "$TAG" dist/* --title "Modelhum $TAG" --generate-notes --verify-tag
+          gh release create "$TAG" dist/* --title "Modelhum $TAG" --generate-notes --verify-tag --prerelease
         env:
           GH_TOKEN: ${{ github.token }}
 
@@ -123,9 +133,22 @@ jobs:
     with:
       tag: ${{ inputs.tag || github.ref_name }}
 
+  # The relay before "experimental/latest", as Promote does for production: a relay serves the
+  # clients of the release before it, so a failure here leaves experimental as it was.
+  relay:
+    name: Deploy the experimental relay
+    needs: [release, e2e]
+    uses: ./.github/workflows/relay-deploy.yml
+    secrets: inherit
+    permissions:
+      contents: read
+    with:
+      flavor: experimental
+      ref: ${{ inputs.tag || github.ref_name }}
+
   downloads:
     name: Put the release on R2
-    needs: [release, e2e]
+    needs: [release, e2e, relay]
     uses: ./.github/workflows/downloads.yml
     with:
       tag: ${{ inputs.tag || github.ref_name }}

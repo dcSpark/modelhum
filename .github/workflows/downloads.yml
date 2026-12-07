@@ -1,5 +1,10 @@
 name: Downloads
 
+# Puts every file of a release on R2 under its tag, and points "experimental/latest" at the tag
+# when the tag is not older than the one it names now. It never moves "latest", which names
+# production's release: Promote moves it. Release calls this workflow, and a person can run it
+# again for a tag.
+#
 # It needs the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. The token needs
 # the permission "Workers R2 Storage: Edit", and R2 has to be switched on for the account, which
 # is done once in the Cloudflare dashboard.
@@ -35,10 +40,13 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      # The job checks nothing out, so it cannot use .github/actions/own-home, and the runner
-      # keeps its work folder from one job to the next. So the job's home, and the files it
-      # downloads, are in the runner's temporary folder, which is empty when a job starts. Files
-      # of an earlier release left in the work folder would otherwise go to R2 under this tag.
+      # The runner keeps its work folder from one job to the next. So the job's home, and the
+      # files it downloads, are in the runner's temporary folder, which is empty when a job
+      # starts. Files of an earlier release left in the work folder would otherwise go to R2
+      # under this tag. The checkout is for client/names.ts only.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Use a home directory of this job's own
         run: mkdir -p "$RUNNER_TEMP/home" && echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v7
@@ -80,20 +88,32 @@ jobs:
           if ! npx --yes "wrangler@$WRANGLER_VERSION" r2 bucket info "$BUCKET" > /dev/null 2>&1; then
             npx --yes "wrangler@$WRANGLER_VERSION" r2 bucket create "$BUCKET"
           fi
+      # checksums.txt last: Promote takes the tag's checksums.txt on R2 as the sign that every
+      # file that it names is there.
       - name: Upload the files
         working-directory: ${{ runner.temp }}
         run: |
           for file in files/*; do
+            if [ "$file" = files/checksums.txt ]; then continue; fi
             npx --yes "wrangler@$WRANGLER_VERSION" r2 object put "$BUCKET/$TAG/$(basename "$file")" --file "$file" --remote
           done
-      - name: Point "latest" at this release when it is the newest
-        working-directory: ${{ runner.temp }}
+          npx --yes "wrangler@$WRANGLER_VERSION" r2 object put "$BUCKET/$TAG/checksums.txt" --file files/checksums.txt --remote
+      # A run for an older tag, such as a run again, leaves experimental on the newer release.
+      - name: Point "experimental/latest" at this release when it is not older
         run: |
-          newest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          names=$(node client/names.ts experimental)
+          eval "$names"
+          if ! npx --yes "wrangler@$WRANGLER_VERSION" r2 object get "$BUCKET/$FLAVOR_LATEST" --file "$RUNNER_TEMP/current" --remote > "$RUNNER_TEMP/get.log" 2>&1; then
+            echo "::notice::wrangler did not read \"$FLAVOR_LATEST\", which is not there before the first release of experimental:"
+            cat "$RUNNER_TEMP/get.log"
+            : > "$RUNNER_TEMP/current"
+          fi
+          current=$(head -n 1 "$RUNNER_TEMP/current")
+          newest=$(printf '%s\n%s\n' "$current" "$TAG" | sed '/^$/d' | sort -V | tail -n 1)
           if [ "$newest" != "$TAG" ]; then
-            echo "::notice::$TAG is on R2. The newest release is $newest, so \"latest\" was left as it is."
+            echo "::notice::$TAG is on R2. \"$FLAVOR_LATEST\" names $current, which is newer, so it was left as it is."
             exit 0
           fi
-          printf '%s\n' "$TAG" > latest
-          npx --yes "wrangler@$WRANGLER_VERSION" r2 object put "$BUCKET/latest" --file latest --remote
-          echo "::notice::$TAG is on R2, and \"latest\" points to it."
+          printf '%s\n' "$TAG" > "$RUNNER_TEMP/latest"
+          npx --yes "wrangler@$WRANGLER_VERSION" r2 object put "$BUCKET/$FLAVOR_LATEST" --file "$RUNNER_TEMP/latest" --remote
+          echo "::notice::$TAG is on R2, and \"$FLAVOR_LATEST\" points to it."
