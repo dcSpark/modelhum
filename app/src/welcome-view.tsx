@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { BrandMark, Drawn, Icon, Page, ProgramMark, useModel, WorksWith } from "./ui.tsx";
 import "./welcome.css";
+import { COMMAND } from "../../client/src/flavor.ts";
 
 const examples = [
   {
     label: "Run low on credits",
     claudeMeta: "~/my-site",
     codexMeta: "~/my-site",
-    connectCmd: "modelhum connect-to-channel ... ch_4a8c",
+    connectCmd: `${COMMAND} connect-to-channel ... ch_4a8c`,
     claudePrompt: "Running low on credits. Hand off the website fixes to Codex.",
     codexReceived: "Fixed the mobile nav and Header.tsx spacing. Left: footer contrast and signup validation.",
     codexReply: "Got it. Should the signup form validate on blur or submit?",
@@ -16,7 +17,7 @@ const examples = [
     label: "Review a change",
     claudeMeta: "~/api",
     codexMeta: "ana · ~/web-app",
-    connectCmd: "modelhum connect-to-channel ... ch_7d2e",
+    connectCmd: `${COMMAND} connect-to-channel ... ch_7d2e`,
     claudePrompt: "Ask Ana's Codex if the web app breaks if we rename user.id to account.id.",
     codexReceived: "Updated /me to return account.id and accessToken. Does ~/web-app break?",
     codexReply: "Yes, auth.ts reads user.id and token. Keep the old fields for one release and I'll migrate it.",
@@ -25,7 +26,7 @@ const examples = [
     label: "Explore an idea",
     claudeMeta: "~/notes-web",
     codexMeta: "studio · ~/notes-mac",
-    connectCmd: "modelhum connect-to-channel ... ch_2b9f",
+    connectCmd: `${COMMAND} connect-to-channel ... ch_2b9f`,
     claudePrompt: "Ask Codex how the Mac app handles undo for deleted notes.",
     codexReceived: "We want undo for deleted notes in the web app. How did you build it on Mac?",
     codexReply: "We set deletedAt instead of hard-deleting, keep notes in Trash for 30 days, and clear it to restore.",
