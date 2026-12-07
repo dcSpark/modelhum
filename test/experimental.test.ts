@@ -16,6 +16,7 @@ import { test } from "node:test";
 const FILES = [
   "account-header",
   "analytics",
+  "client",
   "inbox-watch",
   "mcp",
   "notice-config-timeout",

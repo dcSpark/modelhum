@@ -327,9 +327,9 @@ export const programList = (programs: string[]): string => {
 };
 
 export function tellSkill({ given, missing, plugin }: { given: string[]; missing: string[]; plugin: boolean }): void {
-  if (given.length > 0) out(`Gave the Modelhum skills to ${programList(given)}.`);
-  if (missing.length > 0) out(`${programList(missing)} ${missing.length === 1 ? "has" : "have"} no Modelhum skill, and this machine has no copy of it.\nTo install it, run the Modelhum install command again.`);
-  if (plugin) out(`Codex gets the Modelhum skills and hooks from the Modelhum plugin.\n\nTo add the plugin to Codex, run:\n  ${COMMAND} plugin install --only codex`);
+  if (given.length > 0) out(`Gave the ${FLAVOR.app} skills to ${programList(given)}.`);
+  if (missing.length > 0) out(`${programList(missing)} ${missing.length === 1 ? "has" : "have"} no ${FLAVOR.app} skill, and this machine has no copy of it.\nTo install it, run the ${FLAVOR.app} install command again.`);
+  if (plugin) out(`Codex gets the ${FLAVOR.app} skills and hooks from the ${FLAVOR.app} plugin.\n\nTo add the plugin to Codex, run:\n  ${COMMAND} plugin install --only codex`);
 }
 
 export const NOT_SET_UP = `Modelhum is not set up on this machine.\n\nTo set it up, run:\n  ${COMMAND} setup`;
@@ -757,9 +757,19 @@ async function ask<T>(relay: string, method: string, path: string, opts: Asking,
   }
   if (!response.ok) {
     const { error, detail } = parsed as { error?: string; detail?: string };
-    throw new RelayError(response.status, typeof error === "string" ? error : "error", typeof detail === "string" ? detail : "");
+    throw new RelayError(response.status, typeof error === "string" ? error : "error", typeof detail === "string" ? inOwnNames(detail) : "");
   }
   return parsed as T;
+}
+
+/**
+ * A relay's messages name production's command and app, because one relay serves clients of
+ * every release and of any flavor. A client of another flavor shows its own names in their place,
+ * so that a person does not run production's command.
+ */
+export function inOwnNames(detail: string): string {
+  if (FLAVOR.name === "production") return detail;
+  return detail.replace(/(?<![\w.@/-])modelhum(?![\w@/-]|\.\w)/g, COMMAND).replaceAll("Modelhum app", `${FLAVOR.app} app`);
 }
 
 export interface AgentView {
