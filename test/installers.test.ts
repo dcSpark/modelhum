@@ -1,0 +1,152 @@
+// install.sh and install.ps1 install the flavor of Modelhum that MODELHUM_FLAVOR names, with the
+// names that client/src/flavor.ts gives it, and refuse a flavor that flavors.json does not have.
+// install.sh runs here for real, from a release folder of stand-in files.
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { FLAVOR_NAMES, flavorNamed, SKILLS, skillFolder, skillReleaseFile, type Flavor } from "../client/src/flavor.ts";
+
+const ROOT = join(import.meta.dirname, "..");
+const INSTALLER = readFileSync(join(ROOT, "install.sh"), "utf8");
+const WINDOWS_INSTALLER = readFileSync(join(ROOT, "install.ps1"), "utf8");
+
+const os = process.platform === "darwin" ? "darwin" : "linux";
+const arch = process.arch === "arm64" ? "arm64" : "x64";
+const work = mkdtempSync(join(tmpdir(), "modelhum-installers-"));
+after(() => rmSync(work, { recursive: true, force: true }));
+
+const camel = (words: string[]) => words.map((word, i) => (i === 0 ? word : word[0]!.toUpperCase() + word.slice(1))).join("");
+
+/** The rows of a flavor table, as { flavor: { key: value } }, with each key as client/src/flavor.ts names it. */
+function rows(table: string, row: RegExp, assignment: RegExp, key: (name: string) => string): Record<string, Record<string, string>> {
+  return Object.fromEntries([...table.matchAll(row)].map(([, flavor, assignments]) => [flavor, Object.fromEntries([...assignments!.matchAll(assignment)].map(([, name, value]) => [key(name!), value]))]));
+}
+
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const names = (flavor: Flavor, keys: string[]) => Object.fromEntries(keys.map((key) => [key, flavor[key as keyof Flavor]]));
+
+test("the flavor tables of install.sh and install.ps1 give each flavor of flavors.json its names", () => {
+  const sh = /\nFLAVOR="\$\{MODELHUM_FLAVOR:-production\}"\ncase "\$FLAVOR" in\n([\s\S]*?)\nesac\n/.exec(INSTALLER)?.[1];
+  assert.ok(sh, "install.sh has its flavor table after the flavor line");
+  const shRows = rows(sh, /^ {2}(\w+)\) (.*) ;;$/gm, /FLAVOR_(\w+)="([^"]*)"/g, (name) => camel(name.toLowerCase().split("_")));
+  assert.deepEqual(Object.keys(shRows), FLAVOR_NAMES);
+  for (const name of FLAVOR_NAMES) assert.deepEqual(shRows[name], names(flavorNamed(name), ["app", "appFile", "identifier", "command", "home", "skillPrefix"]), name);
+
+  const ps1 = /\n {2}\$Flavor = if \(\$env:MODELHUM_FLAVOR\) \{ \$env:MODELHUM_FLAVOR \} else \{ "production" \}\n {2}switch -CaseSensitive \(\$Flavor\) \{\n([\s\S]*?)\n {4}default \{/.exec(WINDOWS_INSTALLER)?.[1];
+  assert.ok(ps1, "install.ps1 has its flavor table after the flavor line");
+  const ps1Rows = rows(ps1, /^ {4}"(\w+)" \{ (.*) \}$/gm, /\$Flavor(\w+) = "([^"]*)"/g, (name) => name[0]!.toLowerCase() + name.slice(1));
+  assert.deepEqual(Object.keys(ps1Rows), FLAVOR_NAMES);
+  for (const name of FLAVOR_NAMES) assert.deepEqual(ps1Rows[name], names(flavorNamed(name), ["app", "appFile", "command", "home", "skillPrefix", "watchRunValue"]), name);
+});
+
+const sha256 = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
+
+/** Writes the release files of one flavor into a release folder: a stand-in client, the skills, and a stand-in app. */
+function addRelease(folder: string, flavor: Flavor) {
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, `${flavor.command}-${os}-${arch}`), `#!/bin/sh\necho 1.0.0-${flavor.name}\n`, { mode: 0o755 });
+  for (const { name, file } of SKILLS) {
+    const skill = readFileSync(join(ROOT, "skill", file), "utf8").replace(/^name: .*$/m, `name: ${skillFolder(flavor, name)}`);
+    writeFileSync(join(folder, skillReleaseFile(flavor, file)), skill);
+  }
+  if (os === "darwin") {
+    const app = join(work, "stand-in", flavor.name, `${flavor.app}.app`);
+    mkdirSync(join(app, "Contents", "MacOS"), { recursive: true });
+    writeFileSync(join(app, "Contents", "MacOS", flavor.appFile), `#!/bin/sh\n# ${flavor.name}\n`, { mode: 0o755 });
+    assert.equal(spawnSync("ditto", ["-c", "-k", "--keepParent", app, join(folder, `${flavor.appFile}-${os}-${arch}.zip`)]).status, 0);
+  } else {
+    writeFileSync(join(folder, `${flavor.appFile}-${os}-${arch}.AppImage`), `#!/bin/sh\n# ${flavor.name}\n`, { mode: 0o755 });
+  }
+}
+
+function sumUp(folder: string) {
+  const files = readdirSync(folder).filter((name) => name !== "checksums.txt");
+  writeFileSync(join(folder, "checksums.txt"), files.map((name) => `${sha256(readFileSync(join(folder, name)))}  ${name}\n`).join(""));
+}
+
+const PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+function install(script: string, home: string, release: string, env: Record<string, string> = {}): { code: number; out: string; err: string } {
+  const ran = spawnSync("sh", ["-s"], { input: script, encoding: "utf8", env: { PATH, HOME: home, MODELHUM_DOWNLOAD_BASE: `file://${release}`, DISPLAY: ":99", ...env }, timeout: 60_000 });
+  return { code: ran.status ?? 1, out: ran.stdout, err: ran.stderr };
+}
+
+test("an installer refuses a flavor that flavors.json does not have, before it changes anything", () => {
+  const home = join(work, "home-nightly");
+  mkdirSync(join(home, ".claude"), { recursive: true });
+  const refused = install(INSTALLER, home, join(work, "nowhere"), { MODELHUM_FLAVOR: "nightly" });
+  assert.equal(refused.code, 1);
+  assert.equal(refused.err, `modelhum: MODELHUM_FLAVOR is nightly, which is not a flavor of Modelhum.\nSet it to ${FLAVOR_NAMES.join(" or ")}.\n`);
+  assert.deepEqual(readdirSync(home), [".claude"]);
+  assert.ok(WINDOWS_INSTALLER.includes(`default { throw "modelhum: MODELHUM_FLAVOR is $Flavor, which is not a flavor of Modelhum.\`nSet it to ${FLAVOR_NAMES.join(" or ")}." }`));
+});
+
+test("each flavor installs under its own names, and the two sit side by side in one home", () => {
+  const release = join(work, "release");
+  for (const name of FLAVOR_NAMES) addRelease(release, flavorNamed(name));
+  sumUp(release);
+  const home = join(work, "home-both");
+  for (const folder of [".claude", ".grok", ".hermes", "Library/LaunchAgents"]) mkdirSync(join(home, folder), { recursive: true });
+  const production = flavorNamed("production");
+  writeFileSync(join(home, "Library", "LaunchAgents", `${production.watchLabel}.plist`), "");
+
+  const said: Record<string, string> = {};
+  for (const name of [...FLAVOR_NAMES, "production"]) {
+    const done = install(INSTALLER, home, release, { MODELHUM_FLAVOR: name });
+    assert.equal(done.code, 0, done.out + done.err);
+    said[name] = done.out;
+  }
+
+  for (const name of FLAVOR_NAMES) {
+    const flavor = flavorNamed(name);
+    const client = join(home, flavor.home, "bin", flavor.command);
+    assert.equal(readFileSync(client, "utf8"), `#!/bin/sh\necho 1.0.0-${name}\n`, name);
+    const installedApp = os === "darwin" ? `${flavor.app}.app` : `${flavor.appFile}.AppImage`;
+    const app = os === "darwin" ? join(home, "Applications", installedApp, "Contents", "MacOS", flavor.appFile) : join(home, flavor.home, installedApp);
+    assert.equal(readFileSync(app, "utf8"), `#!/bin/sh\n# ${name}\n`, name);
+    for (const { name: skill, file } of SKILLS) {
+      const released = readFileSync(join(release, skillReleaseFile(flavor, file)), "utf8");
+      assert.match(released, new RegExp(`^name: ${skillFolder(flavor, skill)}$`, "m"));
+      assert.equal(readFileSync(join(home, flavor.home, file), "utf8"), released, "the flavor's folder keeps the skill under production's name");
+      for (const programs of [".claude", ".grok", ".hermes"]) assert.equal(readFileSync(join(home, programs, "skills", skillFolder(flavor, skill), "SKILL.md"), "utf8"), released);
+    }
+    assert.match(said[name]!, new RegExp(`^Installed ${flavor.command} 1\\.0\\.0-${name} at ${escape(client)}\\.$`, "m"));
+    assert.match(said[name]!, new RegExp(`^Installed the skills ${SKILLS.map(({ name: skill }) => skillFolder(flavor, skill)).join(" ")} in: ~/\\.claude/skills ~/\\.grok/skills ~/\\.hermes/skills$`, "m"));
+    assert.match(said[name]!, new RegExp(`^Installed the ${flavor.app} app at .*/${escape(installedApp)}\\.$`, "m"));
+    assert.match(said[name]!, new RegExp(`^ {2}${escape(client)} setup --email <your email>$`, "m"));
+  }
+  assert.match(said.production!, /^The background watcher still runs the old version\.$/m);
+  assert.doesNotMatch(said.experimental!, /background watcher/, "production's watcher is not experimental's");
+  assert.doesNotMatch(said.production!, /xperimental/);
+  assert.doesNotMatch(said.experimental!, /\/\.modelhum\/|bin\/modelhum\b(?!-)|Modelhum (app|plugin|skills)/);
+});
+
+test("on Windows, install.sh hands its flavor to install.ps1, also the one that a relay wrote in", () => {
+  const release = join(work, "release-windows");
+  mkdirSync(release, { recursive: true });
+  writeFileSync(join(release, "install.ps1"), WINDOWS_INSTALLER);
+  sumUp(release);
+  const fakes = join(work, "windows-bin");
+  mkdirSync(fakes, { recursive: true });
+  const fake = (name: string, body: string) => {
+    writeFileSync(join(fakes, name), `#!/bin/sh\n${body}\n`);
+    chmodSync(join(fakes, name), 0o755);
+  };
+  fake("uname", 'case "$1" in -s) echo MINGW64_NT-10.0 ;; *) echo x86_64 ;; esac');
+  fake("cygpath", 'echo "$2"');
+  fake("powershell.exe", 'echo "install.ps1 ran with MODELHUM_FLAVOR=$MODELHUM_FLAVOR"');
+  const asWindows = (script: string, env: Record<string, string>) => install(script, join(work, "home-windows"), release, { PATH: `${fakes}:${PATH}`, ...env });
+
+  assert.match(asWindows(INSTALLER, { MODELHUM_FLAVOR: "experimental" }).out, /^install\.ps1 ran with MODELHUM_FLAVOR=experimental$/m);
+  assert.match(asWindows(INSTALLER, {}).out, /^install\.ps1 ran with MODELHUM_FLAVOR=production$/m);
+  const served = INSTALLER.replace('FLAVOR="${MODELHUM_FLAVOR:-production}"', 'FLAVOR="${MODELHUM_FLAVOR:-experimental}"');
+  assert.notEqual(served, INSTALLER);
+  assert.match(asWindows(served, {}).out, /^install\.ps1 ran with MODELHUM_FLAVOR=experimental$/m);
+  assert.equal(existsSync(join(work, "home-windows", ".modelhum")), false);
+});
