@@ -9,8 +9,11 @@ import { fakeClerk, windowBuilt, windowServer } from "./app-backend.ts";
 import { eventually, findChrome, launch } from "./browser.ts";
 import { clerk, signedIn } from "./fake-clerk.ts";
 import { BIN, BIN_ARGS, messageId, PATH_WITHOUT_MODELHUM, PROTOCOL_HEADER, threadId } from "./harness.ts";
+import { startIngest } from "./ingest.ts";
 
 const root = mkdtempSync(join(tmpdir(), "modelhum-app-"));
+// A released app has a Sentry address built in, and so offers the feedback form. A local ingest stands in for Sentry.
+const sentry = await startIngest();
 const sql = sqliteSql(join(root, "relay.db"));
 
 const before = serve({ sql });
@@ -48,7 +51,7 @@ function machine(device: string) {
     // that their real watcher has, so the fixture only writes its definition, as test/harness.ts does.
     MODELHUM_SERVICE_DRY_RUN: "1",
     MODELHUM_AUTO_UPDATE: "off",
-    MODELHUM_SENTRY_DSN: "off",
+    MODELHUM_SENTRY_DSN: sentry.dsn,
     NODE_NO_WARNINGS: "1",
   };
   const run = (agent: string | null, args: string[], stdin = "", extra: Record<string, string> = {}, cwd?: string): Promise<string> =>
@@ -209,5 +212,6 @@ if (folder === undefined) {
   server.closeAllConnections();
   server.close();
   sql.close();
+  await sentry.close();
   rmSync(root, { recursive: true, force: true });
 }
