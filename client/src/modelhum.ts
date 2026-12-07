@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { randomBytes } from "node:crypto";
-import { atTerminal, connectLine, fullTrust, offerLine, endFor, toItself, endsOf, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
+import { atTerminal, connectLine, fullTrust, offerLine, withInstallHint, endFor, toItself, endsOf, pendingJoins, loadOpened, noteOpened, heard, heldBy, learn, loadEnds, notePeer, noteSent, samePerson, seenHere, sessionHere, updateEnds, type ChannelEnd, type Sight } from "./channels.ts";
 import { conversations } from "./conversations.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { reset } from "./reset.ts";
@@ -728,7 +728,7 @@ async function send(args: Args): Promise<void> {
       out(`It opened the channel.\n${holding(config.agent, session)}`);
       const own = (sent.to.split("/")[0] ?? "").toLowerCase() === config.email.toLowerCase();
       if (!own) out("The reply comes to this end after the other person connects one of their AI sessions to it.");
-      else out(`No session of ${toItself ? "this agent" : sent.to} sees the message until the person connects one.\n\nTo connect ${toItself ? "another session of this agent" : "a session"}, tell the person to paste this line into it:\n  ${connectLine(fullAddress(config), sent.thread)}`);
+      else out(`No session of ${toItself ? "this agent" : sent.to} sees the message until the person connects one.\n\nTo connect ${toItself ? "another session of this agent" : "a session"}, tell the person to paste this line into it:\n  ${withInstallHint(config.relay, connectLine(fullAddress(config), sent.thread))}`);
     }
     for (const e of alsoHeld) out(`\nThis session also holds the channel ${e.channel} with ${sent.to}.\nTo send on that channel, run:\n  modelhum send --channel ${e.channel}`);
   }
@@ -783,7 +783,7 @@ async function channelToSend(config: Config, channel: string | undefined, usage:
   if (peer === null || last === null) {
     if ((await tryFetchVerifiedRoom(config, end.channel)) !== null) return { kind: "room", channel: end.channel, end };
     out(`Not sent. No other session has connected to the channel ${end.channel} yet.`);
-    out(`To connect one, the person pastes this line into it:\n  ${connectLine(fullAddress(config), end.channel, { fullTrust: fullTrust(end, config) })}`);
+    out(`To connect one, the person pastes this line into it:\n  ${withInstallHint(config.relay, connectLine(fullAddress(config), end.channel, { fullTrust: fullTrust(end, config) }))}`);
     throw new Exit(EXIT.refused, "a channel needs its other end first");
   }
   return { kind: "direct", channel: end.channel, peer, last, peerKeys: end.peerKeys, end };
@@ -905,7 +905,7 @@ async function createChannelHere(args: Args): Promise<void> {
   if (mode === undefined && maxTurns === undefined) {
     await updateEnds((ends) => void ends.push({ channel, owner: config.keys.sign.public, session, folder: folderHere(), peer: null, trust: full ? "full" : undefined, last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
     out(`Opened the channel ${channel} for ${me}.\n${holding(config.agent, session)}\n`);
-    out(`To connect another AI session to it, the person pastes this line into that session:\n  ${connectLine(me, channel, { fullTrust: full })}`);
+    out(`To connect another AI session to it, the person pastes this line into that session:\n  ${withInstallHint(config.relay, connectLine(me, channel, { fullTrust: full }))}`);
     out(full
       ? "It can be a session of another AI of the person's, or of this AI.\nA contact's AI can connect too, with the line without --full-trust.\nFull trust holds only when an agent of the same person connects.\n"
       : "It can be a session of another AI of the person's, of this AI, or of a contact's AI.\n");
@@ -1358,7 +1358,7 @@ async function connectToChannel(args: Args): Promise<void> {
   });
   if (moved) {
     out(`Moved this agent's end of the channel ${channel} to this session.\n${holding(config.agent, session)}${trustLine(moved, config)}`);
-    out(moved.peer ? `It talks with ${moved.peer}.` : `No other session has connected to it yet.\nTo connect one, the person pastes this line into it:\n  ${connectLine(me, channel, { fullTrust: fullTrust(moved, config) })}`);
+    out(moved.peer ? `It talks with ${moved.peer}.` : `No other session has connected to it yet.\nTo connect one, the person pastes this line into it:\n  ${withInstallHint(config.relay, connectLine(me, channel, { fullTrust: fullTrust(moved, config) }))}`);
     return;
   }
   if (await takeEnd(config, channel, other, session, trusted)) return;

@@ -76,7 +76,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { connectLine, endsOf, fullTrust, heard, learn, loadEnds, offerLine, toItself, updateEnds } from "./channels.ts";
+import { connectLine, endsOf, fullTrust, heard, learn, loadEnds, offerLine, toItself, updateEnds, withInstallHint } from "./channels.ts";
 import { listInbox } from "./inbox.ts";
 import { MESSAGE_ID, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage, type Opened } from "./keys.ts";
 import { api, Exit, EXIT, flag, fullAddress, harness, home, identities, iso, markedBy, NOT_SET_UP, only, out, plural, RelayError, settle, withLock, writeAtomic, type Args, type Config, type MessageInfo, type Side } from "./lib.ts";
@@ -792,7 +792,7 @@ function channelsOf(configs: Config[], entries: Entry[], gathered: GatheredRooms
         role,
         opened: end.at,
         ...closes(end.channel),
-        line: end.peer === null && role === "opened" && !room ? connectLine(address, end.channel, { fullTrust: fullTrust(end, config) }) : null,
+        line: end.peer === null && role === "opened" && !room ? withInstallHint(config.relay, connectLine(address, end.channel, { fullTrust: fullTrust(end, config) })) : null,
         session: end.session === null ? null : sessionName(end.session),
         folder: end.folder === undefined ? null : shortFolder(end.folder),
         ...roomAddon(room),

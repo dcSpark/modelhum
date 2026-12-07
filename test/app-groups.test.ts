@@ -481,7 +481,7 @@ test("unified group channel renders members, mode, mentions, invite, approve/dec
       () => page.run<string | null>(`document.querySelector(".detail-panel .copybox .said")?.textContent ?? null`).catch(() => null),
       "Invite button to produce a --join invite line",
     );
-    assert.match(createdInvite!, new RegExp(`^modelhum connect-to-channel \\S+ ${channel} --join [A-Za-z0-9_-]{43}(?: --full-trust)?$`));
+    assert.match(createdInvite!, new RegExp(`^modelhum connect-to-channel \\S+ ${channel} --join [A-Za-z0-9_-]{43}(?: --full-trust)?  # .+install\\.sh .+$`));
     assert.equal(await page.run<number>(`document.querySelectorAll("[role=alertdialog]").length`), 0, "no error dialog on invite");
     await saveShot(page, "group-1-pending-and-invite");
 

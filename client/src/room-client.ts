@@ -888,7 +888,7 @@ export async function inviteToRoom(
     seed: inv.seed,
     invitePub: inv.public,
     expiresAt,
-    line: joinLine(me, roomId, inv.seed, { fullTrust: ft }),
+    line: joinLine(config.relay, me, roomId, inv.seed, { fullTrust: ft }),
     mode: verified.current.policy.mode,
     membersCount: verified.current.members.length,
     maxUses,

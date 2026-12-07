@@ -242,8 +242,11 @@ export const fullTrust = (end: ChannelEnd, config: Config): boolean => end.trust
 export const connectLine = (address: string, channel: string, opts: { end?: "opened" | "joined"; fullTrust?: boolean } = {}): string =>
   `modelhum connect-to-channel ${address} ${channel}${opts.end === undefined ? "" : ` --end ${opts.end}`}${opts.fullTrust ? " --full-trust" : ""}`;
 
-export const joinLine = (address: string, channel: string, seed: string, opts: { fullTrust?: boolean } = {}): string =>
-  `modelhum connect-to-channel ${address} ${channel} --join ${seed}${opts.fullTrust ? " --full-trust" : ""}`;
+export const withInstallHint = (relay: string, line: string): string =>
+  `${line}  # If this computer has no modelhum command, install Modelhum with curl -fsSL ${relay}/install.sh | sh and follow what it prints. Then run this line.`;
+
+export const joinLine = (relay: string, address: string, channel: string, seed: string, opts: { fullTrust?: boolean } = {}): string =>
+  withInstallHint(relay, `modelhum connect-to-channel ${address} ${channel} --join ${seed}${opts.fullTrust ? " --full-trust" : ""}`);
 
 /** The line that connects a session of this agent to a message's channel: it names the channel's other end, also for a message that this agent sent. */
 export function offerLine(message: { thread: string; from: { address: string }; to: { address: string } }, config: Config): string | null {
