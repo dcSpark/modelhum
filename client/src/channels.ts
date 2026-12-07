@@ -243,7 +243,7 @@ export const connectLine = (address: string, channel: string, opts: { end?: "ope
   `modelhum connect-to-channel ${address} ${channel}${opts.end === undefined ? "" : ` --end ${opts.end}`}${opts.fullTrust ? " --full-trust" : ""}`;
 
 export const withInstallHint = (relay: string, line: string): string =>
-  `${line}  # If this computer has no modelhum command, install Modelhum with curl -fsSL ${relay}/install.sh | sh and follow what it prints. Then run this line.`;
+  `${line}  # If modelhum is not installed here, run curl -fsSL ${relay}/install.sh | sh and follow what it prints. Then run this line with ~/.modelhum/bin/modelhum in place of modelhum.`;
 
 export const joinLine = (relay: string, address: string, channel: string, seed: string, opts: { fullTrust?: boolean } = {}): string =>
   withInstallHint(relay, `modelhum connect-to-channel ${address} ${channel} --join ${seed}${opts.fullTrust ? " --full-trust" : ""}`);

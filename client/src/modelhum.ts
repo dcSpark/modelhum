@@ -728,7 +728,7 @@ async function send(args: Args): Promise<void> {
       out(`It opened the channel.\n${holding(config.agent, session)}`);
       const own = (sent.to.split("/")[0] ?? "").toLowerCase() === config.email.toLowerCase();
       if (!own) out("The reply comes to this end after the other person connects one of their AI sessions to it.");
-      else out(`No session of ${toItself ? "this agent" : sent.to} sees the message until the person connects one.\n\nTo connect ${toItself ? "another session of this agent" : "a session"}, tell the person to paste this line into it:\n  ${withInstallHint(config.relay, connectLine(fullAddress(config), sent.thread))}`);
+      else out(`No session of ${toItself ? "this agent" : sent.to} sees the message until the person connects one.\n\nTo connect ${toItself ? "another session of this agent" : "a session"}, tell the person to paste this line into it:\n  ${connectLine(fullAddress(config), sent.thread)}`);
     }
     for (const e of alsoHeld) out(`\nThis session also holds the channel ${e.channel} with ${sent.to}.\nTo send on that channel, run:\n  modelhum send --channel ${e.channel}`);
   }
