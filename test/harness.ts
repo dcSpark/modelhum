@@ -8,6 +8,7 @@ import { after, before } from "node:test";
 import assert from "node:assert/strict";
 import type { RelayOptions } from "../relay/src/core.ts";
 import type { FileStore } from "../relay/src/downloads.ts";
+import { flavorNamed } from "../client/src/flavor.ts";
 import { atOf, newId, sealMessage, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
 import { serve, sqliteSql } from "../relay/src/node.ts";
 
@@ -16,6 +17,27 @@ export const PROTOCOL_HEADER = { "modelhum-protocol": "4" };
 const SOURCE = join(import.meta.dirname, "../client/src/modelhum.ts");
 export const [BIN, BIN_ARGS]: [string, string[]] = process.env.MODELHUM_BIN ? [process.env.MODELHUM_BIN, []] : [process.execPath, [SOURCE]];
 const IN_A_TERMINAL = ["-I", "-c", "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))"];
+
+/**
+ * The tests are written against production's names. With MODELHUM_FLAVOR set, as
+ * test/experimental.test.ts runs them, the machines run that flavor, and what one prints must name
+ * none of production's things. It is then given back with production's names, so that the
+ * assertions of the tests hold for both flavors.
+ */
+const TESTED = flavorNamed(process.env.MODELHUM_FLAVOR || "production");
+const PRODUCTION = flavorNamed("production");
+const AS_PRODUCTION = TESTED.name === PRODUCTION.name;
+export const PRODUCTION_NAMES = [/(?<![\w.-])modelhum(?= [\w-])/, /\.modelhum(?![\w-]|\.[a-z])/, /io\.dcspark\.modelhum(?!\.experimental)/, /modelhum-watch\.service/, /\/modelhum:/, /modelhum@modelhum/, /ModelhumWatch/];
+const NAMES_BACK = (["identifier", "relay", "watchRunValue", "app", "appFile", "command"] as const).map((key) => [TESTED[key], PRODUCTION[key]] as const);
+
+/** What a machine printed, as a test reads it. `printed` is the part that is complete: all of it once the machine's command ended, else its finished lines. */
+function handedBack(stream: "stdout" | "stderr", text: string, printed = text): string {
+  if (AS_PRODUCTION) return text;
+  const found = PRODUCTION_NAMES.map((name) => name.exec(printed)).find((match) => match !== null);
+  if (found) assert.fail(`${TESTED.command} printed production's name ${JSON.stringify(found[0])} on ${stream}:\n${printed}`);
+  return NAMES_BACK.reduce((back, [tested, production]) => back.replaceAll(tested, production), text);
+}
+const finishedLines = (text: string) => text.slice(0, text.lastIndexOf("\n") + 1);
 
 export interface Run {
   code: number;
@@ -96,7 +118,7 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
   });
 
   after(async () => {
-    await Promise.all([...running].map((r) => r.stop()));
+    await Promise.allSettled([...running].map((r) => r.stop()));
     server.closeAllConnections();
     relay.dropSockets();
     await new Promise((resolve) => server.close(resolve));
@@ -113,6 +135,7 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
       HOME: userHome,
       ...windows(name, userHome),
       MODELHUM_HOME: home,
+      MODELHUM_FLAVOR: process.env.MODELHUM_FLAVOR,
       MODELHUM_DEVICE: name,
       MODELHUM_RELAY: relay.url,
       MODELHUM_NOTIFY_LOG: join(root, `${name}-notifications.log`),
@@ -140,13 +163,17 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
         child.on("error", reject);
         child.on("close", (code) => {
           over = true;
-          resolve({ code: code ?? -1, stdout, stderr });
+          try {
+            resolve({ code: code ?? -1, stdout: handedBack("stdout", stdout), stderr: handedBack("stderr", stderr) });
+          } catch (problem) {
+            reject(problem);
+          }
         });
       });
       if (stdin !== undefined) child.stdin!.end(stdin);
       const handle: Running = {
         done,
-        output: () => ({ stdout, stderr }),
+        output: () => ({ stdout: handedBack("stdout", stdout, finishedLines(stdout)), stderr: handedBack("stderr", stderr, finishedLines(stderr)) }),
         ended: () => over,
         stop: () => {
           if (!over) child.kill("SIGTERM");
