@@ -998,6 +998,18 @@ test("P-13: a person at a terminal reads this machine's conversations as plain t
   await ana.ok(["--as", "main", "read", id, "--release"]);
 });
 
+test("the app gets a conversation of more than 64 KiB whole through a pipe", async () => {
+  // Each quote is two bytes in JSON, so the answer is larger than what a pipe takes at once.
+  const body = '"'.repeat(40_000);
+  const id = await bob.sendRaw("desk", "ana@acme.test", { title: "A long one", body });
+  const thread = (JSON.parse(await ana.ok(["channels", "--json"])) as { conversations: { id: string; last: { id: string } }[] }).conversations.find((c) => c.last.id === id)!.id;
+  const printed = await ana.ok(["channels", thread, "--json"]);
+  assert.ok(Buffer.byteLength(printed) > 64 * 1024, `the answer has ${Buffer.byteLength(printed)} bytes`);
+  const one = JSON.parse(printed) as { messages: { id: string; body: string | null }[] };
+  assert.equal(one.messages.find((m) => m.id === id)?.body, body);
+  await ana.ok(["--as", "main", "read", id, "--release"]);
+});
+
 test("an agent named main takes the name of the program it is used from", async () => {
   const eli = machine("eli");
   const inClaude = { CLAUDECODE: "1" };
