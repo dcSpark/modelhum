@@ -163,6 +163,14 @@ if (folder === undefined) {
   const served = await windowServer();
   const size = { width: 1040, height: 680 };
   const asAna = { ...studio.env, MODELHUM_APP_PERSON_TOKEN: ana.token, MODELHUM_BIN: bin };
+  const theme = process.argv.indexOf("--theme") > 0 ? process.argv[process.argv.indexOf("--theme") + 1] : undefined;
+  if (theme === "light" || theme === "dark") {
+    // The window keeps the person's pick of a theme in the page's storage, which every page of this server shares.
+    // Without a pick, the pictures have the theme of the computer that takes them.
+    const picks = await browser.open(served.page(asAna, "welcome", ["show"]), size);
+    await picks.run(`localStorage.setItem("modelhum.appearance", "${theme}")`);
+    await picks.close();
+  }
   const ready = (page: Awaited<ReturnType<typeof browser.open>>) => eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), "the window", 60_000);
   const save = async (page: Awaited<ReturnType<typeof browser.open>>, name: string) => {
     await new Promise((resolve) => setTimeout(resolve, 200));

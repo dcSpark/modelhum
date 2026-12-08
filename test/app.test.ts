@@ -1717,3 +1717,38 @@ test("onboarding marks Your other computers and Contacts as Optional", { skip: o
   assert.match(done.text, /Your other computers\s+Optional/);
   assert.match(done.text, /Contacts\s+Optional/);
 });
+
+test("Appearance in Settings: the window follows the computer's theme until the person picks one, and keeps the pick", { skip: onlyWithPictures }, async () => {
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const open = async () => {
+    const page = await (await browser!).open((await served!).page(environment(ana, anaToken()), "settings", ["show"]), { width: 1040, height: 680 });
+    await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), "settings ready", 60_000);
+    return page;
+  };
+  const theme = `document.documentElement.dataset.theme`;
+  const ofTheComputer = `(matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")`;
+  const pick = (name: string) => `[...document.querySelector('[aria-label="Appearance"]').querySelectorAll("button")].find((button) => button.textContent === ${JSON.stringify(name)}).click()`;
+  const paper = `getComputedStyle(document.body).backgroundColor`;
+  const first = await open();
+  try {
+    assert.equal(await first.run<string>(theme), await first.run<string>(ofTheComputer));
+    await first.run(pick("Light"));
+    const light = await first.run<string>(paper);
+    await first.run(pick("Dark"));
+    assert.equal(await first.run<string>(theme), "dark");
+    assert.notEqual(await first.run<string>(paper), light);
+    if (SHOTS) writeFileSync(join(SHOTS, "settings-dark.png"), await first.shot());
+    assert.deepEqual(first.problems, []);
+  } finally {
+    await first.close();
+  }
+  const again = await open();
+  try {
+    assert.equal(await again.run<string>(theme), "dark");
+    await again.run(pick("System"));
+    assert.equal(await again.run<string>(theme), await again.run<string>(ofTheComputer));
+  } finally {
+    await again.close();
+  }
+});

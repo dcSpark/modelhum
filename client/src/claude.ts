@@ -64,7 +64,7 @@ export const claudePluginOn = (): string | null => {
 };
 
 // open-channel is a skill of earlier versions, which a loose copy may still have.
-const SKILL_NAMES = ["modelhum", "create-channel-here", "connect-to-channel", "disconnect-from-channel-here", "open-channel"];
+const SKILL_NAMES = ["modelhum", "create-channel-here", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device", "open-channel"];
 
 /** The Modelhum skills that are files in Claude Code's skills folder, each a SKILL.md whose front matter has a Modelhum skill's name. */
 export function claudeSkillFiles(): string[] {

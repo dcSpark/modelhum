@@ -1,6 +1,7 @@
 // Everything a sender wrote is drawn as plain text. Nothing in a message is a link, a command,
 // or markup to this app.
 
+import { APPEARANCES, appearance, setAppearance, type Appearance } from "./appearance.ts";
 import { useEffect, useState, type ReactNode } from "react";
 import { Channels } from "./channels-view.tsx";
 import { Faq } from "./faq-view.tsx";
@@ -1409,6 +1410,39 @@ function RelayCard({ compact = false }: { compact?: boolean }) {
 /** The documents that Settings links to. Their text is in legal/, built into the app. */
 const LEGAL = { terms, privacy } as const;
 
+const APPEARANCE_NAMES: Record<Appearance, string> = { system: "System", light: "Light", dark: "Dark" };
+
+function AppearanceCard() {
+  const [picked, setPicked] = useState(appearance);
+  return (
+    <Card>
+      <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+        <div className="column" style={{ gap: 4 }}>
+          <span className="label">Appearance</span>
+          <span className="secondary">{picked === "system" ? "Modelhum follows the theme of this computer." : `Modelhum uses the ${picked} theme.`}</span>
+        </div>
+        <span className="spacer" />
+        <div className="choices" role="group" aria-label="Appearance">
+          {APPEARANCES.map((choice) => (
+            <button
+              key={choice}
+              type="button"
+              className={`choice ${picked === choice ? "on" : ""}`}
+              aria-pressed={picked === choice}
+              onClick={() => {
+                setAppearance(choice);
+                setPicked(choice);
+              }}
+            >
+              {APPEARANCE_NAMES[choice]}
+            </button>
+          ))}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
 function Settings() {
   const { model, state } = useModel();
   const platform = model.platform;
@@ -1469,6 +1503,8 @@ function Settings() {
           )}
         </div>
       </Card>
+
+      <AppearanceCard />
 
       <Card>
         <span className="label">Notices</span>
