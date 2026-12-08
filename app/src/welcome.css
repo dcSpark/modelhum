@@ -159,6 +159,28 @@
   font-size: 10.5px;
 }
 
+.welcome-connect-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 3px 0 0 12px;
+  padding: 5px 8px;
+  border: 1px solid var(--terminal-border);
+  border-radius: 6px;
+  color: var(--terminal-text);
+  overflow-wrap: anywhere;
+}
+
+.welcome-connect-line > span:first-child {
+  flex: 1;
+}
+
+.welcome-connect-line > .icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--terminal-muted);
+}
+
 .welcome-status-codex {
   color: var(--terminal-signal);
 }
