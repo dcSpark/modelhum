@@ -35,9 +35,15 @@ Each program has its command, its name in Modelhum, and its start command:
    - `agents` here has an entry with that `device` and `here: false`.
    When one does not hold, stop. Tell the person that the machine is not one of their devices in Modelhum, and that `modelhum agents invite` on this machine adds it. When SSH asks for a password or fails, stop and tell the person what it said. Do not add a host key, a key, or a password yourself. When the shell there finds no `modelhum`, use `~/.modelhum/bin/modelhum` there. When it finds no command of the program, stop and tell the person.
    Keep the full paths of `modelhum` and of the program that it printed.
-3. Tell the person in one line what starts: a session of which program on `<device>` with no person at it, in which folder, with full trust on the channel, and what it can do there. Go on when the person says yes. `full-trust`, `fulltrust`, or `--full-trust` after the command is that yes.
-4. Run `modelhum create-channel-here --full-trust`. Keep the channel id and the `modelhum connect-to-channel` line that it prints, without the comment at its end.
-5. Start the session there. Put the values in place of each `<…>`, and the start command of the program in place of `<start command>`. Start each line of the script at the left edge, as it is here.
+3. See if Modelhum there is the latest release. Run:
+     ssh -o BatchMode=yes <host> 'exec "$SHELL" -ilc "modelhum update --check --json"'
+   When `available` is `true`, that machine has the version `current`, and the update to `latest` runs after the person says yes. Run `modelhum update --check --json` here too. When `available` is `true` here, tell the person in one line that `modelhum update` updates this machine, and go on.
+4. Tell the person in one line what starts: a session of which program on `<device>` with no person at it, in which folder, with full trust on the channel, and what it can do there. When Modelhum there has an update, say also that it updates first, from which version to which. Go on when the person says yes. `full-trust`, `fulltrust`, or `--full-trust` after the command is that yes.
+5. When Modelhum there has an update, run:
+     ssh -o BatchMode=yes <host> 'exec "$SHELL" -ilc "modelhum update"'
+   Give that command a time limit of 10 minutes. When it fails, stop and tell the person what it said.
+6. Run `modelhum create-channel-here --full-trust`. Keep the channel id and the `modelhum connect-to-channel` line that it prints, without the comment at its end.
+7. Start the session there. Put the values in place of each `<…>`, and the start command of the program in place of `<start command>`. Start each line of the script at the left edge, as it is here.
    ```sh
 ssh -o BatchMode=yes <host> sh -s <<'MODELHUM_REMOTE'
 cd <folder> || exit 1
@@ -59,8 +65,8 @@ echo "started $! with the log $log"
 MODELHUM_REMOTE
    ```
    Keep the process id and the log that it prints.
-6. Wait for the session there with `modelhum inbox --wait 120 --channel <channel-id>`. Its first message says that it joined. When nothing arrives, read the log with `ssh -o BatchMode=yes <host> tail -n 20 <log>`, and tell the person what it says. A Mac often keeps the sign-in of a program in a keychain that an SSH session cannot open. When the log says that the program is not signed in, tell the person to run `claude`, `codex login`, or `agy` in an SSH session to that machine and sign in.
-7. Tell the person that the session runs, on which device, with its process id and log. Send what the person wants the session to do. Then listen and send as the create-channel-here skill says for a channel with full trust.
+8. Wait for the session there with `modelhum inbox --wait 120 --channel <channel-id>`. Its first message says that it joined. When nothing arrives, read the log with `ssh -o BatchMode=yes <host> tail -n 20 <log>`, and tell the person what it says. A Mac often keeps the sign-in of a program in a keychain that an SSH session cannot open. When the log says that the program is not signed in, tell the person to run `claude`, `codex login`, or `agy` in an SSH session to that machine and sign in.
+9. Tell the person that the session runs, on which device, with its process id and log. Send what the person wants the session to do. Then listen and send as the create-channel-here skill says for a channel with full trust.
 
 The session there ends when the channel closes. When the person asks to stop it, run `modelhum close-channel <channel-id>`. When it still runs after that, run `ssh -o BatchMode=yes <host> kill <process id>`.
 
