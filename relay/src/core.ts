@@ -749,25 +749,27 @@ export function base64urlBytes(text: unknown): number {
 
 export const SEALED_BYTES = { nonce: 12, key: 80, signature: 64, tag: 16 } as const;
 
-function sealedIn(body: Record<string, unknown>): Sealed {
+/** The sealed part of a send, with the count of bytes in its text. The text is the largest part of a message, so it is checked once. */
+function sealedIn(body: Record<string, unknown>): Pick<Outgoing, "sealed" | "bytes"> {
   const raw = body.sealed;
   if (raw === undefined || raw === null) {
     if (body.body !== undefined || body.title !== undefined) throw updateRequired("this relay takes a message only encrypted");
     throw new HttpError(400, "bad_sealed", "a message is sent as sealed: { v: 4, nonce, text, keyTo, keyFrom, signature }");
   }
   const sealed = (typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const bytes = base64urlBytes(sealed.text);
   const fits =
     sealed.v === 4 &&
     base64urlBytes(sealed.nonce) === SEALED_BYTES.nonce &&
-    base64urlBytes(sealed.text) >= SEALED_BYTES.tag &&
+    bytes >= SEALED_BYTES.tag &&
     base64urlBytes(sealed.keyTo) === SEALED_BYTES.key &&
     base64urlBytes(sealed.keyFrom) === SEALED_BYTES.key &&
     base64urlBytes(sealed.signature) === SEALED_BYTES.signature;
   if (!fits) throw new HttpError(400, "bad_sealed", "sealed is { v: 4, nonce, text, keyTo, keyFrom, signature }, each part base64url and of the size the client makes it");
-  if (base64urlBytes(sealed.text) > LIMITS.sealedBytes) {
+  if (bytes > LIMITS.sealedBytes) {
     throw new HttpError(413, "body_too_large", `a message holds at most ${LIMITS.bodyBytes / 1024} KiB of text and a title of 120 characters`);
   }
-  return { v: 4, nonce: sealed.nonce as string, text: sealed.text as string, keyTo: sealed.keyTo as string, keyFrom: sealed.keyFrom as string, signature: sealed.signature as string };
+  return { sealed: { v: 4, nonce: sealed.nonce as string, text: sealed.text as string, keyTo: sealed.keyTo as string, keyFrom: sealed.keyFrom as string, signature: sealed.signature as string }, bytes };
 }
 
 const MESSAGE_ID = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -1046,14 +1048,14 @@ function envelopeIn(raw: unknown): Envelope {
   return { id: e.id as string, thread: e.thread as string, from: e.from as string, to: e.to as string, toBox: e.toBox as string, re: e.re as string | null, at: e.at as string };
 }
 
-export function sendIn(body: Record<string, unknown>): Omit<Outgoing, "bytes"> {
-  const sealed = sealedIn(body);
+export function sendIn(body: Record<string, unknown>): Outgoing {
+  const { sealed, bytes } = sealedIn(body);
   const envelope = envelopeIn(body.envelope);
   let channel: Outgoing["channel"] = null;
   if (body.channel === "join" || body.channel === "resume") channel = body.channel;
   else if (body.channel !== undefined) throw new HttpError(400, "bad_channel");
   if (channel === "join" && envelope.re !== null) throw new HttpError(400, "bad_channel", "a channel starts with a new conversation");
-  return { sealed, envelope, channel };
+  return { sealed, envelope, channel, bytes };
 }
 
 export type Address = { email: string } & ({ form: "identity" } | { form: "device"; device: string } | { form: "agent"; device: string; agent: string });
@@ -1199,7 +1201,8 @@ export function checkProtocol(request: Request, bearer: string): void {
 }
 
 export async function readJson(request: Request, maxBytes: number = LIMITS.requestBytes): Promise<Record<string, unknown>> {
-  const pieces: Uint8Array<ArrayBuffer>[] = [];
+  const decoder = new TextDecoder();
+  let text = "";
   const reader = request.body?.getReader();
   for (let size = 0; reader; ) {
     const { done, value } = await reader.read();
@@ -1209,9 +1212,9 @@ export async function readJson(request: Request, maxBytes: number = LIMITS.reque
       await reader.cancel();
       throw new HttpError(413, "too_large");
     }
-    pieces.push(value);
+    text += decoder.decode(value, { stream: true });
   }
-  const text = await new Blob(pieces).text();
+  text += decoder.decode();
   let parsed: unknown;
   try {
     parsed = text === "" ? {} : JSON.parse(text);
