@@ -78,7 +78,11 @@ export function WelcomeIntro() {
               </div>
               <div className="welcome-status-line">
                 <span className="welcome-dot-ok" aria-hidden />
-                <span>Channel open</span>
+                <span>Channel open. Paste this line into the other AI chat:</span>
+              </div>
+              <div className="welcome-connect-line">
+                <span>{example.connectCmd}</span>
+                <Icon name="copy" size={11} />
               </div>
             </div>
             <div className="welcome-turn-block">
