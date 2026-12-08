@@ -43,7 +43,7 @@ const write = (file: string, text: string) => {
 };
 
 const skillOf = (who: Machine, folder: string, name = "modelhum") => join(who.userHome, folder, "skills", name, "SKILL.md");
-const CHANNEL_SKILLS = ["create-channel-here", "connect-to-channel", "disconnect-from-channel-here"];
+const CHANNEL_SKILLS = ["create-channel-here", "connect-to-channel", "disconnect-from-channel-here", "start-session-on-device"];
 
 test("A-18: a setup that stopped waiting finishes when the machine's status is looked at, once the person approved", { skip }, async () => {
   const kit = machine("kit");

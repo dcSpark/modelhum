@@ -273,7 +273,7 @@ channel_skills=""
 # in 0.21.0 open-channel.
 opener=create-channel-here
 if ! listed create-channel-here.SKILL.md && listed open-channel.SKILL.md; then opener=open-channel; fi
-for name in $opener connect-to-channel disconnect-from-channel-here; do
+for name in $opener connect-to-channel disconnect-from-channel-here start-session-on-device; do
   if listed "$name.SKILL.md"; then
     fetch "$name.SKILL.md"
     verify "$name.SKILL.md"
@@ -508,7 +508,7 @@ for name in $older; do
 done
 dropped=""
 if [ -z "$muse" ]; then
-  for name in modelhum create-channel-here open-channel connect-to-channel disconnect-from-channel-here; do
+  for name in modelhum create-channel-here open-channel connect-to-channel disconnect-from-channel-here start-session-on-device; do
     old="$HOME/.agents/skills/$name"
     if [ -f "$old/SKILL.md" ] && sed -n '1,6p' "$old/SKILL.md" | grep -qx "name: $name"; then
       rm -f "$old/SKILL.md"
