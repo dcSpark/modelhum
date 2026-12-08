@@ -694,7 +694,7 @@ test("max-size 20-member v5 message passes Node HTTP server room request limit",
     client: "0.30.0",
     kind: "message",
     title: "Big room payload",
-    body: "a".repeat(64 * 1024),
+    body: "a".repeat(256 * 1024),
     mentions: [],
   };
   const sealed = sealRoomMessage(payload, envelope, ana.keys, members.map((m) => m.box));
