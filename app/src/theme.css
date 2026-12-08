@@ -1,12 +1,13 @@
-/* Light-first Swiss Hardware Manual palette matching modelhum.com: warm archival paper,
-   stark black ink, hairline dividers, surgical vermilion brand mark, and matte-black
-   embedded hardware terminals. */
+/* Swiss Hardware Manual palette matching modelhum.com: warm archival paper, stark black ink,
+   hairline dividers, surgical vermilion brand mark, and matte-black embedded hardware terminals.
+   The dark theme is the same paper and ink with their places exchanged. appearance.ts names the
+   theme in data-theme. */
 
 :root {
   --background: #f6f5f0;
-  --raised: #ffffff;
+  --raised: #fdfcf9;
   --sunken: #efece4;
-  --input: #ffffff;
+  --input: #fdfcf9;
   --sidebar: #efece4;
   --text: #141413;
   --text-secondary: #55534d;
@@ -33,12 +34,44 @@
   --terminal-claude: #e28562;
   --terminal-signal: #45b8d0;
   --terminal-verified: #3ec488;
+  /* The channels of the ink for a tint, and of a shadow. */
+  --ink: 20 20 19;
+  --shade: 20 20 19;
+  --picker-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2355534d' stroke-width='1.5'/%3E%3C/svg%3E");
   --radius: 7px;
   --sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, "Noto Sans", "Ubuntu", "Cantarell", sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
   /* Where a title bar would be. Only macOS draws the window's buttons over the content. */
   --top: 0px;
   color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --background: #181817;
+  --raised: #20201e;
+  --sunken: #121211;
+  --input: #1b1b19;
+  --sidebar: #121211;
+  --text: #f4f3ee;
+  --text-secondary: #b7b4aa;
+  --text-tertiary: #8e8b82;
+  --border: #34332f;
+  --border-strong: #4a4943;
+  --divider: #2a2926;
+  --primary: #f4f3ee;
+  --primary-hover: #dddbd2;
+  --primary-text: #141413;
+  --brand-hover: #ee6367;
+  --accent: #45b8d0;
+  --success: #3ec488;
+  --warning: #e0a04a;
+  --danger: #f0686b;
+  --terminal: #0e0e0d;
+  --terminal-header: #161614;
+  --ink: 244 243 238;
+  --shade: 0 0 0;
+  --picker-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23b7b4aa' stroke-width='1.5'/%3E%3C/svg%3E");
+  color-scheme: dark;
 }
 
 :root[data-platform="macos"] {
@@ -59,7 +92,7 @@ body,
 body {
   background: var(--background);
   color: var(--text);
-  font: 13px/1.4 var(--sans);
+  font: 14px/1.45 var(--sans);
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
   /* The window is an app's, not a page's: only what a person may want to copy is selectable. */
@@ -103,7 +136,7 @@ select:focus-visible,
   font: inherit;
   font-weight: 600;
   color: var(--text);
-  background: var(--raised) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2355534d' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 8px center / 9px;
+  background: var(--raised) var(--picker-arrow) no-repeat right 8px center / 9px;
   border: 1px solid var(--border);
   border-radius: 6px;
 }
@@ -126,7 +159,7 @@ select:focus-visible,
 }
 
 .sidebar {
-  width: 216px;
+  width: 232px;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -139,9 +172,9 @@ select:focus-visible,
 .brand {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 14px 14px 18px;
-  font-size: 16.5px;
+  gap: 10px;
+  padding: 16px 18px 20px;
+  font-size: 17px;
   font-weight: 600;
   letter-spacing: -0.02em;
 }
@@ -161,8 +194,8 @@ select:focus-visible,
   display: flex;
   align-items: center;
   gap: 9px;
-  margin: 0 8px;
-  padding: 7px 10px;
+  margin: 0 10px;
+  padding: 8px 11px;
   border: 1px solid transparent;
   border-radius: var(--radius);
   color: var(--text-secondary);
@@ -172,14 +205,14 @@ select:focus-visible,
 
 .nav:hover:not(.on) {
   color: var(--text);
-  background: rgb(20 20 19 / 0.045);
+  background: rgb(var(--ink) / 0.045);
 }
 
 .nav.on {
   color: var(--text);
   background: var(--raised);
   border-color: var(--border);
-  box-shadow: 0 1px 2px rgb(20 20 19 / 0.04);
+  box-shadow: 0 1px 2px rgb(var(--shade) / 0.04);
 }
 
 .nav .count {
@@ -194,7 +227,7 @@ select:focus-visible,
 
 .account {
   margin-top: auto;
-  padding: 12px;
+  padding: 16px 18px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -257,11 +290,11 @@ select:focus-visible,
 }
 
 .small {
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .label {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
 }
 
@@ -338,12 +371,11 @@ select:focus-visible,
 .card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 16px;
+  gap: 12px;
+  padding: 20px 22px;
   background: var(--raised);
   border: 1px solid var(--border);
   border-radius: calc(var(--radius) * 1.4);
-  box-shadow: 0 1px 2px rgb(20 20 19 / 0.03);
 }
 
 .card.rows {
@@ -356,7 +388,7 @@ select:focus-visible,
 }
 
 .card.rows > * {
-  padding: 12px 16px;
+  padding: 14px 22px;
 }
 
 .card.current {
@@ -541,7 +573,7 @@ select:focus-visible,
   height: 16px;
   border-radius: 50%;
   background: var(--raised);
-  box-shadow: 0 1px 2px rgb(20 20 19 / 0.22);
+  box-shadow: 0 1px 2px rgb(var(--shade) / 0.22);
   transition: transform 0.15s;
 }
 
@@ -606,18 +638,20 @@ select:focus-visible,
 
 .page {
   flex: 1;
-  padding: 0 28px 28px;
+  padding: 8px 40px 48px;
 }
 
 .page > .inner {
-  max-width: 760px;
+  max-width: 780px;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
 }
 
 .page-title {
-  font-size: 22px;
+  font-size: 26px;
+  letter-spacing: -0.025em;
 }
 
 .back {
@@ -636,7 +670,7 @@ select:focus-visible,
   z-index: 20;
   display: grid;
   place-items: center;
-  background: rgb(20 20 19 / 0.34);
+  background: rgb(var(--shade) / 0.34);
   backdrop-filter: blur(2px);
   padding: 24px;
 }
@@ -649,7 +683,7 @@ select:focus-visible,
   background: var(--raised);
   border: 1px solid var(--border-strong);
   border-radius: calc(var(--radius) * 1.6);
-  box-shadow: 0 20px 50px rgb(20 20 19 / 0.18);
+  box-shadow: 0 20px 50px rgb(var(--shade) / 0.18);
   overflow: hidden;
 }
 
@@ -720,7 +754,7 @@ select:focus-visible,
   background: var(--raised);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  box-shadow: 0 10px 28px rgb(20 20 19 / 0.14);
+  box-shadow: 0 10px 28px rgb(var(--shade) / 0.14);
 }
 
 .menu .items button {
@@ -819,14 +853,14 @@ select:focus-visible,
 
 .channel-row:hover:not(.on),
 .outside-row:hover:not(.on) {
-  background: rgb(20 20 19 / 0.035);
+  background: rgb(var(--ink) / 0.035);
 }
 
 .channel-row.on,
 .outside-row.on {
   background: var(--raised);
   border-color: var(--primary);
-  box-shadow: 0 1px 3px rgb(20 20 19 / 0.06);
+  box-shadow: 0 1px 3px rgb(var(--shade) / 0.06);
 }
 
 .end-marks {
@@ -930,7 +964,7 @@ select:focus-visible,
   background: var(--raised);
   border: 1px solid var(--border);
   border-radius: calc(var(--radius) * 1.4);
-  box-shadow: 0 1px 2px rgb(20 20 19 / 0.03);
+  box-shadow: 0 1px 2px rgb(var(--shade) / 0.03);
 }
 
 .detail-panel.nothing {
@@ -1182,7 +1216,7 @@ select:focus-visible,
   background: var(--terminal);
   border: 1px solid var(--terminal-border);
   border-radius: 5px;
-  box-shadow: 0 4px 12px rgb(20 20 19 / 0.2);
+  box-shadow: 0 4px 12px rgb(var(--shade) / 0.2);
   pointer-events: none;
 }
 
