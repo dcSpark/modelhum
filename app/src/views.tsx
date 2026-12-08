@@ -125,6 +125,12 @@ function Sidebar() {
           {badge(section.id) > 0 && <span className="count">{badge(section.id)}</span>}
         </button>
       ))}
+      {model.launch.canSendFeedback && (
+        <button type="button" className="nav last" onClick={() => model.openFeedback()}>
+          <Icon name="edit" />
+          Send feedback
+        </button>
+      )}
       <div className="account">
         {state.email !== null && (
           <>

@@ -930,7 +930,7 @@ test("feedback: the form sends what the person typed, also with analytics off, a
   }
 });
 
-test("Settings and the end of the FAQ open one feedback form, which says whether the message was sent, and say what to do when the app cannot send", { skip: onlyWithPictures }, async () => {
+test("Settings, the end of the FAQ and the sidebar open one feedback form, which says whether the message was sent, and say what to do when the app cannot send", { skip: onlyWithPictures }, async () => {
   browser ??= launch(chrome!);
   served ??= windowServer();
   const open = async (name: string, env: Record<string, string | undefined>, section: string) => {
@@ -945,6 +945,8 @@ test("Settings and the end of the FAQ open one feedback form, which says whether
   };
   const press = (page: Page, label: string, exact = true) =>
     page.run<boolean>(`(() => { const button = [...document.querySelectorAll("button")].find((one) => ${exact ? `one.textContent === ${JSON.stringify(label)}` : `one.textContent.includes(${JSON.stringify(label)})`}); button?.click(); return button !== undefined; })()`);
+  const pressIn = (page: Page, where: ".card" | ".sidebar") =>
+    page.run<boolean>(`(() => { const button = [...document.querySelectorAll("${where} button")].find((one) => one.textContent === "Send feedback"); button?.click(); return button !== undefined; })()`);
   /** The card in Settings or at the end of the FAQ that offers the form: its text, and whether it has the button. */
   const offer = (page: Page) =>
     page.run<{ text: string; button: boolean }>(`(() => {
@@ -988,7 +990,7 @@ test("Settings and the end of the FAQ open one feedback form, which says whether
     const card = await offer(settings);
     assert.deepEqual([card.text.includes("Write to the makers of Modelhum about a problem or an idea."), card.button], [true, true], card.text);
     await picture(settings, "feedback-1-settings-card");
-    assert.ok(await press(settings, "Send feedback"));
+    assert.ok(await pressIn(settings, ".card"));
     const empty = await formWhen(settings, "the form, from Settings");
     assert.ok(empty.text.includes(intro), empty.text);
     assert.deepEqual(empty.buttons, [["Cancel", false], ["Send", true]], "Send is off while the message is empty");
@@ -1007,11 +1009,17 @@ test("Settings and the end of the FAQ open one feedback form, which says whether
     await settings.close();
 
     const faq = await open("feedback-faq", withIngest(silent.dsn), "welcome");
+    assert.ok(await pressIn(faq, ".sidebar"), "the sidebar has Send feedback");
+    const fromSidebar = await formWhen(faq, "the form, from the sidebar");
+    assert.equal(fromSidebar.html, empty.html, "the sidebar opens the same form as Settings");
+    await picture(faq, "feedback-form-from-sidebar");
+    assert.ok(await press(faq, "Cancel"));
+    await eventually(async () => (await form(faq)) === null, "the form to close");
     await toFaq(faq);
     const end = await offer(faq);
     assert.deepEqual([end.text.includes("Is your question not here? Write to the makers of Modelhum."), end.button], [true, true], end.text);
     await picture(faq, "feedback-4-faq-end");
-    assert.ok(await press(faq, "Send feedback"));
+    assert.ok(await pressIn(faq, ".card"));
     const fromFaq = await formWhen(faq, "the form, from the FAQ");
     assert.equal(fromFaq.html, empty.html, "the FAQ opens the same form as Settings");
     await picture(faq, "feedback-5-form-from-faq");
@@ -1025,7 +1033,7 @@ test("Settings and the end of the FAQ open one feedback form, which says whether
 
     const failing = await open("feedback-failed", withIngest(refusing.dsn), "settings");
     await offer(failing);
-    assert.ok(await press(failing, "Send feedback"));
+    assert.ok(await pressIn(failing, ".card"));
     await formWhen(failing, "the form");
     await typeIn(failing, "[role=dialog] textarea", message);
     assert.ok(await press(failing, "Send"));
@@ -1038,6 +1046,7 @@ test("Settings and the end of the FAQ open one feedback form, which says whether
 
     const none = await open("feedback-no-address", environment(ana, anaToken()), "settings");
     assert.deepEqual(await offer(none), { text: `Feedback\n${cannot}`, button: false }, "Settings says what to do instead");
+    assert.equal(await pressIn(none, ".sidebar"), false, "the sidebar offers no form that cannot send");
     await picture(none, "feedback-8-settings-no-address");
     await none.close();
     const noneFaq = await open("feedback-faq-no-address", environment(ana, anaToken()), "welcome");
