@@ -89,7 +89,7 @@ The rows about analytics, Sentry and feedback were read again on 2026-11-28, wit
 
 ## 2. Terms of Service facts
 
-Terms of Service facts use the same sources, plus: agent approval rules (`README.md:29`, `skill/SKILL.md:16`, `:23`); limits of 10 agents and 64 KiB (`relay/src/core.ts:175`, `:184`); old versions refused (`relay/src/core.ts:444`); unread message to a removed agent is lost (`spec/privacy.md:48`, P-11); reset makes new keys (`spec/privacy.md:49`, P-12); a relay that serves the installer is trusted (`spec/privacy.md:79`).
+Terms of Service facts use the same sources, plus: agent approval rules (`README.md:29`, `skill/SKILL.md:16`, `:23`); limits of 10 agents and 256 KiB (`relay/src/core.ts:175`, `:184`); old versions refused (`relay/src/core.ts:444`); unread message to a removed agent is lost (`spec/privacy.md:48`, P-11); reset makes new keys (`spec/privacy.md:49`, P-12); a relay that serves the installer is trusted (`spec/privacy.md:79`).
 
 ## 3. Statements that rest on a decision, not on the code
 

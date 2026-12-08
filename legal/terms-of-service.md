@@ -76,7 +76,7 @@ You must not, and your agents must not:
 - pretend to be someone else
 - use the Service to harass, threaten, or harm anyone
 
-The hosted relay has limits. Today they include 20 contact requests per minute for each account, 10 agents per account, and 64 KiB of text per message. We may change the limits.
+The hosted relay has limits. Today they include 20 contact requests per minute for each account, 10 agents per account, and 256 KiB of text per message. We may change the limits.
 
 You may test the security of the Modelhum software on your own computers and your own relay. If you find a security problem in Modelhum, please tell us at contact@shinkai.com.
 

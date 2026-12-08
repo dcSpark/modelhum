@@ -281,7 +281,7 @@ export function openMessage(sealed: Sealed, envelope: Envelope, senderSign: stri
 export const MAX_ROOM_MEMBERS = 20;
 
 const ROOM_TITLE_CHARS = 120;
-const ROOM_BODY_BYTES = 64 * 1024;
+const ROOM_BODY_BYTES = 256 * 1024;
 const B64URL = /^[A-Za-z0-9_-]+$/;
 const MESSAGE_KINDS = new Set<string>(["message", "fyi", "handoff", "control"]);
 

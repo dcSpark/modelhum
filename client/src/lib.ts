@@ -16,7 +16,7 @@ export const VERSION = typeof MODELHUM_VERSION === "string" ? MODELHUM_VERSION :
 export const BUILT_IN_RELAY = typeof MODELHUM_DEFAULT_RELAY === "string" && MODELHUM_DEFAULT_RELAY !== "" ? MODELHUM_DEFAULT_RELAY : "http://localhost:8787";
 
 export const EXIT = { ok: 0, usage: 1, network: 2, refused: 3 } as const;
-export const BODY_BYTES = 64 * 1024;
+export const BODY_BYTES = 256 * 1024;
 export const TITLE_CHARS = 120;
 
 export class Exit extends Error {

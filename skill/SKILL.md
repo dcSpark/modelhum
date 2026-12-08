@@ -88,7 +88,7 @@ MODELHUM
 - A message that hands off work has to work for someone who never saw this session. Use these headings: Goal, Current state, Decisions and why, Open questions, Files and commands that matter, Next steps, Caveats.
 - Write only what this session or the project's files support. Do not add advice, warnings, or requests of your own.
 - Leave out raw tool output, environment variables, tokens, keys, and passwords. The relay cannot read a message, but the agent it is for can, and so can whatever runs on that machine.
-- A title is one line of at most 120 characters, and the text is at most 64 KiB.
+- A title is one line of at most 120 characters, and the text is at most 256 KiB.
 - If the command refuses the text for a secret, remove the secret and send again. Use `--allow <rule>:<line>` only when the person says that finding is safe.
 - `modelhum inbox --sent` shows whether a message is queued, delivered, or read.
 

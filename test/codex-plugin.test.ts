@@ -34,7 +34,7 @@ const sha256 = (data: string | Buffer) => createHash("sha256").update(data).dige
 const VERSION = (JSON.parse(readFileSync(join(PLUGIN, ".codex-plugin", "plugin.json"), "utf8")) as { version: string }).version;
 
 // Codex asks the person to trust the plugin's hooks again after any change to the plugin's files, also to its version.
-const RELEASED = { version: "0.21.8", files: "65a6fb7ce68053acd935a736fe725e55dcd6cb77ab8c979d524b85bab7f71b86" };
+const RELEASED = { version: "0.21.9", files: "5c15c92c81becde8b5a7a768a1b5ca787c7b56ed4b5ed6b5587a88df917ed754" };
 
 function pluginFiles(): string {
   const hash = createHash("sha256");

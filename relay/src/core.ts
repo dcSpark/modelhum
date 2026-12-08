@@ -191,7 +191,7 @@ export interface RoomDirectory {
   accountOfEmail(email: string): Promise<AccountId | null>;
 }
 
-const TEXT_BYTES = 64 * 1024;
+const TEXT_BYTES = 256 * 1024;
 const SEALED_TEXT_BYTES = 40 + 1 + 120 * 4 + 1 + TEXT_BYTES + 16;
 
 export const LIMITS = {

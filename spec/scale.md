@@ -39,7 +39,7 @@ Half of the small requests were answered in about 200 ms at every clean rate, an
 - **One object does one thing at a time.** Cloudflare gives 1,000 requests a second as an object's soft limit, and the rate it reaches depends on the work in each request. A whole message is about four requests. So 1,000 messages a second cannot pass through one object, whatever the object does for each.
 - **Without an index, a send reads every stored message.** A send that starts a conversation asks whether its thread is in use, and `messages` has no index on `thread`. One send took 9 ms of the object's time with 2,700 messages stored, 14 ms with 5,100, and 1 ms with the index. The relay keeps messages for 30 days, so without the index the limit falls as the relay is used.
 - **A large message is work for the object twice.** Its text goes through the object on the way in and on the way out. A send of 64 KiB took 3 to 4 ms of the object's time.
-- **An object stores 10 GB.** That is about 110,000 messages of 64 KiB, for all accounts together.
+- **An object stores 10 GB.** That is about 27,000 messages of 256 KiB, the largest that a message can be, for all accounts together.
 - **Each watcher from before stage 4 asks the object again every 25 seconds.** Some thousands of machines that watch fill one object with no message sent. This is an estimate from the numbers above, and was not measured.
 
 Logs and traces do not limit it. Nor does the Worker.

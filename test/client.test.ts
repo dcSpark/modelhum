@@ -145,10 +145,10 @@ test("the client holds a message to the limits that the relay can no longer chec
   assert.equal(long.code, 1);
   assert.match(long.stderr, /a title is one line of at most 120 characters/);
   assert.equal((await ana.run(["send", "--to", "bob@acme.test", "--title", "two\nlines"], "x")).code, 1);
-  const large = await ana.run(["send", "--to", "bob@acme.test"], "x".repeat(64 * 1024 + 1));
+  const large = await ana.run(["send", "--to", "bob@acme.test"], "x".repeat(256 * 1024 + 1));
   assert.equal(large.code, 3);
-  assert.match(large.stderr, /larger than 64 KiB/);
-  for (const text of ["sixteen letters ".repeat(4 * 1024), `${"\n".repeat(64 * 1024 - 1)}x`, `${JSON.stringify(Array.from({ length: 1400 }, (_, i) => ({ id: `item-${i}`, on: true })), null, 2)}`.slice(0, 64 * 1024)]) {
+  assert.match(large.stderr, /larger than 256 KiB/);
+  for (const text of ["sixteen letters ".repeat(16 * 1024), `${"\n".repeat(256 * 1024 - 1)}x`, `${JSON.stringify(Array.from({ length: 5600 }, (_, i) => ({ id: `item-${i}`, on: true })), null, 2)}`.slice(0, 256 * 1024)]) {
     const id = messageId(await ana.ok(["send", "--to", "bob@acme.test", "--title", "é".repeat(120)], text));
     assert.equal(wrapped(await bob.ok(["read", id])), `title: ${"é".repeat(120)}\n\n${text}`);
   }

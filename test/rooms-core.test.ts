@@ -229,7 +229,7 @@ test("v5 sealing validates payload limits and box keys, and max payload fits rel
   assert.throws(() => sealRoomMessage({ ...valid, title: "a".repeat(121) }, envelope, ana.keys, [bob.keys.box.public]), SealError);
   assert.throws(() => sealRoomMessage({ ...valid, client: "bad version" }, envelope, ana.keys, [bob.keys.box.public]), SealError);
   assert.throws(() => sealRoomMessage({ ...valid, kind: "bogus" as RoomPayload["kind"] }, envelope, ana.keys, [bob.keys.box.public]), SealError);
-  assert.throws(() => sealRoomMessage({ ...valid, body: "x".repeat(64 * 1024 + 1) }, envelope, ana.keys, [bob.keys.box.public]), SealError);
+  assert.throws(() => sealRoomMessage({ ...valid, body: "x".repeat(256 * 1024 + 1) }, envelope, ana.keys, [bob.keys.box.public]), SealError);
   assert.throws(() => sealRoomMessage({ ...valid, mentions: [123 as unknown as string] }, envelope, ana.keys, [bob.keys.box.public]), SealError);
   assert.throws(() => sealRoomMessage(valid, envelope, ana.keys, ["not-a-key"]), SealError);
 
@@ -239,7 +239,7 @@ test("v5 sealing validates payload limits and box keys, and max payload fits rel
     client: "9".repeat(40),
     kind: "message",
     title: "\u{1F600}".repeat(120),
-    body: "a".repeat(64 * 1024),
+    body: "a".repeat(256 * 1024),
     mentions: [],
   };
   const maxSealed = sealRoomMessage(maxPayload, envelope, ana.keys, twenty);
