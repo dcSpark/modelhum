@@ -34,9 +34,14 @@ export class Unreachable extends Exit {
   }
 }
 
+let lastWrite: Promise<void> = Promise.resolve();
+
 export function out(line = ""): void {
-  process.stdout.write(`${line}\n`);
+  lastWrite = new Promise((taken) => process.stdout.write(`${line}\n`, () => taken()));
 }
+
+/** Resolves once standard output took all that `out` wrote. */
+export const allWritten = (): Promise<void> => lastWrite;
 
 export interface Args {
   positional: string[];

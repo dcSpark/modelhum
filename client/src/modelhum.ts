@@ -9,6 +9,7 @@ import { reset } from "./reset.ts";
 import { currentPins, decided, howToTrust, keysAt, keysOfKey, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage } from "./keys.ts";
 import { comparisonPin, decideCompared, decideSend, decideTrust, emailOf, pinAt, reaches, sameKeys, type SendRefusal } from "./trust.ts";
 import {
+  allWritten,
   AGENT_NAME,
   FIRST_AGENT,
   api,
@@ -2338,11 +2339,15 @@ async function main(argv: string[]): Promise<void> {
   }
 }
 
-// A pipe takes a limited amount at once, 64 KiB on Linux, and Node keeps the rest to write
-// later. process.exit drops what is kept, which cut a large message short for whoever read it
-// through a pipe. So the process leaves only once both streams took everything.
+// A pipe takes a limited amount at once, 64 KiB on Linux and macOS, and the runtime keeps the
+// rest to write later. process.exit drops what is kept, which cut a large answer short for
+// whoever read it through a pipe. In a program that Bun compiles, the callback of a later empty
+// write does not wait for what an earlier write kept, so the process waits for the writes of
+// `out` themselves.
 function leave(code: number): void {
-  void finish().then(() => process.stdout.write("", () => process.stderr.write("", () => process.exit(code))));
+  void finish()
+    .then(allWritten)
+    .then(() => process.stderr.write("", () => process.exit(code)));
 }
 
 main(process.argv.slice(2)).then(
