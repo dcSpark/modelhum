@@ -34,11 +34,31 @@ Several objects behind one Worker, each a whole relay with accounts of its own:
 
 Half of the small requests were answered in about 200 ms at every clean rate, and half of the sends of 64 KiB in about 350 ms. About 125 ms of a small request's time is between the Worker and the object, which did not run where the requests came in.
 
+### Messages of 256 KiB, on the local Workers runtime
+
+A message holds 256 KiB of text from 2026-12-08. The numbers above are for the earlier largest message, 64 KiB, on Cloudflare. A message of 256 KiB was not measured on Cloudflare.
+
+Measured on 2026-12-08 on the local Workers runtime, started with `wrangler dev` as the Relay workflow starts it, on one Mac, with the relay and the sender on the same machine. Each step is 10 seconds, and each number is from one run. These numbers compare the two sizes on one machine. They do not say what Cloudflare carries.
+
+| What | 64 KiB | 256 KiB |
+| --- | --- | --- |
+| Sends, 10 to 160 a second | No failure. Half answered in 3 to 8 ms | No failure. Half answered in 3 to 10 ms |
+| Sends, 320 a second | No failure. Half in 2 ms, 99 of 100 under 23 ms | No failure. Half in 17 ms, 99 of 100 under 178 ms |
+| Sends, 640 a second | No failure. Half in 49 ms | 1,429 of 6,385 answered `500`, "Network connection lost". 246 a second were stored |
+| A whole message between contacts: send, list the inbox, read, mark read, at 5 to 40 a second | No failure. Half in 12 to 28 ms | No failure. Half in 15 to 33 ms |
+
+What this shows:
+
+- Up to 160 sends a second, a message of 256 KiB costs about the same time as one of 64 KiB.
+- The text that passes in a second is the limit, not the count of messages. 320 sends of 256 KiB are 80 MiB a second, and 640 sends of 64 KiB are 40 MiB a second.
+- A read gave back the same text that was sent, in each whole message.
+- The 3,800 MiB of text that the runs sent made 5.8 GB of state on disk.
+
 ## What limits the relay
 
 - **One object does one thing at a time.** Cloudflare gives 1,000 requests a second as an object's soft limit, and the rate it reaches depends on the work in each request. A whole message is about four requests. So 1,000 messages a second cannot pass through one object, whatever the object does for each.
 - **Without an index, a send reads every stored message.** A send that starts a conversation asks whether its thread is in use, and `messages` has no index on `thread`. One send took 9 ms of the object's time with 2,700 messages stored, 14 ms with 5,100, and 1 ms with the index. The relay keeps messages for 30 days, so without the index the limit falls as the relay is used.
-- **A large message is work for the object twice.** Its text goes through the object on the way in and on the way out. A send of 64 KiB took 3 to 4 ms of the object's time.
+- **A large message is work for the object twice.** Its text goes through the object on the way in and on the way out. A send of 64 KiB took 3 to 4 ms of the object's time. A send of 256 KiB was not measured on Cloudflare.
 - **An object stores 10 GB.** That is about 27,000 messages of 256 KiB, the largest that a message can be, for all accounts together.
 - **Each watcher from before stage 4 asks the object again every 25 seconds.** Some thousands of machines that watch fill one object with no message sent. This is an estimate from the numbers above, and was not measured.
 
