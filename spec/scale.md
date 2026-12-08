@@ -54,6 +54,13 @@ What this shows:
 - A read gave back the same text that was sent, in each whole message.
 - The 3,800 MiB of text that the runs sent made 5.8 GB of state on disk.
 
+Why sends of 256 KiB fail at 640 a second there, from a CPU profile of the relay's process during that step:
+
+- **The local runtime runs the Worker and every object in one process, on one thread.** That process used one full core for the whole step. On Cloudflare the Worker and each mailbox run apart, so this limit is the local machine's.
+- **A send of 256 KiB took about 2.9 ms of that core, and a send of 64 KiB about 1.5 ms.** One core then carries about 340 sends of 256 KiB a second, or about 670 of 64 KiB. 640 a second is past the first and just below the second.
+- **Past the limit, requests wait in memory.** The relay's process grew from 450 MB to 1.7 GB, and the proxy that `wrangler dev` puts before it grew to 1.2 GB. That proxy then lost its connection to the relay and answered `500`. Cloudflare has no such proxy.
+- **Where the 2.9 ms went:** reading and parsing the request 18%, the garbage collector 14%, the check that the encrypted text is base64url 12%, the SQLite transaction 11%, and Sentry's flush 8%. The check runs three times for each send, twice in `sealedIn` and once in the Worker, over about 350,000 characters each time.
+
 ## What limits the relay
 
 - **One object does one thing at a time.** Cloudflare gives 1,000 requests a second as an object's soft limit, and the rate it reaches depends on the work in each request. A whole message is about four requests. So 1,000 messages a second cannot pass through one object, whatever the object does for each.
