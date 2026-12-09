@@ -2272,8 +2272,7 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      mark what an agent here has not read as read, a held message
                                      too, or also delete it from this machine's view. Never for an agent
   modelhum update [--check]           install the latest release (--check: only say whether there is one)
-  modelhum update --auto on|off       whether this computer installs each new release by itself.
-                                     It does not until this is turned on
+  modelhum update --auto on|off       install new releases automatically, or not (off by default)
   modelhum logs [--export [<file>]]   what to look at when something goes wrong, without message text,
                                      tokens or keys (--export: into a file, in Downloads by default)
   modelhum mcp --harness <program>    an MCP server on stdin and stdout for that AI program. Each

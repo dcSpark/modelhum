@@ -839,45 +839,26 @@ test("settings: automatic updates are off until the person turns the switch on, 
   assert.deepEqual([(await press(ana, anaToken(), "auto-update", "off")).autoUpdate, choice()], [false, false]);
 });
 
-test("Settings says in the Version card whether Modelhum installs new releases by itself, and its switch changes that", { skip: onlyWithPictures }, async () => {
+test("Settings has a switch for automatic updates, and none when the client is too old for it", { skip: onlyWithPictures }, async () => {
   browser ??= launch(chrome!);
   served ??= windowServer();
-  const said = {
-    off: "Modelhum installs a new release only when you ask.",
-    on: "Modelhum looks for a new release when an AI session starts, at most every 6 hours, and installs it in the background.",
-  };
-  const versionCard = (page: Page) =>
-    page.run<{ text: string; on: boolean | null }>(`(() => {
-      const card = [...document.querySelectorAll(".card")].find((one) => one.querySelector(".label")?.textContent === "Version");
-      const button = card?.querySelector("[role=switch]");
-      return { text: card?.innerText ?? "", on: button ? button.getAttribute("aria-checked") === "true" : null };
-    })()`);
-  const open = async (name: string, url: string) => {
+  const button = `document.querySelector('[role=switch][aria-label="Install new releases automatically"]')`;
+  const open = async (url: string) => {
     const page = await (await browser!).open(url, { width: 1040, height: 680 });
-    await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), `the window for ${name}`, 60_000);
+    await eventually(() => page.run<boolean>(`document.querySelector('[role=switch][aria-label^="Send analytics"]') !== null`).catch(() => false), "Settings, with the client's status", 60_000);
     return page;
   };
-  const shows = async (page: Page, name: string, state: keyof typeof said | "neither", on: boolean | null) => {
-    await eventually(async () => (await versionCard(page)).text !== "" && (await versionCard(page)).on === on, `${name}: the switch to be ${on}`);
-    const card = await versionCard(page);
-    for (const [other, text] of Object.entries(said)) assert.equal(card.text.includes(text), other === state, `${name}: the card ${other === state ? "says" : "does not say"} "${text}"`);
-    assert.deepEqual(page.problems, [], `${name}: the window reported a problem`);
-    if (SHOTS) {
-      mkdirSync(SHOTS, { recursive: true });
-      writeFileSync(join(SHOTS, `${name}.png`), await page.shot());
-    }
-  };
+  const shows = (page: Page, on: boolean | null) => eventually(async () => (await page.run<string | null>(`${button}?.getAttribute("aria-checked") ?? null`)) === (on === null ? null : String(on)), `the switch to be ${on}`);
   const choice = () => (JSON.parse(readFileSync(join(ana.home, "auto-update.json"), "utf8")) as { on?: unknown }).on;
 
-  const page = await open("settings-auto-update-off", (await served).page(environment(ana, anaToken()), "settings", ["auto-update", "off"]));
-  await shows(page, "settings-auto-update-off", "off", false);
-  await page.run(`document.querySelector('[role=switch][aria-label="Install new releases automatically"]').click()`);
-  await shows(page, "settings-auto-update-on", "on", true);
+  const page = await open((await served).page(environment(ana, anaToken()), "settings", ["auto-update", "off"]));
+  await shows(page, false);
+  await page.run(`${button}.click()`);
+  await shows(page, true);
   assert.equal(choice(), true);
-  await page.run(`document.querySelector('[role=switch][aria-label="Install new releases automatically"]').click()`);
-  await shows(page, "settings-auto-update-turned-off", "off", false);
-  assert.equal(choice(), false);
+  assert.deepEqual(page.problems, []);
   await page.close();
+  await press(ana, anaToken(), "auto-update", "off");
 
   const tooOld = standIn(environment(ana, anaToken()), { mode: "picture", section: "settings", action: ["show"] });
   const client = tooOld.client;
@@ -888,8 +869,8 @@ test("Settings says in the Version card whether Modelhum installs new releases b
     delete status.autoUpdate;
     return { ...answer, out: JSON.stringify(status) };
   };
-  const old = await open("settings-auto-update-old-client", (await served).pageFor(tooOld));
-  await shows(old, "settings-auto-update-old-client", "neither", null);
+  const old = await open((await served).pageFor(tooOld));
+  await shows(old, null);
   await old.close();
 });
 

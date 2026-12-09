@@ -1508,16 +1508,7 @@ function Settings() {
             </button>
           )}
         </div>
-        {status != null && status.autoUpdate !== null && (
-          <>
-            <span className="secondary">
-              {status.autoUpdate
-                ? "Modelhum looks for a new release when an AI session starts, at most every 6 hours, and installs it in the background."
-                : "Modelhum installs a new release only when you ask."}
-            </span>
-            <Switch label="Install new releases automatically" on={status.autoUpdate} change={(on) => void model.setAutoUpdate(on)} />
-          </>
-        )}
+        {status && status.autoUpdate !== null && <Switch label="Install new releases automatically" on={status.autoUpdate} change={(on) => void model.setAutoUpdate(on)} />}
       </Card>
 
       <AppearanceCard />

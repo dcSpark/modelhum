@@ -166,11 +166,7 @@ async function install(found: Found, pending: ReturnType<typeof interrupted>, st
 
 /** What this computer keeps in auto-update.json about updating itself. */
 interface AutoUpdate {
-  /**
-   * The person turned automatic updates on, with modelhum update --auto on or in the app. Until
-   * then they are off. A file from when they were on by default has `off` and no `on`, so that
-   * computer no longer updates by itself.
-   */
+  /** The person turned automatic updates on. A file from before has `off` and no `on`, and means off. */
   on: boolean;
   /** When the last look for a new release started, in milliseconds. */
   lookedAt: number;
@@ -303,7 +299,6 @@ export async function updateNews(): Promise<string | null> {
   });
 }
 
-/** Whether the person turned automatic updates on, for modelhum status and the app's switch. */
 export const automaticUpdates = (): boolean => readAuto().on;
 
 /** How this computer updates, for modelhum logs. */

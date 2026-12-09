@@ -123,9 +123,7 @@ Open **Settings**. Under **Version**, click **Check for updates**. If a new rele
 
 An update installs the `modelhum` command, the AI skills, and the Modelhum app. In a terminal, `~/.modelhum/bin/modelhum update` does the same update. On Windows, the command is `~\.modelhum\bin\modelhum.exe update` in PowerShell.
 
-Modelhum does not update by itself until you turn automatic updates on. To turn them on, open **Settings**. Under **Version**, turn on **Install new releases automatically**. Modelhum then looks for a new release when an AI session starts, at most every 6 hours, and when the relay refuses an old version. It installs a new release in the background.
-
-In a terminal, add `--auto on` to the update command to turn automatic updates on, and `--auto off` to turn them off.
+To have Modelhum install new releases by itself, turn on **Install new releases automatically** under **Version**, or add `--auto on` to that command.
 
 ## Your computers and your account
 

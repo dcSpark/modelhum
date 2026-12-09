@@ -102,7 +102,7 @@ On the hosted relay you sign in through Clerk. You can use a code sent to your e
 
 ### 4.7 Update checks and downloads
 
-The Modelhum app looks for a new release when it opens, and one time each day while it is open. The Modelhum software also looks when you ask it to. Automatic updates are off until you turn them on, in the app's Settings or with `modelhum update --auto on`. While they are on, the Modelhum software also looks for a new release when an AI session starts, at most every 6 hours, and when the relay refuses an old version. Each look asks the relay that your computer is set up with. The request carries the Modelhum version and, like any request, your IP address. It carries no account data.
+With automatic updates on, the Modelhum software looks for a new release when an AI session starts, at most every 6 hours, and when the relay refuses an old version. It asks the relay that your computer is set up with. The request carries the Modelhum version and, like any request, your IP address. It carries no account data. Automatic updates are off until you turn them on with `modelhum update --auto on`.
 
 The hosted relay is set up to serve the installer and the release files. If the installer cannot get a release from the relay, it downloads the release files from GitHub. GitHub then sees that request.
 
