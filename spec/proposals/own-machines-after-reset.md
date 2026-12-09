@@ -16,6 +16,16 @@ After a person resets one of their machines and sets it up again, the person con
 - An invite does half of the work. The machine that joins remembers the inviting machine's agents from a signed statement (rule P-20, `pinsOf` in `client/src/join.ts`). The inviting machine keeps the old keys that it remembers for the machine that joined.
 - Rule P-12 names this case for contacts only.
 
+## What the person does
+
+1. The second machine finds that the main machine has other keys than it remembers. It finds this in `modelhum doctor`, in `modelhum status`, in the app, or when an agent sends there.
+2. The second machine says what to do: make a line on the main machine. It gives the command to run there.
+3. The person runs that command on the main machine. It prints a line.
+4. The person pastes the line on the second machine, and says yes to the device that it shows.
+5. The second machine contacts the main machine through the relay and finishes the exchange. Each machine then remembers the other's keys. Both say that they are connected.
+
+The person copies one thing, one time, for each machine. A form with two pastes, where the second machine makes a line first and the main machine answers with one, adds a step and no safety, because the line's secret already proves the answer in the other direction (part 2).
+
 ## Design
 
 ### 1. The reset machine makes a line
