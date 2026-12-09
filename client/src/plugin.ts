@@ -10,7 +10,7 @@ import { platform } from "node:os";
 import { join, resolve } from "node:path";
 import { claudeDir, claudeInstalledVersion, claudeMarketplace, claudePlugin, runsShHooks, tidyClaudeSkills } from "./claude.ts";
 import { cachedVersions, codexHome, codexMarketplace, codexPlugin, findCommand, MARKETPLACE, PLUGIN_KEY, runCodex as runProgram, samePath } from "./codex.ts";
-import { Exit, EXIT, flag, harness, home, only, out, PROGRAMS, putSkills, writeAtomic, type Args } from "./lib.ts";
+import { clientCommand, Exit, EXIT, flag, harness, home, only, out, PROGRAMS, putSkills, writeAtomic, type Args } from "./lib.ts";
 import { CODEX_HOOK_REVIEW, CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
 import { dropHooksOf } from "./notices.ts";
 
@@ -105,7 +105,7 @@ const problemFor = (asked: boolean) => (text: string) => {
 
 const tryAgain = (program: Taker) => `\n\nTo try again, run:\n  modelhum plugin install --only ${program}`;
 
-const noCopy = (folder: string, name: string) => `this machine has no copy of the Modelhum plugin for ${name}.\nThe installer of a newer Modelhum puts one in ${folder}.\n\nTo get it, run:\n  modelhum update`;
+const noCopy = (folder: string, name: string) => `this machine has no copy of the Modelhum plugin for ${name}.\nThe installer of a newer Modelhum puts one in ${folder}.\n\nTo get it, run:\n  ${clientCommand()} update`;
 
 async function forCodex(asked: boolean, folder: string): Promise<boolean> {
   const problem = problemFor(asked);

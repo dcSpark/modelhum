@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { MessageInfo, Party } from "../client/src/lib.ts";
 import { atOf, keyHash, newAgentKeys, newId, openMessage, publicKeysOf, registration, sealMessage, SealError, signStatement, statementHolds, type AgentKeys, type Content, type Envelope, type PublicKeys, type Sealed, type Statement } from "../client/src/seal.ts";
 import { statementFor, checkApproval, fingerprint, inviteId, checkProof, proofOf, signApproval, type JoinRequest, type KnownAgent, type WaitingJoin } from "../client/src/join.ts";
-import { CALL_DEADLINE_MS, CLEANUP_INTERVAL_MS, KEY_BYTES, LIMITS, type Copy, type Mailboxes, type RelayOptions } from "../relay/src/core.ts";
+import { CALL_DEADLINE_MS, CLEANUP_INTERVAL_MS, HOW_TO_UPDATE, KEY_BYTES, LIMITS, type Copy, type Mailboxes, type RelayOptions } from "../relay/src/core.ts";
 import { createEdge } from "../relay/src/edge.ts";
 import { prepareDirectory } from "../relay/src/directory.ts";
 import { localRelay, serve, sqliteSql } from "../relay/src/node.ts";
@@ -2152,7 +2152,7 @@ test("old clients: a client from before devices is told to update before anythin
   for (const [method, path, body, token] of requests) {
     const answer = await call(method, path, { token, body, protocol: false });
     assert.deepEqual([answer.status, answer.body.error], [426, "update_required"], `${method} ${path}`);
-    assert.match(textField(answer.body.detail), /Run: modelhum update$/, path);
+    assert.ok(textField(answer.body.detail).endsWith(` ${HOW_TO_UPDATE}`), path);
   }
   assert.deepEqual(await agentsOf(call, ana), before, "no agent was added, renamed, or removed");
   assert.deepEqual((await call("GET", "/v1/contacts", { token: ana })).body.outgoing, [], "no contact was asked");
@@ -2171,7 +2171,8 @@ test("old clients: a send with its text in the clear is told to update, and noth
   for (const body of [{ to: "bob@acme.test", body: "CANARY" }, { to: "bob@acme.test/studio/main", kind: "briefing", title: "CANARY", body: "CANARY" }, { re: question, kind: "answer", body: "CANARY" }, { to: "bob@acme.test", title: "CANARY" }]) {
     const answer = await call("POST", "/v1/messages", { token: ana, body });
     assert.deepEqual([answer.status, answer.body.error], [426, "update_required"], JSON.stringify(body));
-    assert.match(textField(answer.body.detail), /only encrypted.*modelhum update/, JSON.stringify(body));
+    assert.match(textField(answer.body.detail), /only encrypted/, JSON.stringify(body));
+    assert.ok(textField(answer.body.detail).endsWith(` ${HOW_TO_UPDATE}`), JSON.stringify(body));
   }
   assert.deepEqual([await inboxIds(call, bob), (await call("GET", "/v1/sent", { token: ana })).body.messages], [[], []]);
 });

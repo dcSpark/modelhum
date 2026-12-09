@@ -116,7 +116,7 @@ export function versionSaid(version: string | null, mine: string | null, platfor
   const label = `Modelhum ${version}`;
   const older = mine !== null && isOlder(version, mine);
   if (!older) return { label, words: label, older, help: `The newest message from this computer came from Modelhum ${version}.` };
-  return { label, words: `${label}, older`, older, help: `${here(platform, true)} has Modelhum ${mine}. To update that computer, run modelhum update there.` };
+  return { label, words: `${label}, older`, older, help: `${here(platform, true)} has Modelhum ${mine}. To update that computer, run ${CLIENT} update there (on Windows: ~\\.modelhum\\bin\\modelhum.exe update).` };
 }
 
 // ---- what the client says when it gives no answer --------------------------------------------

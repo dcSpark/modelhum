@@ -123,9 +123,9 @@ Modelhum updates itself. It looks for a new release at most every 6 hours, and w
 
 To update now, open **Settings**. Under **Version**, click **Check for updates**. If a new release is out, the button changes to **Update to** and the version number. Click it. The app opens again when the update is done.
 
-An update installs the `modelhum` command, the AI skills, and the Modelhum app. In a terminal, `modelhum update` does the same update.
+An update installs the `modelhum` command, the AI skills, and the Modelhum app. In a terminal, `~/.modelhum/bin/modelhum update` does the same update. On Windows, the command is `~\.modelhum\bin\modelhum.exe update` in PowerShell.
 
-To stop automatic updates on this computer, run `modelhum update --auto off` in a terminal. To start them again, run `modelhum update --auto on`.
+To stop automatic updates on this computer, add `--auto off` to that command. To start them again, add `--auto on`.
 
 ## Your computers and your account
 

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { onPath, tomlTables } from "../client/src/codex.ts";
 import { memoryStore } from "../relay/src/downloads.ts";
-import { BIN, BIN_ARGS, fakeShell, messageId, relayAndMachines, until } from "./harness.ts";
+import { BIN, BIN_ARGS, commandOn, fakeShell, messageId, relayAndMachines, until } from "./harness.ts";
 import { testRelease } from "./release.ts";
 
 const REPO = join(import.meta.dirname, "..");
@@ -395,7 +395,8 @@ test("modelhum plugin: install and update add the plugin to Codex with Codex's c
   assert.equal(await ida.ok(["plugin", "update"], undefined, { PATH: codex.path }), "");
   const none = await ida.run(["plugin", "install"], undefined, { PATH: codex.path });
   assert.equal(none.code, 3);
-  assert.match(none.stderr, /^modelhum: this machine has no copy of the Modelhum plugin for Codex\.\nThe installer of a newer Modelhum puts one in \S+plugin\.\n\nTo get it, run:\n {2}modelhum update\n$/);
+  assert.match(none.stderr, /^modelhum: this machine has no copy of the Modelhum plugin for Codex\.\nThe installer of a newer Modelhum puts one in \S+plugin\.\n\nTo get it, run:\n/);
+  assert.ok(none.stderr.endsWith(`\n\nTo get it, run:\n  ${commandOn(ida)} update\n`), none.stderr);
 
   placePlugin(ida);
   rmSync(join(ida.userHome, ".codex"), { recursive: true });

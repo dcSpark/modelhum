@@ -2,7 +2,7 @@ import { execFile, spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
-import { alive, api, appProgram, BUILT_IN_RELAY, checkRelayUrl, Exit, EXIT, flag, home, installedClient, loadStored, logFailure, logsFolder, only, out, unmarked, VERSION, withLock, writeAtomic, type Args } from "./lib.ts";
+import { alive, api, appProgram, BUILT_IN_RELAY, checkRelayUrl, clientCommand, Exit, EXIT, flag, home, installedClient, loadStored, logFailure, logsFolder, only, out, unmarked, VERSION, withLock, writeAtomic, type Args } from "./lib.ts";
 import { selfCommand, watcherState } from "./notices.ts";
 import { findPrograms, firstLine } from "./plugin.ts";
 
@@ -104,8 +104,8 @@ export async function update(args: Args): Promise<void> {
 
   if (flag(args, "check") === "true" || !available) {
     if (flag(args, "json") === "true") return out(JSON.stringify({ current, latest, available }));
-    if (available && latest === current) return out(`The Modelhum ${latest} update did not finish.\n\nTo finish it, run:\n  modelhum update`);
-    if (available) return out(`Modelhum ${latest} is available, and this machine has ${current}.\n\nTo update, run:\n  modelhum update`);
+    if (available && latest === current) return out(`The Modelhum ${latest} update did not finish.\n\nTo finish it, run:\n  ${clientCommand()} update`);
+    if (available) return out(`Modelhum ${latest} is available, and this machine has ${current}.\n\nTo update, run:\n  ${clientCommand()} update`);
     return out(current === latest ? `This machine has Modelhum ${current}, which is the latest release.` : `This machine has Modelhum ${current}.\nThe latest release is ${latest}, so there is nothing to update.`);
   }
   out(await install(found, pending, start));
@@ -143,7 +143,7 @@ async function install(found: Found, pending: ReturnType<typeof interrupted>, st
     const ran = spawnSync(command!, args as string[], { env, encoding: "utf8", timeout: INSTALL_MINUTES * 60_000, windowsHide: true });
     if (ran.status !== 0) {
       const said = `${ran.stderr ?? ""}${ran.stdout ?? ""}`.trim();
-      throw new Exit(EXIT.network, `the installer did not finish.${said ? `\n${said}` : ""}\n\nTo finish installing ${latest}, run:\n  modelhum update`);
+      throw new Exit(EXIT.network, `the installer did not finish.${said ? `\n${said}` : ""}\n\nTo finish installing ${latest}, run:\n  ${clientCommand()} update`);
     }
   } finally {
     rmSync(folder, { recursive: true, force: true });
@@ -284,7 +284,7 @@ async function turnAuto(value: string): Promise<void> {
   });
   out(
     value === "off"
-      ? "Automatic updates are off on this computer.\n\nTo update, run:\n  modelhum update"
+      ? `Automatic updates are off on this computer.\n\nTo update, run:\n  ${clientCommand()} update`
       : "Automatic updates are on.\nThis computer looks for a new release when an AI session starts, at most every 6 hours, and at once when the relay refuses it.",
   );
 }

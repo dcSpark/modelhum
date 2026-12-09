@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { relayAndMachines, sleep, until } from "./harness.ts";
+import { commandOn, relayAndMachines, sleep, until } from "./harness.ts";
 import { testRelease } from "./release.ts";
 
 const tag = "v9.9.9";
@@ -44,7 +44,7 @@ test("an AI session start updates an old computer in the background, once, and a
 
 test("with automatic updates off, nothing updates by itself, and turning them on again starts a look", async () => {
   const lee = old.machine("lee");
-  assert.equal(await lee.ok(["update", "--auto", "off"], undefined, on), "Automatic updates are off on this computer.\n\nTo update, run:\n  modelhum update\n");
+  assert.equal(await lee.ok(["update", "--auto", "off"], undefined, on), `Automatic updates are off on this computer.\n\nTo update, run:\n  ${commandOn(lee)} update\n`);
   assert.equal(await lee.ok(["notice", "hook"], hook(), on), "");
   await sleep(1500);
   assert.equal(client(lee), "");
@@ -110,13 +110,13 @@ test("when the relay refuses this client as too old, the command says so, and th
   assert.equal(refused.code, 2);
   assert.equal(
     refused.stderr,
-    "modelhum: this computer's Modelhum is out of date, and the relay no longer accepts it.\nIt is updating now, in the background.\n\nTry again in a minute.\nTo see how the update goes, run:\n  modelhum logs\n",
+    `modelhum: this computer's Modelhum is out of date, and the relay no longer accepts it.\nIt is updating now, in the background.\n\nTry again in a minute.\nTo see how the update goes, run:\n  ${commandOn(ada)} logs\n`,
   );
   await updated(ada);
 
   const off = await bea.run(["inbox"], undefined, via());
   assert.equal(off.code, 2);
-  assert.equal(off.stderr, "modelhum: this computer's Modelhum is out of date, and the relay no longer accepts it.\n\nTo update it, run:\n  modelhum update\n");
+  assert.equal(off.stderr, `modelhum: this computer's Modelhum is out of date, and the relay no longer accepts it.\n\nTo update it, run:\n  ${commandOn(bea)} update\n`);
   await sleep(1000);
   assert.equal(looks(bea), 0);
 });

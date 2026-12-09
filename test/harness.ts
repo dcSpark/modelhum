@@ -8,6 +8,7 @@ import { after, before } from "node:test";
 import assert from "node:assert/strict";
 import type { RelayOptions } from "../relay/src/core.ts";
 import type { FileStore } from "../relay/src/downloads.ts";
+import { clientCommand } from "../client/src/lib.ts";
 import { atOf, keyHash, newId, sealMessage, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
 import { serve, sqliteSql } from "../relay/src/node.ts";
 
@@ -60,6 +61,9 @@ export function installClient(who: { home: string }, version: string): string {
   writeFileSync(join(who.home, "bin", "modelhum"), `#!/bin/sh\nif [ "$1" = version ]; then echo ${version}; exit 0; fi\nexec ${quoted} "$@"\n`, { mode: 0o755 });
   return `${join(who.home, "bin")}${delimiter}${PATH_WITHOUT_MODELHUM}`;
 }
+
+/** The installed client of a machine, as the machine's messages give it for a terminal. */
+export const commandOn = (who: { home: string; userHome: string }): string => clientCommand(join(who.home, "bin", process.platform === "win32" ? "modelhum.exe" : "modelhum"), who.userHome);
 
 export async function until<T>(check: () => T | null | undefined | false, what: string, timeoutMs = 8000): Promise<T> {
   const deadline = Date.now() + timeoutMs;

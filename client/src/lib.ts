@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname, platform, userInfo } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { isBoxKey, isBoxSeed, isSignKey, isSignSeed, newAgentKeys, publicKeysOf, registration, statementHolds, type AgentKeys, type PublicKeys, type Statement } from "./seal.ts";
 import { claudePluginOn, claudeSkills } from "./claude.ts";
 import { codexPluginOn } from "./codex.ts";
@@ -128,6 +128,22 @@ export const home = () => process.env.MODELHUM_HOME || join(homedir(), ".modelhu
 
 /** The client that the installer puts in place. The plugins' hooks, the MCP server and the Modelhum app run it from here. */
 export const installedClient = () => join(home(), "bin", platform() === "win32" ? "modelhum.exe" : "modelhum");
+
+/** A path under the person's home folder as ~/..., the way the person knows it. */
+export function shown(path: string, own: string = homedir()): string {
+  return path === own || path.startsWith(own + sep) ? `~${path.slice(own.length)}` : path;
+}
+
+/**
+ * The installed client as a terminal of this computer runs it. The installer puts no `modelhum`
+ * on PATH, so a message that a person can act on gives this, and not the name alone. A path that
+ * a shell would split is quoted whole, for sh, or for PowerShell on Windows.
+ */
+export function clientCommand(client: string = installedClient(), own: string = homedir(), system: string = platform()): string {
+  const short = shown(client, own);
+  if (system === "win32") return /^[A-Za-z0-9_.~:\\/-]+$/.test(short) ? short : `& "${client}"`;
+  return /^[A-Za-z0-9_.~/-]+$/.test(short) ? short : `'${client.replaceAll("'", `'\\''`)}'`;
+}
 
 export function appProgram(): string | null {
   const inside = (app: string) => (app.endsWith(".app") ? join(app, "Contents", "MacOS", "Modelhum") : app);
@@ -770,7 +786,7 @@ async function ask<T>(relay: string, method: string, path: string, opts: Asking,
       const said = "this computer's Modelhum is out of date, and the relay no longer accepts it.";
       throw new Exit(
         EXIT.network,
-        (await updateItself("refused")) ? `${said}\nIt is updating now, in the background.\n\nTry again in a minute.\nTo see how the update goes, run:\n  modelhum logs` : `${said}\n\nTo update it, run:\n  modelhum update`,
+        (await updateItself("refused")) ? `${said}\nIt is updating now, in the background.\n\nTry again in a minute.\nTo see how the update goes, run:\n  ${clientCommand()} logs` : `${said}\n\nTo update it, run:\n  ${clientCommand()} update`,
       );
     }
     throw new Exit(EXIT.network, `the relay at ${relay} is older than this version of modelhum.\nTry again when the relay is updated.`);
