@@ -1,6 +1,6 @@
 import {
   agentsView, CLEANUP_INTERVAL_MS, contactsView, DAY, fullAddress, fullAddressIn, HttpError, internalError, json, keysOf, LIMITS, meView, notAContact, notAWebSocket, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
-  reached, readJson, replyOf, olderRelayLeft, SOCKET_PATH, SOCKET_REFUSED, unknownToken, type AccountFacts, type AccountId, type Address, type ChannelPeerInfo, type ChannelPeersResult, type Contact, type Delivery,
+  postWebhook, reached, readJson, replyOf, olderRelayLeft, SOCKET_PATH, SOCKET_REFUSED, unknownToken, webhookIn, type AccountFacts, type AccountId, type Address, type CallWebhook, type ChannelPeerInfo, type ChannelPeersResult, type Contact, type Delivery,
   type Envelope, type FormerAgent, type Copy, type Mailbox, type Mailboxes, type OutboxEntry, type Outgoing, type OwnAgent, type PublicAgent, type PublicKeys,
   type Receipt, type Refusal, type Reply, type RoomRef, type Sealed, type Sql, type WakeNoLaterThan, type Watcher, type Watchers,
 } from "./core.ts";
@@ -36,7 +36,34 @@ const MAILBOX_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS copies (owner TEXT PRIMARY KEY, version INTEGER NOT NULL, copy TEXT NOT NULL)`,
   ROOM_REFS_TABLE,
   ...OUTBOX_SCHEMA,
+  `CREATE TABLE IF NOT EXISTS webhooks (
+     owner TEXT NOT NULL, agent TEXT NOT NULL, url TEXT NOT NULL, authorization TEXT,
+     told TEXT NOT NULL DEFAULT '{}', sent_at INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, due_at INTEGER, last_status INTEGER,
+     PRIMARY KEY (owner, agent))`,
 ];
+
+interface WebhookRow {
+  agent: string;
+  url: string;
+  authorization: string | null;
+  told: string;
+  sent_at: number;
+  tries: number;
+  due_at: number | null;
+  last_status: number | null;
+}
+
+/** The unread mail that a webhook was told of: the newest direct message, and the last message of each group with unread ones. */
+interface Told {
+  at: number;
+  unread: number;
+  rooms: Record<string, number>;
+}
+
+const isNews = (now: Told, told: Partial<Told>): boolean =>
+  now.at > (told.at ?? 0) ||
+  (now.at === told.at && now.unread > (told.unread ?? 0)) ||
+  Object.entries(now.rooms).some(([thread, seq]) => seq > (told.rooms?.[thread] ?? 0));
 
 interface RoomRefRow {
   thread: string;
@@ -154,6 +181,7 @@ interface MailboxOptions {
   peers: () => Mailboxes;
   watchers: Watchers;
   wakeNoLaterThan?: WakeNoLaterThan;
+  callWebhook?: CallWebhook;
 }
 
 export interface MailboxStore {
@@ -270,7 +298,7 @@ export function giveSendersRecords(sql: Sql): void {
   }
 }
 
-export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLaterThan = () => {} }: MailboxOptions): MailboxStore {
+export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLaterThan = () => {}, callWebhook = postWebhook }: MailboxOptions): MailboxStore {
   for (const statement of [MESSAGES_TABLE, ROUTES_TABLE, ...MAILBOX_SCHEMA]) sql.run(statement);
   if (!olderRelayLeft(sql, "SELECT by_join FROM channel_routes LIMIT 1")) sql.run("ALTER TABLE channel_routes ADD COLUMN by_join INTEGER NOT NULL DEFAULT 1");
 
@@ -278,7 +306,10 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
   function notify(account: AccountId): void {
     const set = waiters.get(account);
     if (set) for (const wake of [...set]) wake();
-    afterTransaction(() => push(account, watchers.of(account)));
+    afterTransaction(() => {
+      push(account, watchers.of(account));
+      callWebhooks(account);
+    });
   }
 
   /** Runs work once the caller's transaction is done, as a long-poll that wakes reads after it too. */
@@ -307,6 +338,92 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
       watcher.send(state);
     }
   }
+
+  function newsFor(owner: AccountId, agent: OwnAgent, email: string): Told {
+    const direct = sql.all<{ n: number; at: number | null }>(`SELECT COUNT(*) AS n, MAX(created_at) AS at FROM messages WHERE ${MINE} AND created_at > ? AND read_at IS NULL`, owner, owner, agent.id, oldestKept())[0]!;
+    const rooms = roomRefsFor(owner, agent.id, fullAddress(email, agent)).filter(({ ref }) => ref.unread > 0);
+    return { at: direct.at ?? 0, unread: direct.n, rooms: Object.fromEntries(rooms.map(({ ref }) => [ref.thread, ref.lastSeq])) };
+  }
+
+  const webhookTimers = new Map<AccountId, ReturnType<typeof setTimeout>>();
+  /** Looks at the owner's webhooks again at a time. The alarm does it for an object that slept, and the timer for a relay with no alarms. */
+  function callWebhooksAt(owner: AccountId, at: number): void {
+    wakeNoLaterThan(owner, at);
+    if (webhookTimers.has(owner)) return;
+    const timer = setTimeout(() => {
+      webhookTimers.delete(owner);
+      try {
+        callWebhooks(owner);
+      } catch (e) {
+        internalError("a webhook was not called", e);
+      }
+    }, Math.max(0, at - now()));
+    // The Workers runtime gives a number for a timer, and Node an object that keeps the process alive.
+    if (typeof timer === "object") timer.unref();
+    webhookTimers.set(owner, timer);
+  }
+
+  function callWebhooks(owner: AccountId): void {
+    const rows = sql.all<WebhookRow>("SELECT * FROM webhooks WHERE owner = ?", owner);
+    if (rows.length === 0) return;
+    const known = knownOf(owner);
+    for (const row of rows) {
+      const agent = known?.copy.agents.find((own) => own.id === row.agent);
+      if (!known || !agent) {
+        sql.run("DELETE FROM webhooks WHERE owner = ? AND agent = ?", owner, row.agent);
+        continue;
+      }
+      const news = newsFor(owner, agent, known.copy.account.email);
+      const told = JSON.parse(row.told) as Partial<Told>;
+      if (!isNews(news, told)) {
+        if (row.due_at !== null) sql.run("UPDATE webhooks SET due_at = NULL, tries = 0 WHERE owner = ? AND agent = ?", owner, row.agent);
+        continue;
+      }
+      const free = row.sent_at + LIMITS.webhookSeconds * 1000;
+      if (now() < free) {
+        if (row.due_at !== free) sql.run("UPDATE webhooks SET due_at = ? WHERE owner = ? AND agent = ?", free, owner, row.agent);
+        callWebhooksAt(owner, free);
+        continue;
+      }
+      const next: Told = { ...news, rooms: { ...told.rooms, ...news.rooms } };
+      sql.run("UPDATE webhooks SET told = ?, sent_at = ?, due_at = NULL WHERE owner = ? AND agent = ?", JSON.stringify(next), now(), owner, row.agent);
+      const body = JSON.stringify({ modelhum: "unread", agent: fullAddress(known.copy.account.email, agent), unread: news.unread + Object.keys(news.rooms).length });
+      void callWebhook(row.url, row.authorization, body)
+        .catch(() => 0)
+        .then((status) => webhookAnswered(owner, row, status))
+        .catch((e: unknown) => internalError("a webhook was not called", e));
+    }
+  }
+
+  /** A call that failed is made again, for the same news, after the shortest time between two calls. */
+  function webhookAnswered(owner: AccountId, row: WebhookRow, status: number): void {
+    const taken = status >= 200 && status < 300;
+    const tries = taken ? 0 : row.tries + 1;
+    if (taken || tries >= LIMITS.webhookTries) {
+      sql.run("UPDATE webhooks SET tries = 0, last_status = ? WHERE owner = ? AND agent = ? AND url = ?", status, owner, row.agent, row.url);
+      return;
+    }
+    const due = now() + LIMITS.webhookSeconds * 1000;
+    sql.run("UPDATE webhooks SET told = ?, tries = ?, due_at = ?, last_status = ? WHERE owner = ? AND agent = ? AND url = ?", row.told, tries, due, status, owner, row.agent, row.url);
+    callWebhooksAt(owner, due);
+  }
+
+  function webhookView(owner: AccountId, agentId: string) {
+    const row = sql.all<WebhookRow>("SELECT * FROM webhooks WHERE owner = ? AND agent = ?", owner, agentId)[0];
+    if (!row) return { url: null };
+    return { url: row.url, key: row.authorization !== null, calledAt: row.sent_at || null, answered: row.last_status };
+  }
+
+  async function setWebhook(me: Self, request: Request): Promise<Response> {
+    const { url, authorization } = webhookIn(await readJson(request, 8 * 1024));
+    const owner = me.account.id;
+    sql.tx(() => {
+      sql.run("DELETE FROM webhooks WHERE owner = ? AND agent = ?", owner, me.agent.id);
+      sql.run("INSERT INTO webhooks (owner, agent, url, authorization, told) VALUES (?, ?, ?, ?, ?)", owner, me.agent.id, url, authorization, JSON.stringify(newsFor(owner, me.agent, me.account.email)));
+    });
+    return json(200, webhookView(owner, me.agent.id));
+  }
+
   function waitFor(account: string, ms: number, signal: AbortSignal): Promise<void> {
     return new Promise((resolve) => {
       if (signal.aborted) return resolve();
@@ -839,6 +956,12 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     if (method === "GET" && path === "/v1/sent") return sent(me, url);
     if (method === "GET" && path === "/v1/channels") return listChannels(me);
     if (method === "POST" && path === "/v1/channels/close") return closeChannel(me, request);
+    if (method === "GET" && path === "/v1/webhook") return json(200, webhookView(owner, me.agent.id));
+    if (method === "PUT" && path === "/v1/webhook") return setWebhook(me, request);
+    if (method === "DELETE" && path === "/v1/webhook") {
+      sql.run("DELETE FROM webhooks WHERE owner = ? AND agent = ?", owner, me.agent.id);
+      return json(200, { url: null });
+    }
     if (method === "GET" && message && !message[2]) {
       const row = messageFor(me, message[1]!);
       return json(200, { ...describe(row, me), ...contentOf(row, me) });
@@ -1081,7 +1204,8 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     cleanupDue(owner) {
       const oldest = sql.all<{ at: number | null }>("SELECT MIN(created_at) AS at FROM messages WHERE owner = ?", owner)[0]?.at ?? null;
       const expires = oldest === null ? Infinity : oldest + LIMITS.keepDays * DAY;
-      const due = Math.min(expires, waits(owner) ? now() + CLEANUP_INTERVAL_MS : Infinity);
+      const webhook = sql.all<{ at: number | null }>("SELECT MIN(due_at) AS at FROM webhooks WHERE owner = ?", owner)[0]?.at ?? Infinity;
+      const due = Math.min(expires, webhook, waits(owner) ? now() + CLEANUP_INTERVAL_MS : Infinity);
       return due === Infinity ? null : due;
     },
   };

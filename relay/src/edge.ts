@@ -16,7 +16,7 @@ export interface AgentMailboxes {
   of(account: AccountId): AgentMailbox;
 }
 
-const MAILBOX_ROUTES = /^(?:GET \/v1\/(?:me|agents|contacts|keys|inbox|sent|channels|messages\/[A-Za-z0-9_]+)|POST \/v1\/(?:messages|channels\/close|messages\/[A-Za-z0-9_]+\/read))$/;
+const MAILBOX_ROUTES = /^(?:GET \/v1\/(?:me|agents|contacts|keys|inbox|sent|channels|webhook|messages\/[A-Za-z0-9_]+)|(?:PUT|DELETE) \/v1\/webhook|POST \/v1\/(?:messages|channels\/close|messages\/[A-Za-z0-9_]+\/read))$/;
 
 const askedBy = (method: string, path: string): "agent" | "agent or person" | null =>
   !MAILBOX_ROUTES.test(`${method} ${path}`) ? null : method === "GET" && (path === "/v1/agents" || path === "/v1/contacts") ? "agent or person" : "agent";

@@ -98,6 +98,8 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
     root,
     longPolls: (): number | null => (external ? null : local.waiting()),
     sockets: (): number | null => (external ? null : openSockets.size),
+    /** What the relay does at each cleanup, and what a mailbox object does when its alarm wakes it. */
+    cleanup: () => local.cleanup(),
     dropSockets: () => {
       for (const socket of openSockets) socket.destroy();
     },

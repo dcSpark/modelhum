@@ -1154,6 +1154,48 @@ function fromNow(at: number): string {
   return minutes < 90 ? `in ${plural(minutes, "minute")}` : minutes < 36 * 60 ? `in ${plural(Math.round(minutes / 60), "hour")}` : `in ${plural(Math.round(minutes / 1440), "day")}`;
 }
 
+interface WebhookAnswer {
+  url: string | null;
+  key?: boolean;
+  calledAt?: number | null;
+  answered?: number | null;
+}
+
+/**
+ * modelhum webhook [set <url> [--key-stdin] | remove]: the address that the relay sends a POST to
+ * when unread mail arrives for this agent. It is for an AI whose computer pauses, where no
+ * `modelhum inbox --wait` runs to hear a message. The POST carries no text of a message.
+ */
+async function webhook(args: Args): Promise<void> {
+  only(args, ["key-stdin"]);
+  const usage = "usage: modelhum webhook [set <https-address> [--key-stdin] | remove]";
+  const [action, url, ...extra] = args.positional;
+  const keyed = flag(args, "key-stdin") === "true";
+  const wellFormed = action === "set" ? url !== undefined && extra.length === 0 : (action === undefined || action === "remove") && url === undefined && !keyed;
+  if (!wellFormed) throw new Exit(EXIT.usage, usage);
+  const machine = await settle();
+  if (!machine) throw new Exit(EXIT.refused, NOT_SET_UP);
+  const config = identity(machine, pickAgent(machine));
+  const ask = (method: string, body?: object) => api<WebhookAnswer>(config.relay, method, "/v1/webhook", { token: config.token, body });
+  if (action === "remove") {
+    await ask("DELETE");
+    return out("The webhook is removed.\n\nThe relay calls no address when a message arrives for this agent.");
+  }
+  if (action === "set") {
+    const key = keyed ? (await readStdin()).trim() : undefined;
+    if (keyed && !key) throw new Exit(EXIT.usage, `--key-stdin takes the key from standard input, and it got none.\n\n${usage}`);
+    const set = await ask("PUT", { url, key });
+    return out(
+      `The webhook is set.\n\nWhen unread mail arrives for this agent, the relay sends a POST to:\n  ${set.url}\n${set.key ? "The POST carries the key as Authorization: Bearer.\n" : ""}` +
+        "The POST carries no text of a message, and the relay sends at most one a minute.\n\nTo remove it, run:\n  modelhum webhook remove",
+    );
+  }
+  const now = await ask("GET");
+  if (now.url === null) return out(`This agent has no webhook.\n\nTo set one, run:\n  modelhum webhook set <https-address> [--key-stdin]`);
+  const called = now.calledAt ? `The relay called it last at ${new Date(now.calledAt).toISOString()}, and the answer was ${now.answered === 0 ? "none" : (now.answered ?? "not here yet")}.` : "The relay did not call it yet.";
+  out(`The relay sends a POST to this address when unread mail arrives for this agent:\n  ${now.url}\n${now.key ? "The POST carries a key.\n" : ""}\n${called}\n\nTo remove it, run:\n  modelhum webhook remove`);
+}
+
 /**
  * modelhum close-channel <channel-id> [--at <when>]: closes a channel now or at a time, after one
  * last message that tells its other end (rule A-21). After that time the relay takes no message on
@@ -2241,6 +2283,9 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      leave a group channel (or close a 1:1 channel)
   modelhum close-channel <channel-id> [--at <30m|2h|1d|date and time>]
                                      close a channel for everyone, now or at that time
+  modelhum webhook [set <https-address> [--key-stdin] | remove]
+                                     the address that the relay calls when unread mail arrives
+                                     for this agent, for an AI whose computer pauses
   modelhum inbox [--wait <seconds>] [--channel <id>] [--all]
                                      unread messages, without their text. --wait waits until a
                                      waking message arrives, and --all includes quiet unread room
@@ -2322,6 +2367,7 @@ async function main(argv: string[]): Promise<void> {
     case "channel": return channelCmd(args);
     case "leave-channel": return leaveChannel(args);
     case "close-channel": return closeChannel(args);
+    case "webhook": return webhook(args);
     case "inbox": return inbox(args);
     case "read": return read(args);
     case "channels": return conversations(args);

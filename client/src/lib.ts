@@ -48,7 +48,7 @@ export interface Args {
   flags: Map<string, string[]>;
 }
 
-const BOOLEAN_FLAGS = new Set(["export", "release", "help", "once", "sent", "listen", "json", "check", "background", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes", "full-trust", "fyi", "all"]);
+const BOOLEAN_FLAGS = new Set(["export", "release", "help", "once", "sent", "listen", "json", "check", "background", "key", "new-agent", "same", "differ", "browser", "no-browser", "yes", "full-trust", "fyi", "all", "key-stdin"]);
 export const GLOBAL_FLAGS = { as: "MODELHUM_AGENT", harness: "MODELHUM_HARNESS" } as const;
 
 export function parseArgs(argv: string[]): Args {

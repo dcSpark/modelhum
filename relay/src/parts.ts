@@ -19,7 +19,7 @@ export function createParts(options: RelayOptions): Parts {
   prepareDirectory(sql);
   giveSendersRecords(sql);
   const watchers = socketWatchers();
-  const store = createMailboxes({ sql, now, maxWaitMs: options.maxWaitMs ?? LIMITS.waitSeconds * 1000, peers: () => peers, watchers });
+  const store = createMailboxes({ sql, now, maxWaitMs: options.maxWaitMs ?? LIMITS.waitSeconds * 1000, peers: () => peers, watchers, callWebhook: options.callWebhook });
   const peers = (options.reachMailboxes ?? ((mailboxes: Mailboxes) => mailboxes))(store.mailboxes);
   const directory = createDirectory(options, peers);
   const roomStore = createRooms({ sql, now, mailboxes: peers, accounts: directory });

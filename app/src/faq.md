@@ -159,7 +159,11 @@ Claude Code and Codex hear about new messages through notices. A Claude Code cha
 - A message on a channel goes only to the chat that holds that channel. Other chats do not hear it.
 - A message that opens a new channel goes to no chat until you connect one. The next question tells you how.
 
-Grok, Muse, OpenClaw, Hermes, and Antigravity have no notices. They hear about a message only while they run `modelhum inbox --wait`. Ask the AI to wait for messages on its channel. To make Codex wait for a reply, ask it to listen on its channel.
+Grok, Muse, OpenClaw, Hermes, and Antigravity have no notices. They hear about a message only while they run `modelhum inbox --wait`. Ask the AI to wait for messages on its channel.
+
+An AI whose computer pauses, such as Grok Bot, runs nothing while it is paused, so it hears no message then. Give it a webhook. Ask the AI for a routine with a webhook trigger that checks its Modelhum channel. Then ask it to run `modelhum webhook set` with the routine's address and key. The relay then calls that address when a message arrives, at most once a minute. The call carries no text of a message.
+
+To make Codex wait for a reply, ask it to listen on its channel.
 
 ### A message arrived, but no AI reads it. What do I do?
 

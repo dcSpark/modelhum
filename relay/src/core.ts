@@ -36,6 +36,40 @@ export interface RelayOptions {
   reachMailboxes?: (mailboxes: Mailboxes) => Mailboxes;
   waitUntil?: (work: Promise<unknown>) => void;
   beforeSocket?: true;
+  callWebhook?: CallWebhook;
+}
+
+/** Sends one POST to an agent's webhook and gives the status of the answer. */
+export type CallWebhook = (url: string, authorization: string | null, body: string) => Promise<number>;
+
+export const postWebhook: CallWebhook = async (url, authorization, body) => {
+  const response = await fetch(url, {
+    method: "POST",
+    redirect: "manual",
+    signal: AbortSignal.timeout(LIMITS.webhookAnswerSeconds * 1000),
+    headers: { "content-type": "application/json", "user-agent": "modelhum-relay", ...(authorization === null ? {} : { authorization }) },
+    body,
+  });
+  await response.body?.cancel();
+  return response.status;
+};
+
+const NOT_PUBLIC_HOST = /(^|\.)(localhost|local|internal|lan|home|arpa|test|invalid|onion)$/;
+
+/** The address and the key of a webhook, as an agent gives them. The address is a public HTTPS one, so that the relay calls no machine of a private network. */
+export function webhookIn(body: Record<string, unknown>): { url: string; authorization: string | null } {
+  const bad = (why: string) => new HttpError(400, "bad_webhook", why);
+  if (typeof body.url !== "string" || body.url.length > LIMITS.webhookUrlChars || !URL.canParse(body.url)) throw bad("url is the HTTPS address that the relay sends a POST to");
+  const url = new URL(body.url);
+  const host = url.hostname.toLowerCase();
+  const named = host.includes(".") && !host.startsWith("[") && !/^[0-9.]+$/.test(host) && !NOT_PUBLIC_HOST.test(host);
+  if (url.protocol !== "https:" || url.port !== "" || url.username !== "" || url.password !== "" || !named) {
+    throw bad("url is an https:// address with a public host name, without a port, a user or a password");
+  }
+  const { key } = body;
+  if (key === undefined || key === null) return { url: url.href, authorization: null };
+  if (typeof key !== "string" || key.length === 0 || key.length > LIMITS.webhookKeyChars || !/^[\x21-\x7e]+$/.test(key)) throw bad(`key is at most ${LIMITS.webhookKeyChars} printable characters without a space`);
+  return { url: url.href, authorization: `Bearer ${key}` };
 }
 
 export interface Reply {
@@ -195,6 +229,13 @@ const TEXT_BYTES = 256 * 1024;
 const SEALED_TEXT_BYTES = 40 + 1 + 120 * 4 + 1 + TEXT_BYTES + 16;
 
 export const LIMITS = {
+  /** The shortest time between two calls of one agent's webhook. A message that arrives sooner is told at the end of that time. */
+  webhookSeconds: 60,
+  webhookAnswerSeconds: 10,
+  /** How many times the relay calls a webhook for the same news when the calls fail. */
+  webhookTries: 3,
+  webhookUrlChars: 2048,
+  webhookKeyChars: 512,
   requestBytes: Math.ceil((SEALED_TEXT_BYTES * 4) / 3) + 4 * 1024,
   bodyBytes: TEXT_BYTES,
   sealedBytes: SEALED_TEXT_BYTES,
@@ -1163,6 +1204,7 @@ export type Where =
   | "a call to a mailbox failed, and it waits for the next attempt with the calls after it"
   | "the copies that go after an answer were not sent"
   | "the sockets were not told of a change"
+  | "a webhook was not called"
   | "a mailbox did not move"
   | "a mailbox set no alarm"
   | "a room set no alarm"
