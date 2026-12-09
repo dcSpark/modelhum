@@ -173,6 +173,8 @@ export interface ClientStatus {
    * Null from a client before `modelhum analytics`.
    */
   analytics: { on: boolean; sends: boolean } | null;
+  /** The person turned automatic updates on for this computer. Null from a client whose status does not say. */
+  autoUpdate: boolean | null;
 }
 
 export const clientStatus = shape<ClientStatus>({
@@ -196,6 +198,7 @@ export const clientStatus = shape<ClientStatus>({
   watcher: shape({ running: flag, service: flag }),
   menu: shape({ available: flag, atLogin: flag }),
   analytics: maybe(shape({ on: flag, sends: flag })),
+  autoUpdate: maybe(flag),
 });
 
 // ---- conversations --------------------------------------------------------------------------

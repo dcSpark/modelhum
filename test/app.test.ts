@@ -82,6 +82,7 @@ interface Seen {
   /** Modelhum is set to open at login, and macOS has it switched off in Login Items. */
   loginItemOff: boolean;
   analytics: { on: boolean; sends: boolean } | null;
+  autoUpdate: boolean | null;
   /** The feedback form: "" while it is closed, else writing, sending, sent, or "failed: " and why. */
   feedback: string;
   update: string;
@@ -829,6 +830,67 @@ test("settings: the analytics switch keeps the person's choice in analytics.json
   const on = await run(ana, anaToken(), ["--do", "analytics", "on"], { CLAUDECODE: "1" });
   assert.equal(on.code, 0, `the app is no AI program, also when an AI session started it: ${on.err}${on.out}`);
   assert.deepEqual([seenIn(on.out).analytics, analyticsChoice(ana)], [{ on: true, sends: false }, { off: false }]);
+});
+
+test("settings: automatic updates are off until the person turns the switch on, and the client keeps the choice", { skip }, async () => {
+  const choice = () => (JSON.parse(readFileSync(join(ana.home, "auto-update.json"), "utf8")) as { on?: unknown }).on;
+  assert.equal((await press(ana, anaToken(), "show")).autoUpdate, false, "off until the person turns them on");
+  assert.deepEqual([(await press(ana, anaToken(), "auto-update", "on")).autoUpdate, choice()], [true, true]);
+  assert.deepEqual([(await press(ana, anaToken(), "auto-update", "off")).autoUpdate, choice()], [false, false]);
+});
+
+test("Settings says in the Version card whether Modelhum installs new releases by itself, and its switch changes that", { skip: onlyWithPictures }, async () => {
+  browser ??= launch(chrome!);
+  served ??= windowServer();
+  const said = {
+    off: "Modelhum installs a new release only when you ask.",
+    on: "Modelhum looks for a new release when an AI session starts, at most every 6 hours, and installs it in the background.",
+  };
+  const versionCard = (page: Page) =>
+    page.run<{ text: string; on: boolean | null }>(`(() => {
+      const card = [...document.querySelectorAll(".card")].find((one) => one.querySelector(".label")?.textContent === "Version");
+      const button = card?.querySelector("[role=switch]");
+      return { text: card?.innerText ?? "", on: button ? button.getAttribute("aria-checked") === "true" : null };
+    })()`);
+  const open = async (name: string, url: string) => {
+    const page = await (await browser!).open(url, { width: 1040, height: 680 });
+    await eventually(() => page.run<boolean>(`document.documentElement.dataset.ready === "1"`).catch(() => false), `the window for ${name}`, 60_000);
+    return page;
+  };
+  const shows = async (page: Page, name: string, state: keyof typeof said | "neither", on: boolean | null) => {
+    await eventually(async () => (await versionCard(page)).text !== "" && (await versionCard(page)).on === on, `${name}: the switch to be ${on}`);
+    const card = await versionCard(page);
+    for (const [other, text] of Object.entries(said)) assert.equal(card.text.includes(text), other === state, `${name}: the card ${other === state ? "says" : "does not say"} "${text}"`);
+    assert.deepEqual(page.problems, [], `${name}: the window reported a problem`);
+    if (SHOTS) {
+      mkdirSync(SHOTS, { recursive: true });
+      writeFileSync(join(SHOTS, `${name}.png`), await page.shot());
+    }
+  };
+  const choice = () => (JSON.parse(readFileSync(join(ana.home, "auto-update.json"), "utf8")) as { on?: unknown }).on;
+
+  const page = await open("settings-auto-update-off", (await served).page(environment(ana, anaToken()), "settings", ["auto-update", "off"]));
+  await shows(page, "settings-auto-update-off", "off", false);
+  await page.run(`document.querySelector('[role=switch][aria-label="Install new releases automatically"]').click()`);
+  await shows(page, "settings-auto-update-on", "on", true);
+  assert.equal(choice(), true);
+  await page.run(`document.querySelector('[role=switch][aria-label="Install new releases automatically"]').click()`);
+  await shows(page, "settings-auto-update-turned-off", "off", false);
+  assert.equal(choice(), false);
+  await page.close();
+
+  const tooOld = standIn(environment(ana, anaToken()), { mode: "picture", section: "settings", action: ["show"] });
+  const client = tooOld.client;
+  tooOld.client = async (args, options) => {
+    const answer = await client(args, options);
+    if (args[0] !== "status" || answer.code !== 0) return answer;
+    const status = JSON.parse(answer.out) as Record<string, unknown>;
+    delete status.autoUpdate;
+    return { ...answer, out: JSON.stringify(status) };
+  };
+  const old = await open("settings-auto-update-old-client", (await served).pageFor(tooOld));
+  await shows(old, "settings-auto-update-old-client", "neither", null);
+  await old.close();
 });
 
 /** The Analytics card in Settings, scrolled into view: its text, and whether its switch is on, or null when it has none. */

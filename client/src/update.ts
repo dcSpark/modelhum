@@ -166,8 +166,12 @@ async function install(found: Found, pending: ReturnType<typeof interrupted>, st
 
 /** What this computer keeps in auto-update.json about updating itself. */
 interface AutoUpdate {
-  /** The person turned automatic updates off with modelhum update --auto off. */
-  off: boolean;
+  /**
+   * The person turned automatic updates on, with modelhum update --auto on or in the app. Until
+   * then they are off. A file from when they were on by default has `off` and no `on`, so that
+   * computer no longer updates by itself.
+   */
+  on: boolean;
   /** When the last look for a new release started, in milliseconds. */
   lookedAt: number;
   /** The process of modelhum update --background, while it runs. */
@@ -183,11 +187,11 @@ function readAuto(): AutoUpdate {
   try {
     raw = JSON.parse(readFileSync(autoFile(), "utf8")) as Record<string, unknown>;
   } catch {
-    // No file yet, or one that cannot be read: automatic updates are on, and no look ran.
+    // No file yet, or one that cannot be read: automatic updates are off, and no look ran.
   }
   const updated = raw.updated as { from?: unknown; to?: unknown } | null | undefined;
   return {
-    off: raw.off === true,
+    on: raw.on === true,
     lookedAt: typeof raw.lookedAt === "number" ? raw.lookedAt : 0,
     running: typeof raw.running === "number" && Number.isInteger(raw.running) ? raw.running : null,
     updated: typeof updated?.from === "string" && typeof updated.to === "string" ? { from: updated.from, to: updated.to } : null,
@@ -224,11 +228,11 @@ export async function updateItself(why: "due" | "refused"): Promise<boolean> {
   const due = (state: AutoUpdate) => Date.now() - state.lookedAt >= wait;
   try {
     const seen = readAuto();
-    if (seen.off) return false;
+    if (!seen.on) return false;
     if (!due(seen)) return updating(seen);
     return await changeAuto((state) => {
       if (updating(state)) return true;
-      if (state.off || !due(state)) return false;
+      if (!state.on || !due(state)) return false;
       state.lookedAt = Date.now();
       state.running = startInBackground();
       return state.running !== null;
@@ -280,7 +284,7 @@ async function updateInBackground(): Promise<void> {
 async function turnAuto(value: string): Promise<void> {
   if (value !== "on" && value !== "off") throw new Exit(EXIT.usage, USAGE);
   await changeAuto((state) => {
-    state.off = value === "off";
+    state.on = value === "on";
   });
   out(
     value === "off"
@@ -299,11 +303,14 @@ export async function updateNews(): Promise<string | null> {
   });
 }
 
+/** Whether the person turned automatic updates on, for modelhum status and the app's switch. */
+export const automaticUpdates = (): boolean => readAuto().on;
+
 /** How this computer updates, for modelhum logs. */
 export function updatesSaid(): string {
   if (!isRelease) return "not by itself, because this client is not a release";
   if (process.env.MODELHUM_AUTO_UPDATE === "off") return "off, because MODELHUM_AUTO_UPDATE is off";
   const state = readAuto();
-  if (state.off) return "off";
+  if (!state.on) return "off";
   return state.lookedAt === 0 ? "automatic, no look yet" : `automatic, last look at ${new Date(state.lookedAt).toISOString()}`;
 }

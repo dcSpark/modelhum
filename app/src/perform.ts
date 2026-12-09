@@ -18,7 +18,7 @@
 //   device-default <device>/<agent>               its device's address now reaches it
 //   rename-device <device> <new name>
 //   remove-device <device>
-//   hook <program> on|off, open-at-login on|off, analytics on|off
+//   hook <program> on|off, open-at-login on|off, analytics on|off, auto-update on|off
 //   check-updates, update
 //   export-logs                                   has the client write `modelhum logs` into a file
 //   doctor                                        has the client's doctor check this computer, as Check again on the Doctor screen does
@@ -136,6 +136,9 @@ export async function perform(model: AppModel, action: string, values: string[])
       break;
     case "analytics":
       await model.setAnalytics(value(0) === "on");
+      break;
+    case "auto-update":
+      await model.setAutoUpdate(value(0) === "on");
       break;
     case "check-updates":
       await model.checkForUpdates();
@@ -270,6 +273,7 @@ export function seen(model: AppModel): Record<string, unknown> {
     openAtLogin: status?.menu.atLogin ?? false,
     loginItemOff: state.loginItemOff,
     analytics: status?.analytics ?? null,
+    autoUpdate: status?.autoUpdate ?? null,
     update: updateSummary(state.update),
     exportedLogs: state.exportedLogs ?? "",
     // What the doctor found, each checked part as "<part>: <found>", and why it could not check.

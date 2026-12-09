@@ -8,6 +8,7 @@ import { keyCode, publicKeysOf } from "./seal.ts";
 import { listInbox } from "./inbox.ts";
 import { hooksState, watcherState } from "./notices.ts";
 import { pluginReview } from "./plugin.ts";
+import { automaticUpdates } from "./update.ts";
 import { finishApproved, type Waiting } from "./link.ts";
 import { appAtLogin, openApp } from "./startup.ts";
 
@@ -62,6 +63,8 @@ interface Status {
    * sends: on, and this build of Modelhum has an address for Sentry, so it sends them.
    */
   analytics: { on: boolean; sends: boolean };
+  /** The person turned automatic updates on for this computer. */
+  autoUpdate: boolean;
   rooms?: { id: string; mode: RoomMode; membersCount: number; fullTrust: boolean; closesAt: number | null }[];
 }
 
@@ -92,6 +95,7 @@ async function gather(): Promise<Status> {
     watcher: { running: watcher.running, service: watcher.service },
     menu: { available: appProgram() !== null, atLogin: opensAtLogin() },
     analytics: { on: analytics !== "off", sends: analytics === "sends" },
+    autoUpdate: automaticUpdates(),
   };
   if (!before) return status;
   const ids = new Map<string, string[]>(Object.entries(watcher.unread));

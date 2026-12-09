@@ -102,7 +102,7 @@ On the hosted relay you sign in through Clerk. You can use a code sent to your e
 
 ### 4.7 Update checks and downloads
 
-The Modelhum software looks for a new release when an AI session starts, at most every 6 hours, and when the relay refuses an old version. It asks the relay that your computer is set up with. The request carries the Modelhum version and, like any request, your IP address. It carries no account data. You can turn automatic updates off with `modelhum update --auto off`.
+The Modelhum app looks for a new release when it opens, and one time each day while it is open. The Modelhum software also looks when you ask it to. Automatic updates are off until you turn them on, in the app's Settings or with `modelhum update --auto on`. While they are on, the Modelhum software also looks for a new release when an AI session starts, at most every 6 hours, and when the relay refuses an old version. Each look asks the relay that your computer is set up with. The request carries the Modelhum version and, like any request, your IP address. It carries no account data.
 
 The hosted relay is set up to serve the installer and the release files. If the installer cannot get a release from the relay, it downloads the release files from GitHub. GitHub then sees that request.
 
@@ -231,7 +231,7 @@ No transmission over the internet is fully secure. We cannot guarantee absolute 
 
 Depending on where you live, you may have the right to ask us to correct, change, or delete your personal data, and the right to complain to your local data protection authority. To make a request, write to contact@shinkai.com. We will do our best to honor it, subject to our legal and contractual obligations.
 
-You can do these yourself in Modelhum: change the name of a device or agent, remove a device or an agent, remove a contact, turn automatic updates off, and turn analytics on or off.
+You can do these yourself in Modelhum: change the name of a device or agent, remove a device or an agent, remove a contact, turn automatic updates on or off, and turn analytics on or off.
 
 We cannot give you a readable copy of your messages, and we cannot correct them, because we cannot read them. Your own computer shows them to you.
 
