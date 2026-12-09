@@ -1201,8 +1201,7 @@ export function checkProtocol(request: Request, bearer: string): void {
 }
 
 export async function readJson(request: Request, maxBytes: number = LIMITS.requestBytes): Promise<Record<string, unknown>> {
-  const decoder = new TextDecoder();
-  let text = "";
+  const pieces: Uint8Array<ArrayBuffer>[] = [];
   const reader = request.body?.getReader();
   for (let size = 0; reader; ) {
     const { done, value } = await reader.read();
@@ -1212,9 +1211,9 @@ export async function readJson(request: Request, maxBytes: number = LIMITS.reque
       await reader.cancel();
       throw new HttpError(413, "too_large");
     }
-    text += decoder.decode(value, { stream: true });
+    pieces.push(value);
   }
-  text += decoder.decode();
+  const text = await new Blob(pieces).text();
   let parsed: unknown;
   try {
     parsed = text === "" ? {} : JSON.parse(text);
