@@ -555,6 +555,16 @@ if [ -n "$plugin" ] && [ "${MODELHUM_PLUGIN_LATER:-}" != 1 ]; then
   if [ -n "$HARNESS" ]; then set -- --harness "$HARNESS"; else set --; fi
   "$DIR/bin/modelhum" plugin update "$@" || :
 fi
+# A watcher that was running before this install still runs the old client.
+if [ -e "$HOME/Library/LaunchAgents/io.dcspark.modelhum.watch.plist" ] || [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/modelhum-watch.service" ]; then
+  if "$DIR/bin/modelhum" watch install >/dev/null 2>&1; then
+    echo "Restarted the background watcher."
+  else
+    echo "The background watcher still runs the old version."
+    echo "To restart it, run:"
+    echo "  $DIR/bin/modelhum watch install"
+  fi
+fi
 echo
 if [ -n "$JOIN" ]; then
   echo "Asking to join with the invite in the line."
@@ -585,10 +595,4 @@ else
   echo "  $DIR/bin/modelhum contacts add <colleague's email>"
   echo "To hear about new messages without asking, run:"
   echo "  $DIR/bin/modelhum notices on"
-fi
-if [ -e "$HOME/Library/LaunchAgents/io.dcspark.modelhum.watch.plist" ] || [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/modelhum-watch.service" ]; then
-  echo
-  echo "The background watcher still runs the old version."
-  echo "To restart it, run:"
-  echo "  $DIR/bin/modelhum watch install"
 fi

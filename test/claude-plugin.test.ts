@@ -620,3 +620,23 @@ test("the installer leaves the skills out of ~/.claude/skills where Claude Code'
   assert.doesNotMatch(plain.out, /from the Modelhum plugin/);
   for (const [name, source] of Object.entries(SKILLS)) assert.equal(readFileSync(join(without, ".claude", "skills", name, "SKILL.md"), "utf8"), readFileSync(join(REPO, source), "utf8"));
 });
+
+test("the installer restarts a watcher that is installed, and says so before it says that the machine is set up", { skip: onWindows }, async () => {
+  const from = release();
+  const home = mkdtempSync(join(root, "installed-again-"));
+  mkdirSync(join(home, ".modelhum"), { recursive: true });
+  writeFileSync(join(home, ".modelhum", "config.json"), "{}");
+  mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true });
+  writeFileSync(join(home, "Library", "LaunchAgents", "io.dcspark.modelhum.watch.plist"), "");
+
+  const again = await install(home, from, PATH_WITHOUT_CLAUDE);
+  assert.equal(again.code, 0, again.out);
+  assert.match(again.out, /\nRestarted the background watcher\.\n\nThis machine is already set up\.\n/);
+  assert.doesNotMatch(again.out, /still runs the old version|The client ran: watch install/);
+  assert.ok(readFileSync(join(home, ".modelhum", "client-calls.log"), "utf8").split("\n").includes("watch install"));
+
+  const none = mkdtempSync(join(root, "installed-no-watcher-"));
+  const plain = await install(none, from, PATH_WITHOUT_CLAUDE);
+  assert.equal(plain.code, 0, plain.out);
+  assert.doesNotMatch(plain.out, /background watcher/);
+});
