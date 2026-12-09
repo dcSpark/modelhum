@@ -153,44 +153,51 @@ const ICON = {
 };
 
 const STYLE = `
-:root{color-scheme:dark light;
---bg:hsl(0 0% 12%);--bg-raised:hsl(0 1% 15%);--bg-sunken:hsl(0 2% 8%);--bg-input:hsl(0 2% 13%);
---text:hsl(0 11% 96%);--text-2:hsl(0 3% 69%);--text-3:hsl(0 2% 57%);
---border:hsl(0 2% 23%);--divider:hsl(0 1% 18%);
---brand:hsl(0 82.290% 62.350%);--brand-hover:hsl(0 49.610% 49.800%);--brand-text:hsl(0 80% 96.080%);
---accent:hsl(187 100% 47%);--success:hsl(151 94% 44%);--radius:.5rem}
-@media (prefers-color-scheme:light){:root{
---bg:hsl(0 45% 99%);--bg-raised:hsl(0 0% 100%);--bg-sunken:hsl(0 0% 97%);--bg-input:hsl(0 0% 94%);
---text:hsl(0 0% 9%);--text-2:hsl(0 0% 25%);--text-3:hsl(0 0% 40%);
---border:hsl(0 0% 82%);--divider:hsl(0 0% 90%);--accent:hsl(187 100% 38%)}}
+:root{color-scheme:light dark;
+--bg:oklch(0.968 0.007 95);--bg-raised:oklch(0.996 0.002 95);--bg-sunken:oklch(0.941 0.01 92);--bg-input:oklch(0.996 0.002 95);
+--text:oklch(0.185 0.004 90);--text-2:oklch(0.36 0.008 88);--text-3:oklch(0.45 0.009 88);
+--border:oklch(0.795 0.014 90);--divider:oklch(0.888 0.011 92);
+--brand:oklch(0.59 0.21 23);--brand-text:oklch(0.99 0.004 20);--title-accent:oklch(0.52 0.19 23);
+--primary:oklch(0.185 0.004 90);--primary-hover:oklch(0.285 0.005 90);--primary-text:oklch(0.975 0.005 95);
+--accent:oklch(0.54 0.115 218);--success:oklch(0.5 0.135 155);--radius:.875rem;
+--glow-warm:oklch(0.86 0.09 65 / 0.6);--glow-brand:oklch(0.84 0.09 25 / 0.35);--glow-cool:oklch(0.9 0.035 300 / 0.55)}
+@media (prefers-color-scheme:dark){:root{
+--bg:oklch(0.215 0.02 250);--bg-raised:oklch(0.25 0.022 250);--bg-sunken:oklch(0.19 0.018 250);--bg-input:oklch(0.19 0.018 250);
+--text:oklch(0.93 0.012 250);--text-2:oklch(0.8 0.02 252);--text-3:oklch(0.7 0.03 255);
+--border:oklch(0.39 0.022 250);--divider:oklch(0.3 0.02 250);
+--brand:oklch(0.66 0.2 23);--title-accent:oklch(0.84 0.07 50);
+--primary:oklch(0.9 0.035 55);--primary-hover:oklch(0.96 0.02 55);--primary-text:oklch(0.24 0.03 320);
+--accent:oklch(0.78 0.12 220);--success:oklch(0.78 0.16 158);
+--glow-warm:oklch(0.66 0.17 45 / 0.5);--glow-brand:oklch(0.62 0.2 23 / 0.36);--glow-cool:oklch(0.5 0.1 320 / 0.55)}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:16px/1.550 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+body{position:relative;isolation:isolate;margin:0;background:var(--bg);color:var(--text);font:16px/1.550 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+body::before{content:"";position:absolute;inset:0 0 auto;height:46rem;z-index:-1;pointer-events:none;background:radial-gradient(70% 90% at 88% -10%,var(--glow-warm),transparent 70%),radial-gradient(60% 80% at 45% -30%,var(--glow-brand),transparent 70%),radial-gradient(70% 100% at 0% -20%,var(--glow-cool),transparent 72%);-webkit-mask-image:linear-gradient(180deg,#000 30%,transparent);mask-image:linear-gradient(180deg,#000 30%,transparent)}
 svg{width:1.150em;height:1.150em;fill:none;stroke:currentColor;stroke-width:1.700;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .wrap{max-width:60rem;margin:0 auto;padding:0 1.500rem}
 header{display:flex;align-items:center;justify-content:space-between;padding:1.250rem 0}
-.brand{display:flex;align-items:center;gap:.600rem;font:600 1.150rem/1 "Clash Display",Inter,ui-sans-serif,system-ui,sans-serif;letter-spacing:.010em}
+.brand{display:flex;align-items:center;gap:.600rem;font-weight:600;font-size:1.150rem;line-height:1;letter-spacing:-.010em}
 .brand span{display:grid;place-items:center;width:2rem;height:2rem;border-radius:var(--radius);background:var(--brand);color:var(--brand-text)}
 .brand svg{width:1.250rem;height:1.250rem;stroke-width:2.400}
 .pill{font-size:.750rem;color:var(--text-3);border:1px solid var(--border);border-radius:999px;padding:.200rem .650rem}
-h1{font:600 clamp(2rem,5vw,3.100rem)/1.100 "Clash Display",Inter,ui-sans-serif,system-ui,sans-serif;letter-spacing:-.015em;margin:3rem 0 1rem;max-width:18ch}
-h1 em{font-style:normal;color:var(--brand)}
+h1{font-weight:400;font-size:clamp(2.250rem,5vw,3.500rem);line-height:1.050;letter-spacing:-.040em;margin:3rem 0 1rem;max-width:18ch}
+h1 em{font-style:normal;color:var(--title-accent)}
 .lede{color:var(--text-2);font-size:1.100rem;max-width:44rem;margin:0 0 1.750rem}
-h2{font:600 1.350rem/1.200 "Clash Display",Inter,ui-sans-serif,system-ui,sans-serif;margin:0 0 .350rem}
+h2{font-weight:500;font-size:1.350rem;line-height:1.200;letter-spacing:-.025em;margin:0 0 .350rem}
 .sub{color:var(--text-3);margin:0 0 1.150rem;font-size:.950rem}
 .actions{display:flex;flex-wrap:wrap;gap:.750rem;margin-bottom:3rem}
 .actions.with-other{margin-bottom:.850rem}
 .other{color:var(--text-3);font-size:.875rem;margin:0 0 3rem}
 .other a{color:var(--text-2);text-underline-offset:.200em}
-.button{display:inline-flex;align-items:center;gap:.500rem;border-radius:var(--radius);padding:.650rem 1.050rem;font:500 .950rem/1 inherit;font-family:inherit;border:1px solid var(--border);background:var(--bg-raised);color:var(--text);cursor:pointer;text-decoration:none}
+.button{display:inline-flex;align-items:center;gap:.500rem;border-radius:999px;padding:.750rem 1.250rem;font:500 .950rem/1 inherit;font-family:inherit;border:1px solid var(--border);background:transparent;color:var(--text);cursor:pointer;text-decoration:none}
 .button:hover:not(:disabled){border-color:var(--text-3)}
-.button.primary{background:var(--brand);border-color:var(--brand);color:var(--brand-text)}
-.button.primary:hover:not(:disabled){background:var(--brand-hover);border-color:var(--brand-hover)}
+.button.primary{background:var(--primary);border-color:var(--primary);color:var(--primary-text)}
+.button.primary:hover:not(:disabled){background:var(--primary-hover);border-color:var(--primary-hover)}
 .button:disabled{opacity:.45;cursor:default}
 .button:focus-visible,.tab:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .card{background:var(--bg-raised);border:1px solid var(--divider);border-radius:calc(var(--radius) * 1.500);padding:1.500rem;margin-bottom:1.500rem}
-.tabs{display:flex;flex-wrap:wrap;gap:.400rem;margin-bottom:1rem}
-.tab{border:1px solid var(--border);background:transparent;color:var(--text-2);border-radius:999px;padding:.400rem .900rem;font:500 .875rem/1 inherit;font-family:inherit;cursor:pointer}
-.tab[aria-selected="true"]{background:var(--text);color:var(--bg);border-color:var(--text)}
+.tabs{display:flex;flex-wrap:wrap;gap:.250rem;width:fit-content;max-width:100%;margin-bottom:1rem;padding:.250rem;background:var(--bg-sunken);border:1px solid var(--divider);border-radius:1.500rem}
+.tab{border:1px solid transparent;background:transparent;color:var(--text-2);border-radius:999px;padding:.400rem .900rem;font:500 .875rem/1 inherit;font-family:inherit;cursor:pointer}
+.tab[aria-selected="true"]{background:var(--bg-raised);color:var(--text);border-color:var(--border)}
 .box{display:flex;gap:.750rem;align-items:flex-start;background:var(--bg-sunken);border:1px solid var(--divider);border-radius:var(--radius);padding:.850rem 1rem}
 .box code,.box p{flex:1;margin:0;font:400 .900rem/1.550 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere}
 .icon-button{display:inline-flex;align-items:center;gap:.350rem;border:0;background:transparent;color:var(--text-3);cursor:pointer;font:500 .800rem/1 inherit;font-family:inherit;padding:.250rem;border-radius:.350rem}
@@ -200,7 +207,7 @@ h2{font:600 1.350rem/1.200 "Clash Display",Inter,ui-sans-serif,system-ui,sans-se
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:1rem;margin-bottom:1.500rem}
 .grid .card{margin:0}
 .grid svg{width:1.500rem;height:1.500rem;color:var(--accent);margin-bottom:.650rem}
-.grid h3{font:600 1rem/1.300 inherit;font-family:inherit;margin:0 0 .350rem}
+.grid h3{font:500 1.050rem/1.300 inherit;letter-spacing:-.015em;font-family:inherit;margin:0 0 .350rem}
 .grid p{margin:0;color:var(--text-2);font-size:.925rem}
 ol{margin:0;padding-left:1.250rem;color:var(--text-2)}
 ol li{margin-bottom:.650rem}
