@@ -37,7 +37,17 @@ const envelope: Envelope = {
 const content = { title: "Backfill", body: "Why does the backfill skip 2024?\nLine two, with an emoji ❤️." };
 const client = "0.11.0";
 const seal = () => sealMessage(content, envelope, ana, client);
-const opens = (c = content) => ({ content: c, client });
+const opens = (c = content) => ({ content: c, client, wake: null });
+
+test("P-24: a message carries its sender's webhook inside what is encrypted and signed, and one that is no public HTTPS address is dropped", () => {
+  const wake = { url: "https://hooks.example.com/routines/abc", key: "routine-key" };
+  const sealed = sealMessage(content, envelope, ana, client, wake);
+  assert.deepEqual(openMessage(sealed, envelope, ana.sign.public, bob.box, "to"), { content, client, wake });
+  assert.ok(!JSON.stringify(sealed).includes("routine-key") && !JSON.stringify(sealed).includes("hooks.example"));
+  for (const url of ["http://hooks.example.com/a", "https://127.0.0.1/a", "https://localhost/a", "https://db.internal/a", "https://hooks.example.com:8443/a"]) {
+    assert.deepEqual(openMessage(sealMessage(content, envelope, ana, client, { url, key: null }), envelope, ana.sign.public, bob.box, "to"), opens(), url);
+  }
+});
 
 test("P-4: a message opens for the agent it is for and for its sender, and for no one else", () => {
   const sealed = seal();

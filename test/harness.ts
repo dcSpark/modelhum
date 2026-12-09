@@ -135,6 +135,8 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
       MODELHUM_RELAY: relay.url,
       MODELHUM_NOTIFY_LOG: join(root, `${name}-notifications.log`),
       MODELHUM_OPEN_FILE: join(root, `${name}-asked.log`),
+      // A call that starts another AI goes to this file, so no test calls an address outside.
+      MODELHUM_WAKE_LOG: join(root, `${name}-wake.log`),
       // A service, such as the watcher that hooks install starts, is written and never started,
       // so no test leaves a process running on the computer it runs on.
       MODELHUM_SERVICE_DRY_RUN: "1",
@@ -201,7 +203,7 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
       const sealed = sealMessage({ title: content.title ?? "", body: content.body }, envelope, signer ?? keys, client);
       return (await ask("POST", "/v1/messages", { envelope, sealed })).id as string;
     };
-    return { home, userHome, notifications: join(root, `${name}-notifications.log`), env: environment, run, ok, start, tty, config, sendRaw };
+    return { home, userHome, wakeLog: join(root, `${name}-wake.log`), notifications: join(root, `${name}-notifications.log`), env: environment, run, ok, start, tty, config, sendRaw };
   }
 
   return { relay, machine, server };

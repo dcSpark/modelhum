@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { api, Exit, EXIT, FULL_ADDRESS, fullAddress, home, loadStored, locked, RelayError, writeAtomic, type Config, type MessageInfo, type Stored } from "./lib.ts";
+import { learnWake } from "./wake.ts";
 import { AT, isKey, isPublicKeys, isSealed, isStatement, publicKeysOf, type Envelope, type PublicKeys } from "./seal.ts";
 import { decideOpen, sameKeys, type KeyAnswer, type OpenDecision, type Pin, type Pins, type Received, type RelaySays } from "./trust.ts";
 
@@ -153,11 +154,13 @@ const plainAllowed = (stored: Stored | null) => stored?.upgradedAt !== undefined
 
 export type Opened = Exclude<OpenDecision, { do: "look up" }>;
 
-export function openAndUpdatePins(config: Config, m: FullMessage, id = m.id): Promise<Opened> {
+export async function openAndUpdatePins(config: Config, m: FullMessage, id = m.id): Promise<Opened> {
   const received = receivedOf(m, id);
   const allowed = plainAllowed(loadStored());
   const me = { address: fullAddress(config), keys: config.keys };
-  return decided(config, (pins, incumbent) => decideOpen(pins, me, received, { plainAllowed: allowed, incumbent }));
+  const opened = await decided(config, (pins, incumbent) => decideOpen(pins, me, received, { plainAllowed: allowed, incumbent }));
+  if (opened.do === "show" && opened.signedBy !== "this agent") await learnWake(opened.envelope.from, opened.envelope.id, opened.wake);
+  return opened;
 }
 
 export const howToTrust = (address: string) =>

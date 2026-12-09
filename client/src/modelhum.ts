@@ -6,6 +6,7 @@ import { conversations } from "./conversations.ts";
 import { doctor } from "./doctor.ts";
 import { listInbox, watchInbox, type InboxListing } from "./inbox.ts";
 import { reset } from "./reset.ts";
+import { myWake, setMyWake, wake } from "./wake.ts";
 import { currentPins, decided, howToTrust, keysAt, keysOfKey, openAndUpdatePins, THREAD_ID, whyHeld, type FullMessage } from "./keys.ts";
 import { comparisonPin, decideCompared, decideSend, decideTrust, emailOf, pinAt, reaches, sameKeys, type SendRefusal } from "./trust.ts";
 import {
@@ -76,7 +77,7 @@ import { mcp } from "./mcp.ts";
 import { menu, status } from "./menu.ts";
 import { heardHere, notices, notice, startWatcher, watch } from "./notices.ts";
 import { plugin } from "./plugin.ts";
-import { atOf, isSealedV5, keyCode, newId, openRoomMessage, publicKeysOf, SealError, sealMessage, type MessageKind, type PublicKeys, type RoomPayload } from "./seal.ts";
+import { atOf, isSealedV5, keyCode, newId, openRoomMessage, publicKeysOf, SealError, sealMessage, WAKE_KEY_CHARS, wakeIn, type MessageKind, type PublicKeys, type RoomPayload } from "./seal.ts";
 import {
   approveRoomJoin,
   attachExistingRoomEnd,
@@ -1155,6 +1156,43 @@ function fromNow(at: number): string {
 }
 
 /**
+ * modelhum webhook [set <url> [--key-stdin] | remove]: the address of a POST that starts this AI,
+ * for an AI whose computer pauses, where no `modelhum inbox --wait` runs to hear a message. It
+ * stays on this machine. Each message that this agent sends carries it to the other end, encrypted,
+ * and the machine that sends a message to this agent makes the call. The relay never has it.
+ */
+async function webhook(args: Args): Promise<void> {
+  only(args, ["key-stdin"]);
+  const usage = "usage: modelhum webhook [set <https-address> [--key-stdin] | remove]";
+  const [action, url, ...extra] = args.positional;
+  const keyed = flag(args, "key-stdin") === "true";
+  const wellFormed = action === "set" ? url !== undefined && extra.length === 0 : (action === undefined || action === "remove") && url === undefined && !keyed;
+  if (!wellFormed) throw new Exit(EXIT.usage, usage);
+  const machine = await settle();
+  if (!machine) throw new Exit(EXIT.refused, NOT_SET_UP);
+  const me = fullAddress(identity(machine, pickAgent(machine)));
+  const howItWorks =
+    "Each message that this agent sends carries the address to the other end of its channel, encrypted.\n" +
+    "The machine that sends a message to this agent then makes the call.\nThe relay never gets the address or the key.";
+  if (action === "remove") {
+    await setMyWake(me, null);
+    return out("The webhook is removed.\n\nThe next message that this agent sends tells the other end.");
+  }
+  if (action === "set") {
+    const key = keyed ? (await readStdin()).trim() : null;
+    const taken = wakeIn({ url, key });
+    if (!taken || (keyed && !key)) {
+      throw new Exit(EXIT.usage, `the address is https:// with a public host name and no port, user or password.\nWith --key-stdin, the key comes on standard input, at most ${WAKE_KEY_CHARS} characters without a space.\n\n${usage}`);
+    }
+    await setMyWake(me, taken);
+    return out(`The webhook is set:\n  ${taken.url}\n${taken.key ? "The call carries the key as Authorization: Bearer.\n" : ""}\n${howItWorks}\n\nSend a message on each channel now, so that its other end learns the address.\n\nTo remove it, run:\n  modelhum webhook remove`);
+  }
+  const now = myWake(me);
+  if (!now) return out("This agent has no webhook.\n\nTo set one, run:\n  modelhum webhook set <https-address> [--key-stdin]");
+  out(`This agent's webhook is:\n  ${now.url}\n${now.key ? "The call carries a key.\n" : ""}\n${howItWorks}\n\nTo remove it, run:\n  modelhum webhook remove`);
+}
+
+/**
  * modelhum close-channel <channel-id> [--at <when>]: closes a channel now or at a time, after one
  * last message that tells its other end (rule A-21). After that time the relay takes no message on
  * it, from either end. From an AI session it closes the end that this session holds. From a
@@ -1576,7 +1614,7 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
     const envelope = { id: route.id ?? newId("msg"), thread, from, to: decision.to, toBox: decision.keys.box, re, at: atOf(Date.now()) };
     try {
       const receipt = await api<{ id: string; thread: string; to: { address: string } } | null>(config.relay, "POST", "/v1/messages", {
-        token: config.token, body: { envelope, sealed: sealMessage({ title, body }, envelope, config.keys, VERSION), channel: route.channel },
+        token: config.token, body: { envelope, sealed: sealMessage({ title, body }, envelope, config.keys, VERSION, myWake(from)), channel: route.channel },
       });
       if (receipt?.id !== envelope.id || receipt.thread !== thread || receipt.to?.address !== envelope.to) {
         throw new Exit(EXIT.network, `the relay did not confirm message ${envelope.id}.\nTo retry a channel connection, run the same command again.\n\nTo see whether it was sent, run:\n  modelhum inbox --sent`);
@@ -1585,8 +1623,18 @@ async function deliver(config: Config, draft: Draft, route: Route): Promise<{ id
       if (e instanceof RelayError && e.code === "keys_changed" && tries < 2) continue;
       throw e;
     }
+    await wakeReader(envelope.to);
     return { id: envelope.id, to: envelope.to, thread, peerKeys: decision.keys };
   }
+}
+
+/** The message is with the relay by now, so a call that fails changes nothing of the send, and the person learns of it on standard error. */
+async function wakeReader(to: string): Promise<void> {
+  const status = await wake(to);
+  if (status === null || (status >= 200 && status < 300)) return;
+  process.stderr.write(
+    `modelhum: the message is sent, and the call that starts the AI at ${to} ${status === 0 ? "got no answer" : `was answered with ${status}`}.\nThat AI reads the message when it runs again.\n`,
+  );
 }
 
 async function replyTo(config: Config, re: string, named: string | undefined): Promise<{ thread: string; writer?: PublicKeys; asked: string }> {
@@ -2241,6 +2289,9 @@ each reach one default agent: you@example.com, and you@example.com/studio.
                                      leave a group channel (or close a 1:1 channel)
   modelhum close-channel <channel-id> [--at <30m|2h|1d|date and time>]
                                      close a channel for everyone, now or at that time
+  modelhum webhook [set <https-address> [--key-stdin] | remove]
+                                     the address of a POST that starts this AI, for an AI whose
+                                     computer pauses. The machine that sends a message calls it
   modelhum inbox [--wait <seconds>] [--channel <id>] [--all]
                                      unread messages, without their text. --wait waits until a
                                      waking message arrives, and --all includes quiet unread room
@@ -2322,6 +2373,7 @@ async function main(argv: string[]): Promise<void> {
     case "channel": return channelCmd(args);
     case "leave-channel": return leaveChannel(args);
     case "close-channel": return closeChannel(args);
+    case "webhook": return webhook(args);
     case "inbox": return inbox(args);
     case "read": return read(args);
     case "channels": return conversations(args);
