@@ -2470,6 +2470,10 @@ export class AppModel {
 
   // ---- updates ----
 
+  setAutoUpdate(on: boolean): Promise<void> {
+    return this.runClient(["update", "--auto", on ? "on" : "off"]);
+  }
+
   /** Asks the client whether a newer release is out. The relay this computer uses says which is the latest. */
   async checkForUpdates(): Promise<void> {
     this.set({ update: { kind: "checking" } });

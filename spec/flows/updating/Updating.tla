@@ -1,10 +1,10 @@
 ---- MODULE Updating ----
-\* A computer whose Modelhum is older than the latest release. When an AI session starts, the
-\* client looks for a new release, at most every 6 hours. When the relay refuses the client
-\* because the release changed the protocol, it looks at once. A look that finds one starts the
-\* installer in the background. The installer puts the new app in place before the new client,
-\* so an app that runs and sees the new client opens the new app. With automatic updates off,
-\* the AI is told to run modelhum update.
+\* A computer whose Modelhum is older than the latest release. With automatic updates on, the
+\* client looks for a new release when an AI session starts, at most every 6 hours. When the
+\* relay refuses the client because the release changed the protocol, it looks at once. A look
+\* that finds one starts the installer in the background. The installer puts the new app in place
+\* before the new client, so an app that runs and sees the new client opens the new app. With
+\* automatic updates off, the AI is told to run modelhum update.
 
 VARIABLES
   auto,

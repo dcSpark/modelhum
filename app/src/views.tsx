@@ -1508,6 +1508,7 @@ function Settings() {
             </button>
           )}
         </div>
+        {status && status.autoUpdate !== null && <Switch label="Install new releases automatically" on={status.autoUpdate} change={(on) => void model.setAutoUpdate(on)} />}
       </Card>
 
       <AppearanceCard />
