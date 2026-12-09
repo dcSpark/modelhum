@@ -181,5 +181,6 @@ test("a message gives the update command as the installed client's path, which a
   assert.equal(clientCommand(join(own, ".modelhum", "bin", "modelhum"), own), `~${sep}.modelhum${sep}bin${sep}modelhum`);
   assert.equal(clientCommand("/srv/modelhum/bin/modelhum", "/home/ana", "linux"), "/srv/modelhum/bin/modelhum");
   assert.equal(clientCommand("/srv/ana's files/bin/modelhum", "/home/ana", "linux"), `'/srv/ana'\\''s files/bin/modelhum'`);
-  assert.equal(clientCommand("D:\\Program Files\\modelhum\\bin\\modelhum.exe", "C:\\Users\\ana", "win32"), '& "D:\\Program Files\\modelhum\\bin\\modelhum.exe"');
+  assert.equal(clientCommand("D:\\Program Files\\modelhum\\bin\\modelhum.exe", "C:\\Users\\ana", "win32"), "& 'D:\\Program Files\\modelhum\\bin\\modelhum.exe'");
+  assert.equal(clientCommand("D:\\ana's $data`\\bin\\modelhum.exe", "C:\\Users\\ana", "win32"), "& 'D:\\ana''s $data`\\bin\\modelhum.exe'", "PowerShell reads $ and ` in double quotes");
 });

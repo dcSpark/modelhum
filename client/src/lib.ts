@@ -141,7 +141,7 @@ export function shown(path: string, own: string = homedir()): string {
  */
 export function clientCommand(client: string = installedClient(), own: string = homedir(), system: string = platform()): string {
   const short = shown(client, own);
-  if (system === "win32") return /^[A-Za-z0-9_.~:\\/-]+$/.test(short) ? short : `& "${client}"`;
+  if (system === "win32") return /^[A-Za-z0-9_.~:\\/-]+$/.test(short) ? short : `& '${client.replaceAll("'", "''")}'`;
   return /^[A-Za-z0-9_.~/-]+$/.test(short) ? short : `'${client.replaceAll("'", `'\\''`)}'`;
 }
 
