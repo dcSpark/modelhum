@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { createServer, type AddressInfo } from "node:net";
 import { join, relative } from "node:path";
 import { test } from "node:test";
-import { fakeShell, installClient, PATH_WITHOUT_MODELHUM, relayAndMachines } from "./harness.ts";
+import { commandOn, fakeShell, installClient, PATH_WITHOUT_MODELHUM, relayAndMachines } from "./harness.ts";
 
 const onWindows = process.platform === "win32" && "the installed client of these tests is a sh script";
 
@@ -172,7 +172,7 @@ test("an app of another version than the installed client is a problem, and its 
   assert.equal(newer.code, 3, newer.stderr);
   assert.ok(
     newer.stdout.includes(
-      "\n\nThe Modelhum app is version 0.21.0, and the installed client is version 0.20.0.\nThe app cannot read what a client of another version answers.\n\nTo bring both to the latest release, run:\n  modelhum update\n\n",
+      `\n\nThe Modelhum app is version 0.21.0, and the installed client is version 0.20.0.\nThe app cannot read what a client of another version answers.\n\nTo bring both to the latest release, run:\n  ${commandOn(eli)} update\n\n`,
     ),
     newer.stdout,
   );

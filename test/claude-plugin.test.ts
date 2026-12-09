@@ -9,7 +9,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
-import { BIN, BIN_ARGS, fakeShell, messageId, relayAndMachines } from "./harness.ts";
+import { BIN, BIN_ARGS, commandOn, fakeShell, messageId, relayAndMachines } from "./harness.ts";
 
 const REPO = join(import.meta.dirname, "..");
 const PLUGIN = join(REPO, "plugins", "claude-code");
@@ -371,7 +371,8 @@ test("modelhum plugin: install and update add the plugin to Claude Code with its
   assert.equal(await eve.ok(["plugin", "update"], undefined, { PATH: claude.path }), "");
   const none = await eve.run(["plugin", "install"], undefined, { PATH: claude.path });
   assert.equal(none.code, 3);
-  assert.match(none.stderr, /^modelhum: this machine has no copy of the Modelhum plugin for Claude Code\.\nThe installer of a newer Modelhum puts one in \S+plugin\.\n\nTo get it, run:\n {2}modelhum update\n$/);
+  assert.match(none.stderr, /^modelhum: this machine has no copy of the Modelhum plugin for Claude Code\.\nThe installer of a newer Modelhum puts one in \S+plugin\.\n\nTo get it, run:\n/);
+  assert.ok(none.stderr.endsWith(`\n\nTo get it, run:\n  ${commandOn(eve)} update\n`), none.stderr);
 
   placePlugin(eve);
   const folder = join(eve.home, "plugin");

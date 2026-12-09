@@ -6,8 +6,8 @@
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { homedir, platform } from "node:os";
-import { basename, dirname, join, sep } from "node:path";
+import { platform } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { claudeDir, claudeInstalledVersion, claudeMarketplace, claudePlugin, claudeSkillFiles, claudeSkills, runsShHooks } from "./claude.ts";
 import { CODEX_HOOK_REVIEW_CLI } from "./codex-hook-review.ts";
 import { cachedVersions, codexHome, codexMarketplace, codexPlugin, findCommand, onPath, PLUGIN_KEY, samePath } from "./codex.ts";
@@ -15,6 +15,7 @@ import {
   api,
   BUILT_IN_RELAY,
   checkRelayUrl,
+  clientCommand,
   Exit,
   EXIT,
   flag,
@@ -31,6 +32,7 @@ import {
   programsHere,
   RelayError,
   relayProblem,
+  shown,
   skillsToPut,
   Unreachable,
   VERSION,
@@ -65,12 +67,6 @@ const MCP_ANSWER_MS = 10_000;
 const fine = (found: string): Found => ({ found, problems: [], notes: [] });
 const problem = (found: string, text: string): Found => ({ found, problems: [text], notes: [] });
 const note = (found: string, text: string): Found => ({ found, problems: [], notes: [text] });
-
-/** A path under the person's home folder as ~/..., the way the person knows it. */
-function shown(path: string): string {
-  const own = homedir();
-  return path === own || path.startsWith(own + sep) ? `~${path.slice(own.length)}` : path;
-}
 
 const and = (words: string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
 
@@ -186,7 +182,7 @@ async function checkUpdates(): Promise<Found> {
   const pending = interrupted();
   if (pending) {
     const version = pending.tag.slice(1);
-    return problem(`the update to ${version} did not finish`, `The update to Modelhum ${version} did not finish.\n\nTo finish it, run:\n  modelhum update`);
+    return problem(`the update to ${version} did not finish`, `The update to Modelhum ${version} did not finish.\n\nTo finish it, run:\n  ${clientCommand()} update`);
   }
   let found: Awaited<ReturnType<typeof lookNow>>["found"];
   try {
@@ -196,7 +192,7 @@ async function checkUpdates(): Promise<Found> {
     return note("could not look for a new release", `Could not look for a new release of Modelhum.\n${saidBy(e)}`);
   }
   const { current, latest } = found;
-  if (found.available) return note(`${current}, and ${latest} is available`, `Modelhum ${latest} is available, and this computer has ${current}.\n\nTo update, run:\n  modelhum update`);
+  if (found.available) return note(`${current}, and ${latest} is available`, `Modelhum ${latest} is available, and this computer has ${current}.\n\nTo update, run:\n  ${clientCommand()} update`);
   return fine(current === latest ? `${current}, the latest release` : `${current}, and the latest release is ${latest}`);
 }
 
@@ -211,7 +207,7 @@ async function checkApp(): Promise<Found> {
     // modelhum update changes nothing when the client has the latest release already.
     const fix = isNewer(`v${client}`, app.version)
       ? `To get the app of the client's release, run the install command again:\n  ${installCommand()}`
-      : "To bring both to the latest release, run:\n  modelhum update";
+      : `To bring both to the latest release, run:\n  ${clientCommand()} update`;
     problems.push(`The Modelhum app is version ${app.version}, and the installed client is version ${client}.\nThe app cannot read what a client of another version answers.\n\n${fix}`);
   }
   const marked = [...new Set(running.flatMap(({ variables }) => (variables ?? []).filter((name) => AGENT_VARIABLE.test(name))))];

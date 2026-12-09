@@ -738,7 +738,13 @@ export function parseWord(raw: unknown, code: string, what: string, examples: st
 export const parseAgent = (raw: unknown): string => parseWord(raw, "invalid_agent", "an agent's name", "claude or codex");
 export const parseDevice = (raw: unknown): string => parseWord(raw, "invalid_device", "a device's name", "studio or laptop");
 
-export const updateRequired = (change: string) => new HttpError(426, "update_required", `${change}, and this copy of modelhum is from before that. Run: modelhum update`);
+/**
+ * How a person updates Modelhum, at the end of a message. The installer puts no `modelhum` on PATH,
+ * and the relay does not know the system of the client that shows the message.
+ */
+export const HOW_TO_UPDATE = "Run: ~/.modelhum/bin/modelhum update (on Windows: ~\\.modelhum\\bin\\modelhum.exe update)";
+
+export const updateRequired = (change: string) => new HttpError(426, "update_required", `${change}, and this copy of modelhum is from before that. ${HOW_TO_UPDATE}`);
 
 /**
  * The version of the requests and answers between an agent's client and the relay. The client

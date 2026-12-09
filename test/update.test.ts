@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join, sep } from "node:path";
 import { test } from "node:test";
 import { isNewer } from "../client/src/update.ts";
-import { relayAndMachines, until } from "./harness.ts";
+import { clientCommand } from "../client/src/lib.ts";
+import { commandOn, relayAndMachines, until } from "./harness.ts";
 import { testRelease } from "./release.ts";
 
 const tag = "v9.9.9";
@@ -50,7 +52,7 @@ test("update --check says that a newer release is out, and update installs that 
   const kim = old.machine("kim");
   await kim.ok(["setup", "--email", "kim@acme.test", "--name", "Kim"]);
   mkdirSync(join(kim.userHome, ".claude"));
-  assert.equal(await kim.ok(["update", "--check"]), "Modelhum 9.9.9 is available, and this machine has 0.7.0.\n\nTo update, run:\n  modelhum update\n");
+  assert.equal(await kim.ok(["update", "--check"]), `Modelhum 9.9.9 is available, and this machine has 0.7.0.\n\nTo update, run:\n  ${commandOn(kim)} update\n`);
   assert.deepEqual(JSON.parse(await kim.ok(["update", "--check", "--json"])), { current: "0.7.0", latest: "9.9.9", available: true });
   assert.equal(existsSync(join(kim.home, "bin", "modelhum")), false, "looking installs nothing");
   assert.match(await kim.ok(["update"]), /^Updated Modelhum from 0\.7\.0 to 9\.9\.9\./);
@@ -115,7 +117,7 @@ test("a failure while staging a skill preserves the installed client and skills;
 
   const failed = await computer.run(["update"]);
   assert.equal(failed.code, 2);
-  assert.match(failed.stderr, /\n\nTo finish installing 9\.9\.9, run:\n {2}modelhum update\n$/);
+  assert.ok(failed.stderr.endsWith(`\n\nTo finish installing 9.9.9, run:\n  ${commandOn(computer)} update\n`), failed.stderr);
   assert.match(readFileSync(exe, "utf8"), /0.7.0/);
   assert.equal(readFileSync(existingSkill, "utf8"), "old skill");
 
@@ -165,10 +167,20 @@ for (const failure of ["error", "crash"]) {
 }
 
 test("update says so when the installer fails or the relay holds no releases", async () => {
-  const failed = await disk.machine("max").run(["update"]);
+  const max = disk.machine("max");
+  const failed = await max.run(["update"]);
   assert.equal(failed.code, 2);
-  assert.match(failed.stderr, /^modelhum: the installer did not finish\.\nthe disk is full\n\nTo finish installing 9\.9\.9, run:\n {2}modelhum update\n$/);
+  assert.equal(failed.stderr, `modelhum: the installer did not finish.\nthe disk is full\n\nTo finish installing 9.9.9, run:\n  ${commandOn(max)} update\n`);
   const none = await without.machine("noa").run(["update", "--check"]);
   assert.equal(none.code, 3);
   assert.match(none.stderr, /does not hold Modelhum's releases\.\n\nTo update, run the install command again\.\n$/);
+});
+
+test("a message gives the update command as the installed client's path, which a terminal runs with no modelhum on PATH", () => {
+  const own = join(tmpdir(), "ana");
+  assert.equal(clientCommand(join(own, ".modelhum", "bin", "modelhum"), own), `~${sep}.modelhum${sep}bin${sep}modelhum`);
+  assert.equal(clientCommand("/srv/modelhum/bin/modelhum", "/home/ana", "linux"), "/srv/modelhum/bin/modelhum");
+  assert.equal(clientCommand("/srv/ana's files/bin/modelhum", "/home/ana", "linux"), `'/srv/ana'\\''s files/bin/modelhum'`);
+  assert.equal(clientCommand("D:\\Program Files\\modelhum\\bin\\modelhum.exe", "C:\\Users\\ana", "win32"), "& 'D:\\Program Files\\modelhum\\bin\\modelhum.exe'");
+  assert.equal(clientCommand("D:\\ana's $data`\\bin\\modelhum.exe", "C:\\Users\\ana", "win32"), "& 'D:\\ana''s $data`\\bin\\modelhum.exe'", "PowerShell reads $ and ` in double quotes");
 });

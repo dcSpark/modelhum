@@ -1,7 +1,7 @@
 import { createVerifier, TokenError, type Person } from "./clerk.ts";
 import {
   answerWithin, AT, agentHashOf, agentsView, agentView, base64urlBytes, bearerOf, CALL_DEADLINE_MS, checkProtocol, CLEANUP_INTERVAL_MS, contactsView, DAY, DIRECTORY, FIRST_AGENT, fullAddress,
-  HttpError, internalError, json, KEY_BYTES, keysOf, LIMITS, NoAnswer, OUTBOX_SCHEMA, outboxOn, parseAgent, parseDevice, parseEmail, parseWord, pathOf, personView, readJson, replyOf, SEALED_BYTES, signatureHolds, olderRelayLeft, sha256Hex, signsIn,
+  HOW_TO_UPDATE, HttpError, internalError, json, KEY_BYTES, keysOf, LIMITS, NoAnswer, OUTBOX_SCHEMA, outboxOn, parseAgent, parseDevice, parseEmail, parseWord, pathOf, personView, readJson, replyOf, SEALED_BYTES, signatureHolds, olderRelayLeft, sha256Hex, signsIn,
   updateRequired, type AccountFacts, type AccountId, type Agent, type Directory, type FormerAgent, type Copy, type Mailboxes, type OwnAgent, type PublicAgent,
   type PublicKeys, type RelayOptions, type RoomDirectory, type Sql, type SqlValue, type Statement,
 } from "./core.ts";
@@ -760,7 +760,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
     if (typeof id !== "string" || !INVITE_ID.test(id)) throw new HttpError(400, "bad_id", "id is the invite's id: the SHA-256 of the secret that the client made, in lower-case hex");
     const device = body.device === undefined || body.device === null ? null : parseDevice(body.device);
     const minutes = inviteMinutesIn(body);
-    if (!keysOf(me.agent)) throw new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet, and its keys sign the approval of the computer that joins. Run: modelhum update");
+    if (!keysOf(me.agent)) throw new HttpError(409, "keys_not_set", `this agent has given the relay no keys yet, and its keys sign the approval of the computer that joins. ${HOW_TO_UPDATE}`);
     if (device !== null && deviceExists(me.id, device)) {
       throw new HttpError(409, "device_taken", `this identity has a device named ${device} already, and a device is one machine. Name the new machine something else: modelhum agents invite <name>`);
     }
@@ -951,7 +951,7 @@ export function createDirectory(opts: RelayOptions, mailboxes: Mailboxes): Direc
       throw new HttpError(403, "not_maker", `the invite was made by ${maker ? fullAddress(me.email, maker) : "another agent"}, whose keys sign its approval. Approve it on that agent's machine.`);
     }
     const keys = keysOf(me.agent);
-    if (!keys) throw new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet. Run: modelhum update");
+    if (!keys) throw new HttpError(409, "keys_not_set", `this agent has given the relay no keys yet. ${HOW_TO_UPDATE}`);
     if (call.signedBy !== keys.sign) throw new HttpError(403, "bad_signature", "signature is not this agent's signature of statement, by the keys that the relay holds for it");
     const statement = approvalIn(body.statement, join, me.email);
     admit(me, join.device, [join.agent], join.machine);
