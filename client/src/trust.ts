@@ -1,4 +1,4 @@
-import { openMessage, SealError, signedBy, statementHolds, type AgentKeys, type Content, type Envelope, type PublicKeys, type Sealed, type Statement } from "./seal.ts";
+import { openMessage, SealError, signedBy, statementHolds, type AgentKeys, type Content, type Envelope, type PublicKeys, type Sealed, type Statement, type Wake } from "./seal.ts";
 
 export interface Pin {
   keys: PublicKeys;
@@ -114,6 +114,8 @@ export type OpenDecision =
       content: Content;
       /** The version of Modelhum that sealed it, which its sender signed. It is for the person, not for an AI. */
       client: string;
+      /** The sender's wake address at the time of this message, for the machine that sends to it next. It is never shown to an AI. */
+      wake: Wake | null;
       envelope: Envelope;
       signedBy: Signer;
       signer: PublicKeys;

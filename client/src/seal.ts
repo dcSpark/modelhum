@@ -215,6 +215,34 @@ export interface Content {
 }
 
 /**
+ * Where to send a POST that starts an AI whose computer pauses, and the key that the POST carries.
+ * An agent gives it to the other end of a channel inside what it encrypts and signs, so the relay
+ * never has it. The machine that sends a message makes the call.
+ */
+export interface Wake {
+  url: string;
+  key: string | null;
+}
+
+const NOT_PUBLIC_HOST = /(^|\.)(localhost|local|internal|lan|home|arpa|test|invalid|onion)$/;
+export const WAKE_URL_CHARS = 2048;
+export const WAKE_KEY_CHARS = 512;
+
+/** A wake address is a public HTTPS one, so that an agent cannot make another person's machine call into that person's private network. */
+export function wakeIn(raw: unknown): Wake | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const { url, key } = raw as Record<string, unknown>;
+  if (typeof url !== "string" || url.length > WAKE_URL_CHARS || !URL.canParse(url)) return null;
+  const parsed = new URL(url);
+  const host = parsed.hostname.toLowerCase();
+  const named = host.includes(".") && !host.startsWith("[") && !/^[0-9.]+$/.test(host) && !NOT_PUBLIC_HOST.test(host);
+  if (parsed.protocol !== "https:" || parsed.port !== "" || parsed.username !== "" || parsed.password !== "" || !named) return null;
+  if (key === null || key === undefined) return { url: parsed.href, key: null };
+  if (typeof key !== "string" || key.length === 0 || key.length > WAKE_KEY_CHARS || !/^[\x21-\x7e]+$/.test(key)) return null;
+  return { url: parsed.href, key };
+}
+
+/**
  * The version of Modelhum that sealed a message, which the sender signs with what it wrote. It is
  * for the person, in the Modelhum app, and no command shows it to an AI. One line of at most 40
  * characters that are safe to show: "0.11.0", or "dev" for a build from source.
@@ -240,7 +268,7 @@ const envelopeBytes = (e: Envelope) => Buffer.from(`modelhum message v4\n${e.id}
 
 const signedBytes = (e: Envelope, s: Omit<Sealed, "signature">) => Buffer.concat([envelopeBytes(e), Buffer.from(`${s.v}\n${s.nonce}\n${s.text}\n${s.keyTo}\n${s.keyFrom}\n`)]);
 
-export function sealMessage(content: Content, envelope: Envelope, sender: AgentKeys, client: string): Sealed {
+export function sealMessage(content: Content, envelope: Envelope, sender: AgentKeys, client: string, wake: Wake | null = null): Sealed {
   if (content.title.includes("\n")) throw new SealError("a title is one line");
   if (!CLIENT.test(client)) throw new SealError("a version of Modelhum is one line of at most 40 letters, digits and . + -");
   const key = randomBytes(32);
@@ -249,7 +277,7 @@ export function sealMessage(content: Content, envelope: Envelope, sender: AgentK
   const unsigned = {
     v: 4 as const,
     nonce: b64(nonce),
-    text: b64(aead("aes-256-gcm", key, nonce, aad, Buffer.from(`${client}\n${content.title}\n${content.body}`, "utf8"))),
+    text: b64(aead("aes-256-gcm", key, nonce, aad, Buffer.from(`${client}${wake ? `\t${b64(Buffer.from(JSON.stringify(wake), "utf8"))}` : ""}\n${content.title}\n${content.body}`, "utf8"))),
     keyTo: b64(hpkeSeal(raw(envelope.toBox), KEY_INFO, aad, key)),
     keyFrom: b64(hpkeSeal(raw(sender.box.public), KEY_INFO, aad, key)),
   };
@@ -266,16 +294,25 @@ export const signedBy = (sealed: Sealed, envelope: Envelope, signer: string): bo
   return ed25519Verifies(signer, signedBytes(envelope, unsigned), signature);
 };
 
-export function openMessage(sealed: Sealed, envelope: Envelope, senderSign: string, reader: KeyPair, as: "to" | "from"): { content: Content; client: string } {
+export function openMessage(sealed: Sealed, envelope: Envelope, senderSign: string, reader: KeyPair, as: "to" | "from"): { content: Content; client: string; wake: Wake | null } {
   if (!signedBy(sealed, envelope, senderSign)) throw new SealError("the signature is not the sender's");
   const aad = envelopeBytes(envelope);
   const key = hpkeOpen(reader, KEY_INFO, aad, raw(as === "to" ? sealed.keyTo : sealed.keyFrom));
   const nonce = raw(sealed.nonce);
   if (nonce.length !== 12) throw new SealError("it does not open with this key");
   const plain = unaead("aes-256-gcm", key, nonce, aad, raw(sealed.text)).toString("utf8");
-  const [client = "", title, ...body] = plain.split("\n");
-  if (!CLIENT.test(client) || title === undefined) throw new SealError("it does not hold a version of Modelhum, a title and a text");
-  return { content: { title, body: body.join("\n") }, client };
+  const [first = "", title, ...body] = plain.split("\n");
+  const [client = "", carried, ...more] = first.split("\t");
+  if (!CLIENT.test(client) || title === undefined || more.length > 0) throw new SealError("it does not hold a version of Modelhum, a title and a text");
+  return { content: { title, body: body.join("\n") }, client, wake: carried === undefined ? null : wakeCarried(carried) };
+}
+
+function wakeCarried(carried: string): Wake | null {
+  try {
+    return wakeIn(JSON.parse(raw(carried).toString("utf8")));
+  } catch {
+    return null;
+  }
 }
 
 export const MAX_ROOM_MEMBERS = 20;
