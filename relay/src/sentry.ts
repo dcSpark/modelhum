@@ -8,7 +8,6 @@ export interface SentryEnv {
   MODELHUM_RELAY_VERSION?: string;
 }
 
-const DEFAULT_TRACES = 0.05;
 
 const COLLECT_NOTHING: Sentry.CloudflareOptions["dataCollection"] = {
   userInfo: false,
@@ -25,9 +24,23 @@ const COLLECT_NOTHING: Sentry.CloudflareOptions["dataCollection"] = {
   frameContextLines: 0,
 };
 
-function tracesRate(value: string | undefined): number {
+/**
+ * The share of requests that the relay traces, which MODELHUM_SENTRY_TRACES sets for a time to look into how
+ * long a request takes. Without it the relay reports errors and traces nothing: with a rate, also 0, the SDK
+ * does the work of a trace for each request, each call to an object and each SQL statement, which was about
+ * a sixth of the CPU of a send.
+ */
+function tracesRate(value: string | undefined): number | null {
   const rate = value === undefined || value === "" ? Number.NaN : Number(value);
-  return rate >= 0 && rate <= 1 ? rate : DEFAULT_TRACES;
+  return rate > 0 && rate <= 1 ? rate : null;
+}
+
+function tracing(env: SentryEnv): Pick<Sentry.CloudflareOptions, "tracesSampleRate" | "rpcTracePropagationBindings"> {
+  const rate = tracesRate(env.MODELHUM_SENTRY_TRACES);
+  if (rate === null) return {};
+  // The SDK gives each RPC call on these bindings one more argument, the trace, and only an object that
+  // withSentryObject wraps removes it: https://docs.sentry.io/platforms/javascript/guides/cloudflare/features/durableobject/
+  return { tracesSampleRate: rate, rpcTracePropagationBindings: ["RELAY", "MAILBOX", "ROOM"] };
 }
 
 const scrubbedFetch: typeof fetch = (input, init) => {
@@ -41,13 +54,10 @@ function sentryOptions(env: SentryEnv): Sentry.CloudflareOptions {
   return {
     dsn: env.MODELHUM_SENTRY_DSN || undefined,
     release: env.MODELHUM_RELAY_VERSION ? `modelhum-relay@${env.MODELHUM_RELAY_VERSION}` : undefined,
-    tracesSampleRate: tracesRate(env.MODELHUM_SENTRY_TRACES),
+    ...tracing(env),
     beforeSendLog: () => null,
     maxBreadcrumbs: 0,
     dataCollection: COLLECT_NOTHING,
-    // The SDK gives each RPC call on these bindings one more argument, the trace, and only an object that
-    // withSentryObject wraps removes it: https://docs.sentry.io/platforms/javascript/guides/cloudflare/features/durableobject/
-    rpcTracePropagationBindings: ["RELAY", "MAILBOX", "ROOM"],
     // With no list, the SDK adds sentry-trace and baggage to each fetch, also to Clerk. A Durable Object's fetch keeps them.
     tracePropagationTargets: [],
     transportOptions: { fetch: scrubbedFetch },
