@@ -40,13 +40,14 @@ import {
   type Me,
   type Stored,
 } from "./lib.ts";
+import { standingOf, type Standing } from "./keys.ts";
 import { AGENT_VARIABLE, appProcesses, installedApp } from "./logs.ts";
 import { opensAtLogin } from "./menu.ts";
 import { hooksState, selfCommand, watcherState } from "./notices.ts";
 import { firstLine, pluginCopy, pluginReview, versionOf } from "./plugin.ts";
 import { clientVersion, interrupted, isNewer, isRelease, lookNow, NoReleases, type ClientVersion } from "./update.ts";
 
-type Part = "client" | "PATH" | "setup" | "relay" | "updates" | "app" | "Claude Code" | "Codex" | "other AI programs" | "MCP server" | "watcher";
+type Part = "client" | "PATH" | "setup" | "relay" | "other devices" | "updates" | "app" | "Claude Code" | "Codex" | "other AI programs" | "MCP server" | "watcher";
 
 /** What doctor found about one part of Modelhum on this computer. */
 interface Check {
@@ -175,6 +176,69 @@ async function checkRelay(): Promise<Found> {
   const problems = [...other, ...(gone.length === agents.length ? [ALL_GONE] : gone.map(goneAgent))];
   if (problems.length === 0) return fine(`${relay} answers, and accepts ${agents.length === 1 ? "the agent" : "each of the agents"} ${and(agents)}`);
   return { found: other.length > 0 ? `could not ask ${relay}` : `${relay} answers, and does not accept ${and(gone)}`, problems, notes: [] };
+}
+
+/** What the keys of one of the person's other devices are to this computer, the worst of its agents first. */
+const DEVICE_KEYS: [Standing, (device: string) => string][] = [
+  ["changed", (device) => `${device} has other keys than this computer remembers`],
+  ["not signed", (device) => `${device} has keys that their holder did not sign`],
+  ["mismatched", (device) => `${device} has a key code that the person reported as different`],
+  ["remembered", (device) => `${device} has the keys that this computer remembers`],
+  ["never written to", (device) => `this computer did not write to ${device} yet`],
+];
+
+function changedKeys(device: string, addresses: string[]): string {
+  return [
+    `The device ${device} has other keys than this computer remembers.`,
+    "This happens when that machine was reset and set up again.",
+    "A relay that wants to read the messages can also do this.",
+    `This computer sends nothing to ${device}, and holds what comes from it, until the person accepts the new keys.`,
+    "",
+    `Only if the person set up ${device} again themselves, run:`,
+    ...addresses.map((address) => `  modelhum contacts trust ${address}`),
+  ].join("\n");
+}
+
+/**
+ * The person's other devices, by the keys that the relay gives for each of their agents now. A
+ * machine learns that keys changed only when it writes there or hears from there, so without this
+ * a device that was set up again shows nowhere until then. It asks the relay, and writes to no
+ * agent.
+ */
+async function checkOtherDevices(): Promise<Found> {
+  let stored: Stored | null;
+  try {
+    stored = loadStored();
+  } catch {
+    return fine("not asked, because the setup cannot be read");
+  }
+  if (!stored) return fine("not asked, because this computer is not set up");
+  const asker = Object.values(stored.agents).find((agent) => agent.keys && agent.registered);
+  if (!asker) return fine("not asked, because no agent of this computer is on the relay");
+  const who = { relay: stored.relay, token: asker.token };
+  let me: Me;
+  try {
+    me = await api<Me>(who.relay, "GET", "/v1/me", { token: who.token, timeoutMs: RELAY_ASK_MS });
+  } catch {
+    return fine("not asked, because the relay did not answer for this computer");
+  }
+  const others = me.agents.filter((agent) => agent.device !== me.device);
+  if (others.length === 0) return fine("none");
+  const stood = await Promise.all(others.map(async (agent) => ({ agent, standing: await standingOf(who, agent.address) })));
+  const devices = [...new Set(others.map((agent) => agent.device))].map((device) => {
+    const here = stood.filter(({ agent }) => agent.device === device);
+    const [standing, words] = DEVICE_KEYS.find(([kind]) => here.some((one) => one.standing === kind))!;
+    return { device, standing, found: words(device), changed: here.filter((one) => one.standing === "changed").map(({ agent }) => agent.address) };
+  });
+  const unsigned = devices.filter(({ standing }) => standing === "not signed").map(({ device }) => device);
+  return {
+    found: devices.map(({ found }) => found).join(", "),
+    problems: [
+      ...devices.filter(({ changed }) => changed.length > 0).map(({ device, changed }) => changedKeys(device, changed)),
+      ...unsigned.map((device) => `The relay gives keys for the device ${device} that their holder did not sign for that address.\nThis computer sends nothing there.\n\nTell the person that the relay is broken, or does not act as a relay must.`),
+    ],
+    notes: [],
+  };
 }
 
 async function checkUpdates(): Promise<Found> {
@@ -353,6 +417,7 @@ const CHECKS: { part: Part; check: () => Promise<Found> }[] = [
   { part: "PATH", check: checkPath },
   { part: "setup", check: checkSetup },
   { part: "relay", check: checkRelay },
+  { part: "other devices", check: checkOtherDevices },
   { part: "updates", check: checkUpdates },
   { part: "app", check: checkApp },
   { part: "Claude Code", check: checkClaudeCode },
