@@ -364,7 +364,7 @@ test("devices: the person sets this computer up in the app, and approves another
   // One line for every AI: it puts its own program in --harness, and it names the email the AI's
   // address goes under. The token holds the invite's
   // secret and the fingerprint of the keys of the agent here, which approves the computer.
-  assert.match(lasting.aiLine, /^Modelhum lets my AI agents send each other encrypted messages\. Install it for me, and give yourself your own address under hal@acme\.test with the invite in this command, with PROGRAM replaced by the program you run in \(claude, codex, grok, muse, openclaw, hermes, or antigravity\): `curl -fsSL \S+\/install\.sh \| sh -s -- --join hi_[A-Za-z0-9_-]{22}\.[0-9A-HJKMNP-TV-Z]{16} --harness PROGRAM`/);
+  assert.match(lasting.aiLine, /^Modelhum lets my AI agents send each other encrypted messages\. Install it for me, and give yourself your own address under hal@acme\.test with the invite in this command, with PROGRAM replaced by the program you run in \(claude, codex, grok, muse, openclaw, hermes, or antigravity\): `curl -fsSL \S+\/install\.sh \| sh -s -- --join hi_[A-Za-z0-9_-]{43}\.[0-9A-HJKMNP-TV-Z]{32} --harness PROGRAM`/);
   assert.ok(lasting.waitingCodes.some((c) => c.device === "" && c.lasting), JSON.stringify(lasting.waitingCodes));
 
   // The person can name the AI and its computer. A name goes into the line, and what is not one

@@ -8,10 +8,10 @@ import { after, before } from "node:test";
 import assert from "node:assert/strict";
 import type { RelayOptions } from "../relay/src/core.ts";
 import type { FileStore } from "../relay/src/downloads.ts";
-import { atOf, newId, sealMessage, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
+import { atOf, keyHash, newId, sealMessage, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
 import { serve, sqliteSql } from "../relay/src/node.ts";
 
-export const PROTOCOL_HEADER = { "modelhum-protocol": "4" };
+export const PROTOCOL_HEADER = { "modelhum-protocol": "5" };
 
 const SOURCE = join(import.meta.dirname, "../client/src/modelhum.ts");
 export const [BIN, BIN_ARGS]: [string, string[]] = process.env.MODELHUM_BIN ? [process.env.MODELHUM_BIN, []] : [process.execPath, [SOURCE]];
@@ -197,8 +197,8 @@ export function relayAndMachines(options: Partial<RelayOptions> = {}, files?: Fi
       };
       const from = (await ask("GET", "/v1/me")).address as string;
       const found = (await ask("GET", `/v1/keys?address=${encodeURIComponent(to)}`)) as { address: string; keys: PublicKeys };
-      const envelope = { id: newId("msg"), thread: newId("thr"), from, to: found.address, toBox: found.keys.box, re: null, at: atOf(Date.now()) };
-      const sealed = sealMessage({ title: content.title ?? "", body: content.body }, envelope, signer ?? keys, client);
+      const envelope = { id: newId("msg"), thread: newId("thr"), from, to: found.address, toBox: keyHash(found.keys.box), re: null, at: atOf(Date.now()) };
+      const sealed = sealMessage({ title: content.title ?? "", body: content.body }, envelope, signer ?? keys, found.keys.box, client);
       return (await ask("POST", "/v1/messages", { envelope, sealed })).id as string;
     };
     return { home, userHome, notifications: join(root, `${name}-notifications.log`), env: environment, run, ok, start, tty, config, sendRaw };

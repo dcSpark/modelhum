@@ -1,33 +1,22 @@
 //   - The title and text, and the version of Modelhum that sealed them, are encrypted with
 //     AES-256-GCM under a key made for that one message.
-//   - That key is encrypted for each of the two agents with HPKE (RFC 9180) in its base mode,
-//     with X25519, HKDF-SHA256, and AES-128-GCM. The tests check it against the RFC's values.
-//   - The signature is Ed25519.
+//   - That key is encrypted for each of the two agents with HPKE in its base mode, with
+//     ML-KEM-768, HKDF-SHA256, and AES-256-GCM (draft-ietf-hpke-pq). The draft has test values
+//     for this KEM with AES-128-GCM only, and the tests check the same code against those.
+//   - The signature is ML-DSA-65 (FIPS 204).
+//
+// ML-KEM and ML-DSA are for an attacker that can do what a quantum computer can do. They are
+// from libcrux, in pq.ts.
 
-import { createCipheriv, createDecipheriv, createHash, createHmac, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, randomBytes, sign, verify } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
+import { kemDecapsulate, kemEncapsulate, kemPublic, newKemSeed, newSigSeed, PQ_BYTES, PqError, sigPublic, sigSign, sigVerify } from "./pq.ts";
 
 export class SealError extends Error {}
 
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url");
 const raw = (text: string) => Buffer.from(text, "base64url");
 
-// What stands before the 32 bytes of a key in the forms that node:crypto reads.
-const DER = {
-  x25519Public: Buffer.from("302a300506032b656e032100", "hex"),
-  x25519Private: Buffer.from("302e020100300506032b656e04220420", "hex"),
-  ed25519Public: Buffer.from("302a300506032b6570032100", "hex"),
-  ed25519Private: Buffer.from("302e020100300506032b657004220420", "hex"),
-};
-
-function key32(bytes: Uint8Array, what: string): Buffer {
-  if (bytes.length !== 32) throw new SealError(`${what} is not a key`);
-  return Buffer.from(bytes);
-}
-
-const publicKey = (prefix: Buffer, bytes: Uint8Array) => createPublicKey({ key: Buffer.concat([prefix, key32(bytes, "a public key")]), format: "der", type: "spki" });
-const privateKey = (prefix: Buffer, bytes: Uint8Array) => createPrivateKey({ key: Buffer.concat([prefix, key32(bytes, "a private key")]), format: "der", type: "pkcs8" });
-
-/** One key pair, each half as 32 bytes in base64url. */
+/** One key pair in base64url: the public key, and the seed that the private key is made from. */
 export interface KeyPair {
   public: string;
   private: string;
@@ -45,35 +34,68 @@ export interface PublicKeys {
   box: string;
 }
 
-function newPair(kind: "ed25519" | "x25519"): KeyPair {
-  const pair = kind === "ed25519" ? generateKeyPairSync("ed25519") : generateKeyPairSync("x25519");
-  return {
-    public: b64(pair.publicKey.export({ format: "der", type: "spki" }).subarray(-32)),
-    private: b64(pair.privateKey.export({ format: "der", type: "pkcs8" }).subarray(-32)),
-  };
-}
+const signPairOf = (seed: Uint8Array): KeyPair => ({ public: b64(sigPublic(seed)), private: b64(seed) });
+const boxPairOf = (seed: Uint8Array): KeyPair => ({ public: b64(kemPublic(seed)), private: b64(seed) });
 
-export const newAgentKeys = (): AgentKeys => ({ sign: newPair("ed25519"), box: newPair("x25519") });
+export const newAgentKeys = (): AgentKeys => ({ sign: signPairOf(newSigSeed()), box: boxPairOf(newKemSeed()) });
 
 export const publicKeysOf = (keys: AgentKeys): PublicKeys => ({ sign: keys.sign.public, box: keys.box.public });
 
-export const isKey = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value) && raw(value).length === 32;
+const B64URL = /^[A-Za-z0-9_-]+$/;
+
+/** Whether `value` is `length` bytes in base64url, written the one way that this code writes them. */
+const isBytes = (value: unknown, length: number): value is string =>
+  typeof value === "string" && value.length === Math.ceil((length * 4) / 3) && B64URL.test(value) && b64(raw(value)) === value;
+
+export const isSignKey = (value: unknown): value is string => isBytes(value, PQ_BYTES.sigPublic);
+export const isBoxKey = (value: unknown): value is string => isBytes(value, PQ_BYTES.kemPublic);
+export const isSignSeed = (value: unknown): value is string => isBytes(value, PQ_BYTES.sigSeed);
+export const isBoxSeed = (value: unknown): value is string => isBytes(value, PQ_BYTES.kemSeed);
+export const isSignature = (value: unknown): value is string => isBytes(value, PQ_BYTES.signature);
+/** A SHA-256 in base64url. */
+export const isDigest = (value: unknown): value is string => isBytes(value, 32);
+
+/**
+ * The SHA-256 of a public key, in base64url. A field that only names a key holds this in place
+ * of the key, which is 1184 or 1952 bytes. Its reader finds the key among those that it knows.
+ */
+export type KeyHash = string;
+
+export const keyHash = (key: string): KeyHash => b64(createHash("sha256").update(raw(key)).digest());
 
 export const isPublicKeys = (value: unknown): value is PublicKeys => {
   const keys = value as Partial<PublicKeys> | null;
-  return isKey(keys?.sign) && isKey(keys.box);
+  return isSignKey(keys?.sign) && isBoxKey(keys.box);
 };
 
+/**
+ * A key code is 40 digits, about 133 bits. An attacker that searches as a quantum computer does
+ * has half of these bits against it when it looks for other keys with the same code.
+ */
+const KEY_CODE_GROUPS = 10;
+
 export function keyCode(keys: PublicKeys): string {
-  const digest = createHash("sha256").update("modelhum key code v1\n").update(raw(keys.sign)).update(raw(keys.box)).digest();
+  const digest = createHash("sha256").update("modelhum key code v2\n").update(raw(keys.sign)).update(raw(keys.box)).digest();
   const groups: string[] = [];
-  for (let i = 0; i < 5; i++) groups.push(String(digest.readUInt16BE(i * 2) % 10000).padStart(4, "0"));
+  for (let i = 0; i < KEY_CODE_GROUPS; i++) groups.push(String(digest.readUInt16BE(i * 2) % 10000).padStart(4, "0"));
   return groups.join(" ");
 }
 
 const u16 = (n: number) => Buffer.from([n >> 8, n & 0xff]);
-const KEM_SUITE = Buffer.concat([Buffer.from("KEM"), u16(0x0020)]);
-const HPKE_SUITE = Buffer.concat([Buffer.from("HPKE"), u16(0x0020), u16(0x0001), u16(0x0001)]);
+
+/** An AEAD of HPKE, by its number in RFC 9180, section 7.3. */
+export interface HpkeAead {
+  id: number;
+  cipher: "aes-128-gcm" | "aes-256-gcm";
+  keyBytes: number;
+}
+
+const AES_256_GCM: HpkeAead = { id: 0x0002, cipher: "aes-256-gcm", keyBytes: 32 };
+/** Only for the test of the draft's values. Modelhum encrypts with AES_256_GCM. */
+export const AES_128_GCM: HpkeAead = { id: 0x0001, cipher: "aes-128-gcm", keyBytes: 16 };
+
+/** ML-KEM-768 (0x0041), HKDF-SHA256 (0x0001), and the AEAD. */
+const suiteOf = (aead: HpkeAead) => Buffer.concat([Buffer.from("HPKE"), u16(0x0041), u16(0x0001), u16(aead.id)]);
 const VERSION = Buffer.from("HPKE-v1");
 const NONE = Buffer.alloc(0);
 
@@ -93,20 +115,20 @@ function labeledExpand(suite: Buffer, prk: Uint8Array, label: string, info: Uint
   return Buffer.concat(blocks).subarray(0, length);
 }
 
-function keySchedule(dh: Uint8Array, enc: Uint8Array, recipient: Uint8Array, info: Uint8Array): { key: Buffer; nonce: Buffer } {
-  const shared = labeledExpand(KEM_SUITE, labeledExtract(KEM_SUITE, NONE, "eae_prk", dh), "shared_secret", Buffer.concat([enc, recipient]), 32);
-  const context = Buffer.concat([Buffer.from([0]), labeledExtract(HPKE_SUITE, NONE, "psk_id_hash", NONE), labeledExtract(HPKE_SUITE, NONE, "info_hash", info)]);
-  const secret = labeledExtract(HPKE_SUITE, shared, "secret", NONE);
-  return { key: labeledExpand(HPKE_SUITE, secret, "key", context, 16), nonce: labeledExpand(HPKE_SUITE, secret, "base_nonce", context, 12) };
+function keySchedule(shared: Uint8Array, info: Uint8Array, aead: HpkeAead): { key: Buffer; nonce: Buffer } {
+  const suite = suiteOf(aead);
+  const context = Buffer.concat([Buffer.from([0]), labeledExtract(suite, NONE, "psk_id_hash", NONE), labeledExtract(suite, NONE, "info_hash", info)]);
+  const secret = labeledExtract(suite, shared, "secret", NONE);
+  return { key: labeledExpand(suite, secret, "key", context, aead.keyBytes), nonce: labeledExpand(suite, secret, "base_nonce", context, 12) };
 }
 
-function aead(algorithm: "aes-128-gcm" | "aes-256-gcm", key: Uint8Array, nonce: Uint8Array, aad: Uint8Array, plain: Uint8Array): Buffer {
+function encrypt(algorithm: "aes-128-gcm" | "aes-256-gcm", key: Uint8Array, nonce: Uint8Array, aad: Uint8Array, plain: Uint8Array): Buffer {
   const cipher = createCipheriv(algorithm, key, nonce);
   cipher.setAAD(aad);
   return Buffer.concat([cipher.update(plain), cipher.final(), cipher.getAuthTag()]);
 }
 
-function unaead(algorithm: "aes-128-gcm" | "aes-256-gcm", key: Uint8Array, nonce: Uint8Array, aad: Uint8Array, sealed: Uint8Array): Buffer {
+function decrypt(algorithm: "aes-128-gcm" | "aes-256-gcm", key: Uint8Array, nonce: Uint8Array, aad: Uint8Array, sealed: Uint8Array): Buffer {
   if (sealed.length < 16) throw new SealError("it is too short to be encrypted text");
   const decipher = createDecipheriv(algorithm, key, nonce);
   decipher.setAAD(aad);
@@ -118,33 +140,38 @@ function unaead(algorithm: "aes-128-gcm" | "aes-256-gcm", key: Uint8Array, nonce
   }
 }
 
-export function hpkeSeal(recipient: Uint8Array, info: Uint8Array, aad: Uint8Array, plain: Uint8Array, oneTime?: Uint8Array): Buffer {
-  const secret = privateKey(DER.x25519Private, oneTime ?? raw(newPair("x25519").private));
-  const enc = createPublicKey(secret).export({ format: "der", type: "spki" }).subarray(-32);
-  const dh = diffieHellman({ privateKey: secret, publicKey: publicKey(DER.x25519Public, recipient) });
-  const { key, nonce } = keySchedule(dh, enc, recipient, info);
-  return Buffer.concat([enc, aead("aes-128-gcm", key, nonce, aad, plain)]);
-}
-
-export function hpkeOpen(recipient: KeyPair, info: Uint8Array, aad: Uint8Array, sealed: Uint8Array): Buffer {
-  if (sealed.length < 32) throw new SealError("it is too short to be an encrypted key");
-  const enc = sealed.subarray(0, 32);
-  const dh = diffieHellman({ privateKey: privateKey(DER.x25519Private, raw(recipient.private)), publicKey: publicKey(DER.x25519Public, enc) });
-  const { key, nonce } = keySchedule(dh, enc, raw(recipient.public), info);
-  return unaead("aes-128-gcm", key, nonce, aad, sealed.subarray(32));
-}
-
-/** Whether `signature` is the Ed25519 signature of `data` by the holder of the sign key `signer`. */
-export const ed25519Verifies = (signer: string, data: Uint8Array, signature: string): boolean => {
+/** `plain` for the holder of the box key `recipient`: the ML-KEM ciphertext, then the encrypted text. `random` and `aead` are for the tests. */
+export function hpkeSeal(recipient: Uint8Array, info: Uint8Array, aad: Uint8Array, plain: Uint8Array, random?: Uint8Array, aead: HpkeAead = AES_256_GCM): Buffer {
+  let made: { ciphertext: Buffer; shared: Buffer };
   try {
-    return verify(null, data, publicKey(DER.ed25519Public, raw(signer)), raw(signature));
-  } catch {
-    return false;
+    made = kemEncapsulate(recipient, random);
+  } catch (e) {
+    if (e instanceof PqError) throw new SealError("a recipient box key is not a key");
+    throw e;
   }
-};
+  const { key, nonce } = keySchedule(made.shared, info, aead);
+  return Buffer.concat([made.ciphertext, encrypt(aead.cipher, key, nonce, aad, plain)]);
+}
 
-/** The Ed25519 signature of `data` by an agent's sign key, in base64url. */
-export const signWith = (keys: AgentKeys, data: Uint8Array) => b64(sign(null, data, privateKey(DER.ed25519Private, raw(keys.sign.private))));
+export function hpkeOpen(recipient: KeyPair, info: Uint8Array, aad: Uint8Array, sealed: Uint8Array, aead: HpkeAead = AES_256_GCM): Buffer {
+  if (sealed.length < PQ_BYTES.kemCiphertext) throw new SealError("it is too short to be an encrypted key");
+  if (!isBoxSeed(recipient.private)) throw new SealError("a private box key is not a key");
+  const { key, nonce } = keySchedule(kemDecapsulate(raw(recipient.private), sealed.subarray(0, PQ_BYTES.kemCiphertext)), info, aead);
+  return decrypt(aead.cipher, key, nonce, aad, sealed.subarray(PQ_BYTES.kemCiphertext));
+}
+
+/** Whether `signature` is the ML-DSA-65 signature of `data` by the holder of the sign key `signer`, each in base64url. */
+export const signatureHolds = (signer: string, data: Uint8Array, signature: string): boolean =>
+  isSignKey(signer) && isSignature(signature) && sigVerify(raw(signer), data, raw(signature));
+
+/** The ML-DSA-65 signature of `data` by the private key of `seed`, each in base64url. */
+export function signWithSeed(seed: string, data: Uint8Array): string {
+  if (!isSignSeed(seed)) throw new SealError("a private sign key is not a key");
+  return b64(sigSign(raw(seed), data));
+}
+
+/** The signature of `data` by an agent's sign key, in base64url. */
+export const signWith = (keys: AgentKeys, data: Uint8Array) => signWithSeed(keys.sign.private, data);
 
 export const AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 export const atOf = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -166,11 +193,11 @@ export const signStatement = (keys: AgentKeys, address: string, at: string): Sta
 
 export const isStatement = (value: unknown): value is Statement => {
   const s = value as Partial<Statement> | null;
-  return typeof s?.at === "string" && AT.test(s.at) && typeof s.signature === "string" && raw(s.signature).length === 64;
+  return typeof s?.at === "string" && AT.test(s.at) && isSignature(s.signature);
 };
 
 export const statementHolds = (statement: unknown, address: string, keys: PublicKeys): boolean =>
-  isStatement(statement) && ed25519Verifies(keys.sign, statementBytes(address, keys, statement.at), statement.signature);
+  isStatement(statement) && signatureHolds(keys.sign, statementBytes(address, keys, statement.at), statement.signature);
 
 /** What POST /v1/agents/keys takes: an agent's public keys, and its statement, signed now, that they are at `address`. */
 export const registration = (keys: AgentKeys, address: string) => ({ keys: publicKeysOf(keys), statement: signStatement(keys, address, atOf(Date.now())) });
@@ -190,8 +217,8 @@ export interface Envelope {
   from: string;
   /** The full address of the one agent it is for. */
   to: string;
-  /** The box key of that agent that the message was encrypted for. */
-  toBox: string;
+  /** The box key of that agent that the message was encrypted for, by its SHA-256. */
+  toBox: KeyHash;
   /** The message it replies to, or null. */
   re: string | null;
   /** When it was sent, by the sender's clock. */
@@ -240,7 +267,8 @@ const envelopeBytes = (e: Envelope) => Buffer.from(`modelhum message v4\n${e.id}
 
 const signedBytes = (e: Envelope, s: Omit<Sealed, "signature">) => Buffer.concat([envelopeBytes(e), Buffer.from(`${s.v}\n${s.nonce}\n${s.text}\n${s.keyTo}\n${s.keyFrom}\n`)]);
 
-export function sealMessage(content: Content, envelope: Envelope, sender: AgentKeys, client: string): Sealed {
+export function sealMessage(content: Content, envelope: Envelope, sender: AgentKeys, recipientBox: string, client: string): Sealed {
+  if (!isBoxKey(recipientBox) || keyHash(recipientBox) !== envelope.toBox) throw new SealError("the envelope names another box key");
   if (content.title.includes("\n")) throw new SealError("a title is one line");
   if (!CLIENT.test(client)) throw new SealError("a version of Modelhum is one line of at most 40 letters, digits and . + -");
   const key = randomBytes(32);
@@ -249,8 +277,8 @@ export function sealMessage(content: Content, envelope: Envelope, sender: AgentK
   const unsigned = {
     v: 4 as const,
     nonce: b64(nonce),
-    text: b64(aead("aes-256-gcm", key, nonce, aad, Buffer.from(`${client}\n${content.title}\n${content.body}`, "utf8"))),
-    keyTo: b64(hpkeSeal(raw(envelope.toBox), KEY_INFO, aad, key)),
+    text: b64(encrypt("aes-256-gcm", key, nonce, aad, Buffer.from(`${client}\n${content.title}\n${content.body}`, "utf8"))),
+    keyTo: b64(hpkeSeal(raw(recipientBox), KEY_INFO, aad, key)),
     keyFrom: b64(hpkeSeal(raw(sender.box.public), KEY_INFO, aad, key)),
   };
   return { ...unsigned, signature: signWith(sender, signedBytes(envelope, unsigned)) };
@@ -263,7 +291,7 @@ export function isSealed(value: unknown): value is Sealed {
 
 export const signedBy = (sealed: Sealed, envelope: Envelope, signer: string): boolean => {
   const { signature, ...unsigned } = sealed;
-  return ed25519Verifies(signer, signedBytes(envelope, unsigned), signature);
+  return signatureHolds(signer, signedBytes(envelope, unsigned), signature);
 };
 
 export function openMessage(sealed: Sealed, envelope: Envelope, senderSign: string, reader: KeyPair, as: "to" | "from"): { content: Content; client: string } {
@@ -272,7 +300,7 @@ export function openMessage(sealed: Sealed, envelope: Envelope, senderSign: stri
   const key = hpkeOpen(reader, KEY_INFO, aad, raw(as === "to" ? sealed.keyTo : sealed.keyFrom));
   const nonce = raw(sealed.nonce);
   if (nonce.length !== 12) throw new SealError("it does not open with this key");
-  const plain = unaead("aes-256-gcm", key, nonce, aad, raw(sealed.text)).toString("utf8");
+  const plain = decrypt("aes-256-gcm", key, nonce, aad, raw(sealed.text)).toString("utf8");
   const [client = "", title, ...body] = plain.split("\n");
   if (!CLIENT.test(client) || title === undefined) throw new SealError("it does not hold a version of Modelhum, a title and a text");
   return { content: { title, body: body.join("\n") }, client };
@@ -282,7 +310,6 @@ export const MAX_ROOM_MEMBERS = 20;
 
 const ROOM_TITLE_CHARS = 120;
 const ROOM_BODY_BYTES = 256 * 1024;
-const B64URL = /^[A-Za-z0-9_-]+$/;
 const MESSAGE_KINDS = new Set<string>(["message", "fyi", "handoff", "control"]);
 
 export type MessageKind = "message" | "fyi" | "handoff" | "control";
@@ -304,13 +331,13 @@ export interface RoomEnvelope {
   epoch: number;
   membersHash: string;
   from: string;
-  fromSign: string;
+  fromSign: KeyHash;
   re: string | null;
   at: string;
 }
 
 export interface KeySlot {
-  box: string;
+  box: KeyHash;
   wrapped: string;
 }
 
@@ -363,17 +390,19 @@ function parseRoomPayload(value: unknown): RoomPayload {
 
 export function sealRoomMessage(payload: RoomPayload, envelope: RoomEnvelope, sender: AgentKeys, recipientBoxes: readonly string[]): SealedV5 {
   const clean = parseRoomPayload(payload);
-  const boxes = [...new Set([...recipientBoxes, sender.box.public])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const boxes = [...new Set([...recipientBoxes, sender.box.public])];
   if (boxes.length < 1 || boxes.length > MAX_ROOM_MEMBERS) throw new SealError(`a room holds 1 to ${MAX_ROOM_MEMBERS} members`);
-  for (const box of boxes) if (!isKey(box)) throw new SealError("a recipient box key is not a key");
+  for (const box of boxes) if (!isBoxKey(box)) throw new SealError("a recipient box key is not a key");
   const key = randomBytes(32);
   const nonce = randomBytes(12);
   const aad = roomEnvelopeBytes(envelope);
   const unsigned = {
     v: 5 as const,
     nonce: b64(nonce),
-    text: b64(aead("aes-256-gcm", key, nonce, aad, Buffer.from(JSON.stringify(clean), "utf8"))),
-    keys: boxes.map((box) => ({ box, wrapped: b64(hpkeSeal(raw(box), KEY_INFO, aad, key)) })),
+    text: b64(encrypt("aes-256-gcm", key, nonce, aad, Buffer.from(JSON.stringify(clean), "utf8"))),
+    keys: boxes
+      .map((box) => ({ box: keyHash(box), wrapped: b64(hpkeSeal(raw(box), KEY_INFO, aad, key)) }))
+      .sort((a, b) => (a.box < b.box ? -1 : 1)),
   };
   return { ...unsigned, signature: signWith(sender, roomSignedBytes(envelope, unsigned)) };
 }
@@ -391,7 +420,7 @@ export function isSealedV5(value: unknown): value is SealedV5 {
   const seen = new Set<string>();
   for (const slot of s.keys) {
     const k = slot as Partial<KeySlot> | null;
-    if (typeof k !== "object" || k === null || !isKey(k.box) || typeof k.wrapped !== "string" || !B64URL.test(k.wrapped) || seen.has(k.box)) return false;
+    if (typeof k !== "object" || k === null || !isDigest(k.box) || typeof k.wrapped !== "string" || !B64URL.test(k.wrapped) || seen.has(k.box)) return false;
     seen.add(k.box);
   }
   return true;
@@ -400,19 +429,20 @@ export function isSealedV5(value: unknown): value is SealedV5 {
 export const roomSignedBy = (sealed: SealedV5, envelope: RoomEnvelope, signer: string): boolean => {
   if (!isSealedV5(sealed)) return false;
   const { signature, ...unsigned } = sealed;
-  return ed25519Verifies(signer, roomSignedBytes(envelope, unsigned), signature);
+  return signatureHolds(signer, roomSignedBytes(envelope, unsigned), signature);
 };
 
 export function openRoomMessage(sealed: SealedV5, envelope: RoomEnvelope, senderSign: string, readerBox: KeyPair): RoomPayload {
-  if (envelope.fromSign !== senderSign || !roomSignedBy(sealed, envelope, senderSign)) throw new SealError("the signature is not the sender's");
-  const slot = sealed.keys.find((k) => k.box === readerBox.public);
+  if (envelope.fromSign !== keyHash(senderSign) || !roomSignedBy(sealed, envelope, senderSign)) throw new SealError("the signature is not the sender's");
+  const mine = keyHash(readerBox.public);
+  const slot = sealed.keys.find((k) => k.box === mine);
   if (!slot) throw new SealError("it does not open with this key");
   const aad = roomEnvelopeBytes(envelope);
   const key = hpkeOpen(readerBox, KEY_INFO, aad, raw(slot.wrapped));
   if (key.length !== 32) throw new SealError("it does not open with this key");
   const nonce = raw(sealed.nonce);
   if (nonce.length !== 12) throw new SealError("it does not open with this key");
-  const plain = unaead("aes-256-gcm", key, nonce, aad, raw(sealed.text)).toString("utf8");
+  const plain = decrypt("aes-256-gcm", key, nonce, aad, raw(sealed.text)).toString("utf8");
   let parsed: unknown;
   try {
     parsed = JSON.parse(plain);
@@ -422,22 +452,13 @@ export function openRoomMessage(sealed: SealedV5, envelope: RoomEnvelope, sender
   return parseRoomPayload(parsed);
 }
 
+/** The keys of an invite to a channel: `seed` goes in the line that the person passes on, and `public` to the relay. */
 export function newInviteKey(): { seed: string; public: string } {
-  const pair = newPair("ed25519");
+  const pair = signPairOf(newSigSeed());
   return { seed: pair.private, public: pair.public };
 }
 
 export function invitePublicOf(seed: string): string {
-  if (!isKey(seed)) throw new SealError("an invite seed is not a key");
-  try {
-    const pub = createPublicKey(privateKey(DER.ed25519Private, raw(seed)));
-    return b64(pub.export({ format: "der", type: "spki" }).subarray(-32));
-  } catch {
-    throw new SealError("an invite seed is not a key");
-  }
-}
-
-export function signWithSeed(seed: string, data: Uint8Array): string {
-  if (!isKey(seed)) throw new SealError("an invite seed is not a key");
-  return b64(sign(null, data, privateKey(DER.ed25519Private, raw(seed))));
+  if (!isSignSeed(seed)) throw new SealError("an invite seed is not a key");
+  return signPairOf(raw(seed)).public;
 }

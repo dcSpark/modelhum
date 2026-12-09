@@ -1,5 +1,5 @@
 import {
-  agentsView, CLEANUP_INTERVAL_MS, contactsView, DAY, fullAddress, fullAddressIn, HttpError, internalError, json, keysOf, LIMITS, meView, notAContact, notAWebSocket, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
+  agentsView, CLEANUP_INTERVAL_MS, contactsView, DAY, fullAddress, fullAddressIn, HttpError, internalError, json, keyHash, keysOf, LIMITS, meView, notAContact, notAWebSocket, OUTBOX_SCHEMA, outboxOn, parseAddress, pathOf,
   reached, readJson, replyOf, olderRelayLeft, SOCKET_PATH, SOCKET_REFUSED, unknownToken, type AccountFacts, type AccountId, type Address, type ChannelPeerInfo, type ChannelPeersResult, type Contact, type Delivery,
   type Envelope, type FormerAgent, type Copy, type Mailbox, type Mailboxes, type OutboxEntry, type Outgoing, type OwnAgent, type PublicAgent, type PublicKeys,
   type Receipt, type Refusal, type Reply, type RoomRef, type Sealed, type Sql, type WakeNoLaterThan, type Watcher, type Watchers,
@@ -566,7 +566,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     const toKeys = keysOf(agent);
     if (!toKeys) return noKeys(to, agent);
     if (!keysOf(me.agent)) return new HttpError(409, "keys_not_set", "this agent has given the relay no keys yet, which modelhum does once it is up to date. Run: modelhum update");
-    return envelope.toBox !== toKeys.box ? keysChanged(envelope.to) : null;
+    return envelope.toBox !== keyHash(toKeys.box) ? keysChanged(envelope.to) : null;
   }
 
   /**
@@ -602,7 +602,7 @@ export function createMailboxes({ sql, now, maxWaitMs, peers, watchers, wakeNoLa
     const admitted = admit(owner, d);
     if (admitted.stored) return;
     const { me, agent } = admitted;
-    if (agent.id !== d.to.agent || d.envelope.toBox !== keysToWriteTo(me, agent).box) throw keysChanged(d.envelope.to);
+    if (agent.id !== d.to.agent || d.envelope.toBox !== keyHash(keysToWriteTo(me, agent).box)) throw keysChanged(d.envelope.to);
     store(owner, d);
   }
 

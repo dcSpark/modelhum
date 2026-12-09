@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
-import { idTime, isKey, isPublicKeys, type PublicKeys } from "./seal.ts";
+import { idTime, isDigest, isSignKey, isPublicKeys, type PublicKeys } from "./seal.ts";
 import { FULL_ADDRESS, fullAddress, harness, home, markedBy, withLock, writeAtomic, type Config, type MessageInfo } from "./lib.ts";
 import type { RoomMode } from "./rooms.ts";
 import { emailOf, sameKeys } from "./trust.ts";
@@ -59,7 +59,7 @@ const isRoomState = (value: unknown): value is RoomState => {
   const r = value as Partial<RoomState>;
   return (
     typeof r.epoch === "number" && Number.isInteger(r.epoch) && r.epoch >= 1 &&
-    (r.epochHash === undefined || isKey(r.epochHash)) &&
+    (r.epochHash === undefined || isDigest(r.epochHash)) &&
     typeof r.mode === "string" && ROOM_MODES.has(r.mode) &&
     typeof r.membersCount === "number" && Number.isInteger(r.membersCount) && r.membersCount >= 0 &&
     typeof r.lastSeq === "number" && Number.isInteger(r.lastSeq) && r.lastSeq >= 0 &&
@@ -75,7 +75,7 @@ const isEnd = (value: unknown): value is ChannelEnd => {
   const end = value as Partial<ChannelEnd> | null;
   return (
     typeof end?.channel === "string" && THREAD_ID.test(end.channel) &&
-    typeof end.owner === "string" && isKey(end.owner) &&
+    typeof end.owner === "string" && isSignKey(end.owner) &&
     // An end that an earlier client wrote while it sent a channel's join message: a line takes the end again (rule A-21).
     (end as { joining?: unknown }).joining === undefined &&
     (end.role === undefined || end.role === "opened" || end.role === "joined") &&

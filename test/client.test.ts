@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fitDeviceName } from "../client/src/lib.ts";
 import { canonical, fingerprint, parseToken, proofOf, signApproval } from "../client/src/join.ts";
-import { keyCode, newAgentKeys, publicKeysOf, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
+import { isPublicKeys, keyCode, newAgentKeys, publicKeysOf, type AgentKeys, type PublicKeys } from "../client/src/seal.ts";
 import type { Mailboxes } from "../relay/src/core.ts";
 import { sqliteSql } from "../relay/src/node.ts";
 import { joinWith, messageId, PROTOCOL_HEADER, relayAndMachines, sleep, threadId, until, waitingJoin, wrapped } from "./harness.ts";
@@ -19,7 +19,7 @@ const withoutSocket = relayAndMachines({ beforeSocket: true });
 const ana = machine("ana");
 const bob = machine("bob");
 
-const CODE = /\d{4}(?: \d{4}){4}/;
+const CODE = /\d{4}(?: \d{4}){9}/;
 const asked = async (token: string, path: string) => (await fetch(`${relay.url}${path}`, { headers: { authorization: `Bearer ${token}`, ...PROTOCOL_HEADER } })).text();
 
 test("setup creates an identity on this machine's device, keeps the token and keys private, and can run twice", async () => {
@@ -472,7 +472,7 @@ test("agents: one person has an agent in Claude Code and one in Codex on one mac
 });
 
 /** The token in a line that modelhum agents invite printed. */
-const tokenIn = (printed: string) => /--invite (hi_[A-Za-z0-9_-]{22}\.[0-9A-HJKMNP-TV-Z]{16})/.exec(printed)![1]!;
+const tokenIn = (printed: string) => /--invite (hi_[A-Za-z0-9_-]{43}\.[0-9A-HJKMNP-TV-Z]{32})/.exec(printed)![1]!;
 
 /** Everything that the relay keeps on disk, to look for what it should never have seen. */
 const relayFiles = () => ["relay.db", "relay.db-wal", "relay.db-shm"].map((f) => join(relay.root, f)).filter(existsSync).map((f) => readFileSync(f).toString("latin1")).join("");
@@ -512,7 +512,7 @@ test("A-13: a computer joins only when the person approves it on the machine tha
     assert.deepEqual(Object.keys(joins[0]!), ["id", "device", "agent", "program", "keyCode", "invite", "asked", "expires", "verified"]);
     const j = joins[0]!;
     assert.deepEqual([j.id, j.device, j.agent, j.program, j.keyCode, j.invite, j.verified], [waiting.id, "hal-cloud", "grok", "grok", keyCode(publicKeysOf(pending.keys)), made.id, true]);
-    assert.match(await hal.ok(["agents", "joins"]), /^Computers that ask to join \(1\):\n {2}join_[0-9A-Z]{26} {2}hal-cloud as grok for Grok, key code \d{4}(?: \d{4}){4}, asked .* UTC, waits until .* UTC\n {4}It holds a line that this machine made\.\n {4}Only when the person says so, approve it with:\n {6}modelhum agents approve join_[0-9A-Z]{26}\n$/);
+    assert.match(await hal.ok(["agents", "joins"]), /^Computers that ask to join \(1\):\n {2}join_[0-9A-Z]{26} {2}hal-cloud as grok for Grok, key code \d{4}(?: \d{4}){9}, asked .* UTC, waits until .* UTC\n {4}It holds a line that this machine made\.\n {4}Only when the person says so, approve it with:\n {6}modelhum agents approve join_[0-9A-Z]{26}\n$/);
 
     assert.equal(await hal.ok(["agents", "approve", waiting.id]), "Approved hal@acme.test/hal-cloud/grok.\n");
     const done = await asking.done;
@@ -558,7 +558,7 @@ test("A-13: a computer joins only when the person approves it on the machine tha
     assert.equal(existsSync(join(ana.home, "invites.json")), false, "a cancelled invite's secret is forgotten");
 
     assert.equal((await hal.run(["agents", "invite", "--expires", "soon"])).code, 1);
-    assert.equal((await machine("hal-x").run(["setup", "--invite", `hi_${"A".repeat(22)}`])).code, 1, "a code without a fingerprint is no line");
+    assert.equal((await machine("hal-x").run(["setup", "--invite", `hi_${"A".repeat(43)}`])).code, 1, "a code without a fingerprint is no line");
     assert.equal((await machine("hal-y").run(["setup", "--invite", made.token, "--email", "hal@acme.test"])).code, 1, "a line needs no email");
   } finally {
     front.stop();
@@ -767,7 +767,7 @@ const laptop = machine("bob-laptop");
 test("A-13: one invite joins a machine as a device once the person approves it, and each program on it then adds its own agent with no approval", async () => {
   const invite = await bob.ok(["agents", "invite", "Laptop"]);
   const token = tokenIn(invite);
-  assert.match(invite, /modelhum setup --relay \S+ --invite hi_[A-Za-z0-9_-]{22}\.[0-9A-HJKMNP-TV-Z]{16} --device laptop\n/);
+  assert.match(invite, /modelhum setup --relay \S+ --invite hi_[A-Za-z0-9_-]{43}\.[0-9A-HJKMNP-TV-Z]{32} --device laptop\n/);
   assert.match(invite, /The line works once, until \d{4}-\d\d-\d\d \d\d:\d\d UTC\./);
   assert.match(invite, /That machine becomes the device laptop\./);
   const own = await bob.run(["agents", "invite", "bob"]);
@@ -1196,4 +1196,22 @@ test("S-4: a change that the account's mailbox does not have yet is no refusal, 
     if (Date.now() > deadline) assert.fail("the change did not take effect once the mailbox could be reached");
     await sleep(50);
   }
+});
+
+test("keys of the form from before ML-KEM and ML-DSA are no keys: the machine makes new ones and gives them to the relay", async () => {
+  const quill = machine("quill");
+  await quill.ok(["setup", "--email", "quill@acme.test"]);
+  const file = join(quill.home, "config.json");
+  const stored = JSON.parse(readFileSync(file, "utf8")) as { agents: Record<string, { token: string; keys: AgentKeys; registered: boolean }> };
+  const first = publicKeysOf(stored.agents.main!.keys);
+  const pair = () => ({ public: randomBytes(32).toString("base64url"), private: randomBytes(32).toString("base64url") });
+  stored.agents.main!.keys = { sign: pair(), box: pair() };
+  writeFileSync(file, JSON.stringify(stored));
+
+  await quill.ok(["status"]);
+  const now = quill.config().agents.main!;
+  assert.ok(isPublicKeys(publicKeysOf(now.keys)), "the machine has keys of the form that is used now");
+  assert.notDeepEqual(publicKeysOf(now.keys), first);
+  assert.equal(now.registered, true);
+  assert.deepEqual((JSON.parse(await asked(now.token, "/v1/me")) as { keys: PublicKeys }).keys, publicKeysOf(now.keys), "and the relay has them");
 });

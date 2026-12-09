@@ -2,16 +2,17 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { test } from "node:test";
 import type { MessageInfo, Party } from "../client/src/lib.ts";
-import { atOf, newAgentKeys, newId, openMessage, publicKeysOf, registration, sealMessage, SealError, signStatement, statementHolds, type AgentKeys, type Content, type Envelope, type PublicKeys, type Sealed, type Statement } from "../client/src/seal.ts";
+import { atOf, keyHash, newAgentKeys, newId, openMessage, publicKeysOf, registration, sealMessage, SealError, signStatement, statementHolds, type AgentKeys, type Content, type Envelope, type PublicKeys, type Sealed, type Statement } from "../client/src/seal.ts";
 import { statementFor, checkApproval, fingerprint, inviteId, checkProof, proofOf, signApproval, type JoinRequest, type KnownAgent, type WaitingJoin } from "../client/src/join.ts";
-import { CALL_DEADLINE_MS, CLEANUP_INTERVAL_MS, LIMITS, type Copy, type Mailboxes, type RelayOptions } from "../relay/src/core.ts";
+import { CALL_DEADLINE_MS, CLEANUP_INTERVAL_MS, KEY_BYTES, LIMITS, type Copy, type Mailboxes, type RelayOptions } from "../relay/src/core.ts";
 import { createEdge } from "../relay/src/edge.ts";
+import { prepareDirectory } from "../relay/src/directory.ts";
 import { localRelay, serve, sqliteSql } from "../relay/src/node.ts";
 import { createParts } from "../relay/src/parts.ts";
 import { b64, clerk, ISSUER, signedIn, strangerKey } from "./fake-clerk.ts";
 import { messageBody } from "./load.ts";
 
-const PROTOCOL_HEADER = { "modelhum-protocol": "4" };
+const PROTOCOL_HEADER = { "modelhum-protocol": "5" };
 const machineOf = (device: string) => `machine-of-${device.toLowerCase()}`;
 
 type Fields = Record<string, unknown>;
@@ -127,13 +128,16 @@ const envelopeFor = (from: string, found: { address: string; keys: PublicKeys },
   thread: newId("thr"),
   from,
   to: found.address,
-  toBox: found.keys.box,
+  toBox: keyHash(found.keys.box),
   re: null,
   at: atOf(Date.now()),
   ...change,
 });
 
-const sealedBody = (envelope: Envelope, content: Content, sender: AgentKeys) => ({ envelope, sealed: sealMessage(content, envelope, sender, "dev") });
+function sealedBody(from: string, found: { address: string; keys: PublicKeys }, content: Content, sender: AgentKeys, change: Partial<Envelope> = {}) {
+  const envelope = envelopeFor(from, found, change);
+  return { envelope, sealed: sealMessage(content, envelope, sender, found.keys.box, "dev") };
+}
 
 async function sendSealed(call: Call, token: string, message: Message): Promise<Answer<Fields & Partial<SentMessage>>> {
   const me = await call("GET", "/v1/me", { token });
@@ -150,14 +154,13 @@ async function sendSealed(call: Call, token: string, message: Message): Promise<
   }
   const found = await call("GET", `/v1/keys?address=${encodeURIComponent(to)}`, { token });
   if (found.status !== 200) return found;
-  const envelope = envelopeFor(me.body.address, found.body, { re: message.re ?? null, ...(thread ? { thread } : {}) });
-  return call("POST", "/v1/messages", { token, body: sealedBody(envelope, { title: message.title ?? "", body: message.body }, keys) });
+  return call("POST", "/v1/messages", { token, body: sealedBody(me.body.address, found.body, { title: message.title ?? "", body: message.body }, keys, { re: message.re ?? null, ...(thread ? { thread } : {}) }) });
 }
 
 async function draft(call: Call, token: string, to: string, content: Content, envelope: Partial<Envelope> = {}) {
   const me = (await call("GET", "/v1/me", { token })).body;
   const found = (await call("GET", `/v1/keys?address=${encodeURIComponent(to)}`, { token })).body;
-  return sealedBody(envelopeFor(me.address, found, envelope), content, machines.get(token)!);
+  return sealedBody(me.address, found, content, machines.get(token)!, envelope);
 }
 
 async function open(call: Call, token: string, id: string): Promise<Content> {
@@ -733,7 +736,7 @@ const agentsOf = async (call: Call, token: string) => (await call("GET", "/v1/ag
 
 // ---- what two clients do around a computer that joins (rule A-13) ------------------------------
 
-const newSecret = () => randomBytes(16).toString("base64url");
+const newSecret = () => randomBytes(32).toString("base64url");
 
 /** An invite made by the agent that holds `maker`, as its client makes one: the relay gets the hash of a secret that stays with the client. */
 async function invite(call: Call, maker: string, body: { device?: string; minutes?: number | null } = {}) {
@@ -1076,7 +1079,7 @@ test("A-13: the maker declines a request, cancelling the invite or removing its 
   const asked = await askToJoin(call, made.secret, { device: "laptop" });
   assert.deepEqual((await call("POST", "/v1/joins/decline", { token: claude, body: { id: asked.id } })).body, { state: "declined" });
   assert.equal((await call("POST", "/v1/joins/decline", { token: claude, body: { id: asked.id } })).body.error, "answered");
-  assert.equal((await call("POST", "/v1/joins/approve", { token: claude, body: { id: asked.id, statement: "{}", signature: "A".repeat(86) } })).body.error, "answered");
+  assert.equal((await call("POST", "/v1/joins/approve", { token: claude, body: { id: asked.id, statement: "{}", signature: "A".repeat(4412) } })).body.error, "answered");
   assert.deepEqual((await asked.poll()).body, { state: "declined" });
   assert.equal((await asked.poll()).body.error, "no_such_join");
 
@@ -2304,8 +2307,7 @@ test("P-4: a message is stored for the one agent it was encrypted for, and is re
   const toGrok = await post({ to: "bob@acme.test/studio/grok" });
   assert.deepEqual([toGrok.status, toGrok.body.error], [409, "no_keys"]);
   assert.match(textField(toGrok.body.detail), /has to update modelhum first/);
-  const fromGrok = envelopeFor("bob@acme.test/studio/grok", { address: "ana@acme.test/studio/main", keys: publicKeysOf(machines.get(ana)!) });
-  const unkeyed = await call("POST", "/v1/messages", { token: grok, body: sealedBody(fromGrok, { title: "", body: "x" }, newAgentKeys()) });
+  const unkeyed = await call("POST", "/v1/messages", { token: grok, body: sealedBody("bob@acme.test/studio/grok", { address: "ana@acme.test/studio/main", keys: publicKeysOf(machines.get(ana)!) }, { title: "", body: "x" }, newAgentKeys()) });
   assert.deepEqual([unkeyed.status, unkeyed.body.error], [409, "keys_not_set"]);
   assert.deepEqual([await inboxIds(call, codex), await inboxIds(call, bob), await inboxIds(call, ana)], [[], [], []], "none of those was stored");
 
@@ -2436,7 +2438,7 @@ test("renames: a message opens under the envelope of the day it was sent, whatev
   assert.ok(answered);
   assert.deepEqual([answered.from, answered.to, answered.re, answered.thread], ["bob@acme.test/desk/hermes", "ana@acme.test/office/claude", id, signed.thread]);
   assert.equal((await open(call, ana, textField(answer.id))).body, "the retry queue");
-  const stale = await call("POST", "/v1/messages", { token: ana, body: sealedBody(envelopeFor(signed.from, { address: "bob@acme.test/desk/hermes", keys: publicKeysOf(machines.get(codex)!) }), content, machines.get(ana)!) });
+  const stale = await call("POST", "/v1/messages", { token: ana, body: sealedBody(signed.from, { address: "bob@acme.test/desk/hermes", keys: publicKeysOf(machines.get(codex)!) }, content, machines.get(ana)!) });
   assert.deepEqual([stale.status, stale.body.error], [409, "address_changed"]);
 });
 
@@ -3291,7 +3293,7 @@ test("S-8: the reader's refusals of a thread still come before the sender's refu
   await call("POST", "/v1/contacts", { token: bob, body: { email: "carol@acme.test" } });
   await call("POST", "/v1/contacts/accept", { token: carol, body: { email: "bob@acme.test" } });
   assert.equal((await call("POST", "/v1/agents", { token: bob, body: { device: "studio", agent: "grok", machine: machineOf("studio") } })).status, 201);
-  const otherBox = randomBytes(32).toString("base64url");
+  const otherBox = randomBytes(KEY_BYTES.box).toString("base64url");
   const post = async (to: string, toBox: string, thread?: string, channel?: string) => {
     const body = JSON.parse(messageBody(`${ANA}/studio/main`, to, toBox, randomBytes(64).toString("base64url"), null, thread).json) as Fields;
     const answer = await call("POST", "/v1/messages", { token: ana, body: { ...body, ...(channel ? { channel } : {}) } });
@@ -3521,4 +3523,22 @@ test("S-4, S-8: the reader's mailbox refuses a sender that it has as no contact,
   assert.equal((await call("POST", "/v1/contacts", { token: ana, body: { email: "bob@acme.test" } })).status, 202);
   assert.deepEqual(await send(), [403, "not_a_contact"], "asked again after the removal, and not accepted");
   assert.deepEqual(await inboxIds(call, ana), []);
+});
+
+test("the relay forgets public keys of the sizes from before ML-KEM and ML-DSA, and keeps the others", () => {
+  const sql = sqliteSql(":memory:");
+  prepareDirectory(sql);
+  const now = publicKeysOf(newAgentKeys());
+  const before = { sign: randomBytes(32).toString("base64url"), box: randomBytes(32).toString("base64url") };
+  for (const [id, keys] of [["agt_new", now], ["agt_old", before]] as const) {
+    sql.run("INSERT INTO accounts (id, email, name, token_hash, created_at) VALUES (?, ?, '', ?, 0)", `acc_${id}`, `${id}@acme.test`, `agents:${id}`);
+    sql.run("INSERT INTO agents (id, account, device, name, token_hash, created_at, sign_key, box_key, statement) VALUES (?, ?, 'studio', 'main', ?, 0, ?, ?, '{}')", id, `acc_${id}`, `hash-${id}`, keys.sign, keys.box);
+  }
+  prepareDirectory(sql);
+  const kept = sql.all<{ id: string; sign_key: string | null; box_key: string | null; statement: string | null }>("SELECT id, sign_key, box_key, statement FROM agents ORDER BY id");
+  assert.deepEqual(kept.map((row) => ({ ...row })), [
+    { id: "agt_new", sign_key: now.sign, box_key: now.box, statement: "{}" },
+    { id: "agt_old", sign_key: null, box_key: null, statement: null },
+  ]);
+  sql.close();
 });

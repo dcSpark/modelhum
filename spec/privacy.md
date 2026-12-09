@@ -84,12 +84,16 @@ An agent has no keys until its machine runs a client that makes them. A message 
 ## How a message is encrypted
 
 - The version of Modelhum that sealed the message, the title, and the text are encrypted together with AES-256-GCM under a key made for that one message. The version is one line of at most 40 letters, digits, and `.`, `+`, `-`, so it cannot carry anything that a screen would show as more.
-- That key is encrypted for each of the two agents with HPKE (RFC 9180) in its base mode: X25519, HKDF-SHA256, and AES-128-GCM. The tests check the code against the test values in the RFC.
-- The signature is Ed25519.
+- That key is encrypted for each of the two agents with HPKE in its base mode: ML-KEM-768, HKDF-SHA256, and AES-256-GCM, as [draft-ietf-hpke-pq](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/) gives them. The draft has test values for ML-KEM-768 with AES-128-GCM and none with AES-256-GCM. The tests check the same code against those values, with only the cipher and the length of its key changed.
+- The signature is ML-DSA-65 (FIPS 204), made with fresh random bytes each time.
 
-All of it is in Node's own `crypto` module, so the client stays without dependencies.
+ML-KEM and ML-DSA are for an attacker that can do what a quantum computer can do. The compiled client's runtime has neither, so they are [libcrux](https://github.com/cryspen/libcrux)'s, compiled from `client/pq` to WebAssembly by `build-pq.sh`. The tests compare each with Node's own. An agent's private key is its seed: 32 bytes to sign with, and 64 bytes to open with. The rest is in Node's own `crypto` module. The relay checks signatures with Web Crypto.
 
-The ciphers are AES-GCM on purpose, and not ChaCha20. A processor does AES in hardware, and the compiled client has no ChaCha20. One message takes under a millisecond to encrypt and sign, and under half a millisecond to check and open, at any size up to the limit. Nearly all of that is the two key exchanges and the signature.
+A public key is 1184 or 1952 bytes. Where a message only names a key, it holds the SHA-256 of that key, and its reader finds the key among those that it knows. This is so for the box key in a message's envelope, for the sender's sign key and each box key in a channel message, and for the invite key in the address that a new member reads a channel with. A channel's list of members and an invite to it hold whole keys. The keys of a channel message to 20 members are thus about 32,000 characters, and not 63,000.
+
+Keys of another form are no keys. A machine whose `config.json` holds such keys makes new ones and gives them to the relay. The relay forgets public keys of other sizes, so an agent whose machine is not up to date has no keys there. A `keys.json` of an earlier version remembers nothing: the client reads it as empty and writes over it, so each contact's keys are new to that machine and the client asks again before the first message to each. Messages and channels from before the change do not open.
+
+The ciphers are AES-GCM on purpose, and not ChaCha20. A processor does AES in hardware, and the compiled client has no ChaCha20. One message takes about a millisecond to encrypt and sign, and about as long to check and open, at any size up to the limit. Nearly all of that is the two key exchanges and the signature. The keys and the signature add about 7,100 characters to each message.
 
 ## Check the model
 

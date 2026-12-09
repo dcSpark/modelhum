@@ -1,10 +1,15 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { api, Exit, EXIT, FULL_ADDRESS, fullAddress, home, loadStored, locked, RelayError, writeAtomic, type Config, type MessageInfo, type Stored } from "./lib.ts";
-import { AT, isKey, isPublicKeys, isSealed, isStatement, publicKeysOf, type Envelope, type PublicKeys } from "./seal.ts";
+import { AT, isDigest, isPublicKeys, isSealed, isStatement, publicKeysOf, type Envelope, type PublicKeys } from "./seal.ts";
 import { decideOpen, sameKeys, type KeyAnswer, type OpenDecision, type Pin, type Pins, type Received, type RelaySays } from "./trust.ts";
 
 const pinsFile = () => join(home(), "keys.json");
+
+const PINS_VERSION = 4;
+
+/** A file from before ML-KEM and ML-DSA has keys that no agent uses now, so it remembers nothing. */
+const isFromEarlierVersion = (file: { v?: unknown }) => typeof file?.v === "number" && Number.isInteger(file.v) && file.v >= 1 && file.v < PINS_VERSION;
 
 const isPin = (value: unknown): value is Pin => {
   const pin = value as Partial<Pin> | null;
@@ -32,7 +37,8 @@ function readPins(): Pin[] {
   } catch {
     throw unreadable();
   }
-  if (parsed?.v !== 3 || !Array.isArray(parsed.pins) || !parsed.pins.every(isPin)) throw unreadable();
+  if (isFromEarlierVersion(parsed)) return [];
+  if (parsed?.v !== PINS_VERSION || !Array.isArray(parsed.pins) || !parsed.pins.every(isPin)) throw unreadable();
   return parsed.pins.map((pin) => ({ keys: { sign: pin.keys.sign, box: pin.keys.box }, email: pin.email, address: pin.address, comparison: pin.comparison, statedAt: pin.statedAt }));
 }
 
@@ -62,7 +68,7 @@ function pinsWith(own: Pins, kept: Pins): Pins {
 export const currentPins = (): Pins => pinsWith(ownPins(loadStored()), readPins());
 
 function writePins(own: Pins, pins: Pins): void {
-  writeAtomic(pinsFile(), `${JSON.stringify({ v: 3, pins: pins.filter((pin) => pin.comparison === "mismatched" || !isOwn(own, pin)) }, null, 2)}\n`);
+  writeAtomic(pinsFile(), `${JSON.stringify({ v: PINS_VERSION, pins: pins.filter((pin) => pin.comparison === "mismatched" || !isOwn(own, pin)) }, null, 2)}\n`);
 }
 
 /**
@@ -131,7 +137,7 @@ function envelopeOf(raw: unknown): Envelope | null {
     typeof e.thread === "string" && THREAD_ID.test(e.thread) &&
     typeof e.from === "string" && FULL_ADDRESS.test(e.from) &&
     typeof e.to === "string" && FULL_ADDRESS.test(e.to) &&
-    isKey(e.toBox) &&
+    isDigest(e.toBox) &&
     (e.re === null || (typeof e.re === "string" && MESSAGE_ID.test(e.re))) &&
     typeof e.at === "string" && AT.test(e.at);
   return fits ? { id: e.id!, thread: e.thread!, from: e.from!, to: e.to!, toBox: e.toBox!, re: e.re!, at: e.at! } : null;

@@ -83,7 +83,7 @@ import { api, Exit, EXIT, flag, fullAddress, harness, home, identities, iso, mar
 import { fetchAllRoomEvents, fetchVerifiedRoom, listChannelsAndRooms, loadRoomWatermark, recordRoomWatermark, type RoomRef, type VerifiedRoom } from "./room-client.ts";
 import { membershipHash, validateEventStreamOrder, verifyInviteGrant, verifyRoomJoinRequest, type RoomMode } from "./rooms.ts";
 import { INVISIBLE } from "./scan.ts";
-import { isSealedV5, openRoomMessage, SealError, type MessageKind } from "./seal.ts";
+import { isSealedV5, keyHash, openRoomMessage, SealError, type MessageKind } from "./seal.ts";
 import { sessionName, shortFolder } from "./sessions.ts";
 
 const PREVIEW_CHARS = 160;
@@ -401,6 +401,7 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
 
       const { envelope, sealed } = event;
       const epochEntry = activeEpoch >= 1 ? verified.byEpoch.get(activeEpoch) : undefined;
+      const sender = epochEntry?.body.members.find((m) => keyHash(m.sign) === envelope.fromSign && m.address.toLowerCase() === envelope.from.toLowerCase());
       const fromSide = addressSide(envelope.from, primary.email, primary.name);
       const bytes = isSealedV5(sealed) ? Buffer.from(sealed.text, "base64url").length : 0;
 
@@ -408,14 +409,14 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
         ? localAgents.filter((a) => {
             const seats = epochEntry.body.members.filter((m) => m.sign === a.config.keys.sign.public);
             if (seats.length === 0) return false;
-            return a.config.keys.sign.public !== envelope.fromSign || seats.length > 1 || endsOf(held, roomId, a.config).length > 1;
+            return keyHash(a.config.keys.sign.public) !== envelope.fromSign || seats.length > 1 || endsOf(held, roomId, a.config).length > 1;
           })
         : [];
       const incoming = localReceivers.length > 0;
       const isUnread = localReceivers.some((a) => (readSeqBySign.get(a.config.keys.sign.public) ?? 0) < event.seq);
       const toMember = incoming
         ? fullAddress(localReceivers[0]!.config)
-        : (verified.current.members.find((m) => m.sign !== envelope.fromSign)?.address ?? fullAddress(primary));
+        : (verified.current.members.find((m) => keyHash(m.sign) !== envelope.fromSign)?.address ?? fullAddress(primary));
       const toSide = addressSide(toMember, primary.email, primary.name);
 
       let heldReason: string | null = null;
@@ -442,13 +443,13 @@ async function gatherRooms(agents: Config[], deleted: Set<string>): Promise<Gath
         heldReason = `Unknown membership epoch ${envelope.epoch}.`;
       } else if (envelope.membersHash !== epochEntry.membersHash) {
         heldReason = "The message membership hash does not match the verified room chain.";
-      } else if (!epochEntry.body.members.some((m) => m.sign === envelope.fromSign && m.address.toLowerCase() === envelope.from.toLowerCase())) {
+      } else if (!sender) {
         heldReason = "The sender is not in the verified membership for that epoch.";
       } else {
-        const opener = localAgents.find((a) => sealed.keys.some((k) => k.box === a.config.keys.box.public));
+        const opener = localAgents.find((a) => sealed.keys.some((k) => k.box === keyHash(a.config.keys.box.public)));
         if (!opener) continue;
         try {
-          const payload = openRoomMessage(sealed, envelope, envelope.fromSign, opener.config.keys.box);
+          const payload = openRoomMessage(sealed, envelope, sender.sign, opener.config.keys.box);
           title = payload.title;
           body = payload.body;
           client = payload.client;
@@ -633,7 +634,7 @@ export async function conversations(args: Args): Promise<void> {
   const machine = await settle();
   if (!machine) throw new Exit(EXIT.refused, NOT_SET_UP);
   const agents = identities(machine);
-  const boxes = new Set(agents.map((config) => config.keys.box.public));
+  const boxes = new Set(agents.map((config) => keyHash(config.keys.box.public)));
   // What the person deleted here is not fetched or opened again (rule P-16).
   const deleted = loadDeleted();
   const [knownMap, gathered] = await Promise.all([known(agents), gatherRooms(agents, deleted)]);

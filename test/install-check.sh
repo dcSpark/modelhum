@@ -133,7 +133,7 @@ if [ ! -e "$work/home9/.grok/skills/modelhum/SKILL.md" ] || [ -e "$work/home9/.c
 fi
 echo "$said" | grep -q "^  $work/home9/.modelhum/bin/modelhum setup"
 echo "ok: --harness installs the skill of the program that runs the installer"
-token="hi_AAAAAAAAAAAAAAAAAAAAAA.0123456789ABCDEF"
+token="hi_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.0123456789ABCDEF0123456789ABCDEF"
 reject_arguments() {
   if HOME="$work/home10" MODELHUM_DOWNLOAD_BASE="file://$work/release" sh install.sh "$@" 2>/dev/null || [ -e "$work/home10/.modelhum" ]; then
     echo "FAILED: the installer took $*" >&2
@@ -141,9 +141,9 @@ reject_arguments() {
   fi
 }
 reject_arguments --join letmein
-reject_arguments --join hi_AAAAAAAAAAAAAAAAAAAAAA
-reject_arguments --join hi_AAAAAAAAAAAAAAAAAAAAAA.0123456789abcdef
-reject_arguments --join hi_AAAAAAAAAAAAAAAAAAAAAA.0123456789ABCDEI
+reject_arguments --join hi_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+reject_arguments --join hi_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.0123456789abcdef0123456789abcdef
+reject_arguments --join hi_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.0123456789ABCDEF0123456789ABCDEI
 reject_arguments --harness clippy
 reject_arguments --yes
 reject_arguments --join "$token" --ai-name Grok

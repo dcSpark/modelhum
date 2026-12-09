@@ -26,10 +26,11 @@ import {
   type RoomPolicy,
 } from "../client/src/rooms.ts";
 import {
-  ed25519Verifies,
+  signatureHolds,
   idTime,
   invitePublicOf,
   isSealedV5,
+  keyHash,
   MAX_ROOM_MEMBERS,
   newAgentKeys,
   newId,
@@ -94,14 +95,14 @@ test("newId supports rjn prefix and encodes timestamp recoverable by idTime", ()
   assert.equal(idTime(id), ts);
 });
 
-test("ephemeral Ed25519 invite keys derive matching public key and sign/verify data", () => {
+test("ephemeral invite keys derive matching public key and sign/verify data", () => {
   const inv = newInviteKey();
   assert.equal(invitePublicOf(inv.seed), inv.public);
   const data = Buffer.from("invite payload", "utf8");
   const sig = signWithSeed(inv.seed, data);
-  assert.equal(ed25519Verifies(inv.public, data, sig), true);
-  assert.equal(ed25519Verifies(inv.public, Buffer.from("tampered", "utf8"), sig), false);
-  assert.equal(ed25519Verifies(newInviteKey().public, data, sig), false);
+  assert.equal(signatureHolds(inv.public, data, sig), true);
+  assert.equal(signatureHolds(inv.public, Buffer.from("tampered", "utf8"), sig), false);
+  assert.equal(signatureHolds(newInviteKey().public, data, sig), false);
 
   for (const bad of ["", "short", "!".repeat(43), "A".repeat(42), "A".repeat(44)]) {
     assert.throws(() => invitePublicOf(bad), SealError, `invitePublicOf(${JSON.stringify(bad)})`);
@@ -117,7 +118,7 @@ test("v5 sealing opens for sender and all recipients, deduplicates and sorts key
     epoch: 1,
     membersHash: membersHash(members),
     from: ana.address,
-    fromSign: ana.keys.sign.public,
+    fromSign: keyHash(ana.keys.sign.public),
     re: null,
     at: T1,
   };
@@ -137,7 +138,9 @@ test("v5 sealing opens for sender and all recipients, deduplicates and sorts key
   assert.equal(sealed.keys.length, 3);
   const boxes = sealed.keys.map((k) => k.box);
   assert.deepEqual(boxes, [...boxes].sort());
-  assert.ok(boxes.includes(ana.keys.box.public));
+  assert.ok(boxes.includes(keyHash(ana.keys.box.public)));
+  assert.ok(boxes.every((box) => Buffer.from(box, "base64url").length === 32), "a slot names its box key by SHA-256, and does not hold the key");
+  assert.equal(Buffer.from(envelope.fromSign, "base64url").length, 32);
 
   for (const reader of [ana, bob, carol]) {
     assert.deepEqual(openRoomMessage(sealed, envelope, ana.keys.sign.public, reader.keys.box), payload);
@@ -159,7 +162,7 @@ test("v5 sealing scales to MAX_ROOM_MEMBERS (20) and rejects tampering on every 
     epoch: 3,
     membersHash: membersHash(agents.map((a, i) => memberOf(a, i === 0 ? "admin" : "member"))),
     from: sender.address,
-    fromSign: sender.keys.sign.public,
+    fromSign: keyHash(sender.keys.sign.public),
     re: newId("msg"),
     at: T2,
   };
@@ -181,7 +184,7 @@ test("v5 sealing scales to MAX_ROOM_MEMBERS (20) and rejects tampering on every 
     epoch: { ...envelope, epoch: 4 },
     membersHash: { ...envelope, membersHash: flip(envelope.membersHash) },
     from: { ...envelope, from: eve.address },
-    fromSign: { ...envelope, fromSign: eve.keys.sign.public },
+    fromSign: { ...envelope, fromSign: keyHash(eve.keys.sign.public) },
     re: { ...envelope, re: null },
     at: { ...envelope, at: T3 },
   })) {
@@ -219,7 +222,7 @@ test("v5 sealing validates payload limits and box keys, and max payload fits rel
     epoch: 1,
     membersHash: membersHash([memberOf(ana, "admin"), memberOf(bob, "member")]),
     from: ana.address,
-    fromSign: ana.keys.sign.public,
+    fromSign: keyHash(ana.keys.sign.public),
     re: null,
     at: T1,
   };
@@ -256,7 +259,7 @@ test("isSealedV5 rejects malformed objects, v4 sealed messages, empty keys, and 
     epoch: 1,
     membersHash: membersHash([memberOf(ana, "admin")]),
     from: ana.address,
-    fromSign: ana.keys.sign.public,
+    fromSign: keyHash(ana.keys.sign.public),
     re: null,
     at: T1,
   };
@@ -1143,7 +1146,7 @@ test("relay core readJson honors custom maxBytes and room boundary validators en
     epoch: 1,
     membersHash: membersHash([memberOf(ana, "admin"), memberOf(bob, "member")]),
     from: ana.address,
-    fromSign: ana.keys.sign.public,
+    fromSign: keyHash(ana.keys.sign.public),
     re: null,
     at: T1,
   };
@@ -1341,7 +1344,7 @@ test("verifyPromotionAgainstPeer, verifyNoRollback, and validateEventStreamOrder
       epoch: 2,
       membersHash: checked3.byEpoch.get(2)!.membersHash,
       from: carol.address,
-      fromSign: carol.keys.sign.public,
+      fromSign: keyHash(carol.keys.sign.public),
     },
   };
   msgE2.envelope.id = msgE2.id;
@@ -1382,7 +1385,7 @@ test("verifyPromotionAgainstPeer, verifyNoRollback, and validateEventStreamOrder
           epoch: 2,
           membersHash: checked3.byEpoch.get(2)!.membersHash,
           from: carol.address,
-          fromSign: carol.keys.sign.public,
+          fromSign: keyHash(carol.keys.sign.public),
         },
       },
     ],

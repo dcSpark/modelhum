@@ -117,7 +117,7 @@ try {
   # An invite that is not one (an old code too), a program or a name that is not one, and a name
   # without -Join are refused before anything is downloaded.
   $home10 = Join-Path $work "home10"
-  foreach ($wrong in @(@("-Join", "letmein"), @("-Join", "hi_AAAAAAAAAAAAAAAAAAAAAA"), @("-Harness", "clippy"), @("-AiName", "my ai"), @("-ComputerName", "vm"))) {
+  foreach ($wrong in @(@("-Join", "letmein"), @("-Join", "hi_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), @("-Harness", "clippy"), @("-AiName", "my ai"), @("-ComputerName", "vm"))) {
     $refusedArgument = Install $home10 $release @{} $wrong
     if ($refusedArgument.ok -or (Test-Path -LiteralPath (Join-Path $home10 ".modelhum"))) { Fail "the installer took $($wrong -join " ")" }
   }
