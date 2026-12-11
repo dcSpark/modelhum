@@ -156,6 +156,14 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+      # `quint run` needs Quint's evaluator, which Quint fetches from GitHub's API with no token.
+      # GitHub refuses an address that asks too often, and a hosted runner shares its address. So
+      # the jobs keep the folder that Quint downloads into. This job only reads it, because here
+      # the folder can also hold the model checker, which the other jobs do not need.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.QUINT_HOME }}
+          key: quint-home-${{ runner.os }}-${{ runner.arch }}-${{ env.QUINT }}
       # The mark's name: the model's text, and the Quint that checks it. A change to how the
       # check below is run needs a new number after "checked".
       - name: Name the mark of this text
@@ -226,6 +234,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+      # Quint's downloads, as in the job "Every history of a model". This job also saves them.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.QUINT_HOME }}
+          key: quint-home-${{ runner.os }}-${{ runner.arch }}-${{ env.QUINT }}
       - name: Check random histories of 12 steps
         run: $QUINT run spec/${{ matrix.model }}.qnt --invariant=allRules --step=anyLength --max-steps=12 --max-samples=100000
 
@@ -253,6 +266,11 @@ jobs:
             package-lock.json
             app/package-lock.json
       - run: npm ci
+      # Quint's downloads, as in the job "Every history of a model". This job also saves them.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.QUINT_HOME }}
+          key: quint-home-${{ runner.os }}-${{ runner.arch }}-${{ env.QUINT }}
       - name: Run the model's histories against the code
         env:
           MODEL: ${{ matrix.model }}
