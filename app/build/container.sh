@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the Modelhum app in the build container (app/build/Dockerfile), on a machine that has
-# Docker and none of what the build needs. CI builds the Linux app this way, on dcSpark's own
-# Linux runners.
+# Docker and none of what the build needs. CI builds the Linux and Windows apps this way, on
+# GitHub's hosted Linux runners.
 #
 #   sh app/build/container.sh <target> [outdir]
 #   sh app/build/container.sh --run <command> [<argument>...]

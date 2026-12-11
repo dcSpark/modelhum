@@ -11,21 +11,22 @@ name: Build
 #   darwin-*    on GitHub's hosted Mac (macos-latest, Apple silicon), with the Rust of
 #               .github/actions/rust. darwin-x64 is built on Apple silicon, so it is not native.
 #               The steps for a self-hosted Mac stay, so that a caller can name one again.
-#   linux-*     on a Linux runner of the same processor, in the build container of
-#               app/build/Dockerfile, so that nothing the build needs is installed on a machine
-#               that a person also works on. The app's tests start the built app there too, on
-#               a display that nobody looks at.
-#   windows-*   on a Linux runner, in the same container, with cargo-xwin. Nothing runs what was
-#               built: dcSpark has no Windows machine.
+#   linux-*     on GitHub's hosted Linux runner of the same processor (ubuntu-latest for x64,
+#               ubuntu-24.04-arm for arm64), in the build container of app/build/Dockerfile, so
+#               that every Linux and Windows build has the same Ubuntu 22.04, whatever the runner.
+#               The app's tests start the built app there too, on a display that nobody looks at.
+#   windows-*   on GitHub's hosted Linux runner (ubuntu-latest), in the same container, with
+#               cargo-xwin. Linux cannot run what was built, so these targets are not native.
 #
 # What can be kept from one build to the next is kept on the machine that builds:
 #
 #   - on a self-hosted Mac, the Rust toolchain, cargo's downloads, what cargo built, and npm's
 #     cache, in the runner's own tool folder (.github/actions/rust). A hosted Mac starts each
 #     build from nothing.
-#   - for the container, its image, and in the Docker volume modelhum-build-cache the same for
-#     each target, with Tauri's tools and Microsoft's files for Windows. Docker keeps both,
-#     also for a runner that is itself a container and uses the Docker of the machine it is on
+#   - on a self-hosted Linux runner, the container's image, and in the Docker volume
+#     modelhum-build-cache the same for each target, with Tauri's tools and Microsoft's files for
+#     Windows. Docker keeps both, also for a runner that is itself a container and uses the Docker
+#     of the machine it is on. A hosted Linux runner starts each build from nothing.
 #   - the client's Bun, which setup-bun keeps in GitHub's cache
 #
 # With the Apple secrets set (APPLE_CERTIFICATE and the others that docs/reference.md names) and `sign`
@@ -136,10 +137,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
-      # dcSpark's Linux runners are several on one machine that a person also works on: see the
-      # note in ci.yml. The Mac keeps its home, for its keychains, and the steps below that write
-      # into a home get one of their own instead. As .github/actions/own-home does, written out
-      # here because a tag from before that action does not have it.
+      # A self-hosted Linux runner can share its machine, and its home directory, with a person
+      # and with other jobs. The Mac keeps its home, for its keychains, and the steps below that
+      # write into a home get one of their own instead. As .github/actions/own-home does, written
+      # out here because a tag from before that action does not have it.
       - name: Use a home directory of this job's own
         if: "!startsWith(matrix.target, 'darwin-')"
         run: mkdir -p "$RUNNER_TEMP/home" && echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"

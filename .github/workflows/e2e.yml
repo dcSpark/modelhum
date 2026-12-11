@@ -39,7 +39,7 @@ env:
 jobs:
   e2e:
     name: End-to-end tests
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     # A fork's code does not run on dcSpark's own runners, and gets no secrets.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 30

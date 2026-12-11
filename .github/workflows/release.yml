@@ -21,7 +21,7 @@ env:
 jobs:
   check:
     name: Check the tag
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.tag.outputs.version }}
     steps:
@@ -38,8 +38,7 @@ jobs:
           fi
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
-  # Each target as CI builds them on main: macOS on GitHub's hosted Mac, the others on dcSpark's
-  # own runners. See build.yml.
+  # Each target as CI builds them on main, on GitHub's hosted runners. See build.yml.
   build:
     name: Build
     needs: check
@@ -60,15 +59,15 @@ jobs:
       targets: >-
         [{"target":"darwin-arm64","runner":"macos-latest","native":true},
          {"target":"darwin-x64","runner":"macos-latest","native":false},
-         {"target":"linux-x64","runner":["self-hosted","linux","x64"],"native":true},
-         {"target":"linux-arm64","runner":["self-hosted","linux","arm64"],"native":true},
-         {"target":"windows-x64","runner":["self-hosted","linux"],"native":false},
-         {"target":"windows-arm64","runner":["self-hosted","linux"],"native":false}]
+         {"target":"linux-x64","runner":"ubuntu-latest","native":true},
+         {"target":"linux-arm64","runner":"ubuntu-24.04-arm","native":true},
+         {"target":"windows-x64","runner":"ubuntu-latest","native":false},
+         {"target":"windows-arm64","runner":"ubuntu-latest","native":false}]
 
   release:
     name: Publish the release
     needs: build
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
