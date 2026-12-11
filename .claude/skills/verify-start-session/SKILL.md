@@ -28,7 +28,7 @@ A Quint model, `spec/start-session.qnt`, holds the decision and the events aroun
 | `anAiApprovesOnlyAComputerItReached` | An AI session approves a computer only with the key code that the computer itself printed, so it cannot approve a computer that somebody else joined with the line. | the `atTerminal()` and `--key-code` check of `agents approve` in `client/src/modelhum.ts`; the code check in `approveJoin` |
 | `onlyYouStartWhileTheLineIsSecret` | While nobody else saw the invite line, each session that starts is the person's own. | `approveJoin` in `client/src/invites.ts`, which remembers the new computer's keys as compared |
 
-`onlyYouEverStart` is not a rule, and it must break. When somebody else sees the invite line and the person approves their request, their computer can start sessions. The person accepted this on 2026-12-11: the line goes from the clipboard to a terminal and nowhere else. The check fails if the model stops showing this path, so that nobody thinks it is closed.
+`onlyYouEverStart` is not a rule, and it must break. When somebody else sees the invite line and the person approves their request with no key code, their computer can start sessions. The person accepted this on 2026-12-11: a computer is added by hand or through the person's AI, and the line is the proof. An AI's approval does not have this gap, because it is for one key code. The check fails if the model stops showing this path, so that nobody thinks it is closed.
 
 ## Run it
 
