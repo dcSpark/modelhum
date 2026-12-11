@@ -58,6 +58,12 @@ export function fakeClerk(people: Record<string, string> = {}) {
     asked: [] as string[],
     /** Whether the app was told to forget the client's token, as at sign-out. */
     forgotten: false,
+    /** How long a token lasts. The app asks for a new one 15 seconds before a token ends. */
+    tokenSeconds: 60,
+    /** The session ends at the service, as when its lifetime is over. */
+    endSession() {
+      session = null;
+    },
     async ask({ method, path, query = {}, form = {} }: { method: string; path: string; query?: Record<string, string>; form?: Record<string, string> }): Promise<HttpAnswer> {
       fake.asked.push(`${method} ${path}`);
       const route = `${method} ${path.replace(/_\d+/g, "_ID")}`;
@@ -100,7 +106,7 @@ export function fakeClerk(people: Record<string, string> = {}) {
           return answer({ id: attempt, status: "complete", created_session_id: begin(made.email), first_factor_verification: { status: "verified" } });
         case "POST /client/sessions/sess_ID/tokens": {
           if (!session || !path.includes(`/${session.id}/`)) return refuse(401, "session_not_found", "This session has ended.");
-          const jwt = signedIn(Date.now, session.email, { name: people[session.email] ?? "" });
+          const jwt = signedIn(Date.now, session.email, { name: people[session.email] ?? "", exp: Math.floor(Date.now() / 1000) + fake.tokenSeconds });
           return { status: 200, body: JSON.stringify({ object: "token", jwt }) };
         }
         case "POST /client/sessions/sess_ID/touch":
