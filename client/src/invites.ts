@@ -362,7 +362,7 @@ export async function joinWithLine(relay: string, line: Line, asked: Asked, wait
     first = null;
     p = await ask(p, line, asked.chosen);
   }
-  out(`Asked ${p.email} to approve this computer, ${p.device}, as ${p.agent}.\nThey approve it in the Modelhum app on the computer that made the line.\n\nWaiting for the person to approve...`);
+  out(`Asked ${p.email} to approve this computer, ${p.device}, as ${p.agent}.\nThey approve it in the Modelhum app on the computer that made the line.\nThe key code of this computer is ${keyCode(publicKeysOf(p.keys))}.\nAn AI that approves it gives that code.\n\nWaiting for the person to approve...`);
   const until = Date.now() + wait * 1000;
   const joining = p;
   const keepWaiting = throughOutages<Poll>({ state: "waiting" });

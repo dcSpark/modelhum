@@ -42,12 +42,14 @@ module startSession {
     else "start"
 
   // Who approves a computer that asks to join: modelhum agents approve, in client/src/modelhum.ts.
-  pure def decideApprove(byThePerson: bool, holdsTheLine: bool): bool = byThePerson and holdsTheLine
+  // An AI session gives a key code, and the approval is for the keys with that code only.
+  pure def decideApprove(byThePerson: bool, holdsTheLine: bool, codeIsOfItsKeys: bool): bool =
+    holdsTheLine and (byThePerson or codeIsOfItsKeys)
 
   type Started = { by: str, heldBy: str, compared: bool, on: bool, fresh: bool, modeAllowed: bool }
-  type Event = { what: str, asker: str, id: int, facts: Facts, outcome: str, byThePerson: bool }
+  type Event = { what: str, asker: str, id: int, facts: Facts, outcome: str, byThePerson: bool, theirs: bool }
   pure val NO_FACTS: Facts = { on: false, modesAllowed: false, samePerson: false, otherDevice: false, compared: false, age: 0, wantsMode: false, answered: false, running: 0, startsLastHour: 0 }
-  pure val NOTHING: Event = { what: "", asker: "", id: 0, facts: NO_FACTS, outcome: "", byThePerson: false }
+  pure val NOTHING: Event = { what: "", asker: "", id: 0, facts: NO_FACTS, outcome: "", byThePerson: false, theirs: false }
 
   // "none", "unchecked" (first use), "matched" (compared) or "mismatched", as Pin.comparison in client/src/trust.ts.
   var pin: str -> str
@@ -92,15 +94,16 @@ module startSession {
   }
 
   // A computer runs the line and asks to join. The person or an AI session answers. The computer
-  // is the person's own, or the one that saw the line when it leaked.
-  action approve(byThePerson: bool, theirs: bool): bool = all {
+  // is the person's own, or the one that saw the line when it leaked. An AI session has a key
+  // code only from a computer that it reached, which is the person's own, or it has none.
+  action approve(byThePerson: bool, theirs: bool, aiReadTheCode: bool): bool = all {
     heldBy.get("line") == "nobody",
     theirs implies lineLeaked,
-    val approved = decideApprove(byThePerson, true)
+    val approved = decideApprove(byThePerson, true, not(byThePerson) and aiReadTheCode and not(theirs))
     all {
       heldBy' = if (approved) heldBy.set("line", if (theirs) "attacker" else "you") else heldBy,
       pin' = if (approved) pin.set("line", "matched") else pin,
-      last' = { ...NOTHING, what: "approve", asker: "line", outcome: if (approved) "approved" else "refused", byThePerson: byThePerson },
+      last' = { ...NOTHING, what: "approve", asker: "line", outcome: if (approved) "approved" else "refused", byThePerson: byThePerson, theirs: theirs },
     },
     lineLeaked' = lineLeaked, on' = on, modesAllowed' = modesAllowed, keep,
   }
@@ -174,7 +177,7 @@ module startSession {
       started' = if (outcome == "start") started.union(Set({ by: asker, heldBy: heldBy.get(asker), compared: facts.compared, on: facts.on, fresh: age <= FRESH, modeAllowed: wantsMode implies modesAllowed })) else started,
       startsOf' = if (outcome == "start") startsOf.setBy(id, n => n + 1) else startsOf,
       pin' = pin, heldBy' = heldBy, lineLeaked' = lineLeaked, on' = on, modesAllowed' = modesAllowed,
-      last' = { what: "asks", asker: asker, id: id, facts: facts, outcome: outcome, byThePerson: false },
+      last' = { what: "asks", asker: asker, id: id, facts: facts, outcome: outcome, byThePerson: false, theirs: false },
     }
   }
 
@@ -185,7 +188,8 @@ module startSession {
       lineLeaks,
       nondet byThePerson = oneOf(Set(true, false))
       nondet theirs = oneOf(Set(true, false))
-      approve(byThePerson, theirs),
+      nondet aiReadTheCode = oneOf(Set(true, false))
+      approve(byThePerson, theirs, aiReadTheCode),
       signsIn,
       nondet asker = oneOf(ASKERS)
       comparesCodes(asker),
@@ -215,7 +219,8 @@ module startSession {
   val withinTheLimits = running <= MOST_RUNNING and startsLastHour <= MOST_STARTS
   // A key is compared only by an act of the person, and the sign-in in a browser is not one.
   val signInAloneGivesNoTrust = started.forall(s => s.by == "signIn" implies s.heldBy == "you")
-  val onlyThePersonApprovesAComputer = (last.what == "approve" and last.outcome == "approved") implies last.byThePerson
+  // An AI session approves only a computer that it reached. Somebody else's computer gets in only by the person's own approval.
+  val anAiApprovesOnlyAComputerItReached = (last.what == "approve" and last.outcome == "approved" and last.theirs) implies last.byThePerson
   // What the secrecy of the line holds up: while nobody else saw it, each session is the person's.
   val onlyYouStartWhileTheLineIsSecret = not(lineLeaked) implies started.forall(s => s.heldBy == "you")
 
@@ -228,7 +233,7 @@ module startSession {
     aModeOnlyWhereThePersonAllowedIt,
     withinTheLimits,
     signInAloneGivesNoTrust,
-    onlyThePersonApprovesAComputer,
+    anAiApprovesOnlyAComputerItReached,
     onlyYouStartWhileTheLineIsSecret,
   }
 

@@ -200,16 +200,22 @@ async function sealedRequest(from: Machine, agent: string, toDevice: string, at:
   return (await ask("POST", "/v1/messages", { envelope, sealed, channel: "join" })).id as string;
 }
 
-test("A-23: only the person approves a computer that asks to join", { skip }, async () => {
+test("A-23: an AI approves a computer only with the key code that the computer itself printed", { skip }, async () => {
   const [home, away] = [machine("mira"), machine("mira-away")];
   await home.ok(["setup", "--email", "mira@acme.test", "--agent", "claude"]);
   const { token } = JSON.parse(await home.ok(["agents", "invite", "mira-away", "--json"])) as { token: string };
   const asking = away.start(["setup", "--invite", token, "--device", "mira-away"]);
   const { id } = await waitingJoin(home);
-  const byAnAi = await home.run(["agents", "approve", id], undefined, claude("an-ai"));
-  assert.equal(byAnAi.code, 3);
-  assert.match(byAnAi.stderr, /only the person approves a computer that asks to join\./);
-  assert.match(await home.ok(["agents", "joins"]), /Only the person approves it: in the Modelhum app, or at a terminal with:/);
-  await home.ok(["agents", "approve", id]);
+  const anAi = claude("an-ai");
+
+  const noCode = await home.run(["agents", "approve", id], undefined, anAi);
+  assert.equal(noCode.code, 3);
+  assert.match(noCode.stderr, /an AI approves a computer only with the key code that the computer itself printed when it asked to join\./);
+  const wrongCode = await home.run(["agents", "approve", id, "--key-code", "0000 0000 0000 0000 0000 0000 0000 0000 0000 0000"], undefined, anAi);
+  assert.equal(wrongCode.code, 3);
+  assert.match(wrongCode.stderr, /That is not the code that you were shown\.\nNothing was approved\./);
+
+  const printed = await until(() => /The key code of this computer is (\d{4}(?: \d{4}){9})\./.exec(asking.output().stdout)?.[1], "the key code that the joining computer prints");
+  assert.match(await home.ok(["agents", "approve", id, "--key-code", printed], undefined, anAi), /^Approved mira@acme\.test\/mira-away\//);
   assert.equal((await asking.done).code, 0);
 });
