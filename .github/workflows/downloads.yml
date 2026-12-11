@@ -26,7 +26,7 @@ concurrency:
 jobs:
   upload:
     name: Put the release files on R2
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     env:
       WRANGLER_VERSION: 4.160.0
       BUCKET: modelhum-downloads
@@ -35,13 +35,13 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      # The job checks nothing out, so it cannot use .github/actions/own-home, and the runner
-      # keeps its work folder from one job to the next. So the job's home, and the files it
+      # The job checks nothing out, so it cannot use .github/actions/own-home, and a self-hosted
+      # runner keeps its work folder from one job to the next. So the job's home, and the files it
       # downloads, are in the runner's temporary folder, which is empty when a job starts. Files
       # of an earlier release left in the work folder would otherwise go to R2 under this tag.
       - name: Use a home directory of this job's own
         run: mkdir -p "$RUNNER_TEMP/home" && echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
       - name: Fetch gh where the machine has none
