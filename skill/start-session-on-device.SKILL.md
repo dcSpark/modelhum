@@ -80,7 +80,7 @@ With no SSH host, the session starts on this machine. The steps are the same, wi
 - Step 4: the line says that the session starts on this machine.
 - Step 5: leave it out.
 - Step 7: run the same script with `sh -s <<'MODELHUM_LOCAL'` as its first line and `MODELHUM_LOCAL` as its last line.
-- Step 8: read the log with `tail -n 20 <log>`.
+- Step 8: read the log with `tail -n 20 <log>`. When the log says that the program is not signed in, tell the person to run `claude`, `codex login`, or `agy` in a terminal on this machine and sign in.
 - To stop a session that still runs after the channel closed, run `kill <process id>`.
 
 The session there ends when the channel closes. When the person asks to stop it, run `modelhum close-channel <channel-id>`. When it still runs after that, run `ssh -o BatchMode=yes <host> kill <process id>`.
