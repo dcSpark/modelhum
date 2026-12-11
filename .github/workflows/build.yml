@@ -2,7 +2,7 @@ name: Build
 
 # Builds the modelhum client and the Modelhum app for one system or several, tests on each runner
 # what that runner can run, and keeps the client and the packed app as files of the run. CI
-# calls it for every push and pull request that touches the app, and Release calls it for a tag.
+# calls it for a run that is started by hand, and Release calls it for a tag.
 #
 # A target is a system and a processor: darwin-arm64, darwin-x64, linux-x64, linux-arm64,
 # windows-x64, windows-arm64. The caller says which runner builds each, and whether that runner

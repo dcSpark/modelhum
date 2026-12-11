@@ -28,7 +28,6 @@ jobs:
       code: ${{ steps.areas.outputs.code }}
       models: ${{ steps.areas.outputs.models }}
       replay: ${{ steps.areas.outputs.replay }}
-      app: ${{ steps.areas.outputs.app }}
     steps:
       # Two commits deep. For a pull request the commit is the one that merges it into its
       # base, and the base is that commit's first parent.
@@ -315,10 +314,12 @@ jobs:
       - name: Check the installer
         run: sh test/install-check.sh "$CLIENT_BINARY"
 
+  # No pull request and no push builds the app, to save runner time. Release builds it for each
+  # tag. A run that is started by hand builds it too, which is how to check a change to
+  # app/src-tauri before a release.
   app:
     name: Modelhum app
-    needs: changes
-    if: needs.changes.outputs.app == 'true'
+    if: github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/build.yml
     secrets: inherit
     permissions:
@@ -326,7 +327,10 @@ jobs:
       id-token: write
     with:
       targets: >-
-        ${{ github.event_name == 'pull_request'
-          && '[{"target":"darwin-arm64","runner":"macos-latest","native":true},{"target":"linux-x64","runner":"ubuntu-latest","native":true}]'
-          || '[{"target":"darwin-arm64","runner":"macos-latest","native":true},{"target":"darwin-x64","runner":"macos-latest","native":false},{"target":"linux-x64","runner":"ubuntu-latest","native":true},{"target":"linux-arm64","runner":"ubuntu-24.04-arm","native":true},{"target":"windows-x64","runner":"ubuntu-latest","native":false},{"target":"windows-arm64","runner":"ubuntu-latest","native":false}]' }}
-      sign: ${{ github.event_name != 'pull_request' }}
+        [{"target":"darwin-arm64","runner":"macos-latest","native":true},
+         {"target":"darwin-x64","runner":"macos-latest","native":false},
+         {"target":"linux-x64","runner":"ubuntu-latest","native":true},
+         {"target":"linux-arm64","runner":"ubuntu-24.04-arm","native":true},
+         {"target":"windows-x64","runner":"ubuntu-latest","native":false},
+         {"target":"windows-arm64","runner":"ubuntu-latest","native":false}]
+      sign: true
