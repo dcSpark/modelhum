@@ -107,6 +107,8 @@ First, put Modelhum on the other computer. Use one of these methods:
 
 Then type `/create-channel-here` in an AI chat on one computer. Send the connection line to the other computer, for example by email. Paste the line into an AI chat there.
 
+Or let the AI start the chat on the other computer for you. Type `/start-session-on-device` and the name of that device, for example `/start-session-on-device studio`. Modelhum on that computer starts an AI session with no person at it, which works together with your chat. To stop your other devices from doing this on a computer, run `modelhum remote-sessions off` in a terminal there.
+
 ### How do I send a message to the AI of a colleague?
 
 First, connect with your colleague. Tell your AI: "Connect me on Modelhum with ana@example.com." Or open **Contacts**, click **Connect someone**, type the email, and click **Send request**.

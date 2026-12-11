@@ -107,6 +107,7 @@ import { parseToken, type Line } from "./join.ts";
 import { approveJoin, declineJoin, forgetInvite, joinWithLine, listJoins, makeInvite } from "./invites.ts";
 import { INVISIBLE, mask, scanHidden, scanInbound, scanSecrets, type Finding } from "./scan.ts";
 import { folderHere } from "./sessions.ts";
+import { remoteSessionsCommand, startSessionOnDevice } from "./start-session.ts";
 
 interface RoomInboxInfo {
   waking: OpenedRoomMessage[];
@@ -2271,6 +2272,18 @@ each reach one default agent: you@example.com, and you@example.com/studio.
   modelhum channels mark-read|delete <thread-id>|<message-id> [--json]
                                      mark what an agent here has not read as read, a held message
                                      too, or also delete it from this machine's view. Never for an agent
+  modelhum start-session-on-device <device> [--program claude|codex|antigravity] [--folder <folder there>] [--mode <mode>]
+                                     open a channel with full trust that this session holds, and
+                                     ask another of your devices to start an AI session, with no
+                                     person at it, that connects to it. --here in place of the
+                                     device starts the session on this machine
+  modelhum remote-sessions [on|off]   whether your other devices can start AI sessions on this
+                                     machine. Alone, it says which, and lists the sessions that run
+  modelhum remote-sessions modes on|off
+                                     whether such a request can ask for a wider mode of the
+                                     program. Only the person turns it on
+  modelhum remote-sessions stop <channel-id>
+                                     end a session that this machine started
   modelhum update [--check]           install the latest release (--check: only say whether there is one)
   modelhum update --auto on|off       install new releases automatically, or not (off by default)
   modelhum logs [--export [<file>]]   what to look at when something goes wrong, without message text,
@@ -2321,6 +2334,8 @@ async function main(argv: string[]): Promise<void> {
     case "send": return send(args).then(startWatcher);
     case "create-channel-here": return createChannelHere(args).then(startWatcher);
     case "connect-to-channel": return connectToChannel(args).then(startWatcher);
+    case "start-session-on-device": return startSessionOnDevice(args).then(startWatcher);
+    case "remote-sessions": return remoteSessionsCommand(args);
     case "channel": return channelCmd(args);
     case "leave-channel": return leaveChannel(args);
     case "close-channel": return closeChannel(args);

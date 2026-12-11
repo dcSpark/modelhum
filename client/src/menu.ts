@@ -9,6 +9,7 @@ import { listInbox } from "./inbox.ts";
 import { hooksState, watcherState } from "./notices.ts";
 import { pluginReview } from "./plugin.ts";
 import { automaticUpdates } from "./update.ts";
+import { remoteSessions, runningSessions } from "./start-session.ts";
 import { finishApproved, type Waiting } from "./link.ts";
 import { appAtLogin, openApp } from "./startup.ts";
 
@@ -65,6 +66,8 @@ interface Status {
   analytics: { on: boolean; sends: boolean };
   /** The person turned automatic updates on for this computer. */
   autoUpdate: boolean;
+  /** on: the person's other devices can start AI sessions on this computer. modes: they can ask for a wider mode. */
+  remoteSessions: { on: boolean; modes: boolean; running: number };
   rooms?: { id: string; mode: RoomMode; membersCount: number; fullTrust: boolean; closesAt: number | null }[];
 }
 
@@ -96,6 +99,7 @@ async function gather(): Promise<Status> {
     menu: { available: appProgram() !== null, atLogin: opensAtLogin() },
     analytics: { on: analytics !== "off", sends: analytics === "sends" },
     autoUpdate: automaticUpdates(),
+    remoteSessions: { ...remoteSessions(), running: runningSessions().length },
   };
   if (!before) return status;
   const ids = new Map<string, string[]>(Object.entries(watcher.unread));
@@ -252,6 +256,7 @@ export async function status(args: Args): Promise<void> {
   out(`\nNotices in sessions: ${s.hooks.filter((h) => h.present).map((h) => `${h.name} ${h.on ? `on${h.plugin ? ` (plugin ${h.plugin})` : ""}` : "off"}`).join(", ") || "neither Claude Code nor Codex is on this machine"}.`);
   out(`Watcher: ${s.watcher.running ? "running" : "not running"}${s.watcher.service ? ", starts at login" : ""}.`);
   out(`Analytics: ${!s.analytics.on ? "off" : s.analytics.sends ? "on" : "on, but this build of Modelhum sends nothing"}.`);
+  out(`Sessions that your other devices start here: ${!s.remoteSessions.on ? "off" : `on${s.remoteSessions.modes ? ", also in wider modes" : ""}`}${s.remoteSessions.running > 0 ? `, ${s.remoteSessions.running} running` : ""}.`);
   if (s.setUp && reached) out("\nTo change which agent an address reaches, run:\n  modelhum default <address> <agent>");
   if (stored) hintOwnAgent(stored, s.you && s.agents.some((a) => a.here && a.name === s.you) ? s.you : null);
 }

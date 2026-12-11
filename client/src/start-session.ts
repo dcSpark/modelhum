@@ -1,0 +1,445 @@
+// One device of a person asks another of their devices to start an AI session with no person at
+// it, which connects to a channel (rule A-23). The request is an encrypted, signed message between
+// two agents of the person. The watcher on the other device answers it: see answerStartRequests.
+
+import { spawn } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
+import { homedir, platform } from "node:os";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { atTerminal, connectLine, sessionHere, updateEnds } from "./channels.ts";
+import { findCommand } from "./codex.ts";
+import { listInbox } from "./inbox.ts";
+import { currentPins, decided, keysAt, openAndUpdatePins, receivedOf, THREAD_ID, type FullMessage } from "./keys.ts";
+import {
+  api, Exit, EXIT, flag, fullAddress, harness, home, identity, loadStored, logFailure, logsFolder, only, out, plural, PROGRAMS, ready, settle, unmarked, VERSION, whoAmI, withLock, writeAtomic,
+  type AgentView, type Args, type Config,
+} from "./lib.ts";
+import { atOf, keyHash, newId, sealMessage, type Content, type PublicKeys } from "./seal.ts";
+import { folderHere } from "./sessions.ts";
+import { decideOpen, decideSend, emailOf, sameKeys, type Pins } from "./trust.ts";
+
+interface Starter {
+  command: string;
+  modes: readonly string[];
+  /** Whether the program reads its prompt from standard input. If not, the prompt is one of its words. */
+  promptOnStdin: boolean;
+  words(mode: string | null, prompt: string): string[];
+  /** What a session can do with no mode. */
+  can: string;
+}
+
+const STARTERS: Record<string, Starter> = {
+  claude: {
+    command: "claude",
+    modes: ["acceptEdits", "auto", "bypassPermissions"],
+    promptOnStdin: true,
+    words: (mode) => ["-p", ...(mode ? ["--permission-mode", mode] : []), "--allowedTools", "Bash(modelhum *)"],
+    can: "It can read files and run modelhum, and Claude Code refuses the rest.",
+  },
+  codex: {
+    command: "codex",
+    modes: ["danger-full-access"],
+    promptOnStdin: true,
+    // Codex has no smaller choice that lets modelhum reach the relay.
+    words: (mode) => [
+      "exec", "--skip-git-repo-check",
+      ...(mode ? ["--sandbox", mode] : ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "--add-dir", home()]),
+      "-",
+    ],
+    can: "It can read files, change files in its folder, and use the network.",
+  },
+  antigravity: {
+    command: "agy",
+    modes: ["accept-edits", "auto"],
+    promptOnStdin: false,
+    words: (mode, prompt) => ["--settings", '{"permissions":{"allow":["command(modelhum)"]}}', ...(mode ? ["--mode", mode] : []), "-p", prompt],
+    can: "It can run modelhum, and Antigravity's settings on that machine decide the rest.",
+  },
+};
+
+const REQUEST_TITLE = "modelhum start-session";
+const RESULT_TITLE = "modelhum start-session result";
+const REQUEST_FRESH_MS = 5 * 60_000;
+const MOST_RUNNING = 3;
+const MOST_STARTS_AN_HOUR = 10;
+const HOUR = 60 * 60_000;
+const FOLDER_CHARS = 1024;
+
+interface StartRequest {
+  channel: string;
+  program: string;
+  folder: string | null;
+  mode: string | null;
+}
+
+interface Started {
+  channel: string;
+  pid: number;
+  program: string;
+  folder: string;
+  /** The address that asked, or null for a session that this machine started for itself. */
+  from: string | null;
+  at: number;
+}
+
+interface SessionsFile {
+  started: Started[];
+  /** The requests that this machine answered, so that the same one never starts a second session. */
+  answered: { id: string; at: number }[];
+}
+
+const settingFile = () => join(home(), "remote-sessions.json");
+const sessionsFile = () => join(home(), "started-sessions.json");
+
+/** Whether the person's other devices can start sessions here, and whether they can ask for a wider mode. Both stay on this machine. */
+export function remoteSessions(): { on: boolean; modes: boolean } {
+  let raw: Record<string, unknown> = {};
+  try {
+    raw = JSON.parse(readFileSync(settingFile(), "utf8")) as Record<string, unknown>;
+  } catch {
+    // No file yet, or one that cannot be read: the person changed nothing.
+  }
+  return { on: raw.off !== true, modes: raw.modes === true };
+}
+
+function changeSetting(change: (setting: { on: boolean; modes: boolean }) => void): Promise<void> {
+  return withLock(join(home(), "remote-sessions.lock"), () => {
+    const setting = remoteSessions();
+    change(setting);
+    writeAtomic(settingFile(), JSON.stringify({ ...(setting.on ? {} : { off: true }), ...(setting.modes ? { modes: true } : {}) }));
+  }, true);
+}
+
+function readSessions(): SessionsFile {
+  try {
+    const raw = JSON.parse(readFileSync(sessionsFile(), "utf8")) as Partial<SessionsFile>;
+    const started = (Array.isArray(raw.started) ? raw.started : []).filter(
+      (s) => typeof s?.channel === "string" && Number.isInteger(s.pid) && typeof s.program === "string" && typeof s.folder === "string" && (s.from === null || typeof s.from === "string") && typeof s.at === "number",
+    );
+    const answered = (Array.isArray(raw.answered) ? raw.answered : []).filter((a) => typeof a?.id === "string" && typeof a.at === "number");
+    return { started, answered };
+  } catch {
+    return { started: [], answered: [] };
+  }
+}
+
+function changeSessions<T>(change: (file: SessionsFile) => T): Promise<T> {
+  return withLock(join(home(), "started-sessions.lock"), () => {
+    const file = readSessions();
+    const result = change(file);
+    const kept = Date.now() - 24 * HOUR;
+    file.started = file.started.filter((s) => s.at > kept || alive(s.pid));
+    file.answered = file.answered.filter((a) => a.at > kept);
+    writeAtomic(sessionsFile(), JSON.stringify(file));
+    return result;
+  }, true);
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** The sessions that this machine started and that still run. */
+export const runningSessions = (): Started[] => readSessions().started.filter((s) => alive(s.pid));
+
+const promptFor = (line: string, channel: string) =>
+  [
+    "An AI session of the same person started you on this machine through Modelhum. No person reads what you write here.",
+    "Run this line:",
+    `  ${line}`,
+    "Then follow the connect-to-channel skill of Modelhum, with these changes:",
+    "- Do not run modelhum notices on.",
+    `- Listen in the foreground with: modelhum inbox --wait 540 --channel ${channel}`,
+    "  Give that shell command a time limit of 10 minutes. Run it again each time it ends, also when nothing arrived.",
+    "- Do not end your turn while the channel is open. Send what you find, and each question, on the channel.",
+    "- When this program refuses a tool, say so on the channel and go on.",
+    "",
+  ].join("\n");
+
+class NotStarted extends Error {}
+
+const logOf = (channel: string) => join(logsFolder(), `session-${channel}.log`);
+
+/** Starts the program with no person at it, to connect to the channel of `opener`. Throws NotStarted with a line for the person. */
+async function startHere(request: StartRequest, opener: string, from: string | null): Promise<Started> {
+  const starter = STARTERS[request.program];
+  if (!starter) throw new NotStarted(`Modelhum cannot start ${request.program}.\nIt starts ${Object.keys(STARTERS).map((p) => PROGRAMS[p] ?? p).join(", ")}.`);
+  // A .cmd, as npm installs on Windows, runs only through cmd, and a detached cmd gets a window.
+  if (platform() === "win32") throw new NotStarted("Modelhum cannot start a session on Windows yet.");
+  if (request.mode !== null && !starter.modes.includes(request.mode)) {
+    throw new NotStarted(`${PROGRAMS[request.program]} has no mode ${request.mode}.\nIts modes are: ${starter.modes.join(", ")}.`);
+  }
+  const folder = request.folder ?? homedir();
+  if (!isAbsolute(folder) || !existsSync(folder) || !statSync(folder).isDirectory()) throw new NotStarted(`this machine has no folder ${folder}.`);
+  const command = await findCommand(starter.command);
+  if (!command) throw new NotStarted(`this machine has no ${starter.command} command, which starts ${PROGRAMS[request.program]}.`);
+
+  const prompt = promptFor(connectLine(opener, request.channel, { fullTrust: true }), request.channel);
+  mkdirSync(logsFolder(), { recursive: true, mode: 0o700 });
+  const promptFile = join(logsFolder(), `session-${request.channel}.prompt`);
+  writeAtomic(promptFile, prompt);
+  const input = starter.promptOnStdin ? openSync(promptFile, "r") : null;
+  const output = openSync(logOf(request.channel), "a", 0o600);
+  try {
+    const child = spawn(command, starter.words(request.mode, prompt), {
+      cwd: folder,
+      detached: true,
+      stdio: [input ?? "ignore", output, output],
+      // The session acts as this machine's agent for the program, not as the program that asked.
+      env: { ...unmarked(), MODELHUM_HARNESS: request.program, PATH: [join(home(), "bin"), dirname(command), process.env.PATH ?? ""].join(delimiter) },
+    });
+    const pid = await new Promise<number>((resolve, reject) => {
+      child.once("spawn", () => resolve(child.pid!));
+      child.once("error", (e) => reject(new NotStarted(`${starter.command} did not start: ${e.message}`)));
+    });
+    child.unref();
+    const started: Started = { channel: request.channel, pid, program: request.program, folder, from, at: Date.now() };
+    await changeSessions((file) => void file.started.push(started));
+    return started;
+  } finally {
+    if (input !== null) closeSync(input);
+    closeSync(output);
+  }
+}
+
+function requestOf(content: Content): StartRequest | null {
+  if (content.title !== REQUEST_TITLE) return null;
+  let raw: Record<string, unknown>;
+  try {
+    raw = JSON.parse(content.body) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  const text = (value: unknown, most: number) => value === null || (typeof value === "string" && value.length > 0 && value.length <= most);
+  if (raw?.v !== 1 || typeof raw.channel !== "string" || !THREAD_ID.test(raw.channel) || typeof raw.program !== "string" || raw.program.length > 40 || !text(raw.folder, FOLDER_CHARS) || !text(raw.mode, 40)) return null;
+  return { channel: raw.channel, program: raw.program, folder: raw.folder as string | null, mode: raw.mode as string | null };
+}
+
+async function sendSealed(config: Config, to: string, box: string, content: Content, route: { thread: string; re: string | null; channel: "join" | "resume" }): Promise<string> {
+  const envelope = { id: newId("msg"), thread: route.thread, from: (await whoAmI(config)).address, to, toBox: keyHash(box), re: route.re, at: atOf(Date.now()) };
+  await api(config.relay, "POST", "/v1/messages", { token: config.token, body: { envelope, sealed: sealMessage(content, envelope, config.keys, box, VERSION), channel: route.channel } });
+  return envelope.id;
+}
+
+const isMatched = (pins: Pins, email: string, keys: PublicKeys) => pins.some((pin) => pin.email === email && pin.comparison === "matched" && sameKeys(pin.keys, keys));
+
+const howToVerify = (address: string) => `To compare its key code and remember its keys, run on this machine:\n  modelhum contacts verify ${address}`;
+
+/**
+ * The watcher's answer to the new messages of one of this machine's agents: it starts a session
+ * for each request to start one that an agent of the same person on another device signed with
+ * keys that this machine remembers as compared. It returns the ids that were such requests, which
+ * are no news for the person. While the setting is off, it opens no message.
+ */
+export async function answerStartRequests(agent: string, fresh: { id: string; from: string }[]): Promise<Set<string>> {
+  const requests = new Set<string>();
+  const setting = remoteSessions();
+  const machine = setting.on ? await settle() : null;
+  if (!machine?.agents[agent]) return requests;
+  const config = identity(machine, agent);
+  const own = fresh.filter((item) => emailOf(item.from).toLowerCase() === machine.email.toLowerCase() && item.from.split("/")[1] !== machine.device);
+  for (const item of own) {
+    try {
+      const m = await api<FullMessage>(config.relay, "GET", `/v1/messages/${encodeURIComponent(item.id)}`, { token: config.token });
+      const pins = currentPins();
+      // The pins stay as they are: a key that this machine never compared starts nothing, and a message that is no request is for a session to open.
+      const opened = decideOpen(pins, { address: fullAddress(config), keys: config.keys }, receivedOf(m, item.id), { plainAllowed: false });
+      if (opened.do !== "show" || opened.signedBy === "this agent") continue;
+      const request = requestOf(opened.content);
+      if (!request) continue;
+      requests.add(item.id);
+      const from = opened.envelope.from;
+      const verified = isMatched(pins, emailOf(from), opened.signer);
+      // The refusal names modelhum contacts verify, which compares the keys that this machine remembers.
+      if (!verified) await openAndUpdatePins(config, m, item.id);
+      const refusal = await startFor(request, { id: item.id, from, at: Date.parse(opened.envelope.at) }, setting.modes, verified);
+      if (refusal !== null) {
+        await sendSealed(config, from, opened.signer.box, { title: RESULT_TITLE, body: JSON.stringify({ v: 1, channel: request.channel, refused: refusal }) }, { thread: opened.envelope.thread, re: item.id, channel: "resume" });
+      }
+      await api(config.relay, "POST", `/v1/messages/${encodeURIComponent(item.id)}/read`, { token: config.token });
+    } catch (e) {
+      logFailure("answer a request to start a session", 0, e);
+    }
+  }
+  return requests;
+}
+
+/** Starts the session that a request asks for, or gives the reason why not as lines for the person at the other device. */
+async function startFor(request: StartRequest, asked: { id: string; from: string; at: number }, modes: boolean, verified: boolean): Promise<string | null> {
+  if (!verified) return `this machine has not compared the keys of ${asked.from}, so it starts nothing for it.\n${howToVerify(asked.from)}`;
+  if (!Number.isFinite(asked.at) || Math.abs(Date.now() - asked.at) > REQUEST_FRESH_MS) return "the request is older than 5 minutes.";
+  if (request.mode !== null && !modes) {
+    return `this machine starts no session in the mode ${request.mode} for another device.\nTo allow modes, the person runs at a terminal on this machine:\n  modelhum remote-sessions modes on`;
+  }
+  const taken = await changeSessions((file) => {
+    if (file.answered.some((a) => a.id === asked.id)) return "this machine answered the request before.";
+    if (file.started.filter((s) => alive(s.pid)).length >= MOST_RUNNING) return `this machine already runs ${MOST_RUNNING} sessions that other devices started.\nClose a channel to end one.`;
+    if (file.started.filter((s) => s.at > Date.now() - HOUR).length >= MOST_STARTS_AN_HOUR) return `this machine started ${MOST_STARTS_AN_HOUR} sessions in the last hour, which is the most.`;
+    file.answered.push({ id: asked.id, at: Date.now() });
+    return null;
+  });
+  if (taken !== null) return taken;
+  try {
+    await startHere(request, asked.from, asked.from);
+    return null;
+  } catch (e) {
+    if (e instanceof NotStarted) return e.message;
+    throw e;
+  }
+}
+
+const USAGE =
+  "usage: modelhum start-session-on-device <device> [--program claude|codex|antigravity] [--folder <folder there>] [--mode <mode>] [--wait <seconds>]\n" +
+  "       modelhum start-session-on-device --here [--program claude|codex|antigravity] [--folder <folder>] [--mode <mode>]";
+
+/** modelhum start-session-on-device: opens a channel with full trust that this session holds, and starts a session that connects to it. */
+export async function startSessionOnDevice(args: Args): Promise<void> {
+  only(args, ["here", "program", "folder", "mode", "wait"]);
+  const here = flag(args, "here") === "true";
+  const device = args.positional[0];
+  if (args.positional.length !== (here ? 0 : 1)) throw new Exit(EXIT.usage, USAGE);
+  if (atTerminal()) {
+    throw new Exit(EXIT.refused, "the channel that modelhum start-session-on-device opens is held by the AI session that runs it, and this command runs in none.\nAsk the AI to run /start-session-on-device in the session that is to talk with the new one.");
+  }
+  const program = flag(args, "program") ?? (harness() !== null && STARTERS[harness()!] ? harness()! : "claude");
+  const starter = STARTERS[program];
+  if (!starter) throw new Exit(EXIT.usage, `--program takes one of: ${Object.keys(STARTERS).join(", ")}`);
+  const mode = flag(args, "mode") ?? null;
+  if (mode !== null && !starter.modes.includes(mode)) throw new Exit(EXIT.usage, `${PROGRAMS[program]} has no mode ${mode}.\nIts modes are: ${starter.modes.join(", ")}.`);
+  const waitRaw = flag(args, "wait");
+  const wait = waitRaw === undefined ? 120 : Number(waitRaw);
+  if (!Number.isInteger(wait) || wait < 0 || wait > 3600) throw new Exit(EXIT.usage, "--wait takes a number of seconds from 0 to 3600");
+  const folder = flag(args, "folder") ?? null;
+  if (folder !== null && (folder.length > FOLDER_CHARS || !isAbsolute(folder))) throw new Exit(EXIT.usage, "--folder takes the full path of a folder");
+
+  const config = await ready();
+  const me = await whoAmI(config);
+  if (!here && device === me.device) throw new Exit(EXIT.usage, `${device} is this machine.\n\nTo start the session here, run:\n  modelhum start-session-on-device --here`);
+  const target = here ? null : await targetOn(config, me.agents, device!, program);
+
+  const channel = newId("thr");
+  const request: StartRequest = { channel, program, folder: here ? (folder ?? folderHere() ?? null) : folder, mode };
+  await updateEnds((ends) => void ends.push({ channel, owner: config.keys.sign.public, session: sessionHere(), folder: folderHere(), peer: null, trust: "full", last: null, lastAt: 0, at: Date.now(), sent: [], role: "opened" }));
+  const forget = () => updateEnds((ends) => void ends.splice(0, ends.length, ...ends.filter((end) => end.channel !== channel)));
+  const listen = `To wait for its first message, run:\n  modelhum inbox --wait 120 --channel ${channel}`;
+
+  if (target === null) {
+    let started: Started;
+    try {
+      started = await startHere(request, me.address, null);
+    } catch (e) {
+      await forget();
+      if (e instanceof NotStarted) throw new Exit(EXIT.refused, `${e.message}\nNo session started, and no channel is open.`);
+      throw e;
+    }
+    out(`Started ${PROGRAMS[program]} on this machine, with no person at it, in ${started.folder}.\n${starter.can}`);
+    out(`It connects to the channel ${channel}, which has full trust and which this session holds.\nIts process is ${started.pid}, and its log is ${logOf(channel)}.\n`);
+    out(`${listen}\nIf nothing arrives, read the log. When it says that the program is not signed in, tell the person to sign in to it at a terminal on this machine.`);
+    return;
+  }
+
+  let asked: string;
+  try {
+    asked = await sendSealed(config, target.address, target.box, { title: REQUEST_TITLE, body: JSON.stringify({ v: 1, ...request }) }, { thread: newId("thr"), re: null, channel: "join" });
+  } catch (e) {
+    await forget();
+    throw e;
+  }
+  out(`Asked ${target.address} to start ${PROGRAMS[program]} on ${device}, with no person at it${folder ? `, in ${folder}` : ""}.\n${starter.can}`);
+  out(`It connects to the channel ${channel}, which has full trust and which this session holds.\n`);
+
+  const until = Date.now() + wait * 1000;
+  for (;;) {
+    const listing = await listInbox(config.relay, config.token);
+    if (listing.messages.some((m) => m.thread === channel)) {
+      out(`The session on ${device} connected.\n\nTo read its first message, run:\n  modelhum inbox --channel ${channel}`);
+      return;
+    }
+    const result = listing.messages.find((m) => m.re === asked);
+    if (result) {
+      const refused = await refusalIn(config, result.id);
+      await forget();
+      throw new Exit(EXIT.refused, `${device} did not start the session:\n${refused}\n\nNo channel is open.`);
+    }
+    if (Date.now() >= until) break;
+    await new Promise((resolve) => setTimeout(resolve, Math.min(1500, Math.max(0, until - Date.now()))));
+  }
+  out(`${device} did not answer in ${plural(wait, "second")}.\nIt answers when Modelhum's watcher runs there, with a version that starts sessions, and when the person did not turn this off there.\nThe channel stays open.\n`);
+  out(`${listen}\nTo look at that machine, the person runs there:\n  modelhum status`);
+}
+
+/** The agent on the device that the request goes to: one whose keys this machine compared, and the program's own if it is one of them. */
+async function targetOn(config: Config, agents: AgentView[], device: string, program: string): Promise<{ address: string; box: string }> {
+  const there = agents.filter((a) => a.device === device && !a.old);
+  if (there.length === 0) {
+    const devices = [...new Set(agents.map((a) => a.device))].filter((d) => d !== config.device);
+    throw new Exit(
+      EXIT.refused,
+      `${config.email} has no device named ${device}.\n${devices.length > 0 ? `The other devices are:\n${devices.map((d) => `  ${d}`).join("\n")}` : "This machine is the only device."}\n\nTo add a computer, run:\n  modelhum agents invite`,
+    );
+  }
+  const ordered = [...there.filter((a) => a.agent === program), ...there.filter((a) => a.agent !== program)];
+  for (const agent of ordered) {
+    const answer = await keysAt(config, agent.address);
+    const decision = await decided(config, (pins, incumbent) => decideSend(pins, agent.address, answer, { newAgent: false, incumbent }));
+    if (decision.do === "send" && isMatched(currentPins(), emailOf(decision.to), decision.keys)) return { address: decision.to, box: decision.keys.box };
+  }
+  throw new Exit(EXIT.refused, `this machine has not compared the keys of an agent on ${device}, so it asks nothing of it.\n${howToVerify(ordered[0]!.address)}`);
+}
+
+async function refusalIn(config: Config, id: string): Promise<string> {
+  const m = await api<FullMessage>(config.relay, "GET", `/v1/messages/${encodeURIComponent(id)}`, { token: config.token });
+  const opened = await openAndUpdatePins(config, m, id);
+  await api(config.relay, "POST", `/v1/messages/${encodeURIComponent(id)}/read`, { token: config.token });
+  if (opened.do !== "show" || opened.content.title !== RESULT_TITLE) return "its answer cannot be read on this machine.";
+  try {
+    const refused = (JSON.parse(opened.content.body) as { refused?: unknown }).refused;
+    return typeof refused === "string" ? refused.slice(0, 2000) : "it gave no reason.";
+  } catch {
+    return "it gave no reason.";
+  }
+}
+
+/** modelhum remote-sessions: whether other devices of the person can start sessions here, and the sessions that run. */
+export async function remoteSessionsCommand(args: Args): Promise<void> {
+  only(args, []);
+  const usage = "usage: modelhum remote-sessions [on|off]\n       modelhum remote-sessions modes on|off\n       modelhum remote-sessions stop <channel-id>";
+  const [first, second, ...rest] = args.positional;
+  if (rest.length > 0) throw new Exit(EXIT.usage, usage);
+  if (first === "stop") {
+    const session = readSessions().started.find((s) => s.channel === second);
+    if (!session || !alive(session.pid)) throw new Exit(EXIT.refused, `this machine runs no session that it started for the channel ${second ?? ""}.\n\nTo list them, run:\n  modelhum remote-sessions`);
+    process.kill(session.pid, "SIGTERM");
+    return out(`Stopped the ${PROGRAMS[session.program] ?? session.program} session of the channel ${session.channel} (process ${session.pid}).`);
+  }
+  if (first === "modes") {
+    if (second !== "on" && second !== "off") throw new Exit(EXIT.usage, usage);
+    if (second === "on" && !atTerminal()) {
+      throw new Exit(EXIT.refused, "only the person can let other devices start sessions here in a wider mode.\nA session in such a mode can change files and run commands with no person at it.\n\nTell the person to run this at a terminal:\n  modelhum remote-sessions modes on");
+    }
+    await changeSetting((setting) => void (setting.modes = second === "on"));
+  } else if (first === "on" || first === "off") {
+    if (second !== undefined) throw new Exit(EXIT.usage, usage);
+    await changeSetting((setting) => void (setting.on = first === "on"));
+  } else if (first !== undefined) throw new Exit(EXIT.usage, usage);
+
+  const setting = remoteSessions();
+  const stored = loadStored();
+  out(setting.on ? `Your other devices can start AI sessions on this machine${stored?.device ? `, ${stored.device}` : ""}.` : "Your other devices cannot start AI sessions on this machine.");
+  if (setting.on) {
+    out("Modelhum's watcher starts one when an agent of yours on another device asks, with keys that this machine compared.");
+    out(setting.modes ? "A request can ask for a wider mode of the program." : "A request that asks for a wider mode of the program is refused.");
+  }
+  const running = runningSessions();
+  if (running.length > 0) {
+    out(`\n${plural(running.length, "session")} that this machine started:`);
+    for (const s of running) out(`  ${s.channel}  ${PROGRAMS[s.program] ?? s.program}  process ${s.pid}  in ${s.folder}${s.from ? `  for ${s.from}` : ""}`);
+    out("\nTo end one, close its channel, or run:\n  modelhum remote-sessions stop <channel-id>");
+  }
+  out(`\nTo turn this ${setting.on ? "off" : "on"}, run:\n  modelhum remote-sessions ${setting.on ? "off" : "on"}`);
+}

@@ -214,6 +214,8 @@ export async function approveJoin(machine: Machine, asking: Config, id: string, 
   await forgetInvite(join.invite);
   await noteAnswered(id);
   const answer = await api<{ address: string }>(maker.relay, "POST", "/v1/joins/approve", { token: maker.token, body: { id, statement, signature } });
+  // The computer proved that it holds the line that this machine made, so its keys are the person's (rule A-23).
+  await updatePins((pins) => pinsOf(pins, machine.email, [{ address: answer.address, sign: join.keys.sign, box: join.keys.box }]));
   return answer.address;
 }
 
