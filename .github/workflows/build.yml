@@ -134,7 +134,7 @@ jobs:
           fi
           if [ -n "${DEVELOPER_DIR:-}" ]; then echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"; fi
           xcodebuild -version
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
       # A self-hosted Linux runner can share its machine, and its home directory, with a person
@@ -144,12 +144,12 @@ jobs:
       - name: Use a home directory of this job's own
         if: "!startsWith(matrix.target, 'darwin-')"
         run: mkdir -p "$RUNNER_TEMP/home" && echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
       # setup-bun installs into ~/.bun. On a self-hosted Mac that would be the bun of the person
       # who uses it, so this step alone gets a home of its own.
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
         env:
@@ -235,14 +235,14 @@ jobs:
       - name: Sign in to Google Cloud, which holds the Windows signing key
         id: google
         if: env.WINDOWS_SIGNING == 'yes'
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
           workload_identity_provider: projects/511721742630/locations/global/workloadIdentityPools/github/providers/shinkai-apps
           service_account: github-ksm-ev-code-signing@shinkai-412316.iam.gserviceaccount.com
           token_format: access_token
           create_credentials_file: false
           export_environment_variables: false
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         if: env.WINDOWS_SIGNING == 'yes'
         with:
           distribution: temurin
@@ -320,7 +320,7 @@ jobs:
             # In the build container, which has zip, as a runner need not.
             windows-*) MODELHUM_BUILD_CACHE=modelhum-build-cache sh app/build/container.sh --run sh -c "cd dist && zip -q -X \"$APP_FILE\" Modelhum.exe" ;;
           esac
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: modelhum-${{ matrix.target }}
           # The client, and the app as its system's installer takes it.

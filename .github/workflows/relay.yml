@@ -38,9 +38,9 @@ jobs:
       WRANGLER_VERSION: 4.160.0
       WRANGLER_SEND_METRICS: "false"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/own-home
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
       - name: Install the npm packages
@@ -119,7 +119,7 @@ jobs:
     env:
       PLATFORM: linux/amd64
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # The sign-in to the registry below goes to a settings folder of this job's own. In the
@@ -159,7 +159,7 @@ jobs:
           curl -fsS "$url/download/v1.0.0/install.sh" -o "$RUNNER_TEMP/image-release-install.sh"
           cmp install.sh "$RUNNER_TEMP/image-release-install.sh"
 
-      - uses: docker/login-action@v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: github.event_name != 'pull_request'
         with:
           registry: ghcr.io
@@ -167,13 +167,13 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: meta
         if: github.event_name != 'pull_request'
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ github.repository }}-relay
           tags: |
             type=raw,value=latest
             type=sha,format=long
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         if: github.event_name != 'pull_request'
         with:
           context: .
