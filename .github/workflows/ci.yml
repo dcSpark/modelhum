@@ -146,8 +146,8 @@ jobs:
       fail-fast: false
       matrix:
         # addresses has the rules in spec/addresses.md, keys and joining those in
-        # spec/privacy.md, and channels rule A-21.
-        model: [addresses, keys, channels, joining]
+        # spec/privacy.md, channels rule A-21, and start-session rule A-23.
+        model: [addresses, keys, channels, joining, start-session]
     env:
       QUINT: npx --yes @informalsystems/quint@0.33.1
     steps:
@@ -209,6 +209,20 @@ jobs:
               exit 1 ;;
           esac
 
+      # A line that somebody else saw, and that the person approves, starts sessions for them.
+      # The model must keep showing that, the same way.
+      - name: Check that the model still finds the line that somebody else saw
+        if: matrix.model == 'start-session'
+        run: |
+          out=$($QUINT run spec/start-session.qnt --invariant=onlyYouEverStart 2>&1) || true
+          case "$out" in
+            *"Invariant violated"*) ;;
+            *)
+              printf '%s\n' "$out" | tail -n 20
+              echo "::error::The model no longer finds the line that somebody else saw, which rule A-23 describes."
+              exit 1 ;;
+          esac
+
   model-random:
     name: Random histories of a model
     runs-on: ubuntu-latest
@@ -238,7 +252,7 @@ jobs:
       fail-fast: false
       matrix:
         # The step below says what each one runs.
-        model: [addresses, keys, joining, "channels, 1 of 3", "channels, 2 of 3", "channels, 3 of 3"]
+        model: [addresses, keys, joining, start-session, "channels, 1 of 3", "channels, 2 of 3", "channels, 3 of 3"]
     env:
       QUINT: npx --yes @informalsystems/quint@0.33.1
     steps:
@@ -271,6 +285,8 @@ jobs:
             # random ones are enough. Each history runs the client some 20 times, which is slow,
             # so three jobs run 34 each. Each job draws its own seed, so they are not the same 34.
             channels*) file=test/channels-replay.test.ts; histories=34 ;;
+            # Against the watcher's decision to start a session.
+            start-session) file=test/start-session-replay.test.ts; histories=20000 ;;
             *) echo "::error::No histories to run for the model $MODEL."; exit 1 ;;
           esac
           MODELHUM_MODEL_HISTORIES=$histories node --test --test-reporter=spec "$file"

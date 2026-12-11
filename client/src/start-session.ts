@@ -252,14 +252,24 @@ export async function answerStartRequests(agent: string, fresh: { id: string; fr
       if (opened.do !== "show" || opened.signedBy === "this agent") continue;
       const request = requestOf(opened.content);
       if (!request) continue;
-      requests.add(item.id);
       const from = opened.envelope.from;
-      const verified = isMatched(pins, emailOf(from), opened.signer);
+      const compared = isMatched(pins, emailOf(from), opened.signer);
       // The refusal names modelhum contacts verify, which compares the keys that this machine remembers.
-      if (!verified) await openAndUpdatePins(config, m, item.id);
-      const refusal = await startFor(request, { id: item.id, from, at: Date.parse(opened.envelope.at) }, setting.modes, verified);
-      if (refusal !== null) {
-        await sendSealed(config, from, opened.signer.box, { title: RESULT_TITLE, body: JSON.stringify({ v: 1, channel: request.channel, refused: refusal }) }, { thread: opened.envelope.thread, re: item.id, channel: "resume" });
+      if (!compared) await openAndUpdatePins(config, m, item.id);
+      const result = await startFor(request, {
+        id: item.id,
+        from,
+        at: Date.parse(opened.envelope.at),
+        on: setting.on,
+        modesAllowed: setting.modes,
+        samePerson: emailOf(from).toLowerCase() === machine.email.toLowerCase(),
+        otherDevice: from.split("/")[1] !== machine.device,
+        compared,
+      });
+      if ("ignored" in result) continue;
+      requests.add(item.id);
+      if (result.refused !== null) {
+        await sendSealed(config, from, opened.signer.box, { title: RESULT_TITLE, body: JSON.stringify({ v: 1, channel: request.channel, refused: result.refused }) }, { thread: opened.envelope.thread, re: item.id, channel: "resume" });
       }
       await api(config.relay, "POST", `/v1/messages/${encodeURIComponent(item.id)}/read`, { token: config.token });
     } catch (e) {
@@ -269,26 +279,74 @@ export async function answerStartRequests(agent: string, fresh: { id: string; fr
   return requests;
 }
 
+export interface StartFacts {
+  /** The person did not turn remote sessions off on this machine. */
+  on: boolean;
+  /** The person allowed wider modes on this machine. */
+  modesAllowed: boolean;
+  /** The signed sender has the person's own email. */
+  samePerson: boolean;
+  /** The signed sender is on another device than this one. */
+  otherDevice: boolean;
+  /** This machine remembers the signer's keys as compared. */
+  compared: boolean;
+  /** How far the signed time is from now. */
+  ageMs: number;
+  wantsMode: boolean;
+  /** This machine answered the request before. */
+  answered: boolean;
+  running: number;
+  startsLastHour: number;
+}
+
+export type StartRefusal = "not compared" | "old" | "mode" | "answered" | "too many running" | "too many starts";
+export type StartDecision = { do: "start" } | { do: "ignore" } | { do: "refuse"; why: StartRefusal };
+
+/** Whether the watcher starts a session for a request (rule A-23). spec/start-session.qnt has the same definition, and test/start-session-replay.test.ts holds the two together. */
+export function decideStart(f: StartFacts): StartDecision {
+  if (!f.on || !f.samePerson || !f.otherDevice) return { do: "ignore" };
+  if (!f.compared) return { do: "refuse", why: "not compared" };
+  if (!(f.ageMs <= REQUEST_FRESH_MS)) return { do: "refuse", why: "old" };
+  if (f.wantsMode && !f.modesAllowed) return { do: "refuse", why: "mode" };
+  if (f.answered) return { do: "refuse", why: "answered" };
+  if (f.running >= MOST_RUNNING) return { do: "refuse", why: "too many running" };
+  if (f.startsLastHour >= MOST_STARTS_AN_HOUR) return { do: "refuse", why: "too many starts" };
+  return { do: "start" };
+}
+
+const refusalLines = (why: StartRefusal, request: StartRequest, from: string): string =>
+  ({
+    "not compared": `this machine has not compared the keys of ${from}, so it starts nothing for it.\n${howToVerify(from)}`,
+    old: "the request is older than 5 minutes.",
+    mode: `this machine starts no session in the mode ${request.mode} for another device.\nTo allow modes, the person runs at a terminal on this machine:\n  modelhum remote-sessions modes on`,
+    answered: "this machine answered the request before.",
+    "too many running": `this machine already runs ${MOST_RUNNING} sessions that other devices started.\nClose a channel to end one.`,
+    "too many starts": `this machine started ${MOST_STARTS_AN_HOUR} sessions in the last hour, which is the most.`,
+  })[why];
+
+type Asked = { id: string; from: string; at: number } & Pick<StartFacts, "on" | "modesAllowed" | "samePerson" | "otherDevice" | "compared">;
+
 /** Starts the session that a request asks for, or gives the reason why not as lines for the person at the other device. */
-async function startFor(request: StartRequest, asked: { id: string; from: string; at: number }, modes: boolean, verified: boolean): Promise<string | null> {
-  if (!verified) return `this machine has not compared the keys of ${asked.from}, so it starts nothing for it.\n${howToVerify(asked.from)}`;
-  if (!Number.isFinite(asked.at) || Math.abs(Date.now() - asked.at) > REQUEST_FRESH_MS) return "the request is older than 5 minutes.";
-  if (request.mode !== null && !modes) {
-    return `this machine starts no session in the mode ${request.mode} for another device.\nTo allow modes, the person runs at a terminal on this machine:\n  modelhum remote-sessions modes on`;
-  }
-  const taken = await changeSessions((file) => {
-    if (file.answered.some((a) => a.id === asked.id)) return "this machine answered the request before.";
-    if (file.started.filter((s) => alive(s.pid)).length >= MOST_RUNNING) return `this machine already runs ${MOST_RUNNING} sessions that other devices started.\nClose a channel to end one.`;
-    if (file.started.filter((s) => s.at > Date.now() - HOUR).length >= MOST_STARTS_AN_HOUR) return `this machine started ${MOST_STARTS_AN_HOUR} sessions in the last hour, which is the most.`;
-    file.answered.push({ id: asked.id, at: Date.now() });
-    return null;
+async function startFor(request: StartRequest, asked: Asked): Promise<{ ignored: true } | { refused: string | null }> {
+  const decision = await changeSessions((file) => {
+    const made = decideStart({
+      ...asked,
+      ageMs: Number.isFinite(asked.at) ? Math.abs(Date.now() - asked.at) : Infinity,
+      wantsMode: request.mode !== null,
+      answered: file.answered.some((a) => a.id === asked.id),
+      running: file.started.filter((s) => alive(s.pid)).length,
+      startsLastHour: file.started.filter((s) => s.at > Date.now() - HOUR).length,
+    });
+    if (made.do === "start") file.answered.push({ id: asked.id, at: Date.now() });
+    return made;
   });
-  if (taken !== null) return taken;
+  if (decision.do === "ignore") return { ignored: true };
+  if (decision.do === "refuse") return { refused: refusalLines(decision.why, request, asked.from) };
   try {
     await startHere(request, asked.from, asked.from);
-    return null;
+    return { refused: null };
   } catch (e) {
-    if (e instanceof NotStarted) return e.message;
+    if (e instanceof NotStarted) return { refused: e.message };
     throw e;
   }
 }
