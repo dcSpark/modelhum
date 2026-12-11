@@ -285,8 +285,9 @@ jobs:
             # random ones are enough. Each history runs the client some 20 times, which is slow,
             # so three jobs run 34 each. Each job draws its own seed, so they are not the same 34.
             channels*) file=test/channels-replay.test.ts; histories=34 ;;
-            # Against the watcher's decision to start a session.
-            start-session) file=test/start-session-replay.test.ts; histories=20000 ;;
+            # Against the watcher's decision to start a session. Quint keeps each history of 12
+            # steps in memory until it writes them, and 20000 of them do not fit.
+            start-session) file=test/start-session-replay.test.ts; histories=5000 ;;
             *) echo "::error::No histories to run for the model $MODEL."; exit 1 ;;
           esac
           MODELHUM_MODEL_HISTORIES=$histories node --test --test-reporter=spec "$file"
