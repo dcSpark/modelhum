@@ -23,17 +23,15 @@ jobs:
   # that is started by hand runs them all.
   changes:
     name: What changed
-    runs-on: [self-hosted, linux]
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.areas.outputs.code }}
       models: ${{ steps.areas.outputs.models }}
       replay: ${{ steps.areas.outputs.replay }}
-      app: ${{ steps.areas.outputs.app }}
     steps:
       # Two commits deep. For a pull request the commit is the one that merges it into its
       # base, and the base is that commit's first parent.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
       - name: Say which jobs this change needs
@@ -70,13 +68,13 @@ jobs:
 
   typecheck:
     name: Typecheck
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     needs: changes
     if: needs.changes.outputs.code == 'true'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/own-home
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm
@@ -97,7 +95,7 @@ jobs:
   # by its matrix values itself: Tests (1), Tests (2), Tests (3). The jobs below do the same.
   test:
     name: Tests
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     needs: changes
     if: needs.changes.outputs.code == 'true'
     strategy:
@@ -105,9 +103,9 @@ jobs:
       matrix:
         part: [1, 2, 3]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/own-home
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm
@@ -119,7 +117,7 @@ jobs:
       - uses: ./.github/actions/chrome
       # test/app.test.ts runs the app's own code, and draws its window in headless Chrome, which
       # needs the window built.
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
       - name: Build the app's window
@@ -132,7 +130,7 @@ jobs:
           MODELHUM_SCREENSHOTS: ${{ runner.temp }}/screenshots
       # The app's window at each step of the onboarding on a fresh computer, from the job that ran
       # the app's tests, for a person to review.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: screenshots-app-${{ matrix.part }}
@@ -141,7 +139,7 @@ jobs:
 
   model:
     name: Every history of a model
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     needs: changes
     if: needs.changes.outputs.models == 'true'
     strategy:
@@ -153,9 +151,9 @@ jobs:
     env:
       QUINT: npx --yes @informalsystems/quint@0.33.1
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/own-home
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
       # The mark's name: the model's text, and the Quint that checks it. A change to how the
@@ -165,17 +163,17 @@ jobs:
         run: echo "key=model-checked-1-${{ matrix.model }}-${{ hashFiles(format('spec/{0}.qnt', matrix.model)) }}-$(printf '%s' "$QUINT" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
       - name: Look for the mark of a check of this text
         id: mark
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .model-checked
           key: ${{ steps.name.outputs.key }}
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         if: steps.mark.outputs.cache-hit != 'true'
         with:
           distribution: temurin
           java-version: 21
       # The checker starts a server, by default on port 8822, and uses one that already answers
-      # there. The models are checked at once on one machine, so each takes a port that is free.
+      # there. The models can be checked at once on one machine, so each takes a port that is free.
       - name: Check every history of the model
         if: steps.mark.outputs.cache-hit != 'true'
         run: |
@@ -213,7 +211,7 @@ jobs:
 
   model-random:
     name: Random histories of a model
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     needs: changes
     if: needs.changes.outputs.models == 'true'
     strategy:
@@ -223,9 +221,9 @@ jobs:
     env:
       QUINT: npx --yes @informalsystems/quint@0.33.1
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/own-home
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
       - name: Check random histories of 12 steps
@@ -233,7 +231,7 @@ jobs:
 
   model-replay:
     name: A model's histories against the code
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     needs: changes
     if: needs.changes.outputs.replay == 'true'
     strategy:
@@ -244,9 +242,9 @@ jobs:
     env:
       QUINT: npx --yes @informalsystems/quint@0.33.1
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/own-home
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm
@@ -279,16 +277,16 @@ jobs:
 
   client:
     name: Client binary
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     needs: changes
     if: needs.changes.outputs.code == 'true'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/own-home
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
       # A version as a release has, so that these tests see the binary as the release's tests do.
@@ -307,7 +305,7 @@ jobs:
         env:
           MODELHUM_BIN: ${{ env.CLIENT_BINARY }}
           MODELHUM_SCREENSHOTS: ${{ runner.temp }}/screenshots
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: screenshots-page
@@ -316,10 +314,12 @@ jobs:
       - name: Check the installer
         run: sh test/install-check.sh "$CLIENT_BINARY"
 
+  # No pull request and no push builds the app, to save runner time. Release builds it for each
+  # tag. A run that is started by hand builds it too, which is how to check a change to
+  # app/src-tauri before a release.
   app:
     name: Modelhum app
-    needs: changes
-    if: needs.changes.outputs.app == 'true'
+    if: github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/build.yml
     secrets: inherit
     permissions:
@@ -327,7 +327,10 @@ jobs:
       id-token: write
     with:
       targets: >-
-        ${{ github.event_name == 'pull_request'
-          && '[{"target":"darwin-arm64","runner":"macos-latest","native":true},{"target":"linux-x64","runner":["self-hosted","linux","x64"],"native":true}]'
-          || '[{"target":"darwin-arm64","runner":"macos-latest","native":true},{"target":"darwin-x64","runner":"macos-latest","native":false},{"target":"linux-x64","runner":["self-hosted","linux","x64"],"native":true},{"target":"linux-arm64","runner":["self-hosted","linux","arm64"],"native":true},{"target":"windows-x64","runner":["self-hosted","linux"],"native":false},{"target":"windows-arm64","runner":["self-hosted","linux"],"native":false}]' }}
-      sign: ${{ github.event_name != 'pull_request' }}
+        [{"target":"darwin-arm64","runner":"macos-latest","native":true},
+         {"target":"darwin-x64","runner":"macos-latest","native":false},
+         {"target":"linux-x64","runner":"ubuntu-latest","native":true},
+         {"target":"linux-arm64","runner":"ubuntu-24.04-arm","native":true},
+         {"target":"windows-x64","runner":"ubuntu-latest","native":false},
+         {"target":"windows-arm64","runner":"ubuntu-latest","native":false}]
+      sign: true
