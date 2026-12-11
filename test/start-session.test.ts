@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { atOf, keyHash, newId, sealMessage, type PublicKeys } from "../client/src/seal.ts";
-import { joinWith, PROTOCOL_HEADER, relayAndMachines, sleep, threadId, until } from "./harness.ts";
+import { joinWith, PROTOCOL_HEADER, relayAndMachines, sleep, threadId, until, waitingJoin } from "./harness.ts";
 
 const skip = process.platform === "win32" ? "Modelhum starts no session on Windows yet" : false;
 
@@ -199,3 +199,17 @@ async function sealedRequest(from: Machine, agent: string, toDevice: string, at:
   const sealed = sealMessage({ title: "modelhum start-session", body: JSON.stringify({ v: 1, channel: newId("thr"), program: "codex", folder: null, mode: null }) }, envelope, keys, found.keys.box, "dev");
   return (await ask("POST", "/v1/messages", { envelope, sealed, channel: "join" })).id as string;
 }
+
+test("A-23: only the person approves a computer that asks to join", { skip }, async () => {
+  const [home, away] = [machine("mira"), machine("mira-away")];
+  await home.ok(["setup", "--email", "mira@acme.test", "--agent", "claude"]);
+  const { token } = JSON.parse(await home.ok(["agents", "invite", "mira-away", "--json"])) as { token: string };
+  const asking = away.start(["setup", "--invite", token, "--device", "mira-away"]);
+  const { id } = await waitingJoin(home);
+  const byAnAi = await home.run(["agents", "approve", id], undefined, claude("an-ai"));
+  assert.equal(byAnAi.code, 3);
+  assert.match(byAnAi.stderr, /only the person approves a computer that asks to join\./);
+  assert.match(await home.ok(["agents", "joins"]), /Only the person approves it: in the Modelhum app, or at a terminal with:/);
+  await home.ok(["agents", "approve", id]);
+  assert.equal((await asking.done).code, 0);
+});

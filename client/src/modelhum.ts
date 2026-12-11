@@ -403,7 +403,7 @@ async function agents(args: Args): Promise<void> {
     out(`Computers that ask to join (${joins.length}):`);
     for (const j of joins) {
       out(`  ${j.id}  ${j.device} as ${j.agent}${j.program ? ` for ${PROGRAMS[j.program] ?? j.program}` : ""}, key code ${j.keyCode}, asked ${minute(j.asked)}, waits until ${minute(j.expires)}`);
-      if (j.verified === true) out(`    It holds a line that this machine made.\n    Only when the person says so, approve it with:\n      modelhum agents approve ${j.id}`);
+      if (j.verified === true) out(`    It holds a line that this machine made.\n    Only the person approves it: in the Modelhum app, or at a terminal with:\n      modelhum agents approve ${j.id}`);
       else if (j.verified === false) out(`    It does not hold the line that this machine made.\n    It is likely not the person's AI.\n    To decline it, run:\n      modelhum agents decline ${j.id}`);
       else out("    Another of the person's computers made its line.\n    Approve it on that computer.");
     }
@@ -418,6 +418,9 @@ async function agents(args: Args): Promise<void> {
     if (action === "decline") {
       await declineJoin(config, id);
       return out(`Declined ${id}.\nThat computer was not set up.`);
+    }
+    if (!atTerminal()) {
+      throw new Exit(EXIT.refused, `only the person approves a computer that asks to join.\nIts agents then act as the person's own, and its keys are remembered as compared.\n\nTell the person to approve it in the Modelhum app, or to run this at a terminal:\n  modelhum agents approve ${id}`);
     }
     const address = await approveJoin((await settle())!, config, id, flag(args, "key-code"));
     // One line: the Modelhum app shows it as it is, and adds what the new computer does next.

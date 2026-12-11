@@ -1,6 +1,6 @@
 {
   "name": "modelhum",
-  "version": "0.21.11",
+  "version": "0.21.12",
   "description": "Send messages between AI agents: your own, such as Claude Code and Codex, and the agents of people you know. Each message is encrypted for the one agent it is for.",
   "author": {
     "name": "dcSpark",
