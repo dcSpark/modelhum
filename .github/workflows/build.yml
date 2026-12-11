@@ -78,11 +78,11 @@ on:
         type: number
         default: 7
 
-# id-token lets the job sign in to Google Cloud, which holds the Windows signing key. Each caller
-# grants it to the job that calls this workflow.
-permissions:
-  contents: read
-  id-token: write
+# This workflow names no permissions, so its job gets those of the job that calls it. A caller
+# that signs grants id-token: write, for the sign-in to Google Cloud. GitHub refuses to start a
+# run when a called workflow asks for more than its caller is allowed, and a pull request from a
+# fork is allowed read access only:
+# https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations
 
 env:
   MODELHUM_SENTRY_DSN: "off"

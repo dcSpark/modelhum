@@ -40,7 +40,8 @@ jobs:
   e2e:
     name: End-to-end tests
     runs-on: ubuntu-latest
-    # A fork's code does not run on dcSpark's own runners, and gets no secrets.
+    # A pull request from a fork gets no secrets. These tests need ANTHROPIC_API_KEY and
+    # OPENAI_API_KEY, so for a fork the job would only fail.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 30
     steps:
