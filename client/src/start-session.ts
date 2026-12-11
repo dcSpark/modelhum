@@ -236,6 +236,12 @@ const howToVerify = (address: string) => `To compare its key code and remember i
  * keys that this machine remembers as compared. It returns the ids that were such requests, which
  * are no news for the person. While the setting is off, it opens no message.
  */
+/** Whether one of these can be a request to start a session, without a wait: the watcher then tells the person of ordinary messages as fast as before. */
+export function mayAskToStart(fresh: { from: string }[]): boolean {
+  const stored = loadStored();
+  return stored !== null && remoteSessions().on && fresh.some((item) => emailOf(item.from).toLowerCase() === stored.email.toLowerCase() && item.from.split("/")[1] !== stored.device);
+}
+
 export async function answerStartRequests(agent: string, fresh: { id: string; from: string }[]): Promise<Set<string>> {
   const requests = new Set<string>();
   const setting = remoteSessions();

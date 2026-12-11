@@ -12,7 +12,7 @@ import { MESSAGE_ID, THREAD_ID } from "./keys.ts";
 import { syncRoomEvents, type ChannelsResponse } from "./room-client.ts";
 import { watcherAtLogin } from "./startup.ts";
 import { updateItself, updateNews } from "./update.ts";
-import { answerStartRequests } from "./start-session.ts";
+import { answerStartRequests, mayAskToStart } from "./start-session.ts";
 
 const POLL_SECONDS = 25;
 const STALE_MS = 90_000;
@@ -324,7 +324,7 @@ async function runWatcher(once: boolean): Promise<void> {
 
   /** Tells the person of what is new, after the requests to start a session that other devices of theirs sent are answered: those are no news. */
   async function tell(agent: string, arrived: Item[], freshRequests: number): Promise<void> {
-    const started = arrived.length > 0 ? await answerStartRequests(agent, arrived) : new Set<string>();
+    const started = mayAskToStart(arrived) ? await answerStartRequests(agent, arrived) : new Set<string>();
     const fresh = arrived.filter((i) => !started.has(i.id));
     if (fresh.length > 0 || freshRequests > 0) {
       const owner = stored.agents[agent]?.keys?.sign.public;
